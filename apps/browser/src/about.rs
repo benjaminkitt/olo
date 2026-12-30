@@ -1,8 +1,8 @@
-//! The About panel checks the signed copy selected for the next launch.
+//! The About panel checks the signed files for this Browser's engine.
 //! Closing the panel drops the ticket and stops the worker at its next read.
 
-use crate::{Browser, Msg, Panel, profile};
-use olo_browser_engine::package::Installation;
+use crate::{Browser, Msg, Panel, preferences, profile};
+use olo_browser_engine::{Backend, package::Installation};
 use olo_kit::Cx;
 use std::{
     io,
@@ -18,8 +18,17 @@ pub struct Check {
 pub enum Status {
     Checking(u8),
     Ready,
-    Missing,
+    MissingPackage,
+    MissingEngine,
     Failed,
+}
+
+pub fn missing_engine(backend: Backend) -> String {
+    olo_kit::tr!("Browser couldn’t find {}. Choose another engine in Browser Preferences, then restart Browser.", backend.name())
+}
+
+pub fn failed_verification(backend: Backend) -> String {
+    olo_kit::tr!("Browser couldn’t verify {}. Reinstall Browser, then check again.", backend.name())
 }
 
 impl Browser {
@@ -34,6 +43,11 @@ impl Browser {
         self.editing = false;
         self.sync_address(cx);
         self.show_panel(Some(Panel::Engine), cx);
+        // The first settings reply resumes the check if About is still open.
+        if !preferences::ready() {
+            return;
+        }
+        let backend = preferences::backend();
         let ticket = Arc::new(());
         let finish = Arc::downgrade(&ticket);
         let progress = finish.clone();
@@ -53,10 +67,11 @@ impl Browser {
                     }
                     true
                 };
-                let checked = profile::engine_directory().and_then(|root| Installation::check_for_browser(&root, progress));
+                let checked = profile::engine_directory().and_then(|root| Installation::check_backend_for_browser(&root, backend, progress));
                 match checked {
                     Ok(()) => Status::Ready,
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => Status::Missing,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => Status::MissingPackage,
+                    Err(e) if e.kind() == io::ErrorKind::Unsupported => Status::MissingEngine,
                     Err(_) => Status::Failed,
                 }
             },

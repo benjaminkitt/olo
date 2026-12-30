@@ -81,6 +81,7 @@ impl Trace {
         let tx = self.writer?;
         let ticket = Ticket { tx, buffer, number: crate::next_id() };
         ticket.mark("received");
+        ticket.mark(if frame.fourcc.is_some() { "dmabuf" } else { "bitmap" });
         if self.film
             && let Some(number) = film_number(frame)
         {

@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Build the patched Linux CEF SDK on x86_64, including ARM64 cross builds."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from urllib.request import urlopen
+
+HERE = Path(__file__).resolve().parent
+CEF = "158.0.7+g8900448+chromium-158.0.8127.108"
+COMMIT = "89004482e7003e635a6178275ac8c294c1512103"
+# CEF counts commits since branching to generate the version in cef_version.h.
+BRANCH_POINT = "cda5a3621504bcf17598b97957d7b797c35f9f77"
+CHROMIUM = CEF.partition("chromium-")[2]
+ARCHIVE = "599f17abc63ad485a1aad779ed1f6086273cd0bb3785edd5e3a1a7073c6a71f3"
+FONTS = "f0e9628f9e43e3f3476cde06a1849058de460e0e037b7449ce0d42b9a73c37d5"
+PATCHES = [HERE / "chromium-patches" / name for name in (
+    "0001-hevc.patch", "0002-ffmpeg.patch", "0003-passkeys.patch",
+    "0004-picker.patch", "0005-passkey-abort.patch", "0006-read-only-picker.patch",
+    "0007-linux-main10.patch",
+)]
+ARCHES = {"x86_64": "x64", "aarch64": "arm64"}
+RECEIPT = "Olo.json"
+FLAGS = ("is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome "
+         "chrome_pgo_phase=0 symbol_level=0 use_sysroot=true treat_warnings_as_errors=false "
+         "enable_platform_hevc=true enable_hevc_parser_and_hw_decoder=true "
+         "enable_ffmpeg_video_decoders=true use_siso=false")
+
+
+def digest(file):
+    with file.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def fetch(file, url, expected):
+    file.parent.mkdir(parents=True, exist_ok=True)
+    if not file.exists():
+        print(f"Downloading {url}", flush=True)
+        with tempfile.TemporaryDirectory(dir=file.parent) as tmp:
+            part = Path(tmp) / file.name
+            with urlopen(url, timeout=180) as response, part.open("wb") as stream:
+                shutil.copyfileobj(response, stream)
+            if digest(part) != expected:
+                raise SystemExit(f"Wrong SHA-256 for {url}")
+            part.rename(file)
+    elif file.is_symlink() or not file.is_file() or digest(file) != expected:
+        raise SystemExit(f"Check the cached copy of {file}")
+
+
+def recipe(arch):
+    if PATCHES != sorted((HERE / "chromium-patches").glob("*.patch")):
+        raise SystemExit("The Chromium patch set is incomplete or has unregistered patches")
+    return dict(revision=CEF, commit=COMMIT, target=arch, chromium_sha256=ARCHIVE, flags=FLAGS,
+                builder=digest(Path(__file__)), fonts_sha256=FONTS,
+                patches={patch.name: digest(patch) for patch in PATCHES})
+
+
+def inventory(root):
+    result = {}
+    for path in root.rglob("*"):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise SystemExit(f"Unexpected file type at {path}")
+        if path.is_file() and path != root / RECEIPT:
+            result[str(path.relative_to(root))] = digest(path)
+    return result
+
+
+def verify(root, arch):
+    if root.is_symlink() or not (root / RECEIPT).is_file():
+        raise SystemExit(f"Expected an Olo CEF SDK at {root}. Run tools/browser/build-chromium-sdk in a fresh build directory.")
+    receipt = json.loads((root / RECEIPT).read_bytes())
+    if receipt != {**recipe(arch), "files": inventory(root)}:
+        raise SystemExit(f"The SDK at {root} differs from this Chromium build. Use a fresh OLO_CHROMIUM_WORK.")
+
+
+def unpack(archive, dest, *options):
+    dest.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["tar", "-xf", archive, "-C", dest, *options], check=True)
+
+
+def prepare(work, src, arch, env):
+    # The official archive includes the matching GN, Ninja, Clang, Rust,
+    # sysroot and Node binaries. CEF also depends on Chromium's test fonts,
+    # which the archive omits. Neither the fonts nor the tools ship with Olo.
+    store = "https://storage.googleapis.com"
+    archive = work / "src.tar.xz"
+    fonts = work / "fonts.archive"
+    fetch(archive, f"{store}/chromium-browser-official/chromium-{CHROMIUM}.tar.xz", ARCHIVE)
+    fetch(fonts, f"{store}/chromium-fonts/9c07d19d9c5ee1ff94f717e6fb17e0c8c354e6f9", FONTS)
+    unpack(archive, src, "--strip-components=1")
+    unpack(fonts, src / "third_party/test_fonts/test_fonts")
+    if arch == "arm64":
+        sysroots = src / "build/linux/sysroot_scripts/sysroots.json"
+        target = json.loads(sysroots.read_text())["bullseye_arm64"]
+        sha = target["Sha256Sum"]
+        fetch(work / "arm64.tar.xz", f"{store}/chrome-linux-sysroot/{sha}", sha)
+        unpack(work / "arm64.tar.xz", src / "build/linux" / target["SysrootDir"])
+
+    cef = src / "cef"
+    subprocess.run(["git", "init", "-q", "-b", CHROMIUM.split(".")[2], cef], env=env, check=True)
+    for args in (["remote", "add", "origin", "https://github.com/chromiumembedded/cef.git"],
+                 ["fetch", "--no-tags", "origin", COMMIT, f"{BRANCH_POINT}:refs/remotes/origin/master"],
+                 ["checkout", "-q", "-B", CHROMIUM.split(".")[2], COMMIT]):
+        subprocess.run(["git", *args], cwd=cef, env=env, check=True)
+
+    # Limit the peak memory of the final link on desktop build machines.
+    compiler = src / "build/config/compiler/BUILD.gn"
+    flags = compiler.read_text()
+    if flags.count("--thinlto-jobs=all") != 1:
+        raise SystemExit("Review Chromium's ThinLTO job setting")
+    compiler.write_text(flags.replace("--thinlto-jobs=all", "--thinlto-jobs=6"))
+    subprocess.run([sys.executable, "tools/gclient_hook.py"], cwd=cef, env=env, check=True)
+    subprocess.run(["git", "apply", "--whitespace=error-all", *PATCHES], cwd=src, env=env, check=True)
+
+
+def prepared(src, arch, env):
+    cef = src / "cef"
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=cef, env=env, text=True).strip() != COMMIT:
+        raise SystemExit("The CEF checkout no longer matches the pinned commit")
+    if (cef / "VERSION.stamp").read_text().strip().splitlines()[-1] != CEF:
+        raise SystemExit("Unexpected CEF version. Check the branch and its commit history.")
+    subprocess.run(["git", "apply", "-R", "--check", *PATCHES], cwd=src, env=env, check=True)
+    # A resume must use the same configuration and patched sources as
+    # the first invocation, including edits outside a patch's context.
+    paths = {line[6:] for patch in PATCHES for line in patch.read_text().splitlines() if line.startswith("+++ b/")}
+    paths.update([f"out/Release_GN_{arch}/args.gn", "build/config/compiler/BUILD.gn"])
+    return {**recipe(arch), "sources": {path: digest(src / path) for path in sorted(paths)}}
+
+
+def build(work, output, arch, jobs):
+    src = work / "src"
+    config = "Release_GN_" + arch
+    # Dawn invokes the Go toolchain in the archive. A host GOROOT can
+    # make it pick a compiler of a different version for the same build.
+    env = dict(os.environ, DEPOT_TOOLS_UPDATE="0", GN_OUT_CONFIGS=config, GN_DEFINES=FLAGS,
+               GOENV="off", GOTOOLCHAIN="local",
+               GIT_CEILING_DIRECTORIES=str(work), PYTHONDONTWRITEBYTECODE="1")
+    for key in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GN_ARGUMENTS", "GOROOT",
+                "CEF_OLD_VERSION_FORMAT", "CEF_INSTALL_SYSROOT"):
+        env.pop(key, None)
+    env["PATH"] = os.pathsep.join(map(str, [src / "buildtools/linux64", src / "third_party/ninja",
+                                          env["PATH"], src / "third_party/depot_tools"]))
+    work.mkdir(parents=True, exist_ok=True)
+    stamp = work / "prepared.json"
+    expected = recipe(arch)
+    if not src.exists():
+        prepare(work, src, arch, env)
+        stamp.write_text(json.dumps(prepared(src, arch, env), sort_keys=True) + "\n")
+    if not stamp.is_file() or json.loads(stamp.read_text()) != prepared(src, arch, env):
+        raise SystemExit(f"The Chromium source in {work} belongs to another build or was interrupted during setup. Choose a fresh --work directory.")
+    dest = "out/" + config
+    subprocess.run(["gn", "gen", dest], cwd=src, env=env, check=True)
+    subprocess.run(["ninja", "-C", dest, "-j", str(jobs), "cef:libcef", "chrome_sandbox"],
+                   cwd=src, env=env, check=True)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        subprocess.run([sys.executable, "tools/make_distrib.py", "--ninja-build", f"--{arch}-build",
+                        "--minimal", "--no-symbols", "--no-docs", "--no-archive", "--no-format",
+                        f"--output-dir={tmp}"], cwd=src / "cef", env=env, check=True)
+        sdk, = Path(tmp).glob("cef_binary_*_minimal")
+        if (not sdk.name.startswith(f"cef_binary_{CEF}_") or recipe(arch) != expected
+                or json.loads(stamp.read_text()) != prepared(src, arch, env)):
+            raise SystemExit("CEF version or patches changed during the build")
+        (sdk / RECEIPT).write_text(json.dumps({**expected, "files": inventory(sdk)}, indent=2, sort_keys=True) + "\n")
+        sdk.rename(output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--target", choices=ARCHES.values(), default="x64")
+    parser.add_argument("--work", type=Path)
+    parser.add_argument("-j", "--jobs", type=int, default=min(os.cpu_count() or 1, 8))
+    args = parser.parse_args()
+    output = args.output.resolve()
+    work = (args.work or output.parent / f"source-{args.target}").resolve()
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
+        parser.error("Build the Linux CEF SDK on x86_64. Use --target arm64 for ARM64.")
+    if args.jobs < 1 or output.exists() or work.is_relative_to(output) or not re.fullmatch(r"[\w./+-]+", str(work)):
+        parser.error("Use a new SDK output, a plain build path and a positive job count")
+    build(work, output, args.target, args.jobs)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        raise SystemExit(str(error))

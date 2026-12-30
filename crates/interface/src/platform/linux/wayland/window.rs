@@ -1,4 +1,5 @@
 mod frames;
+mod opacity;
 
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
@@ -215,6 +216,8 @@ struct External {
     viewport: wp_viewport::WpViewport,
     /// Where it shows, in the window's logical pixels (None: hidden).
     place: Option<Bounds<i32>>,
+    /// Bind a control only when the picture first needs dimming.
+    opacity: Option<(u32, opacity::Control)>,
     /// The buffers made of the pictures that came (by id and size), the
     /// newest last: each is made once, the producer drawing into a few
     /// in turn.
@@ -283,6 +286,7 @@ impl External {
         for (.., buffer) in self.imported {
             frames::retire(buffer);
         }
+        drop(self.opacity);
         self.viewport.destroy();
         self.sub.destroy();
         self.surface.destroy();
@@ -498,7 +502,7 @@ impl WaylandWindowState {
         let region = g.compositor.create_region(&g.qh, ());
         surface.set_input_region(Some(&region));
         region.destroy();
-        self.externals.insert(key, External { surface, sub, viewport, place: None, imported: Vec::new(), pending: None, frames: frames::Frames::default(), attached: false });
+        self.externals.insert(key, External { surface, sub, viewport, place: None, opacity: None, imported: Vec::new(), pending: None, frames: frames::Frames::default(), attached: false });
         true
     }
 
@@ -2634,43 +2638,35 @@ impl PlatformWindow for WaylandWindow {
         state.surface.commit();
     }
 
-    fn place_externals(&self, places: &[(u64, Bounds<Pixels>)]) {
+    fn place_externals(&self, places: &[crate::ExternalPlacement]) {
         let mut state = self.borrow_mut();
         let state = &mut *state;
         for (key, e) in state.externals.iter_mut() {
-            if !places.iter().any(|(k, _)| k == key) {
+            if !places.iter().any(|p| p.key == *key) {
                 e.hide();
             }
         }
-        for (key, bounds) in places {
-            if !state.make_external(*key) {
+        for &crate::ExternalPlacement { key, bounds, opacity } in places {
+            if !state.make_external(key) {
                 return;
             }
             let place = Bounds::new(
                 crate::point(bounds.origin.x.0.round() as i32, bounds.origin.y.0.round() as i32),
                 crate::size(bounds.size.width.0.round().max(1.0) as i32, bounds.size.height.0.round().max(1.0) as i32),
             );
-            let e = state.externals.get_mut(key).unwrap();
-            if e.place == Some(place) {
+            let e = state.externals.get_mut(&key).unwrap();
+            if !e.place(place, opacity, |surface| opacity::Control::bind(&state.globals, surface)) {
                 continue;
             }
-            // Moved with the frame being drawn: synchronized until it's
-            // committed, so the two change together.
-            e.sub.set_sync();
-            e.sub.set_position(place.origin.x, place.origin.y);
-            e.viewport.set_destination(place.size.width, place.size.height);
-            e.place = Some(place);
             if e.frames.waiting() {
-                e.try_attach(&state.globals, state.surface.id(), *key);
+                e.try_attach(&state.globals, state.surface.id(), key);
                 if e.frames.waiting() {
                     e.surface.commit();
                 }
-            } else if e.pending.is_none() {
-                e.surface.commit();
-            } else {
+            } else if e.pending.is_some() {
                 e.attach(state.globals.linux_dmabuf.as_ref(), &state.globals.qh);
             }
-            state.externals_synced.push(*key);
+            state.externals_synced.push(key);
         }
     }
 

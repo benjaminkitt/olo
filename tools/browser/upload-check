@@ -1,0 +1,285 @@
+#!/usr/bin/python3
+"""Send selected files to a local form on a disposable Browser desktop."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import runpy
+import socket
+import threading
+
+backend = runpy.run_path(Path(__file__).with_name("backend-check"))
+desktop = backend["desktop"]
+until = desktop["until"]
+fixtures = Path(__file__).with_name("fixtures")
+form = (fixtures / "upload.html").read_bytes()
+
+
+def origin(site):
+    host, port = site.server_address
+    return f"http://{host}:{port}"
+
+
+class Reports(backend["fixture"]["Site"]):
+    def do_GET(self):
+        if self.path in ("/", "/form", "/beside", "/same", "/cross", "/nested", "/replace",
+                         "/replacement", "/detach", "/scripted", "/disable", "/private", "/folder"):
+            return self.send(form.replace(b"__PEER__", self.server.peer.encode()))
+        if self.path in ("/private-ready", "/disabled"):
+            self.server.ready.set()
+            return self.send(b"")
+        if event := self.server.release.get(self.path):
+            self.send_response(204 if event.wait(75) else 408)
+            self.end_headers()
+            return
+        if self.path == "/done":
+            return self.send(b"<!doctype html><title>Closed</title>")
+        self.send_error(404)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if self.path != "/reports" or not 0 < length < 8192:
+            return self.send_error(400)
+        self.server.received.append(self.rfile.read(length))
+        self.send(b"ok")
+
+
+def documents(desk):
+    config = desk.directory / "upload-config"
+    config.mkdir()
+    (config / "user-dirs.dirs").write_text('XDG_DOCUMENTS_DIR="$HOME/Documents"\n')
+    folder = desk.directory / "home/Documents"
+    folder.mkdir(exist_ok=True)
+    return folder, {"XDG_CONFIG_HOME": str(config)}
+
+
+def survey_folder(folder, report):
+    survey = folder / "Creek survey"
+    entries = {"overview.txt": "Creek", "East/note.txt": "Pine", "West/note.txt": "Birch"}
+    for name, text in entries.items():
+        path = survey / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    (survey / ".draft").write_text("Not shared")
+    (survey / ".private").mkdir()
+    (survey / ".private/notes.txt").write_text("Not shared")
+    (survey / "East/link.txt").symlink_to(folder / report)
+    return survey, entries
+
+
+def select(desk, *, multiple=False, directory=False):
+    title = "Choose a Folder" if directory else "Choose Files"
+    until(lambda: (desk.window() or {}).get("title") == title)
+    assert all(w["title"] != title for w in desk.ask(tree=True))
+    desk.wait_picture(desk.directory / "reports.png", lambda frame:
+                      sum(frame.crop((45, 75, 155, 89)).convert("L").histogram()[:90]) > 30)
+    if multiple:
+        desk.key(125, 30)
+    else:
+        desk.point(95, 81)
+
+    def selected(frame):
+        for y in ((81, 101) if multiple else (81,)):
+            r, _, b = frame.getpixel((175, y))[:3]
+            if b <= r + 20:
+                return None
+        # The protected panel has no tree. Compare its recipient
+        # line to the same site opened as a top-level page.
+        line = frame.crop((16, 348, frame.width - 16, 372)).convert("L")
+        assert sum(line.histogram()[:90]) > 150, "Missing file recipient"
+        return line.tobytes()
+
+    return desk.wait_picture(desk.directory / "selected.png", selected)
+
+
+def folder_confirmation(desk):
+    select(desk, directory=True)
+    desk.point(499, 387)
+    alert = until(lambda: next((w for w in desk.windows() if w["focused"]
+                                and w["title"] == "Upload Folder" and desk.mapped(w)), None))
+    assert all(w["title"] != "Upload Folder" for w in desk.ask(tree=True))
+    # Upload Folder is the left button on the protected alert.
+    return 186, alert["content"]["height"] - 32
+
+
+def exercise(desk, site, peer, engine):
+    folder, env = documents(desk)
+    report = "June report.txt"
+    files = {report: b"Crescent", "Ridge map.svg": (fixtures / "icon.svg").read_bytes()}
+    (folder / "Archive.bin").write_bytes(b"unrequested")
+
+    def originals():
+        for name, data in files.items():
+            (folder / name).write_bytes(data)
+            os.utime(folder / name, (1720000000, 1720000000))
+
+    def received(recipient, names):
+        until(lambda: recipient.received)
+        assert len(site.received) + len(peer.received) == 1, "Unexpected upload"
+        body = recipient.received.pop()
+        assert body.count(b'filename="') == len(names)
+        for name in names:
+            assert f'filename="{name}"'.encode() in body and files[name] in body
+        assert b"New contents" not in body and b"unrequested" not in body and os.fsencode(folder) not in body
+
+    originals()
+    window = desk.launch("--engine", engine, origin(site) + "/", env=env)
+    desk.wait_title("Reports", 45)
+    until(lambda: desk.control("Reload"))
+    backend["check_worker"](desk, window["pid"], engine)
+    page = until(lambda: next((n for n in desk.nodes() if n["role"] == "Document"), None))
+
+    def click(y):
+        desk.point(round(page["x"] + page["width"] * .1) + 30, round(page["y"] + page["height"] * y) + 12)
+
+    def choose(multiple=False):
+        click(.2)
+        return select(desk, multiple=multiple)
+
+    def navigate(url):
+        desk.navigate(url)
+        desk.wait_title("Reports")
+        until(lambda: desk.control("Reload"))
+
+    def send(count, recipient, changes=1):
+        desk.point(499, 387)
+        desk.wait_title(f"Attached {count}, changes {changes}")
+        if count == 2:
+            for name in files:
+                (folder / name).write_text("New contents")
+        click(.6)
+        desk.wait_title("Sent")
+        received(recipient, files if count == 2 else [report])
+
+    parent_line = choose(multiple=True)
+    desk.key(1)
+    desk.wait_title("Cancelled, selected 0, changes 0")
+    click(.6)
+    desk.wait_title("No files")
+    choose(multiple=True)
+    send(2, site)
+    originals()
+    choose(multiple=True)
+    site.release["/release/leave"].set()
+    desk.wait_title("Closed")
+    assert len(desk.windows()) == 1
+    print(engine, "canceled, sent text and SVG snapshots and closed a pending picker on navigation.", flush=True)
+
+    navigate(origin(peer) + "/form")
+    peer_line = choose()
+    assert peer_line != parent_line, "Two different sites showed the same recipient"
+    send(1, peer)
+    choose()
+    desk.key(1)
+    desk.wait_title("Cancelled, selected 1, changes 1")
+    click(.6)
+    desk.wait_title("Sent")
+    received(peer, [report])
+    choose()
+    send(1, peer, changes=2)
+    for path, recipient in (("beside", site), ("same", site), ("cross", peer), ("nested", peer)):
+        navigate(origin(site) + "/" + path)
+        line = choose()
+        assert line == (parent_line if recipient is site else peer_line), f"Wrong recipient for {path}"
+        send(1, recipient)
+        print(engine, path, "sent the report to", origin(recipient), flush=True)
+
+    for path, changed in (("replace", "Replaced"), ("detach", "Detached")):
+        navigate(origin(site) + "/" + path)
+        line = choose()
+        assert line == peer_line
+        site.release["/release/" + path].set()
+        until(lambda: any(w["title"].startswith(changed + " ·") for w in desk.windows()))
+        if (desk.window() or {}).get("title") == "Choose Files":
+            desk.point(499, 387)
+        desk.wait_title(changed)
+        click(.6)
+        desk.wait_title("No files")
+        assert not site.received and not peer.received
+    print(engine, "kept the file out of replacement frames and the parent of a removed frame.", flush=True)
+    navigate(origin(site) + "/scripted")
+    choose()
+    send(1, site)
+    navigate(origin(site) + "/disable")
+    choose()
+    site.release["/release/disable"].set()
+    if not site.ready.wait(10):
+        raise TimeoutError("The site did not disable the file input")
+    if (desk.window() or {}).get("title") == "Choose Files":
+        desk.point(499, 387)
+    desk.wait_title("Cancelled, selected 0, changes 0")
+    click(.6)
+    desk.wait_title("No files")
+    print(engine, "sent a report from a temporary input and canceled a disabled input.", flush=True)
+
+    if engine == "chromium":
+        survey, entries = survey_folder(folder, report)
+        navigate(origin(site) + "/folder")
+        for action in ("cancel", "changed", "upload"):
+            click(.2)
+            confirm = folder_confirmation(desk)
+            if action == "changed":
+                entries["East/note.txt"] = "Red pine"
+                (survey / "East/note.txt").write_text(entries["East/note.txt"])
+            if action == "cancel":
+                desk.key(28)  # Return takes the default, Cancel.
+            else:
+                desk.point(*confirm)
+            if action != "upload":
+                desk.wait_title("Cancelled, selected 0, changes 0")
+                click(.6)
+                desk.wait_title("No files")
+        desk.wait_title("Attached 3, changes 1")
+        click(.6)
+        desk.wait_title("Sent")
+        expected = [[f"{survey.name}/{name}", Path(name).name, text] for name, text in entries.items()]
+        assert sorted(json.loads(site.received.pop())) == sorted(expected)
+        survey.rename(desk.directory / survey.name)
+        print(engine, "shared only the three visible files, including two notes with the same name.", flush=True)
+    backend["cache"]["close"](desk)
+
+    local_form = folder.parent / "reports.html"
+    local_form.write_bytes(form)
+    desk.launch("--engine", engine, str(local_form), env=env)
+    desk.wait_title("Reports", 45)
+    until(lambda: desk.control("Reload"))
+    page = until(lambda: next((n for n in desk.nodes() if n["role"] == "Document"), None))
+    choose()
+    desk.point(499, 387)
+    desk.wait_title("Attached 1, changes 1")
+    click(.6)
+    desk.wait_title("Read local report")
+    backend["cache"]["close"](desk)
+    print(engine, "read the selected file in a local HTML page.", flush=True)
+
+    desk.launch("--engine", engine, "--private", origin(peer) + "/private", env=env)
+    if not peer.ready.wait(45):
+        raise TimeoutError("The private upload page did not load")
+    desk.wait_picture(desk.directory / "private.png", lambda frame: frame.getpixel((260, 300))[:3] == (228, 237, 241))
+    assert desk.window()["title"] == "Browser (Private)" and not desk.ask(tree=True)
+    line = choose()
+    assert line == peer_line and not desk.ask(tree=True)
+    desk.point(499, 387)
+    received(peer, [report])
+    backend["cache"]["close"](desk)
+    print(engine, "sent a private selection without exposing the page or picker to the agent tree.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", choices=backend["ENGINES"])
+    args = parser.parse_args()
+    socket.setdefaulttimeout(10)
+    for engine in ([args.engine] if args.engine else backend["ENGINES"]):
+        with backend["cache"]["origins"](2, Reports) as (site, peer), desktop["private"]() as desk:
+            for server, other in ((site, peer), (peer, site)):
+                server.peer = origin(other)
+                server.received = []
+                server.ready = threading.Event()
+                server.release = {"/release/" + name: threading.Event() for name in ("leave", "replace", "detach", "disable")}
+            try:
+                exercise(desk, site, peer, engine)
+            finally:
+                for event in site.release.values():
+                    event.set()

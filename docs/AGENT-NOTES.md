@@ -145,10 +145,34 @@ describe the incidents in which they were used.
   click in one place within half a second if the control there has changed
   (`guards_clicks`). Stop becomes Reload in the same place, so the click
   can do nothing. Use `desk.ask(invoke="reload")`.
+- **Check Browser's GPU support before staging.** A private SDK that
+  drops `noarch` drops Fedora's Vulkan headers. CMake can finish with
+  DMA-BUF images disabled. Check the native cache and the packaged
+  adapter, then run [the presentation test](BROWSER.md#check-which-gpu-paints-a-page)
+  on a render node. A running GPU process alone says nothing about the
+  frame the desktop received.
+- **Test a canvas on the first load of a new GPU profile.** Hub can
+  answer its UI while probing the GPU. A script's first canvas draws
+  then arrive before its compositor exists and are lost. The Hub patch
+  dispatches the existing probe before taking requests. Reloading or
+  testing a profile that has saved SystemFacts can hide the bug.
+- **A Chromium DevTools reply can arrive during the call.** Install the
+  observer before making the request. Sleep Tab matches an early reply
+  on the next UI turn. Passwords enables Page events before creating
+  its isolated world. On navigation, returning focus from Address can
+  wake the *previous* field. Hold lookups until the new page commits.
+- **Keep Chromium's temporary socket path short.** Chromium adds
+  `org.chromium.Chromium.XXXXXX/SingletonSocket` to `TMPDIR`. Even
+  under a short test desktop path, a private profile can push that past
+  the Linux socket limit and abort the worker before Ready. Browser
+  starts it in its temporary directory and sets `TMPDIR` to
+  `/proc/self/cwd`. [backend-check](../tools/browser/backend-check)
+  waits for a request from the private page because its title stays
+  “Browser (Private)” and the window has no control tree.
 - **Keep the Browser window with the engine you staged.** A rebuild
   can replace `olo-browser` in the dev build while a long check is running.
   Browser compares its own executable to the signed manifest before
-  starting Hub. [The desktop driver](../tools/browser/desktop.py) starts
+  starting a worker. [The desktop driver](../tools/browser/desktop.py) starts
   `bin/olo-browser` from the set named by `OLO_BROWSER_ENGINE` and
   keeps the test desktop in its own directory under `TMPDIR`. Keep that
   set until the last test using it exits.
@@ -10361,3 +10385,35 @@ send the whole selection through `--message-format=json`. Jato
 reported “build paths changed” for unrelated dependencies. With
 the default feature list taken into account, the same 15 packages
 exported 18 programs in a single build.
+
+### Check the video track when changing Chromium
+
+Chromium 158 can play an MP4's AAC track to completion without showing
+a single HEVC picture. In Browser, run `tools/browser/codec-check` with
+`--engine chromium --h264 --hevc --aac` and a new picture directory.
+It checks pixels at the end and after two seeks. Ladybird's separate
+libavcodec cannot supply a missing decoder to CEF.
+
+Dawn in the Chromium source archive runs its own Go compiler. A GOROOT
+from the login shell paired that compiler with the host's Go tools and
+stopped source generation. Keep the host GOROOT out of the SDK build.
+
+Run the same codec check with `TSESSION_GPU=1`. On NVIDIA, Chromium
+selected an XB30 shared buffer for software-decoded Main 10 frames.
+The page and its canvas showed black even though the video reported
+the right dimensions, time and frame count. Sending the original I010
+planes to Chromium's texture uploader kept GPU presentation working.
+
+### Reusing Ladybird's build helpers
+
+On the second build of the same Ladybird pin in a different directory,
+a cached Rust helper looked for the IPC generator in the first checkout.
+The build now reads `LADYBIRD_SOURCE_DIR` when the helper runs. Test a
+pin change with a second source directory and the same build cache.
+
+Chromium checks the paths of read-only upload copies. If `TMPDIR` is
+under `/run` or the user's cache, a site calling `showOpenFilePicker()`
+can get an abort after the user clicks Open. The normal worker now
+uses a private temporary folder on disk. `tools/browser/handles-check`
+exercises this with a cache directory and checks that declining a
+folder leaves no copies of the files behind.

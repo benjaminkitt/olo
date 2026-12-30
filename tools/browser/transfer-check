@@ -1,0 +1,142 @@
+#!/usr/bin/python3 -I
+"""Click local attachments and check the Downloads list and saved bytes in each engine."""
+
+import argparse
+import os
+from pathlib import Path
+import runpy
+import socket
+import stat
+
+HERE = Path(__file__).resolve().parent
+backend = runpy.run_path(HERE / "backend-check")
+downloads = runpy.run_path(HERE / "download-check")
+cache = backend["cache"]
+desktop = backend["desktop"]
+until = desktop["until"]
+
+
+def exercise(desk, site, engine):
+    chromium = engine == "chromium"
+    site.revised = False
+    origin = f"http://127.0.0.1:{site.server_port}"
+    window = desk.launch("--engine", engine, origin + "/transfers")
+    desk.wait_title("Observation archive", 45)
+    until(lambda: desk.control("Reload"))
+    backend["check_worker"](desk, window["pid"], engine)
+    folder = desk.directory / "home/Downloads"
+    until(folder.is_dir)
+    assert not folder.stat().st_mode & 0o077 and not list(folder.iterdir())
+
+    def labels():
+        return [n.get("name", "") for n in desk.nodes()]
+
+    def click(row, *, decline=False):
+        # The five links in fixtures/transfers.html have a 52 point pitch.
+        page = until(lambda: next((n for n in desk.nodes() if n["role"] == "Document"), None))
+        desk.point(round(page["x"]) + 74, round(page["y"]) + 139 + row * 52)
+        if chromium:
+            # Browser protects the Save panel's tree. Return accepts the
+            # suggested name in this desktop's Downloads folder.
+            panel = until(lambda: next((w for w in desk.windows() if w["title"] == "Save Download"
+                                       and w["focused"] and desk.mapped(w)), None), 20)
+            desk.drawn(panel)
+            desk.key(1 if decline else 28)
+            until(lambda: (desk.window() or {}).get("id") == window["id"])
+        desk.button("Downloads")
+
+    def close_list():
+        desk.button("Close")
+        desk.acted()
+
+    def running(row, name):
+        click(row)
+        until(lambda: name in labels() and desk.control("Pause"), 20)
+        until(lambda: any(s.startswith("Downloading") and " of 32 MB" in s and " · 0.0 of " not in s for s in labels()))
+
+    def settled(files):
+        try:
+            until(lambda: set(folder.iterdir()) == files)
+        except TimeoutError:
+            raise AssertionError(f"Expected {files}, found {list(folder.iterdir())}") from None
+
+    original = folder / "chart.svg"
+    sentinel = b"Earlier observations\n"
+    if chromium:
+        click(0, decline=True)
+        until(lambda: "No downloads to show." in labels())
+        settled(set())
+        close_list()
+        chart = original
+    else:
+        # Ladybird picks a free name without asking for a destination.
+        original.write_bytes(sentinel)
+        chart = folder / "chart (1).svg"
+
+    click(0)
+    until(lambda: chart.name in labels() and desk.control("Show in Tracker"))
+    settled({original, chart})
+    assert chart.read_bytes() == (HERE / "fixtures/ridge.svg").read_bytes()
+    assert not chart.is_symlink() and stat.S_IMODE(chart.stat().st_mode) == 0o600
+    rows = labels()
+    assert any(label.rstrip("/") == origin for label in rows) and not any("fixture-only" in label for label in rows), rows
+    if not chromium:
+        assert original.read_bytes() == sentinel
+    close_list()
+    print(engine, "saved the chart for its owner and showed only the site in Downloads.", flush=True)
+
+    survey = folder / "survey.dat"
+    running(1, survey.name)
+    desk.button("Pause")
+    until(lambda: desk.control("Resume"))
+    # Resume replaces Pause under the pointer. A second press there is
+    # guarded as a double click. Reopen Downloads and check the pause held.
+    close_list()
+    desk.button("Downloads")
+    until(lambda: desk.control("Resume") and any(s.startswith("Paused") for s in labels()))
+    assert not survey.exists()
+    if not chromium:
+        partial, = folder.glob("survey.dat.*.download")
+        assert 0 < partial.stat().st_size < downloads["SIZE"]
+        assert os.getxattr(partial, "user.olo.expected_size") == str(downloads["SIZE"]).encode()
+    desk.button("Resume")
+    try:
+        until(lambda: desk.control("Pause") or survey.exists())
+        until(lambda: survey.exists() and sum(s.startswith("Complete") for s in labels()) == 2, 45)
+    except TimeoutError:
+        raise AssertionError(f"{engine} after Resume showed {labels()} and saved {list(folder.iterdir())}") from None
+    saved = {original, chart, survey}
+    settled(saved)
+    downloads["verify"](survey, downloads["SIZE"], 1)
+    assert "user.olo.expected_size" not in os.listxattr(survey)
+    close_list()
+    print(engine, "paused the survey, resumed it and saved every block in order.", flush=True)
+
+    revised = folder / "revised.dat"
+    running(2, revised.name)
+    desk.button("Cancel")
+    until(lambda: any(s.startswith("Canceled") for s in labels()) and not desk.control("Cancel"))
+    settled(saved)
+    print(engine, "canceled the transfer and removed its partial file.", flush=True)
+
+    if chromium:
+        close_list()
+        running(2, revised.name)
+        # A different program saves this name after the panel has closed.
+        with revised.open("xb") as file:
+            file.write(sentinel)
+        until(lambda: any(s.startswith("Failed") for s in labels()) and not desk.control("Cancel"), 45)
+        settled(saved | {revised})
+        assert revised.read_bytes() == sentinel
+        print("Chromium left the file that appeared during the transfer intact.", flush=True)
+    cache["close"](desk)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", choices=backend["ENGINES"], help="Check one engine (default both)")
+    args = parser.parse_args()
+    socket.setdefaulttimeout(10)
+    for engine in ([args.engine] if args.engine else backend["ENGINES"]):
+        with cache["origins"](1, backend["fixture"]["Site"]) as (site,), desktop["private"]() as desk:
+            exercise(desk, site, engine)

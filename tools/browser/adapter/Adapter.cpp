@@ -40,6 +40,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifndef USE_VULKAN_DMABUF_IMAGES
+#    error "Olo Browser requires Vulkan DMA-BUF support. Run tools/browser/build-engine --check-deps on the native builder."
+#endif
+
 struct OloEngine {
     explicit OloEngine(OloLaunch const& launch)
         : options(launch)
@@ -219,9 +223,7 @@ void Connection::receive()
     }
 }
 
-#ifdef USE_VULKAN_DMABUF_IMAGES
 #include "PresentationGpu.inc"
-#endif
 
 }
 
@@ -239,15 +241,16 @@ ErrorOr<int> OloEngine::drive()
     info.reports_scroll_momentum = true;
     info.supports_selection_clipboard = false;
     info.preferred_languages.append(TRY(String::from_utf8(StringView(options.language, strlen(options.language)))));
-    for (size_t i = 0; i < options.modifier_count; ++i)
-        info.presentation_drm_format_modifiers.append(options.modifiers[i]);
-#ifdef USE_VULKAN_DMABUF_IMAGES
     if (options.gpu_device && options.modifier_count) {
         info.presentation_gpu_device = presentation_gpu(options.gpu_device);
         if (!info.presentation_gpu_device.has_value())
-            warnln("Vulkan did not find the desktop's GPU ({}:{}), so Ladybird chooses one", major(options.gpu_device), minor(options.gpu_device));
+            warnln("Vulkan did not find the desktop's GPU ({}:{}), so Ladybird will use software rendering", major(options.gpu_device), minor(options.gpu_device));
     }
-#endif
+    bool gpu = info.presentation_gpu_device.has_value();
+    if (gpu) {
+        for (size_t i = 0; i < options.modifier_count; ++i)
+            info.presentation_drm_format_modifiers.append(options.modifiers[i]);
+    }
 
     IPC::MessageBuffer buffer;
     IPC::Encoder encoder { buffer };
@@ -260,7 +263,7 @@ ErrorOr<int> OloEngine::drive()
     args.append(ByteString::formatted("--web-content-memory-limit={}", options.memory_limit_mib));
     if (getenv("OLO_BROWSER_SYNTHETIC_INPUTS"))
         args.append("--synthetic-capture-inputs"sv);
-    if (!options.modifier_count)
+    if (!gpu)
         args.append("--force-cpu-painting"sv);
 
     auto sockets = TRY(Core::System::socketpair(AF_LOCAL, SOCK_STREAM | SOCK_CLOEXEC, 0));
@@ -325,11 +328,7 @@ extern "C" __attribute__((visibility("default"))) OloApi const* olo_browser_engi
 {
     static constexpr OloApi api {
         sizeof(OloApi), 1, OLO_LADYBIRD_REVISION, OLO_HUB_SHA256,
-#ifdef USE_VULKAN_DMABUF_IMAGES
         7,
-#else
-        5,
-#endif
         start_engine, run_engine, [](OloEngine* engine) { delete engine; }
     };
     return &api;

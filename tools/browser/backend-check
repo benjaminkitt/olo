@@ -1,0 +1,161 @@
+#!/usr/bin/python3 -I
+"""Check Browser's first launch, form submission and history on private desktops."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import runpy
+import select
+import socket
+
+HERE = Path(__file__).resolve().parent
+cache = runpy.run_path(HERE / "cache-check")
+desktop = cache["desktop"]
+fixture = runpy.run_path(HERE / "fixture-site")
+ENGINES = {
+    "ladybird": ("bin/olo-browser-engine", "lib/libolo-ladybird.so"),
+    "chromium": ("lib/chromium/olo-browser-engine", "lib/chromium/libolo-chromium.so"),
+}
+
+
+class Journal(fixture["Site"]):
+    def do_GET(self):
+        if self.path == "/private":
+            return self.send(b"""<!doctype html><script>
+                fetch('/observed/' + (localStorage.trail || 'new'))
+            </script>""")
+        if self.path.startswith("/observed/"):
+            self.server.private = self.path
+            return self.send(b"ok")
+        if self.path == "/log":
+            self.server.loads += 1
+            return self.send(b"""<!doctype html><title>Field log</title>
+                <style>html { background: #274b7c }
+                input { position: fixed; left: 25%; top: 25%; width: 50%; height: 50% }</style>
+                <script>localStorage.trail = "public"</script>
+                <form action="/visit"><input name="trail"></form>""")
+        if self.path.startswith("/visit?"):
+            return self.send(b"""<!doctype html><style>html { background: #793758 }</style>
+                <script>document.title = 'Logged ' + new URLSearchParams(location.search).get('trail')</script>""")
+        self.send_error(404)
+
+
+def check_worker(desk, pid, engine, *, package=None):
+    # A working page alone would pass if Browser ignored the selection.
+    if package is None:
+        package = Path(os.environ["OLO_BROWSER_ENGINE"]).resolve(strict=True)
+    # An unlisted folder left by the worker would keep every old version
+    # on disk after an upgrade, even if the folder stayed empty.
+    files = json.loads((package / "Browser.json").read_bytes())["files"]
+    directories = {parent for name in files for parent in Path(name).parents}
+    for path in package.rglob("*"):
+        if path.is_dir() and path.relative_to(package) not in directories:
+            raise RuntimeError(f"Browser created an unlisted directory in its package: {path}")
+    worker, adapter = ENGINES[engine]
+    for child, row in desk.sample(pid)["tree"].items():
+        proc = Path("/proc", str(child))
+        if row["parent"] == pid and (proc / "exe").resolve() == package / worker:
+            with (proc / "maps").open("rb") as mappings:
+                if any(line.endswith(b" " + os.fsencode(package / adapter) + b"\n") for line in mappings):
+                    return child
+    raise RuntimeError(f"Browser did not load {adapter} in {worker}")
+
+
+def first_launch(desk, site):
+    url = f"http://127.0.0.1:{site.server_port}/log"
+
+    def saved(expected):
+        actual = desk.ipc("get_settings")["settings"]["browser"]["engine"]
+        if actual != expected:
+            raise RuntimeError(f"Expected the desktop to remember {expected}, found {actual}")
+
+    def chooser():
+        window = desk.launch(url)
+        desktop["until"](lambda: any(n.get("name") == "Choose a browser engine" for n in desk.nodes()))
+        if not all(desk.control(name) for name in ("Cancel", "Chromium", "Ladybird")):
+            raise RuntimeError("The engine chooser is missing a button")
+        saved("ask")
+        if site.loads or desk.sample(window["pid"])["processes"] != 1:
+            raise RuntimeError("Browser started loading the page before an engine was chosen")
+        return window["pid"]
+
+    def loaded(engine, session=desk):
+        session.wait_title("Field log", 45)
+        desktop["until"](lambda: session.control("Reload"))
+        check_worker(session, session.window()["pid"], engine)
+        cache["close"](session)
+
+    fd = os.pidfd_open(chooser())
+    try:
+        desk.button("Cancel")
+        if not select.select([fd], [], [], 15)[0]:
+            raise RuntimeError("Browser did not quit after Cancel")
+    finally:
+        os.close(fd)
+    desktop["until"](lambda: not desk.windows())
+    saved("ask")
+    chooser()
+    desk.button("Chromium")
+    loaded("chromium")
+    saved("chromium")
+    # A new desktop can only see what the first desktop wrote to disk.
+    os.environ["TSESSION_SETTINGS"] = str(desk.directory / "config/olo/app_server.json")
+    with desktop["private"](first_run=True) as restarted:
+        restarted.launch(url)
+        loaded("chromium", restarted)
+    desk.launch(url)
+    loaded("chromium")
+    # Private windows hide the title and tree. Observe the request at our
+    # server to prove the private worker started and has its own storage.
+    site.private = None
+    desk.launch("--private", url.removesuffix("log") + "private")
+    assert desktop["until"](lambda: site.private, 45) == "/observed/new"
+    cache["close"](desk)
+    settings = desk.ipc("get_settings")["settings"]
+    settings["browser"]["engine"] = "ladybird"
+    if desk.ipc("set_settings", settings=settings)["type"] != "ok":
+        raise RuntimeError("Could not change the saved engine to Ladybird")
+    desk.launch(url)
+    loaded("ladybird")
+    saved("ladybird")
+    print("Cancel kept the page closed. Chromium survived a desktop restart. The changed setting opened Ladybird.")
+
+
+def exercise(desk, site, engine):
+    origin = f"http://127.0.0.1:{site.server_port}"
+    window = desk.launch("--engine", engine, origin + "/log")
+
+    def page(path, title, colour):
+        desk.wait_title(title, 45)
+        desktop["until"](lambda: desk.control("Reload") and (desk.control("Address") or {}).get("value") == origin + path)
+        # Sample outside the field so a restored selection or caret can't hide the page color.
+        desk.wait_picture(desk.directory / "page.png",
+                          lambda frame: frame.getpixel((frame.width // 8, frame.height // 2))[:3] == colour)
+
+    form = "/log", "Field log", (39, 75, 124)
+    entry = "/visit?trail=ridge", "Logged ridge", (121, 55, 88)
+    page(*form)
+    check_worker(desk, window["pid"], engine)
+    desk.point(window["content"]["width"] // 2, window["content"]["height"] // 2)
+    desk.type_ascii("ridge\n")
+    page(*entry)
+    desk.button("Back")
+    page(*form)
+    desk.button("Forward")
+    page(*entry)
+    cache["close"](desk)
+    print(engine, "submitted the form and painted both pages again with Back and Forward.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", choices=ENGINES, help="Check one engine and skip the first-launch chooser")
+    args = parser.parse_args()
+    socket.setdefaulttimeout(10)
+    if not args.engine:
+        with cache["origins"](1, Journal) as (site,), desktop["private"](first_run=True) as desk:
+            first_launch(desk, site)
+    for engine in ([args.engine] if args.engine else ENGINES):
+        with cache["origins"](1, Journal) as (site,), desktop["private"]() as desk:
+            exercise(desk, site, engine)

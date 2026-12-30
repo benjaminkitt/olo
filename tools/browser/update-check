@@ -19,7 +19,8 @@ import threading
 import time
 
 HERE = Path(__file__).resolve().parent
-desktop = runpy.run_path(HERE / "desktop.py")
+backend = runpy.run_path(HERE / "backend-check")
+desktop = backend["desktop"]
 until = desktop["until"]
 
 
@@ -128,7 +129,7 @@ def exercise(desk, url, args):
         first = (store / "Current").resolve(strict=True)
         update = store / "Versions" / sha256((candidate / "Browser.json").read_bytes()).hexdigest()
     else:
-        tool = prior = args.tool
+        tool = prior = args.tool or desk.ts["BINS"] / "olo-browser-package"
         source = Path(os.environ.pop("OLO_BROWSER_ENGINE")).resolve(strict=True)
         subprocess.run([tool, "verify", source], check=True)
         public, first, update = local_sets(desk, tool, source)
@@ -149,30 +150,55 @@ def exercise(desk, url, args):
         record["activations"].append({"set": digest, "seconds": round(time.monotonic() - start, 3)})
         return target
 
-    def launch():
+    settings = desk.ipc("get_settings")["settings"]
+    preferred = args.engine or settings["browser"].get("engine", "ladybird")
+    visits = {}
+
+    def launch(version):
+        manifest = json.loads((version / "Browser.json").read_bytes())
+        legacy = manifest["format"] == 1
+        available = ["ladybird"] if legacy else [entry["id"] for entry in manifest["backends"]]
+        if args.engine and args.engine not in available:
+            raise RuntimeError(f"{version.name} does not include {args.engine}")
+        engine = preferred if preferred in available else available[0]
         options = []
-        if public and (not args.packages or current.resolve(strict=True) == first):
+        if current.resolve(strict=True) != version:
+            raise RuntimeError("Browser's active version changed before launch")
+        if public and (not args.packages or version == first):
             options.append("OLO_BROWSER_ENGINE_DEV_KEY=" + public)
-        desk.command("run", *options, current / "bin/olo-browser")
+        # Older Ladybird releases predate --engine. A recent Ladybird-only
+        # set uses the same manifest format but reads the desktop setting.
+        if legacy and settings["browser"].get("engine") == "chromium":
+            settings["browser"]["engine"] = "ladybird"
+            if desk.ipc("set_settings", settings=settings)["type"] != "ok":
+                raise RuntimeError("Could not select Ladybird on the test desktop")
+        selection = [] if legacy else ["--engine", engine]
+        desk.command("run", *options, current / "bin/olo-browser", *selection)
         window = until(lambda: desk.mapped(desk.window()), 45)
         until(lambda: desk.control("Address"))
-        return window
+        return window, engine
 
-    def visit(win, version, count):
+    def visit(opened, version, count):
+        win, engine = opened
+        # An engine present in only one version must start with its own
+        # empty store. Rolling back must recover the previous engine's data.
+        visits[engine] = visits.get(engine, 0) + 1
         if count == 1 and not args.packages:
             stop_while_checking(desk, url, args.destination)
-        elif count == 2:
+        elif engine == "ladybird" and visits[engine] == 2:
             overlap_close(desk, url, home / "Profile/data/Ladybird.db")
         else:
             desk.navigate(url)
-        desk.wait_title(f"Visit {count}", 45)
+        desk.wait_title(f"Visit {visits[engine]}", 45)
+        backend["check_worker"](desk, win["pid"], engine, package=version)
         tree = desk.sample(win["pid"])["tree"]
         executables = {Path("/proc", str(pid), "exe").resolve(strict=True) for pid in tree}
-        expected = [version / path for path in ("bin/olo-browser", "bin/olo-browser-engine", "libexec/ladybird-hub")]
+        helper = "lib/chromium/olo-cef" if engine == "chromium" else "libexec/ladybird-hub"
+        expected = [version / path for path in ("bin/olo-browser", backend["ENGINES"][engine][0], helper)]
         missing = [str(p.relative_to(version)) for p in expected if p not in executables]
         if missing or any(not p.is_relative_to(version) for p in executables):
             raise RuntimeError(f"Visit {count} mixed versions. Missing from the running set: {missing}")
-        print(f"Visit {count} used {len(tree)} processes from {version.name}", flush=True)
+        print(f"Visit {count} used {engine} and {len(tree)} processes from {version.name}", flush=True)
         pidfd = os.pidfd_open(win["pid"])
         try:
             assert desk.ipc("close", id=win["id"])["type"] == "ok"
@@ -183,8 +209,8 @@ def exercise(desk, url, args):
         until(lambda: not in_use(version))
 
     first = activate(prior, first)
-    win = launch()
-    assert desk.sample(win["pid"])["processes"] == 1
+    opened = launch(first)
+    assert desk.sample(opened[0]["pid"])["processes"] == 1
     if not args.packages:
         signature = update / "Browser.sig"
         valid = signature.read_bytes()
@@ -197,20 +223,22 @@ def exercise(desk, url, args):
     assert first != second
     if not in_use(first) or in_use(second):
         raise RuntimeError("An update could retire the open Start Page's files")
-    visit(win, first, 1)
-    visit(launch(), second, 2)
+    visit(opened, first, 1)
+    visit(launch(second), second, 2)
     if activate(prior, first) != first:
         raise RuntimeError("The old version did not become active again")
-    visit(launch(), first, 3)
+    visit(launch(first), first, 3)
+    record["visits"] = visits
     (args.destination / "run.json").write_text(json.dumps(record, indent=2) + "\n")
-    print("Both switches kept the same local record. A partial update left the first version active.")
+    print("Each engine kept its local record. A partial update left the first version active.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--engine", choices=backend["ENGINES"], help="Require this engine in both versions")
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--tool", type=Path, default=HERE.parents[1] / "target/debug/olo-browser-package")
+    group.add_argument("--tool", type=Path, help="Override the package tool from the test desktop's build")
     group.add_argument("--packages", nargs=4, type=Path, metavar=("OLD_TOOL", "OLD_SET", "NEW_TOOL", "NEW_SET"),
                        help="Run runtime-check, then switch between the two verified versions")
     args = parser.parse_args()

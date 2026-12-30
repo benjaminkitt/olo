@@ -1,0 +1,255 @@
+diff --git a/third_party/blink/renderer/modules/credentialmanagement/credential_manager_proxy.h b/third_party/blink/renderer/modules/credentialmanagement/credential_manager_proxy.h
+--- a/third_party/blink/renderer/modules/credentialmanagement/credential_manager_proxy.h
++++ b/third_party/blink/renderer/modules/credentialmanagement/credential_manager_proxy.h
+@@ -4,6 +4,8 @@
+
+ #ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_CREDENTIALMANAGEMENT_CREDENTIAL_MANAGER_PROXY_H_
+ #define THIRD_PARTY_BLINK_RENDERER_MODULES_CREDENTIALMANAGEMENT_CREDENTIAL_MANAGER_PROXY_H_
++
++#include <stdint.h>
+
+ #include "base/functional/callback_forward.h"
+ #include "third_party/blink/public/mojom/credentialmanagement/credential_manager.mojom-blink.h"
+@@ -18,6 +20,7 @@
+ #include "third_party/blink/renderer/platform/mojo/heap_mojo_remote.h"
+ #include "third_party/blink/renderer/platform/mojo/heap_mojo_wrapper_mode.h"
+ #include "third_party/blink/renderer/platform/supplementable.h"
++#include "third_party/blink/renderer/platform/wtf/hash_map.h"
+
+ namespace blink {
+
+@@ -47,6 +50,11 @@
+
+   mojom::blink::Authenticator* Authenticator();
+
++  // Run the returned closure when the browser replies, before settling
++  // the page's promise. Cancel() has no request ID on this Mojo pipe.
++  base::OnceClosure TrackAuthenticatorRequest(uint64_t* abort_id);
++  void AbortAuthenticatorRequest(uint64_t id);
++
+   mojom::blink::WebOTPService* WebOTPService();
+
+   payments::mojom::blink::SecurePaymentConfirmationService*
+@@ -72,6 +80,12 @@
+   void OnFederatedRequestServiceConnectionError();
+   void OnDigitalIdentityRequestConnectionError();
+
++  void FinishAuthenticatorRequest(uint64_t id);
++  void SendPendingAbort();
++  uint64_t last_request_ = 0;
++  // Each unresolved get or create maps to whether its signal fired.
++  HashMap<uint64_t, bool> authenticator_requests_;
++
+   HeapMojoRemote<mojom::blink::Authenticator> authenticator_;
+   HeapMojoRemote<mojom::blink::CredentialManager> credential_manager_;
+   HeapMojoRemote<mojom::blink::WebOTPService> webotp_service_;
+diff --git a/third_party/blink/renderer/modules/credentialmanagement/credential_manager_proxy.cc b/third_party/blink/renderer/modules/credentialmanagement/credential_manager_proxy.cc
+--- a/third_party/blink/renderer/modules/credentialmanagement/credential_manager_proxy.cc
++++ b/third_party/blink/renderer/modules/credentialmanagement/credential_manager_proxy.cc
+@@ -4,6 +4,7 @@
+
+ #include "third_party/blink/renderer/modules/credentialmanagement/credential_manager_proxy.h"
+
++#include "base/functional/callback.h"
+ #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
+@@ -43,6 +44,53 @@
+             frame->GetTaskRunner(TaskType::kUserInteraction)));
+   }
+   return authenticator_.get();
++}
++
++base::OnceClosure CredentialManagerProxy::TrackAuthenticatorRequest(
++    uint64_t* abort_id) {
++  const uint64_t id = ++last_request_;
++  authenticator_requests_.insert(id, false);
++  if (abort_id) {
++    *abort_id = id;
++  }
++  return BindOnce(&CredentialManagerProxy::FinishAuthenticatorRequest,
++                  WrapWeakPersistent(this), id);
++}
++
++void CredentialManagerProxy::AbortAuthenticatorRequest(uint64_t id) {
++  // Secure payment confirmation uses another service. Keep its legacy
++  // cancellation from reaching a concurrent WebAuthn operation.
++  if (!id) {
++    if (authenticator_requests_.empty()) {
++      Authenticator()->Cancel();
++    }
++    return;
++  }
++  auto it = authenticator_requests_.find(id);
++  if (it != authenticator_requests_.end()) {
++    it->value = true;
++    SendPendingAbort();
++  }
++}
++
++void CredentialManagerProxy::FinishAuthenticatorRequest(uint64_t id) {
++  authenticator_requests_.erase(id);
++  SendPendingAbort();
++}
++
++void CredentialManagerProxy::SendPendingAbort() {
++  // The browser keeps at most one request on this pipe. Before accepting a
++  // replacement it replies to the old request. Otherwise it immediately
++  // rejects the new one. Wait for those replies so a signal fired in the
++  // same script turn can only cancel its own request.
++  if (authenticator_requests_.size() != 1 || !authenticator_.is_bound()) {
++    return;
++  }
++  auto& aborted = authenticator_requests_.begin()->value;
++  if (aborted) {
++    aborted = false;
++    authenticator_->Cancel();
++  }
+ }
+
+ mojom::blink::WebOTPService* CredentialManagerProxy::WebOTPService() {
+diff --git a/third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.cc b/third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.cc
+--- a/third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.cc
++++ b/third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.cc
+@@ -8,6 +8,7 @@
+ #include <optional>
+ #include <utility>
+
++#include "base/functional/callback.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/notreached.h"
+ #include "base/types/expected.h"
+@@ -617,6 +618,7 @@
+ }
+
+ void OnMakePublicKeyCredentialComplete(
++    base::OnceClosure finish_request,
+     std::unique_ptr<ScopedPromiseResolver> scoped_resolver,
+     std::unique_ptr<ScopedAbortState> scoped_abort_state,
+     FrameOrWorkerScheduler::SchedulingAffectingFeatureHandle feature_handle,
+@@ -626,6 +628,9 @@
+     AuthenticatorStatus status,
+     MakeCredentialAuthenticatorResponsePtr credential,
+     WebAuthnDOMExceptionDetailsPtr dom_exception_details) {
++  if (finish_request) {
++    std::move(finish_request).Run();
++  }
+   auto* resolver =
+       scoped_resolver->Release()->DowncastTo<IDLNullable<Credential>>();
+   AssertSecurityRequirementsBeforeResponse(resolver, required_origin_type);
+@@ -745,8 +750,8 @@
+     credential = nullptr;
+   }
+   OnMakePublicKeyCredentialComplete(
+-      std::move(scoped_resolver), std::move(scoped_abort_state),
+-      std::move(feature_handle),
++      base::OnceClosure(), std::move(scoped_resolver),
++      std::move(scoped_abort_state), std::move(feature_handle),
+       RequiredOriginType::kSecureWithPaymentOrCreateCredentialPermissionPolicy,
+       /*is_rk_required=*/false, Mediation::MODAL, status, std::move(credential),
+       /*dom_exception_details=*/nullptr);
+@@ -866,11 +871,15 @@
+ }
+
+ void OnAuthenticatorGetCredentialComplete(
++    base::OnceClosure finish_request,
+     std::unique_ptr<ScopedPromiseResolver> scoped_resolver,
+     std::unique_ptr<ScopedAbortState> scoped_abort_state,
+     FrameOrWorkerScheduler::SchedulingAffectingFeatureHandle feature_handle,
+     Mediation mediation,
+     mojom::blink::GetCredentialResponsePtr get_credential_response) {
++  if (finish_request) {
++    std::move(finish_request).Run();
++  }
+   if (!get_credential_response) {
+     return;
+   }
+@@ -1515,15 +1524,20 @@
+       : script_state_(script_state) {}
+   ~PublicKeyRequestAbortAlgorithm() override = default;
+
++  static base::OnceClosure Track(ScriptState* state,
++                                 PublicKeyRequestAbortAlgorithm* algorithm) {
++    return CredentialManagerProxy::From(state)->TrackAuthenticatorRequest(
++        algorithm ? &algorithm->request_id_ : nullptr);
++  }
++
+   // Abort an ongoing PublicKeyCredential create() or get() operation.
+   void Run() override {
+     if (!script_state_->ContextIsValid()) {
+       return;
+     }
+
+-    auto* authenticator =
+-        CredentialManagerProxy::From(script_state_)->Authenticator();
+-    authenticator->Cancel();
++    auto* proxy = CredentialManagerProxy::From(script_state_);
++    proxy->AbortAuthenticatorRequest(request_id_);
+   }
+
+   void Trace(Visitor* visitor) const override {
+@@ -1533,6 +1547,7 @@
+
+  private:
+   Member<ScriptState> script_state_;
++  uint64_t request_id_ = 0;
+ };
+
+ CredentialsContainer* AuthenticationCredentialsContainer::credentials(
+@@ -1996,9 +2011,11 @@
+   }
+
+   std::unique_ptr<ScopedAbortState> scoped_abort_state = nullptr;
++  PublicKeyRequestAbortAlgorithm* abort_algorithm = nullptr;
+   if (auto* signal = options->getSignalOr(nullptr)) {
+-    auto* handle = signal->AddAlgorithm(
+-        MakeGarbageCollected<PublicKeyRequestAbortAlgorithm>(script_state));
++    abort_algorithm =
++        MakeGarbageCollected<PublicKeyRequestAbortAlgorithm>(script_state);
++    auto* handle = signal->AddAlgorithm(abort_algorithm);
+     scoped_abort_state = std::make_unique<ScopedAbortState>(signal, handle);
+   }
+
+@@ -2142,9 +2159,11 @@
+       mediation = Mediation::CONDITIONAL;
+       mojo_options->is_conditional = true;
+     }
++    auto finish_request =
++        PublicKeyRequestAbortAlgorithm::Track(script_state, abort_algorithm);
+     authenticator->MakeCredential(
+         std::move(mojo_options),
+-        BindOnce(&OnMakePublicKeyCredentialComplete,
++        blink::BindOnce(&OnMakePublicKeyCredentialComplete, std::move(finish_request),
+                  std::make_unique<ScopedPromiseResolver>(
+                      resolver,
+                      ScopedPromiseResolver::ConnectionType::kAuthenticator),
+@@ -2205,9 +2224,11 @@
+   ExecutionContext* context = ExecutionContext::From(script_state);
+
+   std::unique_ptr<ScopedAbortState> scoped_abort_state = nullptr;
++  PublicKeyRequestAbortAlgorithm* abort_algorithm = nullptr;
+   if (auto* signal = options->getSignalOr(nullptr)) {
+-    auto* handle = signal->AddAlgorithm(
+-        MakeGarbageCollected<PublicKeyRequestAbortAlgorithm>(script_state));
++    abort_algorithm =
++        MakeGarbageCollected<PublicKeyRequestAbortAlgorithm>(script_state);
++    auto* handle = signal->AddAlgorithm(abort_algorithm);
+     scoped_abort_state = std::make_unique<ScopedAbortState>(signal, handle);
+   }
+   if (options->mediation() ==
+@@ -2428,11 +2449,13 @@
+
+   auto* authenticator =
+       CredentialManagerProxy::From(script_state)->Authenticator();
++  auto finish_request =
++      PublicKeyRequestAbortAlgorithm::Track(script_state, abort_algorithm);
+   get_credential_options->password = options->password();
+   authenticator->GetCredential(
+       std::move(get_credential_options),
+-      BindOnce(
+-          &OnAuthenticatorGetCredentialComplete,
++      blink::BindOnce(
++          &OnAuthenticatorGetCredentialComplete, std::move(finish_request),
+           std::make_unique<ScopedPromiseResolver>(
+               resolver, ScopedPromiseResolver::ConnectionType::kAuthenticator),
+           std::move(scoped_abort_state),

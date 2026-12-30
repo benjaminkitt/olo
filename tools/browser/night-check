@@ -1,0 +1,302 @@
+#!/usr/bin/python3
+"""Check text, images and video through live changes of Browser's page colors."""
+
+import argparse
+import os
+from pathlib import Path
+import runpy
+import shutil
+import socket
+
+from PIL import Image, ImageStat
+
+backend = runpy.run_path(Path(__file__).with_name("backend-check"))
+desktop = backend["desktop"]
+until = desktop["until"]
+MEDIA = ("image", "texture", "video")
+PAPER = ("article", "field", "frame")
+MIN_CONTRAST = {"button": 4.5, "link": 3, "logo": 3}
+
+PAGE = """<!doctype html><meta charset=utf-8><title>Loading notebook</title>
+<style>
+html { background:PAPER; color:INK; font:20px/1.4 sans-serif }
+body { margin:0 }
+h1,p,input,iframe,aside,img,canvas,video { position:absolute; margin:0; left:36px; box-sizing:border-box }
+h1 { top:24px; font-size:34px }
+p { top:86px; width:485px }
+input { top:190px; width:440px; height:62px; padding:10px; font:bold 24px sans-serif;
+        border:2px solid #617285; background:PAPER; color:INK }
+iframe { top:276px; width:480px; height:72px; border:none }
+.survey,.route { position:absolute; top:354px; font:bold 22px/52px sans-serif }
+.survey { left:36px; width:188px; padding-left:20px; color:#090909; background:#ffca28; text-decoration:none }
+.route { left:272px; color:ANCHOR }
+aside { top:430px; background:#ffd081; color:#241500; padding:16px; width:440px }
+img,canvas,video { left:600px; width:288px; height:162px }
+img { top:24px } canvas { top:198px } video { top:372px }
+.logo { left:492px; top:16px; width:64px; height:64px }
+</style>
+<header><h1>Field notebook</h1>
+<a href="/white"><img class="logo" src="/MARK.svg" alt="Trail logo"></a></header>
+<p>From the west ridge we could see the last snow along the river. The lower trail was clear.</p>
+<input aria-label="Trail" value="West ridge">
+<iframe src="FRAME"></iframe>
+<a class="survey" href="/dark">Open survey</a>
+<a class="route" href="/white">Trail notes</a>
+<aside>Next survey at dawn</aside>
+<img src="/chart.svg" alt="Temperature readings">
+<canvas width=288 height=162></canvas>
+<video playsinline muted preload=auto src="/ridge.webm"></video>
+<script>
+const ctx = document.querySelector('canvas').getContext('2d')
+for (let y = 0; y < 7; ++y) for (let x = 0; x < 12; ++x) {
+    ctx.fillStyle = (x + y) % 2 ? '#172535' : 'white'
+    ctx.fillRect(x * 24, y * 24, 24, 24)
+}
+const movie = document.querySelector('video')
+const scheme = matchMedia('(prefers-color-scheme: dark)')
+const report = () => document.title = 'Notebook ' + (scheme.matches ? 'dark' : 'light')
+movie.onended = () => {
+    if (movie.videoWidth !== 3840 || movie.videoHeight !== 2160) return
+    scheme.onchange = report
+    report()
+}
+onload = () => document.title = 'Ready to play'
+document.onclick = () => movie.play().catch(() => document.title = 'Video failed')
+</script>"""
+
+FRAME = """<!doctype html><style>
+html { background:PAPER; color:INK; font:bold 26px/40px sans-serif }
+body { margin:16px }
+</style>River gauge"""
+
+CHART = b"""<svg xmlns="http://www.w3.org/2000/svg" width="288" height="162">
+<rect width="288" height="162" fill="white"/>
+<rect x="24" y="35" width="104" height="103" fill="#e23020"/>
+<rect x="160" y="74" width="104" height="64" fill="#2458df"/></svg>"""
+
+LOGO = b"""<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
+<circle cx="32" cy="32" r="26" stroke="INK" stroke-width="10" fill="none"/>
+<path d="M10 43L25 18L34 31L41 24L54 43Z" fill="INK"/></svg>"""
+
+
+class Notebook(backend["fixture"]["Site"]):
+    def do_GET(self):
+        if self.path == "/chart.svg":
+            return self.send(CHART, "image/svg+xml")
+        if self.path in ("/trail.svg", "/snow.svg"):
+            return self.send(LOGO.replace(b"INK", b"#090909" if self.path == "/trail.svg" else b"#f6f8fb"), "image/svg+xml")
+        if self.path == "/ridge.webm":
+            return self.send(self.server.video, "video/webm")
+        if self.path in ("/white", "/dark", "/frame/white", "/frame/dark"):
+            self.server.loads += 1
+            dark = self.path.endswith("dark")
+            page = FRAME if self.path.startswith("/frame/") else PAGE.replace("FRAME", self.server.peer + "/frame" + self.path)
+            page = page.replace("MARK", "snow" if dark else "trail").replace("ANCHOR", "#85d8ff" if dark else "#156586")
+            ink, paper = ("#f6f8fb", "#162435") if dark else ("#162435", "white")
+            return self.send(page.replace("INK", ink).replace("PAPER", paper).encode(), headers={"Cache-Control": "no-store"})
+        self.send_error(404)
+
+
+def luminance(rgb):
+    def linear(x):
+        x /= 255
+        return x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4
+
+    r, g, b = map(linear, rgb)
+    return .2126 * r + .7152 * g + .0722 * b
+
+
+def contrast(a, b):
+    low, high = sorted((luminance(a), luminance(b)))
+    return (high + .05) / (low + .05)
+
+
+def sample(path, origin, scale):
+    def box(x, y, w, h):
+        return tuple(round((a + b) * scale) for a, b in zip(origin * 2, (x, y, x + w, y + h)))
+
+    with Image.open(path) as screen:
+        def rgb(x, y):
+            patch = screen.crop(box(x - 3, y - 3, 7, 7)).convert("RGB")
+            return tuple(round(channel) for channel in ImageStat.Stat(patch).mean)
+
+        def text_contrast(paper, bounds):
+            # The crop contains only text and its background. Measuring
+            # the solid strokes works for either light or dark lettering.
+            text = screen.crop(bounds).convert("RGB")
+            colors = text.getcolors(text.width * text.height)
+            return round(max(contrast(paper, color) for _, color in colors), 2)
+
+        result = {"file": path.name}
+        for key, x, y in (("article", 36, 24), ("field", 50, 201), ("frame", 52, 292)):
+            paper = rgb(420, y + 20)
+            result[key] = sum(paper) // 3
+            result[key + "_contrast"] = text_contrast(paper, box(x, y, 282, 40))
+        # Regression fixture for dark lettering lost on a saturated yellow button.
+        button = rgb(227, 380)
+        result["button"] = button
+        result["button_contrast"] = text_contrast(button, box(54, 360, 153, 40))
+        result["link_contrast"] = text_contrast(rgb(450, 380), box(272, 360, 158, 40))
+        cutout = rgb(524, 32)
+        result["logo_contrast"] = round(contrast(rgb(524, 22), cutout), 2)
+        result["logo_background_delta"] = max(abs(a - b) for a, b in zip(cutout, rgb(420, 44)))
+        for key, x, y in (("image", 744, 52), ("texture", 612, 210), ("shadow", 636, 210),
+                          ("video", 658, 442), ("ridge", 830, 442)):
+            result[key] = sum(rgb(x, y)) // 3
+        result.update(red=rgb(665, 124), blue=rgb(805, 124), accent=rgb(430, 460))
+        return result
+
+
+def readable(s, dark, authored):
+    if s["logo_background_delta"] > 4 or any(s[key + "_contrast"] < ratio for key, ratio in MIN_CONTRAST.items()):
+        return False
+    for key in PAPER:
+        if s[key + "_contrast"] < 4.5 or (s[key] > 110 if dark or authored else s[key] < 235):
+            return False
+    r, b, a = s["red"], s["blue"], s["accent"]
+    return (r[0] > max(r[1:]) + 50 and b[2] > max(b[:2]) + 50 and
+            s["texture"] > s["shadow"] + 75 and s["video"] > s["ridge"] + 30 and
+            (not authored or a[0] > a[1] > a[2] and a[0] > 125))
+
+
+def check_transition(frames, label):
+    # A site exception changes the expected paper, but its links still
+    # need to be legible on every frame, including the first and last.
+    minimums = {}
+    for key, ratio in MIN_CONTRAST.items():
+        frame = min(frames, key=lambda s: s[key + "_contrast"])
+        measured = frame[key + "_contrast"]
+        if measured < ratio:
+            raise AssertionError(f"{label}/{frame['file']} has {key} contrast {measured}:1, below {ratio}:1")
+        minimums[key + "_minimum"] = measured
+
+    # A bright intermediate page can disappear before a normal screenshot.
+    # Allow the controls and the page to finish on different frames.
+    for key in PAPER + MEDIA:
+        values = [frame[key] for frame in frames]
+        level = values[0]
+        dimming = values[-1] <= level
+        for frame, value in zip(frames, values):
+            if (value - level if dimming else level - value) > 8:
+                raise AssertionError(f"{label}/{frame['file']} flashed in {key}. Levels {values}")
+            level = min(value, level) if dimming else max(value, level)
+    return minimums
+
+
+def theme(desk, mode):
+    settings = desk.ipc("get_settings")["settings"]
+    settings["appearance"]["theme"] = "light" if mode == "light" else "dark"
+    settings["appearance"]["night_light"]["mode"] = "on" if mode == "night" else "off"
+    settings["browser"]["auto_dark"] = True
+    if desk.ipc("set_settings", settings=settings)["type"] != "ok":
+        raise RuntimeError(f"Could not switch the desktop to {mode}")
+
+
+def exercise(desk, site, args, article):
+    url = f"http://127.0.0.1:{site.server_port}/{article}"
+    if article == "white":
+        desk.launch("--engine", args.engine, url)
+    else:
+        desk.navigate(url)
+    desk.wait_title("Ready to play", 45)
+    until(lambda: desk.control("Reload"))
+    area = until(lambda: next((n for n in desk.nodes() if n["role"] == "Document"), None))
+    content = desk.window()["content"]
+    origin = tuple(content[k] + area[k] for k in ("x", "y"))
+    desk.point(area["x"] + 430, area["y"] + 60)
+    desk.wait_title("Notebook light")
+    backend["check_worker"](desk, desk.window()["pid"], args.engine)
+    authored = article == "dark"
+    folder = args.destination / article
+    folder.mkdir()
+    baseline = folder / "light.png"
+
+    light = None
+
+    def day():
+        nonlocal light
+        if desk.ipc("screenshot", path=str(baseline))["type"] != "ok":
+            raise RuntimeError("Could not capture the light page")
+        light = sample(baseline, origin, args.scale)
+        return readable(light, False, authored) and min(light[k] for k in MEDIA) > 190
+
+    try:
+        until(day)
+    except TimeoutError:
+        raise TimeoutError(f"{article} did not show its light page. Last sample {light}") from None
+    print(article, "light", light, flush=True)
+
+    def switch(label, expected, change):
+        # app_server can still be writing a frame when this desktop
+        # closes. Keep only the complete frames we actually measured.
+        trace = desk.directory / article / label
+        output = folder / label
+        output.mkdir()
+        if desk.ipc("record", path=str(trace), frames=96)["type"] != "ok":
+            raise RuntimeError("Could not record the test display")
+        frames = []
+
+        def latest():
+            for path in sorted(trace.glob("*.png")):
+                if path.stat().st_size < 12:
+                    return None
+                with path.open("rb") as png:
+                    png.seek(-12, os.SEEK_END)
+                    if png.read() != bytes.fromhex("00000000 49454e44 ae426082"):  # PNG IEND
+                        return None
+                frames.append(sample(path, origin, args.scale))
+                shutil.move(path, output / path.name)
+            return frames[-1] if frames else None
+
+        until(latest)
+        change()
+        desk.wait_title("Notebook " + ("light" if label == "restored" else "dark"))
+        try:
+            result = until(lambda: (s := latest()) and expected(s) and s)
+        except TimeoutError:
+            raise TimeoutError(f"{article} did not reach {label}. Last sample {frames[-1]}") from None
+        result.update(check_transition(frames, f"{article}/{label}"))
+        print(article, label, len(frames), "distinct frames", result, flush=True)
+        return result
+
+    def dimmer(before):
+        return lambda s: readable(s, True, authored) and all(light[k] * .45 < s[k] < before[k] - 10 for k in MEDIA)
+
+    def matches(reference):
+        return lambda s: readable(s, reference is not light, authored) and all(
+            abs(s[k] - reference[k]) <= 4 for k in PAPER + MEDIA)
+
+    def toggle():
+        if not desk.ask(invoke="darken-site")["ok"]:
+            raise RuntimeError("Browser refused Darken This Site")
+
+    dark = switch("dark", dimmer(light), lambda: theme(desk, "dark"))
+    night = switch("night", dimmer(dark), lambda: theme(desk, "night"))
+    switch("excluded", matches(light), toggle)
+    switch("included", matches(night), toggle)
+    switch("dark-again", matches(dark), lambda: theme(desk, "dark"))
+    switch("restored", matches(light), lambda: theme(desk, "light"))
+    # End the last trace before navigating away from this document.
+    desk.ipc("record", path=str(desk.directory / "end"), frames=1)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("destination", type=Path)
+    cli.add_argument("--engine", required=True, choices=backend["ENGINES"])
+    cli.add_argument("--scale", type=float, choices=(1, 1.25, 1.5, 1.75, 2), default=1)
+    args = cli.parse_args()
+    args.destination = args.destination.resolve()
+    args.destination.mkdir(parents=True)
+    source = Path(os.environ.get("OLO_LADYBIRD_SRC") or Path(os.environ["TMPDIR"]) / "ladybird")
+    size = f"{round(1280 * args.scale)}x{round(800 * args.scale)}"
+    socket.setdefaulttimeout(10)
+    with backend["cache"]["origins"](2, Notebook) as (site, peer), desktop["private"](size, "--scale", str(args.scale)) as desk:
+        site.video = (source / "Tests/LibMedia/vp9_4k.webm").read_bytes()
+        site.peer = f"http://127.0.0.2:{peer.server_port}"
+        theme(desk, "light")
+        for article in ("white", "dark"):
+            exercise(desk, site, args, article)
+        if (site.loads, peer.loads) != (2, 2):
+            raise AssertionError(f"Theme switches reloaded a document. Visits {site.loads}, frames {peer.loads}")
+        backend["cache"]["close"](desk)

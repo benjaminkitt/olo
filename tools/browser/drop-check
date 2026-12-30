@@ -8,7 +8,8 @@ from pathlib import Path
 import runpy
 import threading
 
-helpers = runpy.run_path(Path(__file__).with_name("desktop.py"))
+backend = runpy.run_path(Path(__file__).with_name("backend-check"))
+helpers = backend["desktop"]
 until = helpers["until"]
 
 PAGE = """<!doctype html><meta charset=utf-8><title>Field archive</title>
@@ -28,6 +29,7 @@ button { padding:6px 12px }
 <p id=result></p>
 <script>
 const seen = [];
+const trusted = __TRUSTED__;
 let reports = [], error = "", frame, droppedFiles;
 const reject = message => { error = document.title = message; };
 const status = title => document.title = title;
@@ -56,7 +58,7 @@ editAttachments();
 for (const type of ["dragenter", "dragover", "drop"])
   box.addEventListener(type, event => {
     event.preventDefault();
-    if (!event.isTrusted) return reject("Untrusted drag");
+    if (event.isTrusted !== trusted) return reject("Wrong drag event trust");
     seen.push(type);
     if (type !== "drop") {
       if (event.dataTransfer.files.length) reject("Premature transfer");
@@ -71,6 +73,14 @@ for (const type of ["dragenter", "dragover", "drop"])
   });
 chooser.onchange = () => {
   reports = [...chooser.files];
+  if (!trusted) box.addEventListener("dragenter", () => {
+    const overlay = document.createElement("div");
+    overlay.style = "position:absolute;inset:0;background:white";
+    overlay.textContent = "Filing closed";
+    box.style.position = "relative";
+    box.append(overlay);
+    status("Covered");
+  }, {once:true});
   status("Chosen " + reports.length);
 };
 read.onclick = async () => {
@@ -98,7 +108,7 @@ fetch("/cover").then(reply => {
   window.onmessage = event => {
     if (event.source !== frame.contentWindow) return;
     if (event.data === "ready") return status("Frame ready");
-    status(!event.data && seen.length === 3 ? "Frame empty" : "Unexpected drop");
+    status(!event.data && seen.length === (trusted ? 3 : 4) ? "Frame empty" : "Unexpected drop");
   };
   box.replaceChildren(frame);
   box.style.padding = "0";
@@ -117,7 +127,7 @@ class Site(BaseHTTPRequestHandler):
             self.end_headers()
             return
         if self.path == "/":
-            data = PAGE
+            data = PAGE.replace(b"__TRUSTED__", b"true" if self.server.engine == "ladybird" else b"false")
         elif self.path == "/embedded":
             data = b"""<!doctype html><title>Filing desk</title>
 <style>body{margin:0}iframe{width:600px;height:140px;border:0;display:block}</style>
@@ -188,7 +198,7 @@ def open_by_drop(desk, site, folder):
     source.mkdir()
     for name, text in (("ridge.html", "<!doctype html><title>Ridge</title>"), ("south.html", "<!doctype html><title>South</title>"), ("notes.txt", "Clear")):
         (source / name).write_text(text)
-    desk.launch()
+    desk.launch("--engine", site.engine)
     until(lambda: any(n.get("name") == "Start Page" for n in desk.nodes()))
 
     def tracker():
@@ -249,8 +259,9 @@ def exercise(desk, site, folder):
     second.write_text("Fête 🌙")
     for path in (first, second):
         os.utime(path, (1720000000, 1720000000))
-    window = desk.launch(origin + "/", env={"XDG_CONFIG_HOME": str(config)})
-    desk.wait_title("Field archive")
+    window = desk.launch("--engine", site.engine, origin + "/", env={"XDG_CONFIG_HOME": str(config)})
+    desk.wait_title("Field archive", 45)
+    backend["check_worker"](desk, window["pid"], site.engine)
     assert window["output"] == "HEADLESS-1"
     page = until(lambda: next((n for n in desk.nodes() if n["role"] == "Document"), None))
     top = round(page["y"])
@@ -310,7 +321,8 @@ def exercise(desk, site, folder):
     desk.point(100, top + 325)
     desk.wait_title("June report.txt Crescent, Ridge notes.txt Fête 🌙")
     desk.still(folder / "received.png")
-    print("Both dropped reports kept their original contents after a local edit.")
+    delivery = "trusted" if site.engine == "ladybird" else "synthetic"
+    print(f"Both reports from the {delivery} drop kept their original contents after a local edit.")
 
     drag(274, "picker.png")
     desk.point(94, 81)
@@ -319,6 +331,14 @@ def exercise(desk, site, folder):
     desk.point(100, top + 325)
     desk.wait_title("June report.txt Replacement")
     print("The file input received only the report selected in Browser.")
+
+    if site.engine == "chromium":
+        drag(186, "overlay.png")
+        desk.point(499, 387)
+        desk.wait_title("Covered")
+        desk.point(100, top + 325)
+        desk.wait_title("June report.txt Replacement")
+        print("Covering the drop target during dragenter stopped the transfer.")
 
     drag(186, "covered.png")
     site.cover.set()
@@ -377,9 +397,11 @@ def exercise(desk, site, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--engine", choices=backend["ENGINES"], default="ladybird")
     args = parser.parse_args()
     args.destination.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site, ThreadingHTTPServer(("127.0.0.2", 0), Site) as peer:
+        site.engine = peer.engine = args.engine
         site.peer = peer.server_port
         site.move = peer.move = threading.Event()
         site.swap = threading.Event()

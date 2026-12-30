@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Build extra FFmpeg decoders for Ladybird in TMPDIR and write a new component."""
+
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from urllib.request import urlopen
+
+VERSION = "9.0.2"
+ARCHIVE = f"ffmpeg-ffmpeg-n{VERSION}.tar.gz"
+URL = f"https://github.com/ffmpeg/ffmpeg/archive/n{VERSION}.tar.gz"
+SHA256 = "6e374ed621e48faa40639307dff48ba6fe574a509977956d2cce9669b7cc27e9"
+DECODERS = "h264,hevc,aac,aac_latm,mp3"
+PARSERS = "h264,hevc,aac,aac_latm,mpegaudio"
+FLAGS = [
+    "--disable-autodetect", "--disable-everything", "--disable-static", "--enable-shared",
+    "--disable-programs", "--disable-doc", "--disable-debug", "--disable-avformat",
+    "--disable-avdevice", "--disable-avfilter", "--disable-swscale",
+    f"--enable-decoder={DECODERS}", f"--enable-parser={PARSERS}", "--enable-pic",
+]
+CODEC = "libavcodec.so.63"
+UTIL = "libavutil.so.61"
+RESAMPLE = "libswresample.so.7"
+LICENSES = Path("share/licenses/FFmpeg")
+NOTICES = ("LICENSE.md", "COPYING.LGPLv2.1")
+MANIFEST = "Codecs.json"
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def source(work):
+    # Use the pristine archive from vcpkg, before Ladybird renames its libraries.
+    checkout = os.environ.get("OLO_LADYBIRD_SRC") or work.parent / "ladybird"
+    cached = Path(checkout) / "Build/vcpkg/downloads" / ARCHIVE
+    archive = work / ARCHIVE
+    if cached.is_file():
+        shutil.copyfile(cached, archive)
+    else:
+        print(f"Downloading {URL}", flush=True)
+        with urlopen(URL, timeout=90) as response, archive.open("wb") as stream:
+            shutil.copyfileobj(response, stream)
+    if digest(archive) != SHA256:
+        raise SystemExit(f"Wrong SHA-256 for {ARCHIVE}")
+    with tarfile.open(archive) as tar:
+        tar.extractall(work, filter="data")
+    return work / f"FFmpeg-n{VERSION}"
+
+
+def elf(option, path):
+    return subprocess.check_output(["patchelf", option, path], text=True).strip()
+
+
+def libraries(codec):
+    needed = elf("--print-needed", codec).splitlines()
+    if UTIL not in needed:
+        raise SystemExit(f"Expected {CODEC} to link {UTIL}")
+    # Ladybird converts audio through its own libswresample-ladybird.
+    return [CODEC, UTIL] + ([RESAMPLE] if RESAMPLE in needed else [])
+
+
+def inventory(root):
+    if root.is_symlink() or not root.is_dir():
+        raise SystemExit("Expected a directory from build-codecs")
+    paths = set()
+    for path in root.rglob("*"):
+        if path.is_symlink() or not (path.is_dir() or path.is_file()) or path.stat().st_mode & 0o7000:
+            raise SystemExit(f"Unexpected codec component entry {path}")
+        if path.is_file() and path != root / MANIFEST:
+            paths.add(path.relative_to(root))
+    codec = root / "lib" / CODEC
+    libs = [Path("lib") / name for name in libraries(codec)]
+    if paths != set(libs) | {LICENSES / name for name in NOTICES}:
+        raise SystemExit("Unexpected or missing FFmpeg library or license")
+    for lib in libs:
+        path = root / lib
+        if (not path.stat().st_mode & 0o111 or elf("--print-soname", path) != lib.name
+                or elf("--print-rpath", path) != "$ORIGIN"):
+            raise SystemExit(f"Expected a relocatable {lib.name}")
+    # The release signer checks the recorded configuration without loading code.
+    binary = codec.read_bytes()
+    if DECODERS.encode() not in binary or PARSERS.encode() not in binary:
+        raise SystemExit("Rebuild the FFmpeg component with the pinned decoders and parsers")
+    return {str(path): digest(root / path) for path in paths}
+
+
+def build(work, root, jobs):
+    src = source(work)
+    env = dict(os.environ, TMPDIR=str(work), GIT_CEILING_DIRECTORIES=str(work))
+    subprocess.run(["./configure", *FLAGS], cwd=src, env=env, check=True)
+    subprocess.run(["make", f"-j{jobs}", "libavcodec/libavcodec.so"], cwd=src, env=env, check=True)
+    lib = root / "lib"
+    lib.mkdir(parents=True)
+    for name in libraries(src / "libavcodec" / CODEC):
+        target = lib / name
+        binary = src / name.partition(".")[0] / name
+        subprocess.run(["strip", "--strip-unneeded", "-o", target, binary], check=True)
+        subprocess.run(["patchelf", "--force-rpath", "--set-rpath", "$ORIGIN", target], check=True)
+        target.chmod(0o755)
+    (root / LICENSES).mkdir(parents=True)
+    for name in NOTICES:
+        shutil.copyfile(src / name, root / LICENSES / name)
+    # Probe only the libraries we just built, never a supplied component.
+    find = ctypes.CDLL(str(lib / CODEC)).avcodec_find_decoder_by_name
+    find.argtypes = [ctypes.c_char_p]
+    find.restype = ctypes.c_void_p
+    for name in DECODERS.split(","):
+        if not find(name.encode()):
+            raise SystemExit(f"FFmpeg did not build the {name} decoder")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify", action="store_true", help="Check a component offline before staging")
+    parser.add_argument("-j", "--jobs", type=int, default=min(os.cpu_count() or 1, 8))
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    output = args.output
+    builder = Path(__file__)
+    record = dict(version=VERSION, source=URL, sha256=SHA256, architecture=platform.machine(),
+                  configure=FLAGS, builder=digest(builder))
+    if args.verify:
+        record["outputs"] = inventory(output)
+        if json.loads((output / MANIFEST).read_bytes()) != record:
+            raise SystemExit("Rebuild the FFmpeg component for this architecture and source pin")
+        return
+    if args.jobs < 1 or output.exists() or output.is_symlink():
+        parser.error("Use a positive job count and a new output directory")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        root = Path(tmp).resolve() / "component"
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as work:
+            build(Path(work).resolve(), root, args.jobs)
+        record["outputs"] = inventory(root)
+        if digest(builder) != record["builder"]:
+            raise SystemExit("build-codecs changed during the build. Build again.")
+        (root / MANIFEST).write_text(json.dumps(record, sort_keys=True, indent=2) + "\n")
+        root.rename(output)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
+        raise SystemExit(str(error))

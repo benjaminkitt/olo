@@ -5,6 +5,26 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
 source "$here/revisions"
+
+# Check the native development packages before downloading Ladybird.
+# A custom SDK can supply different paths to CMake, which has the final say.
+missing=()
+command -v glslangValidator >/dev/null || missing+=("glslangValidator (glslang)")
+if ! command -v pkg-config >/dev/null; then
+    missing+=("pkg-config (pkgconf-pkg-config)")
+else
+    inc=$(pkg-config --variable=includedir vulkan 2>/dev/null || true)
+    lib=$(pkg-config --variable=libdir vulkan 2>/dev/null || true)
+    [[ -n $inc && -r "$inc/vulkan/vulkan.h" ]] || missing+=("vulkan/vulkan.h (vulkan-headers)")
+    [[ -n $lib && -r "$lib/libvulkan.so" ]] || missing+=("libvulkan.so (vulkan-loader-devel)")
+    pkg-config --exists libdrm || missing+=("libdrm (libdrm-devel)")
+    pkg-config --exists 'libva >= 1.8' 'libva-drm >= 1.8' || missing+=("libva and libva-drm (libva-devel)")
+fi
+if (( ${#missing[@]} )); then
+    printf 'Browser could not find %s on the native builder.\n' "${missing[@]}" >&2
+    if [[ ${1:-} == --check-deps ]]; then exit 1; fi
+fi
+if [[ ${1:-} == --check-deps ]]; then exit 0; fi
 src=${OLO_LADYBIRD_SRC:-"${TMPDIR:?Set TMPDIR to a build folder}/ladybird"}
 case "$src" in
     /*) ;;
@@ -85,4 +105,5 @@ cmake -S "$src" -B "$build" -G Ninja \
     -DOLO_ADAPTER="$here/adapter" -DOLO_CARGO_TARGET="$CARGO_TARGET_DIR" \
     -DRUST_CARGO="$here/engine-cargo" -DOLO_LADYBIRD_REVISION="$rev" \
     -DLAGOM_LINK_POOL_SIZE=2 "$@"
+"$here/stage-engine" --check-native "$build"
 cmake --build "$build" --target ladybird -- -k 10

@@ -1,0 +1,129 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Opening archive</title>
+<style>
+body { margin:0; background:#e4edf1 }
+input,button { position:fixed; left:10%; top:20%; font-size:22px }
+button { top:60%; width:180px }
+iframe { position:fixed; inset:0; width:100%; height:100%; border:0 }
+iframe.aside { left:75%; width:25% }
+</style>
+<input type=file id=reports accept=".txt">
+<button id=submit>Send reports</button>
+<script>
+const path = location.pathname;
+const peer = "__PEER__";
+let field = document.querySelector('#reports');
+const button = document.querySelector('#submit');
+
+function announce(title) {
+    if (parent === window) document.title = title;
+    else parent.postMessage(title, '*');
+}
+
+async function submitReports() {
+    if (!field.files.length) return announce('No files');
+    if (location.protocol === 'file:') {
+        const file = field.files[0];
+        const match = file.name === 'June report.txt' && await file.text() === 'Crescent';
+        return announce(match ? 'Read local report' : 'Unexpected local file');
+    }
+    if (path === '/folder') {
+        const files = await Promise.all(Array.from(field.files, async file =>
+            [file.webkitRelativePath, file.name, await file.text()]));
+        const response = await fetch('/reports', {method:'POST', body:JSON.stringify(files)});
+        return announce(response.ok ? 'Sent' : 'Failed');
+    }
+    const body = new FormData();
+    for (const file of field.files) {
+        const type = file.name.endsWith('.svg') ? 'image/svg+xml' : 'text/plain';
+        if (file.webkitRelativePath || file.lastModified !== 1720000000000 || file.type !== type)
+            return announce('Wrong metadata');
+        body.append('report', file);
+    }
+    const response = await fetch('/reports', {method:'POST', body});
+    announce(response.ok ? 'Sent' : 'Failed');
+}
+
+function observe(input) {
+    let inputs = 0, changes = 0;
+    input.oninput = event => { if (event.isTrusted) inputs++; };
+    input.oncancel = event => {
+        if (!event.isTrusted || inputs !== changes) return announce('Unexpected cancellation');
+        announce('Cancelled, selected ' + input.files.length + ', changes ' + changes);
+    };
+    input.onchange = event => {
+        changes++;
+        if (!event.isTrusted || inputs !== changes) return announce('Missing trusted input or change');
+        if (path === '/private') return submitReports();
+        if (path === '/scripted' && input.isConnected) return announce('Still attached');
+        announce('Attached ' + input.files.length + ', changes ' + changes);
+    };
+}
+observe(field);
+button.onclick = submitReports;
+
+function embed(url) {
+    const guest = document.createElement('iframe');
+    guest.src = url;
+    document.body.append(guest);
+    return guest;
+}
+
+if (['/same', '/cross', '/nested', '/replace', '/detach'].includes(path)) {
+    const guest = embed(path === '/same' ? '/form' : path === '/nested' ? '/cross' : peer + '/form');
+    onmessage = event => {
+        if (event.source === guest.contentWindow)
+            announce(field.files.length ? 'Unexpected parent file' : event.data);
+    };
+    if (path === '/replace' || path === '/detach') {
+        fetch('/release' + path).then(response => {
+            if (!response.ok) return;
+            if (path === '/replace') {
+                guest.src = peer + '/replacement';
+            } else {
+                guest.remove();
+                announce('Detached');
+            }
+        });
+    }
+} else {
+    if (path === '/') {
+        field.multiple = true;
+        field.accept = '.txt,image/svg+xml';
+        fetch('/release/leave').then(response => { if (response.ok) location.replace('/done') });
+    }
+    if (path === '/beside') embed(peer + '/done').className = 'aside';
+    if (path === '/scripted') {
+        const choose = document.createElement('button');
+        choose.textContent = 'Choose report';
+        choose.style.top = '20%';
+        field.replaceWith(choose);
+        choose.onclick = () => {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.txt';
+            observe(input);
+            input.addEventListener('change', () => { field = input; });
+            document.body.append(input);
+            input.click();
+            input.remove();
+        };
+    }
+    if (path === '/disable') {
+        fetch('/release/disable').then(response => {
+            if (!response.ok) return;
+            field.disabled = true;
+            fetch('/disabled');
+        });
+    }
+    if (path === '/folder') {
+        field.removeAttribute('accept');
+        field.webkitdirectory = true;
+    }
+    onload = () => requestAnimationFrame(() => {
+        if (path === '/private') fetch('/private-ready');
+        announce(path === '/replacement' ? 'Replaced' : 'Reports');
+    });
+}
+</script>

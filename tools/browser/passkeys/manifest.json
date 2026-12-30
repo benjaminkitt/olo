@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Olo Passwords",
+  "version": "1.0",
+  "key": "MCowBQYDK2VwAyEAvTVxMPNX4guZRx6G5BWkc3rIp6VF792/NUhyzt3+hq4=",
+  "permissions": ["webAuthenticationProxy"],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+  }
+}

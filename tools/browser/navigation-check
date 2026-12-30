@@ -191,6 +191,9 @@ def wake(desk, base, site, folder, method):
 
 
 def exercise(desk, base, second, dest):
+    engine = desk.ipc("get_settings")["settings"]["browser"]["engine"]
+    highlight = (255, 150, 50) if engine == "chromium" else (255, 255, 0)
+
     def find(index):
         until(lambda: any(n.get("name") == f"{index} / 2" for n in desk.nodes()))
 
@@ -202,7 +205,7 @@ def exercise(desk, base, second, dest):
             desk.shot(image)
         with Image.open(image) as frame:
             page = frame.crop((0, frame.height // 2, frame.width, frame.height)).convert("RGB")
-            highlighted = any(count > 100 and color == (255, 255, 0)
+            highlighted = any(count > 100 and color == highlight
                               for count, color in page.getcolors(page.width * page.height))
         return highlighted == expected
 
@@ -354,7 +357,8 @@ def cancel_navigation(desk, base, second, delayed, folder):
 
 
 def related_child(desk, base, site, folder):
-    """Open a tab after its document has committed but before the image finishes."""
+    """Check a child tab after its document commits and before its image arrives."""
+    chromium = desk.ipc("get_settings")["settings"]["browser"]["engine"] == "chromium"
     site.clicked, site.open_child = threading.Event(), threading.Event()
     window = desk.launch(base + "/opener")
     desk.wait_title("Trail guide")
@@ -370,14 +374,21 @@ def related_child(desk, base, site, folder):
         desk.point(170, 190)
         if not site.clicked.wait(15):
             raise TimeoutError("The opener didn't receive the click")
-        signal.pidfd_send_signal(handle, signal.SIGSTOP)
-        try:
-            until(lambda: Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "T")
+        # Ladybird creates a page in Hub before Browser binds its tab.
+        # Chromium waits for Browser to open the tab before it navigates.
+        if chromium:
             site.open_child.set()
             if not site.requested.wait(15):
-                raise TimeoutError("The child didn't ask for its image before adoption")
-        finally:
-            signal.pidfd_send_signal(handle, signal.SIGCONT)
+                raise TimeoutError("The child did not start loading its image")
+        else:
+            signal.pidfd_send_signal(handle, signal.SIGSTOP)
+            try:
+                until(lambda: Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "T")
+                site.open_child.set()
+                if not site.requested.wait(15):
+                    raise TimeoutError("The child didn't ask for its image before adoption")
+            finally:
+                signal.pidfd_send_signal(handle, signal.SIGCONT)
         desk.wait_title("Trail map")
         until(lambda: desk.control("Stop"))
         address = next(n.get("value") for n in desk.nodes() if n.get("name") == "Address")
@@ -385,6 +396,10 @@ def related_child(desk, base, site, folder):
         print("Child before its image arrived", address, enabled, flush=True)
         desk.shot(folder / "adopted.png")
         assert address == base + "/north-fork" and all(enabled.get(k) for k in ("back", "reload", "stop")), (address, enabled)
+        # Chromium skips history entries created by a script until the
+        # user has interacted with that document. Click its heading.
+        if chromium:
+            desk.point(160, 161)
         desk.button("Back")
         until(lambda: any(n.get("name") == "Address" and n.get("value") == base + "/trail-map" for n in desk.nodes()))
     finally:
@@ -398,7 +413,7 @@ def main():
     parser.add_argument("destination", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--wake", choices=["click", "keyboard"], help="measure 100 switches to sleeping tabs")
-    mode.add_argument("--related", action="store_true", help="check Back and Reload when a child commits before it gets a tab")
+    mode.add_argument("--related", action="store_true", help="check Back and Reload while a new tab waits for an image")
     args = parser.parse_args()
     if args.wake and os.environ.get("TSESSION_PROFILE") != "release":
         parser.error("Use TSESSION_PROFILE=release for wake times")

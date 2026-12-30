@@ -1,0 +1,233 @@
+#!/usr/bin/python3
+"""Drive Find, zoom, editing, tabs and links in Browser on a disposable desktop."""
+
+import argparse
+from contextlib import redirect_stdout
+from io import StringIO
+import os
+from pathlib import Path
+import runpy
+import select
+import socket
+
+backend = runpy.run_path(Path(__file__).with_name("backend-check"))
+desktop = backend["desktop"]
+until = desktop["until"]
+
+RULER = b"""<!doctype html><link rel=icon href="data:,">
+<style>body {margin:0; font:20px sans-serif}
+aside {position:fixed; left:0; top:0; bottom:0; width:200px; background:#155675}
+button {position:fixed; left:63%; top:42%; width:12%; height:16%}
+</style>"""
+
+
+class Survey(backend["fixture"]["Site"]):
+    def do_GET(self):
+        if self.path == "/guide":
+            return self.send(RULER + b"""<title>Guide</title>
+                <style>section {height:180vh; padding-left:260px}</style>
+                <aside></aside>
+                <section>Look for the old quarry.</section>
+                <section>Follow the quarry road.</section>
+                <script>
+                // Home must follow the end of the wheel animation.
+                document.addEventListener('scrollend', () => {
+                    document.title = scrollY > innerHeight / 2 ? 'Lower trail' : scrollY > 0 ? 'Reading' : 'Guide'
+                })
+                </script>""")
+        if self.path == "/notes":
+            return self.send(b"""<!doctype html><title>Notes</title><link rel=icon href="data:,">
+                <textarea style="position:fixed;left:15%;top:25%;height:50%;width:40%"></textarea>
+                <a href="/map" style="position:fixed;left:63%;top:42%;width:12%;height:16%">Map</a>
+                <script>
+                const field = document.querySelector('textarea')
+                field.onfocus = field.oninput = () => document.title = field.value ? 'Draft ' + field.value : 'Empty'
+                field.onselect = () => {
+                    if (field.value && field.selectionStart === 0 && field.selectionEnd === field.value.length)
+                        fetch('/selected/' + field.value)
+                }
+                </script>""")
+        if self.path.startswith("/selected/"):
+            self.server.selected = self.path.removeprefix("/selected/")
+            return self.send(b"")
+        if self.path == "/map":
+            self.server.loads += 1
+            return self.send(RULER + b"""<title>Map</title><aside></aside><button>Mark stop</button>
+                <script>
+                let count = 0
+                document.querySelector('button').onclick = () =>
+                    document.title = 'Stop ' + ++count + ' at ' + devicePixelRatio
+                </script>""", headers={"Cache-Control": "no-store"})
+        self.send_error(404)
+
+
+def exercise(desk, site, engine):
+    origin = f"http://127.0.0.1:{site.server_port}"
+    window = desk.launch("--engine", engine, origin + "/guide")
+
+    def loaded(name, path):
+        desk.wait_title(name, 45)
+        until(lambda: desk.control("Reload") and (desk.control("Address") or {}).get("value") == origin + path)
+
+    def document():
+        return until(lambda: next((n for n in desk.nodes() if n["role"] == "Document"), None))
+
+    def click(fraction):
+        page = document()
+        desk.point(round(page["x"] + page["width"] * fraction), round(page["y"] + page["height"] / 2))
+
+    def ruler(scale=1, direction=0):
+        from PIL import Image
+
+        # Measure the painted CSS width. The kit can update its zoom
+        # indicator or resize the window before the next page frame.
+        page, content = document(), desk.window()["content"]
+        x = content["x"] + page["x"]
+        y = content["y"] + page["y"] + page["height"] / 2
+        path = desk.directory / "ruler.png"
+        width = 0
+
+        def painted():
+            nonlocal width
+            with redirect_stdout(StringIO()):
+                desk.ts["shot"](desk.name, str(path), (x, y, 300, 1))
+            with Image.open(path) as row:
+                width = sum(row.getpixel((i, 0))[:3] == (21, 86, 117) for i in range(row.width))
+            delta = width - 200 * scale
+            return 0 < width < row.width and (direction * delta > 3 if direction else abs(delta) <= 1)
+
+        try:
+            until(painted)
+        except TimeoutError:
+            raise AssertionError(f"200 CSS pixels painted {width} pixels at {scale:g}x, zoom direction {direction}") from None
+
+    def found(label):
+        until(lambda: any(n.get("name") == label for n in desk.nodes()))
+
+    loaded("Guide", "/guide")
+    backend["check_worker"](desk, window["pid"], engine)
+    ruler()
+    desk.key(125, 33)  # Find
+    until(lambda: desk.control("Close Find"))
+    desk.type_ascii("q")
+    found("1 / 2")
+    desk.key(125, 34)
+    found("2 / 2")
+    desk.wait_title("Lower trail")
+    desk.key(125, 42, 34)
+    found("1 / 2")
+    desk.type_ascii("x")
+    found("No matches")
+    assert not desk.control("Next") and not desk.control("Previous")
+    desk.key(1)
+    until(lambda: not desk.control("Close Find"))
+    click(.5)
+    desk.key(102)  # Home
+    desk.wait_title("Guide")
+    # One wheel notch stays near the heading. An immediate touchpad
+    # release would start a glide past it.
+    desk.synth(dict(type="wheel", dx=0, dy=1))
+    desk.wait_title("Reading")
+    desk.key(102)
+    desk.wait_title("Guide")
+    print(engine, "Find moved to the second match. Scroll and Home moved the article.", flush=True)
+
+    for key, direction in ((13, 1), (11, 0), (12, -1), (11, 0)):
+        desk.key(125, key)
+        ruler(direction=direction)
+    print(engine, "Zoom In, Zoom Out and Actual Size changed the painted width.", flush=True)
+
+    desk.key(125, 20)  # New Tab
+    until(lambda: len(desk.tabs()) == 2)
+    desk.navigate(origin + "/notes")
+    loaded("Notes", "/notes")
+    click(.35)
+    desk.wait_title("Empty")
+    desk.type_ascii("lake")
+    desk.wait_title("Draft lake")
+    site.selected = None
+    desk.key(125, 30)  # Select All
+    until(lambda: site.selected == "lake")
+    for keys, title in [((125, 45), "Empty"), ((125, 44), "Draft lake"),
+                        ((125, 42, 44), "Empty"), ((125, 47), "Draft lake")]:
+        desk.key(*keys)  # Cut, Undo, Redo, Paste
+        desk.wait_title(title)
+    desk.key(107)  # End
+    desk.type_ascii("view")
+    desk.wait_title("Draft lakeview")
+    desk.key(125, 30)
+    until(lambda: site.selected == "lakeview")
+    desk.key(125, 46)  # Copy
+    desk.type_ascii("north")
+    desk.wait_title("Draft north")
+    desk.key(125, 47)
+    desk.wait_title("Draft northlakeview")
+    desk.next_tab()
+    loaded("Guide", "/guide")
+    desk.next_tab()
+    loaded("Draft northlakeview", "/notes")
+    print(engine, "The edited draft survived a round trip through the other tab.", flush=True)
+
+    click(.69)
+    loaded("Map", "/map")
+    desk.key(125, 17)  # Close Tab
+    loaded("Guide", "/guide")
+    until(lambda: len(desk.tabs()) == 1)
+    before = site.loads
+    desk.key(125, 42, 20)  # Reopen Closed Tab
+    until(lambda: len(desk.tabs()) == 2 and site.loads > before)
+    loaded("Map", "/map")
+    for stop, scale in enumerate((1, 1.25, 1.5, 1.75, 2, 1), 1):
+        desk.command("scale", scale)
+        desk.wait_appearance("light", scale)
+        ruler(scale)
+        click(.69)
+        desk.wait_title(f"Stop {stop} at {scale:g}")
+    desk.button("Back")
+    loaded("Notes", "/notes")
+    print(engine, "The reopened map accepted clicks at five scales. Back returned to Notes.", flush=True)
+
+    # Olo keeps Copy available after the last window closes. Only the
+    # clipboard owner should remain. The engine must already have gone.
+    pid = window["pid"]
+    fd = os.pidfd_open(pid)
+    try:
+        assert desk.ipc("close", id=desk.window()["id"])["type"] == "ok"
+        until(lambda: not desk.windows() and desk.sample(pid)["processes"] == 1, 45)
+        fresh = desk.launch("--engine", engine)
+        assert fresh["pid"] != pid
+
+        def address(value):
+            return any(n.get("name") == "Address" and n["role"] == "TextInput"
+                       and n.get("value", "") == value for n in desk.nodes())
+
+        until(lambda: address(""))
+        desk.key(125, 47)  # Paste the original tab's selection into the new window.
+        until(lambda: address("lakeview"))
+        desk.key(125, 30)
+        desk.type_ascii("forest")
+        until(lambda: address("forest"))
+        desk.key(125, 30)
+        desk.key(125, 46)
+        if not select.select([fd], [], [], 10)[0]:
+            raise RuntimeError("The previous Browser stayed open after a new copy")
+        assert desk.ipc("close", id=fresh["id"])["type"] == "ok"
+        until(lambda: not desk.windows())
+    finally:
+        os.close(fd)
+    print(engine, "Closing Browser stopped the worker and kept the text available until the next copy.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", choices=backend["ENGINES"], help="Check only this engine")
+    args = parser.parse_args()
+    socket.setdefaulttimeout(10)
+    for engine in ([args.engine] if args.engine else backend["ENGINES"]):
+        with backend["cache"]["origins"](1, Survey) as (site,), desktop["private"]("2560x1600") as desk:
+            try:
+                exercise(desk, site, engine)
+            except Exception:
+                if desk.window():
+                    print(engine, desk.window()["title"], [n.get("name") for n in desk.nodes()][-22:])
+                raise

@@ -105,7 +105,7 @@ pub(crate) struct Notes {
     pub(crate) again: Option<f64>,
     /// Pictures of another program's, shown by the compositor itself
     /// (`Painter::place_external`): which, and where.
-    pub(crate) externals: Vec<(u64, Bounds<Pixels>)>,
+    pub(crate) externals: Vec<crate::ExternalPlacement>,
     /// It scrolls what it draws itself ([`Painter::note_scroll`]): where
     /// that was as it drew.
     pub(crate) scrolled: Option<[f32; 4]>,
@@ -455,7 +455,17 @@ impl<'a> Painter<'a> {
     /// hidden. It shows at whole logical pixels (a subsurface can't be
     /// placed finer): draw round it at [`Self::external_bounds`].
     pub fn place_external(&mut self, key: u64, bounds: Bounds<Pixels>) {
-        self.notes.externals.push((key, bounds));
+        self.place_external_with_opacity(key, bounds, 1.0);
+    }
+
+    /// Place a picture as in [`Self::place_external`]. The compositor applies
+    /// `opacity` from 0 to 1 without copying the picture. Paint black under it
+    /// to dim it. Older compositors can draw a translucent black layer instead,
+    /// or leave the picture at full opacity if they support neither protocol.
+    pub fn place_external_with_opacity(&mut self, key: u64, bounds: Bounds<Pixels>, opacity: f32) {
+        let opacity = if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 };
+        let opacity = (f64::from(opacity) * f64::from(u32::MAX)).round() as u32;
+        self.notes.externals.push(crate::ExternalPlacement { key, bounds, opacity });
     }
 
     /// What's being drawn scrolls itself (a text editor, a terminal's

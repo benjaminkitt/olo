@@ -34594,6 +34594,9 @@ Workspaces and pages follow your fingers.
 Fingers to the right bring in the next workspace and go forward.
 Пальцы вправо открывают следующее рабочее пространство и переходят вперёд.
 
+A selected file changed. Choose the files again.
+Выбранный файл изменился. Выберите файлы ещё раз.
+
 About Browser
 О Browser
 
@@ -34641,6 +34644,9 @@ Allowed once
 
 Ask to save or update passwords
 Предлагать сохранять и обновлять пароли
+
+Ask when Browser opens
+Спрашивать при запуске Browser
 
 Audio
 Звук
@@ -34690,8 +34696,8 @@ Browser (приватное окно)
 Browser Task Manager
 Диспетчер задач Browser
 
-Browser and Ladybird update together.
-Browser и Ladybird обновляются вместе.
+Browser and {} update together.
+Browser и {} обновляются вместе.
 
 Browser and services
 Browser и службы
@@ -34735,6 +34741,9 @@ Browser не удалось открыть страницу.
 Browser couldn’t clear all site data.
 Browser не удалось удалить все данные сайта.
 
+Browser couldn’t find {}. Choose another engine in Browser Preferences, then restart Browser.
+Browser не удалось найти {}. Выберите другой движок в настройках Browser и перезапустите приложение.
+
 Browser couldn’t open the selected files.
 Browser не удалось открыть выбранные файлы.
 
@@ -34744,14 +34753,20 @@ Browser не удалось подготовить PDF этой страницы
 Browser couldn’t read the document tree.
 Browser не удалось прочитать дерево документа.
 
-Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
-Browser не удалось проверить Ladybird. Установите Browser заново и повторите проверку.
+Browser couldn’t save your choice. Try again.
+Browser не удалось сохранить ваш выбор. Повторите попытку.
+
+Browser couldn’t verify {}. Reinstall Browser, then check again.
+Browser не удалось проверить {}. Установите Browser заново и повторите проверку.
 
 Browser couldn’t verify the site’s certificate.
 Browser не удалось проверить сертификат сайта.
 
 Browser doesn’t trust the issuer of this certificate.
 Browser не доверяет издателю этого сертификата.
+
+Browser engine
+Движок браузера
 
 Browser enforces post-quantum TLS key exchange
 Браузер требует постквантового обмена ключами TLS
@@ -34765,6 +34780,9 @@ Browser использует камеру. Нажмите, чтобы отклю
 Browser is using the microphone. Click to stop it.
 Browser использует микрофон. Нажмите, чтобы отключить его.
 
+Browser needs more disk space to prepare these files.
+Для подготовки файлов в Browser не хватает места на диске.
+
 Browser opens only HTML files from this computer.
 Browser открывает с этого компьютера только HTML-файлы.
 
@@ -34774,14 +34792,20 @@ Browser policy disables post-quantum TLS key exchange
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Когда вы вернётесь, Browser загрузит эти страницы заново. Если памяти мало, Browser может раньше выгрузить спящие вкладки.
 
-Browser sends what you type to this provider only when you choose Search.
-Browser отправит введённый текст этой службе, только когда вы выберете «Поиск».
+Press Enter to search with this provider. Browser keeps your typing private until you search.
+Нажмите Enter, чтобы искать через эту службу. Browser отправит введённый текст только при поиске.
 
 Browser will forget your visits when you close the last private window. Files you save will stay.
 Когда вы закроете последнее приватное окно, Browser удалит историю посещений. Сохранённые файлы останутся.
 
+Browser will remember your choice. You can change it in Preferences under Browser.
+Browser запомнит ваш выбор. Чтобы изменить его, откройте раздел «Browser» в настройках.
+
 Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
 Browser удалит файлы cookie и сохранённые данные сайта и его встроенного содержимого. Возможно, придётся войти заново.
+
+Browser will remove cookies and stored data for this site. You may be signed out.
+Browser удалит файлы cookie и сохранённые данные этого сайта. Возможно, придётся войти заново.
 
 Browser will remove your recent pages and history suggestions. Bookmarks will stay.
 Browser удалит недавние страницы и подсказки из истории. Закладки останутся.
@@ -34813,6 +34837,12 @@ Choose Files
 Choose Search to send these words to the search provider.
 Выберите «Поиск», чтобы отправить эти слова поисковой службе.
 
+Choose a browser engine
+Выберите движок браузера
+
+Choose a folder with up to {} files.
+Выберите папку, содержащую не более {} файлов.
+
 Choose a passkey in Passwords to sign in.
 Чтобы войти, выберите ключ доступа в Passwords.
 
@@ -34842,6 +34872,9 @@ Choose the account you want to use.
 
 Choose up to {} files at a time.
 За один раз можно выбрать до {} файлов.
+
+Chromium
+Chromium
 
 Clear Data
 Удалить данные
@@ -34884,6 +34917,9 @@ Complete
 
 Compositor
 Композитор
+
+Compositor GPU
+GPU композитора
 
 Computed value
 Вычисленное значение
@@ -35020,6 +35056,9 @@ Free memory after 20 minutes in the background
 From your last session
 Из прошлого сеанса
 
+GPU unavailable. Using software rendering.
+GPU недоступен. Включена программная отрисовка.
+
 Generate Password
 Создать пароль
 
@@ -35037,6 +35076,9 @@ HTTPS, Mail, Календарь и обновления (TLS 1.3)
 
 Handles
 Дескрипторы
+
+Hardware acceleration
+Аппаратное ускорение
 
 Hidden for {} min
 Скрыта {} мин
@@ -35064,6 +35106,9 @@ Includes renderers shared with other tabs.
 
 Keep Awake
 Не усыплять
+
+Ladybird
+Ladybird
 
 Large Text
 Крупный текст
@@ -35305,6 +35350,9 @@ Protected page
 Put tabs to sleep after
 Усыплять вкладки через
 
+Quit and reopen Browser to switch engines. Each engine keeps its own cookies and site data.
+Чтобы сменить движок, закройте Browser и откройте его снова. У каждого движка свои файлы cookie и данные сайтов.
+
 RSS
 RSS
 
@@ -35404,6 +35452,9 @@ PDF сохранён.
 Saved the PDF. Viewer couldn’t open it. {}
 PDF сохранён. Viewer не удалось его открыть. {}
 
+Saving your choice…
+Сохранение выбора…
+
 Scan the code with your phone or touch your security key.
 Отсканируйте код телефоном или коснитесь ключа безопасности.
 
@@ -35437,8 +35488,14 @@ Serif
 Set up Passwords on this computer first.
 Сначала настройте Passwords на этом компьютере.
 
+Share files from “{}” with {}?
+Поделиться файлами из папки «{}» с {}?
+
 Share files with {}
 Поделиться файлами с {}
+
+Share the files in this folder and its subfolders with {}
+Поделиться файлами из этой папки и её подпапок с {}
 
 Share your location until you stop or leave this page?
 Делиться местоположением, пока вы не остановите передачу или не покинете страницу?
@@ -35484,6 +35541,9 @@ Sites left as they are
 
 Sleep Tab
 Усыпить вкладку
+
+Software rendering
+Программная отрисовка
 
 Start Page
 Начальная страница
@@ -35584,6 +35644,12 @@ The security key has no passkey for this site.
 The security key rejected that PIN. Try again.
 Ключ безопасности отклонил PIN-код. Повторите ввод.
 
+The selection contains {n} files. Browser skips hidden files and links.
+one: Выбран {n} файл. Browser пропускает скрытые файлы и символические ссылки.
+few: Выбрано {n} файла. Browser пропускает скрытые файлы и символические ссылки.
+many: Выбрано {n} файлов. Browser пропускает скрытые файлы и символические ссылки.
+other: Выбрано {n} файла. Browser пропускает скрытые файлы и символические ссылки.
+
 These files are no longer downloading.
 Эти файлы больше не загружаются.
 
@@ -35592,6 +35658,12 @@ This computer allows {} per page, so that is the limit.
 
 This connection is not encrypted.
 Соединение не зашифровано.
+
+This copy of Browser doesn’t include {}.
+В эту копию Browser не входит {}.
+
+This folder has no visible files to share.
+В этой папке нет видимых файлов для отправки.
 
 This library needs a newer version of Browser.
 Для этой библиотеки нужна более новая версия Browser.
@@ -35626,8 +35698,8 @@ Turn On for This Site
 Turn on Bluetooth to use a phone, or touch your security key.
 Чтобы использовать телефон, включите Bluetooth. Если у вас ключ безопасности, коснитесь его.
 
-Type an address above. Choose Search to send words to the web.
-Введите адрес вверху. Чтобы отправить слова в интернет, выберите «Поиск».
+Type an address or search terms above, then press Enter.
+Введите адрес или поисковый запрос вверху и нажмите Enter.
 
 Under 1 MiB
 Меньше 1 МиБ
@@ -35692,6 +35764,9 @@ Warning
 Web Inspector
 Веб-инспектор
 
+Web Pages
+Веб-страницы
+
 Whole browser
 Весь браузер
 
@@ -35700,6 +35775,9 @@ You may lose changes you made on this page.
 
 You stopped this page.
 Вы остановили эту страницу.
+
+{} stopped ({}).
+{} завершил работу ({}).
 
 {n} nodes
 one: {n} узел

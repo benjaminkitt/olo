@@ -1,0 +1,490 @@
+diff --git a/chrome/browser/file_select_helper.h b/chrome/browser/file_select_helper.h
+--- a/chrome/browser/file_select_helper.h
++++ b/chrome/browser/file_select_helper.h
+@@ -18,6 +18,7 @@
+ #include "components/enterprise/buildflags/buildflags.h"
+ #include "components/enterprise/common/files_scan_data.h"
+ #include "content/public/browser/browser_thread.h"
++#include "content/public/browser/weak_document_ptr.h"
+ #include "content/public/browser/web_contents_based_canceller.h"
+ #include "content/public/browser/web_contents_observer.h"
+ #include "net/base/directory_lister.h"
+@@ -67,12 +68,20 @@
+   FileSelectHelper(const FileSelectHelper&) = delete;
+   FileSelectHelper& operator=(const FileSelectHelper&) = delete;
+
++  // A standalone upload panel can return the exact files the user
++  // confirmed. For folders the first path is the root of that snapshot.
++  using UploadPanel = void (*)(
++      content::RenderFrameHost*,
++      const blink::mojom::FileChooserParams&,
++      base::OnceCallback<void(const std::vector<base::FilePath>&)>);
++
+   // Show the file chooser dialog.
+   static void RunFileChooser(
+       content::RenderFrameHost* render_frame_host,
+       scoped_refptr<content::FileSelectListener> listener,
+       const blink::mojom::FileChooserParams& params,
+-      bool run_from_cef = false);
++      bool run_from_cef = false,
++      UploadPanel upload_panel = nullptr);
+
+   // Enumerates all the files in directory.
+   static void EnumerateDirectory(
+@@ -146,6 +155,7 @@
+   // Cleans up and releases this instance. This must be called after the last
+   // callback is received from the file chooser dialog.
+   void RunFileChooserEnd();
++  void FilesFromPanel(const std::vector<base::FilePath>& paths);
+
+   // SelectFileDialog::Listener overrides.
+   void FileSelected(const ui::SelectedFileInfo& file, int index) override;
+@@ -367,6 +377,9 @@
+   // Set to true if this dialog was triggered via CEF.
+   bool run_from_cef_ = false;
+
++  UploadPanel upload_panel_ = nullptr;
++  content::WeakDocumentPtr panel_document_;
++
+   base::WeakPtrFactory<FileSelectHelper> weak_ptr_factory_{this};
+ };
+
+diff --git a/chrome/browser/file_select_helper.cc b/chrome/browser/file_select_helper.cc
+--- a/chrome/browser/file_select_helper.cc
++++ b/chrome/browser/file_select_helper.cc
+@@ -697,7 +697,8 @@
+     content::RenderFrameHost* render_frame_host,
+     scoped_refptr<content::FileSelectListener> listener,
+     const FileChooserParams& params,
+-    bool run_from_cef) {
++    bool run_from_cef,
++    UploadPanel upload_panel) {
+   Profile* profile = Profile::FromBrowserContext(
+       render_frame_host->GetProcess()->GetBrowserContext());
+
+@@ -706,6 +707,10 @@
+   scoped_refptr<FileSelectHelper> file_select_helper(
+       new FileSelectHelper(profile));
+   file_select_helper->run_from_cef_ = run_from_cef;
++  file_select_helper->upload_panel_ = upload_panel;
++  if (upload_panel) {
++    file_select_helper->panel_document_ = render_frame_host->GetWeakDocumentPtr();
++  }
+   file_select_helper->RunFileChooser(render_frame_host, std::move(listener),
+                                      params.Clone());
+ }
+@@ -828,7 +833,9 @@
+                                       : web_contents_->GetPrimaryMainFrame();
+   web_contents_based_canceller_ = content::WebContentsBasedCanceller::Create(
+       rfh, content::WebContentsBasedCanceller::CancelCondition::kWindowSize,
+-      GetMinFileChooserWindowSize());
++      // The standalone panel has its own window and minimum size. The
++      // embedded viewport can be much smaller when Browser is tiled.
++      upload_panel_ ? gfx::Size() : GetMinFileChooserWindowSize());
+   LogFileChooserSuppressedByWindowSize(
+       web_contents_, /*suppressed=*/!web_contents_based_canceller_);
+   if (!web_contents_based_canceller_) {
+@@ -838,11 +845,6 @@
+   web_contents_based_canceller_->SetCancelCallback(base::BindOnce(
+       &FileSelectHelper::OnCancelledByWindowSize, base::Unretained(this)));
+ #endif  // !BUILDFLAG(IS_ANDROID)
+-
+-  select_file_dialog_ = ui::SelectFileDialog::Create(
+-      this, std::make_unique<ChromeSelectFilePolicy>(web_contents_));
+-  if (!select_file_dialog_)
+-    return;
+
+   dialog_mode_ = params->mode;
+   switch (params->mode) {
+@@ -862,6 +864,30 @@
+       NOTREACHED();
+   }
+
++  if (upload_panel_) {
++    ChromeSelectFilePolicy policy(web_contents_);
++    if (!policy.CanOpenSelectFileDialog()) {
++      policy.SelectFileDenied();
++      RunFileChooserEnd();
++      return;
++    }
++    if (panel_document_.AsRenderFrameHostIfValid() != render_frame_host_ ||
++        !render_frame_host_->IsActive()) {
++      RunFileChooserEnd();
++      return;
++    }
++    base::HangWatcher::InvalidateActiveExpectations();
++    upload_panel_(render_frame_host_, *params,
++                  base::BindOnce(&FileSelectHelper::FilesFromPanel,
++                                 weak_ptr_factory_.GetWeakPtr()));
++    return;
++  }
++
++  select_file_dialog_ = ui::SelectFileDialog::Create(
++      this, std::make_unique<ChromeSelectFilePolicy>(web_contents_));
++  if (!select_file_dialog_)
++    return;
++
+   auto native_view = web_contents_->GetNativeView();
+   // |native_view| will be nullptr with CEF windowless rendering.
+   gfx::NativeWindow owning_window =
+@@ -893,6 +919,46 @@
+       file_type_index, base::FilePath::StringType(), owning_window, caller);
+
+   select_file_types_.reset();
++}
++
++void FileSelectHelper::FilesFromPanel(
++    const std::vector<base::FilePath>& paths) {
++  if (AbortIfWebContentsDestroyed()) {
++    return;
++  }
++  const bool folder = dialog_mode_ == FileChooserParams::Mode::kUploadFolder;
++  if (panel_document_.AsRenderFrameHostIfValid() != render_frame_host_ ||
++      !render_frame_host_->IsActive() ||
++      web_contents_->GetVisibility() != content::Visibility::VISIBLE ||
++      paths.empty() || (folder && paths.size() < 2) ||
++      (dialog_mode_ == FileChooserParams::Mode::kOpen && paths.size() != 1)) {
++    RunFileChooserEnd();
++    return;
++  }
++
++  // Olo has already confirmed this list with the user. Enumerating the
++  // directory again could include files outside that confirmation.
++  std::vector<FileChooserFileInfoPtr> files;
++  for (const auto& path : paths) {
++    if (!path.IsAbsolute() || path.ReferencesParent()) {
++      RunFileChooserEnd();
++      return;
++    }
++    if (folder) {
++      if (base_dir_.empty()) {
++        base_dir_ = path;
++        continue;
++      }
++      if (!base_dir_.IsParent(path)) {
++        RunFileChooserEnd();
++        return;
++      }
++    }
++    files.push_back(FileChooserFileInfo::NewNativeFile(
++        blink::mojom::NativeFileInfo::New(path, path.BaseName().AsUTF16Unsafe(),
++                                          std::vector<std::u16string>())));
++  }
++  PerformContentAnalysisIfNeeded(std::move(files));
+ }
+
+ // This method is called when we receive the last callback from the file chooser
+diff --git a/cef/libcef/browser/alloy/alloy_browser_host_impl.cc b/cef/libcef/browser/alloy/alloy_browser_host_impl.cc
+--- a/cef/libcef/browser/alloy/alloy_browser_host_impl.cc
++++ b/cef/libcef/browser/alloy/alloy_browser_host_impl.cc
+@@ -21,6 +21,7 @@
+ #include "cef/libcef/browser/browser_info_manager.h"
+ #include "cef/libcef/browser/browser_platform_delegate.h"
+ #include "cef/libcef/browser/context.h"
++#include "cef/libcef/browser/file_dialog_manager.h"
+ #include "cef/libcef/browser/hang_monitor.h"
+ #include "cef/libcef/browser/media_access_query.h"
+ #include "cef/libcef/browser/osr/osr_util.h"
+@@ -1074,9 +1075,11 @@
+     content::RenderFrameHost* render_frame_host,
+     scoped_refptr<content::FileSelectListener> listener,
+     const blink::mojom::FileChooserParams& params) {
+-  // This will eventually call into CefFileDialogManager.
+-  FileSelectHelper::RunFileChooser(render_frame_host, std::move(listener),
+-                                   params);
++  const bool use_panel =
++      base::CommandLine::ForCurrentProcess()->HasSwitch("olo-file-picker");
++  FileSelectHelper::RunFileChooser(
++      render_frame_host, std::move(listener), params, /*run_from_cef=*/false,
++      use_panel ? &CefFileDialogManager::RunUploadPanel : nullptr);
+ }
+
+ bool AlloyBrowserHostImpl::ShowContextMenu(
+diff --git a/cef/libcef/browser/file_dialog_manager.h b/cef/libcef/browser/file_dialog_manager.h
+--- a/cef/libcef/browser/file_dialog_manager.h
++++ b/cef/libcef/browser/file_dialog_manager.h
+@@ -18,6 +18,7 @@
+
+ namespace content {
+ class FileSelectListener;
++class RenderFrameHost;
+ }  // namespace content
+
+ class CefBrowserHostBase;
+@@ -47,6 +48,10 @@
+   // The argument vector will be empty if the dialog was canceled.
+   using RunFileChooserCallback =
+       base::OnceCallback<void(const std::vector<base::FilePath>&)>;
++
++  static void RunUploadPanel(content::RenderFrameHost* host,
++                             const blink::mojom::FileChooserParams& params,
++                             RunFileChooserCallback callback);
+
+   // Run the file dialog specified by |params|. |callback| will be executed
+   // synchronously or asynchronously after the dialog is dismissed. This method
+diff --git a/cef/libcef/browser/file_dialog_manager.cc b/cef/libcef/browser/file_dialog_manager.cc
+--- a/cef/libcef/browser/file_dialog_manager.cc
++++ b/cef/libcef/browser/file_dialog_manager.cc
+@@ -20,10 +20,15 @@
+ #include "content/public/browser/web_contents.h"
+ #include "ui/shell_dialogs/select_file_policy.h"
+ #include "ui/shell_dialogs/selected_file_info.h"
++#include "url/origin.h"
++#include "url/url_constants.h"
+
+ using blink::mojom::FileChooserParams;
+
+ namespace {
++
++// Reserved for requests bound to a browser-verified document.
++constexpr char kUploadPanel[] = "olo-file-picker-v1:";
+
+ class CefFileDialogCallbackImpl : public CefFileDialogCallback {
+  public:
+@@ -334,6 +339,68 @@
+   RunFileChooser(params, base::BindOnce(RunFileDialogDismissed, callback));
+ }
+
++// static
++void CefFileDialogManager::RunUploadPanel(
++    content::RenderFrameHost* host,
++    const FileChooserParams& params,
++    RunFileChooserCallback callback) {
++  CEF_REQUIRE_UIT();
++  CefRefPtr<CefFileDialogCallbackImpl> reply(
++      new CefFileDialogCallbackImpl(std::move(callback)));
++  const auto browser = CefBrowserHostBase::GetBrowserForHost(host);
++  if (!browser || !browser->client()) {
++    return;
++  }
++  const auto frame = browser->GetFrameForHost(host);
++  const auto handler = browser->client()->GetDialogHandler();
++  if (!handler || !frame || !frame->IsValid()) {
++    return;
++  }
++
++  // Never use a renderer-provided requestor, title or path to identify
++  // the recipient. Inherited origins (about:srcdoc) come from the host.
++  const auto& origin = host->GetLastCommittedOrigin();
++  const auto& page_url = host->GetLastCommittedURL();
++  std::string site;
++  if (!origin.opaque() && (origin.scheme() == url::kHttpsScheme ||
++                           origin.scheme() == url::kHttpScheme)) {
++    site = origin.Serialize();
++  } else if (host->IsInPrimaryMainFrame() && page_url.SchemeIsFile() &&
++             page_url.host().empty() && !origin.opaque()) {
++    site = "file://";
++  } else {
++    return;
++  }
++
++  cef_file_dialog_mode_t mode;
++  switch (params.mode) {
++    case FileChooserParams::Mode::kOpen:
++      mode = FILE_DIALOG_OPEN;
++      break;
++    case FileChooserParams::Mode::kOpenMultiple:
++      mode = FILE_DIALOG_OPEN_MULTIPLE;
++      break;
++    case FileChooserParams::Mode::kUploadFolder:
++      mode = FILE_DIALOG_OPEN_FOLDER;
++      break;
++    default:
++      return;
++  }
++  std::vector<CefString> filters;
++  for (const auto& accept : params.accept_types) {
++    if (!accept.empty() && accept.size() <= 128) {
++      filters.emplace_back(accept);
++      if (filters.size() == 64) {
++        break;
++      }
++    }
++  }
++  if (!handler->OnFileDialog(browser, mode, kUploadPanel + site,
++                             frame->GetIdentifier(), filters, {}, {}, reply)) {
++    reply->Cancel();
++  }
++}
++
+ void CefFileDialogManager::RunFileChooser(
+     const blink::mojom::FileChooserParams& params,
+     RunFileChooserCallback callback) {
+@@ -477,6 +544,12 @@
+     const Extensions& extensions,
+     const Descriptions& descriptions,
+     RunFileChooserCallback callback) {
++  // A generic file dialog cannot claim a recipient, even if a caller
++  // supplies a title that looks like an upload request.
++  if (params.title.starts_with(base::UTF8ToUTF16(std::string_view(kUploadPanel)))) {
++    std::move(callback).Run({});
++    return {};
++  }
+   // |extensions| and |descriptions| may be empty, or will contain 1 entry for
+   // each value in |params.accept_types|.
+   DCHECK(extensions.empty() || extensions.size() == params.accept_types.size());
+diff --git a/content/browser/web_contents/file_chooser_impl.h b/content/browser/web_contents/file_chooser_impl.h
+--- a/content/browser/web_contents/file_chooser_impl.h
++++ b/content/browser/web_contents/file_chooser_impl.h
+@@ -10,7 +10,7 @@
+ #include "base/memory/weak_ptr.h"
+ #include "content/common/content_export.h"
+ #include "content/public/browser/file_select_listener.h"
+-#include "content/public/browser/global_routing_id.h"
++#include "content/public/browser/weak_document_ptr.h"
+ #include "mojo/public/cpp/bindings/remote.h"
+ #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
+
+@@ -93,7 +93,7 @@
+
+   RenderFrameHostImpl* render_frame_host();
+
+-  const GlobalRenderFrameHostId render_frame_host_id_;
++  const WeakDocumentPtr document_;
+   scoped_refptr<FileSelectListenerImpl> listener_impl_;
+   base::OnceCallback<void(blink::mojom::FileChooserResultPtr)> callback_;
+
+diff --git a/content/browser/web_contents/file_chooser_impl.cc b/content/browser/web_contents/file_chooser_impl.cc
+--- a/content/browser/web_contents/file_chooser_impl.cc
++++ b/content/browser/web_contents/file_chooser_impl.cc
+@@ -161,7 +161,7 @@
+ }
+
+ FileChooserImpl::FileChooserImpl(RenderFrameHostImpl* render_frame_host)
+-    : render_frame_host_id_(render_frame_host->GetGlobalId()) {}
++    : document_(render_frame_host->GetWeakDocumentPtr()) {}
+
+ FileChooserImpl::~FileChooserImpl() = default;
+
+@@ -286,8 +286,12 @@
+ }
+
+ RenderFrameHostImpl* FileChooserImpl::render_frame_host() {
+-  RenderFrameHostImpl* rfh = RenderFrameHostImpl::FromID(render_frame_host_id_);
+-  return (rfh && rfh->IsRenderFrameLive()) ? rfh : nullptr;
++  // A frame can host a different document while the panel is open or
++  // while the folder symlink check runs on the thread pool.
++  auto* rfh = document_.AsRenderFrameHostIfValid();
++  return rfh && rfh->IsActive() && rfh->IsRenderFrameLive()
++             ? RenderFrameHostImpl::From(rfh)
++             : nullptr;
+ }
+
+ }  // namespace content
+diff --git a/third_party/blink/renderer/core/html/forms/file_chooser.h b/third_party/blink/renderer/core/html/forms/file_chooser.h
+--- a/third_party/blink/renderer/core/html/forms/file_chooser.h
++++ b/third_party/blink/renderer/core/html/forms/file_chooser.h
+@@ -54,6 +54,7 @@
+   virtual void FilesChosen(FileChooserFileInfoList,
+                            const base::FilePath& base_dir) = 0;
+   virtual void FileChooserCanceled() = 0;
++  virtual bool CanReceiveFiles() const { return true; }
+   virtual LocalFrame* FrameOrNull() const = 0;
+   ~FileChooserClient() override;
+
+diff --git a/third_party/blink/renderer/core/html/forms/file_chooser.cc b/third_party/blink/renderer/core/html/forms/file_chooser.cc
+--- a/third_party/blink/renderer/core/html/forms/file_chooser.cc
++++ b/third_party/blink/renderer/core/html/forms/file_chooser.cc
+@@ -75,7 +75,7 @@
+
+ bool FileChooser::OpenFileChooser(ChromeClientImpl& chrome_client_impl) {
+   LocalFrame* frame = FrameOrNull();
+-  if (!frame)
++  if (!frame || !client_->CanReceiveFiles())
+     return false;
+   chrome_client_impl_ = chrome_client_impl;
+   frame->GetBrowserInterfaceBroker().GetInterface(
+@@ -112,7 +112,9 @@
+
+ void FileChooser::DidChooseFiles(mojom::blink::FileChooserResultPtr result) {
+   if (client_) {
+-    if (result) {
++    if (chrome_client_impl_ && !client_->CanReceiveFiles()) {
++      client_->FileChooserCanceled();
++    } else if (result) {
+       client_->FilesChosen(std::move(result->files), result->base_directory);
+     } else if (RuntimeEnabledFeatures::FilePickerEventsFixEnabled()) {
+       client_->FileChooserCanceled();
+diff --git a/third_party/blink/renderer/core/html/forms/file_input_type.h b/third_party/blink/renderer/core/html/forms/file_input_type.h
+--- a/third_party/blink/renderer/core/html/forms/file_input_type.h
++++ b/third_party/blink/renderer/core/html/forms/file_input_type.h
+@@ -41,6 +41,7 @@
+
+ namespace blink {
+
++class Document;
+ class DragData;
+ class FileList;
+
+@@ -105,6 +106,7 @@
+   void FilesChosen(FileChooserFileInfoList files,
+                    const base::FilePath& base_dir) override;
+   void FileChooserCanceled() override;
++  bool CanReceiveFiles() const override;
+   LocalFrame* FrameOrNull() const override;
+
+   // PopupOpeningObserver implementation.
+@@ -114,6 +116,7 @@
+   Node* FileStatusElement() const;
+
+   Member<FileList> file_list_;
++  WeakMember<Document> chooser_document_;
+   String dropped_file_system_id_;
+   // True if we should force a 'change' event to be dispatched even if the
+   // file list has not changed. This is set when the user explicitly chooses
+diff --git a/third_party/blink/renderer/core/html/forms/file_input_type.cc b/third_party/blink/renderer/core/html/forms/file_input_type.cc
+--- a/third_party/blink/renderer/core/html/forms/file_input_type.cc
++++ b/third_party/blink/renderer/core/html/forms/file_input_type.cc
+@@ -31,6 +31,7 @@
+ #include "third_party/blink/renderer/core/fileapi/file.h"
+ #include "third_party/blink/renderer/core/fileapi/file_list.h"
+ #include "third_party/blink/renderer/core/frame/web_feature.h"
++#include "third_party/blink/renderer/core/dom/document.h"
+ #include "third_party/blink/renderer/core/html/forms/form_controller.h"
+ #include "third_party/blink/renderer/core/html/forms/form_data.h"
+ #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
+@@ -79,6 +80,7 @@
+
+ void FileInputType::Trace(Visitor* visitor) const {
+   visitor->Trace(file_list_);
++  visitor->Trace(chooser_document_);
+   KeyboardClickableInputTypeView::Trace(visitor);
+   InputType::Trace(visitor);
+ }
+@@ -229,6 +231,7 @@
+         document, GetElement().GetExecutionContext()->IsSecureContext()
+                       ? WebFeature::kInputTypeFileSecureOriginOpenChooser
+                       : WebFeature::kInputTypeFileInsecureOriginOpenChooser);
++    chooser_document_ = &document;
+     chrome_client->OpenFileChooser(document.GetFrame(), NewFileChooser(params));
+
+     input.PseudoStateChanged(CSSSelector::kPseudoOpen);
+@@ -505,8 +508,27 @@
+   GetElement().PseudoStateChanged(CSSSelector::kPseudoOpen);
+ }
+
++bool FileInputType::CanReceiveFiles() const {
++  // A script can adopt the input into another document while the chooser
++  // is queued or while the user is selecting files. A page may also
++  // remove a temporary input immediately after calling click(). Its
++  // original document and control are still the intended recipient.
++  const HTMLInputElement& input = GetElement();
++  if (will_be_destroyed_ || !FileChooserOrNull() || !FrameOrNull() ||
++      chooser_document_.Get() != &input.GetDocument() ||
++      input.IsDisabledFormControl()) {
++    return false;
++  }
++  const auto mode = FileChooserOrNull()->Params().mode;
++  if (input.FastHasAttribute(html_names::kWebkitdirectoryAttr)) {
++    return mode == FileChooserParams::Mode::kUploadFolder;
++  }
++  return mode == (input.Multiple() ? FileChooserParams::Mode::kOpenMultiple
++                                   : FileChooserParams::Mode::kOpen);
++}
++
+ void FileInputType::FileChooserCanceled() {
+-  if (!will_be_destroyed_) {
++  if (!will_be_destroyed_ && chooser_document_.Get() == &GetElement().GetDocument()) {
+     GetElement().DispatchCancelEvent();
+   }
+   if (HasConnectedFileChooser()) {

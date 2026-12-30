@@ -40,12 +40,14 @@ class Station(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
 
-def exercise(desk, port, seen, dest):
+def exercise(desk, port, seen, dest, engine):
     def site(number):
         return f"http://127.0.0.{number}:{port}/"
 
-    def station(number, prior, requests):
-        expected = f"Station {number} {prior} {prior} {requests} {prior} {prior} {prior}"
+    def station(number, prior, requests, *, notebook=None):
+        if notebook is None:
+            notebook = prior
+        expected = f"Station {number} {notebook} {notebook} {requests} {prior} {prior} {prior}"
         desk.wait_title(expected, 35)
         until(lambda: desk.control("Reload"))
         print(expected, sorted(seen))
@@ -68,8 +70,13 @@ def exercise(desk, port, seen, dest):
 
     disable = "Turn Off for This Site"
     enable = "Turn On for This Site"
-    desk.launch(site(1))
+    options = ["--engine", engine] if engine else []
+    window = desk.launch(*options, site(1))
     station(1, "-", 0)
+    if engine:
+        runpy.run_path(HERE / "backend-check")["check_worker"](desk, window["pid"], engine)
+    else:
+        engine = desk.ipc("get_settings")["settings"]["browser"]["engine"]
     panel("on", 4, disable)
     change(disable, enable)
     station(1, "1", 4)
@@ -98,13 +105,16 @@ def exercise(desk, port, seen, dest):
         if action == "Clear Data":
             until(lambda: any(n.get("name") == "Browser cleared this site’s data." for n in desk.nodes()))
         desk.key(125, 19)
-        station(3, prior, 0)
+        # Chromium clears the station's origin. Ladybird also clears the
+        # notebook's storage partition under that station.
+        station(3, prior, 0, notebook="3" if engine == "chromium" else prior)
     desk.navigate(site(1))
     station(1, "1", 0)
-    print("Clearing station 3 removed its cookie, both stores and embedded notebook. Station 1 kept its data.")
+    print("Clearing station 3 removed its cookie, localStorage and sessionStorage. Station 1 kept its data.")
+    print("Station 3's embedded notebook", "kept its data." if engine == "chromium" else "was cleared.")
 
 
-def main(dest):
+def main(dest, engine):
     dest.mkdir(parents=True, exist_ok=True)
     seen = []
     with ExitStack() as stack:
@@ -117,7 +127,7 @@ def main(dest):
             stack.callback(server.shutdown)
         with helpers["private"]("1600x1000") as desk:
             try:
-                exercise(desk, port, seen, dest)
+                exercise(desk, port, seen, dest, engine)
             except Exception:
                 print("Requests on the wire", sorted(seen))
                 print([w["title"] for w in desk.windows()])
@@ -130,4 +140,6 @@ def main(dest):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    main(parser.parse_args().destination)
+    parser.add_argument("--engine", choices=("ladybird", "chromium"), help="Select and verify the Browser engine")
+    args = parser.parse_args()
+    main(args.destination, args.engine)

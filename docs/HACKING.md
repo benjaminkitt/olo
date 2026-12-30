@@ -7645,6 +7645,12 @@ it.
     places it. A key not placed is hidden, as is one placed by a view
     the window doesn't show now (another tab chosen), and None lets it
     go with its buffers.
+  - `Painter::place_external_with_opacity(key, bounds, opacity)` keeps
+    a multiplier from 0 to 1 with that placement. Browser draws black
+    underneath to dim a page and its video together. Wayland changes
+    the alpha modifier without reading the producer's buffer again.
+    Older compositors can use a translucent black overlay if they
+    support the single-pixel buffer protocol.
   - `Painter::external_bounds(bounds)` is where it shows, to the device
     pixel: corners at whole points, then the device pixels the compositor
     rounds them to. Draw round that.
@@ -7655,7 +7661,11 @@ it.
     paint the pictures needs both, as Browser does for its engine. The kit
     reads them from the default feedback of linux-dmabuf version 4 and
     keeps only the layouts for the main device. A compositor with version
-    3 sends its modifiers as events and names no GPU.
+    3 sends its modifiers as events and names no GPU. A software
+    compositor without DMA-BUF sets `bitmap_only`. To keep a frame
+    on the selected device, call `ExternalFrame::for_compositor(gpu)`
+    with the device number from the same feedback as the layouts.
+    The kit then checks the device even on a cached buffer.
   - The desktop can move to another GPU while a program runs. The kit
     then refuses a picture whose layout the compositor no longer takes,
     since importing it can end the program's connection. It calls the
@@ -37861,8 +37871,8 @@ names as X11 and the web write them (`Page_Down`), points as `X,Y` and
 
 ## Browser (apps/browser)
 
-[Building and checking Browser](BROWSER.md) covers the optional Ladybird
-engine, [input methods](BROWSER.md#check-typing-and-composition), screen
+[Building and checking Browser](BROWSER.md) covers Ladybird, Chromium,
+the extra media decoders, [input methods](BROWSER.md#check-typing-and-composition), screen
 commands, the local journeys and recovery after a partial update. A
 normal Olo build only builds the Rust side.
 

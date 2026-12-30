@@ -16,11 +16,11 @@ until = desktop["until"]
 
 class Notebook(runpy.run_path(HERE / "fixture-site")["Site"]):
     def do_GET(self):
-        if self.path == "/checking":
+        if self.path.startswith("/checking?"):
             self.server.checking.set()
             if not self.server.answer.wait(3):
                 raise TimeoutError("Browser did not hide during beforeunload")
-            return self.send(b"ok", headers={"Cache-Control": "no-store"})
+            return self.send(b"ok", headers={"Cache-Control": "no-store", "Set-Cookie": "resume=" + self.path.partition("?")[2]})
         if self.path == "/note":
             return self.send(b"""<!doctype html><title>Starting</title><link rel=icon href="data:,">
 <style>button { position:fixed; inset:0 }</style><button>Write a note</button>
@@ -30,10 +30,20 @@ note.onclick = () => {
     document.title = document.title === "Draft" ? "Saved" : "Draft"
     note.textContent = document.title === "Draft" ? "Save note" : "Write a note"
 }
+let attempt = 0
 addEventListener("beforeunload", event => {
-    const xhr = new XMLHttpRequest()
-    xhr.open("GET", "/checking", false)
-    xhr.send()
+    const url = "/checking?" + ++attempt
+    try {
+        const xhr = new XMLHttpRequest()
+        xhr.open("GET", url, false)
+        xhr.send()
+    } catch {
+        // Chromium disallows synchronous XHR during dismissal. Keep this
+        // handler open until the server sees the window hide.
+        fetch(url, {keepalive: true})
+        const deadline = performance.now() + 2400
+        while (document.cookie !== "resume=" + attempt && performance.now() < deadline) {}
+    }
     if (document.title === "Draft") {
         event.preventDefault()
         event.returnValue = ""
