@@ -357,8 +357,8 @@ impl Controls {
             | Control::TerminalLayout
             | Control::CapturePreview
             | Control::CaptureDestination
-            | Control::CaptureActions => self.platform.element(n, cx),
-            Control::CaptureCaption
+            | Control::CaptureActions
+            | Control::CaptureCaption
             | Control::CopyScreenshot
             | Control::ScreenRecording
             | Control::TakeScreenshot
@@ -367,7 +367,7 @@ impl Controls {
             | Control::FolderModel
             | Control::DisplayModel
             | Control::VaultModel
-            | Control::MonitorModel => self.platform.element(n, cx),
+            | Control::MonitorModel => self.platform.element(n, flow, cx),
             Control::RexHostTool | Control::RexSessionTool | Control::RexSetupTool => self.platform.rex_tool(n, cx),
             Control::UsagePath
             | Control::UsageSplit

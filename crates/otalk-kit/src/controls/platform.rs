@@ -604,9 +604,9 @@ impl Platform {
         .flatten()
     }
 
-    pub(super) fn element(&self, n: &Node, cx: &mut Cx<Window>) -> Element {
+    pub(super) fn element(&self, n: &Node, flow: Flow<'_>, cx: &mut Cx<Window>) -> Element {
         if let Some(mode) = self.sample
-            && let Some(illustration) = sample::model(n, mode, cx)
+            && let Some(illustration) = sample::model(n, mode, flow.shorten, cx)
         {
             return illustration;
         }
@@ -614,10 +614,32 @@ impl Platform {
             return olo_kit::widgets::inline_error("Save the open documents before replacing this editor.");
         }
         if self.models.pending(&n.key) {
-            return Window::model_gate(n, cx);
+            // In a short tile the capture options and wrapped actions can
+            // leave only one control row above the first checkbox.
+            let preview = n.kind == "CapturePreview";
+            let question = Window::model_gate(n, preview && flow.short(), cx);
+            if preview {
+                // The preview and its neighbouring form lay out their rows independently.
+                let well = canvas(|g, area| {
+                    olo_kit::review::own_grid(g, area);
+                    if area.size.height >= px(m::CONTROL_HEIGHT + 2. * m::TIGHT) {
+                        style::sunken(g, area, &theme::palette(), false);
+                    }
+                });
+                return div().relative().flex().flex_col().flex_1().min_h_0().min_w_0().child(well.absolute().inset_0()).child(question);
+            }
+            return question;
+        }
+        // Only the preview owns the grant. Its siblings have their own
+        // component IDs but share the same capture session.
+        if services::provider(&n.kind) == Some("screenshot")
+            && self.models.service_pending("screenshot")
+            && let Some(control) = olo_screenshot::CaptureParts::inactive(&n.kind, n.string("name"), "Unavailable", flow.shorten)
+        {
+            return control;
         }
         if self.primary.as_deref() != Some(n.key.as_str())
-            && let Some(item) = self.mixed.element(n, &self.models, cx)
+            && let Some(item) = self.mixed.element(n, &self.models, flow, cx)
         {
             return item;
         }
@@ -635,9 +657,9 @@ impl Platform {
             (Some(Session::Disk(p)), "VolumePicker" | "UsageMap" | "UsageModel") => p.element(),
             (Some(Session::Capture(p)), "CapturePreview") => p.preview(),
             (Some(Session::Capture(p)), "CaptureDestination") => return p.folder(),
-            (Some(Session::Capture(p)), "CaptureActions") => return p.actions(),
+            (Some(Session::Capture(p)), "CaptureActions") => return p.actions(cx),
             (Some(Session::Capture(p)), "CaptureCaption") => return p.caption(),
-            (Some(Session::Capture(p)), "CopyScreenshot") => return p.copy_button(),
+            (Some(Session::Capture(p)), "CopyScreenshot") => return p.copy_button(flow.shorten, cx),
             (Some(Session::Capture(p)), "ScreenRecording") => return p.recording_button(),
             (Some(Session::Capture(p)), "TakeScreenshot") => return p.take_button(),
             (Some(Session::Capture(p)), "SaveScreenshot") => return p.save_button(),
@@ -651,9 +673,9 @@ impl Platform {
         self.mixed.has_vault()
     }
 
-    pub(crate) fn menus(&self, cx: &mut WindowCx) -> Vec<Menu> {
+    pub(crate) fn menus(&self, cx: &mut WindowCx, host: &mut dyn FnMut(&WindowCx) -> Vec<Menu>) -> Vec<Menu> {
         if self.mixed.owns_commands(self.tabs(), cx)
-            && let Some(mut menus) = self.mixed.menus(cx)
+            && let Some(mut menus) = self.mixed.menus(cx, host)
         {
             if let Some(tabs) = self.tabs() {
                 tabs.add_tab_commands(&mut menus, false);
@@ -666,9 +688,15 @@ impl Platform {
             Some(Session::Activity(p)) => olo_kit::menu::with_command_profile(p.read(cx).otalk_menus(), "olo.activity"),
             Some(Session::RemoteDisplay(p)) => olo_kit::menu::with_command_profile(p.read(cx).otalk_menus(cx), "olo.remote-desktop"),
             Some(Session::Disk(p)) => olo_kit::menu::with_command_profile(p.read(cx).otalk_menus(), "olo.disk-usage"),
-            Some(Session::Capture(p)) => olo_kit::menu::with_command_profile(p.session.read(cx).otalk_menus(), "olo.screenshot"),
+            Some(Session::Capture(p)) => {
+                // Screenshot supplies one popup. Put the host menus first
+                // before attaching the keyboard profile to the whole bar.
+                let mut menus = host(cx);
+                menus.extend(p.session.read(cx).otalk_menus());
+                olo_kit::menu::with_command_profile(menus, "olo.screenshot")
+            }
             Some(Session::Workspace(p)) => p.menus(cx),
-            None => self.mixed.menus(cx).unwrap_or_default(),
+            None => self.mixed.menus(cx, host).unwrap_or_default(),
         }
     }
 
@@ -827,9 +855,17 @@ impl Platform {
             p.update(cx, |p, cx| p.window_closing(cx))
         }
     }
-    pub(crate) fn pending_form(&self, pending: bool, cx: &mut WindowCx) {
-        if let Some(Session::Capture(p)) = &self.session {
-            p.session.update(cx, |s, cx| s.pending_form(pending, cx));
+
+    // A personal app hosts Screenshot alongside its other models.
+    // Only scan the fields and queue when a capture session is mounted.
+    pub(crate) fn pending_form(&self, pending: impl FnOnce() -> bool, cx: &mut WindowCx) {
+        let capture = match &self.session {
+            Some(Session::Capture(parts)) => Some(parts),
+            _ => self.mixed.capture(),
+        };
+        if let Some(parts) = capture {
+            let pending = pending();
+            parts.session.update(cx, |s, cx| s.pending_form(pending, cx));
         }
     }
 

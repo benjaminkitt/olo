@@ -312,6 +312,9 @@ class PilotTest(unittest.TestCase):
             clipped = [dict(n, offscreen=True) for n in (entry, menu, warning)]
             scroll = dict(role="ScrollBar", x=300, y=88, width=14, height=23, enabled=True)
             self.assertFalse(errors("long", *clipped, scroll, clipboard, disabled, size=tight))
+            compact = dict(clipboard, name="Copy" if language == "en" else "Kopieren")
+            self.assertFalse(errors("long", *clipped, scroll, compact, disabled, size=tight))
+            self.assertTrue(errors("long", *clipped, scroll, dict(compact, clickable=False), disabled, size=tight))
             self.assertTrue(errors("long", *clipped, clipboard, disabled, size=tight))
             self.assertTrue(errors("long", *clipped, scroll, clipboard, active, size=tight))
             self.assertTrue(errors("long", *clipped, scroll, clipboard, disabled))

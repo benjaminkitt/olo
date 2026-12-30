@@ -259,7 +259,7 @@ fn natural(n: &Node) -> f32 {
         "ColorPicker" if n.flag("plane") => colors::side(false),
         "ColorPicker" => colors::natural_width(),
         "TerminalTool" | "RexSessionTool" | "RexHostTool" | "RexSetupTool" => button_width(platform::terminal_title(n), false),
-        "ScreenRecording" | "CopyScreenshot" | "TakeScreenshot" | "SaveScreenshot" => olo_screenshot::CaptureParts::button_width(&n.kind).unwrap_or(m::BUTTON_MIN_WIDTH),
+        "ScreenRecording" | "CopyScreenshot" | "TakeScreenshot" | "SaveScreenshot" => olo_screenshot::CaptureParts::button_width(&n.kind, false).unwrap_or(m::BUTTON_MIN_WIDTH),
         "Button" => button_width_of(if n.string("label").is_empty() { n.label() } else { n.string("label") }.to_owned(), false),
         "Check" | "Switch" => check_box_width(n.string("label")),
         // Reserve the widest menu option before fitting neighboring segments.
@@ -272,6 +272,25 @@ fn natural(n: &Node) -> f32 {
         "Space" => 0.,
         _ => words(n.string("content"), font_size(n), bold(n), n.flag("mono") || numeric(n)),
     })
+}
+
+// Keep the app's order when four capture buttons wrap. Size each
+// column for its longer translation and leave room for pixel rounding.
+fn capture_columns(row: &Node, width: f32, gap: f32) -> Option<[f32; 2]> {
+    let mut items = children(row);
+    let mut next = || olo_screenshot::CaptureParts::button_width(&items.next()?.kind, true);
+    let [a, b, c, d] = [next()?, next()?, next()?, next()?];
+    if items.next().is_some() || a + b + c + d + 3. * gap <= width {
+        return None;
+    }
+    let available = (width - gap - 1.).floor();
+    let left = a.max(c);
+    let right = b.max(d);
+    if left + right > available {
+        return None;
+    }
+    let first = (available / 2.).floor().clamp(left, available - right);
+    Some([first, available - first])
 }
 
 fn toolbar_items(row: &Node, scale: f32) -> impl Iterator<Item = (&Node, Option<f32>)> {
@@ -1222,7 +1241,7 @@ impl Controls {
                 let natural_width: f32 = toolbar_items(n, scale)
                     .map(|(child, fixed)| {
                         let (left, right) = if toolbar || actions {
-                            let ring = if actions && (child.kind == "SaveScreenshot" || child.kind == "Button" && child.string("kind") == "main") { olo_kit::widgets::DEFAULT_RING } else { 0. };
+                            let ring = if actions && child.kind == "Button" && child.string("kind") == "main" { olo_kit::widgets::DEFAULT_RING } else { 0. };
                             components::margins(child, ring)
                         } else {
                             (0., 0.)
@@ -1257,6 +1276,7 @@ impl Controls {
                 let pitch = m::BUTTON_MIN_WIDTH + m::TIGHT;
                 let reserve: f32 = children(n).filter(|c| c.kind == "Button").map(|c| (pitch - natural(c)).max(0.)).sum();
                 let short_labels = compact && natural_width + gaps * space > width;
+                let capture = if actions && short_labels && count == 4 { capture_columns(n, width, space) } else { None };
                 // The stored width rounds to points. A tie can still be a
                 // fraction of a point short at the current scale.
                 let share_gap = actions && space == m::TIGHT && natural_width + gaps * space >= width;
@@ -1374,7 +1394,7 @@ impl Controls {
                             gap_room = None;
                         }
                     }
-                    if let Some(size) = fixed {
+                    if let Some(size) = fixed.or_else(|| capture.map(|cols| cols[index % 2])) {
                         item = item.w(px(size));
                     } else if compact_row && c.kind == "Button" && commands > 1 {
                         item = item.ml(px(space + components::margins(c, 0.).0));

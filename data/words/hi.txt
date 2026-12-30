@@ -42877,6 +42877,9 @@ The original file was kept in this folder as “{}”.
 The original file was kept in “{}” as “{}”.
 मूल फ़ाइल “{}” में “{}” के रूप में रखी गई है।
 
+The existing picture will be lost.
+मौजूदा चित्र मिट जाएगा।
+
 Replace “{}”?
 “{}” बदलें?
 

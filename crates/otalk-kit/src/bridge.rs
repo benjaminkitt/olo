@@ -596,7 +596,7 @@ impl Window {
             return;
         }
         if matches!(task, Task::Action { .. }) {
-            self.controls.platform.pending_form(true, cx);
+            self.controls.platform.pending_form(|| true, cx);
         }
         self.serial += 1;
         if self.options.embedded && !matches!(task, Task::Refresh | Task::Visible { .. } | Task::Open) {
@@ -1263,10 +1263,7 @@ impl Window {
     }
 
     fn sync_capture_edits(&self, cx: &mut Cx<Self>) {
-        if self.options.foundation == Foundation::Capture {
-            let pending = self.controls.inputs.has_pending_edit() || self.queue.iter().any(|q| matches!(q.task, Task::Action { .. } | Task::Edit { .. }));
-            self.controls.platform.pending_form(pending, cx);
-        }
+        self.controls.platform.pending_form(|| self.controls.inputs.has_pending_edit() || self.queue.iter().any(|q| matches!(q.task, Task::Action { .. } | Task::Edit { .. })), cx);
     }
 
     pub(crate) fn edited(&mut self, key: &str, cx: &mut Cx<Self>) {
@@ -1279,7 +1276,7 @@ impl Window {
         let origin = crate::worker::input_origin(n);
         let serial = self.serial + 1;
         let Some(bytes) = self.controls.inputs.changed(key, serial, cx) else { return };
-        self.controls.platform.pending_form(true, cx);
+        self.controls.platform.pending_form(|| true, cx);
         self.serial = serial;
         self.sample_input = serial;
         if self.worker.is_none() && self.running.is_none() {
@@ -1739,7 +1736,14 @@ impl Window {
 
     fn app_menus(&self, cx: &mut Cx<Self>) -> Vec<Menu> {
         if !self.access.shown() && !self.cleaning() {
-            let mut native = self.controls.platform.menus(cx);
+            let mut host_file = false;
+            let mut native = self.controls.platform.menus(cx, &mut |cx| {
+                if barless(self.options.foundation) {
+                    return Vec::new();
+                }
+                host_file = true;
+                vec![self.file_menu(), self.controls.inputs.menu(cx)]
+            });
             // A preview or pending service has no native menus. Only
             // DeskCalc and Screenshot use the popup as their entire menu.
             if native.is_empty()
@@ -1786,6 +1790,9 @@ impl Window {
                     && let Some(commands) = picture.view.command_menu()
                 {
                     keypad::extend_menus(&mut native, commands, picture.command_title.as_deref());
+                }
+                if host_file {
+                    native[0] = std::mem::take(&mut native[0]).close_quit();
                 }
                 return native;
             }

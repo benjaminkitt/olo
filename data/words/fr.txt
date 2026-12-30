@@ -17170,7 +17170,7 @@ Recordings…
 Enregistrements…
 
 Record…
-Enregistrer…
+Filmer l’écran…
 
 Red
 Rouge
@@ -42877,6 +42877,9 @@ Le fichier d’origine a été conservé dans ce dossier sous le nom « {} ».
 The original file was kept in “{}” as “{}”.
 Le fichier d’origine a été conservé dans « {} » sous le nom « {} ».
 
+The existing picture will be lost.
+L’image existante sera perdue.
+
 Replace “{}”?
 Remplacer « {} » ?
 
@@ -52075,7 +52078,7 @@ A number is not finite.
 Un nombre n’est pas fini.
 
 Allow Native Controls?
-Autoriser les commandes natives ?
+Commandes natives
 
 Allow “{}” to use {} in this window?
 Autoriser « {} » à utiliser {} dans cette fenêtre ?

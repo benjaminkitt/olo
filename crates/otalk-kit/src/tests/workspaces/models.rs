@@ -446,6 +446,131 @@ fn model_permissions(root: &std::path::Path) -> anyhow::Result<olo_kit::app_acce
 }
 
 #[test]
+fn workspace_personal_screenshot_gates_the_preview_and_all_its_controls_together() -> anyhow::Result<()> {
+    // Folder discovery stays under the test home. Never ask for a capture.
+    let root = tempfile::tempdir()?;
+    let data = fs::canonicalize("../../data")?;
+    if !lint::own_program_in_own_state(std::thread::current().name().unwrap(), |child| {
+        child
+            .env_clear()
+            .env("HOME", root.path())
+            .env("TMPDIR", root.path())
+            .env("XDG_RUNTIME_DIR", root.path())
+            .env("OLO_HEADLESS", "1")
+            .env("OLO_POOL_PORT", "0")
+            .env("OLO_DATA", &data)
+            .env("OLO_LANGUAGE", "ja");
+    }) {
+        return Ok(());
+    }
+    let _lint = Lint::new();
+    let registry = Registry::new(root.path());
+    let mut package = Package::open(data.join("otalk/apps/screenshot"))?;
+    package.manifest.id = "budget".into();
+    package.manifest.publisher = "local".into();
+    let mut ja: serde_json::Value = serde_json::from_slice(&package.files["catalogs/ja.json"])?;
+    ja["delay.name"] = "撮影までの秒数".into();
+    ja["folder.name"] = "画像の保存先".into();
+    package.files.insert("catalogs/ja.json".into(), serde_json::to_vec(&ja)?);
+    registry.activate(&registry.propose(package)?, "person", |effective| Ok(Proof::new(&effective.compile(&[])?)))?;
+    let mut options = launch(root.path(), registry)?;
+    let access = model_permissions(root.path())?;
+    let installed = Arc::get_mut(&mut options).unwrap();
+    installed.authoring = Some((root.path().to_owned(), "budget".to_owned()));
+    installed.remembered = access.clone();
+    let mut hub = Hub::new(options, Proxy::new(|_| {}));
+    hub.open(None);
+    let w = hub.windows[&1].clone();
+    let resize = |width, height| {
+        lint::drawn(&w, move |cx| cx.resize_window(olo_kit::size(px(width), px(height))));
+        lint::until_drawn(&w, "Screenshot at the requested width", move |w, cx| !cx.resize_pending() && w.viewport.0 == width && w.picture.as_ref().is_some_and(|p| p.viewport == w.viewport));
+        wait(&w);
+    };
+    resize(1080., 600.);
+    let check = |allowed: bool, delay: &'static str| {
+        wait(&w);
+        on(&w, move |w, cx| {
+            let menus = w.menus(cx);
+            let findings = olo_kit::app_menu::review(&menus);
+            assert!(findings.is_empty(), "{findings:?}");
+            assert_eq!(menus[0].title.as_ref(), olo_kit::tr!("File"));
+            assert!(menus[0].find_action("new-window").is_some_and(|a| a.enabled));
+            assert_eq!(menus[1].title.as_ref(), olo_kit::tr!("Edit"));
+            assert!(menus[1].find_action("paste").is_some());
+            assert!(menus.iter().any(|m| m.find_action("otalk:pointer-preset").is_some_and(|a| a.enabled)));
+            assert_eq!(menus.iter().any(|m| m.find_action("capture-new").is_some()), allowed);
+            let nodes = cx.agent_nodes();
+            let named = |role: &str, name: &str| nodes.iter().find(|n| n.role == role && n.name.as_ref().is_some_and(|s| s.as_str() == name));
+            assert_eq!(nodes.iter().filter(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == olo_kit::tr!("Review Access…"))).count(), usize::from(!allowed));
+            for (label, enabled) in [("Copy to Clipboard", false), ("Record…", allowed), ("New Screenshot", allowed), ("Save", false)] {
+                let button = named("Button", olo_kit::words::tr(label)).unwrap_or_else(|| panic!("Missing {label}"));
+                assert_eq!(button.enabled, enabled, "{label}");
+            }
+            assert_eq!(named("ComboBox", "画像の保存先").is_some_and(|n| n.enabled), allowed);
+            assert_eq!(named("Label", olo_kit::tr!("No screenshot yet")).is_some(), allowed);
+            assert!(!nodes.iter().any(|n| n.name.as_ref().is_some_and(|s| s.contains("Open this component in its installed desktop app."))));
+            let field = named("TextInput", "撮影までの秒数").expect("the custom app's delay field");
+            assert!(field.enabled && field.value.as_ref().is_some_and(|s| s.as_str() == delay));
+        });
+    };
+    let narrow = |allowed: bool| {
+        resize(330., 207.);
+        lint::drawn(&w, move |cx| {
+            let nodes = cx.agent_nodes();
+            let button = |label: &str| nodes.iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == label)).unwrap();
+            if !allowed {
+                let first = nodes.iter().find(|n| n.role == "CheckBox").unwrap();
+                assert!(button(olo_kit::tr!("Review Access…")).bounds.bottom() < first.bounds.top(), "Review Access overlaps the first option");
+            }
+            let copy = button(olo_kit::tr!("Copy"));
+            let record = button(olo_kit::tr!("Record…"));
+            assert!(!copy.enabled);
+            assert_eq!(record.enabled, allowed);
+            assert_eq!(copy.bounds.left(), record.bounds.left());
+            assert_eq!(copy.bounds.right(), record.bounds.right());
+            // Save's default ring fits inside its column after approval.
+            let save = button(olo_kit::tr!("Save")).bounds;
+            let take = button(olo_kit::tr!("New Screenshot")).bounds;
+            assert!(save.left() >= take.left() && save.right() <= take.right());
+        });
+    };
+    check(false, "0");
+    narrow(false);
+    press_gate(&w);
+    answer(false);
+    resize(1080., 600.);
+    press(&w, "otalk:pointer-preset");
+    check(false, "5");
+    press_gate(&w);
+    choose(olo_kit::tr!("Always Allow"), true, true);
+    lint::until_drawn(&w, "the enabled screenshot controls", |_, cx| {
+        cx.agent_nodes().iter().any(|n| n.role == "Button" && n.enabled && n.name.as_ref().is_some_and(|s| s.as_str() == olo_kit::tr!("New Screenshot")))
+    });
+    check(true, "5");
+    assert!(access.allows("model:screenshot") && !access.allows("capture:preview"));
+    narrow(true);
+    resize(1080., 600.);
+    // Read the menu in the same turn, before the new preset reaches Screenshot.
+    on(&w, |w, cx| {
+        assert!(w.command("otalk:window-preset", cx));
+        assert!(w.menus(cx).iter().find_map(|m| m.find_action("capture-new")).is_some_and(|a| !a.enabled));
+    });
+    check(true, "0");
+    press(&w, "otalk:pointer-preset");
+    check(true, "5");
+    access.revoke("model:screenshot").map_err(anyhow::Error::msg)?;
+    hub.event(HubEvent::AccessChanged);
+    lint::until_drawn(&w, "the screenshot permission gate after revocation", |_, cx| {
+        cx.agent_nodes().iter().any(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == olo_kit::tr!("Review Access…")))
+    });
+    check(false, "5");
+    press(&w, "otalk:window-preset");
+    check(false, "0");
+    w.close();
+    Ok(())
+}
+
+#[test]
 fn workspace_hiding_a_vault_after_cancel_cannot_turn_on_its_controls() -> anyhow::Result<()> {
     let _lint = Lint::new();
     let root = tempfile::tempdir()?;

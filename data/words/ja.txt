@@ -42433,6 +42433,9 @@ The original file was kept in this folder as “{}”.
 The original file was kept in “{}” as “{}”.
 元のファイルは「{}」に「{}」として残っています。
 
+The existing picture will be lost.
+元の画像は失われます。
+
 Replace “{}”?
 「{}」を置き換えますか?
 
@@ -51617,7 +51620,7 @@ A number is not finite.
 有限でない数値があります。
 
 Allow Native Controls?
-ネイティブコントロールを許可しますか？
+ネイティブコントロールの許可
 
 Allow “{}” to use {} in this window?
 このウィンドウで「{}」が {} を使用することを許可しますか？

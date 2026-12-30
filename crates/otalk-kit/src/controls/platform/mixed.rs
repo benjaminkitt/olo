@@ -204,7 +204,7 @@ impl Mixed {
         self.services.values().find_map(|s| s.binding.as_ref().filter(|b| Arc::ptr_eq(b, id)).and(s.service_target.as_ref()).map(|(k, t)| (k.as_str(), t.as_str())))
     }
 
-    pub(super) fn element(&self, node: &Node, models: &DocumentModels, cx: &mut Cx<Window>) -> Option<Element> {
+    pub(super) fn element(&self, node: &Node, models: &DocumentModels, flow: super::Flow<'_>, cx: &mut Cx<Window>) -> Option<Element> {
         if node.kind == "DocumentModel" && models.get(&node.key).is_some() {
             let Some(page) = self.documents.get(&node.key).filter(|p| p.visible && p.surface.matches(node)) else {
                 return Some(olo_kit::widgets::inline_error("Save the open documents before replacing this editor.".to_owned()));
@@ -218,7 +218,7 @@ impl Mixed {
         }
         let id = services::provider(&node.kind)?;
         let platform = self.services.get(id)?;
-        Some(platform.element(node, cx))
+        Some(platform.element(node, flow, cx))
     }
 
     // The person can move from one editor to another and then to the
@@ -277,9 +277,9 @@ impl Mixed {
         })
     }
 
-    pub(super) fn menus(&self, cx: &mut WindowCx) -> Option<Vec<Menu>> {
+    pub(super) fn menus(&self, cx: &mut WindowCx, host: &mut dyn FnMut(&WindowCx) -> Vec<Menu>) -> Option<Vec<Menu>> {
         Some(match self.target(cx)? {
-            Target::Service(s) => s.menus(cx),
+            Target::Service(s) => s.menus(cx, host),
             Target::Document(d) => d.menus(cx),
         })
     }
@@ -364,6 +364,11 @@ impl Mixed {
             s.close(cx)
         }
         self.approved.clear();
+    }
+
+    pub(super) fn capture(&self) -> Option<&olo_screenshot::CaptureParts> {
+        let Session::Capture(parts) = self.services.get("screenshot")?.session.as_ref()? else { return None };
+        Some(parts)
     }
 
     pub(super) fn access_changed(&self, cx: &mut WindowCx) {

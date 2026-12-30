@@ -85,7 +85,7 @@ impl CaptureParts {
         let owner = session.downgrade();
         let folder = cx.new_view(|_| DestinationMenu { owner, source: None, name: None, enabled: false });
         let caption = cx.new_view(|_| Caption::default());
-        let buttons = Control::ALL.map(|control| cx.new_view(|_| CaptureButton { owner, control, enabled: false }));
+        let buttons = Control::ALL.map(|control| cx.new_view(|_| CaptureButton { owner, control, compact: false, enabled: false }));
         session.update(cx, |s, cx| {
             s.parts = Some(Controls { folder: folder.downgrade(), caption: caption.downgrade(), buttons: buttons.each_ref().map(|button| button.downgrade()) });
             s.controls(cx);
@@ -126,19 +126,44 @@ impl CaptureParts {
     }
 
     pub fn caption(&self) -> Element {
-        div().w_full().min_w_0().h(px(m::LABEL_ROW)).flex_shrink_0().child(self.caption.element())
+        // This line centres on the window even when the form above it
+        // scrolls or switches between stacked and side-by-side labels.
+        div().relative().w_full().min_w_0().h(px(m::LABEL_ROW)).flex_shrink_0().child(canvas(olo_kit::review::own_grid).paint_key(0).absolute().inset_0()).child(self.caption.element())
     }
 
-    pub fn button_width(kind: &str) -> Option<f32> {
-        Control::ALL.into_iter().find(|b| b.kind() == kind).map(|b| button_width(b.label(), false))
+    pub fn button_width(kind: &str, compact: bool) -> Option<f32> {
+        Control::by_kind(kind).map(|b| b.width(compact))
+    }
+
+    /// Draw the same controls before permission or in a sample. This
+    /// opens no folder, screen or session and installs no handlers.
+    pub fn inactive(kind: &str, name: &str, destination: &'static str, compact: bool) -> Option<Element> {
+        let disabled = |c: Control| c.frame(compact, Button::new(c.label(compact)).id(c.id()).enabled(false).into_element().w_full());
+        Some(match kind {
+            "CaptureActions" => Self::action_bar(disabled),
+            "CaptureDestination" => {
+                let label = if name.trim().is_empty() { "Save in" } else { name };
+                MenuField::new("capture-folder", vec![destination.into()], 0).name(label.to_owned()).enabled(false).into_element().w_full()
+            }
+            "CaptureCaption" => div().hidden(),
+            _ => disabled(Control::by_kind(kind)?),
+        })
     }
 
     fn button(&self, control: Control) -> Element {
-        div().w(px(button_width(control.label(), false))).h(px(m::CONTROL_HEIGHT)).flex_shrink_0().child(self.buttons[control as usize].element())
+        control.frame(false, self.buttons[control as usize].element())
     }
 
-    pub fn copy_button(&self) -> Element {
-        self.button(Control::Copy)
+    /// Use the same button and shortcut when a narrow action bar wraps.
+    pub fn copy_button(&self, compact: bool, cx: &mut WindowCx) -> Element {
+        let copy = &self.buttons[Control::Copy as usize];
+        if copy.read(cx).compact != compact {
+            copy.update(cx, |b, cx| {
+                b.compact = compact;
+                cx.invalidate();
+            });
+        }
+        Control::Copy.frame(compact, copy.element())
     }
     pub fn recording_button(&self) -> Element {
         self.button(Control::Record)
@@ -151,7 +176,11 @@ impl CaptureParts {
     }
 
     /// Retain the grouped footer for installed apps that use CaptureActions.
-    pub fn actions(&self) -> Element {
+    pub fn actions(&self, cx: &mut WindowCx) -> Element {
+        Self::action_bar(|control| if control == Control::Copy { self.copy_button(false, cx) } else { self.button(control) })
+    }
+
+    fn action_bar(mut button: impl FnMut(Control) -> Element) -> Element {
         let pair = || div().flex().flex_wrap().min_w_0().gap(px(m::SPACING));
         div()
             .flex()
@@ -160,9 +189,9 @@ impl CaptureParts {
             .justify_end()
             .items_center()
             .gap(px(m::SPACING))
-            .child(pair().child(self.copy_button()).child(self.recording_button()))
+            .child(pair().child(button(Control::Copy)).child(button(Control::Record)))
             .child(div().flex_1())
-            .child(pair().justify_end().child(self.take_button()).child(self.save_button()))
+            .child(pair().justify_end().child(button(Control::Take)).child(button(Control::Save)))
     }
 }
 
@@ -235,6 +264,19 @@ enum Control {
 impl Control {
     const ALL: [Self; 4] = [Self::Copy, Self::Record, Self::Take, Self::Save];
 
+    fn by_kind(kind: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|b| b.kind() == kind)
+    }
+
+    fn frame(self, compact: bool, button: Element) -> Element {
+        div().w(px(self.width(compact))).h(px(m::CONTROL_HEIGHT)).flex_shrink_0().child(button)
+    }
+
+    fn width(self, compact: bool) -> f32 {
+        let ring = if self == Self::Save { olo_kit::widgets::DEFAULT_RING } else { 0. };
+        button_width(self.label(compact), false) + 2. * ring
+    }
+
     fn kind(self) -> &'static str {
         match self {
             Self::Copy => "CopyScreenshot",
@@ -244,8 +286,9 @@ impl Control {
         }
     }
 
-    fn label(self) -> &'static str {
+    fn label(self, compact: bool) -> &'static str {
         match self {
+            Self::Copy if compact => "Copy",
             Self::Copy => "Copy to Clipboard",
             Self::Record => "Record…",
             Self::Take => "New Screenshot",
@@ -266,6 +309,7 @@ impl Control {
 struct CaptureButton {
     owner: ViewRef<CaptureSession>,
     control: Control,
+    compact: bool,
     enabled: bool,
 }
 
@@ -277,7 +321,11 @@ impl View for CaptureButton {
     type Message = ();
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        Button::new(self.control.label())
+        let mut button = Button::new(self.control.label(self.compact));
+        if self.compact && self.enabled {
+            button = button.tip(self.control.label(false));
+        }
+        let face = button
             .id(self.control.id())
             .enabled(self.enabled)
             .default(self.control == Control::Save)
@@ -287,7 +335,10 @@ impl View for CaptureButton {
                     s.owner.send(cx, CaptureMessage(Event::Button(s.control.id(), at)));
                 }
             }))
-            .into_element()
+            .into_element();
+        // The default button's ring takes its margins from the column.
+        // A full-width face would push the right edge past the other row.
+        div().flex().size_full().child(face.flex_1().min_w_0())
     }
 }
 
@@ -649,17 +700,23 @@ impl CaptureSession {
         cx.work(move || Folder::open(path), |r| CaptureMessage(Event::Folder(r)));
     }
 
-    fn ask(&mut self, pending: Pending, title: &str, message: &str, yes: &str, cx: &mut Cx<Self>) {
+    fn ask(&mut self, pending: Pending, title: &'static str, describe: impl Fn() -> String + Send + 'static, yes: &'static str, cx: &mut Cx<Self>) {
         self.serial += 1;
         let serial = self.serial;
         let to = cx.messenger();
         let can_remember = matches!(pending, Pending::First(_)) && self.remembered.enabled();
-        let buttons: &[&str] = if can_remember { &["Allow in This Window", "Always Allow", "Cancel"] } else { &[yes, "Cancel"] };
+        let counting = matches!(pending, Pending::Countdown(_));
+        let buttons = if can_remember { vec!["Allow in This Window", "Always Allow", "Cancel"] } else { vec![yes, "Cancel"] };
         self.pending = Some(pending);
-        self.question = Some(open_protected_alert_over(cx.window_id(), title, "screenshot", message, buttons, move |choice| {
+        let alert = open_protected_alert_over(cx.window_id(), olo_kit::words::tr(title), "screenshot", &describe(), &buttons, move |choice| {
             let answer = if can_remember && choice == Some(1) { Event::Always(serial) } else { Event::Answer(serial, choice == Some(0)) };
             to.send(CaptureMessage(answer));
-        }));
+        });
+        // Each countdown tick already translates the remaining time.
+        if !counting {
+            alert.update(move |a, _| a.follow_language(title, &buttons, describe));
+        }
+        self.question = Some(alert);
     }
 
     /// Keep a picture the person has already taken. A new picture needs
@@ -698,23 +755,27 @@ impl CaptureSession {
             return;
         }
         let remember = self.remembered.enabled();
-        let mut message = match (remember, settings.window) {
-            (true, true) => olo_kit::tr!("“{}” will show a screenshot of the active window.", self.app),
-            (true, false) => olo_kit::tr!("“{}” will show a screenshot of the screen under the pointer.", self.app),
-            (false, true) => olo_kit::tr!("Show a picture of the active window in this OTalk window?").to_owned(),
-            (false, false) => olo_kit::tr!("Show a picture of the screen under the pointer in this OTalk window?").to_owned(),
-        };
-        if settings.delay > 0 {
+        let (window, delay, app) = (settings.window, settings.delay, self.app.clone());
+        let describe = move || {
+            let mut message = match (remember, window) {
+                (true, true) => olo_kit::tr!("“{}” will show a screenshot of the active window.", app),
+                (true, false) => olo_kit::tr!("“{}” will show a screenshot of the screen under the pointer.", app),
+                (false, true) => olo_kit::tr!("Show a picture of the active window in this OTalk window?").to_owned(),
+                (false, false) => olo_kit::tr!("Show a picture of the screen under the pointer in this OTalk window?").to_owned(),
+            };
+            if delay > 0 {
+                message.push(' ');
+                message.push_str(&olo_kit::words::count(u64::from(delay), "The countdown lasts one second.", "The countdown lasts {n} seconds."));
+            }
             message.push(' ');
-            message.push_str(&olo_kit::words::count(u64::from(settings.delay), "The countdown lasts one second.", "The countdown lasts {n} seconds."));
-        }
-        message.push(' ');
-        message.push_str(olo_kit::tr!("You can review the picture before copying or saving it."));
-        if remember {
-            message.push_str("\n\n");
-            message.push_str(olo_kit::tr!("Always Allow lets this app take screenshots in any of its windows, including when you open the app."));
-        }
-        self.ask(Pending::First(settings), capture_prompt::PERMISSION, &message, "Take Screenshot", cx);
+            message.push_str(olo_kit::tr!("You can review the picture before copying or saving it."));
+            if remember {
+                message.push_str("\n\n");
+                message.push_str(olo_kit::tr!("Always Allow lets this app take screenshots in any of its windows, including when you open the app."));
+            }
+            message
+        };
+        self.ask(Pending::First(settings), capture_prompt::PERMISSION, describe, "Take Screenshot", cx);
     }
 
     fn delay(&mut self, settings: Settings, cx: &mut Cx<Self>) {
@@ -722,7 +783,7 @@ impl CaptureSession {
         if seconds == 0 {
             self.take(settings, cx);
         } else {
-            self.ask(Pending::Countdown(settings), capture_prompt::COUNTDOWN, &capture_prompt::message(u64::from(seconds)), capture_prompt::TAKE_NOW, cx);
+            self.ask(Pending::Countdown(settings), capture_prompt::COUNTDOWN, move || capture_prompt::message(u64::from(seconds)), capture_prompt::TAKE_NOW, cx);
             self.tick(seconds, cx);
         }
     }
@@ -1027,7 +1088,7 @@ impl View for CaptureSession {
             }
             Event::Destination(Ok(target)) => {
                 if let Some(message) = target.question() {
-                    self.ask(Pending::Replace(target), "Replace file?", &message, "Replace", cx);
+                    self.ask(Pending::Replace(target), "Replace", message, "Replace", cx);
                 } else {
                     self.save(target, cx);
                 }
@@ -1085,6 +1146,10 @@ impl View for CaptureSession {
         let look = self.preview_look(preview.as_ref().map(|(key, _)| *key));
         let wanted = fit.map(|f| (self.taken, f.size));
         let busy = wanted.is_some() && wanted != self.previews.unmade && !matches!(look, PreviewLook::Image(_));
+        // When the icon and caption cannot fit together, centre the
+        // caption in the well. An empty strip above it looks like a field.
+        let border = 4. * style::line_pixels(scale) / scale;
+        let caption_in_well = look == PreviewLook::Empty && caption.is_some() && drawing_size(self.room.0 - border, self.room.1 - border - m::LABEL_ROW - m::TIGHT).is_none();
         let picture = canvas(move |g, area| {
             let p = theme::palette();
             let frame = if let Some(PreviewFit { size: (width, height), .. }) = fit {
@@ -1108,14 +1173,14 @@ impl View for CaptureSession {
                 });
             } else if look == PreviewLook::Empty {
                 style::fill_rect(g, inner, style::c(empty_well(&p)));
-                if let Some(side) = drawing_size(inner.size.width.into(), inner.size.height.into()) {
+                if !caption_in_well && let Some(side) = drawing_size(inner.size.width.into(), inner.size.height.into()) {
                     let rect = style::snap_centred(g, inner.center(), side, side);
                     icons::paint(g, rect, "screenshot");
                 }
             }
             style::sunken(g, frame, &p, false);
         })
-        .paint_key(style::key((look, wanted)))
+        .paint_key(style::key((look, wanted, caption_in_well)))
         .size_full();
         // Measure the full area so the caption's position cannot change
         // the amount of room used to choose the next layout.
@@ -1123,7 +1188,9 @@ impl View for CaptureSession {
         let slot = div().min_w_0().min_h_0().overflow_hidden();
         let frame = |pixels: u32| px((pixels as f32 + 4. * style::line_pixels(scale)) / scale);
         let area = if let Some(caption) = caption {
-            if let Some(PreviewFit { size: (w, h), beside: Some(width) }) = fit {
+            if caption_in_well {
+                area.items_center().px(px(m::TIGHT)).child(picture.absolute().inset_0()).child(caption.label().into_element().min_w_0().flex_1())
+            } else if let Some(PreviewFit { size: (w, h), beside: Some(width) }) = fit {
                 area.items_center().justify_center().child(slot.w(frame(w)).h(frame(h)).child(picture)).child(caption.label().into_element().w(px(width)))
             } else {
                 let slot = if let Some(f) = fit { slot.h(frame(f.size.1)) } else { slot.flex_1() };

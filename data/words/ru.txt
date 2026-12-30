@@ -43765,6 +43765,9 @@ The original file was kept in this folder as “{}”.
 The original file was kept in “{}” as “{}”.
 Исходный файл сохранён в «{}» под именем «{}».
 
+The existing picture will be lost.
+Прежнее изображение будет потеряно.
+
 Replace “{}”?
 Заменить «{}»?
 
@@ -52991,7 +52994,7 @@ A number is not finite.
 Число не является конечным.
 
 Allow Native Controls?
-Разрешить встроенные элементы управления?
+Доступ к компонентам
 
 Allow “{}” to use {} in this window?
 Разрешить «{}» использовать {} в этом окне?

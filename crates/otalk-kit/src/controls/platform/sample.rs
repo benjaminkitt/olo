@@ -1062,23 +1062,15 @@ impl Scene {
     }
 }
 
-pub(super) fn model(n: &Node, mode: Sample, cx: &mut Cx<Window>) -> Option<Element> {
-    let caption = match n.kind.as_str() {
-        "CopyScreenshot" => Some("Copy"),
-        "TakeScreenshot" => Some("Take Screenshot"),
-        "SaveScreenshot" => Some("Save"),
-        "ScreenRecording" => Some("Record Screen"),
-        "CaptureActions" => Some("Take Screenshot"),
-        _ => None,
-    };
+pub(super) fn model(n: &Node, mode: Sample, shorten: bool, cx: &mut Cx<Window>) -> Option<Element> {
     if !visible(n) {
         return Some(div().hidden());
     }
-    if let Some(text) = caption {
-        return Some(Button::new(text).enabled(false).into_element());
-    }
-    if matches!(n.kind.as_str(), "CaptureCaption" | "CaptureDestination") {
+    if n.kind == "CaptureCaption" {
         return Some(StringView::new(tr("Example")).dim(true).small(true).into_element());
+    }
+    if let Some(control) = olo_screenshot::CaptureParts::inactive(&n.kind, n.string("name"), "Example", shorten) {
+        return Some(control);
     }
 
     // The open vault has its own window and title. Preview that window

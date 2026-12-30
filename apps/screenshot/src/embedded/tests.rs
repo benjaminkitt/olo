@@ -238,10 +238,17 @@ fn the_empty_preview_leaves_space_around_the_drawing() {
 #[test]
 fn a_short_preview_centres_the_thumbnail_and_dimensions_side_by_side() {
     let _lint = olo_kit::lint::Lint::new();
-    let w = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 298., 34.), |_| {
-        let mut s = CaptureSession::empty();
-        s.picture = Some(Arc::new(Picture { image: image::RgbaImage::new(320, 200), png: vec![] }));
-        s
+    let w = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 298., 34.), |_| CaptureSession::empty());
+    olo_kit::lint::until_drawn(&w, "the empty preview", |s, _| s.room.1 > 0.);
+    let empty = olo_kit::lint::nodes(&w);
+    let note = empty.iter().find(|n| n.role == "Label" && !n.offscreen).unwrap();
+    assert!((note.y + note.height / 2. - 17.).abs() < 1.5, "The empty caption should fill the short well");
+    olo_kit::lint::drawn(&w, |cx| {
+        cx.update_main_view(|s: &mut CaptureSession, cx| {
+            let picture = Picture { image: image::RgbaImage::new(320, 200), png: vec![] };
+            s.message(CaptureMessage(Event::Taken(s.epoch, Ok(Arc::new(picture)))), cx);
+        })
+        .unwrap();
     });
     olo_kit::lint::until_drawn(&w, "the fitted thumbnail", |s, _| s.preview.is_some());
     let (size, scale) = olo_kit::lint::drawn(&w, |cx| cx.update_main_view(|s: &mut CaptureSession, cx| (s.preview.as_ref().unwrap().0.1, cx.scale_factor())).unwrap());
@@ -426,12 +433,12 @@ fn rearranged_capture_controls_share_the_preview_and_the_pending_form_guard() {
     impl View for Host {
         type Message = ();
 
-        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
             let column = div().flex().flex_col().size_full().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).child(div().flex_1().min_h_0().child(self.parts.preview()));
             if self.separate {
-                column.child(self.parts.caption()).child(div().flex().gap(px(m::SPACING)).child(self.parts.take_button()).child(self.parts.copy_button()).child(self.parts.save_button()))
+                column.child(self.parts.caption()).child(div().flex().gap(px(m::SPACING)).child(self.parts.take_button()).child(self.parts.copy_button(true, cx)).child(self.parts.save_button()))
             } else {
-                column.child(self.parts.actions())
+                column.child(self.parts.actions(cx))
             }
         }
     }
@@ -448,10 +455,10 @@ fn rearranged_capture_controls_share_the_preview_and_the_pending_form_guard() {
         });
         Host { parts, separate: true }
     });
-    until_drawn(&window, "the independent copy button", |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some("Copy to Clipboard") && n.enabled));
+    until_drawn(&window, "the compact copy button", |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some("Copy") && n.enabled));
     let shown = nodes(&window);
     let button = |label: &str| shown.iter().find(|n| n.name.as_deref() == Some(label));
-    assert!(button("New Screenshot").unwrap().x < button("Copy to Clipboard").unwrap().x);
+    assert!(button("New Screenshot").unwrap().x < button("Copy").unwrap().x);
     assert!(button("Record…").is_none());
     assert!(!button("Save").unwrap().enabled);
     assert_eq!(shown.iter().filter(|n| n.name.as_deref() == Some("64 × 32 px")).count(), 1);

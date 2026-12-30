@@ -2271,6 +2271,15 @@ Tracker, DiskUsage and Activity compose controls around `FolderModel`,
 order and history in OTalk. Its CPU page can hide `ProcessorCores`
 without stopping the readings behind `ProcessorUse`. Screenshot combines
 form fields with `TakeScreenshot`, `CapturePreview` and `SaveScreenshot`.
+In a custom app, the preview offers **Review Access…** for all the
+capture controls together. The folder picker and buttons stay disabled
+until approval. A person can still edit the form. Canceling the request
+or revoking access leaves those edits in place. Taking a screenshot has
+its own permission. An `ActionBar` with the four capture buttons keeps
+their order when it wraps into two columns. `CopyScreenshot` shortens
+its label to **Copy** when space is tight. The Screenshot menu still
+says **Copy to Clipboard**.
+
 The host verifies an installed base against its bundled source before
 opening these services. It keeps the same service while a layer changes
 the controls. `olo_kit::keys::use_command_profile` resolves

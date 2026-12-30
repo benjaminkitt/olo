@@ -42877,6 +42877,9 @@ El archivo original se conservó en esta carpeta como «{}».
 The original file was kept in “{}” as “{}”.
 El archivo original se conservó en «{}» como «{}».
 
+The existing picture will be lost.
+Se perderá la imagen anterior.
+
 Replace “{}”?
 ¿Reemplazar «{}»?
 

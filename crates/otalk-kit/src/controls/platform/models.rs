@@ -245,6 +245,10 @@ impl DocumentModels {
         self.pending.contains_key(key)
     }
 
+    pub(super) fn service_pending(&self, provider: &str) -> bool {
+        self.pending.keys().any(|key| self.trees.get(key).is_some_and(|tree| tree.string("provider") == provider))
+    }
+
     pub(crate) fn reserved(&self, key: &str) -> bool {
         matches!(self.pending.get(key), Some(Hold::Unsaved))
     }

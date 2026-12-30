@@ -220,8 +220,16 @@ impl Destination {
         Ok(Folder::open(entry.folder().to_owned())?.id != folder.id)
     }
 
-    pub fn question(&self) -> Option<String> {
-        self.replacing.map(|_| format!("Replace “{}” in “{}”? The old picture will be lost.", self.entry.name().to_string_lossy(), self.entry.folder().display()))
+    pub fn question(&self) -> Option<impl Fn() -> String + Send + 'static> {
+        self.replacing?;
+        let name = self.entry.name().to_string_lossy().into_owned();
+        let folder = self.entry.folder().display().to_string();
+        Some(move || {
+            let title = olo_kit::tr!("Replace “{}”?", name);
+            let location = olo_kit::tr!("Folder: {}", folder);
+            let consequence = olo_kit::tr!("The existing picture will be lost.");
+            format!("{title}\n\n{location}\n{consequence}")
+        })
     }
 
     fn write(&self, picture: &Picture, closed: &AtomicBool) -> Result<FileId> {

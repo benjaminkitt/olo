@@ -42877,6 +42877,9 @@ Het oorspronkelijke bestand is in deze map bewaard als ‘{}’.
 The original file was kept in “{}” as “{}”.
 Het oorspronkelijke bestand is in ‘{}’ bewaard als ‘{}’.
 
+The existing picture will be lost.
+De bestaande afbeelding gaat verloren.
+
 Replace “{}”?
 ‘{}’ vervangen?
 

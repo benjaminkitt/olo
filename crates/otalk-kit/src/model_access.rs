@@ -163,6 +163,33 @@ pub(crate) fn requester(options: &crate::Options) -> String {
     format!("{title} ({shown})")
 }
 
+fn control_question(app: &str, id: &str, persistent: bool) -> String {
+    let label = olo_kit::words::tr(name(id));
+    let prompt = if persistent { tr!("Allow “{}” to use {}?", app, label) } else { tr!("Allow “{}” to use {} in this window?", app, label) };
+    let consequence = match id {
+        "recorder" => tr!("The controls can record audio when you press Record. The app receives display choices only."),
+        "fontbook" => tr!("The controls can preview fonts and ask to install or remove them."),
+        "databases" => tr!("The controls can connect to a database and run queries you choose."),
+        "activity" => tr!("The controls show running programs and their resource use."),
+        "tracker" => tr!("You can browse folders and create, move or remove files here. The app receives view settings only."),
+        "diskusage" => tr!("The controls can show local folders and file details."),
+        "rdp" => tr!("The controls can connect to a remote desktop you choose."),
+        "screenshot" => tr!("The controls can request a screenshot."),
+        "vault" => tr!("You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex."),
+        _ => tr!("You can open, edit and save documents here. The app receives tool and display choices only."),
+    };
+    let mut message = format!("{prompt}\n\n{consequence}");
+    if persistent {
+        let scope = tr!(
+            "“Allow” applies here until you close this window or edit the app. “Always Allow” covers all {} controls in this app, including new windows and updates. You can revoke it in Review Access.",
+            label
+        );
+        message.push_str("\n\n");
+        message.push_str(&scope);
+    }
+    message
+}
+
 struct Question {
     key: String,
     provider: String,
@@ -492,7 +519,7 @@ impl Window {
         state
     }
 
-    pub(crate) fn model_gate(node: &Node, cx: &Cx<Self>) -> Element {
+    pub(crate) fn model_gate(node: &Node, compact: bool, cx: &Cx<Self>) -> Element {
         let id = provider(node).to_owned();
         let label = name(&id);
         let key = node.key.clone();
@@ -501,7 +528,8 @@ impl Window {
                 w.ask_model(&key, &id, cx);
             }
         }));
-        div().flex_1().min_h_0().min_w_0().flex().flex_col().items_center().justify_center().gap(px(m::STACK)).child(StringView::new(label).bold(true)).child(request)
+        let row = div().flex_1().min_h_0().min_w_0().flex().flex_col().items_center().justify_center();
+        if compact { row.child(request) } else { row.gap(px(m::STACK)).child(StringView::new(label).bold(true)).child(request) }
     }
 
     fn model_allowed_to_ask(&self, key: &str, id: &str, cx: &Cx<Self>) -> bool {
@@ -531,34 +559,12 @@ impl Window {
         let to = cx.messenger();
         let title = tr!("Allow Native Controls?");
         let persistent = self.options.remembered.enabled();
-        let label = olo_kit::words::tr(name(id));
-        let prompt = if persistent { tr!("Allow “{}” to use {}?", requester(&self.options), label) } else { tr!("Allow “{}” to use {} in this window?", requester(&self.options), label) };
-        let consequence = match id {
-            "recorder" => tr!("The controls can record audio when you press Record. The app receives display choices only."),
-            "fontbook" => tr!("The controls can preview fonts and ask to install or remove them."),
-            "databases" => tr!("The controls can connect to a database and run queries you choose."),
-            "activity" => tr!("The controls show running programs and their resource use."),
-            "tracker" => tr!("You can browse folders and create, move or remove files here. The app receives view settings only."),
-            "diskusage" => tr!("The controls can show local folders and file details."),
-            "rdp" => tr!("The controls can connect to a remote desktop you choose."),
-            "screenshot" => tr!("The controls can request a screenshot."),
-            "vault" => tr!("You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex."),
-            _ => tr!("You can open, edit and save documents here. The app receives tool and display choices only."),
-        };
-        let mut message = format!("{prompt}\n\n{consequence}");
-        let buttons: &[&str] = if persistent {
-            let scope = tr!(
-                "“Allow” applies here until you close this window or edit the app. “Always Allow” covers all {} controls in this app, including new windows and updates. You can revoke it in Review Access.",
-                label
-            );
-            message.push_str("\n\n");
-            message.push_str(&scope);
-            &["Allow", "Always Allow", "Cancel"]
-        } else {
-            &["Allow", "Cancel"]
-        };
+        let app = requester(&self.options);
+        let provider = id.to_owned();
+        let describe = move || control_question(&app, &provider, persistent);
+        let buttons: &'static [&'static str] = if persistent { &["Allow", "Always Allow", "Cancel"] } else { &["Allow", "Cancel"] };
         let epoch = self.options.remembered.epoch(&access_key(id));
-        let alert = open_protected_alert_over(cx.window_id(), title, "warning", &message, buttons, move |choice| {
+        let alert = open_protected_alert_over(cx.window_id(), title, "warning", &describe(), buttons, move |choice| {
             let choice = match choice {
                 Some(0) => Choice::Allow,
                 Some(1) if persistent => Choice::Always,
@@ -566,6 +572,7 @@ impl Window {
             };
             to.send(Message::ModelAccess(Reply::Answer(reply.clone(), choice)));
         });
+        alert.update(move |a, _| a.follow_language("Allow Native Controls?", buttons, describe));
         self.model_access.question = Some(Question { key: key.into(), provider: id.into(), epoch, owner, token, alert });
     }
 

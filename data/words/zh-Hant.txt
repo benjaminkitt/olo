@@ -42433,6 +42433,9 @@ The original file was kept in this folder as “{}”.
 The original file was kept in “{}” as “{}”.
 原檔案已在「{}」中保留為「{}」。
 
+The existing picture will be lost.
+原有的圖片將會遺失。
+
 Replace “{}”?
 要取代「{}」嗎？
 

@@ -1079,7 +1079,14 @@ including windows you open later. For example, allowing Tables
 controls in Listening Log covers every sheet in Listening Log.
 A second app needs its own permission. An agent reading a document
 also needs [separate permission](#work-with-an-open-document).
-If two Screenshot windows ask at once, choosing **Always Allow** in
+
+An app that uses Screenshot can ask twice. Choose **Review Access…**
+in the preview, then **Allow** or **Always Allow** to enable the
+controls. You can set a delay even while the buttons are disabled.
+When you choose **New Screenshot**, Olo asks for permission to take
+a picture. You can cancel that request and keep using the controls.
+
+If two Screenshot windows ask to take a picture, choosing **Always Allow** in
 one closes the other question. Only the window you chose takes a
 picture. Each later launch can take a new one.
 
