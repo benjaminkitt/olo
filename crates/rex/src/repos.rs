@@ -193,14 +193,24 @@ pub fn progress(line: &str) -> String {
 /// however each is written (`git@github.com:o/n.git`,
 /// `https://github.com/o/n`, `ssh://git@github.com/o/n`).
 fn same_repository(a: &str, b: &str) -> bool {
-    fn bare(url: &str) -> String {
+    fn parts(url: &str) -> (&str, &str) {
         let url = url.trim().trim_end_matches('/');
         let url = url.strip_suffix(".git").unwrap_or(url);
-        let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-        let rest = rest.split_once('@').map_or(rest, |(_, rest)| rest);
-        rest.replacen(':', "/", 1).to_ascii_lowercase()
+        // Only an SCP address separates its host and path with a colon.
+        // An explicit port stays with the host, even if it is 22.
+        let (rest, separator) = url.split_once("://").map_or((url, ':'), |(_, rest)| (rest, '/'));
+        let address = rest.split_once('@').filter(|(user, _)| !user.contains(separator)).map_or(rest, |(_, address)| address);
+        if separator == ':'
+            && address.starts_with('[')
+            && let Some(end) = address.find("]:")
+        {
+            return (&address[..=end], &address[end + 2..]);
+        }
+        address.split_once(separator).unwrap_or((address, ""))
     }
-    bare(a) == bare(b)
+    let (host, path) = parts(a);
+    let (other_host, other_path) = parts(b);
+    host.eq_ignore_ascii_case(other_host) && path.eq_ignore_ascii_case(other_path)
 }
 
 /// Asks a host, as the account, how each of `repos` stands: what
@@ -256,6 +266,25 @@ mod tests {
         // (Anything else as it is: a set-up command's own words.)
         assert_eq!(progress("  Compiling serde v1.0  "), "Compiling serde v1.0");
         assert_eq!(progress("Cloning into 'src/olo'..."), "Cloning into 'src/olo'...");
+    }
+
+    #[test]
+    fn a_port_in_a_clone_url_is_not_a_folder_on_the_default_port() {
+        for (origin, wanted, same) in [
+            ("ssh://git@repo.invalid:2234/team/sample.git", "git@repo.invalid:2234/team/sample.git", false),
+            ("ssh://git@repo.invalid:22/team/sample.git", "git@repo.invalid:team/sample.git", false),
+            ("ssh://repo.invalid:2234/team/sample.git", "ssh://git@repo.invalid:2234/team/sample", true),
+            ("https://repo.invalid/team/sample", "git@repo.invalid:team/sample.git", true),
+            ("https://repo.invalid/other/sample", "git@repo.invalid:team/sample.git", false),
+            ("https://repo.invalid/team/@old/sample", "https://repo.invalid/other/@old/sample", false),
+            ("git@repo.invalid:team/@old/sample.git", "https://repo.invalid/team/@old/sample", true),
+            ("ssh://git@[2001:db8::1]/team/sample", "git@[2001:db8::1]:team/sample.git", true),
+            ("ssh://git@[2001:db8::1]:2234/team/sample", "git@[2001:db8::1]:2234/team/sample", false),
+        ] {
+            let listed = format!("repo 0 cloned - {origin}\n");
+            let expected = if same { There::Cloned { set_up: true } } else { There::Another(origin.into()) };
+            assert_eq!(There::read(&listed, &[repo(wanted, "", "")]), Some(vec![expected]), "{origin} and {wanted}");
+        }
     }
 
     #[test]
