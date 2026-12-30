@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Trash shows deleted To-Do lists by title
+
+*15:58*
+
+Garden projects and Weekend trip retain their titles. To-Do’s Undo and Tracker’s Restore both use the original folder recorded for each list.
+
+![Trash shows deleted To-Do lists by title](2026-12-30/155853-trash-shows-deleted-to-do-lists-by-title.png)
+
 ### Sound recognizes the playing AirPods
 
 *15:58*

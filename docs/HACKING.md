@@ -41936,8 +41936,11 @@ test -p olo-todo`):
   is when it reminds.
 - **`store`**: `Book` (every list and to-do; `load`, and `refresh(root,
   changed)` reading only the folders and files that changed),
-  `create_list`, `change_list`, `trash_list` and `untrash_list`. A
-  deleted list moves aside as a whole so Undo can bring it back.
+  `create_list`, `change_list`, `trash_list` and `untrash_list`.
+  To-Do moves the whole list to the Trash under its title. It uses
+  the folder name if the title is missing or blank. The Trash record
+  keeps the original path so To-Do’s Undo and Tracker’s Restore can
+  bring the list back to the same folder.
   The reader opens regular files for tasks and list details. A
   pipe with a task’s name cannot stall a list or the reminder service.
   `change(item, todo)` reads the file again and applies the fields the

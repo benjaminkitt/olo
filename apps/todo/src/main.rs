@@ -2263,6 +2263,35 @@ mod tests {
     }
 
     #[test]
+    fn deleted_lists_keep_their_titles_in_trash_and_their_ids_on_restore() {
+        private_tasks(|root| {
+            let files = root.parent().unwrap().join("Trash/files");
+            assert_eq!(olo_xdg::trash::trash_files(), files);
+            for id in ["Home", "Work"] {
+                std::fs::write(root.join(id).join("displayname"), "Travel").unwrap();
+            }
+            let before = Book::load(root);
+            let undo = run(root, Job::TrashList("Home".into())).unwrap().back.remove(0);
+            run(root, Job::TrashList("Work".into())).unwrap();
+            assert!(files.join("Travel/prints.ics").is_file());
+            assert_eq!(olo_xdg::trash::put_back(&files.join("Travel 2")).unwrap(), root.join("Work"));
+            run(root, Job::Back(undo)).unwrap();
+            assert_eq!(Book::load(root), before);
+
+            let title = format!("../Trips/{}", "夏".repeat(130));
+            std::fs::write(root.join("Home/displayname"), &title).unwrap();
+            let moved = store::trash_list(root, "Home").unwrap();
+            assert_eq!(moved.parent(), Some(files.as_path()));
+            assert!(moved.file_name().unwrap().to_str().unwrap().starts_with("_Trips_夏"));
+            assert_eq!(olo_xdg::trash::put_back(&moved).unwrap(), root.join("Home"));
+            assert_eq!(std::fs::read_to_string(root.join("Home/displayname")).unwrap(), title);
+
+            std::fs::write(root.join("Home/displayname"), "  \n").unwrap();
+            assert_eq!(store::trash_list(root, "Home").unwrap(), files.join("Home"));
+        });
+    }
+
+    #[test]
     fn undo_and_redo_follow_the_task_back_through_a_move() {
         let folder = test_dir::new("olo-todo-history-");
         let root = folder.path();
