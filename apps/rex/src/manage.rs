@@ -614,6 +614,150 @@ mod tests {
     use super::*;
     use crate::hub::HostRuntime;
 
+    // Each synthetic move owns its journal and the process-wide Move page.
+    // The offline hub's current-thread runtime stays idle throughout.
+    fn move_fixture() -> Option<Arc<RexHub>> {
+        let dir = crate::test_dir::new("rex-move-");
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            cmd.env_clear().env("HOME", dir.path()).env("XDG_STATE_HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("OLO_POOL_PORT", "0").env("OLO_POOL_PROXY_PORT", "0");
+        })
+        .is_some()
+        {
+            return None;
+        }
+        Some(RexHub::test_offline(|_| {}))
+    }
+
+    #[test]
+    fn closing_the_move_window_leaves_copy_switch_and_undo_running() {
+        use olo_rex_panels::move_panel::MoveDo;
+        let Some(hub) = move_fixture() else { return };
+        let dispatch = |what| Asked { conn: 0, id: 0, what }.go(&hub);
+        assert!(crate::moving::show_demo("copying"));
+        dispatch(Do::Move(serde_json::to_value(MoveDo::Cancel).unwrap()));
+        assert!(crate::asks::move_page().is_null(), "explicit Cancel must stop the first copy");
+        for stage in ["choosing", "confirm", "copying", "switching", "going-back"] {
+            assert!(crate::moving::show_demo(stage));
+            let before = crate::asks::move_page();
+            dispatch(held(Page::Move).unwrap());
+            if matches!(stage, "choosing" | "confirm") {
+                assert!(crate::asks::move_page().is_null(), "{stage}");
+            } else {
+                assert_eq!(crate::asks::move_page(), before, "{stage}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_late_move_button_cannot_replace_the_work_in_progress() {
+        use olo_rex_panels::move_panel::MoveDo;
+        let Some(hub) = move_fixture() else { return };
+        for (stage, button) in [("copying", MoveDo::Go), ("switching", MoveDo::GoBack), ("going-back", MoveDo::Close), ("switching", MoveDo::Cancel)] {
+            assert!(crate::moving::show_demo(stage));
+            let before = crate::asks::move_page();
+            let what = Do::Move(serde_json::to_value(button).unwrap());
+            Asked { conn: 0, id: 0, what }.go(&hub);
+            assert_eq!(crate::asks::move_page(), before, "{stage}");
+        }
+    }
+
+    fn move_button(hub: &Arc<RexHub>, button: olo_rex_panels::move_panel::MoveDo) {
+        Asked { conn: 0, id: 0, what: Do::Move(serde_json::to_value(button).unwrap()) }.go(hub);
+    }
+
+    fn recover_move(hub: &Arc<RexHub>, done: &[&str]) {
+        use crate::moving::{Journal, Stage};
+        assert!(crate::moving::show_demo("confirm"));
+        let mv = crate::moving::current().unwrap();
+        let Stage::Confirm { plan, .. } = mv.stage else { unreachable!() };
+        crate::moving::cancel(hub);
+        let j = Journal {
+            id: "prior".into(),
+            source: mv.source,
+            source_label: mv.source_label,
+            dest: mv.dest.unwrap(),
+            dest_label: mv.dest_label,
+            plan: *plan,
+            done: done.iter().map(|s| s.to_string()).collect(),
+            ..Journal::default()
+        };
+        let mut old = serde_json::to_value(j).unwrap();
+        old.as_object_mut().unwrap().remove("pool_moved");
+        let dir = olo_xdg::state_dir().join("rex/moves");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("prior.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+        assert!(crate::moving::resume_unfinished());
+    }
+
+    #[test]
+    fn a_saved_preview_still_needs_confirmation_but_an_existing_copy_resumes() {
+        use crate::moving::{self, Stage};
+        use olo_rex_panels::move_panel::MoveDo;
+        let Some(hub) = move_fixture() else { return };
+        recover_move(&hub, &[]);
+        assert!(matches!(moving::current().unwrap().stage, Stage::Confirm { .. }));
+        moving::cancel(&hub);
+        recover_move(&hub, &["rsync"]);
+        assert!(matches!(moving::current().unwrap().stage, Stage::Failed { stopped: false, .. }));
+        move_button(&hub, MoveDo::Go);
+        assert!(matches!(moving::current().unwrap().stage, Stage::Copying { .. }));
+    }
+
+    #[test]
+    fn move_checks_the_selected_space_and_retries_an_incomplete_inspection() {
+        use crate::moving::{self, Stage};
+        use olo_rex_panels::move_panel::MoveDo;
+        let Some(hub) = move_fixture() else { return };
+        assert!(moving::show_demo("failed"));
+        move_button(&hub, MoveDo::Go);
+        assert!(matches!(moving::current().unwrap().stage, Stage::Looking { .. }));
+        assert!(moving::show_demo("confirm-tight"));
+        move_button(&hub, MoveDo::Go);
+        assert!(matches!(moving::current().unwrap().stage, Stage::Confirm { .. }));
+        move_button(&hub, MoveDo::VarTmp(false));
+        move_button(&hub, MoveDo::Go);
+        assert!(matches!(moving::current().unwrap().stage, Stage::Copying { .. }));
+    }
+
+    #[test]
+    fn an_interrupted_undo_cannot_restart_the_forward_move() {
+        use crate::moving::{self, Stage};
+        use olo_rex_panels::move_panel::MoveDo;
+        let Some(hub) = move_fixture() else { return };
+        recover_move(&hub, &["rsync", "allowed", "kept", "pass1", "stopped"]);
+        assert_eq!(moving::held_hosts(), ["build"]);
+        move_button(&hub, MoveDo::GoBack);
+        assert!(matches!(moving::current().unwrap().stage, Stage::GoingBack));
+        // Drop only the in-memory state. The recovery file remains on disk.
+        assert!(moving::show_demo("choosing"));
+        moving::cancel(&hub);
+        assert!(moving::resume_unfinished());
+        move_button(&hub, MoveDo::Go);
+        assert!(matches!(moving::current().unwrap().stage, Stage::GoingBack));
+    }
+
+    #[test]
+    fn a_canceled_first_copy_retries_its_undo_after_a_restart() {
+        use crate::moving::{self, Stage};
+        use olo_rex_panels::move_panel::MoveDo;
+        let Some(hub) = move_fixture() else { return };
+        recover_move(&hub, &["rsync", "allowed", "kept"]);
+        move_button(&hub, MoveDo::Go);
+        assert!(matches!(moving::current().unwrap().stage, Stage::Copying { .. }));
+        // The Copying button after the double-click guard has elapsed.
+        moving::cancel_if(&hub, |stage| matches!(stage, Stage::Copying { .. }));
+        assert!(matches!(moving::current().map(|mv| mv.stage), Some(Stage::GoingBack)));
+        assert!(moving::held_hosts().is_empty());
+        // Losing the window and then restarting Rex must not restart the copy.
+        Asked { conn: 0, id: 0, what: held(Page::Move).unwrap() }.go(&hub);
+        assert!(moving::show_demo("choosing"));
+        moving::cancel(&hub);
+        assert!(moving::resume_unfinished());
+        assert!(matches!(moving::current().unwrap().stage, Stage::Failed { stopped: false, undoing: true, .. }));
+        move_button(&hub, MoveDo::Go);
+        assert!(matches!(moving::current().unwrap().stage, Stage::GoingBack));
+    }
+
     /// A pane's whole talk with the app, over a socket of the test's own
     /// and a hub with one far host: the page it shows is said as it
     /// stands; what it asks of no host is refused, by the ask's id, and

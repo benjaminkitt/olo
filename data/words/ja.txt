@@ -58,7 +58,7 @@
 ({n} more were refused too.)
 other: （ほかにも{n}件拒否されました。）
 
-({} by their size)
+({} by size)
 （大きさで判定：{}）
 
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
@@ -24010,8 +24010,8 @@ You asked for changes
 You can keep using {} meanwhile.
 その間も{}は使い続けられます。
 
-You can keep using {} while your files are copied. Then it stops for good, after a last copy of what changed; its files are kept.
-ファイルのコピー中も{}は使い続けられます。その後、変更分を最後にコピーしてから完全に停止します。ファイルは残ります。
+You can keep using {} during the first copy. Then Rex stops your programs and copies the last changes. The original files stay on the old host.
+最初のコピー中は {} を引き続き使用できます。その後、Rex がプログラムを停止し、最後の変更をコピーします。元のファイルは移動前のホストに残ります。
 
 You chose {}
 {} を選択しました
@@ -26806,8 +26806,8 @@ other: {n} 作業中
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {}は次回の起動時に新しい会話を始めます。停止している間に、代わりに再開する会話をこの中から選べます。
 
-{} begun in the last minute (swipes, pinches, holds)
-直近1分に開始したジェスチャー{}回（スワイプ、ピンチ、長押し）
+{n} begun in the last minute (swipes, pinches, holds)
+other: 直近1分に開始したジェスチャー{n}回（スワイプ、ピンチ、長押し）
 
 {} bytes
 {}バイト
@@ -27628,8 +27628,8 @@ Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英�
 {} plan
 {} プラン
 
-{} pressed in the last minute
-直近1分に{}回押下
+{n} pressed in the last minute
+other: 直近1分に{n}回押下
 
 {} pressed {}
 {} が {} を押しました
@@ -27757,8 +27757,8 @@ other: {} がこのホストのスクロール履歴を {n} 行に設定しま�
 {} stayed in the Trash.
 ゴミ箱に残りました: {}
 
-{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
-直近1分に{}ステップ（ホイールの目盛り・タッチパッドの移動）
+{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)
+other: 直近1分に{n}ステップ（ホイールの目盛り・タッチパッドの移動）
 
 {} still isn’t set up
 {}の設定がまだ完了していません
@@ -27811,8 +27811,11 @@ other: {} がこのホストのスクロール履歴を {n} 行に設定しま�
 {} told {}: {}
 {} から {} へ：{}
 
-{} touches in the last minute, {} taken for palms{}
-直近1分に{}回のタッチ、うち{}回を手のひらと判定{}
+{n} touches in the last minute, {}{}
+other: 直近1分に{n}回のタッチ、{}{}
+
+{n} taken for palms
+other: うち{n}回を手のひらと判定
 
 {} turned Auto Approve off for {}
 {} が {} の自動承認をオフにしました
@@ -27823,8 +27826,11 @@ other: {} がこのホストのスクロール履歴を {n} 行に設定しま�
 {} typically, {} at the 95th percentile, {} to {}
 通常{}、95パーセンタイル{}、範囲{}～{}
 
-{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
-通常{}、99パーセンタイル{}、最長{}（直近1分の報告{}件）
+{} typically, {} at the 99th percentile, the longest {} ({})
+通常{}、99パーセンタイル{}、最長{}（{}）
+
+{n} reports in the last minute
+other: 直近1分の報告{n}件
 
 {} until about {}
 {}は{}ごろまで
@@ -37510,6 +37516,81 @@ started by {}
 background work started by {}
 {} が起動したバックグラウンド処理
 
+Background programs are limited to {}
+バックグラウンドのプログラムが使えるのは {} のみです
+
+{} now runs at idle priority
+{} はアイドル優先度で動作するようになりました
+
+Lowered the priority of {}
+{} の優先度を下げました
+
+Restored the CPU weight of {}
+{} の CPU の重みを元に戻しました
+
+Now in front
+現在はフォアグラウンドです
+
+No longer background work
+バックグラウンド処理が終了しました
+
+Restored the priority of {}
+{} の優先度を元に戻しました
+
+Interactive SSH session
+対話型 SSH セッション
+
+Olo system process
+Olo のシステムプロセス
+
+Raised {} to nice {}
+{} の優先度を nice 値 {} に上げました
+
+Raised {} again from nice {}
+{} の優先度を nice 値 {} から再び上げました
+
+Couldn’t raise the priority of {}
+{} の優先度を上げられませんでした
+
+Real-time audio enabled for {}
+{} のリアルタイム音声処理を有効にしました
+
+Couldn’t enable real-time audio for {}
+{} のリアルタイム音声処理を有効にできませんでした
+
+Normal scheduling and I/O restored
+スケジューリングと入出力を通常に戻しました
+
+Lower priority until exit for {}
+{} の終了まで優先度を下げます
+
+Background programs can use spare memory
+バックグラウンドのプログラムは空きメモリを使えます
+
+Supervisor couldn’t manage the background group
+Supervisor がバックグラウンドグループを管理できませんでした
+
+Couldn’t move a process to the background group
+プロセスをバックグラウンドグループに移せませんでした
+
+Couldn’t remove a process from the background group. Retrying.
+プロセスをバックグラウンドグループから外せませんでした。再試行しています。
+
+Removed the background memory limit
+バックグラウンドのメモリ制限を解除しました
+
+Couldn’t remove the background memory limit
+バックグラウンドのメモリ制限を解除できませんでした
+
+Checking the background memory and swap limits again
+バックグラウンドのメモリとスワップの制限を再確認しています
+
+Couldn’t check which processes remain
+どのプロセスが残っているか確認できませんでした
+
+Processes left in the background group
+バックグラウンドグループに残っているプロセス
+
 background work (by its name)
 バックグラウンド処理（名前による）
 
@@ -37923,6 +38004,45 @@ Resident
 
 Resources
 リソース
+
+Total received
+受信合計
+
+Total sent
+送信合計
+
+{} on a plane, {} drawn
+プレーンに直接表示 {}、描画 {}
+
+{} not attempted
+未試行 {}
+
+{} with an unsupported format
+未対応形式 {}
+
+{} refused by the driver
+ドライバーが拒否 {}
+
+{} overlapping
+重なり {}
+
+{} underneath
+下層 {}
+
+{} with planes in use
+プレーン使用中 {}
+
+{} without a DMA buffer
+DMA バッファーなし {}
+
+{} ineligible
+対象外 {}
+
+{} without a free plane
+空きプレーンなし {}
+
+{} hidden
+非表示 {}
 
 Scan-out
 画面出力
@@ -50664,3 +50784,15 @@ This transfer has ended or changed.
 
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
 Token Manager でこの同期を元に戻せませんでした。どのコンピューターにアカウントがあるかを確認してから、もう一度お試しください。
+
+The selection changed. Close this window and choose the items again.
+選択内容が変わりました。このウィンドウを閉じて、項目を選び直してください。
+
+The item changed or was removed. Check the list and try again.
+項目が変更または削除されました。一覧を確認してから、もう一度お試しください。
+
+This vault is no longer available. Check the vault list and try again.
+この保管庫は利用できなくなりました。保管庫の一覧を確認してから、もう一度お試しください。
+
+Passwords couldn’t sync these changes because two items have the same ID.
+2 つの項目の ID が同じため、Passwords はこれらの変更を同期できませんでした。

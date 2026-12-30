@@ -347,6 +347,8 @@ pub struct BlockRuntime {
     /// A key or click between Keep It Going's message and its Return
     /// leaves submission to the person.
     input_epoch: u64,
+    /// Coalesce the press and release for the same chooser.
+    notice_sent: Option<(String, Instant)>,
     /// The mouse as its program asked for it (`mouse_report`): Ghostty's
     /// encoder, made the first time, and the button held down, reported.
     mouse: Option<olo_rex_vt::input::MouseEncoder>,
@@ -763,6 +765,7 @@ impl BlockRuntime {
             created_at: Instant::now(),
             watch: Watch::new(Instant::now()),
             input_epoch: 0,
+            notice_sent: None,
             mouse: None,
             mouse_held: None,
             watch_timer: None,
@@ -5091,6 +5094,12 @@ pub fn help_of(key: &BlockKey) -> Help {
     HELP.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned().unwrap_or_default()
 }
 
+fn leave_question(key: &BlockKey, question: u64) {
+    if let Some(h) = HELP.lock().unwrap_or_else(|e| e.into_inner()).get_mut(key).filter(|h| h.auto_approve) {
+        h.theirs = Some(question);
+    }
+}
+
 /// What the panes of a host have on is kept on the host itself, beside
 /// the panes (Ben, 2026-12-01: "the auto approve and keep it going
 /// options per agent that state should be stored on the rex host side so
@@ -8169,12 +8178,10 @@ impl RexHub {
     /// the program made of it (`Watch::touched`). (The wheel's arrows are
     /// keys, and go by `send_input`.)
     pub fn send_pointer_press(&self, key: &BlockKey, data: Vec<u8>, in_front: bool) {
-        if in_front {
-            self.typed(key);
-        } else {
+        if !in_front {
             self.defer_approval(key);
         }
-        self.write(key, data, None, false);
+        self.write(key, data, None, in_front);
     }
 
     /// Whether a pane is the one typed into, in the tab in front of its
@@ -8405,6 +8412,7 @@ impl RexHub {
     pub(crate) fn typed(&self, key: &BlockKey) {
         let _in = self.rt.enter();
         self.inner.agent_typed(key);
+        self.inner.tell_input(key);
     }
 
     fn write(&self, key: &BlockKey, data: Vec<u8>, connection: Option<&ControlClient>, typed: bool) {
@@ -10782,6 +10790,9 @@ impl RexHubInner {
                 tracing::info!(pane = bk.block_id, ?name, exe, ?args, agent = agent.map(|a| a.name()), "agent in the pane");
             }
             let changed = g.watch.looked(agent, &screen, &help, auto_approve_after(), Instant::now());
+            if changed && let Some(p) = g.watch.pending.as_ref().filter(|p| p.stopped) {
+                leave_question(bk, p.key);
+            }
             // Keep It Going's counts as the pane's host kept them (a
             // window started again goes on from them): taken once its
             // agent is seen, and only that agent's.
@@ -11075,15 +11086,55 @@ impl RexHubInner {
         if !self.same_input_target(bk, br, ctrl) {
             return;
         }
-        let help = help_of(bk);
+        // Terminal bytes and control replies travel separately. A mark
+        // moved by another client may already be visible to the server.
+        let due = {
+            let g = br.lock().unwrap_or_else(|e| e.into_inner());
+            if !g.input_ready || !g.data_connected || g.frame.owner != owner || g.agent_pid() != pid || g.has_ended() {
+                return;
+            }
+            g.watch.pending.as_ref().filter(|p| !p.stopped && p.due <= Instant::now() && help_of(bk).auto_approve).map(|p| (p.clone(), g.input_epoch, g.watch.agent, g.terminal.size()))
+        };
+        let check = if let Some((pending, epoch, agent, size)) = due {
+            let read = ctrl.terminal_screen_tail(&bk.session_id, &bk.block_id, size.1);
+            let screen = tokio::time::timeout(Duration::from_secs(2), read).await.ok().and_then(Result::ok);
+            let ask = screen.and_then(|s| olo_agent_screen::approvable_for(agent?, &s.payload));
+            Some((pending, epoch, agent, size, ask))
+        } else {
+            None
+        };
         let todo = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.blocks.get(bk).is_some_and(|live| Arc::ptr_eq(live, br)) || !st.hosts.get(&bk.host_key).and_then(|h| h.control.as_ref()).is_some_and(|live| live.same_connection(ctrl)) {
+                return;
+            }
             let mut g = br.lock().unwrap_or_else(|e| e.into_inner());
             if !g.input_ready || !g.data_connected || g.frame.owner != owner || g.agent_pid() != pid || g.has_ended() {
                 return;
             }
-            let question = g.watch.pending.as_ref().map(|p| p.question.clone());
+            let mut help = help_of(bk);
             let Some(agent) = g.watch.agent else { return };
-            let (due, screen) = if help.keep_going && agent == crate::agent::Agent::Claude {
+            let question = g.watch.pending.as_ref().map(|p| p.key);
+            // A timer which was only for Keep It Going cannot answer a
+            // question that came due while it waited for the lock.
+            help.auto_approve &= check.is_some();
+            let (due, screen) = if let Some((pending, epoch, started, size, remote)) = check {
+                if !help.auto_approve || g.input_epoch != epoch || started != Some(agent) || g.watch.pending.as_ref() != Some(&pending) {
+                    return;
+                }
+                let (here, screen) = g.agent_screen();
+                let confirmed = here == Some(agent)
+                    && g.terminal.size() == size
+                    && remote.as_ref().is_some_and(|ask| pending.matches(ask) && olo_agent_screen::approvable_for(agent, &screen).is_some_and(|local| local.key == ask.key && local.down == ask.down));
+                if confirmed {
+                    (g.watch.due(&help, &screen, &going(), Instant::now()), screen)
+                } else {
+                    if let Some(key) = g.watch.stop() {
+                        leave_question(bk, key);
+                    }
+                    (None, screen)
+                }
+            } else if help.keep_going && agent == crate::agent::Agent::Claude {
                 // The feedback draft keys can be above the last 30 rows.
                 let (screen, unfaint) = g.terminal.active_bottom_text_unfaint(u16::MAX);
                 (g.watch.due_drawn(&help, &screen, &unfaint, &going(), Instant::now()), screen)
@@ -11096,27 +11147,49 @@ impl RexHubInner {
                 let (seq, _) = g.predict.typed(&[0x1b], None, now);
                 g.predict.went(seq, now);
                 g.predict.answered(seq, now);
-                (todo, question, g.input_epoch, agent, screen)
+                // Queue the answer while the target and mark still hold.
+                let sent = match &todo {
+                    Do::Return => Some(ctrl.send_terminal_write(&bk.session_id, &bk.block_id, "\r")),
+                    Do::Down(_) => Some(ctrl.send_terminal_write(&bk.session_id, &bk.block_id, "\x1b[B")),
+                    Do::Say(_) => None,
+                };
+                (todo, question, g.input_epoch, agent, screen, sent)
             })
         };
-        if let Some((todo, question, epoch, agent, before)) = todo {
+        if let Some((todo, question, epoch, agent, before, sent)) = todo {
             match todo {
                 Do::Return => {
-                    tracing::info!(pane = bk.block_id, question = question.unwrap_or_default(), "auto approve: answered Yes");
-                    let _ = ctrl.terminal_write(&bk.session_id, &bk.block_id, "\r").await;
+                    if let Some(Ok(answer)) = sent {
+                        let _ = answer.await;
+                    }
                 }
                 Do::Down(answers) => {
-                    tracing::info!(pane = bk.block_id, question = question.unwrap_or_default(), answers, "auto approve: its yes for this once is further down; the mark moved to it");
-                    for step in 0..answers {
-                        if step > 0 {
+                    if let Some(Ok(first)) = sent
+                        && first.await.is_ok()
+                    {
+                        for _ in 1..answers {
                             tokio::time::sleep(Duration::from_millis(45)).await;
-                            let g = br.lock().unwrap_or_else(|e| e.into_inner());
-                            if g.input_epoch != epoch || !g.input_ready || g.frame.owner != owner || g.agent_pid() != pid || !g.watch.pending.as_ref().is_some_and(|p| !p.stopped) {
+                            if !self.same_input_target(bk, br, ctrl) {
                                 break;
                             }
-                        }
-                        if ctrl.terminal_write(&bk.session_id, &bk.block_id, "\x1b[B").await.is_err() {
-                            break;
+                            let next = {
+                                let g = br.lock().unwrap_or_else(|e| e.into_inner());
+                                if g.input_epoch != epoch
+                                    || !g.input_ready
+                                    || !g.data_connected
+                                    || g.has_ended()
+                                    || g.frame.owner != owner
+                                    || g.agent_pid() != pid
+                                    || !g.watch.pending.as_ref().is_some_and(|p| !p.stopped && Some(p.key) == question)
+                                {
+                                    break;
+                                }
+                                ctrl.send_terminal_write(&bk.session_id, &bk.block_id, "\x1b[B")
+                            };
+                            let Ok(next) = next else { break };
+                            if next.await.is_err() {
+                                break;
+                            }
                         }
                     }
                 }
@@ -11196,9 +11269,7 @@ impl RexHubInner {
             g.watch.typed(now)
         };
         if let Some(key) = stopped.filter(|_| help.auto_approve) {
-            if let Some(h) = HELP.lock().unwrap_or_else(|e| e.into_inner()).get_mut(bk) {
-                h.theirs = Some(key);
-            }
+            leave_question(bk, key);
             (self.notify)(HubNotice::StateChanged);
         }
         self.agent_schedule(bk, &br, &help_of(bk));
@@ -15479,6 +15550,10 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             ControlEvent::ClientPromptRequested(req) => self.show_prompt(host_key, ctrl, req),
             ControlEvent::ClientPromptEnded(end) => self.end_prompt(host_key, ctrl, &end.call_id),
             ControlEvent::ClientPerformRequested(req) => {
+                if req.action == client::INPUT_NOTICE {
+                    self.receive_input(host_key, ctrl, req);
+                    return;
+                }
                 if matches!(req.action.as_str(), "olo.tell" | "olo.targets") {
                     self.tell_agent(host_key, ctrl, req);
                     return;

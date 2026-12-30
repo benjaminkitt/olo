@@ -136,20 +136,24 @@ pub const HINTER_MARK: &[u8] = b"olo-complete: this brush asks for hints (protoc
 /// Whether the program at `path` is a brush that asks olo-complete (its
 /// file holds [`HINTER_MARK`]). Reads the whole file: off the UI thread.
 pub fn asks_for_hints(path: &std::path::Path) -> bool {
-    use std::io::Read;
-    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    std::fs::File::open(path).and_then(asks_for_hints_in).unwrap_or(false)
+}
+
+/// Check an already open executable. Terminal needs to distinguish a
+/// read failure from a complete program without the mark.
+pub fn asks_for_hints_in(mut f: impl std::io::Read) -> std::io::Result<bool> {
     let finder = memchr::memmem::Finder::new(HINTER_MARK);
     let keep = HINTER_MARK.len() - 1;
     let mut buf = vec![0u8; 1 << 20];
     let mut have = 0;
     loop {
-        let Ok(n) = f.read(&mut buf[have..]) else { return false };
+        let n = f.read(&mut buf[have..])?;
         if n == 0 {
-            return false;
+            return Ok(false);
         }
         have += n;
         if finder.find(&buf[..have]).is_some() {
-            return true;
+            return Ok(true);
         }
         // (The mark may straddle two reads: its length less one kept.)
         let tail = have.min(keep);

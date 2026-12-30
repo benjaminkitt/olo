@@ -66,10 +66,18 @@ struct Surface {
 
 type Rects = Vec<(bool, [i32; 4])>;
 
+/// A surface can still show a destroyed buffer after the program gives
+/// its id to another object. Copies on other connections keep its seq.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct BufferId {
+    id: u32,
+    seq: u64,
+}
+
 #[derive(Default, Clone)]
 struct Contents {
-    /// `Some(0)`: no buffer.
-    buffer: Option<u32>,
+    /// `None` leaves the attachment alone. `Some(None)` detaches it.
+    attachment: Option<Option<BufferId>>,
     scale: Option<i32>,
     transform: Option<i32>,
     /// `Some(None)`: the whole surface.
@@ -78,8 +86,12 @@ struct Contents {
 }
 
 impl Contents {
+    fn buffer(&self) -> Option<BufferId> {
+        self.attachment.flatten()
+    }
+
     fn apply(&mut self, p: Contents) {
-        self.buffer = p.buffer.or(self.buffer);
+        self.attachment = p.attachment.or(self.attachment);
         self.scale = p.scale.or(self.scale);
         self.transform = p.transform.or(self.transform);
         self.input = p.input.or(self.input.take());
@@ -265,8 +277,8 @@ pub struct Client {
     /// The highest id the program has used.
     max_id: u32,
     /// The highest client id sent on the current upstream connection (for
-    /// `split::gate` and filling id gaps left by sides on the main
-    /// connection: libwayland rejects any new id more than one past this).
+    /// `split::gate` and filling id gaps on the main connection:
+    /// libwayland rejects any new id more than one past this).
     highest_up: u32,
     /// The program has split off a window. Ids used only on the side can
     /// leave gaps on main even after the side closes and main reconnects.
@@ -692,22 +704,23 @@ impl Client {
                 };
                 let input = (name == "set_input_region").then(|| rects(self, msg.uint(0)));
                 let opaque = (name == "set_opaque_region").then(|| rects(self, msg.uint(0)));
+                let attachment = (name == "attach").then(|| self.buffer_id(msg.uint(0)));
                 let mut busy = None;
                 let mut unmapped_xdg = None;
                 if let Some(s) = self.surface(id) {
                     match name {
-                        "attach" => s.pending.buffer = Some(msg.uint(0)),
+                        "attach" => s.pending.attachment = attachment,
                         "set_buffer_scale" => s.pending.scale = Some(msg.int(0)),
                         "set_buffer_transform" => s.pending.transform = Some(msg.int(0)),
                         "set_input_region" => s.pending.input = input,
                         "set_opaque_region" => s.pending.opaque = opaque,
                         "commit" => {
-                            let had_buffer = s.current.buffer.is_some_and(|b| b != 0);
-                            busy = s.pending.buffer.filter(|&b| b != 0);
+                            let had_buffer = s.current.buffer().is_some();
+                            busy = s.pending.buffer();
                             let p = std::mem::take(&mut s.pending);
                             s.current.apply(p);
                             s.committed = true;
-                            if had_buffer && s.current.buffer == Some(0) {
+                            if had_buffer && s.current.buffer().is_none() {
                                 unmapped_xdg = s.xdg;
                             }
                         }
@@ -728,9 +741,7 @@ impl Client {
                 {
                     o.slots.clear();
                 }
-                if let Some(Extra::Buffer { busy, .. }) = busy.and_then(|b| self.objs.get_mut(&b)).map(|o| &mut o.x) {
-                    *busy = true;
-                }
+                self.mark_buffer_busy(busy);
             }
             ("wl_region", "add" | "subtract") => {
                 let r = [msg.int(0), msg.int(1), msg.int(2), msg.int(3)];
@@ -847,6 +858,22 @@ impl Client {
             }
         }
         Extra::Buffer { recipe, busy: false, via: parent.parent }
+    }
+
+    fn buffer_id(&self, id: u32) -> Option<BufferId> {
+        let o = self.objs.get(&id)?;
+        (o.live() && o.iface.name == "wl_buffer").then_some(BufferId { id, seq: o.seq })
+    }
+
+    fn mark_buffer_busy(&mut self, buffer: Option<BufferId>) {
+        if let Some(b) = buffer
+            && let Some(o) = self.objs.get_mut(&b.id)
+            && o.live()
+            && o.seq == b.seq
+            && let Extra::Buffer { busy, .. } = &mut o.x
+        {
+            *busy = true;
+        }
     }
 
     fn surface(&mut self, id: u32) -> Option<&mut Surface> {
@@ -1031,9 +1058,10 @@ impl Client {
             }
         }
         // A window's connection: the program's own ids become this
-        // app_server's. On the main connection (raw program ids), once any
-        // window has split onto a side, fill any gap left by ids allocated
-        // only on a side so libwayland never rejects `n > highest_up + 1`.
+        // app_server's. On the main connection (raw program ids), fill any
+        // gap left by ids allocated only on a side, or by a frame callback
+        // waiting with a new window's first picture, so libwayland never
+        // rejects `n > highest_up + 1`.
         if let Some(x) = self.xlate.as_mut() {
             if !x.outgoing(&mut msg) {
                 return;
@@ -1043,7 +1071,7 @@ impl Client {
             && n > 1
             && n < SERVER_START
         {
-            if self.split_used {
+            if self.split_used || self.outbox.is_some() {
                 while self.highest_up + 1 < n {
                     let gap = self.highest_up + 1;
                     self.highest_up = gap;
@@ -1616,11 +1644,11 @@ impl Client {
                 _ => {}
             }
         }
-        let current: HashSet<u32> = self
+        let current: HashSet<BufferId> = self
             .objs
             .values()
             .filter_map(|o| match &o.x {
-                Extra::Surface(s) if !o.zombie && !o.destroyed => s.current.buffer,
+                Extra::Surface(s) if !o.zombie && !o.destroyed => s.current.buffer(),
                 _ => None,
             })
             .collect();
@@ -1653,7 +1681,7 @@ impl Client {
                 }
                 "wl_buffer" => {
                     let Extra::Buffer { busy, .. } = &mut o.x else { continue };
-                    if *busy && !current.contains(&id) {
+                    if *busy && !current.contains(&BufferId { id, seq: o.seq }) {
                         *busy = false;
                         self.send_down(Msg::new(id, event(iface, "release"), vec![]));
                     }
@@ -2230,8 +2258,9 @@ impl Client {
         // An xdg_surface with no role yet can't have a buffer.
         let roleless = s.xdg.is_some_and(|x| !self.is_zombie(x) && self.role(x).is_none());
         let mut out = Vec::new();
-        if let Some(b) = c.buffer.filter(|&b| b != 0 && !roleless && self.objs.get(&b).is_some_and(|o| o.live())) {
-            out.push(Msg::new(id, request(iface, "attach"), vec![Arg::Object(b), Arg::Int(0), Arg::Int(0)]));
+        let attached = c.buffer().filter(|b| !roleless && self.buffer_id(b.id) == Some(*b));
+        if let Some(b) = attached {
+            out.push(Msg::new(id, request(iface, "attach"), vec![Arg::Object(b.id), Arg::Int(0), Arg::Int(0)]));
             let damage = if version >= 4 { "damage_buffer" } else { "damage" };
             out.push(Msg::new(id, request(iface, damage), vec![Arg::Int(0), Arg::Int(0), Arg::Int(i32::MAX), Arg::Int(i32::MAX)]));
         }
@@ -2263,11 +2292,7 @@ impl Client {
             }
         }
         self.send_up(Msg::new(id, request(iface, "commit"), vec![]));
-        if let Some(b) = c.buffer.filter(|&b| b != 0)
-            && let Some(Extra::Buffer { busy, .. }) = self.objs.get_mut(&b).map(|o| &mut o.x)
-        {
-            *busy = true;
-        }
+        self.mark_buffer_busy(attached);
     }
 }
 
@@ -2779,7 +2804,7 @@ mod tests {
         // Simulate a mapped surface (buffer id 99 attached + committed), then
         // a null-buffer unmap commit: all xdg_toplevel role-reset slots must clear.
         if let Some(Extra::Surface(s)) = client.objs.get_mut(&5).map(|o| &mut o.x) {
-            s.current.buffer = Some(99);
+            s.current.attachment = Some(Some(BufferId { id: 99, seq: 99 }));
         }
         down_peer.send(Msg::new(5, request(surf_if, "attach"), vec![Arg::Object(0), Arg::Int(0), Arg::Int(0)]));
         down_peer.send(Msg::new(5, request(surf_if, "commit"), vec![]));
@@ -2967,6 +2992,45 @@ mod tests {
 
         fn delete_id(&self, id: u32) -> Msg {
             self.ev(1, "delete_id", vec![Arg::Uint(id)])
+        }
+    }
+
+    /// A surface keeps showing a buffer the program has destroyed, whose id
+    /// can be another object's by the time app_server restarts. Attached
+    /// then, a region ended the program, and another buffer was the wrong
+    /// picture.
+    #[test]
+    fn a_restart_does_not_attach_what_took_a_destroyed_buffers_id() {
+        for reused in ["nothing", "wl_region", "wl_buffer"] {
+            let (client, down, up, disp, reg) = setup_live_with_registry();
+            let mut p = Input { client, down, up, kinds: HashMap::from([(1, disp), (2, reg)]), heard: Vec::new() };
+            p.bind(b"wl_compositor", 4, 3);
+            p.bind(b"wl_shm", 1, 4);
+            let (fd, _) = UnixStream::pair().unwrap();
+            p.program(vec![p.req(4, "create_pool", vec![Arg::NewId(5), Arg::Fd(fd.into()), Arg::Int(4096)])]);
+            let buffer = |p: &Input| p.req(5, "create_buffer", vec![Arg::NewId(6), Arg::Int(0), Arg::Int(1), Arg::Int(1), Arg::Int(4), Arg::Uint(1)]);
+            p.program(vec![buffer(&p), p.make("create_surface", 7)]);
+            p.program(vec![p.req(7, "attach", vec![Arg::Object(6), Arg::Int(0), Arg::Int(0)]), p.req(7, "commit", vec![])]);
+            if reused != "nothing" {
+                p.program(vec![p.req(6, "destroy", vec![])]);
+                p.server(vec![p.delete_id(6)]);
+                let new = if reused == "wl_buffer" { buffer(&p) } else { p.req(3, "create_region", vec![Arg::NewId(6)]) };
+                p.program(vec![new]);
+                assert_eq!(p.kinds[&6].name, reused);
+            }
+            let mut next = restart_with_globals(&mut p.client, 102, disp, reg, &[(3, b"wl_compositor", 4), (4, b"wl_shm", 1)]);
+            let pool = p.kinds[&5];
+            let made = drain_messages(&mut next, |id| p.kinds.get(&id).copied().unwrap_or(pool));
+            // The contents go once app_server has made the objects again.
+            let barrier = made.iter().rfind(|m| m.id == 1 && m.op == request(disp, "sync")).unwrap().new_id().unwrap();
+            next.send(Msg::new(barrier, event(disp.requests[0].child_interface.unwrap(), "done"), vec![Arg::Uint(0)]));
+            next.flush().unwrap();
+            p.client.up.as_mut().unwrap().fill().unwrap();
+            p.client.read_server().unwrap();
+            p.client.up.as_mut().unwrap().flush().unwrap();
+            let replay = drain_messages(&mut next, |id| p.kinds[&id]);
+            let of = |name: &str| replay.iter().filter(|m| m.id == 7 && m.op == request(p.kinds[&7], name)).count();
+            assert_eq!((of("attach"), of("commit")), (usize::from(reused == "nothing"), 1), "{reused} has the buffer's id");
         }
     }
 

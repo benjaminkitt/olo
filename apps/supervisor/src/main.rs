@@ -3051,6 +3051,17 @@ mod look_tests {
         );
         sup.windows_now = Box::new(|| Some(Vec::new()));
         sup.looker = sample::Looker::for_test(None);
+        // These tests widen a limit from one core to two with a third
+        // still free. On a small SMT machine use its hardware threads as
+        // separate cores for the fixture. Keep each processor's kind and
+        // run the children on the same real processors in either case.
+        sup.limit.online = cores::online();
+        sup.cores = Cores::for_online(&sup.limit.online, false).1;
+        if sup.limit.online.len() >= 3 && sup.cores.len() < 3 {
+            for kind in [&mut sup.cores.performance, &mut sup.cores.efficiency, &mut sup.cores.same] {
+                *kind = kind.iter().flatten().map(|&cpu| vec![cpu]).collect();
+            }
+        }
         sup
     }
 
@@ -3685,11 +3696,12 @@ mod look_tests {
         (cores::affinity(pid).unwrap(), unsafe { libc::sched_getscheduler(pid) } & !libc::SCHED_RESET_ON_FORK)
     }
 
-    /// Whether this computer can show it: cores to choose from, all of
+    /// Whether this computer can show it: processors to choose from, all of
     /// them this test's, and an ordinary class to come back to (the tests
     /// may run in the idle one, which nothing leaves).
     fn can_show() -> bool {
-        let can = cores::online().len() > 2 && runs(0) == (cores::online(), libc::SCHED_OTHER);
+        let online = cores::online();
+        let can = online.len() >= 3 && runs(0) == (online, libc::SCHED_OTHER);
         if !can {
             eprintln!("nothing to limit here: too few cores, or the tests don't run as programs do");
         }
@@ -3715,7 +3727,7 @@ mod look_tests {
         let before = runs(build.child);
         let mut sup = supervisor(&build, &dir.path().join("state.json"));
         sup.tick();
-        let one = Cores::now(&[]).chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
+        let one = sup.cores.chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
         for pid in build.pids() {
             assert_eq!(runs(pid), (one.clone(), libc::SCHED_BATCH));
         }
@@ -3791,7 +3803,7 @@ mod look_tests {
         let [script, child] = build.pids();
         let state = dir.path().join("state.json");
         let mut sup = supervisor(&build, &state);
-        let one = Cores::now(&[]).chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
+        let one = sup.cores.chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
         // One of the limit's processors, and one that isn't.
         let mut chosen = vec![one[0], *cores::online().iter().find(|c| !one.contains(c)).unwrap()];
         chosen.sort_unstable();
@@ -4114,7 +4126,7 @@ mod look_tests {
         let [script, _] = build.pids();
         let mut sup = supervisor(&build, &dir.path().join("state.json"));
         sup.starts.refuse();
-        let one = Cores::now(&[]).chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
+        let one = sup.cores.chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
         // One of the limit's processors, and one that isn't.
         let mut chosen = vec![one[0], *cores::online().iter().find(|c| !one.contains(c)).unwrap()];
         chosen.sort_unstable();
@@ -4421,7 +4433,7 @@ mod look_tests {
         let mut build = Shell::start(dir.path(), "my-build");
         let mut sup = supervisor_under(build.pid(), "my-build", &dir.path().join("state.json"));
         sup.starts.refuse();
-        let one = Cores::now(&[]).chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
+        let one = sup.cores.chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
         // The limit's processors, and one more.
         let mut chosen = one.clone();
         chosen.push(*cores::online().iter().find(|c| !one.contains(c)).unwrap());
@@ -4715,7 +4727,7 @@ mod look_tests {
         let mut sup = supervisor(&build, &dir.path().join("state.json"));
         sup.starts.refuse();
         priority::tests::while_refused(script, "read", || sup.tick());
-        let one = Cores::now(&[]).chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
+        let one = sup.cores.chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
         assert_eq!(runs(script), (one.clone(), before.1));
         sup.tick();
         assert_eq!(runs(script), (one, libc::SCHED_BATCH));
@@ -4860,7 +4872,9 @@ mod look_tests {
             let build = Build::start(dir.path(), "my-build");
             let [script, _] = build.pids();
             let state = dir.path().join("state.json");
-            let one = Cores::now(&[]).chosen(&supervisor(&build, &state).settings.lock().unwrap().background_cores).unwrap();
+            let sup = supervisor(&build, &state);
+            let one = sup.cores.chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
+            drop(sup);
             // One of the limit's processors, and one that isn't.
             let mut chosen = vec![one[0], *cores::online().iter().find(|c| !one.contains(c)).unwrap()];
             chosen.sort_unstable();
@@ -4907,7 +4921,7 @@ mod look_tests {
             let [script, _] = build.pids();
             let mut sup = supervisor(&build, &dir.path().join("state.json"));
             let settings = sup.settings.lock().unwrap().clone();
-            let one = Cores::now(&[]).chosen(&settings.background_cores).unwrap();
+            let one = sup.cores.chosen(&settings.background_cores).unwrap();
             if refused {
                 // (Two cores for others until now. Then one of a number that
                 // isn't there to be had.)
@@ -5505,7 +5519,7 @@ mod look_tests {
         let mut sup = supervisor_under(session.pid(), "my-build", &dir.path().join("state.json"));
         sup.starts.refuse();
         sup.settings.lock().unwrap().background.push("my-tool".into());
-        let one = Cores::now(&[]).chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
+        let one = sup.cores.chosen(&sup.settings.lock().unwrap().background_cores).unwrap();
         // The limit's processors, and one more.
         let mut chosen = one.clone();
         chosen.push(*cores::online().iter().find(|c| !one.contains(c)).unwrap());

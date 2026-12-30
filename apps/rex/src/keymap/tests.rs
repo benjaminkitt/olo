@@ -631,6 +631,12 @@ fn every_hosted_workspace_name_decodes_the_registered_arguments() {
         assert_eq!(wire.remove(entry.id), Some(entry.args_schema), "{} bridge schema", entry.id);
         assert!(action_spec(entry.id).is_none() && decode_action(entry.id, None).is_err(), "{} reached the workspace", entry.id);
     }
+    let notice = crate::hub::client::INPUT_NOTICE;
+    let schema = wire.remove(notice).unwrap().unwrap();
+    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(schema["required"], json!(["question", "pid"]));
+    assert_eq!(schema["properties"].as_object().unwrap().len(), 2);
+    assert!(action_spec(notice).is_none() && decode_action(notice, Some(json!({"question":"1","pid":2}))).is_err());
     for spec in action_catalog() {
         for id in std::iter::once(spec.id).chain(spec.aliases.iter().copied()) {
             if !spec.supports_revision(revision) {

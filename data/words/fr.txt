@@ -59,8 +59,8 @@
 one: ({n} autre a aussi été refusé.)
 other: ({n} autres ont aussi été refusés.)
 
-({} by their size)
-({} d’après leur taille)
+({} by size)
+({} d’après la taille)
 
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
 *.qcow2, *.vdi, *.vmdk (volumineux, modifiés en cours d’utilisation)
@@ -7644,7 +7644,7 @@ Game saves
 Parties sauvegardées
 
 Gaps
-Écarts
+Pauses
 
 Gateway stopped
 Passerelle arrêtée
@@ -13120,7 +13120,7 @@ None in that time
 Aucune sur cette période
 
 None in the last minute
-Aucun dans la dernière minute
+Aucune dans la dernière minute
 
 None in the last second
 Aucun dans la dernière seconde
@@ -24137,8 +24137,8 @@ Vous avez demandé des modifications
 You can keep using {} meanwhile.
 Vous pouvez continuer à utiliser {} entre-temps.
 
-You can keep using {} while your files are copied. Then it stops for good, after a last copy of what changed; its files are kept.
-Vous pouvez continuer à utiliser {} pendant la copie de vos fichiers. Ensuite, il s’arrête définitivement, après une dernière copie de ce qui a changé ; ses fichiers sont conservés.
+You can keep using {} during the first copy. Then Rex stops your programs and copies the last changes. The original files stay on the old host.
+Vous pouvez continuer à utiliser {} pendant la première copie. Rex arrête ensuite vos programmes et copie les dernières modifications. Les fichiers d’origine restent sur l’ancien hôte.
 
 You chose {}
 Vous avez choisi {}
@@ -27104,8 +27104,9 @@ Restés dans la corbeille : {}, et {} de plus.
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {} commence une nouvelle conversation à son prochain démarrage. Choisissez plutôt l’une de celles-ci pour la reprendre, tant qu’il est arrêté.
 
-{} begun in the last minute (swipes, pinches, holds)
-{} commencés dans la dernière minute (balayages, pincements, maintiens)
+{n} begun in the last minute (swipes, pinches, holds)
+one: {n} commencé dans la dernière minute (balayages, pincements, maintiens)
+other: {n} commencés dans la dernière minute (balayages, pincements, maintiens)
 
 {} bytes
 {} octets
@@ -27926,8 +27927,9 @@ il y a {} minutes
 {} plan
 forfait {}
 
-{} pressed in the last minute
-{} pressées dans la dernière minute
+{n} pressed in the last minute
+one: {n} pressée dans la dernière minute
+other: {n} pressées dans la dernière minute
 
 {} pressed {}
 {} a appuyé sur {}
@@ -28056,8 +28058,9 @@ other: {} a réglé l’historique de défilement de cet hôte sur {n} lignes.
 {} stayed in the Trash.
 Resté dans la corbeille : {}.
 
-{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
-{} pas dans la dernière minute (crans d’une molette, mouvements d’un pavé tactile)
+{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)
+one: {n} pas dans la dernière minute (crans d’une molette, mouvements d’un pavé tactile)
+other: {n} pas dans la dernière minute (crans d’une molette, mouvements d’un pavé tactile)
 
 {} still isn’t set up
 {} n’est toujours pas configuré
@@ -28110,8 +28113,13 @@ Resté dans la corbeille : {}.
 {} told {}: {}
 {} à {} : {}
 
-{} touches in the last minute, {} taken for palms{}
-{} touchers dans la dernière minute, {} pris pour des paumes{}
+{n} touches in the last minute, {}{}
+one: {n} toucher dans la dernière minute, {}{}
+other: {n} touchers dans la dernière minute, {}{}
+
+{n} taken for palms
+one: {n} pris pour une paume
+other: {n} pris pour des paumes
 
 {} turned Auto Approve off for {}
 {} a désactivé l’approbation automatique pour {}
@@ -28122,8 +28130,12 @@ Resté dans la corbeille : {}.
 {} typically, {} at the 95th percentile, {} to {}
 {} d’ordinaire, {} au 95e centile, de {} à {}
 
-{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
-{} d’ordinaire, {} au 99e centile, le plus long {} ({} rapports dans la dernière minute)
+{} typically, {} at the 99th percentile, the longest {} ({})
+{} d’ordinaire, {} au 99e centile, la plus longue {} ({})
+
+{n} reports in the last minute
+one: {n} rapport dans la dernière minute
+other: {n} rapports dans la dernière minute
 
 {} until about {}
 {} jusqu’à environ {}
@@ -37871,6 +37883,81 @@ lancé par {}
 background work started by {}
 travail de fond lancé par {}
 
+Background programs are limited to {}
+Les programmes en arrière-plan ne peuvent utiliser que {}
+
+{} now runs at idle priority
+{} s’exécute maintenant avec la priorité minimale
+
+Lowered the priority of {}
+Priorité de {} réduite
+
+Restored the CPU weight of {}
+Poids processeur de {} rétabli
+
+Now in front
+Maintenant au premier plan
+
+No longer background work
+Ne travaille plus en arrière-plan
+
+Restored the priority of {}
+Priorité de {} rétablie
+
+Interactive SSH session
+Session SSH interactive
+
+Olo system process
+Processus système d’Olo
+
+Raised {} to nice {}
+Priorité de {} augmentée à la valeur nice {}
+
+Raised {} again from nice {}
+Priorité de {} de nouveau augmentée depuis la valeur nice {}
+
+Couldn’t raise the priority of {}
+Impossible d’augmenter la priorité de {}
+
+Real-time audio enabled for {}
+Audio en temps réel activé pour {}
+
+Couldn’t enable real-time audio for {}
+Impossible d’activer l’audio en temps réel pour {}
+
+Normal scheduling and I/O restored
+Ordonnancement et E/S normaux rétablis
+
+Lower priority until exit for {}
+Priorité réduite jusqu’à la fermeture de {}
+
+Background programs can use spare memory
+Les programmes en arrière-plan peuvent utiliser la mémoire libre
+
+Supervisor couldn’t manage the background group
+Supervisor n’a pas pu gérer le groupe d’arrière-plan
+
+Couldn’t move a process to the background group
+Impossible de déplacer un processus dans le groupe d’arrière-plan
+
+Couldn’t remove a process from the background group. Retrying.
+Impossible de retirer un processus du groupe d’arrière-plan. Nouvelle tentative en cours.
+
+Removed the background memory limit
+Limite de mémoire en arrière-plan supprimée
+
+Couldn’t remove the background memory limit
+Impossible de supprimer la limite de mémoire en arrière-plan
+
+Checking the background memory and swap limits again
+Nouvelle vérification des limites de mémoire et d’échange en arrière-plan
+
+Couldn’t check which processes remain
+Impossible de déterminer quels processus restent
+
+Processes left in the background group
+Processus restants dans le groupe d’arrière-plan
+
 background work (by its name)
 travail de fond (d’après son nom)
 
@@ -38284,6 +38371,45 @@ Résidente
 
 Resources
 Ressources
+
+Total received
+Total reçu
+
+Total sent
+Total envoyé
+
+{} on a plane, {} drawn
+{} sur un plan, {} dessinés
+
+{} not attempted
+{} sans tentative
+
+{} with an unsupported format
+{} au format non pris en charge
+
+{} refused by the driver
+{} refusés par le pilote
+
+{} overlapping
+{} en chevauchement
+
+{} underneath
+{} en dessous
+
+{} with planes in use
+{} avec plans occupés
+
+{} without a DMA buffer
+{} sans tampon DMA
+
+{} ineligible
+{} non admissibles
+
+{} without a free plane
+{} sans plan disponible
+
+{} hidden
+{} masqués
 
 Scan-out
 Sortie vidéo
@@ -51083,3 +51209,15 @@ Ce transfert est terminé ou a changé.
 
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
 Token Manager n’a pas pu annuler cette synchronisation. Vérifiez sur quel ordinateur se trouve le compte avant de réessayer.
+
+The selection changed. Close this window and choose the items again.
+La sélection a changé. Fermez cette fenêtre et choisissez à nouveau les éléments.
+
+The item changed or was removed. Check the list and try again.
+L’élément a été modifié ou supprimé. Vérifiez la liste et réessayez.
+
+This vault is no longer available. Check the vault list and try again.
+Ce coffre n’est plus disponible. Vérifiez la liste des coffres et réessayez.
+
+Passwords couldn’t sync these changes because two items have the same ID.
+Passwords n’a pas pu synchroniser ces modifications, car deux éléments ont le même identifiant.

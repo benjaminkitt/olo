@@ -59,7 +59,7 @@
 one: (Mais {n} foi recusado.)
 other: (Mais {n} foram recusados.)
 
-({} by their size)
+({} by size)
 ({} pelo tamanho)
 
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
@@ -7644,7 +7644,7 @@ Game saves
 Jogos salvos
 
 Gaps
-Espaçamento
+Pausas
 
 Gateway stopped
 Gateway parado
@@ -13120,7 +13120,7 @@ None in that time
 Nada nesse período
 
 None in the last minute
-Nenhum no último minuto
+Nenhuma no último minuto
 
 None in the last second
 Nenhum no último segundo
@@ -24137,8 +24137,8 @@ Você pediu alterações
 You can keep using {} meanwhile.
 Enquanto isso, você pode continuar usando {}.
 
-You can keep using {} while your files are copied. Then it stops for good, after a last copy of what changed; its files are kept.
-Você pode continuar usando {} enquanto seus arquivos são copiados. Depois ele para de vez, após uma última cópia do que mudou; os arquivos dele são mantidos.
+You can keep using {} during the first copy. Then Rex stops your programs and copies the last changes. The original files stay on the old host.
+Você pode continuar usando {} durante a primeira cópia. Depois, o Rex interrompe seus programas e copia as últimas alterações. Os arquivos originais ficam no host antigo.
 
 You chose {}
 Você escolheu {}
@@ -27104,8 +27104,9 @@ no máximo {}
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {} começa uma nova conversa no próximo início. Escolha uma destas para retomar em vez disso, enquanto estiver parado.
 
-{} begun in the last minute (swipes, pinches, holds)
-{} gestos iniciados no último minuto (deslizar, pinçar, segurar)
+{n} begun in the last minute (swipes, pinches, holds)
+one: {n} gesto iniciado no último minuto (deslizar, pinçar, segurar)
+other: {n} gestos iniciados no último minuto (deslizar, pinçar, segurar)
 
 {} bytes
 {} bytes
@@ -27926,8 +27927,9 @@ há {} minutos
 {} plan
 plano {}
 
-{} pressed in the last minute
-{} pressionadas no último minuto
+{n} pressed in the last minute
+one: {n} pressionada no último minuto
+other: {n} pressionadas no último minuto
 
 {} pressed {}
 {} pressionou {}
@@ -28056,8 +28058,9 @@ other: {} definiu o histórico de rolagem deste host em {n} linhas.
 {} stayed in the Trash.
 Ficou na lixeira: {}.
 
-{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
-{} passos no último minuto (roda do mouse ou movimentos no touchpad)
+{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)
+one: {n} passo no último minuto (roda do mouse ou movimentos no touchpad)
+other: {n} passos no último minuto (roda do mouse ou movimentos no touchpad)
 
 {} still isn’t set up
 {} ainda não está configurado
@@ -28110,8 +28113,13 @@ Ficou na lixeira: {}.
 {} told {}: {}
 {} para {}: {}
 
-{} touches in the last minute, {} taken for palms{}
-{} toques no último minuto, {} identificados como palmas{}
+{n} touches in the last minute, {}{}
+one: {n} toque no último minuto, {}{}
+other: {n} toques no último minuto, {}{}
+
+{n} taken for palms
+one: {n} identificado como palma
+other: {n} identificados como palmas
 
 {} turned Auto Approve off for {}
 {} desativou a aprovação automática para {}
@@ -28122,8 +28130,12 @@ Ficou na lixeira: {}.
 {} typically, {} at the 95th percentile, {} to {}
 {} normalmente, {} no percentil 95, de {} a {}
 
-{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
-{} normalmente, {} no percentil 99, máximo de {} ({} leituras no último minuto)
+{} typically, {} at the 99th percentile, the longest {} ({})
+{} normalmente, {} no percentil 99, máximo de {} ({})
+
+{n} reports in the last minute
+one: {n} leitura no último minuto
+other: {n} leituras no último minuto
 
 {} until about {}
 {} até cerca de {}
@@ -37871,6 +37883,81 @@ iniciado por {}
 background work started by {}
 tarefa em segundo plano iniciada por {}
 
+Background programs are limited to {}
+Os programas em segundo plano só podem usar {}
+
+{} now runs at idle priority
+{} agora é executado com prioridade mínima
+
+Lowered the priority of {}
+Prioridade de {} reduzida
+
+Restored the CPU weight of {}
+Peso de CPU de {} restaurado
+
+Now in front
+Agora em primeiro plano
+
+No longer background work
+Não trabalha mais em segundo plano
+
+Restored the priority of {}
+Prioridade de {} restaurada
+
+Interactive SSH session
+Sessão SSH interativa
+
+Olo system process
+Processo do sistema Olo
+
+Raised {} to nice {}
+Prioridade de {} aumentada para o valor nice {}
+
+Raised {} again from nice {}
+Prioridade de {} aumentada novamente a partir do valor nice {}
+
+Couldn’t raise the priority of {}
+Não foi possível aumentar a prioridade de {}
+
+Real-time audio enabled for {}
+Áudio em tempo real ativado para {}
+
+Couldn’t enable real-time audio for {}
+Não foi possível ativar o áudio em tempo real para {}
+
+Normal scheduling and I/O restored
+Agendamento e E/S normais restaurados
+
+Lower priority until exit for {}
+Prioridade reduzida até o encerramento de {}
+
+Background programs can use spare memory
+Os programas em segundo plano podem usar a memória livre
+
+Supervisor couldn’t manage the background group
+Supervisor não conseguiu gerenciar o grupo de segundo plano
+
+Couldn’t move a process to the background group
+Não foi possível mover um processo para o grupo de segundo plano
+
+Couldn’t remove a process from the background group. Retrying.
+Não foi possível remover um processo do grupo de segundo plano. Tentando novamente.
+
+Removed the background memory limit
+Limite de memória em segundo plano removido
+
+Couldn’t remove the background memory limit
+Não foi possível remover o limite de memória em segundo plano
+
+Checking the background memory and swap limits again
+Verificando novamente os limites de memória e de troca em segundo plano
+
+Couldn’t check which processes remain
+Não foi possível verificar quais processos restam
+
+Processes left in the background group
+Processos restantes no grupo de segundo plano
+
 background work (by its name)
 tarefa em segundo plano (pelo nome)
 
@@ -38284,6 +38371,45 @@ Residente
 
 Resources
 Recursos
+
+Total received
+Total recebido
+
+Total sent
+Total enviado
+
+{} on a plane, {} drawn
+{} em um plano, {} desenhados
+
+{} not attempted
+{} sem tentativa
+
+{} with an unsupported format
+{} com formato incompatível
+
+{} refused by the driver
+{} recusados pelo driver
+
+{} overlapping
+{} sobrepostos
+
+{} underneath
+{} abaixo
+
+{} with planes in use
+{} com planos em uso
+
+{} without a DMA buffer
+{} sem buffer DMA
+
+{} ineligible
+{} não elegíveis
+
+{} without a free plane
+{} sem plano livre
+
+{} hidden
+{} ocultos
 
 Scan-out
 Saída de vídeo
@@ -51083,3 +51209,15 @@ Esta transferência terminou ou foi alterada.
 
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
 O Token Manager não conseguiu desfazer a sincronização. Confira em qual computador está a conta antes de tentar de novo.
+
+The selection changed. Close this window and choose the items again.
+A seleção mudou. Feche esta janela e escolha os itens novamente.
+
+The item changed or was removed. Check the list and try again.
+O item foi alterado ou removido. Confira a lista e tente novamente.
+
+This vault is no longer available. Check the vault list and try again.
+Este cofre não está mais disponível. Confira a lista de cofres e tente novamente.
+
+Passwords couldn’t sync these changes because two items have the same ID.
+O Passwords não conseguiu sincronizar estas alterações porque dois itens têm o mesmo ID.

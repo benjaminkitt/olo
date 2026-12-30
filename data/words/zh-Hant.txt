@@ -58,7 +58,7 @@
 ({n} more were refused too.)
 other: （另有 {n} 項也被拒絕。）
 
-({} by their size)
+({} by size)
 （其中 {} 次根據接觸面積判斷）
 
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
@@ -7595,7 +7595,7 @@ Game saves
 游戲存檔
 
 Gaps
-間距
+中斷
 
 Gateway stopped
 閘道已停止
@@ -24010,8 +24010,8 @@ You asked for changes
 You can keep using {} meanwhile.
 在此期間您可以繼續使用 {}。
 
-You can keep using {} while your files are copied. Then it stops for good, after a last copy of what changed; its files are kept.
-複製檔案期間您可以繼續使用 {}。之後在最後一次複製變更後，它會徹底停止；其檔案會保留。
+You can keep using {} during the first copy. Then Rex stops your programs and copies the last changes. The original files stay on the old host.
+首次複製期間，您可以繼續使用 {}。接著，Rex 會停止您的程式並複製最後的變更。原始檔案會保留在原本的主機上。
 
 You chose {}
 您選擇了 {}
@@ -26806,8 +26806,8 @@ other: {n} 個工作中
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {} 下次啟動時會開始新的對話。在它停止期間，可以改為從這些中選一個繼續。
 
-{} begun in the last minute (swipes, pinches, holds)
-過去一分鐘內開始了 {} 次手勢（輕掃、雙指開合或長按）
+{n} begun in the last minute (swipes, pinches, holds)
+other: 過去一分鐘內開始了 {n} 次手勢（輕掃、雙指開合或長按）
 
 {} bytes
 {} 位元組
@@ -27628,8 +27628,8 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 {} plan
 {} 方案
 
-{} pressed in the last minute
-過去一分鐘按下 {} 次
+{n} pressed in the last minute
+other: 過去一分鐘按下 {n} 次
 
 {} pressed {}
 {} 按下了 {}
@@ -27757,8 +27757,8 @@ other: {} 將此主機的回溯緩衝區設為 {n} 行。
 {} stayed in the Trash.
 仍留在垃圾桶中：{}。
 
-{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
-過去一分鐘捲動 {} 格（滾輪刻度或觸控板移動）
+{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)
+other: 過去一分鐘捲動 {n} 格（滾輪刻度或觸控板移動）
 
 {} still isn’t set up
 {} 仍未設定完成
@@ -27811,8 +27811,11 @@ other: {} 將此主機的回溯緩衝區設為 {n} 行。
 {} told {}: {}
 {} 對 {} 說：{}
 
-{} touches in the last minute, {} taken for palms{}
-過去一分鐘觸碰 {} 次，其中 {} 次判為手掌{}
+{n} touches in the last minute, {}{}
+other: 過去一分鐘觸碰 {n} 次，{}{}
+
+{n} taken for palms
+other: 其中 {n} 次判為手掌
 
 {} turned Auto Approve off for {}
 {} 為 {} 關閉了自動核准
@@ -27823,8 +27826,11 @@ other: {} 將此主機的回溯緩衝區設為 {n} 行。
 {} typically, {} at the 95th percentile, {} to {}
 通常為 {}，第 95 百分位數為 {}，範圍 {} 至 {}
 
-{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
-通常為 {}，第 99 百分位數為 {}，最長 {}（過去一分鐘收到 {} 份報告）
+{} typically, {} at the 99th percentile, the longest {} ({})
+通常為 {}，第 99 百分位數為 {}，最長 {}（{}）
+
+{n} reports in the last minute
+other: 過去一分鐘收到 {n} 份報告
 
 {} until about {}
 {}將持續到約 {}
@@ -37510,6 +37516,81 @@ started by {}
 background work started by {}
 由 {} 啟動的背景工作
 
+Background programs are limited to {}
+背景程式只能使用 {}
+
+{} now runs at idle priority
+{} 現在以閒置優先順序執行
+
+Lowered the priority of {}
+已降低 {} 的優先順序
+
+Restored the CPU weight of {}
+已還原 {} 的 CPU 權重
+
+Now in front
+現已切換到前景
+
+No longer background work
+不再是背景工作
+
+Restored the priority of {}
+已還原 {} 的優先順序
+
+Interactive SSH session
+互動式 SSH 工作階段
+
+Olo system process
+Olo 系統程序
+
+Raised {} to nice {}
+已將 {} 的優先順序提高至 nice 值 {}
+
+Raised {} again from nice {}
+已再次提高 {} 的優先順序，原先的 nice 值為 {}
+
+Couldn’t raise the priority of {}
+無法提高 {} 的優先順序
+
+Real-time audio enabled for {}
+已為 {} 啟用即時音訊
+
+Couldn’t enable real-time audio for {}
+無法為 {} 啟用即時音訊
+
+Normal scheduling and I/O restored
+已還原一般排程和 I/O
+
+Lower priority until exit for {}
+在 {} 結束前維持較低的優先順序
+
+Background programs can use spare memory
+背景程式可以使用可用的記憶體
+
+Supervisor couldn’t manage the background group
+Supervisor 無法管理背景群組
+
+Couldn’t move a process to the background group
+無法將程序移到背景群組
+
+Couldn’t remove a process from the background group. Retrying.
+無法將程序移出背景群組。正在重試。
+
+Removed the background memory limit
+已解除背景記憶體限制
+
+Couldn’t remove the background memory limit
+無法解除背景記憶體限制
+
+Checking the background memory and swap limits again
+正在重新檢查背景記憶體和交換空間限制
+
+Couldn’t check which processes remain
+無法確認還有哪些程序
+
+Processes left in the background group
+背景群組中剩餘的程序
+
 background work (by its name)
 背景工作（依名稱）
 
@@ -37923,6 +38004,45 @@ Resident
 
 Resources
 資源
+
+Total received
+接收總量
+
+Total sent
+傳送總量
+
+{} on a plane, {} drawn
+直接顯示在平面上 {}，已繪製 {}
+
+{} not attempted
+未嘗試 {}
+
+{} with an unsupported format
+不支援的格式 {}
+
+{} refused by the driver
+驅動程式拒絕 {}
+
+{} overlapping
+重疊 {}
+
+{} underneath
+位於下層 {}
+
+{} with planes in use
+平面已佔用 {}
+
+{} without a DMA buffer
+沒有 DMA 緩衝區 {}
+
+{} ineligible
+不符條件 {}
+
+{} without a free plane
+沒有可用的平面 {}
+
+{} hidden
+已隱藏 {}
 
 Scan-out
 畫面輸出
@@ -50664,3 +50784,15 @@ This transfer has ended or changed.
 
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
 Token Manager 無法復原這次同步。請確認帳號在哪部電腦上，再試一次。
+
+The selection changed. Close this window and choose the items again.
+所選項目已變更。請關閉此視窗，重新選取項目。
+
+The item changed or was removed. Check the list and try again.
+項目已變更或移除。請檢查列表後再試一次。
+
+This vault is no longer available. Check the vault list and try again.
+此保險庫已無法使用。請檢查保險庫列表後再試一次。
+
+Passwords couldn’t sync these changes because two items have the same ID.
+兩個項目的 ID 相同，因此 Passwords 無法同步這些變更。

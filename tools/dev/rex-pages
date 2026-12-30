@@ -66,7 +66,7 @@ WINDOWS = {
     "carry": ["plain", "multi", "new-multi", "json", "long", "tall", "merged", "remembered", "empty"],
     "setup": ["looking", "confirm", "confirm-sudo", "confirm-ends", "confirm-fedora", "unsupported", "refused", "root", "key", "nokeys", "working", "stopping", "failed", "failed-later"],
     "move": ["choosing", "choosing-none", "looking", "confirm", "confirm-tight", "refused", "copying-start", "copying", "switching", "switching-later", "done", "failed",
-             "failed-stopped", "going-back", "went-back"],
+             "failed-stopped", "going-back", "canceling-copy", "undo-failed", "went-back"],
 }
 
 

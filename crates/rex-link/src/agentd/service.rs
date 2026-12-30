@@ -3299,11 +3299,8 @@ impl Service {
         let list = st.leave.get(id)?.as_ref()?;
         // Keep matching the original text too. An existing anchored
         // exception may name the arguments without the tool heading.
-        if let Some(subject) = &ap.subject {
-            let subject = subject.split_whitespace().collect::<Vec<_>>().join(" ");
-            if list.excepts(&subject).is_some() {
-                return None;
-            }
+        if ap.subject.as_deref().is_some_and(|subject| list.excepts_subject(subject, ap.command.as_deref())) {
+            return None;
         }
         (list.excepts(&asked).is_none() && ap.choices.iter().filter(|c| c.kind == olo_agent_screen::ChoiceKind::Once).count() == 1).then_some(asked)
     }
@@ -10787,6 +10784,68 @@ mod box_tests {
         *target.screen.lock().unwrap() = reads("/work/two");
         let answer = target.ask("approve", &["worker", "--box", token, "--once", "--json"]).await;
         assert!(!answer.ok && target.writes.lock().unwrap().is_empty(), "{answer:?}");
+    }
+
+    fn mcp_call(method: &str, path: &str) -> Value {
+        let text = format!(
+            "────────────────────────\n Tool use\n docs - {method} (MCP)\n ╌╌╌╌╌╌╌╌╌╌╌╌\n url: https://example.invalid/{path}\n ╌╌╌╌╌╌╌╌╌╌╌╌\n Do you want to proceed?\n ❯ 1. Yes\n   2. No (esc)\n Esc to cancel\n"
+        );
+        json!({ "content": text })
+    }
+
+    #[tokio::test]
+    async fn an_mcp_argument_cannot_name_the_tool_awaiting_approval() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, Some("● Done.\n────────────────────────\n❯ \n────────────────────────\n")).await;
+        // The URL can wrap just before a filename resembling a tool
+        // call. A short pane can also lose the solid rule at the top.
+        for (path, clipped) in [("page", false), ("guide/\n Read(file)", false), ("page", true)] {
+            let call = |method| {
+                let frame = mcp_call(method, path);
+                if !clipped {
+                    return frame;
+                }
+                let (_, visible) = frame["content"].as_str().unwrap().split_once('\n').unwrap();
+                json!({ "content": visible })
+            };
+            *target.screen.lock().unwrap() = call("read");
+            let read = target.ask("read", &["worker", "--json"]).await;
+            assert!(read.ok);
+            let status = target.ask("status", &["worker", "--json"]).await;
+            let token = status.data["approval"]["box"].as_str().expect("the read request");
+            *target.screen.lock().unwrap() = call("delete");
+            let answer = target.ask("approve", &["worker", "--box", token, "--once", "--json"]).await;
+            assert!(!answer.ok && target.writes.lock().unwrap().is_empty(), "{path:?} clipped={clipped} {answer:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_mcp_read_cannot_authorize_a_delete_with_the_same_arguments() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, Some("● Read.\n────────────────────────\n❯ \n────────────────────────\n")).await;
+
+        for (method, path, except) in [
+            ("read", "page", "^url:"),
+            ("delete", "page", "delete"),
+            ("dele\n te", "page", "delete"),
+            ("de  le\tte", "page", "delete"),
+            ("read (MCP)\n docs - delete", "page", "^delete$"),
+            ("read", "pri\r\n   vate", "^url: .*/private$"),
+            ("dele\r\n te", "pa\n ge", r"^Tool use docs - delete \(MCP\) url: .*/page$"),
+        ] {
+            target.mock.service.set_leave("sa-w", except).await.unwrap();
+            *target.screen.lock().unwrap() = mcp_call(method, path);
+            let status = target.ask("status", &["worker", "--json"]).await;
+            let current = status.data["approval"]["box"].as_str().expect("the current request");
+            let answer = target.ask("approve", &["worker", "--by-list", "--box", current, "--once", "--json"]).await;
+            assert!(!answer.ok && target.writes.lock().unwrap().is_empty(), "{method:?} with {except:?}: {answer:?}");
+        }
+        target.mock.service.set_leave("sa-w", "delete").await.unwrap();
+        *target.screen.lock().unwrap() = mcp_call("re\r\n  ad", "pa\n ge");
+        let status = target.ask("status", &["worker", "--json"]).await;
+        assert_eq!(status.data["approval"]["screen_command"], "url: https://example.invalid/pa\nge");
+        let current = status.data["approval"]["box"].as_str().unwrap();
+        let answer = target.ask("approve", &["worker", "--by-list", "--box", current, "--once", "--json"]).await;
+        assert!(answer.ok, "{answer:?}");
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["\r"]);
     }
 
     #[tokio::test]

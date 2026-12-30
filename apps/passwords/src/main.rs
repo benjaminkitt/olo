@@ -3419,9 +3419,9 @@ impl Passwords {
             return;
         }
         let name = if targets.len() == 1 { olo_kit::tr!("Archive “{}”", targets[0].title) } else { olo_kit::words::count(targets.len() as u64, "Archive 1 Item", "Archive {n} Items") };
-        let ids = targets.into_iter().map(|o| o.id).collect();
+        let targets = targets.iter().map(undo::Target::from).collect();
         let tag = Some(store::Tag { purpose: olo_kit::undo::Purpose::Do, name, before: None });
-        self.store.send(Job::ArchiveItems { ids, tag });
+        self.store.send(Job::ArchiveItems { targets, tag });
     }
 
     pub fn unarchive_selected(&mut self) {
@@ -3433,9 +3433,9 @@ impl Passwords {
             return;
         }
         let name = if targets.len() == 1 { olo_kit::tr!("Unarchive “{}”", targets[0].title) } else { olo_kit::words::count(targets.len() as u64, "Unarchive 1 Item", "Unarchive {n} Items") };
-        let ids = targets.into_iter().map(|o| o.id).collect();
+        let targets = targets.iter().map(undo::Target::from).collect();
         let tag = Some(store::Tag { purpose: olo_kit::undo::Purpose::Do, name, before: None });
-        self.store.send(Job::UnarchiveItems { ids, tag });
+        self.store.send(Job::UnarchiveItems { targets, tag });
     }
 
     pub fn move_selected_to(&mut self, vault_id: &str) {
@@ -3450,9 +3450,9 @@ impl Passwords {
             return;
         }
         let name = if targets.len() == 1 { olo_kit::tr!("Move “{}” to {}", targets[0].title, to_title) } else { olo_kit::tr!("Move {} Items to {}", targets.len(), to_title) };
-        let ids = targets.into_iter().map(|o| o.id).collect();
+        let targets = targets.iter().map(undo::Target::from).collect();
         let tag = Some(store::Tag { purpose: olo_kit::undo::Purpose::Do, name, before: None });
-        self.store.send(Job::MoveItems { ids, to_vault: dest.id, to_title, unarchive: true, tag });
+        self.store.send(Job::MoveItems { targets, to_vault: dest.id, to_title, unarchive: true, tag });
     }
 
     pub fn open_merge(&mut self) {
@@ -3466,7 +3466,7 @@ impl Passwords {
         // Pick the most recently updated active item as the default primary (or most recent overall).
         let primary_idx = targets.iter().enumerate().max_by_key(|(_, o)| (o.state == ItemState::Active, o.updated_at)).map(|(i, _)| i).unwrap_or(0);
         let primary = &targets[primary_idx];
-        let vault_idx = self.vaults.iter().position(|v| v.id == primary.vault_id).unwrap_or(0);
+        let vault = primary.vault_id.clone();
         let initial_title = primary.title.clone();
         // Fetch full details for any selected items not already cached.
         let missing: Vec<(String, String)> = targets.iter().filter(|o| !self.details.contains_key(&o.id)).map(|o| (o.vault_id.clone(), o.id.clone())).collect();
@@ -3476,8 +3476,8 @@ impl Passwords {
         if let Some(w) = self.merge_window.take() {
             w.close();
         }
-        let ids: Vec<String> = targets.into_iter().map(|o| o.id).collect();
-        self.merge_window = Some(merge_dialog::MergeDialog::open(ids, primary_idx, initial_title, vault_idx));
+        let targets = targets.iter().map(undo::Target::from).collect();
+        self.merge_window = Some(merge_dialog::MergeDialog::open(targets, primary_idx, initial_title, vault));
     }
 
     pub fn merge_closed(&mut self) {
@@ -3504,7 +3504,7 @@ impl Passwords {
             let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: format!("Delete “{}”", o.title), before: None });
             self.alert("Delete Item", "warning", message, &["Cancel", "Delete"], move |a, choice| {
                 if choice == Some(1) {
-                    a.store.send(Job::DeleteItems { ids: vec![o.id.clone()], tag: tag.clone() });
+                    a.store.send(Job::DeleteItems { targets: vec![undo::Target::from(&o)], tag: tag.clone() });
                 }
             });
             return;
@@ -3516,11 +3516,11 @@ impl Passwords {
         } else {
             olo_kit::tr!("Delete {} items for good? Items with attached files can’t come back.", n)
         };
-        let ids: Vec<String> = targets.iter().map(|o| o.id.clone()).collect();
+        let targets: Vec<_> = targets.iter().map(undo::Target::from).collect();
         let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: olo_kit::words::count(n as u64, "Delete 1 Item", "Delete {n} Items"), before: None });
         self.alert("Delete Items", "warning", message, &["Cancel", "Delete"], move |a, choice| {
             if choice == Some(1) {
-                a.store.send(Job::DeleteItems { ids: ids.clone(), tag: tag.clone() });
+                a.store.send(Job::DeleteItems { targets: targets.clone(), tag: tag.clone() });
             }
         });
     }
@@ -3747,6 +3747,15 @@ impl Passwords {
             Reply::Locked(source, need) => self.needs(source, need),
             Reply::Cleanup(pending) => self.cleanup = recovery::Cleanup::from(pending),
             Reply::Renamed { old, new } => {
+                if let Some(window) = &self.merge_window
+                    && let Some(original) = self.overview(&old).map(undo::Target::from)
+                {
+                    let new = new.clone();
+                    window.update(move |dialog, cx| {
+                        dialog.renamed(&original, new);
+                        cx.invalidate();
+                    });
+                }
                 self.places.remap(|place| {
                     if place.selected.as_ref() == Some(&old) {
                         place.selected = Some(new.clone());
@@ -3819,6 +3828,18 @@ impl Passwords {
                 };
                 follow(&mut self.source);
                 if !renamed.is_empty() {
+                    if let Some(window) = &self.merge_window {
+                        let changes = self
+                            .vaults
+                            .iter()
+                            .filter(|v| !ids.contains(v.id.as_str()))
+                            .filter_map(|v| renamed.get(&v.id).filter(|id| ids.contains(id.as_str())).map(|new| (v.id.clone(), new.clone())))
+                            .collect::<HashMap<_, _>>();
+                        window.update(move |dialog, cx| {
+                            dialog.vaults_renamed(&changes);
+                            cx.invalidate();
+                        });
+                    }
                     self.places.remap(|place| {
                         if let Source::Vault(id) = &mut place.source
                             && let Some(new) = renamed.get(id).filter(|v| ids.contains(v.as_str()))

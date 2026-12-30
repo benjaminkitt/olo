@@ -5642,6 +5642,28 @@
    "dest_label": "big-box",
    "stage": "going_back"
   },
+  "canceling-copy": {
+   "source": "build",
+   "source_label": "build",
+   "dest": "big-box",
+   "dest_label": "big-box",
+   "canceling_copy": true,
+   "stage": "going_back"
+  },
+  "undo-failed": {
+   "source": "build",
+   "source_label": "build",
+   "dest": "big-box",
+   "dest_label": "big-box",
+   "stage": {
+    "failed": {
+     "what": "Undo Move",
+     "why": "big-box couldn’t all be put back: Connection reset by peer",
+     "stopped": true,
+     "undoing": true
+    }
+   }
+  },
   "went-back": {
    "source": "build",
    "source_label": "build",

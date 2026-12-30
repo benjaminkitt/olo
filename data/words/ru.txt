@@ -61,8 +61,8 @@ few: (Также отклонены {n} запроса.)
 many: (Также отклонено {n} запросов.)
 other: (Число других отклонённых запросов: {n}.)
 
-({} by their size)
-(из них {} — по размеру)
+({} by size)
+({} по размеру)
 
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
 *.qcow2, *.vdi, *.vmdk (большие файлы, меняющиеся во время работы)
@@ -24391,8 +24391,8 @@ You asked for changes
 You can keep using {} meanwhile.
 Тем временем можно продолжать работать на {}.
 
-You can keep using {} while your files are copied. Then it stops for good, after a last copy of what changed; its files are kept.
-Пока копируются ваши файлы, можно продолжать работать на {}. Затем он остановится насовсем, после последнего копирования изменений; его файлы сохранятся.
+You can keep using {} during the first copy. Then Rex stops your programs and copies the last changes. The original files stay on the old host.
+Во время первого копирования можно продолжать работу на {}. Затем Rex останавливает ваши программы и копирует последние изменения. Исходные файлы остаются на прежнем хосте.
 
 You chose {}
 Вы выбрали {}
@@ -27700,8 +27700,11 @@ Armada удалён: {}
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {} начнёт новую беседу при следующем запуске. Пока он остановлен, можно вместо этого выбрать одну из этих, чтобы продолжить её.
 
-{} begun in the last minute (swipes, pinches, holds)
-Начато жестов за минуту: {} (смахивания, щипки, удержания)
+{n} begun in the last minute (swipes, pinches, holds)
+one: Начато жестов за минуту: {n} (смахивания, щипки, удержания)
+few: Начато жестов за минуту: {n} (смахивания, щипки, удержания)
+many: Начато жестов за минуту: {n} (смахивания, щипки, удержания)
+other: Начато жестов за минуту: {n} (смахивания, щипки, удержания)
 
 {} bytes
 {} байт
@@ -28522,8 +28525,11 @@ Olo не удалось восстановить прежние настройк
 {} plan
 тариф {}
 
-{} pressed in the last minute
-Нажатий за минуту: {}
+{n} pressed in the last minute
+one: Нажатий за минуту: {n}
+few: Нажатий за минуту: {n}
+many: Нажатий за минуту: {n}
+other: Нажатий за минуту: {n}
 
 {} pressed {}
 {} нажал {}
@@ -28654,8 +28660,11 @@ other: {}: на этом хосте теперь хранится {n} строк
 {} stayed in the Trash.
 Осталось в корзине: {}.
 
-{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
-Шагов за минуту: {} (щелчки колеса, движения по тачпаду)
+{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)
+one: {n} шаг за последнюю минуту (щелчки колеса, движения по тачпаду)
+few: {n} шага за последнюю минуту (щелчки колеса, движения по тачпаду)
+many: {n} шагов за последнюю минуту (щелчки колеса, движения по тачпаду)
+other: {n} шага за последнюю минуту (щелчки колеса, движения по тачпаду)
 
 {} still isn’t set up
 {} всё ещё не настроен
@@ -28708,8 +28717,17 @@ other: {}: на этом хосте теперь хранится {n} строк
 {} told {}: {}
 {} для {}: {}
 
-{} touches in the last minute, {} taken for palms{}
-Касаний за минуту: {}, распознано как ладонь: {}{}
+{n} touches in the last minute, {}{}
+one: {n} касание за последнюю минуту, {}{}
+few: {n} касания за последнюю минуту, {}{}
+many: {n} касаний за последнюю минуту, {}{}
+other: {n} касания за последнюю минуту, {}{}
+
+{n} taken for palms
+one: распознано как ладонь: {n}
+few: распознано как ладонь: {n}
+many: распознано как ладонь: {n}
+other: распознано как ладонь: {n}
 
 {} turned Auto Approve off for {}
 {} отключил автоодобрение для {}
@@ -28720,8 +28738,14 @@ other: {}: на этом хосте теперь хранится {n} строк
 {} typically, {} at the 95th percentile, {} to {}
 Обычно {}, 95-й процентиль {}, от {} до {}
 
-{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
-Обычно {}, 99-й процентиль {}, максимум {} (отчётов за минуту: {})
+{} typically, {} at the 99th percentile, the longest {} ({})
+Обычно {}, 99-й процентиль {}, максимум {} ({})
+
+{n} reports in the last minute
+one: {n} отчёт за последнюю минуту
+few: {n} отчёта за последнюю минуту
+many: {n} отчётов за последнюю минуту
+other: {n} отчёта за последнюю минуту
 
 {} until about {}
 {} примерно до {}
@@ -38593,6 +38617,81 @@ started by {}
 background work started by {}
 фоновая работа, запущенная {}
 
+Background programs are limited to {}
+Фоновые программы могут использовать только {}
+
+{} now runs at idle priority
+Теперь {} работает с минимальным приоритетом
+
+Lowered the priority of {}
+Приоритет {} снижен
+
+Restored the CPU weight of {}
+Вес ЦП для {} восстановлен
+
+Now in front
+Теперь на переднем плане
+
+No longer background work
+Больше не фоновая задача
+
+Restored the priority of {}
+Приоритет {} восстановлен
+
+Interactive SSH session
+Интерактивный сеанс SSH
+
+Olo system process
+Системный процесс Olo
+
+Raised {} to nice {}
+Приоритет {} повышен до значения nice {}
+
+Raised {} again from nice {}
+Приоритет {} снова повышен с исходного значения nice {}
+
+Couldn’t raise the priority of {}
+Не удалось повысить приоритет {}
+
+Real-time audio enabled for {}
+Звук в реальном времени включён для {}
+
+Couldn’t enable real-time audio for {}
+Не удалось включить звук в реальном времени для {}
+
+Normal scheduling and I/O restored
+Восстановлены обычные режимы планирования и ввода-вывода
+
+Lower priority until exit for {}
+Приоритет снижен до завершения работы {}
+
+Background programs can use spare memory
+Фоновые программы могут использовать свободную память
+
+Supervisor couldn’t manage the background group
+Программе Supervisor не удалось управлять группой фоновых процессов
+
+Couldn’t move a process to the background group
+Не удалось переместить процесс в фоновую группу
+
+Couldn’t remove a process from the background group. Retrying.
+Не удалось вывести процесс из фоновой группы. Повторная попытка.
+
+Removed the background memory limit
+Ограничение памяти фоновой группы снято
+
+Couldn’t remove the background memory limit
+Не удалось снять ограничение памяти фоновой группы
+
+Checking the background memory and swap limits again
+Повторная проверка ограничений памяти и подкачки фоновой группы
+
+Couldn’t check which processes remain
+Не удалось выяснить, какие процессы остались
+
+Processes left in the background group
+Оставшиеся процессы в фоновой группе
+
 background work (by its name)
 фоновая работа (по имени)
 
@@ -39006,6 +39105,45 @@ Resident
 
 Resources
 Ресурсы
+
+Total received
+Всего получено
+
+Total sent
+Всего отправлено
+
+{} on a plane, {} drawn
+На плоскости: {}, отрисовано: {}
+
+{} not attempted
+Без попытки: {}
+
+{} with an unsupported format
+Формат не поддерживается: {}
+
+{} refused by the driver
+Отказ драйвера: {}
+
+{} overlapping
+Перекрытия: {}
+
+{} underneath
+В нижнем слое: {}
+
+{} with planes in use
+Плоскости заняты: {}
+
+{} without a DMA buffer
+Без буфера DMA: {}
+
+{} ineligible
+Не подходят: {}
+
+{} without a free plane
+Нет свободной плоскости: {}
+
+{} hidden
+Скрыто: {}
 
 Scan-out
 Вывод изображения
@@ -51921,3 +52059,15 @@ This transfer has ended or changed.
 
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
 Token Manager не удалось отменить синхронизацию. Прежде чем повторить попытку, проверьте, на каком компьютере находится аккаунт.
+
+The selection changed. Close this window and choose the items again.
+Выбор изменился. Закройте это окно и выберите элементы заново.
+
+The item changed or was removed. Check the list and try again.
+Элемент изменён или удалён. Проверьте список и повторите попытку.
+
+This vault is no longer available. Check the vault list and try again.
+Этот сейф больше недоступен. Проверьте список сейфов и повторите попытку.
+
+Passwords couldn’t sync these changes because two items have the same ID.
+Passwords не удалось синхронизировать эти изменения, так как у двух элементов одинаковый идентификатор.

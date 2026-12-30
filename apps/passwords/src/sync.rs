@@ -594,6 +594,7 @@ fn plan_account(snap: &Snapshot, registration: &Registration) -> Result<Part, St
         p.rows.push(row(true, What::Delete, &e.item, olo_kit::words::tr("Its vault is gone from 1Password").into()));
     }
     let local: HashMap<&str, &Entry> = snap.entries.iter().map(|e| (e.item.id.as_str(), e)).collect();
+    let retiring: HashSet<_> = snap.tombstones.iter().map(|t| (t.vault.as_str(), t.id.as_str())).collect();
     // Changed there this time: anything of ours for them waits for the
     // store to see both sides.
     let mut changed_there = HashSet::new();
@@ -623,7 +624,12 @@ fn plan_account(snap: &Snapshot, registration: &Registration) -> Result<Part, St
         let mut stale = Vec::new();
         let mut left_out = 0;
         for o in &list {
-            let mine = local.get(o.id.as_str());
+            // Read the source of a move only for its deletion review
+            // below. Fetching it here would add it back to the old vault.
+            if retiring.contains(&(v.id.as_str(), o.id.as_str())) {
+                continue;
+            }
+            let mine = local.get(o.id.as_str()).filter(|e| e.item.vault_id == v.id);
             let seen = mine.and_then(|e| e.remote.as_ref());
             if seen.is_some_and(|seen| seen.updated_at == o.updated_at && seen.state == o.state) && !unread.contains(o.id.as_str()) {
                 continue;
@@ -632,7 +638,9 @@ fn plan_account(snap: &Snapshot, registration: &Registration) -> Result<Part, St
                 stale.push(o.id.clone());
                 continue;
             }
-            archived_there.insert(o.id.clone());
+            if mine.is_some() {
+                archived_there.insert(o.id.clone());
+            }
             match (mine, seen) {
                 (None, _) => left_out += 1,
                 // Archived there since: archive ours, as it was.
@@ -679,7 +687,7 @@ fn plan_account(snap: &Snapshot, registration: &Registration) -> Result<Part, St
                 let Some(item) = got.remove(id) else { continue };
                 changed_there.insert(id.clone());
                 let state = states.get(id.as_str()).copied().unwrap_or(ItemState::Active);
-                match local.get(id.as_str()) {
+                match local.get(id.as_str()).filter(|e| e.item.vault_id == v.id) {
                     None => p.rows.push(row(true, What::Add, &item, String::new())),
                     Some(e) if received(e, &item, state) => {
                         p.down.push(Change::Pushed { local_id: id.clone(), rev: e.rev, item: Box::new(item), state });
@@ -1012,6 +1020,59 @@ mod tests {
 
     fn world(name: &str) -> World {
         world_with(name, sample(ACCOUNT))
+    }
+
+    #[test]
+    fn a_first_upload_racing_a_move_finishes_in_the_chosen_vault_only() {
+        let mut w = world("move-during-send");
+        w.sync();
+        let from = w.vault.data.vaults[0].id.clone();
+        let to = w.vault.data.vaults[1].id.clone();
+        let local = w.vault.create(&onepassword::ItemCreateParams::new(ItemCategory::Login, from, "Moving login")).unwrap();
+        let first = w.plan();
+        w.vault.move_items(std::slice::from_ref(&local.id), &to, false).unwrap();
+        let mut edited = w.vault.get(&to, &local.id).unwrap();
+        edited.notes = "Latest notes".into();
+        w.vault.data.shares.everywhere.push(local.id.clone());
+        w.vault.data.shares.screens.insert("except".into(), olo_keychain::ScreenShares { remove: vec![local.id.clone()], ..Default::default() });
+        w.vault.put(&edited).unwrap();
+        let report = super::apply(first, &w.socket).unwrap();
+        w.vault.apply(report.changes).unwrap();
+        w.sync();
+        let reopened = Vault::open_at(w._dir.join("passwords.vault"), Some(&w._dir.join("key"))).unwrap();
+        let mut copies = reopened.data.entries.iter().filter(|e| e.item.title == "Moving login");
+        let saved = &copies.next().unwrap().item;
+        assert!(copies.next().is_none(), "the login came back in the old vault");
+        assert_eq!(saved.vault_id, to);
+        assert_eq!(saved.notes, edited.notes);
+        assert_eq!(reopened.data.shares.of(None), [saved.id.clone()].into_iter().collect());
+        assert!(reopened.data.shares.of(Some("except")).is_empty());
+        assert_eq!(w.client.items().get(&to, &saved.id).unwrap().notes, edited.notes);
+        assert_eq!(w.remote().iter().filter(|(title, _)| title == "Moving login").count(), 1);
+    }
+
+    #[test]
+    fn reused_id_archived_in_another_vault_leaves_the_active_login_alone() {
+        let mut w = world("archive-collision");
+        w.sync();
+        let original = {
+            let mut account = w._fake.account.lock().unwrap();
+            let original = account.vaults[0].items[0].clone();
+            let other = &mut account.vaults[1];
+            let mut archived = original.clone();
+            archived.vault_id = other.vault.id.clone();
+            archived.title = "Unrelated".into();
+            other.archived.push(archived.id.clone());
+            other.items.push(archived);
+            other.vault.content_version += 1;
+            original
+        };
+        let plan = w.plan_for(&[w.vault.snapshot(ACCOUNT, true)]).unwrap();
+        let report = super::apply(plan, &w.socket).unwrap();
+        w.vault.apply(report.changes).unwrap();
+        let reopened = Vault::open_at(w._dir.join("passwords.vault"), Some(&w._dir.join("key"))).unwrap();
+        assert_eq!(reopened.state(&original.id), ItemState::Active);
+        assert_eq!(reopened.get(&original.vault_id, &original.id).unwrap().title, original.title);
     }
 
     fn world_with(name: &str, data: onepassword::fake::FakeAccount) -> World {

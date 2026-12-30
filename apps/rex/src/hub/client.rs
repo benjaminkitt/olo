@@ -8,6 +8,8 @@ use tokio::sync::oneshot;
 
 use crate::ui::{ProviderError, ProviderRun};
 
+mod approval;
+pub(crate) use approval::INPUT_NOTICE;
 #[cfg(test)]
 mod limits;
 mod scripts;

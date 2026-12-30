@@ -115,16 +115,8 @@ fn journal_dir() -> PathBuf {
     olo_xdg::state_dir().join("rex/moves")
 }
 
-fn save(j: &Journal) {
-    let dir = journal_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let file = dir.join(format!("{}.json", j.id));
-    let temp = dir.join(format!(".{}.json.new", j.id));
-    if let Ok(text) = serde_json::to_vec(j)
-        && std::fs::write(&temp, text).is_ok()
-    {
-        let _ = std::fs::rename(&temp, &file);
-    }
+fn save(j: &Journal) -> std::io::Result<()> {
+    olo_kit::store::write_private(&journal_dir().join(format!("{}.json", j.id)), &serde_json::to_vec(j)?)
 }
 
 fn forget_journal(id: &str) {
@@ -178,7 +170,9 @@ fn journal(turn: u64, f: impl FnOnce(&mut Journal)) {
     let mut live = live();
     let Some(live) = live.as_mut().filter(|l| l.turn == turn) else { return };
     f(&mut live.journal);
-    save(&live.journal);
+    if let Err(e) = save(&live.journal) {
+        tracing::warn!("could not save the Move journal: {e}");
+    }
 }
 
 fn journal_of(turn: u64) -> Option<Journal> {
@@ -255,14 +249,24 @@ pub fn resume_unfinished() -> bool {
         source_label: j.source_label.clone(),
         dest: Some(j.dest.clone()),
         dest_label: j.dest_label.clone(),
-        stage: Stage::Failed {
-            what: if stopped { "Rex closed in the middle of the move".into() } else { "Rex closed before the move was done".into() },
-            why: if stopped {
-                olo_kit::tr!("{} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.", j.source_label, j.source_label).to_string()
-            } else {
-                olo_kit::tr!("Nothing on {} was stopped. Try Again goes on with the copy.", j.source_label).to_string()
-            },
-            stopped,
+        canceling_copy: false,
+        stage: if j.has("undoing") {
+            undo_failed(stopped, olo_kit::words::tr("Interrupted").into())
+        } else if j.done.is_empty() && !j.plan.from.home.is_empty() && !j.plan.to.home.is_empty() {
+            // Earlier releases wrote the preview before showing the
+            // question. No recorded progress means no proof of consent.
+            Stage::Confirm { plan: Box::new(j.plan.clone()), choices: j.choices }
+        } else {
+            Stage::Failed {
+                what: if stopped { "Rex closed in the middle of the move".into() } else { "Rex closed before the move was done".into() },
+                why: if stopped {
+                    olo_kit::tr!("{} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.", j.source_label, j.source_label).to_string()
+                } else {
+                    olo_kit::tr!("Nothing on {} was stopped. Try Again goes on with the copy.", j.source_label).to_string()
+                },
+                stopped,
+                undoing: false,
+            }
         },
     };
     *live() = Some(Live { mv, journal: j, turn: 0, stop: Arc::new(AtomicBool::new(false)), task: None });
@@ -285,7 +289,7 @@ pub fn begin(hub: &Arc<RexHub>, source: &str) {
     let choices = choices_for(hub, source);
     let id = new_id();
     *live() = Some(Live {
-        mv: Move { source: source.to_owned(), source_label: label.clone(), dest: None, dest_label: String::new(), stage: Stage::Choosing { choices, chosen: 0 } },
+        mv: Move { source: source.to_owned(), source_label: label.clone(), dest: None, dest_label: String::new(), canceling_copy: false, stage: Stage::Choosing { choices, chosen: 0 } },
         journal: Journal { id, source: source.to_owned(), source_label: label, ..Journal::default() },
         turn: 0,
         stop: Arc::new(AtomicBool::new(false)),
@@ -334,70 +338,49 @@ pub fn choose(hub: &Arc<RexHub>, chosen: usize) {
     look(hub);
 }
 
-/// Closes the window's move: before the source is stopped, nothing there
-/// changed but the key, taken away again; a move that stopped it isn't
-/// closed this way (it is gone on, or gone back from).
+/// Closing the window leaves an agreed move or its undo running. Only
+/// the explicit Cancel button can stop a first copy.
 pub fn cancel(hub: &Arc<RexHub>) {
-    let Some(mut was) = live().take() else { return };
+    cancel_if(hub, |stage| crate::server::demo_mode() || !matches!(stage, Stage::Copying { .. } | Stage::Switching { .. } | Stage::GoingBack | Stage::Failed { stopped: true, .. }));
+}
+
+/// Check the button against the current stage under the same lock that
+/// retires the move. The copy can have advanced to the switch meanwhile.
+pub fn cancel_if(hub: &Arc<RexHub>, allowed: impl FnOnce(&Stage) -> bool) -> Option<String> {
+    let mut was = {
+        let mut state = live();
+        let active = state.as_mut()?;
+        let j = &active.journal;
+        if !allowed(&active.mv.stage) || (!j.finished && (j.stopped() || j.has("undoing"))) {
+            return None;
+        }
+        if !j.finished && (j.has("allowed") || j.has("kept") || j.has("pool_off")) {
+            // A detached copy can still be writing. Retire its turn
+            // before it can advance to the switch or report a failure.
+            active.stop.store(true, Ordering::Relaxed);
+            if let Some(task) = active.task.take() {
+                task.abort();
+            }
+            active.turn += 1;
+            start_undo(hub, state);
+            return None;
+        }
+        state.take()?
+    };
     was.stop.store(true, Ordering::Relaxed);
     if let Some(task) = was.task.take() {
         task.abort();
     }
-    let j = was.journal;
-    if j.stopped() && !j.finished {
-        *live() = Some(Live {
-            mv: Move {
-                // (The title says it, and what each button does under it.)
-                stage: Stage::Failed { what: String::new(), why: String::new(), stopped: true },
-                ..was.mv
-            },
-            journal: j,
-            turn: was.turn + 1,
-            stop: Arc::new(AtomicBool::new(false)),
-            task: None,
-        });
-        crate::ui::move_changed();
-        return;
-    }
-    if !j.finished {
-        // (If the move failed after moving the pool's accounts or
-        // disconnecting the source, put both back before forgetting the
-        // journal.)
-        if j.plan.had_pool && j.has("pool_off") {
-            let (hub, j) = (hub.clone(), j.clone());
-            hub.clone().spawn(async move {
-                let _ = pool_back(&hub, &j).await;
-            });
-        }
-        if crate::hub::let_go().iter().any(|h| h == &j.source) {
-            crate::hub::set_let_go(crate::hub::let_go().into_iter().filter(|h| *h != j.source).collect());
-            hub.connect_host(&j.source);
-        }
-    }
-    if !j.finished
-        && j.has("allowed")
-        && let (Some((_, src)), Some((_, dst))) = (ssh_host(hub, &j.source), ssh_host(hub, &j.dest))
-    {
-        let (mut s, mut d) = (hub.over_ssh(src, None, RootBy::Sudo), hub.over_ssh(dst, None, RootBy::Sudo));
-        let (from, to, id, kept) = (j.plan.from.clone(), j.plan.to.clone(), j.id.clone(), j.has("kept"));
-        hub.spawn(async move {
-            // (The copy runs on the source by itself: ended first.)
-            let _ = migrate::halt_pass(&mut s, crate::link::ID, &from, &id).await;
-            if kept {
-                let _ = migrate::restore_destination(&mut d, crate::link::ID, &from, &to, &id).await;
-            }
-            let _ = migrate::clean_up(&mut s, &mut d, crate::link::ID, &from, &to, &id).await;
-        });
-    }
-    forget_journal(&j.id);
+    forget_journal(&was.journal.id);
     crate::ui::move_changed();
+    Some(was.mv.source)
 }
 
 /// Both hosts looked at and the source's sessions read; the plan put to
 /// the person (or why it can't be made).
 fn look(hub: &Arc<RexHub>) {
     work(hub, Stage::Looking { what: olo_kit::words::tr("Putting Olo’s helper on both hosts").to_string(), step: 1 }, |hub, mv, turn, _| async move {
-        let failed = |what: &'static str, why: String| set(turn, Stage::Failed { what: olo_kit::words::tr(what).to_string(), why, stopped: false });
+        let failed = |what: &'static str, why: String| set(turn, Stage::Failed { what: olo_kit::words::tr(what).to_string(), why, stopped: false, undoing: false });
         let looking = |step: u8, what: String| set(turn, Stage::Looking { what, step });
         let Some(dest) = mv.dest.clone() else { return };
         let (Some((_, src)), Some((_, dst))) = (ssh_host(&hub, &mv.source), ssh_host(&hub, &dest)) else {
@@ -448,7 +431,6 @@ fn look(hub: &Arc<RexHub>) {
         };
         let plan = Box::new(Plan { from, to, captured, panes, had_pool });
         let choices = Choices { var_tmp: migrate::refusals(&plan.from, &plan.to, true, &mv.dest_label).is_empty(), ..Choices::default() };
-        journal(turn, |j| j.plan = (*plan).clone());
         set(turn, Stage::Confirm { plan, choices });
     });
 }
@@ -473,67 +455,139 @@ async fn read_panes(ctrl: &olo_rex_client::ControlClient, s: &mut olo_rex_client
 /// The person agreed (or Try Again): the move made, each step it hasn't
 /// done yet.
 pub fn go(hub: &Arc<RexHub>) {
-    {
-        let mut live = live();
-        let Some(live) = live.as_mut() else { return };
-        if let Stage::Confirm { choices, .. } = &live.mv.stage {
-            live.journal.choices = *choices;
+    let stage = {
+        let mut state = live();
+        let Some(live) = state.as_mut() else { return };
+        match &live.mv.stage {
+            Stage::Failed { undoing: true, .. } => {
+                drop(state);
+                return go_back(hub);
+            }
+            Stage::Failed { .. } if live.journal.done.is_empty() => {
+                // A failed inspection has no approved plan to copy.
+                drop(state);
+                return look(hub);
+            }
+            Stage::Confirm { plan, choices } => {
+                if !migrate::refusals(&plan.from, &plan.to, choices.var_tmp, &live.mv.dest_label).is_empty() {
+                    return;
+                }
+                live.journal.plan = (**plan).clone();
+                live.journal.choices = *choices;
+                live.journal.done.push("confirmed".into());
+            }
+            Stage::Failed { .. } => {
+                let j = &live.journal;
+                let why = migrate::refusals(&j.plan.from, &j.plan.to, j.choices.var_tmp, &j.dest_label);
+                if !why.is_empty() {
+                    live.mv.stage = Stage::Failed { what: olo_kit::words::tr("Couldn’t move that account").into(), why: why.join("\n"), stopped: j.stopped(), undoing: false };
+                    drop(state);
+                    return crate::ui::move_changed();
+                }
+            }
+            _ => return,
         }
-        save(&live.journal);
-    }
-    work(hub, Stage::Copying { status: serde_json::Value::Null }, move |hub, mv, turn, stop| async move {
+        if let Err(e) = save(&live.journal) {
+            live.mv.stage =
+                Stage::Failed {
+                    what: olo_kit::words::tr("Couldn’t move that account").into(), why: olo_kit::tr!("Couldn’t save: {}", e).to_string(), stopped: live.journal.stopped(), undoing: false
+                };
+            drop(state);
+            return crate::ui::move_changed();
+        }
+        if live.journal.stopped() { Stage::Switching { at: 0, status: serde_json::Value::Null } } else { Stage::Copying { status: serde_json::Value::Null } }
+    };
+    work(hub, stage, move |hub, mv, turn, stop| async move {
         if let Err((what, why)) = run(&hub, &mv, turn, &stop).await {
             let stopped = journal_of(turn).is_some_and(|j| j.stopped());
-            set(turn, Stage::Failed { what, why, stopped });
+            set(turn, Stage::Failed { what, why, stopped, undoing: false });
         }
     });
 }
 
-/// Go Back: what the move stopped on the source started again as it was,
-/// the destination as it was before the move, Rex on the source again.
+fn undo_failed(stopped: bool, why: String) -> Stage {
+    Stage::Failed { what: olo_kit::words::tr("Undo Move").into(), why, stopped, undoing: true }
+}
+
+/// Keep the direction of recovery across a quit, even before the first
+/// host answers. Older journals have only the original completed steps.
 pub fn go_back(hub: &Arc<RexHub>) {
+    let state = live();
+    let Some(active) = state.as_ref() else { return };
+    if !matches!(active.mv.stage, Stage::Failed { .. }) || !(active.journal.stopped() || active.journal.has("undoing")) {
+        return;
+    }
+    start_undo(hub, state);
+}
+
+fn start_undo(hub: &Arc<RexHub>, mut state: olo_sync::MutexGuard<'_, Option<Live>>) {
+    let Some(active) = state.as_mut() else { return };
+    if !active.journal.has("undoing") {
+        active.journal.done.push("undoing".into());
+    }
+    let stopped = active.journal.stopped();
+    if let Err(e) = save(&active.journal) {
+        active.mv.stage = undo_failed(stopped, olo_kit::tr!("Couldn’t save: {}", e).to_string());
+        drop(state);
+        return crate::ui::move_changed();
+    }
+    active.mv.canceling_copy = !stopped;
+    active.mv.stage = Stage::GoingBack;
+    drop(state);
     work(hub, Stage::GoingBack, |hub, _mv, turn, _| async move {
         let Some(j) = journal_of(turn) else { return };
         let (Some((_, src)), Some((_, dst))) = (ssh_host(&hub, &j.source), ssh_host(&hub, &j.dest)) else {
-            return set(
-                turn,
-                Stage::Failed {
-                    what: olo_kit::words::tr("A host isn’t reached").to_string(),
-                    why: olo_kit::words::tr("Both hosts must be in Olo Rex Client to go back.").to_string(),
-                    stopped: j.stopped(),
-                },
-            );
+            return set(turn, undo_failed(j.stopped(), olo_kit::words::tr("Both hosts must be in Olo Rex Client to go back.").to_string()));
         };
         let (mut s, mut d) = (hub.over_ssh(src, None, RootBy::Sudo), hub.over_ssh(dst, None, RootBy::Sudo));
-        let (from, to, id) = (&j.plan.from, &j.plan.to, j.id.as_str());
-        let mut said = Vec::new();
-        if j.stopped()
-            && let Err(e) = migrate::restart_source(&mut s, from, id).await
-        {
-            said.push(olo_kit::tr!("{} couldn’t all be started again: {}", j.source_label, e).to_string());
+        if let Err(why) = undo(&hub, &j, &mut s, &mut d).await {
+            return set(turn, undo_failed(j.stopped(), why));
         }
-        if j.has("kept")
-            && let Err(e) = migrate::restore_destination(&mut d, crate::link::ID, from, to, id).await
-        {
-            said.push(olo_kit::tr!("{} couldn’t all be put back: {}", j.dest_label, e).to_string());
+        journal(turn, |j| j.finished = true);
+        if j.stopped() || crate::hub::let_go().contains(&j.source) {
+            crate::hub::set_let_go(crate::hub::let_go().into_iter().filter(|h| *h != j.source).collect());
+            hub.connect_host(&j.source);
         }
-        let _ = migrate::clean_up(&mut s, &mut d, crate::link::ID, from, to, id).await;
-        // (The source's services run again by now: its pool has back
-        // the accounts the destination's was given.)
-        if j.has("pool_off")
-            && let Some(why) = pool_back(&hub, &j).await
-        {
-            said.push(why);
+        if !j.stopped() {
+            // As before, Cancel closes the window when it succeeds.
+            cancel_if(&hub, |stage| matches!(stage, Stage::GoingBack));
+            return;
         }
-        crate::hub::set_let_go(crate::hub::let_go().into_iter().filter(|h| *h != j.source).collect());
-        hub.connect_host(&j.source);
-        forget_journal(id);
-        said.insert(0, olo_kit::tr!("Your services, timers, crontab and the Rex server on {} are running again.", j.source_label).to_string());
+        forget_journal(&j.id);
+        let mut said = vec![olo_kit::tr!("Your services, timers, crontab and the Rex server on {} are running again.", j.source_label).to_string()];
         if j.has("kept") {
-            said.insert(1, olo_kit::tr!("Your own files on {} are back as they were; what was copied stays there.", j.dest_label).to_string());
+            said.push(olo_kit::tr!("Your own files on {} are back as they were; what was copied stays there.", j.dest_label).to_string());
         }
         set(turn, Stage::WentBack { said });
     });
+}
+
+/// Cleanup removes the destination's saved originals. Run it only after
+/// both hosts and any Token Manager accounts have been restored.
+async fn undo<S: olo_rex_client::provision::Runner, D: olo_rex_client::provision::Runner>(hub: &RexHub, j: &Journal, source: &mut S, dest: &mut D) -> Result<(), String> {
+    let (from, to, id) = (&j.plan.from, &j.plan.to, j.id.as_str());
+    if j.has("kept") {
+        let restored = if j.stopped() {
+            migrate::restore_destination(dest, crate::link::ID, from, to, id).await
+        } else {
+            // The first copy hasn't installed keys, services or crontabs.
+            // Don't touch those on either host when canceling it.
+            if !j.has("pass1") {
+                migrate::halt_pass(source, crate::link::ID, from, id).await?;
+            }
+            migrate::restore_destination_files(dest, crate::link::ID, id).await
+        };
+        restored.map_err(|e| olo_kit::tr!("{} couldn’t all be put back: {}", j.dest_label, e).to_string())?;
+    }
+    if j.stopped() {
+        migrate::restart_source(source, from, id).await.map_err(|e| olo_kit::tr!("{} couldn’t all be started again: {}", j.source_label, e).to_string())?;
+    }
+    if j.has("pool_off")
+        && let Some(why) = pool_back(hub, j).await
+    {
+        return Err(why);
+    }
+    migrate::clean_up(source, dest, crate::link::ID, from, to, id).await.map_err(|e| olo_kit::tr!("Not everything of the move’s was tidied away: {}", e).to_string())
 }
 
 /// The move, each step it hasn't done yet (the journal says), in order.
@@ -609,6 +663,11 @@ async fn run(hub: &Arc<RexHub>, mv: &Move, turn: u64, stop: &AtomicBool) -> Resu
     // From here the source is stopped: the rest goes through.
     let step = |at: usize| set(turn, Stage::Switching { at, status: serde_json::Value::Null });
     step(0);
+    // Cancel and the switch take the same lock. If Cancel won, a
+    // delayed first-pass reply must not start stopping the source.
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     if !has("stopped") {
         // (Read again: the source went on working through the first pass.)
         if let Some(ctrl) = control(hub, &j0.source)
@@ -1019,20 +1078,97 @@ fn demo(named: &str) -> Option<Move> {
                 "Your sign-ins in Token Manager are on big-box now.".into(),
             ],
         },
-        "failed" => Stage::Failed { what: "The copy didn’t finish".into(), why: "the copy ended early (unexpected end of file)".into(), stopped: false },
-        "failed-stopped" => Stage::Failed { what: "The last copy didn’t finish".into(), why: "the copy ended early (unexpected end of file)".into(), stopped: true },
-        "going-back" => Stage::GoingBack,
+        "failed" => Stage::Failed { what: "The copy didn’t finish".into(), why: "the copy ended early (unexpected end of file)".into(), stopped: false, undoing: false },
+        "failed-stopped" => Stage::Failed { what: "The last copy didn’t finish".into(), why: "the copy ended early (unexpected end of file)".into(), stopped: true, undoing: false },
+        "going-back" | "canceling-copy" => Stage::GoingBack,
+        "undo-failed" => undo_failed(true, olo_kit::tr!("{} couldn’t all be put back: {}", dest_label, "Connection reset by peer").to_string()),
         "went-back" => Stage::WentBack {
             said: vec!["Your services, timers, crontab and the Rex server on build are running again.".into(), "Your own files on big-box are back as they were; what was copied stays there.".into()],
         },
         _ => return None,
     };
-    Some(Move { source, source_label, dest: Some("big-box".into()), dest_label, stage })
+    Some(Move { source, source_label, dest: Some("big-box".into()), dest_label, canceling_copy: named == "canceling-copy", stage })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_failure_from_before_undo_tracking_still_offers_both_directions() {
+        let old = serde_json::json!({"failed":{"what":"Stopped", "why":"interrupted", "stopped":true}});
+        assert!(matches!(serde_json::from_value::<Stage>(old).unwrap(), Stage::Failed { stopped: true, undoing: false, .. }));
+    }
+
+    #[test]
+    fn undo_retries_without_erasing_the_saved_originals_on_failure() {
+        use olo_rex_client::provision::{Failed, Ran, Runner};
+        #[derive(Default)]
+        struct Host {
+            refuse: bool,
+            cleaned: bool,
+        }
+        impl Runner for Host {
+            async fn run(&mut self, _: bool, command: &str, _: &mut (dyn FnMut(&str) + Send)) -> Result<Ran, Failed> {
+                if self.refuse && command.contains("move put-back") {
+                    return Ok(Ran { status: Some(1), output: "docs is a link".into(), ..Default::default() });
+                }
+                self.cleaned |= command.contains("rm -rf");
+                Ok(Ran { status: Some(0), ..Default::default() })
+            }
+        }
+        let Stage::Confirm { plan, .. } = demo("confirm").unwrap().stage else { unreachable!() };
+        let j = Journal { id: "m1".into(), plan: *plan, done: vec!["kept".into(), "stopped".into(), "undoing".into()], ..Journal::default() };
+        let hub = RexHub::test_offline(|_| {});
+        let mut source = Host::default();
+        let mut dest = Host { refuse: true, ..Host::default() };
+        let why = hub.rt.block_on(undo(&hub, &j, &mut source, &mut dest)).unwrap_err();
+        assert!(why.contains("docs is a link"), "{why}");
+        assert!(!source.cleaned && !dest.cleaned);
+        dest.refuse = false;
+        hub.rt.block_on(undo(&hub, &j, &mut source, &mut dest)).unwrap();
+        assert!(source.cleaned && dest.cleaned);
+    }
+
+    #[test]
+    fn canceling_the_first_copy_leaves_both_hosts_services_alone() {
+        use olo_rex_client::provision::{Failed, Ran, Runner};
+        #[derive(Default)]
+        struct Host {
+            busy: bool,
+            halted: bool,
+            restored: bool,
+            cleaned: bool,
+        }
+        impl Runner for Host {
+            async fn run(&mut self, _: bool, command: &str, _: &mut (dyn FnMut(&str) + Send)) -> Result<Ran, Failed> {
+                if command.contains("move halt") {
+                    if self.busy {
+                        return Ok(Ran { status: Some(1), output: "still copying".into(), ..Default::default() });
+                    }
+                    self.halted = true;
+                } else if command.contains("move put-back") {
+                    self.restored = true;
+                } else if command.contains("rm -rf") {
+                    self.cleaned = true;
+                } else if !command.contains("move disallow") {
+                    panic!("unexpected operation before the switch: {command}");
+                }
+                Ok(Ran { status: Some(0), ..Default::default() })
+            }
+        }
+        let Stage::Confirm { plan, .. } = demo("confirm").unwrap().stage else { unreachable!() };
+        let j = Journal { id: "m1".into(), plan: *plan, done: vec!["allowed".into(), "kept".into(), "undoing".into()], ..Journal::default() };
+        let hub = RexHub::test_offline(|_| {});
+        let mut source = Host { busy: true, ..Host::default() };
+        let mut dest = Host::default();
+        let why = hub.rt.block_on(undo(&hub, &j, &mut source, &mut dest)).unwrap_err();
+        assert!(why.contains("still copying"), "{why}");
+        assert!(!source.cleaned && !dest.cleaned && !dest.restored);
+        source.busy = false;
+        hub.rt.block_on(undo(&hub, &j, &mut source, &mut dest)).unwrap();
+        assert!(source.halted && dest.restored && source.cleaned && dest.cleaned);
+    }
 
     /// Every stage of the Move window can be pictured (the demo's).
     #[test]
@@ -1055,7 +1191,7 @@ mod tests {
 
 /// The demo's stages, each a picture of the Move window.
 #[cfg(test)]
-pub const DEMO_STAGES: [&str; 15] = [
+pub const DEMO_STAGES: [&str; 17] = [
     "choosing",
     "choosing-none",
     "looking",
@@ -1070,5 +1206,7 @@ pub const DEMO_STAGES: [&str; 15] = [
     "failed",
     "failed-stopped",
     "going-back",
+    "canceling-copy",
+    "undo-failed",
     "went-back",
 ];

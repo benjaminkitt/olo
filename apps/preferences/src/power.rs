@@ -126,6 +126,28 @@ impl Facts {
         self.plan.set_nvidia_sleeps(chosen);
     }
 
+    fn add_gpu(&mut self, gpu: &olo_system::gpus::Gpu, ports: &[String]) {
+        let status = if gpu_tuning::asleep(gpu) {
+            olo_kit::tr!("asleep").to_owned()
+        } else if gpu_tuning::power_failed(gpu) || (gpu.vendor == 0x10de && olo_system::gpu_load::unloading(Path::new("/sys"))) {
+            olo_kit::tr!("Unavailable").to_owned()
+        } else if !ports.is_empty() {
+            olo_kit::tr!(
+                "driving {}",
+                ports.iter().map(|p| if p.starts_with("eDP") || p.starts_with("LVDS") { olo_kit::words::tr("the built-in display").to_owned() } else { p.clone() }).collect::<Vec<_>>().join(", ")
+            )
+        } else if gpu_tuning::kept_awake_by_driver(gpu) {
+            // (Why it's awake with nothing on it: its driver's own
+            // word, read from /proc, never asked of the card.)
+            olo_kit::words::tr("awake: its driver doesn’t power it down when idle").to_owned()
+        } else {
+            olo_kit::tr!("awake").into()
+        };
+        // (A display controller, with no GPU of its own, by what it is:
+        // an Apple silicon Mac's beside its GPU, both Apple's.)
+        self.hardware.push((if gpu.scanout_only { "Display".into() } else { gpu.maker().into() }, status));
+    }
+
     fn read(details: bool) -> Self {
         if demo() {
             // The Power demo can show a partial change, lost readings or
@@ -219,23 +241,7 @@ impl Facts {
                 })
                 .cloned()
                 .collect();
-            let status = if gpu_tuning::asleep(&gpu) {
-                olo_kit::tr!("asleep").to_owned()
-            } else if !ports.is_empty() {
-                olo_kit::tr!(
-                    "driving {}",
-                    ports.iter().map(|p| if p.starts_with("eDP") || p.starts_with("LVDS") { olo_kit::words::tr("the built-in display").to_owned() } else { p.clone() }).collect::<Vec<_>>().join(", ")
-                )
-            } else if gpu_tuning::kept_awake_by_driver(&gpu) {
-                // (Why it's awake with nothing on it: its driver's own
-                // word, read from /proc, never asked of the card.)
-                olo_kit::words::tr("awake: its driver doesn’t power it down when idle").to_owned()
-            } else {
-                olo_kit::tr!("awake").into()
-            };
-            // (A display controller, with no GPU of its own, by what it is:
-            // an Apple silicon Mac's beside its GPU, both Apple's.)
-            f.hardware.push((if gpu.scanout_only { "Display".into() } else { gpu.maker().into() }, status));
+            f.add_gpu(&gpu, &ports);
         }
         let cooling = fans::look(&fans::Places::here())
             .and_then(|f| {
@@ -1025,8 +1031,67 @@ fn curve_fault(fault: &olo_system::fans::CurveFault) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gpu_facts(state: &str) -> Facts {
+        let dir = test_dir::new("power-gpu-");
+        std::fs::create_dir(dir.path().join("power")).unwrap();
+        std::fs::write(dir.path().join("power/runtime_status"), state).unwrap();
+        let gpu = olo_system::gpus::Gpu {
+            pci: "0000:ff:1f.7".into(),
+            vendor: 0x10de,
+            device: 0,
+            driver: "nvidia".into(),
+            name: "Test GPU".into(),
+            maker: "NVIDIA",
+            boot: false,
+            card: None,
+            render: None,
+            scanout_only: false,
+            connectors: vec!["HDMI-A-1".into()],
+            sysfs: dir.path().to_owned(),
+        };
+        let mut facts = Facts::default();
+        facts.add_gpu(&gpu, &gpu.connectors);
+        facts
+    }
+
+    #[test]
+    fn failed_gpu_power_is_not_reported_as_awake() {
+        for (state, expected) in [("suspended", "asleep"), ("error", "Unavailable")] {
+            assert_eq!(gpu_facts(state).hardware, [("NVIDIA".into(), olo_kit::words::tr(expected).to_owned())]);
+        }
+    }
+
+    #[test]
+    #[ignore = "live: rendering, headless windows"]
+    fn ui_lint_power_distinguishes_an_unavailable_gpu_from_an_idle_one() {
+        let mut lint = olo_kit::lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = crate::Panel::Power;
+        let (w, h) = panel.design();
+        let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+        for (state, status) in [("suspended", "asleep"), ("error", "Unavailable")] {
+            let facts = gpu_facts(state);
+            let nodes = lint.tree_after(
+                &options,
+                move |cx| PanelView::new(panel, Settings::default(), cx),
+                move |view, cx| {
+                    let crate::panel::State::Power(st) = &mut view.state else { unreachable!() };
+                    st.details = true;
+                    st.facts = Arc::new(Mutex::new(Some(facts)));
+                    cx.notify();
+                },
+            );
+            let card = nodes.iter().find(|n| n.name.as_deref() == Some("NVIDIA") && !n.offscreen).expect("visible NVIDIA row");
+            assert!(nodes.iter().any(|n| !n.offscreen && n.name.as_deref() == Some(olo_kit::words::tr(status)) && n.x > card.x && (n.y - card.y).abs() < 1.0), "missing {status} beside NVIDIA");
+        }
+    }
 
     #[test]
     #[ignore = "live: rendering, headless windows"]

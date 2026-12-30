@@ -82,10 +82,12 @@ const CONTENT_LEAST: f32 = 360.0;
 const MIN_WIDTH: f32 = 346.0;
 /// The least window height fits a horizontal third of the smallest screen.
 const MIN_HEIGHT: f32 = 220.0;
+const PROCESS_HINT: &str = "Search: name, command, user:, state:, kind:";
+const CONNECTION_HINT: &str = "Address, port, program or state";
 
 /// The sidebar draws its own divider. The section fills the remaining width.
-fn section_layout(window_width: f32) -> (bool, f32) {
-    let beside = window_width - SIDEBAR_WIDTH;
+fn section_layout(window_width: f32, sidebar_width: f32) -> (bool, f32) {
+    let beside = window_width - sidebar_width;
     if beside >= CONTENT_LEAST { (true, beside) } else { (false, window_width) }
 }
 
@@ -272,9 +274,8 @@ pub enum Msg {
     /// Whether brush's suggestions are on, and olo-complete's account
     /// (None: not running), from `model_poller`.
     Model(bool, Option<Box<olo_complete::protocol::Stats>>),
-    /// What the palm model made of the touchpad's touches in the last
-    /// minute (`palms`, while the Inputs section shows).
-    Palms(palms::PalmStats),
+    /// Touches lifted since the last report while Inputs is open.
+    Palms(palms::Report),
 
     // A window's, to the app.
     /// The main window's settings changed: kept, and inspectors told.
@@ -722,6 +723,10 @@ pub type MadeFacets = ((u64, &'static str), Rc<Vec<olo_kit::search::Facet>>);
 pub struct Activity {
     route: Route,
     browser: Option<Browser>,
+    language: &'static str,
+    /// Keep the widest row in this language so fluctuating readings don't
+    /// move the graphs back and forth.
+    sidebar_width: f32,
     pub settings: Settings,
     control: sample::Control,
     pub sources: Vec<Source>,
@@ -801,7 +806,7 @@ pub struct Activity {
 
 impl Activity {
     fn new(shared: Shared, control: sample::Control, sources: [Vec<Source>; 2], pollers: Pollers, cx: &mut Cx<Self>) -> Activity {
-        let search = search_field(cx, "Search: name, command, user:, state:, kind:");
+        let search = search_field(cx, PROCESS_HINT);
         let text = shared.settings.search.clone();
         search.update(cx, |s, cx| s.set_text(text, cx));
         cx.subscribe(&search, |a: &mut Activity, e: &SearchEvent, cx| {
@@ -811,7 +816,7 @@ impl Activity {
                 cx.invalidate();
             }
         });
-        let connections_search = text_field(cx, |f| f.name("Search").hint("Address, port, program or state"));
+        let connections_search = text_field(cx, |f| f.name("Search").hint(CONNECTION_HINT));
         cx.subscribe(&connections_search, |_: &mut Activity, e: &TextFieldEvent, cx| {
             if let TextFieldEvent::Changed = e {
                 cx.invalidate();
@@ -820,6 +825,8 @@ impl Activity {
         let mut a = Activity {
             route: shared.route,
             browser: None,
+            language: olo_kit::words::current().code,
+            sidebar_width: 0.,
             settings: shared.settings,
             control,
             sources: Vec::new(),
@@ -1010,8 +1017,18 @@ impl Activity {
         cx.invalidate();
     }
 
+    // A custom page can show the touchpad card alongside processes,
+    // or show only the pointer and input totals on its Inputs page.
+    fn wants_touchpad(&self) -> bool {
+        self.layout().map_or_else(|| self.settings.section == Section::Inputs, |layout| layout.find("TouchpadReports").is_some())
+    }
+
     /// Tell whoever measures what to measure.
     pub fn wants_changed(&mut self) {
+        let touchpad = self.wants_touchpad();
+        if !touchpad {
+            self.palm_stats = None;
+        }
         if self.example_data() || self.waiting_for_start() {
             return;
         }
@@ -1025,7 +1042,7 @@ impl Activity {
         let _ = self.frames.send(FramesAsk::Want(self.wants_section(Section::Displays) || self.wants_section(Section::Inputs)));
         // (The pad's touches judged as the filter does, only while shown.)
         let route = self.route;
-        self.palm_watch.want(self.wants_section(Section::Inputs), move |s| route.send(Msg::Palms(s)));
+        self.palm_watch.want(touchpad, move |s| route.send(Msg::Palms(s)));
         let _ = self.model_ask.send(self.wants_section(Section::Ai));
         // (The helper, if it measures, hears of it from the app.)
         route.send(Msg::Wants);
@@ -1351,8 +1368,14 @@ impl Activity {
         menus(&self.settings, &self.sections(), self.access, &chosen, &self.nices(&chosen), self.background(&chosen), false)
     }
 
-    /// The sidebar, each row with its figure now.
-    fn sidebar(&self, sections: &[Section], headings: bool, cx: &mut Cx<Self>) -> Element {
+    /// The sidebar and the space left for the current section.
+    fn sidebar(&mut self, sections: &[Section], headings: bool, requested: f32, cx: &mut Cx<Self>) -> (Option<Element>, f32) {
+        use olo_kit::widgets::{scroll::SCROLL_BAR, sidebar};
+        let viewport = cx.viewport_size();
+        let room = f32::from(viewport.width);
+        if room < requested + CONTENT_LEAST {
+            return (None, room);
+        }
         const LABELS: [&str; 3] = ["Activity", "Hardware", "System"];
         let group = |s: &Section| match s {
             Section::Overview | Section::Processes | Section::Supervisor => 0,
@@ -1378,15 +1401,29 @@ impl Activity {
                 index_of.push(Some(*s));
             }
         }
+        // OTalk fixes the width and keeps a reading in the tip if it
+        // won't fit. The native sidebar makes room for translated values.
+        let side = if self.browser.is_some() {
+            requested
+        } else {
+            self.sidebar_width = self.sidebar_width.max(sidebar::width(&rows));
+            let height = f32::from(viewport.height) - m::MENU_BAR_HEIGHT;
+            requested.max(self.sidebar_width + if sidebar::height(&rows) > height { SCROLL_BAR } else { 0. })
+        };
+        let (fits, width) = section_layout(room, side);
+        if !fits {
+            return (None, width);
+        }
         let chosen = index_of.iter().position(|s| *s == Some(self.settings.section)).unwrap_or(usize::from(headings));
-        Sidebar::new("activity-sections", rows, chosen)
+        let sidebar = Sidebar::new("activity-sections", rows, chosen)
             .optional_values()
             .on_choose(cx.listener(move |a: &mut Activity, i: &usize, cx| {
                 if let Some(Some(s)) = index_of.get(*i) {
                     a.set_section(*s, cx);
                 }
             }))
-            .build(cx)
+            .build(cx);
+        (Some(div().w(px(side)).h_full().flex_shrink_0().child(sidebar)), width)
     }
 }
 
@@ -1442,7 +1479,12 @@ impl View for Activity {
             Msg::Sample(s, from_helper) => return self.take_sample(*s, from_helper, cx),
             Msg::Supervisor(s) => self.supervisor = *s,
             Msg::Background(list) => self.background = list,
-            Msg::Palms(stats) => self.palm_stats = Some(stats),
+            Msg::Palms(report) => {
+                if !self.wants_touchpad() || !self.palm_watch.accepts(&report) {
+                    return;
+                }
+                self.palm_stats.get_or_insert_default().add(report);
+            }
             Msg::Frames(displays, capture, pointer, touch, inputs) => {
                 // (Asked for the sidebar's rows alone while another
                 // section shows: drawn again only if a row's figure
@@ -1461,8 +1503,10 @@ impl View for Activity {
                 };
                 keep("pointer.hz".into(), pointer.reports_second as f64);
                 keep("touch.reports".into(), touch.reports_second as f64);
-                keep("touch.p50".into(), touch.latency_p50_us as f64 / 1000.0);
-                keep("touch.p99".into(), touch.latency_p99_us as f64 / 1000.0);
+                // A measured zero is valid. With no reports, both latency lines have a gap.
+                let latency = |us: u64| if touch.reports_minute == 0 { f64::NAN } else { us as f64 / 1000.0 };
+                keep("touch.p50".into(), latency(touch.latency_p50_us));
+                keep("touch.p99".into(), latency(touch.latency_p99_us));
                 keep("inputs.clicks".into(), inputs.clicks_minute as f64);
                 keep("inputs.scrolls".into(), inputs.scrolls_minute as f64);
                 keep("inputs.gestures".into(), inputs.gestures_minute as f64);
@@ -1544,6 +1588,21 @@ impl View for Activity {
         if let Some(start) = self.start_panel(cx) {
             return start;
         }
+        let language = olo_kit::words::current().code;
+        if self.language != language {
+            self.language = language;
+            self.sidebar_width = 0.;
+            self.search.update(cx, |s, cx| {
+                s.field().update(cx, |f, cx| {
+                    f.set_name(PROCESS_HINT, cx);
+                    f.set_hint(PROCESS_HINT, cx);
+                });
+            });
+            self.connections_search.update(cx, |f, cx| {
+                f.set_name("Search", cx);
+                f.set_hint(CONNECTION_HINT, cx);
+            });
+        }
         let (sections, available) = self.section_list();
         if !available && self.browser.is_none() {
             self.settings.section = Section::Overview;
@@ -1554,15 +1613,15 @@ impl View for Activity {
         let show_navigation = self.layout().is_none() || navigation.is_some();
         let headings = navigation.is_none_or(|p| monitor::enabled(p, "headings"));
         let side = navigation.and_then(|n| n.number("width")).unwrap_or(SIDEBAR_WIDTH);
-        let (shows_sidebar, width) = if !show_navigation {
-            (false, room)
-        } else if side == SIDEBAR_WIDTH {
-            section_layout(room)
-        } else if room >= side + CONTENT_LEAST {
-            (true, room - side)
-        } else {
-            (false, room)
-        };
+        let (sidebar, width) = if show_navigation { self.sidebar(&sections, headings, side, cx) } else { (None, room) };
+        let chooser = show_navigation && sidebar.is_none();
+        // A quiet pad sends no event when its oldest sample turns a
+        // minute old. Schedule the next change for either card layout.
+        if let Some(stats) = &mut self.palm_stats
+            && let Some(at) = stats.expire(std::time::Instant::now())
+        {
+            olo_kit::holds_until(at);
+        }
 
         let mut pane = div().flex_1().min_h_0();
         let content = if self.sources.is_empty() {
@@ -1573,18 +1632,18 @@ impl View for Activity {
             // Only the search field, list and actions need a window inset.
             // In a narrow window the section menu supplies the space above.
             pane = pane.px(px(m::WINDOW_INSET)).pb(px(m::WINDOW_INSET));
-            if shows_sidebar || !show_navigation {
+            if !chooser {
                 pane = pane.pt(px(m::SPACING));
             }
             processes::view(self, width - 2.0 * m::WINDOW_INSET, cx)
         } else {
-            sections::view(self, self.settings.section, width, cx)
+            sections::view(self, self.settings.section, width, chooser, cx)
         };
         let mut row = div().flex_1().min_h_0().flex().flex_row();
         let mut column = div().flex_1().min_w_0().h_full().flex().flex_col();
-        if shows_sidebar {
-            row = row.child(div().w(px(side)).h_full().flex_shrink_0().child(self.sidebar(&sections, headings, cx)));
-        } else if show_navigation {
+        if let Some(sidebar) = sidebar {
+            row = row.child(sidebar);
+        } else if chooser {
             let names = sections.iter().map(|s| s.name().into()).collect::<Vec<_>>();
             let at = sections.iter().position(|s| *s == self.settings.section).unwrap_or(0);
             let chooser = MenuField::new("activity-section", names, at).name("Section").on_change(cx.listener(move |a: &mut Activity, i: &usize, cx| {
@@ -2327,7 +2386,8 @@ mod background_tests {
         }
         // A file that can't be read is left alone, and that is said.
         std::fs::write(&path, "{").unwrap();
-        assert_eq!(chosen(true), Some(processes::Said::Unsaved));
+        let Some(processes::Said::Unsaved(message)) = chosen(true) else { panic!("missing damaged settings alert") };
+        assert!(message.contains("performance.json"), "{message}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
     }
 }

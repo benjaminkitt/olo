@@ -673,7 +673,7 @@ impl Session {
         // layout.)
         let now = shell.and_then(|_| self.shared.shell_cwd());
         // (Only a folder that can be handed on and kept: `representable`.)
-        let reported = self.exited.is_none().then(|| reported_cwd(&self.shared, now.as_deref(), proc_exe)).flatten();
+        let reported = self.exited.is_none().then(|| reported_cwd(&self.shared, now.as_deref(), external_brush)).flatten();
         reported.or_else(|| resolve_shell_cwd(shell, self.exited.is_some(), self.spawn_cwd.as_deref(), |_| now.clone())).filter(|p| crate::said::representable(p))
     }
 
@@ -685,7 +685,7 @@ impl Session {
     /// requested spawn directory while waiting for `olo-termd` to
     /// attach). Never calls `stat(2)` on user mounts.
     pub fn foreground_cwd(&self) -> Option<PathBuf> {
-        Self::active_cwd(&self.shared, self.shared.foreground(), self.exited.is_some(), self.spawn_cwd.as_deref(), proc_exe)
+        Self::active_cwd(&self.shared, self.shared.foreground(), self.exited.is_some(), self.spawn_cwd.as_deref(), external_brush)
     }
 
     pub fn new_shell_here(&self) -> Start {
@@ -693,7 +693,7 @@ impl Session {
             return Start::Pinned(dir);
         }
         let fg = self.shared.foreground();
-        let cwd = Self::active_cwd(&self.shared, fg, self.exited.is_some(), self.spawn_cwd.as_deref(), proc_exe);
+        let cwd = Self::active_cwd(&self.shared, fg, self.exited.is_some(), self.spawn_cwd.as_deref(), external_brush);
         if self.exited.is_none()
             && (cwd.is_none() || fg != self.shared.shell())
             && let Some(dir) = fg.and_then(|pid| self.shared.pin_ambiguous_cwd(pid))
@@ -703,14 +703,14 @@ impl Session {
         Start::Spawn { command: None, cwd }
     }
 
-    fn active_cwd(shared: &io::Shared, fg: Option<libc::pid_t>, exited: bool, spawn: Option<&std::path::Path>, executable: fn(libc::pid_t) -> Option<PathBuf>) -> Option<PathBuf> {
+    fn active_cwd(shared: &io::Shared, fg: Option<libc::pid_t>, exited: bool, spawn: Option<&std::path::Path>, external: fn(&io::Shared) -> bool) -> Option<PathBuf> {
         let shell = shared.shell();
         // (Read once each: the shell's folder is wanted by both.)
         let now = shell.and_then(|_| shared.shell_cwd());
         if !exited
             && shell.is_some()
             && fg == shell
-            && let Some(dir) = reported_cwd(shared, now.as_deref(), executable)
+            && let Some(dir) = reported_cwd(shared, now.as_deref(), external)
         {
             return Some(dir);
         }
@@ -719,10 +719,10 @@ impl Session {
 
     /// Resolve a bare path away from the window and emulator loopers.
     pub(crate) fn resolve_link(&self, lookup: PathLookup) {
-        self.resolve_link_with(lookup, io::Shared::foreground, proc_exe);
+        self.resolve_link_with(lookup, io::Shared::foreground, external_brush);
     }
 
-    pub(crate) fn resolve_link_with(&self, lookup: PathLookup, foreground: fn(&io::Shared) -> Option<libc::pid_t>, executable: fn(libc::pid_t) -> Option<PathBuf>) {
+    pub(crate) fn resolve_link_with(&self, lookup: PathLookup, foreground: fn(&io::Shared) -> Option<libc::pid_t>, external: fn(&io::Shared) -> bool) {
         let shared = self.shared.clone();
         let spawn_cwd = self.spawn_cwd.clone();
         let exited = self.exited.is_some();
@@ -732,7 +732,7 @@ impl Session {
         if std::thread::Builder::new()
             .name("terminal link".into())
             .spawn(move || {
-                let cwd = || Self::active_cwd(&shared, foreground(&shared), exited, spawn_cwd.as_deref(), executable);
+                let cwd = || Self::active_cwd(&shared, foreground(&shared), exited, spawn_cwd.as_deref(), external);
                 proxy.send(Message(id, TermEvent::LinkResolved(lookup.resolve(cwd, std::path::Path::exists))));
             })
             .is_err()
@@ -802,6 +802,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
             let term = &source.term;
             let shared = source.shared.as_ref();
             let mut feeder = io::Feeder::default();
+            let mut brush = BrushCheck::default();
             let code = loop {
                 let chunk = match feeder.deadline() {
                     Some(d) => match rx.recv_timeout(d.saturating_duration_since(std::time::Instant::now())) {
@@ -816,6 +817,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                             }
                             // (What was held is on the screen only now:
                             // what reads it looks again.)
+                            brush.finish(shared);
                             printed();
                             wake();
                             continue;
@@ -829,6 +831,8 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                 };
                 match chunk {
                     Chunk::Attached { pid, pty, replay } => {
+                        brush = BrushCheck::default();
+                        *shared.external_brush.lock().unwrap() = None;
                         shared.pid.store(pid, Ordering::Relaxed);
                         selected(&source.shared, TabChange::Attached);
                         *shared.pty.lock().unwrap() = pty;
@@ -846,6 +850,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                             shared.publish_mode(*term.mode());
                             shared.link_generation.fetch_add(1, Ordering::Relaxed);
                         }
+                        brush.finish(shared);
                         printed();
                         wake();
                     }
@@ -862,6 +867,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                         if !out.is_empty() {
                             reply.send(out);
                         }
+                        brush.finish(shared);
                         printed();
                         if draw {
                             wake();
@@ -876,14 +882,62 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
         .expect("shell output thread");
 }
 
-fn proc_exe(pid: libc::pid_t) -> Option<PathBuf> {
-    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+/// Doctor can install olo-brush as brush. Read the shell's own image
+/// once per executable, only for a report at odds with its directory.
+#[derive(Default)]
+struct BrushCheck {
+    image: Option<(libc::pid_t, u64, u64)>,
+    external: bool,
+}
+
+impl BrushCheck {
+    fn finish(&mut self, shared: &io::Shared) {
+        if !shared.check_brush.load(Ordering::Acquire) {
+            return;
+        }
+        let checked = self.identify(shared);
+        *shared.external_brush.lock().unwrap() = checked;
+        shared.check_brush.store(false, Ordering::Release);
+    }
+
+    fn identify(&mut self, shared: &io::Shared) -> Option<(libc::pid_t, PathBuf)> {
+        use std::{io::Read, os::unix::fs::MetadataExt};
+        let cwd = shared.shell_cwd()?;
+        if shared.said.lock().unwrap().followed(Some(&cwd))? == cwd {
+            return None;
+        }
+        let pid = shared.shell()?;
+        let link = format!("/proc/{pid}/exe");
+        let path = std::fs::read_link(&link).ok()?;
+        let name = path.file_name()?;
+        if name != "brush" && name != "brush (deleted)" {
+            return None;
+        }
+        const LIMIT: u64 = 64 << 20;
+        let program = std::fs::File::open(&link).ok()?;
+        let meta = program.metadata().ok()?;
+        if !meta.is_file() || meta.len() > LIMIT {
+            return None;
+        }
+        let image = (pid, meta.dev(), meta.ino());
+        if self.image != Some(image) {
+            self.external = !olo_complete::protocol::asks_for_hints_in(program.take(LIMIT)).ok()?;
+            self.image = Some(image);
+        }
+        let now = std::fs::metadata(&link).ok()?;
+        (self.external && shared.shell() == Some(pid) && image == (pid, now.dev(), now.ino()) && std::fs::read_link(link).ok()? == path).then_some((pid, path))
+    }
+}
+
+fn external_brush(shared: &io::Shared) -> bool {
+    !shared.check_brush.load(Ordering::Acquire)
+        && shared.external_brush.lock().unwrap().as_ref().is_some_and(|(pid, path)| shared.shell() == Some(*pid) && std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|now| now == *path))
 }
 
 /// A background job can print a folder, exit and leave its output in
 /// the PTY. Only external brush needs a report that differs from its
 /// process directory. Olo's own brush changes directory at the prompt.
-fn reported_cwd(shared: &io::Shared, now: Option<&std::path::Path>, executable: fn(libc::pid_t) -> Option<PathBuf>) -> Option<PathBuf> {
+fn reported_cwd(shared: &io::Shared, now: Option<&std::path::Path>, external: fn(&io::Shared) -> bool) -> Option<PathBuf> {
     let dir = {
         let mut said = shared.said.lock().unwrap();
         if !said.has_word() {
@@ -891,12 +945,7 @@ fn reported_cwd(shared: &io::Shared, now: Option<&std::path::Path>, executable: 
         }
         said.followed(now)?
     };
-    if Some(dir.as_path()) == now {
-        return Some(dir);
-    }
-    let program = executable(shared.shell()?)?;
-    let name = program.file_name()?;
-    (name == "brush" || name == "brush (deleted)").then_some(dir)
+    (Some(dir.as_path()) == now || external(shared)).then_some(dir)
 }
 
 fn is_live_proc_cwd(path: &std::path::Path) -> bool {
@@ -1039,7 +1088,33 @@ mod tests {
 
     #[test]
     fn a_finished_background_job_cannot_choose_the_next_tabs_folder() {
-        use std::{fs::File, io::Read, os::fd::AsRawFd, path::Path};
+        check_shell_folder(FixtureShell::Ordinary);
+    }
+
+    #[test]
+    fn a_copy_of_olo_brush_ignores_a_background_folder_before_its_first_cd() {
+        // Another test forking during the copy can inherit a writable
+        // descriptor and prevent Linux from executing the new image.
+        if olo_kit::lint::own_program(std::thread::current().name().unwrap()).is_some() {
+            return;
+        }
+        check_shell_folder(FixtureShell::ExternalBrush);
+        check_shell_folder(FixtureShell::OloBrush);
+    }
+
+    enum FixtureShell {
+        Ordinary,
+        ExternalBrush,
+        OloBrush,
+    }
+
+    fn check_shell_folder(shell: FixtureShell) {
+        use std::{
+            fs::File,
+            io::{Read, Write},
+            os::fd::AsRawFd,
+            path::Path,
+        };
 
         struct Reap(libc::pid_t);
         impl Drop for Reap {
@@ -1054,36 +1129,90 @@ mod tests {
 
         let root = crate::test_dir::create(Path::new("/var/tmp"), "terminal-writer-", 8);
         std::fs::create_dir(root.path().join("job")).unwrap();
-        let script = r#"(cd job && printf '\033]7;file://%s\007' "$PWD") & wait; printf '!'; read -r line"#;
-        let command = ["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()];
+        let mut program = PathBuf::from("/bin/sh");
+        if !matches!(shell, FixtureShell::Ordinary) {
+            // Doctor installs Olo's shell under the same name as external brush.
+            let copy = root.path().join("brush");
+            std::fs::copy(&program, &copy).unwrap();
+            if matches!(shell, FixtureShell::OloBrush) {
+                File::options().append(true).open(&copy).unwrap().write_all(olo_complete::protocol::HINTER_MARK).unwrap();
+            }
+            program = copy;
+        }
+        let (script, expected) = if matches!(shell, FixtureShell::ExternalBrush) {
+            // Its own prompt reports the new folder without changing the process directory.
+            (r#"printf '\033]7;file://%s/job\007!' "$PWD"; read -r line"#, root.path().join("job"))
+        } else {
+            (r#"(cd job && printf '\033]7;file://%s\007' "$PWD") & wait; printf '!'; read -r line"#, root.path().to_owned())
+        };
+        let command = [program.to_str().unwrap().to_owned(), "-c".to_owned(), script.to_owned()];
         let size = WindowSize { num_cols: 80, num_lines: 24, cell_width: 8, cell_height: 16 };
         let env = [("HOME".into(), root.path().to_str().unwrap().to_owned())];
-        let pty = crate::pty::Pty::spawn(Some(&command), Some(root.path()), None, size, &env).unwrap();
-        let _child = Reap(pty.pid);
-        let mut master = File::from(pty.master);
-        let mut output = Vec::new();
-        // The parent prints ! after reaping the writer. Delay feeding
-        // the emulator until the writer has gone and the parent is idle.
-        let deadline = Instant::now() + WAKE_GUARD;
-        while !output.ends_with(b"\x07!") {
-            let left = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
-            let mut fd = libc::pollfd { fd: master.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-            // SAFETY: the PTY master stays open for this call.
-            assert_eq!(unsafe { libc::poll(&mut fd, 1, left) }, 1, "the test shell did not finish the job");
-            let mut buf = [0; 256];
-            let n = master.read(&mut buf).unwrap();
-            assert!(n > 0 && output.len() + n <= 4096);
-            output.extend_from_slice(&buf[..n]);
-        }
-        let start = Start::Attach { id: 1, pid: Some(pty.pid), cwd: None };
+        let launch = || {
+            let pty = crate::pty::Pty::spawn(Some(&command), Some(root.path()), None, size, &env).unwrap();
+            let child = Reap(pty.pid);
+            let mut master = File::from(pty.master);
+            let mut output = Vec::new();
+            // The parent prints ! after reaping the writer. Delay feeding
+            // the emulator until the writer has gone and the parent is idle.
+            let deadline = Instant::now() + WAKE_GUARD;
+            while !output.ends_with(b"\x07!") {
+                let left = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
+                let mut fd = libc::pollfd { fd: master.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                // SAFETY: the PTY master stays open for this call.
+                assert_eq!(unsafe { libc::poll(&mut fd, 1, left) }, 1, "the test shell did not finish the job");
+                let mut buf = [0; 256];
+                let n = master.read(&mut buf).unwrap_or_else(|error| {
+                    // SAFETY: Inspect only our child's status. Reap still owns the wait.
+                    let status = unsafe {
+                        let mut info: libc::siginfo_t = std::mem::zeroed();
+                        libc::waitid(libc::P_PID, pty.pid as _, &mut info, libc::WEXITED | libc::WNOWAIT | libc::WNOHANG);
+                        info.si_status()
+                    };
+                    panic!("{} failed before its first prompt ({error}, child status {status})", program.display());
+                });
+                assert!(n > 0 && output.len() + n <= 4096);
+                output.extend_from_slice(&buf[..n]);
+            }
+            (child, master, output)
+        };
+        let (child, master, output) = launch();
+        let start = Start::Attach { id: 1, pid: Some(child.0), cwd: None };
         let link = Link::test_offline();
-        let session = Session::start(Proxy::new(|_| {}), &link, Size { cols: 80, rows: 24 }, (8, 16), crate::colors::Scheme::light(), start);
-        *session.shared.pty.lock().unwrap() = Some(master.into());
+        let (wake, drawn) = mpsc::channel();
+        let proxy = Proxy::new(move |message| {
+            if matches!(message.downcast::<Message>().as_deref(), Ok(Message(_, TermEvent::Wakeup))) {
+                let _ = wake.send(());
+            }
+        });
+        let session = Session::start(proxy, &link, Size { cols: 80, rows: 24 }, (8, 16), crate::colors::Scheme::light(), start);
+        *session.shared.pty.lock().unwrap() = Some(master.try_clone().unwrap().into());
         assert!(session.shared.shell_in_front());
-        io::Feeder::default().feed(&mut session.term.lock(), &session.shared, &output, &mut Vec::new());
+        link.test_output(session.id, std::str::from_utf8(&output).unwrap());
+        drawn.recv_timeout(WAKE_GUARD).expect("the folder report reached the terminal");
         let Start::Spawn { cwd, .. } = session.new_shell_here() else { panic!("expected a new shell") };
-        assert_eq!(cwd.as_deref(), Some(root.path()));
+        assert_eq!(cwd.as_deref(), Some(expected.as_path()), "{}", program.display());
         assert_eq!(session.cwd(), cwd);
+
+        // A replay has to identify its own shell too. Replace an external
+        // brush at the same path with the copy Doctor would have installed.
+        if matches!(shell, FixtureShell::ExternalBrush) {
+            session.woke();
+            link.test_attached(session.id, child.0, master.into(), output.clone());
+            drawn.recv_timeout(WAKE_GUARD).expect("external brush replay");
+            assert_eq!(session.cwd(), cwd);
+            session.woke();
+            std::fs::remove_file(&program).unwrap();
+            std::fs::copy("/bin/sh", &program).unwrap();
+            File::options().append(true).open(&program).unwrap().write_all(olo_complete::protocol::HINTER_MARK).unwrap();
+            // Pty::spawn returns at fork. Wait for the replacement image
+            // to run before replaying the previous folder.
+            let (replacement, master, _) = launch();
+            link.test_attached(session.id, replacement.0, master.into(), output);
+            drawn.recv_timeout(WAKE_GUARD).expect("Olo brush replay");
+            assert_eq!(session.cwd().as_deref(), Some(root.path()));
+            assert_eq!(session.foreground_cwd().as_deref(), Some(root.path()));
+        }
     }
 
     #[test]

@@ -58,7 +58,7 @@
 ({n} more were refused too.)
 other: (그 밖에 {n}개도 거부되었습니다.)
 
-({} by their size)
+({} by size)
 (이 중 {}회는 크기로 판별)
 
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
@@ -24010,8 +24010,8 @@ You asked for changes
 You can keep using {} meanwhile.
 그동안 {}을(를) 계속 사용할 수 있습니다.
 
-You can keep using {} while your files are copied. Then it stops for good, after a last copy of what changed; its files are kept.
-파일을 복사하는 동안 {}을(를) 계속 사용할 수 있습니다. 그런 다음 바뀐 내용을 마지막으로 복사한 뒤 완전히 중지되며, 파일은 보존됩니다.
+You can keep using {} during the first copy. Then Rex stops your programs and copies the last changes. The original files stay on the old host.
+처음 복사하는 동안에는 {}을(를) 계속 사용할 수 있습니다. 그런 다음 Rex가 프로그램을 중지하고 마지막 변경 사항을 복사합니다. 원본 파일은 기존 호스트에 남습니다.
 
 You chose {}
 {}을(를) 선택했습니다
@@ -26806,8 +26806,8 @@ other: {n}개 작업 중
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {}은(는) 다음 시작 시 새 대화를 시작합니다. 멈춰 있는 동안 대신 이어 갈 대화를 이 중에서 고르세요.
 
-{} begun in the last minute (swipes, pinches, holds)
-지난 1분간 시작한 동작 {}회 (쓸기, 오므리기, 길게 누르기)
+{n} begun in the last minute (swipes, pinches, holds)
+other: 지난 1분간 시작한 동작 {n}회 (쓸기, 오므리기, 길게 누르기)
 
 {} bytes
 {}바이트
@@ -27628,8 +27628,8 @@ Olo 문구 {1}개 중 {0}개가 {2}(으)로 제공됩니다. 나머지는 영어
 {} plan
 {} 요금제
 
-{} pressed in the last minute
-지난 1분간 {}회 누름
+{n} pressed in the last minute
+other: 지난 1분간 {n}회 누름
 
 {} pressed {}
 {}이(가) {}을(를) 눌렀습니다
@@ -27757,8 +27757,8 @@ other: {} 님이 이 호스트의 스크롤 기록을 {n}줄로 설정했습니�
 {} stayed in the Trash.
 휴지통에 남았습니다: {}.
 
-{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
-지난 1분간 {}단계 (휠 눈금 또는 터치패드 움직임)
+{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)
+other: 지난 1분간 {n}단계 (휠 눈금 또는 터치패드 움직임)
 
 {} still isn’t set up
 {}이(가) 아직 설정되지 않았습니다
@@ -27811,8 +27811,11 @@ other: {} 님이 이 호스트의 스크롤 기록을 {n}줄로 설정했습니�
 {} told {}: {}
 {}이(가) {}에게 보낸 메시지: {}
 
-{} touches in the last minute, {} taken for palms{}
-지난 1분간 터치 {}회, 손바닥 판정 {}회{}
+{n} touches in the last minute, {}{}
+other: 지난 1분간 터치 {n}회, {}{}
+
+{n} taken for palms
+other: 손바닥 판정 {n}회
 
 {} turned Auto Approve off for {}
 {}이(가) {}의 자동 승인을 껐습니다
@@ -27823,8 +27826,11 @@ other: {} 님이 이 호스트의 스크롤 기록을 {n}줄로 설정했습니�
 {} typically, {} at the 95th percentile, {} to {}
 보통 {}, 95백분위수 {}, 범위 {}~{}
 
-{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
-보통 {}, 99백분위수 {}, 최장 {} (지난 1분간 보고 {}회)
+{} typically, {} at the 99th percentile, the longest {} ({})
+보통 {}, 99백분위수 {}, 최장 {} ({})
+
+{n} reports in the last minute
+other: 지난 1분간 보고 {n}회
 
 {} until about {}
 {} 약 {}까지
@@ -37510,6 +37516,81 @@ started by {}
 background work started by {}
 {}에서 시작한 백그라운드 작업
 
+Background programs are limited to {}
+백그라운드 프로그램은 {}만 사용할 수 있습니다
+
+{} now runs at idle priority
+{}의 우선순위가 유휴 상태로 설정되었습니다
+
+Lowered the priority of {}
+{}의 우선순위를 낮췄습니다
+
+Restored the CPU weight of {}
+{}의 CPU 가중치를 복원했습니다
+
+Now in front
+이제 포그라운드에서 실행 중
+
+No longer background work
+더 이상 백그라운드 작업이 아님
+
+Restored the priority of {}
+{}의 우선순위를 복원했습니다
+
+Interactive SSH session
+대화형 SSH 세션
+
+Olo system process
+Olo 시스템 프로세스
+
+Raised {} to nice {}
+{}의 우선순위를 nice 값 {}로 높였습니다
+
+Raised {} again from nice {}
+{}의 우선순위를 nice 값 {}에서 다시 높였습니다
+
+Couldn’t raise the priority of {}
+{}의 우선순위를 높일 수 없습니다
+
+Real-time audio enabled for {}
+{}에 실시간 오디오를 사용하도록 설정했습니다
+
+Couldn’t enable real-time audio for {}
+{}에 실시간 오디오를 설정할 수 없습니다
+
+Normal scheduling and I/O restored
+일반 스케줄링과 입출력을 복원했습니다
+
+Lower priority until exit for {}
+{} 종료 시까지 우선순위를 낮춥니다
+
+Background programs can use spare memory
+백그라운드 프로그램이 여유 메모리를 사용할 수 있습니다
+
+Supervisor couldn’t manage the background group
+Supervisor가 백그라운드 그룹을 관리할 수 없습니다
+
+Couldn’t move a process to the background group
+프로세스를 백그라운드 그룹으로 옮길 수 없습니다
+
+Couldn’t remove a process from the background group. Retrying.
+백그라운드 그룹에서 프로세스를 제거할 수 없습니다. 다시 시도 중입니다.
+
+Removed the background memory limit
+백그라운드 메모리 제한을 해제했습니다
+
+Couldn’t remove the background memory limit
+백그라운드 메모리 제한을 해제할 수 없습니다
+
+Checking the background memory and swap limits again
+백그라운드 메모리 및 스왑 제한을 다시 확인하는 중입니다
+
+Couldn’t check which processes remain
+남아 있는 프로세스를 확인할 수 없습니다
+
+Processes left in the background group
+백그라운드 그룹에 남은 프로세스
+
 background work (by its name)
 백그라운드 작업(이름 기준)
 
@@ -37923,6 +38004,45 @@ Resident
 
 Resources
 리소스
+
+Total received
+총 수신량
+
+Total sent
+총 송신량
+
+{} on a plane, {} drawn
+플레인에 직접 표시 {}, 그린 항목 {}
+
+{} not attempted
+시도 안 함 {}
+
+{} with an unsupported format
+지원되지 않는 형식 {}
+
+{} refused by the driver
+드라이버 거부 {}
+
+{} overlapping
+겹침 {}
+
+{} underneath
+아래쪽 {}
+
+{} with planes in use
+플레인 사용 중 {}
+
+{} without a DMA buffer
+DMA 버퍼 없음 {}
+
+{} ineligible
+대상 아님 {}
+
+{} without a free plane
+사용 가능한 플레인 없음 {}
+
+{} hidden
+숨김 {}
 
 Scan-out
 화면 출력
@@ -50664,3 +50784,15 @@ This transfer has ended or changed.
 
 Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
 Token Manager에서 이 동기화를 되돌리지 못했습니다. 어느 컴퓨터에 계정이 있는지 확인한 후 다시 시도하세요.
+
+The selection changed. Close this window and choose the items again.
+선택 항목이 변경되었습니다. 이 창을 닫고 항목을 다시 선택하세요.
+
+The item changed or was removed. Check the list and try again.
+항목이 변경되었거나 삭제되었습니다. 목록을 확인하고 다시 시도하세요.
+
+This vault is no longer available. Check the vault list and try again.
+이 금고는 더 이상 사용할 수 없습니다. 금고 목록을 확인하고 다시 시도하세요.
+
+Passwords couldn’t sync these changes because two items have the same ID.
+두 항목의 ID가 같아서 Passwords에서 변경 사항을 동기화할 수 없었습니다.

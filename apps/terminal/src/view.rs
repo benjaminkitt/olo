@@ -2480,8 +2480,8 @@ mod tests {
         let mut mouse = Mouse::default();
         mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true);
         let lookup = mouse.next_link_lookup(&session).unwrap();
-        // Stand in for the PTY and the executable of an external brush shell.
-        session.resolve_link_with(lookup, crate::io::Shared::shell, |_| Some("/usr/bin/brush".into()));
+        // Stand in for the PTY and an identified external brush shell.
+        session.resolve_link_with(lookup, crate::io::Shared::shell, |_| true);
         let result = resolved.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(result.hover.target, Some(links::Target::Path(file, None)));
     }

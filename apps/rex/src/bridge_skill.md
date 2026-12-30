@@ -296,6 +296,12 @@ rules don't see), e.g.
     \bsudo\b
     ^(Write|Edit): .*\.env\b
 
+For a Claude Code MCP call, a pattern can name the method or match
+the original arguments, including an anchored pattern such as
+`^url:`. The list also checks wrapped words. If someone changes the
+selection or sends input through `olo agent send`, the service leaves
+that question for review. Use `olo agent status NAME --json` to see it.
+
 What a pattern names is asked as before: of the child's minder if it
 has one, else on your watch. It is never a yes that is kept, and what
 couldn't be read off the screen whole is never allowed by a list. For
