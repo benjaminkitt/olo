@@ -1748,6 +1748,7 @@ async fn an_escaped_account_id_is_replaced_whole() {
             account: id.into(),
             at: now(),
             requests: vec![],
+            login: Some(0),
             account_uuid: Some(ours.into()),
             hellos: vec![],
         },
