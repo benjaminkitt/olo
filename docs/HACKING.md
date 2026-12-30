@@ -37134,6 +37134,12 @@ If the command couldn't start or didn't return a report, the notice
 shows the error instead. When the viewer gives windows back, its alert
 lists each distinct reason once, in report order.
 
+A window can arrive on the desktop without reaching the requested
+workspace. In that case `went[].not_placed` lists the destination
+`window` ID and `why` placement failed. The program remains in
+`went`. The field is absent when all its windows were placed.
+Check the destination before trying to move the window again.
+
 Each entry in `stayed` keeps `window`, `app_id` and `why`. The viewer
 translates known window server and workspace errors. It preserves
 the app's own explanation. `code` identifies a known cause for
