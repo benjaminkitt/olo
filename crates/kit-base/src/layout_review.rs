@@ -242,6 +242,8 @@ pub struct Parts {
     /// Side panes' dividers, from the pane's edge: what is across one is
     /// another column of the window (a sidebar's rows beside a page).
     pub side_dividers: Vec<Rect>,
+    /// A separator beside a label marks a section heading in a form.
+    pub separators: Vec<Rect>,
     /// The controls (`Control`), from the agent tree.
     pub controls: Vec<Control>,
     /// Text a clip cut short.
@@ -1656,8 +1658,19 @@ fn uneven_rows(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
         }
     }
     let rounding = 1.0 / ppp + 0.01;
-    for mut c in columns {
+    // A ruled heading starts a new section. Its height and the space
+    // above it can both differ from the rows in the form. Allow for
+    // StringView rounding its width up and snapping its text to pixels.
+    let heading = |t: &Text| {
+        p.separators.iter().any(|rule| {
+            let gap = rule.left() - t.rect.right();
+            (0.0..=crate::metrics::SPACING + 1.0 + rounding).contains(&gap) && rule.top() <= t.middle && t.middle <= rule.bottom()
+        })
+    };
+    for c in &mut columns {
         c.sort_by(|a, b| a.baseline.total_cmp(&b.baseline));
+    }
+    for c in columns.iter().flat_map(|c| c.split(|t| heading(t))) {
         let gaps: Vec<f32> = c.windows(2).map(|w| w[1].baseline - w[0].baseline).collect();
         if gaps.len() < 3 {
             continue;

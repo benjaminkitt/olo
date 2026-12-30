@@ -677,6 +677,7 @@ pub fn separator() -> Separator {
 impl IntoElement for Separator {
     fn into_element(self) -> Element {
         canvas(|g, b| {
+            crate::review::separator(g, b);
             let p = theme::palette();
             let y = style::snap_coord(g, b.center().y);
             style::hline_above(g, b.left(), b.right(), y, style::shade(&p, p.panel_background, 1.2));
