@@ -17720,6 +17720,21 @@ Installing backup service on {}…
 Preparing {}’s Google Drive…
 {} के लिए Google Drive तैयार हो रहा है…
 
+{} isn’t connected to Olo. Connect it in {}.
+{} खाता Olo से जुड़ा नहीं है। इसे {} में जोड़ें।
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo को {} के Google Drive की अनुमति नहीं है। {} में फिर से लॉगिन करके अनुमति दें।
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo कीरिंग से {} के Google Drive की साइन-इन जानकारी नहीं पढ़ सका। {} में फिर से लॉगिन करें।
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Passwords, Google Drive में पहले से मौजूद बैकअप की कुंजी नहीं दे सका ({})।
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Passwords में “{}” नाम की किसी भी कुंजी से Google Drive में पहले से मौजूद बैकअप नहीं खुला।
+
 Connecting {} directly to Google Drive…
 {} को सीधे Google Drive से कनेक्ट किया जा रहा है…
 

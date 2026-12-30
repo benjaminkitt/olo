@@ -17596,6 +17596,21 @@ Installing backup service on {}…
 Preparing {}’s Google Drive…
 正在為 {} 準備 Google Drive…
 
+{} isn’t connected to Olo. Connect it in {}.
+帳號 {} 尚未連接到 Olo。請在{}中連接此帳號。
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo 無法存取帳號 {} 的 Google Drive。請在{}中重新登入並允許存取。
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo 無法從鑰匙圈讀取帳號 {} 的 Google Drive 登入資訊。請在{}中重新登入。
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Passwords 無法提供 Google Drive 中現有備份的金鑰（{}）。
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Passwords 中名為「{}」的金鑰都無法開啟 Google Drive 中的現有備份。
+
 Connecting {} directly to Google Drive…
 正在將 {} 直接連接到 Google Drive…
 

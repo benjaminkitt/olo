@@ -17720,6 +17720,21 @@ Back-updienst installeren op {}…
 Preparing {}’s Google Drive…
 Google Drive voorbereiden voor {}…
 
+{} isn’t connected to Olo. Connect it in {}.
+Het account {} is niet verbonden met Olo. Verbind het in {}.
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo heeft geen toegang tot Google Drive voor {}. Log opnieuw in via {} en geef toestemming.
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo kon de aanmeldgegevens voor Google Drive van {} niet uit de sleutelbos lezen. Log opnieuw in via {}.
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Passwords kon de sleutel voor de bestaande back-up in Google Drive niet leveren ({}).
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Geen van de sleutels met de naam ‘{}’ in Passwords kon de bestaande back-up in Google Drive openen.
+
 Connecting {} directly to Google Drive…
 {} rechtstreeks met Google Drive verbinden…
 

@@ -17720,6 +17720,21 @@ Backup-Dienst wird auf {} installiert…
 Preparing {}’s Google Drive…
 Google Drive für {} wird vorbereitet…
 
+{} isn’t connected to Olo. Connect it in {}.
+{} ist nicht mit Olo verbunden. Verbinden Sie das Konto unter {}.
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo kann für {} nicht auf Google Drive zugreifen. Melden Sie sich unter {} erneut an und erlauben Sie den Zugriff.
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo konnte die Google Drive-Anmeldedaten für {} nicht aus dem Schlüsselbund lesen. Melden Sie sich unter {} erneut an.
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Passwords konnte den Schlüssel für die vorhandene Sicherung in Google Drive nicht bereitstellen ({}).
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Keiner der Schlüssel namens „{}“ in Passwords konnte die vorhandene Sicherung in Google Drive öffnen.
+
 Connecting {} directly to Google Drive…
 {} wird direkt mit Google Drive verbunden…
 

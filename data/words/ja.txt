@@ -17596,6 +17596,21 @@ Installing backup service on {}…
 Preparing {}’s Google Drive…
 {} の Google Drive を準備中…
 
+{} isn’t connected to Olo. Connect it in {}.
+{} は Olo に接続されていません。{} でこのアカウントを接続してください。
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+Olo は {} の Google Drive にアクセスできません。{} でもう一度ログインし、アクセスを許可してください。
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo は {} の Google Drive のログイン情報をキーリングから読み取れませんでした。{} でもう一度ログインしてください。
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Google Drive にあるバックアップの鍵を Passwords から取得できませんでした（{}）。
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Passwords にある「{}」という名前の鍵では、どれを使っても Google Drive にあるバックアップを開けませんでした。
+
 Connecting {} directly to Google Drive…
 {} を Google Drive に直接接続中…
 

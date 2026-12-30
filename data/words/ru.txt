@@ -17968,6 +17968,21 @@ Installing backup service on {}…
 Preparing {}’s Google Drive…
 Подготовка Google Drive для {}…
 
+{} isn’t connected to Olo. Connect it in {}.
+Учётная запись {} не подключена к Olo. Подключите её в разделе {}.
+
+Olo can’t access Google Drive for {}. Sign in again in {} and allow access.
+У Olo нет доступа к Google Drive для учётной записи {}. Снова войдите в разделе {} и разрешите доступ.
+
+Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.
+Olo не удалось прочитать в связке ключей данные для входа в Google Drive для учётной записи {}. Снова войдите в разделе {}.
+
+Passwords couldn’t provide the key for the existing backup in Google Drive ({}).
+Приложению Passwords не удалось предоставить ключ от существующей резервной копии в Google Drive ({}).
+
+None of the keys named “{}” in Passwords could open the existing backup in Google Drive.
+Ни один из ключей с именем «{}» в Passwords не подошёл для открытия существующей резервной копии в Google Drive.
+
 Connecting {} directly to Google Drive…
 Прямое подключение {} к Google Drive…
 

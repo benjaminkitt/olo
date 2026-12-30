@@ -298,16 +298,15 @@ struct PreparedDrive {
 /// encryption key (checking desktop keyring and Olo Passwords so multiple
 /// computers and Rex hosts share one encrypted Google Drive repo seamlessly).
 fn prepare_google_drive(address: &str) -> Result<PreparedDrive, String> {
-    let account = accounts::accounts()
-        .into_iter()
-        .find(|a| a.address.eq_ignore_ascii_case(address))
-        .ok_or_else(|| format!("{address} isn’t connected to Olo: connect it in Preferences ▸ Integrations ▸ Google"))?;
+    let settings = || olo_kit::words::menu_path(&["Preferences", "Integrations", "Google"]);
+    let account =
+        accounts::accounts().into_iter().find(|a| a.address.eq_ignore_ascii_case(address)).ok_or_else(|| olo_kit::tr!("{} isn’t connected to Olo. Connect it in {}.", address, settings()))?;
     if !account.allowed(Service::DiskBackup) {
-        return Err(format!("{address}’s sign-in wasn’t allowed Google Drive: sign in again in Preferences ▸ Integrations ▸ Google and allow it"));
+        return Err(olo_kit::tr!("Olo can’t access Google Drive for {}. Sign in again in {} and allow access.", address, settings()));
     }
     let secret = accounts::secret(&account.address)
         .filter(|s| !s.refresh_token.is_empty())
-        .ok_or_else(|| format!("Google Drive sign-in for {} isn’t in the keyring: sign in again in Preferences ▸ Integrations ▸ Google", account.address))?;
+        .ok_or_else(|| olo_kit::tr!("Olo couldn’t read the Google Drive sign-in for {} from the keyring. Sign in again in {}.", account.address, settings()))?;
     let ep = endpoints();
     let folder = Drive::folder(&secret.client, &secret.refresh_token, &ep)?;
     let store: Arc<dyn olo_diskbackup::Store> = Arc::new(Drive::new(secret.client.clone(), secret.refresh_token.clone(), account.address.clone(), folder.clone(), Arc::default(), Arc::default(), ep));
@@ -322,11 +321,11 @@ fn prepare_google_drive(address: &str) -> Result<PreparedDrive, String> {
         }
         Err(olo_diskbackup::Error::WrongKey) => {
             // Existing repo in Drive (e.g. from another computer or desktop): look up its key in Passwords.
-            let keys = keys_in_passwords().map_err(|e| format!("there’s a backup in Google Drive already: its key is needed, and Passwords couldn’t give it ({e})"))?;
+            let keys = keys_in_passwords().map_err(|e| olo_kit::tr!("Passwords couldn’t provide the key for the existing backup in Google Drive ({}).", e))?;
             let found = keys
                 .into_iter()
                 .find_map(|k| Repo::open(store.clone(), k, None).ok().map(|r| r.key().clone()))
-                .ok_or_else(|| format!("there’s a backup in Google Drive already, and none of the keys in Passwords (“{KEY_TITLE}”) opens it"))?;
+                .ok_or_else(|| olo_kit::tr!("None of the keys named “{}” in Passwords could open the existing backup in Google Drive.", KEY_TITLE))?;
             (found, true)
         }
         Err(e) => return Err(e.to_string()),
@@ -1437,6 +1436,15 @@ mod tests {
             assert!(checked_destinations(&state, choice, Ok(json!({"existing":[]}))).is_none());
             assert_eq!(state.into_inner().unwrap().restore, Some(old));
         }
+    }
+
+    #[test]
+    fn a_missing_drive_account_names_the_translated_settings_and_keeps_the_address() {
+        test_language::in_locale("de", "UTC", &[("OLO_GOOGLE_ACCOUNTS", "/dev/null")], || {
+            assert_eq!(accounts::path(), PathBuf::from("/dev/null"));
+            let note = prepare_google_drive("Open@example.invalid").err().unwrap();
+            assert_eq!(note, "Open@example.invalid ist nicht mit Olo verbunden. Verbinden Sie das Konto unter Einstellungen\u{a0}▸\u{a0}Integrationen\u{a0}▸\u{a0}Google.");
+        });
     }
 
     #[test]
