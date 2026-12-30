@@ -17,7 +17,7 @@
 (not in force: {})
 (oa temp clean --days N there changes the days; 0 keeps everything.)
 ({n} more were refused too.)
-({} by their size)
+({} by size)
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
 *.swp, *~, .#*
 +{n}
@@ -8931,7 +8931,7 @@ Quiet by schedule
 {} backups and the unfinished one
 {} begins a new conversation at its next start.
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
-{} begun in the last minute (swipes, pinches, holds)
+{n} begun in the last minute (swipes, pinches, holds)
 {} bytes
 {} can no longer sign in through the login server. Their open sessions keep running until they end.
 {} can use passwordless sudo on this computer.
@@ -9205,7 +9205,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} per second
 {} pinned “{}”
 {} plan
-{} pressed in the last minute
+{n} pressed in the last minute
 {} pressed {}
 {} profile · not in force: {}
 {} profile · {}
@@ -9248,7 +9248,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} starts with these the next time it starts: it isn’t restarted for them.
 {} starts without the old conversation. Its reminders are kept.
 {} stayed in the Trash.
-{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
+{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)
 {} still isn’t set up
 {} stopped answering: {}
 {} stopped as it started: it exited with code {}: {}
@@ -9266,11 +9266,13 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} to read
 {} to send
 {} told {}: {}
-{} touches in the last minute, {} taken for palms{}
+{n} touches in the last minute, {}{}
+{n} taken for palms
 {} turned Auto Approve off for {}
 {} turned Auto Approve on for {}
 {} typically, {} at the 95th percentile, {} to {}
-{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
+{} typically, {} at the 99th percentile, the longest {} ({})
+{n} reports in the last minute
 {} until about {}
 {} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
 {} updated this pin at {}.
@@ -12484,6 +12486,31 @@ CPU {}
 CPUs {} and {}
 started by {}
 background work started by {}
+Background programs are limited to {}
+{} now runs at idle priority
+Lowered the priority of {}
+Restored the CPU weight of {}
+Now in front
+No longer background work
+Restored the priority of {}
+Interactive SSH session
+Olo system process
+Raised {} to nice {}
+Raised {} again from nice {}
+Couldn’t raise the priority of {}
+Real-time audio enabled for {}
+Couldn’t enable real-time audio for {}
+Normal scheduling and I/O restored
+Lower priority until exit for {}
+Background programs can use spare memory
+Supervisor couldn’t manage the background group
+Couldn’t move a process to the background group
+Couldn’t remove a process from the background group. Retrying.
+Removed the background memory limit
+Couldn’t remove the background memory limit
+Checking the background memory and swap limits again
+Couldn’t check which processes remain
+Processes left in the background group
 background work (by its name)
 a terminal’s job, busy for a minute and more
 Core limit
@@ -12622,6 +12649,19 @@ Reports a second
 Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo’s udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
 Resident
 Resources
+Total received
+Total sent
+{} on a plane, {} drawn
+{} not attempted
+{} with an unsupported format
+{} refused by the driver
+{} overlapping
+{} underneath
+{} with planes in use
+{} without a DMA buffer
+{} ineligible
+{} without a free plane
+{} hidden
 Scan-out
 Scheduling
 Seems stuck

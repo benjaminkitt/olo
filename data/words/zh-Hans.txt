@@ -58,7 +58,7 @@
 ({n} more were refused too.)
 other: （另有 {n} 项也被拒绝。）
 
-({} by their size)
+({} by size)
 （其中 {} 次根据接触面积判断）
 
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
@@ -26800,8 +26800,8 @@ other: {n} 个工作中
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {} 下次启动时会开始新的对话。在它停止期间，可以改为从这些中选一个继续。
 
-{} begun in the last minute (swipes, pinches, holds)
-过去一分钟内开始了 {} 次手势（轻扫、双指开合或长按）
+{n} begun in the last minute (swipes, pinches, holds)
+other: 过去一分钟内开始了 {n} 次手势（轻扫、双指开合或长按）
 
 {} bytes
 {} 字节
@@ -27622,8 +27622,8 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 {} plan
 {} 套餐
 
-{} pressed in the last minute
-过去一分钟按下 {} 次
+{n} pressed in the last minute
+other: 过去一分钟按下 {n} 次
 
 {} pressed {}
 {} 按下了 {}
@@ -27751,8 +27751,8 @@ other: {} 将此主机的回滚缓冲区设为 {n} 行。
 {} stayed in the Trash.
 仍留在废纸篓中：{}。
 
-{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
-过去一分钟滚动 {} 格（滚轮刻度或触控板移动）
+{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)
+other: 过去一分钟滚动 {n} 格（滚轮刻度或触控板移动）
 
 {} still isn’t set up
 {} 仍未设置
@@ -27805,8 +27805,11 @@ other: {} 将此主机的回滚缓冲区设为 {n} 行。
 {} told {}: {}
 {} 对 {} 说：{}
 
-{} touches in the last minute, {} taken for palms{}
-过去一分钟触摸 {} 次，其中 {} 次判为手掌{}
+{n} touches in the last minute, {}{}
+other: 过去一分钟触摸 {n} 次，{}{}
+
+{n} taken for palms
+other: 其中 {n} 次判为手掌
 
 {} turned Auto Approve off for {}
 {} 为 {} 关闭了自动批准
@@ -27817,8 +27820,11 @@ other: {} 将此主机的回滚缓冲区设为 {n} 行。
 {} typically, {} at the 95th percentile, {} to {}
 通常为 {}，第 95 百分位数为 {}，范围 {} 至 {}
 
-{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
-通常为 {}，第 99 百分位数为 {}，最长 {}（过去一分钟收到 {} 份报告）
+{} typically, {} at the 99th percentile, the longest {} ({})
+通常为 {}，第 99 百分位数为 {}，最长 {}（{}）
+
+{n} reports in the last minute
+other: 过去一分钟收到 {n} 份报告
 
 {} until about {}
 {}将持续到约 {}
@@ -37459,6 +37465,81 @@ started by {}
 background work started by {}
 由 {} 启动的后台工作
 
+Background programs are limited to {}
+后台程序只能使用 {}
+
+{} now runs at idle priority
+{} 现以空闲优先级运行
+
+Lowered the priority of {}
+已降低 {} 的优先级
+
+Restored the CPU weight of {}
+已恢复 {} 的 CPU 权重
+
+Now in front
+现已切换到前台
+
+No longer background work
+不再是后台任务
+
+Restored the priority of {}
+已恢复 {} 的优先级
+
+Interactive SSH session
+交互式 SSH 会话
+
+Olo system process
+Olo 系统进程
+
+Raised {} to nice {}
+已将 {} 的优先级提高到 nice 值 {}
+
+Raised {} again from nice {}
+已再次提高 {} 的优先级，原 nice 值为 {}
+
+Couldn’t raise the priority of {}
+无法提高 {} 的优先级
+
+Real-time audio enabled for {}
+已为 {} 启用实时音频
+
+Couldn’t enable real-time audio for {}
+无法为 {} 启用实时音频
+
+Normal scheduling and I/O restored
+已恢复正常调度和 I/O
+
+Lower priority until exit for {}
+在 {} 退出前保持较低的优先级
+
+Background programs can use spare memory
+后台程序可以使用空闲内存
+
+Supervisor couldn’t manage the background group
+Supervisor 无法管理后台组
+
+Couldn’t move a process to the background group
+无法将进程移入后台组
+
+Couldn’t remove a process from the background group. Retrying.
+无法将进程移出后台组。正在重试。
+
+Removed the background memory limit
+已解除后台内存限制
+
+Couldn’t remove the background memory limit
+无法解除后台内存限制
+
+Checking the background memory and swap limits again
+正在重新检查后台内存和交换空间限制
+
+Couldn’t check which processes remain
+无法确定还剩哪些进程
+
+Processes left in the background group
+后台组中的剩余进程
+
 background work (by its name)
 后台工作（按名称）
 
@@ -37872,6 +37953,45 @@ Resident
 
 Resources
 资源
+
+Total received
+接收总量
+
+Total sent
+发送总量
+
+{} on a plane, {} drawn
+直接显示在平面上 {}，已绘制 {}
+
+{} not attempted
+未尝试 {}
+
+{} with an unsupported format
+格式不受支持 {}
+
+{} refused by the driver
+驱动程序拒绝 {}
+
+{} overlapping
+重叠 {}
+
+{} underneath
+位于下层 {}
+
+{} with planes in use
+平面已被占用 {}
+
+{} without a DMA buffer
+无 DMA 缓冲区 {}
+
+{} ineligible
+不符合条件 {}
+
+{} without a free plane
+无空闲平面 {}
+
+{} hidden
+已隐藏 {}
 
 Scan-out
 画面输出

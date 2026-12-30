@@ -79,11 +79,13 @@ const CONTENT_LEAST: f32 = 360.0;
 const MIN_WIDTH: f32 = 346.0;
 /// The least window height fits a horizontal third of the smallest screen.
 const MIN_HEIGHT: f32 = 220.0;
+const PROCESS_HINT: &str = "Search: name, command, user:, state:, kind:";
+const CONNECTION_HINT: &str = "Address, port, program or state";
 
 /// Whether the sidebar fits, and the width left for the section inside the window's insets.
-fn section_layout(window_width: f32) -> (bool, f32) {
+fn section_layout(window_width: f32, sidebar_width: f32) -> (bool, f32) {
     let width = window_width - 2.0 * m::WINDOW_INSET;
-    let beside = width - SIDEBAR_WIDTH - m::SPACING;
+    let beside = width - sidebar_width - m::SPACING;
     if beside >= CONTENT_LEAST { (true, beside) } else { (false, width) }
 }
 
@@ -269,9 +271,8 @@ pub enum Msg {
     /// Whether brush's suggestions are on, and olo-complete's account
     /// (None: not running), from `model_poller`.
     Model(bool, Option<Box<olo_complete::protocol::Stats>>),
-    /// What the palm model made of the touchpad's touches in the last
-    /// minute (`palms`, while the Inputs section shows).
-    Palms(palms::PalmStats),
+    /// Touches lifted since the last report while Inputs is open.
+    Palms(palms::Report),
 
     // A window's, to the app.
     /// The main window's settings changed: kept, and inspectors told.
@@ -719,6 +720,10 @@ pub type MadeFacets = ((u64, &'static str), Rc<Vec<olo_kit::search::Facet>>);
 pub struct Activity {
     route: Route,
     browser: Option<Browser>,
+    language: &'static str,
+    /// Keep the widest row in this language so fluctuating readings don't
+    /// move the graphs back and forth.
+    sidebar_width: f32,
     pub settings: Settings,
     control: sample::Control,
     pub sources: Vec<Source>,
@@ -798,7 +803,7 @@ pub struct Activity {
 
 impl Activity {
     fn new(shared: Shared, control: sample::Control, sources: [Vec<Source>; 2], pollers: Pollers, cx: &mut Cx<Self>) -> Activity {
-        let search = search_field(cx, "Search: name, command, user:, state:, kind:");
+        let search = search_field(cx, PROCESS_HINT);
         let text = shared.settings.search.clone();
         search.update(cx, |s, cx| s.set_text(text, cx));
         cx.subscribe(&search, |a: &mut Activity, e: &SearchEvent, cx| {
@@ -808,7 +813,7 @@ impl Activity {
                 cx.invalidate();
             }
         });
-        let connections_search = text_field(cx, |f| f.name("Search").hint("Address, port, program or state"));
+        let connections_search = text_field(cx, |f| f.name("Search").hint(CONNECTION_HINT));
         cx.subscribe(&connections_search, |_: &mut Activity, e: &TextFieldEvent, cx| {
             if let TextFieldEvent::Changed = e {
                 cx.invalidate();
@@ -817,6 +822,8 @@ impl Activity {
         let mut a = Activity {
             route: shared.route,
             browser: None,
+            language: olo_kit::words::current().code,
+            sidebar_width: 0.,
             settings: shared.settings,
             control,
             sources: Vec::new(),
@@ -1009,6 +1016,9 @@ impl Activity {
 
     /// Tell whoever measures what to measure.
     pub fn wants_changed(&mut self) {
+        if self.settings.section != Section::Inputs {
+            self.palm_stats = None;
+        }
         if self.example_data() || self.waiting_for_start() {
             return;
         }
@@ -1349,8 +1359,15 @@ impl Activity {
         menus(&self.settings, &self.sections(), self.access, &chosen, &self.nices(&chosen), self.background(&chosen), false)
     }
 
-    /// The sidebar, each row with its figure now.
-    fn sidebar(&self, sections: &[Section], cx: &mut Cx<Self>) -> Element {
+    /// The sidebar and the width left for the selected section.
+    fn sidebar(&mut self, sections: &[Section], cx: &mut Cx<Self>) -> (Option<Element>, f32) {
+        use olo_kit::widgets::{scroll::SCROLL_BAR, sidebar};
+        let viewport = cx.viewport_size();
+        let window_width = f32::from(viewport.width);
+        let (fits, width) = section_layout(window_width, SIDEBAR_WIDTH);
+        if !fits {
+            return (None, width);
+        }
         let mut heading = None;
         let mut rows: Vec<Row> = Vec::new();
         let mut index_of: Vec<Option<Section>> = Vec::new();
@@ -1370,14 +1387,25 @@ impl Activity {
             rows.push(if value.is_empty() { row } else { row.value(value) });
             index_of.push(Some(*s));
         }
+        let widest = sidebar::width(&rows).max(self.sidebar_width);
+        self.sidebar_width = widest;
+        let menu = if self.browser.is_none() { m::MENU_BAR_HEIGHT } else { 0. };
+        let example = if self.example_data() { m::LABEL_ROW } else { 0. };
+        let height = f32::from(viewport.height) - m::SPACING - m::WINDOW_INSET - menu - example;
+        let side = SIDEBAR_WIDTH.max(widest + if sidebar::height(&rows) > height { SCROLL_BAR } else { 0. });
+        let (fits, width) = section_layout(window_width, side);
+        if !fits {
+            return (None, width);
+        }
         let chosen = index_of.iter().position(|s| *s == Some(self.settings.section)).unwrap_or(1);
-        Sidebar::new("activity-sections", rows, chosen)
+        let sidebar = Sidebar::new("activity-sections", rows, chosen)
             .on_choose(cx.listener(move |a: &mut Activity, i: &usize, cx| {
                 if let Some(Some(s)) = index_of.get(*i) {
                     a.set_section(*s, cx);
                 }
             }))
-            .build(cx)
+            .build(cx);
+        (Some(div().w(px(side)).h_full().flex_shrink_0().child(sidebar)), width)
     }
 }
 
@@ -1420,7 +1448,12 @@ impl View for Activity {
             Msg::Sample(s, from_helper) => return self.take_sample(*s, from_helper, cx),
             Msg::Supervisor(s) => self.supervisor = *s,
             Msg::Background(list) => self.background = list,
-            Msg::Palms(stats) => self.palm_stats = Some(stats),
+            Msg::Palms(report) => {
+                if self.settings.section != Section::Inputs || !self.palm_watch.accepts(&report) {
+                    return;
+                }
+                self.palm_stats.get_or_insert_default().add(report);
+            }
             Msg::Frames(displays, capture, pointer, touch, inputs) => {
                 // (Asked for the sidebar's rows alone while another
                 // section shows: drawn again only if a row's figure
@@ -1439,8 +1472,10 @@ impl View for Activity {
                 };
                 keep("pointer.hz".into(), pointer.reports_second as f64);
                 keep("touch.reports".into(), touch.reports_second as f64);
-                keep("touch.p50".into(), touch.latency_p50_us as f64 / 1000.0);
-                keep("touch.p99".into(), touch.latency_p99_us as f64 / 1000.0);
+                // A measured zero is valid. With no reports, both latency lines have a gap.
+                let latency = |us: u64| if touch.reports_minute == 0 { f64::NAN } else { us as f64 / 1000.0 };
+                keep("touch.p50".into(), latency(touch.latency_p50_us));
+                keep("touch.p99".into(), latency(touch.latency_p99_us));
                 keep("inputs.clicks".into(), inputs.clicks_minute as f64);
                 keep("inputs.scrolls".into(), inputs.scrolls_minute as f64);
                 keep("inputs.gestures".into(), inputs.gestures_minute as f64);
@@ -1522,12 +1557,27 @@ impl View for Activity {
         if let Some(start) = self.start_panel(cx) {
             return start;
         }
+        let language = olo_kit::words::current().code;
+        if self.language != language {
+            self.language = language;
+            self.sidebar_width = 0.;
+            self.search.update(cx, |s, cx| {
+                s.field().update(cx, |f, cx| {
+                    f.set_name(PROCESS_HINT, cx);
+                    f.set_hint(PROCESS_HINT, cx);
+                });
+            });
+            self.connections_search.update(cx, |f, cx| {
+                f.set_name("Search", cx);
+                f.set_hint(CONNECTION_HINT, cx);
+            });
+        }
         let (sections, available) = self.section_list();
         if !available && self.browser.is_none() {
             self.settings.section = Section::Overview;
         }
         let bar = self.browser.is_none().then(|| MenuBar::of(self, cx, |v, _| v.menus()));
-        let (shows_sidebar, width) = section_layout(f32::from(cx.viewport_size().width));
+        let (sidebar, width) = self.sidebar(&sections, cx);
         let content = if self.sources.is_empty() {
             div().into_any_element()
         } else if !available && self.browser.is_some() {
@@ -1535,12 +1585,12 @@ impl View for Activity {
         } else if self.settings.section == Section::Processes {
             processes::view(self, width, cx)
         } else {
-            sections::view(self, self.settings.section, width, cx)
+            sections::view(self, self.settings.section, width, sidebar.is_some(), cx)
         };
         let mut row = div().flex_1().min_h_0().flex().flex_row().gap(px(m::SPACING)).px(px(m::WINDOW_INSET)).pt(px(m::SPACING)).pb(px(m::WINDOW_INSET));
         let mut column = div().flex_1().min_w_0().h_full().flex().flex_col().gap(px(m::SPACING));
-        if shows_sidebar {
-            row = row.child(div().w(px(SIDEBAR_WIDTH)).h_full().flex_shrink_0().child(self.sidebar(&sections, cx)));
+        if let Some(sidebar) = sidebar {
+            row = row.child(sidebar);
         } else {
             let names = sections.iter().map(|s| s.name().into()).collect::<Vec<_>>();
             let at = sections.iter().position(|s| *s == self.settings.section).unwrap_or(0);
@@ -2159,17 +2209,17 @@ mod layout_tests {
     #[test]
     fn sidebar_gives_way_before_the_section_gets_too_narrow() {
         let threshold = CONTENT_LEAST + SIDEBAR_WIDTH + m::SPACING + 2.0 * m::WINDOW_INSET;
-        assert_eq!(section_layout(threshold), (true, CONTENT_LEAST));
-        assert_eq!(section_layout(threshold - 1.0), (false, threshold - 1.0 - 2.0 * m::WINDOW_INSET));
-        assert_eq!(section_layout(417.0), (false, 385.0));
-        assert_eq!(section_layout(MIN_WIDTH), (false, MIN_WIDTH - 2.0 * m::WINDOW_INSET));
+        assert_eq!(section_layout(threshold, SIDEBAR_WIDTH), (true, CONTENT_LEAST));
+        assert_eq!(section_layout(threshold - 1.0, SIDEBAR_WIDTH), (false, threshold - 1.0 - 2.0 * m::WINDOW_INSET));
+        assert_eq!(section_layout(417.0, SIDEBAR_WIDTH), (false, 385.0));
+        assert_eq!(section_layout(MIN_WIDTH, SIDEBAR_WIDTH), (false, MIN_WIDTH - 2.0 * m::WINDOW_INSET));
     }
 
     #[test]
     fn sections_in_the_smallest_screens_tiles() {
         // The two five-point borders of a decorated tile are outside the client.
         for (frame, sidebar, section) in [(417.0, false, 375.0), (628.0, true, 398.0), (1264.0, true, 1034.0)] {
-            assert_eq!(section_layout(frame - 10.0), (sidebar, section));
+            assert_eq!(section_layout(frame - 10.0, SIDEBAR_WIDTH), (sidebar, section));
         }
     }
 }
@@ -2297,7 +2347,8 @@ mod background_tests {
         }
         // A file that can't be read is left alone, and that is said.
         std::fs::write(&path, "{").unwrap();
-        assert_eq!(chosen(true), Some(processes::Said::Unsaved));
+        let Some(processes::Said::Unsaved(message)) = chosen(true) else { panic!("missing damaged settings alert") };
+        assert!(message.contains("performance.json"), "{message}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
     }
 }

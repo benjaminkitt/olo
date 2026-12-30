@@ -59,8 +59,8 @@
 one: ({n} weiterer wurde ebenfalls abgelehnt.)
 other: ({n} weitere wurden ebenfalls abgelehnt.)
 
-({} by their size)
-({} nach ihrer Größe)
+({} by size)
+({} nach Größe)
 
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
 *.qcow2, *.vdi, *.vmdk (groß, ändern sich während der Nutzung)
@@ -22784,7 +22784,7 @@ Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
 Hochgeladen, nichts eingetippt: ein anderer Agent wird gezeigt. Im Ordner von {}: {}
 
 Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
-Hochgeladen, nichts eingetippt: jenes Terminal wurde beendet. Im Ordner von {}: {}
+Hochgeladen, nichts eingetippt: das Terminal wurde beendet. Im Ordner von {}: {}
 
 Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
 Hochgeladen, nichts eingetippt: das Terminal nimmt gerade keinen Text an. Im Ordner von {}: {}
@@ -27098,8 +27098,9 @@ höchstens {}
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {} beginnt beim nächsten Start eine neue Unterhaltung. Wählen Sie stattdessen eine davon zum Fortsetzen, solange es angehalten ist.
 
-{} begun in the last minute (swipes, pinches, holds)
-{} begonnen in der letzten Minute (Wischen, Zusammenziehen, Halten)
+{n} begun in the last minute (swipes, pinches, holds)
+one: {n} begonnen in der letzten Minute (Wischen, Zusammenziehen, Halten)
+other: {n} begonnen in der letzten Minute (Wischen, Zusammenziehen, Halten)
 
 {} bytes
 {} Bytes
@@ -27920,8 +27921,9 @@ vor {} Minuten
 {} plan
 Tarif {}
 
-{} pressed in the last minute
-{} gedrückt in der letzten Minute
+{n} pressed in the last minute
+one: {n} gedrückt in der letzten Minute
+other: {n} gedrückt in der letzten Minute
 
 {} pressed {}
 {} hat {} gedrückt
@@ -28050,8 +28052,9 @@ other: {} hat den Verlauf auf diesem Host auf {n} Zeilen gesetzt.
 {} stayed in the Trash.
 Im Papierkorb geblieben: {}.
 
-{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
-{} Schritte in der letzten Minute (Rastungen eines Mausrads, Bewegungen eines Trackpads)
+{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)
+one: {n} Schritt in der letzten Minute (Rastungen eines Mausrads, Bewegungen eines Trackpads)
+other: {n} Schritte in der letzten Minute (Rastungen eines Mausrads, Bewegungen eines Trackpads)
 
 {} still isn’t set up
 {} ist noch nicht eingerichtet
@@ -28104,8 +28107,13 @@ Im Papierkorb geblieben: {}.
 {} told {}: {}
 {} an {}: {}
 
-{} touches in the last minute, {} taken for palms{}
-{} Berührungen in der letzten Minute, {} als Handballen gewertet{}
+{n} touches in the last minute, {}{}
+one: {n} Berührung in der letzten Minute, {}{}
+other: {n} Berührungen in der letzten Minute, {}{}
+
+{n} taken for palms
+one: {n} als Handballen gewertet
+other: {n} als Handballen gewertet
 
 {} turned Auto Approve off for {}
 {} hat „Automatisch genehmigen“ für {} ausgeschaltet
@@ -28116,8 +28124,12 @@ Im Papierkorb geblieben: {}.
 {} typically, {} at the 95th percentile, {} to {}
 {} üblich, {} beim 95. Perzentil, {} bis {}
 
-{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
-{} üblich, {} beim 99. Perzentil, der längste {} ({} Meldungen in der letzten Minute)
+{} typically, {} at the 99th percentile, the longest {} ({})
+{} üblich, {} beim 99. Perzentil, der längste {} ({})
+
+{n} reports in the last minute
+one: {n} Meldung in der letzten Minute
+other: {n} Meldungen in der letzten Minute
 
 {} until about {}
 {} bis ca. {}
@@ -32468,7 +32480,7 @@ Temporary files take memory
 Temporäre Dateien belegen Arbeitsspeicher
 
 Keep Temporary Files on Disk
-Temporäre Dateien auf dem Datenträger ablegen
+Temporärdateien auf Platte ablegen
 
 Olo's input rule is installed
 Die Olo-Eingaberegel ist installiert
@@ -37820,6 +37832,81 @@ gestartet von {}
 background work started by {}
 von {} gestartete Hintergrundarbeit
 
+Background programs are limited to {}
+Hintergrundprogramme sind auf {} beschränkt
+
+{} now runs at idle priority
+{} läuft jetzt mit Leerlaufpriorität
+
+Lowered the priority of {}
+Priorität von {} gesenkt
+
+Restored the CPU weight of {}
+CPU-Gewichtung von {} wiederhergestellt
+
+Now in front
+Jetzt im Vordergrund
+
+No longer background work
+Keine Hintergrundarbeit mehr
+
+Restored the priority of {}
+Priorität von {} wiederhergestellt
+
+Interactive SSH session
+Interaktive SSH-Sitzung
+
+Olo system process
+Olo-Systemprozess
+
+Raised {} to nice {}
+Priorität von {} auf Nice {} erhöht
+
+Raised {} again from nice {}
+Priorität von {} ausgehend von Nice {} erneut erhöht
+
+Couldn’t raise the priority of {}
+Priorität von {} konnte nicht erhöht werden
+
+Real-time audio enabled for {}
+Echtzeitaudio für {} aktiviert
+
+Couldn’t enable real-time audio for {}
+Echtzeitaudio für {} konnte nicht aktiviert werden
+
+Normal scheduling and I/O restored
+Normale Prozessor- und E/A-Zuteilung wiederhergestellt
+
+Lower priority until exit for {}
+Niedrigere Priorität bis zum Beenden für {}
+
+Background programs can use spare memory
+Hintergrundprogramme können freien Arbeitsspeicher nutzen
+
+Supervisor couldn’t manage the background group
+Supervisor konnte die Hintergrundgruppe nicht verwalten
+
+Couldn’t move a process to the background group
+Ein Prozess konnte nicht in die Hintergrundgruppe verschoben werden
+
+Couldn’t remove a process from the background group. Retrying.
+Ein Prozess konnte nicht aus der Hintergrundgruppe entfernt werden. Neuer Versuch läuft.
+
+Removed the background memory limit
+Speicherlimit für Hintergrundprogramme aufgehoben
+
+Couldn’t remove the background memory limit
+Speicherlimit für Hintergrundprogramme konnte nicht aufgehoben werden
+
+Checking the background memory and swap limits again
+Speicher- und Auslagerungslimits für Hintergrundprogramme werden erneut geprüft
+
+Couldn’t check which processes remain
+Die verbleibenden Prozesse konnten nicht ermittelt werden
+
+Processes left in the background group
+Verbleibende Prozesse in der Hintergrundgruppe
+
 background work (by its name)
 Hintergrundarbeit (nach dem Namen)
 
@@ -38233,6 +38320,45 @@ Im RAM
 
 Resources
 Ressourcen
+
+Total received
+Insgesamt empfangen
+
+Total sent
+Insgesamt gesendet
+
+{} on a plane, {} drawn
+{} auf einer Ebene, {} gezeichnet
+
+{} not attempted
+{} nicht versucht
+
+{} with an unsupported format
+{} mit nicht unterstütztem Format
+
+{} refused by the driver
+{} vom Treiber abgelehnt
+
+{} overlapping
+{} überlappt
+
+{} underneath
+{} darunter
+
+{} with planes in use
+{} mit belegten Ebenen
+
+{} without a DMA buffer
+{} ohne DMA-Puffer
+
+{} ineligible
+{} ungeeignet
+
+{} without a free plane
+{} ohne freie Ebene
+
+{} hidden
+{} ausgeblendet
 
 Scan-out
 Bildausgabe

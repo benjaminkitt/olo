@@ -59,8 +59,8 @@ Voor ! is een geheel getal nodig
 one: (Er is nog {n} verzoek geweigerd.)
 other: (Er zijn nog {n} verzoeken geweigerd.)
 
-({} by their size)
-({} op basis van hun grootte)
+({} by size)
+({} op basis van grootte)
 
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
 *.qcow2, *.vdi, *.vmdk (groot, veranderen tijdens gebruik)
@@ -27098,8 +27098,9 @@ maximaal {}
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {} begint bij de volgende start een nieuw gesprek. Kies in plaats daarvan een van deze om te hervatten, zolang het gestopt is.
 
-{} begun in the last minute (swipes, pinches, holds)
-{} gebaren begonnen in de afgelopen minuut (vegen, knijpen, vasthouden)
+{n} begun in the last minute (swipes, pinches, holds)
+one: {n} gebaar begonnen in de afgelopen minuut (vegen, knijpen, vasthouden)
+other: {n} gebaren begonnen in de afgelopen minuut (vegen, knijpen, vasthouden)
 
 {} bytes
 {} bytes
@@ -27920,8 +27921,9 @@ Van elk frame is {} beschikbaar om te tekenen. Een frame begint {} na de vertica
 {} plan
 abonnement {}
 
-{} pressed in the last minute
-{} ingedrukt in de afgelopen minuut
+{n} pressed in the last minute
+one: {n} ingedrukt in de afgelopen minuut
+other: {n} ingedrukt in de afgelopen minuut
 
 {} pressed {}
 {} drukte op {}
@@ -28050,8 +28052,9 @@ other: {} heeft de terugrolbuffer op deze host ingesteld op {n} regels.
 {} stayed in the Trash.
 In de prullenbak gebleven: {}.
 
-{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
-{} stappen in de afgelopen minuut (wielstappen of touchpadbewegingen)
+{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)
+one: {n} stap in de afgelopen minuut (wielstappen of touchpadbewegingen)
+other: {n} stappen in de afgelopen minuut (wielstappen of touchpadbewegingen)
 
 {} still isn’t set up
 {} is nog steeds niet ingesteld
@@ -28104,8 +28107,13 @@ In de prullenbak gebleven: {}.
 {} told {}: {}
 {} aan {}: {}
 
-{} touches in the last minute, {} taken for palms{}
-{} aanrakingen in de afgelopen minuut, {} als handpalm herkend{}
+{n} touches in the last minute, {}{}
+one: {n} aanraking in de afgelopen minuut, {}{}
+other: {n} aanrakingen in de afgelopen minuut, {}{}
+
+{n} taken for palms
+one: {n} als handpalm herkend
+other: {n} als handpalm herkend
 
 {} turned Auto Approve off for {}
 {} heeft automatisch goedkeuren uitgezet voor {}
@@ -28116,8 +28124,12 @@ In de prullenbak gebleven: {}.
 {} typically, {} at the 95th percentile, {} to {}
 meestal {}, {} op het 95e percentiel, {} tot {}
 
-{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
-meestal {}, {} op het 99e percentiel, langste {} ({} metingen in de afgelopen minuut)
+{} typically, {} at the 99th percentile, the longest {} ({})
+meestal {}, {} op het 99e percentiel, langste {} ({})
+
+{n} reports in the last minute
+one: {n} meting in de afgelopen minuut
+other: {n} metingen in de afgelopen minuut
 
 {} until about {}
 {} tot ongeveer {}
@@ -37820,6 +37832,81 @@ gestart door {}
 background work started by {}
 achtergrondwerk gestart door {}
 
+Background programs are limited to {}
+Achtergrondprogramma’s kunnen alleen {} gebruiken
+
+{} now runs at idle priority
+{} draait nu met de laagste prioriteit
+
+Lowered the priority of {}
+Prioriteit van {} verlaagd
+
+Restored the CPU weight of {}
+CPU-gewicht van {} hersteld
+
+Now in front
+Nu op de voorgrond
+
+No longer background work
+Geen achtergrondtaak meer
+
+Restored the priority of {}
+Prioriteit van {} hersteld
+
+Interactive SSH session
+Interactieve SSH-sessie
+
+Olo system process
+Systeemproces van Olo
+
+Raised {} to nice {}
+Prioriteit van {} verhoogd naar nice-waarde {}
+
+Raised {} again from nice {}
+Prioriteit van {} opnieuw verhoogd vanaf nice-waarde {}
+
+Couldn’t raise the priority of {}
+De prioriteit van {} kon niet worden verhoogd
+
+Real-time audio enabled for {}
+Realtime-audio ingeschakeld voor {}
+
+Couldn’t enable real-time audio for {}
+Realtime-audio kon niet worden ingeschakeld voor {}
+
+Normal scheduling and I/O restored
+Normale planning en I/O hersteld
+
+Lower priority until exit for {}
+Lagere prioriteit tot {} afsluit
+
+Background programs can use spare memory
+Achtergrondprogramma’s kunnen vrij geheugen gebruiken
+
+Supervisor couldn’t manage the background group
+Supervisor kon de achtergrondgroep niet beheren
+
+Couldn’t move a process to the background group
+Een proces kon niet naar de achtergrondgroep worden verplaatst
+
+Couldn’t remove a process from the background group. Retrying.
+Een proces kon niet uit de achtergrondgroep worden verwijderd. Er volgt een nieuwe poging.
+
+Removed the background memory limit
+Geheugenlimiet voor de achtergrondgroep opgeheven
+
+Couldn’t remove the background memory limit
+De geheugenlimiet voor de achtergrondgroep kon niet worden opgeheven
+
+Checking the background memory and swap limits again
+De geheugen- en wisselgeheugenlimieten voor de achtergrondgroep worden opnieuw gecontroleerd
+
+Couldn’t check which processes remain
+Er kon niet worden bepaald welke processen overblijven
+
+Processes left in the background group
+Resterende processen in de achtergrondgroep
+
 background work (by its name)
 achtergrondwerk (volgens de naam)
 
@@ -38233,6 +38320,45 @@ Resident
 
 Resources
 Bronnen
+
+Total received
+Totaal ontvangen
+
+Total sent
+Totaal verzonden
+
+{} on a plane, {} drawn
+{} op een beeldvlak, {} getekend
+
+{} not attempted
+{} niet geprobeerd
+
+{} with an unsupported format
+{} met niet-ondersteunde indeling
+
+{} refused by the driver
+{} geweigerd door het stuurprogramma
+
+{} overlapping
+{} overlappend
+
+{} underneath
+{} eronder
+
+{} with planes in use
+{} met bezette beeldvlakken
+
+{} without a DMA buffer
+{} zonder DMA-buffer
+
+{} ineligible
+{} niet geschikt
+
+{} without a free plane
+{} zonder vrij beeldvlak
+
+{} hidden
+{} verborgen
 
 Scan-out
 Beelduitvoer

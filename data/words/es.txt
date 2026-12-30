@@ -59,7 +59,7 @@
 one: ({n} más también se rechazó.)
 other: ({n} más también se rechazaron.)
 
-({} by their size)
+({} by size)
 ({} por su tamaño)
 
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
@@ -27098,8 +27098,9 @@ Se quedaron en la papelera: {} y {} más.
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {} empieza una conversación nueva en su próximo inicio. Elige una de estas para reanudarla en su lugar, mientras esté detenido.
 
-{} begun in the last minute (swipes, pinches, holds)
-{} iniciados en el último minuto (deslizar, pellizcar, mantener)
+{n} begun in the last minute (swipes, pinches, holds)
+one: {n} iniciado en el último minuto (deslizar, pellizcar, mantener)
+other: {n} iniciados en el último minuto (deslizar, pellizcar, mantener)
 
 {} bytes
 {} bytes
@@ -27920,8 +27921,9 @@ hace {} minutos
 {} plan
 plan {}
 
-{} pressed in the last minute
-{} pulsadas en el último minuto
+{n} pressed in the last minute
+one: {n} pulsada en el último minuto
+other: {n} pulsadas en el último minuto
 
 {} pressed {}
 {} pulsó {}
@@ -28050,8 +28052,9 @@ other: {} fijó el historial de desplazamiento de este host en {n} líneas.
 {} stayed in the Trash.
 Se quedó en la papelera: {}.
 
-{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
-{} pasos en el último minuto (muescas de una rueda, movimientos de un panel táctil)
+{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)
+one: {n} paso en el último minuto (muescas de una rueda, movimientos de un panel táctil)
+other: {n} pasos en el último minuto (muescas de una rueda, movimientos de un panel táctil)
 
 {} still isn’t set up
 {} aún no está configurado
@@ -28104,8 +28107,13 @@ Se quedó en la papelera: {}.
 {} told {}: {}
 {} a {}: {}
 
-{} touches in the last minute, {} taken for palms{}
-{} toques en el último minuto, {} tomados por palmas{}
+{n} touches in the last minute, {}{}
+one: {n} toque en el último minuto, {}{}
+other: {n} toques en el último minuto, {}{}
+
+{n} taken for palms
+one: {n} tomado por una palma
+other: {n} tomados por palmas
 
 {} turned Auto Approve off for {}
 {} desactivó la aprobación automática para {}
@@ -28116,8 +28124,12 @@ Se quedó en la papelera: {}.
 {} typically, {} at the 95th percentile, {} to {}
 {} lo habitual, {} en el percentil 95, de {} a {}
 
-{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
-{} lo habitual, {} en el percentil 99, el más largo {} ({} informes en el último minuto)
+{} typically, {} at the 99th percentile, the longest {} ({})
+{} lo habitual, {} en el percentil 99, el más largo {} ({})
+
+{n} reports in the last minute
+one: {n} informe en el último minuto
+other: {n} informes en el último minuto
 
 {} until about {}
 {} hasta las {} aproximadamente
@@ -37820,6 +37832,81 @@ iniciado por {}
 background work started by {}
 trabajo de fondo iniciado por {}
 
+Background programs are limited to {}
+Los programas en segundo plano solo pueden usar {}
+
+{} now runs at idle priority
+{} se ejecuta ahora con prioridad de inactividad
+
+Lowered the priority of {}
+Se redujo la prioridad de {}
+
+Restored the CPU weight of {}
+Se restableció el peso de CPU de {}
+
+Now in front
+Ahora en primer plano
+
+No longer background work
+Ya no trabaja en segundo plano
+
+Restored the priority of {}
+Se restableció la prioridad de {}
+
+Interactive SSH session
+Sesión SSH interactiva
+
+Olo system process
+Proceso del sistema Olo
+
+Raised {} to nice {}
+Se aumentó la prioridad de {} a un valor nice de {}
+
+Raised {} again from nice {}
+Se volvió a aumentar la prioridad de {} desde un valor nice de {}
+
+Couldn’t raise the priority of {}
+No se pudo aumentar la prioridad de {}
+
+Real-time audio enabled for {}
+Se activó el audio en tiempo real para {}
+
+Couldn’t enable real-time audio for {}
+No se pudo activar el audio en tiempo real para {}
+
+Normal scheduling and I/O restored
+Se restablecieron la planificación y la E/S normales
+
+Lower priority until exit for {}
+Prioridad reducida hasta que se cierre el programa {}
+
+Background programs can use spare memory
+Los programas en segundo plano pueden usar la memoria libre
+
+Supervisor couldn’t manage the background group
+Supervisor no pudo gestionar el grupo de segundo plano
+
+Couldn’t move a process to the background group
+No se pudo mover un proceso al grupo de segundo plano
+
+Couldn’t remove a process from the background group. Retrying.
+No se pudo quitar un proceso del grupo de segundo plano. Se está intentando de nuevo.
+
+Removed the background memory limit
+Se eliminó el límite de memoria en segundo plano
+
+Couldn’t remove the background memory limit
+No se pudo eliminar el límite de memoria en segundo plano
+
+Checking the background memory and swap limits again
+Se están comprobando de nuevo los límites de memoria e intercambio en segundo plano
+
+Couldn’t check which processes remain
+No se pudo comprobar qué procesos quedan
+
+Processes left in the background group
+Procesos que quedan en el grupo de segundo plano
+
 background work (by its name)
 trabajo de fondo (por su nombre)
 
@@ -38233,6 +38320,45 @@ Residente
 
 Resources
 Recursos
+
+Total received
+Total recibido
+
+Total sent
+Total enviado
+
+{} on a plane, {} drawn
+{} en un plano, {} dibujados
+
+{} not attempted
+{} sin intentar
+
+{} with an unsupported format
+{} con formato no admitido
+
+{} refused by the driver
+{} rechazados por el controlador
+
+{} overlapping
+{} superpuestos
+
+{} underneath
+{} debajo
+
+{} with planes in use
+{} con planos en uso
+
+{} without a DMA buffer
+{} sin búfer DMA
+
+{} ineligible
+{} no aptos
+
+{} without a free plane
+{} sin plano libre
+
+{} hidden
+{} ocultos
 
 Scan-out
 Salida de imagen

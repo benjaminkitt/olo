@@ -59,7 +59,7 @@ Il fattoriale (!) richiede un numero intero
 one: (Altre richieste rifiutate: {n}.)
 other: (Altre richieste rifiutate: {n}.)
 
-({} by their size)
+({} by size)
 ({} in base alle dimensioni)
 
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
@@ -27098,8 +27098,9 @@ al massimo {}
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {} inizia una nuova conversazione al prossimo avvio. Scegline una di queste da riprendere, finché è fermo.
 
-{} begun in the last minute (swipes, pinches, holds)
-{} gesti iniziati nell’ultimo minuto (scorrimenti, pizzichi e pressioni prolungate)
+{n} begun in the last minute (swipes, pinches, holds)
+one: {n} gesto iniziato nell’ultimo minuto (scorrimenti, pizzichi e pressioni prolungate)
+other: {n} gesti iniziati nell’ultimo minuto (scorrimenti, pizzichi e pressioni prolungate)
 
 {} bytes
 {} byte
@@ -27920,8 +27921,9 @@ Devi accedere di nuovo a {}
 {} plan
 piano {}
 
-{} pressed in the last minute
-{} premuti nell’ultimo minuto
+{n} pressed in the last minute
+one: {n} premuto nell’ultimo minuto
+other: {n} premuti nell’ultimo minuto
 
 {} pressed {}
 {} ha premuto {}
@@ -28050,8 +28052,9 @@ other: {} ha impostato la cronologia del terminale di questo host a {n} righe.
 {} stayed in the Trash.
 Rimasto nel cestino: {}.
 
-{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
-{} passi nell’ultimo minuto (scatti della rotella o movimenti sul touchpad)
+{n} steps in the last minute (a wheel’s notches, a touchpad’s moves)
+one: {n} passo nell’ultimo minuto (scatti della rotella o movimenti sul touchpad)
+other: {n} passi nell’ultimo minuto (scatti della rotella o movimenti sul touchpad)
 
 {} still isn’t set up
 {} non è ancora configurato
@@ -28104,8 +28107,13 @@ Rimasto nel cestino: {}.
 {} told {}: {}
 {} a {}: {}
 
-{} touches in the last minute, {} taken for palms{}
-{} tocchi nell’ultimo minuto, {} riconosciuti come palmi{}
+{n} touches in the last minute, {}{}
+one: {n} tocco nell’ultimo minuto, {}{}
+other: {n} tocchi nell’ultimo minuto, {}{}
+
+{n} taken for palms
+one: {n} riconosciuto come palmo
+other: {n} riconosciuti come palmi
 
 {} turned Auto Approve off for {}
 {} ha disattivato l’approvazione automatica per {}
@@ -28116,8 +28124,12 @@ Rimasto nel cestino: {}.
 {} typically, {} at the 95th percentile, {} to {}
 {} di solito, {} al 95º percentile, da {} a {}
 
-{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
-{} di solito, {} al 99º percentile, massimo {} ({} rilevamenti nell’ultimo minuto)
+{} typically, {} at the 99th percentile, the longest {} ({})
+{} di solito, {} al 99º percentile, massimo {} ({})
+
+{n} reports in the last minute
+one: {n} rilevamento nell’ultimo minuto
+other: {n} rilevamenti nell’ultimo minuto
 
 {} until about {}
 {} fino alle {} circa
@@ -37820,6 +37832,81 @@ avviato da {}
 background work started by {}
 lavoro in background avviato da {}
 
+Background programs are limited to {}
+I programmi in background possono usare solo {}
+
+{} now runs at idle priority
+{} ora usa la priorità minima
+
+Lowered the priority of {}
+Priorità di {} ridotta
+
+Restored the CPU weight of {}
+Peso della CPU di {} ripristinato
+
+Now in front
+Ora in primo piano
+
+No longer background work
+Non è più in background
+
+Restored the priority of {}
+Priorità di {} ripristinata
+
+Interactive SSH session
+Sessione SSH interattiva
+
+Olo system process
+Processo di sistema di Olo
+
+Raised {} to nice {}
+Priorità di {} aumentata al valore nice {}
+
+Raised {} again from nice {}
+Priorità di {} aumentata di nuovo dal valore nice {}
+
+Couldn’t raise the priority of {}
+Impossibile aumentare la priorità di {}
+
+Real-time audio enabled for {}
+Audio in tempo reale attivato per {}
+
+Couldn’t enable real-time audio for {}
+Impossibile attivare l’audio in tempo reale per {}
+
+Normal scheduling and I/O restored
+Ripristinati la pianificazione e l’I/O normali
+
+Lower priority until exit for {}
+Priorità ridotta fino alla chiusura di {}
+
+Background programs can use spare memory
+I programmi in background possono usare la memoria libera
+
+Supervisor couldn’t manage the background group
+Supervisor non ha potuto gestire il gruppo in background
+
+Couldn’t move a process to the background group
+Impossibile spostare un processo nel gruppo in background
+
+Couldn’t remove a process from the background group. Retrying.
+Impossibile rimuovere un processo dal gruppo in background. Nuovo tentativo in corso.
+
+Removed the background memory limit
+Limite di memoria in background rimosso
+
+Couldn’t remove the background memory limit
+Impossibile rimuovere il limite di memoria in background
+
+Checking the background memory and swap limits again
+Nuova verifica dei limiti di memoria e di swap in background
+
+Couldn’t check which processes remain
+Impossibile verificare quali processi rimangono
+
+Processes left in the background group
+Processi rimasti nel gruppo in background
+
 background work (by its name)
 lavoro in background (dal nome)
 
@@ -38233,6 +38320,45 @@ Residente
 
 Resources
 Risorse
+
+Total received
+Totale ricevuto
+
+Total sent
+Totale inviato
+
+{} on a plane, {} drawn
+{} su un piano, {} disegnati
+
+{} not attempted
+{} senza tentativo
+
+{} with an unsupported format
+{} con formato non supportato
+
+{} refused by the driver
+{} rifiutati dal driver
+
+{} overlapping
+{} sovrapposti
+
+{} underneath
+{} sottostanti
+
+{} with planes in use
+{} con piani occupati
+
+{} without a DMA buffer
+{} senza buffer DMA
+
+{} ineligible
+{} non idonei
+
+{} without a free plane
+{} senza un piano libero
+
+{} hidden
+{} nascosti
 
 Scan-out
 Uscita video
