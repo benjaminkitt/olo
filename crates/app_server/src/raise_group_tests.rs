@@ -4560,6 +4560,118 @@ fn depth(rig: &Rig, id: u64) -> Option<usize> {
     rig.state.space.elements().position(|w| w.id() == id)
 }
 
+#[test]
+fn a_restored_panel_can_refit_before_its_document_draws() {
+    crate::test_panels::isolated_with_env(
+        "input_handler::touch_input_tests::raise_group_tests::a_restored_panel_can_refit_before_its_document_draws",
+        &[("WAYLAND_DISPLAY", "wayland-panel-fit")],
+        || {
+            for (parent, legacy) in [(false, false), (true, false), (false, true)] {
+                let mut rig = Rig::start();
+                let open = |app: &mut Program, rig: &mut Rig| {
+                    let (doc, panel) = (app.surface(), app.surface());
+                    let id = app.begin(rig, doc);
+                    if parent {
+                        app.begin_child(rig, panel, Some(doc));
+                    } else {
+                        app.begin_panel(rig, panel);
+                    }
+                    (doc, panel, id)
+                };
+                let mut before = Program::connect(&mut rig, "olo.test.editor", false);
+                let (doc, panel, id) = open(&mut before, &mut rig);
+                before.drawn(&mut rig, doc);
+                before.drawn(&mut rig, panel);
+                activate_before_restart(&mut rig, id);
+                rig.state.save_layout();
+                before.quit(&mut rig);
+                rig.state.layout = crate::layout::load();
+                if legacy {
+                    let mut old = serde_json::to_value(&rig.state.layout).unwrap();
+                    for place in old.as_array_mut().unwrap() {
+                        place.as_object_mut().unwrap().remove("slot");
+                    }
+                    rig.state.layout = serde_json::from_value(old).unwrap();
+                }
+
+                let mut app = Program::connect(&mut rig, "olo.test.editor", false);
+                app.heard.hold = true;
+                let (doc, panel, id) = open(&mut app, &mut rig);
+                app.draw(&mut rig, panel);
+                let panel_id = app.drawn(&mut rig, panel);
+                let first = frame(&rig, panel_id);
+                app.heard.sizes.push((app.heard.surfaces[panel].clone(), (240, 180)));
+                app.draw(&mut rig, panel);
+                assert!(frame(&rig, panel_id).size.h < first.size.h);
+                app.draw(&mut rig, doc);
+                app.drawn(&mut rig, doc);
+                assert_eq!(focused(&rig), Some(id), "the refitted panel kept the keyboard, parent={parent}, legacy={legacy}");
+            }
+        },
+    );
+}
+
+#[test]
+fn checking_restored_windows_keeps_their_tabs_clear_of_deskbar() {
+    crate::test_panels::isolated_with_env(
+        "input_handler::touch_input_tests::raise_group_tests::checking_restored_windows_keeps_their_tabs_clear_of_deskbar",
+        &[("WAYLAND_DISPLAY", "wayland-panel-place")],
+        || {
+            use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
+            let panel = |rig: &mut Rig| {
+                let mut app = Program::connect(rig, "olo.test.review", false);
+                let n = app.surface();
+                app.heard.sizes.push((app.heard.surfaces[n].clone(), (120, 80)));
+                app.begin_panel(rig, n);
+                let id = app.drawn(rig, n);
+                (app, id)
+            };
+            let right = Anchor::Top | Anchor::Right;
+            for (anchor, x, y, late, hidden) in [
+                (right, 500, 12, false, true),
+                (Anchor::Bottom | Anchor::Left, 8, 300, false, true),
+                (Anchor::Top | Anchor::Left | Anchor::Right, 80, 2, false, true),
+                // A reachable tab at the edge, and a panel below the short column.
+                (right, 400, 12, true, false),
+                (right, 500, 226, false, false),
+            ] {
+                let mut rig = Rig::start();
+                let (before, id) = panel(&mut rig);
+                let saved = olo_protocol::Frame { x, y, ..listed(&mut rig, id).frame.unwrap() };
+                rig.request_ok(Request::Place { id, frame: saved });
+                assert_eq!(listed(&mut rig, id).frame, Some(saved));
+                rig.state.save_layout();
+                before.quit(&mut rig);
+                rig.state.layout = crate::layout::load();
+
+                let mut bar = super::Window::framed(&mut rig, 1);
+                let early = late.then(|| panel(&mut rig));
+                let (surface, layer) = bar.open_deskbar(&mut rig, "DSI-1");
+                if anchor != right {
+                    layer.set_anchor(anchor);
+                    if anchor.contains(Anchor::Left | Anchor::Right) {
+                        layer.set_size(0, 32);
+                        layer.set_exclusive_zone(32);
+                    }
+                    surface.commit();
+                    bar.sync(&mut rig);
+                    bar.sync(&mut rig);
+                }
+                let (_app, id) = early.unwrap_or_else(|| panel(&mut rig));
+                let settled = listed(&mut rig, id).frame.unwrap();
+                if hidden {
+                    let area = rig.state.usable_area(&rig.panels[0]).unwrap();
+                    assert!(area.contains_rect(frame(&rig, id)), "{anchor:?} hid the restored tab at {settled:?}");
+                } else {
+                    assert_eq!(settled, saved, "{anchor:?} moved a reachable window");
+                }
+                rig.state.check_restored();
+                assert_eq!(listed(&mut rig, id).frame, Some(settled), "{anchor:?} moved a second time");
+            }
+        },
+    );
+}
+
 /// A file chooser can open between a returning Terminal's first configure
 /// and its first buffer. Either client may draw first.
 #[test]

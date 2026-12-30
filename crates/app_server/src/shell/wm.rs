@@ -772,7 +772,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let Some(next) = frame_clear_of_deskbar(check, bar, usable, spot) else { continue };
             // Deskbar can reconnect before or after windows on a reload.
             // Keep the places people chose if they can still grab the tab.
-            let returning = change == EdgeChange::Return || change == EdgeChange::First && w.meta().was.get() != 0;
+            let returning = change == EdgeChange::Return || change == EdgeChange::First && w.meta().used_saved_place.get();
             if returning && !tab_hidden(&w, frame, bar, usable) {
                 continue;
             }

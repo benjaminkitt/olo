@@ -949,6 +949,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.bundles.claim(window.id(), &window.app_id(), restore_key(&window).as_deref(), &p);
         }
         self.restored.push((window.clone(), p.clone()));
+        meta.used_saved_place.set(true);
         meta.put_back.set(true);
         self.auto_note_returning(&window);
         meta.slot.set(p.slot);
@@ -1361,7 +1362,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // it, unplaced: `hold_for_parent`.)
         let drawn = |f: &WindowElement| (f.meta().placed.get() || self.waiting_for_parent.contains(f)) && !f.meta().no_buffer.get() && !self.held(f);
         let focused = self.focused_window().filter(|f| f != window)?;
-        let new_or_alert = crate::shell::groups::is_alert(&focused) || !focused.meta().put_back.get();
+        let new_or_alert = crate::shell::groups::is_alert(&focused) || !focused.meta().used_saved_place.get();
         let names_it = new_or_alert && focused.0.toplevel().and_then(|t| t.parent()).is_some_and(|p| window.wl_surface().as_deref() == Some(&p));
         let client = |w: &WindowElement| w.wl_surface().and_then(|s| s.client()).map(|c| c.id());
         let its_apps_alert = crate::shell::groups::is_parentless_alert(&focused) && client(&focused).is_some() && client(&focused) == client(window);
@@ -1370,7 +1371,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // IDs follow creation order on this server, unlike draw order.
         let new_panel = reloading
             && focused.id() > window.id()
-            && !focused.meta().put_back.get()
+            && !focused.meta().used_saved_place.get()
             && focused.meta().returning.borrow().is_none()
             && !self.quiet(&focused)
             && focused.0.toplevel().is_some_and(|t| t.parent().is_none() && crate::shell::groups::is_dialog(t));
@@ -1997,7 +1998,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             // (Where it was to go: its place on its display as the
             // displays are now, as `restore_placement` put it, not the
             // place saved: Astra's review, 2026-11-29.)
-            let target = self.saved_location(&p);
+            let target = self.rechecked_location(&window, &p);
             let place_ok = minimized || shown.is_none() || shown == Some(target);
             let ok = place_ok && workspace == p.workspace && minimized == p.minimized && (shown.is_none() || wanted_display.is_none() || on == wanted_display);
             if ok {

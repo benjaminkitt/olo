@@ -332,6 +332,22 @@ impl<BackendData: Backend> CompositorHandler for AnvilState<BackendData> {
 }
 
 impl<BackendData: Backend + 'static> AnvilState<BackendData> {
+    /// The last check after reload must keep a tab reachable even if
+    /// Deskbar or the window changed size while the apps reconnected.
+    pub(crate) fn rechecked_location(&self, window: &WindowElement, saved: &crate::layout::Placement) -> Point<i32, Logical> {
+        let at = self.saved_location(saved);
+        if !self.own_size(window) || window.meta().fullscreen.get() || window.meta().pip.get() || window.meta().confined.borrow().is_some() {
+            return at;
+        }
+        let Some(geo) = self.space.element_geometry(window) else { return at };
+        let frame = Rectangle::new(at, geo.size);
+        let Some(output) = self.saved_display(saved).or_else(|| self.frame_output(window, Some(frame))) else { return at };
+        let Some(display) = self.space.output_geometry(&output) else { return at };
+        let previous = if saved.width > 0 && saved.height > 0 { Rectangle::new(at, window.outer_size((saved.width, saved.height).into())) } else { frame };
+        let map = layer_map_for_output(&output);
+        wm::fit_after_resize(&map, display, Some((window, previous)), frame).loc
+    }
+
     fn commit_inner(&mut self, surface: &WlSurface) {
         // (A key or a click followed to the display: this may be its
         // program's answer. One comparison when none is followed.)
@@ -969,9 +985,8 @@ fn keep_on_screen(space: &mut Space<WindowElement>, surface: &WlSurface, window:
     // the display, as a window put back at a place it had on another
     // scale was, its bottom border and scroll arrow gone: Opus's and
     // Neon's looks, 2026-11-29.)
-    // A restored dialog can draw before its parent. Keep the flag for
-    // modal_child_focused until the app changes size, but preserve the
-    // location only for that first frame.
+    // A window that changes its own size can leave the saved position.
+    // The resize leaves its identity as a returning window intact.
     let stay = restored && (asked == Some(content) || zone.contains(geo.loc) && geo.loc.y + geo.size.h + MARGIN <= zone.loc.y + zone.size.h);
     if asked != Some(content) {
         window.meta().put_back.set(false);
