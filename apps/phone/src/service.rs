@@ -3095,10 +3095,27 @@ fn serve(tx: mpsc::Sender<Ev>) {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
+    // A conversations request publishes olo-phone.json before it replies.
+    fn in_private_runtime() -> bool {
+        let mut runtime = None;
+        olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let dir = runtime.insert(super::test_dir::new("phone-runtime-"));
+            child.env("XDG_RUNTIME_DIR", dir.path());
+        })
+        .is_none()
+    }
+
     #[test]
     fn a_contact_without_messages_disambiguates_the_first_local_message() {
         use super::*;
+        if !in_private_runtime() {
+            return;
+        }
         let mut service = service(mpsc::channel().0, Notifier::unconnected(), PhoneSettings::default());
         service.threads = vec![Conversation { key: "2025550111".into(), address: "+12025550111".into(), ..Default::default() }];
         service.contacts = vec![pbap::Contact { name: "Jun".into(), phones: vec!["+442025550111".into()], ..Default::default() }];
@@ -3124,6 +3141,9 @@ mod tests {
     #[test]
     fn a_saved_international_conversation_keeps_its_key_and_only_its_own_messages() {
         use super::*;
+        if !in_private_runtime() {
+            return;
+        }
         let mut service = service(mpsc::channel().0, Notifier::unconnected(), PhoneSettings::default());
         // An older saved address had a ten-digit key, also the end
         // of another recipient's number.
