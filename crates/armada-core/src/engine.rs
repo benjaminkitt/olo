@@ -10727,7 +10727,10 @@ impl ArmadaEngine {
             Some(folder) => crate::harness::RulesArg::Folder(folder),
             None => crate::harness::RulesArg::None,
         };
-        let mut argv = crate::harness::build_spawn_argv_given(&stored.manifest, resume_id.as_deref(), fresh_session_id.as_deref(), given);
+        let (mut argv, codex_options) = crate::harness::launch_arguments(&stored.manifest, resume_id.as_deref(), fresh_session_id.as_deref(), given);
+        if codex_options.model_conflict {
+            return Err(("launch_model_flag".into(), "The Codex model in custom flags differs from the agent’s model. Remove the model flag with oa agent set or make the two models match.".into()));
+        }
         // (Claude Code's own hooks, given for this start alone, in the one `--settings` it
         // is passed: see `hooks`. What its last run's said is no longer its.)
         let mut no_hooks = None;
@@ -10900,7 +10903,7 @@ impl ArmadaEngine {
             };
             let at = argv.iter().position(|a| a == "--").unwrap_or(argv.len());
             let settings = crate::harness::codex_settings(&start, &stored.manifest.flags);
-            let flag = codex_hooked.then(|| crate::codex_flag::BYPASS_HOOK_TRUST.to_owned());
+            let flag = (codex_hooked && !codex_options.hook_trust).then(|| BYPASS_HOOK_TRUST.to_owned());
             argv.splice(at..at, flag.into_iter().chain(settings.into_iter().flat_map(|setting| ["-c".to_owned(), setting])));
         }
         env.insert(ENV_TREE.into(), tree_id.to_owned());
@@ -28412,6 +28415,72 @@ done"#;
     /// Each run's arguments, as `fake_codex` wrote them.
     fn codex_runs(log: &std::path::Path) -> Vec<Vec<String>> {
         std::fs::read_to_string(log).unwrap_or_default().split_terminator('\x1e').map(|l| l.split('\x1f').filter(|a| !a.is_empty()).map(str::to_owned).collect()).collect()
+    }
+
+    /// A tree file can supply a switch that Armada also passes. Check
+    /// the words the program received, and what a second export kept.
+    #[test]
+    fn codex_launch_passes_the_exported_hook_switch_once() {
+        let hook = crate::codex_flag::BYPASS_HOOK_TRUST;
+        let (eng, dir) = test_engine();
+        eng.hold_clock();
+        lead_and_helper(&eng, &dir, CliKind::Codex);
+        let log = fake_codex(&eng, &dir, "yes", false);
+        let call = |request| ask(&eng, &CallerContext::operator(), request);
+        let export = || {
+            let Some(ResponseData::TreeManifest(tree)) = call(Request::TreeExport { tree_id: "website".into() }).data else { panic!("export") };
+            tree
+        };
+        let launch = |flags: &[&str]| {
+            let mut tree = export();
+            let helper = tree.agents.iter_mut().find(|a| a.handle == "b-1").unwrap();
+            helper.policy.allow_token_pool = false;
+            helper.flags = flags.iter().map(|f| (*f).to_owned()).collect();
+            let created = call(Request::TreeCreate { manifest: tree });
+            assert!(created.ok, "{:?}", created.error);
+            let runs = codex_runs(&log).len();
+            let started = call(Request::AgentStart { tree_id: "website".into(), handle: "b-1".into() });
+            assert!(started.ok, "{:?}", started.error);
+            until("the stand-in’s arguments", 75, &|| codex_runs(&log).len() > runs && std::fs::read(&log).is_ok_and(|b| b.ends_with(&[0x1e])));
+            assert!(call(Request::AgentStop { tree_id: "website".into(), handle: "b-1".into(), tree_subtree: false }).ok);
+            assert_eq!(export().agents.into_iter().find(|a| a.handle == "b-1").unwrap().flags, flags);
+            let argv = codex_runs(&log).pop().unwrap();
+            assert!(argv.iter().any(|s| s.starts_with("hooks.")), "missing hooks");
+            let end = argv.iter().position(|s| s == "--").unwrap();
+            assert_eq!(&argv[end..], ["--", hook, "--no-daemon"]);
+            argv[..end].to_vec()
+        };
+        let flags = [hook, "--no-daemon", "-c", "features.one=true", "-c", "features.two=true", "--", hook, "--no-daemon"];
+        let args = launch(&flags);
+        assert!(args.windows(6).any(|w| w == &flags[..6]), "lost or reordered options");
+        assert_eq!(args.iter().filter(|s| *s == hook).count(), 1, "{args:?}");
+        assert_eq!(args.iter().filter(|s| *s == "--no-daemon").count(), 1, "{args:?}");
+
+        // A value or a word after -- doesn't supply a switch.
+        let args = launch(&["--add-dir", hook, "--add-dir", "--no-daemon", "--", hook, "--no-daemon"]);
+        assert!(args.windows(4).any(|w| w == ["--add-dir", hook, "--add-dir", "--no-daemon"]));
+        assert_eq!(args.iter().filter(|s| *s == hook).count(), 2);
+        assert_eq!(args.iter().filter(|s| *s == "--no-daemon").count(), 2);
+    }
+
+    #[test]
+    fn codex_launch_refuses_conflicting_models_before_start() {
+        let (eng, dir) = test_engine();
+        eng.hold_clock();
+        lead_and_helper(&eng, &dir, CliKind::Codex);
+        let log = fake_codex(&eng, &dir, "yes", false);
+        let call = |request| ask(&eng, &CallerContext::operator(), request);
+        let mut entry = eng.db.get_agent("website", "b-1").unwrap().manifest;
+        entry.policy.allow_token_pool = false;
+        entry.model = Some("gpt-6.3-astra".into());
+        entry.flags = vec!["--model=other".into()];
+        assert!(call(Request::AgentUpsert { manifest: entry, start_now: false }).ok);
+        let started = call(Request::AgentStart { tree_id: "website".into(), handle: "b-1".into() });
+        if started.ok {
+            let _ = call(Request::AgentStop { tree_id: "website".into(), handle: "b-1".into(), tree_subtree: false });
+        }
+        assert_eq!(started.error_code.as_deref(), Some("launch_model_flag"));
+        assert!(codex_runs(&log).is_empty());
     }
 
     #[test]

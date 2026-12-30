@@ -22,6 +22,7 @@ crates/ selects olo-crash. Its every_program test reads both trees to
 check that programs install the crash reporter first.
 
 Run the fast tests with `jato dev test --no-fail-fast -p A -p B …`.
+Both test passes enable the features the selected packages' targets require.
 Passwords and Preferences use --cargo-profile for Argon2. Under Jato,
 run the PAM tests through stay-home so they load the exact shared library
 that Cargo built with them.
@@ -71,7 +72,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from contextlib import nullcontext
 from functools import cache
 from pathlib import Path
@@ -657,6 +657,26 @@ echo "test tests::check_sound ... ok" """),
         changed.append("apps/deskbar/src/bluetooth_test.rs")
         check([tests, build, tests + live + "check_bluetooth check_profiles check_session"])
         check(["stay-home --populated deskbar olo-crash one"], extra=True)
+        # Both passes need the features of the selected tests. A helper
+        # build only needs those of the requested binary.
+        with (root / "apps/one/Cargo.toml").open("a") as f:
+            f.write('[features]\nother = []\n[[test]]\nname = "agents"\nrequired-features = ["quic", "agents"]\n'
+                    '[[test]]\nname = "agents_live"\nrequired-features = ["agents"]\n')
+        bus = root / "crates/bus"
+        bus.mkdir(exist_ok=True)
+        (bus / "Cargo.toml").write_text('[package]\nname = "olo-bus"\n[[bin]]\nname = "olo-bus"\nrequired-features = ["server"]\n'
+                                        '[[bin]]\nname = "other"\nrequired-features = ["unused"]\n')
+        with (root / "tools/helper/Cargo.toml").open("a") as f:
+            f.write('[[example]]\nname = "show"\nrequired-features = ["demo"]\n')
+        changed.append("tools/helper/lib.rs")
+        tests += " --features one/agents,one/quic"
+        build += " --features olo-bus/server"
+        nested = f"{fast} -p helper --features helper/demo"
+        gated = [tests, build, tests + live + "check_bluetooth check_profiles check_session",
+                 nested, nested + live + "check_helper"]
+        check(gated)
+        (root / "jato").chmod(0o600)
+        check([plain(s) for s in gated])
         print("test-changed self-test: PASS")
 
 if options.self_test:
@@ -685,18 +705,10 @@ if not populated and any(p.startswith("docs/journal/") or p == "tools/journal.py
     print("== journal: tools/journal.py check", flush=True)
     journal_off = subprocess.run([sys.executable, str(repo / "tools" / "journal.py"), "check"], cwd=repo).returncode != 0
 
-@cache
-def manifest(folder: Path) -> dict:
-    path = folder / "Cargo.toml"
-    return tomllib.loads(path.read_text()) if path.is_file() else {}
-
-@cache
-def members(root: Path) -> set[Path]:
-    workspace = manifest(root)["workspace"]
-    def expand(key):
-        return {path for pattern in workspace.get(key, []) if pattern != "." for path in root.glob(pattern) if path.is_dir()}
-    excluded = expand("exclude")
-    return {path for path in expand("members") if not any(path.is_relative_to(skip) for skip in excluded)}
+build_tool = runpy.run_path(str(repo / "tools/dev/dev-build"))
+manifest = build_tool["manifest"]
+members = build_tool["members"]
+test_features = build_tool["test_features"]
 
 def package_of(path: Path) -> tuple[Path, str, Path] | None:
     """Find the package, then the nearest workspace that declares it."""
@@ -877,7 +889,7 @@ if target := os.environ.get("CARGO_TARGET_DIR"):
 
 jato = shutil.which("jato")
 driver = ["jato", "dev"] if jato else ["cargo"]
-test_command = runpy.run_path(str(repo / "tools/dev/dev-build"))["command"]
+test_command = build_tool["command"]
 
 for root, packages in sorted(workspaces.items()):
     relative = (root / "Cargo.toml").relative_to(repo)
@@ -915,7 +927,7 @@ for root, packages in sorted(workspaces.items()):
         if not packages:
             continue
     selectors = [word for package in sorted(packages) for word in ("-p", package)]
-    command = test_command(["test", *jobs, "--no-fail-fast", *selectors], cwd=root)
+    command = test_command(["test", *jobs, "--no-fail-fast", *selectors, *test_features(root, packages)], cwd=root)
     print(f"\n== fast tests: {', '.join(sorted(packages))}", flush=True)
     if subprocess.run(command, cwd=root).returncode:
         failed.append(f"{relative} fast tests (which, above: cargo names each failing test and target)")
@@ -942,6 +954,7 @@ for root, packages in sorted(workspaces.items()):
             binaries = sorted({binary for _, binary in helpers})
             for binary in binaries:
                 build.extend(["--bin", binary])
+            build.extend(test_features(root, helpers=helpers))
             suffix = f" --export-executables {destination}" if destination else ""
             print(f"\n== live helpers: {' '.join(build)}{suffix}", flush=True)
             if destination:

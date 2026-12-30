@@ -110,6 +110,8 @@ pub fn thread_text_system() -> Arc<WindowTextSystem> {
 #[derive(Default)]
 pub(crate) struct Windows {
     map: HashMap<WindowId, Box<WindowCore>>,
+    /// A submenu can leave before its last keystrokes reach the looper.
+    closing_submenus: FxHashMap<WindowId, WindowId>,
     hooked: bool,
 }
 
@@ -280,7 +282,7 @@ pub(crate) struct WindowCore {
     /// source allows), and what the display thread was last told the
     /// window takes it as (`View::drop_over`).
     pub(crate) drop_offer: Option<crate::DropOffer>,
-    pub(crate) drop_accept_sent: Option<Option<crate::DropAccept>>,
+    pub(crate) drop_accept_sent: Option<Option<crate::platform::DropTarget>>,
     /// What a button went down on, until it's let go.
     pub(crate) pressed: Vec<(NodeId, MouseDownEvent)>,
     pub(crate) focus: Option<NodeId>,
@@ -621,7 +623,19 @@ pub fn with_window_on<R>(looper: &mut Looper, id: WindowId, f: impl FnOnce(&mut 
 }
 
 /// Hands a window what the display thread sent it.
-pub(crate) fn deliver(looper: &mut Looper, id: WindowId, event: WindowEvent) {
+pub(crate) fn deliver(looper: &mut Looper, mut id: WindowId, mut event: WindowEvent) {
+    if let WindowEvent::Input(crate::PlatformInput::KeyDown(key), number, false, _) = &mut event
+        && matches!(key.keystroke.key.as_str(), "escape" | "left")
+        && !key.is_held
+        && !key.keystroke.modifiers.modified()
+        && let Some(windows) = looper.state::<Windows>()
+    {
+        while let Some(parent) = windows.closing_submenus.get(&id) {
+            id = *parent;
+            // Each window numbers its own input.
+            *number = 0;
+        }
+    }
     with_window(looper, id, |cx| cx.handle(event));
 }
 
@@ -1079,6 +1093,9 @@ impl WindowCore {
         // with no room, a field in a window not yet given its size, is
         // empty, and there's something to draw once there's room.)
         let mut repaint = resized && node.paints();
+        if !repaint && let Some(inset) = node.notes.as_ref().and_then(|notes| notes.left_padding) {
+            repaint = self.layout.left_padding(node.layout) != inset;
+        }
         if moved && !repaint {
             // What it drew is moved with it, if that's by whole device
             // pixels (it nearly always is: layout lands on them).
@@ -1707,6 +1724,11 @@ impl<'a> WindowCx<'a> {
                         cx.dispatch_input(input);
                         cx.core.input_key = None;
                         cx.core.tablet_pressure = None;
+                    } else if cx.core.menu && matches!(input, I::KeyDown(_)) {
+                        // Two keys waited for the same first draw. Let the
+                        // window finish closing before going up a level.
+                        let id = cx.core.id;
+                        cx.looper.defer(move |looper| deliver(looper, id, WindowEvent::Input(input, 0, command, detail)));
                     }
                 };
                 if before_draw {
@@ -2900,11 +2922,17 @@ impl<'a> WindowCx<'a> {
         match opened {
             Ok(id) => {
                 let owner = self.core.id;
-                if let Some(core) = self.looper.state_mut::<Windows>().and_then(|w| w.map.get_mut(&id)) {
-                    core.owner = owned.then_some(owner);
-                    core.menu = menu;
+                if let Some(windows) = self.looper.state_mut::<Windows>() {
                     if menu {
-                        core.control_colors = self.core.control_colors;
+                        // Old keys must leave a replacement submenu alone.
+                        windows.closing_submenus.retain(|_, parent| *parent != owner);
+                    }
+                    if let Some(core) = windows.map.get_mut(&id) {
+                        core.owner = owned.then_some(owner);
+                        core.menu = menu;
+                        if menu {
+                            core.control_colors = self.core.control_colors;
+                        }
                     }
                 }
                 Some(LocalWindow { id, _view: std::marker::PhantomData })
@@ -3852,6 +3880,33 @@ impl<'a> WindowCx<'a> {
         if std::mem::take(&mut self.core.deferred_close) {
             crate::app::close_refused();
         }
+    }
+
+    /// Close one submenu from the keyboard. Pass any further plain
+    /// Escape or Left presses already on their way to its parent menu.
+    /// The window under the menus never takes them.
+    pub fn close_submenu(&mut self) {
+        self.close_window();
+        let Some(parent) = self.core.owner.filter(|_| self.core.menu) else { return };
+        let Some(windows) = self.looper.state_mut::<Windows>() else { return };
+        if !windows.map.get(&parent).is_some_and(|owner| owner.menu && !owner.closed) {
+            return;
+        }
+        let id = self.core.id;
+        windows.closing_submenus.insert(id, parent);
+        // End this turn first so close_surface is already in the display
+        // queue. By the time the display posts back, it has sent the last
+        // event for that surface and the looper will take those in order.
+        self.looper.defer(move |looper| {
+            let handle = looper.handle();
+            display().post(move |_| {
+                handle.post(move |looper| {
+                    if let Some(windows) = looper.state_mut::<Windows>() {
+                        windows.closing_submenus.remove(&id);
+                    }
+                });
+            });
+        });
     }
 
     /// Closes the window.

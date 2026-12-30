@@ -575,7 +575,13 @@ fn an_agents_open_job_wait_gets_the_end_across_an_update() {
     written(&daemon.dir, "kim.sock");
     daemon.run("sam", r#"
         mkfifo gate pipe-gate
-        tty=$(oa job run t tty -- sh -c 'touch tty-started; read line < gate; exit 17' | awk 'NR==1 {print $2}')
+        tty=$(oa job run t tty -- sh -c '
+            touch tty-started
+            read line < gate
+            oa job list t > job-list 2>&1; echo "exit=$?" >> job-list
+            oa list > agent-list 2>&1; echo "exit=$?" >> agent-list
+            exit 17
+        ' | awk 'NR==1 {print $2}')
         pipe=$(oa job run t pipe --no-tty --slot build --lock check -- env OLO_ARMADA_SOCK="$OLO_ARMADA_SOCK" sh -c '
             echo "before $$"
             echo $$ > pipe-started
@@ -638,6 +644,15 @@ fn an_agents_open_job_wait_gets_the_end_across_an_update() {
     assert!(tty.contains("exit=17"), "{tty}");
     assert!(pipe.contains("exit=23\n"), "{pipe}");
     assert_eq!(daemon.said("log"), format!("before {shell}\nafter {shell}\nexit=0\n"));
+    // No agent socket was given to the terminal job. The job command
+    // reaches the operator socket. The ordinary command stops locally.
+    let job = daemon.said("job-list");
+    let ordinary = daemon.said("agent-list");
+    assert!(job.contains("not_yours") && job.contains("exit=1"), "{job}");
+    assert!(!ordinary.contains("not_yours") && ordinary.contains("exit=2"), "{ordinary}");
+    for refusal in [&job, &ordinary] {
+        assert!(refusal.contains("agent `t/sam`") && refusal.contains("jobs do not inherit") && refusal.contains("OLO_ARMADA_SOCK"), "{refusal}");
+    }
     assert!(daemon.said("own").contains("exit=0"));
     for file in ["people", "other"] {
         let refusal = daemon.said(file);

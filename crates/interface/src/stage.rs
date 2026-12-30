@@ -896,7 +896,9 @@ impl Stage {
         // An action belongs to what was there when it arrived.
         let action = matches!(
             input,
-            PlatformInput::MouseDown(_) | PlatformInput::MouseUp(_) | PlatformInput::FileDrop(FileDropEvent::Submit { .. } | FileDropEvent::Contents { .. } | FileDropEvent::Dropped(_))
+            PlatformInput::MouseDown(_)
+                | PlatformInput::MouseUp(_)
+                | PlatformInput::FileDrop(FileDropEvent::Submit { .. } | FileDropEvent::Contents { .. } | FileDropEvent::Receiving { .. } | FileDropEvent::Dropped(_))
         );
         if action {
             // A queued press, release or drop must see the scroll position

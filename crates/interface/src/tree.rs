@@ -853,7 +853,7 @@ impl WindowCore {
         // (For a review alone: what holds what, `Painter::lineage`.)
         let lineage = if reviewed { self.lineage(id) } else { Vec::new() };
         let moment = self.clock.moment;
-        let WindowCore { nodes, views, gfx, recycled, .. } = self;
+        let WindowCore { nodes, views, gfx, recycled, layout, .. } = self;
         let node = &mut nodes[id];
         let own_opacity = node.style.opacity;
         let mut notes = Notes::default();
@@ -868,6 +868,7 @@ impl WindowCore {
             p.shift = shift;
             p.moment = moment;
             p.lineage.clone_from(&lineage);
+            p.layout = Some((layout, node.layout));
             p.with_element_opacity(own_opacity, |p| {
                 node.style.paint_behind(bounds, p);
                 match &node.kind {

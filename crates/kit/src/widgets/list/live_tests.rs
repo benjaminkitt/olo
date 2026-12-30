@@ -392,8 +392,113 @@ fn scrolling_and_resizing_keep_a_title_above_its_values() {
             crate::lint::settle(&window);
             let text = drawn(&window, crate::review::drawn_text);
             let left = |label: &str| text.iter().find(|t| t.label == label).unwrap().left;
-            assert!((left("Site") - left("Willow Marsh")).abs() < 0.01, "scale {scale}, width {width}, sort {sort:?}, {text:?}");
+            assert!((left(crate::words::tr("Site")) - left("Willow Marsh")).abs() < 0.01, "scale {scale}, width {width}, sort {sort:?}, {text:?}");
         }
     }
     window.close();
+}
+
+#[test]
+fn a_table_keeps_its_layout_across_languages_and_untitled_columns() {
+    const TEST: &str = "widgets::list::live_tests::a_table_keeps_its_layout_across_languages_and_untitled_columns";
+    // Run the table twice so the English app can only get the arrangement from disk.
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let run = |language: &str| {
+        crate::lint::own_program_with(TEST, |child| {
+            child.env_remove("WAYLAND_DISPLAY").env_remove("WAYLAND_SOCKET").env("OLO_HEADLESS", "1").env("OLO_LANGUAGE", language);
+            child.env("HOME", &root).env("XDG_STATE_HOME", &root).env("XDG_CONFIG_HOME", &root);
+        })
+    };
+    if run("de").is_some() {
+        run("en").unwrap();
+        return;
+    }
+
+    struct Activity {
+        list: ListModel,
+        markers: bool,
+        wide: bool,
+    }
+
+    impl View for Activity {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let mut columns = Vec::new();
+            if self.markers {
+                columns.extend([Column::new("", 14.).no_sort(), Column::new("", 24.).no_sort()]);
+            }
+            columns.push(Column::new("What", 90.));
+            if self.wide {
+                columns.push(Column::new("Who", 96.));
+            }
+            columns.push(Column::new("When", 86.));
+            let list = ColumnListView::new(cx, "activity-items", &self.list, columns, 1, |this: &Self, cell, g| {
+                let i = if this.markers { cell.column } else { cell.column + 2 };
+                cell.text(g, ["", "", "Build", if this.wide { "Sam" } else { "Today" }, "Today"][i]);
+            });
+            div().size_full().child(list)
+        }
+    }
+
+    // An older release saved the German headings, with one width shared by the two blank ones.
+    olo_kit_base::keys::set_app_id("olo.columns-test");
+    let state = std::path::PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap());
+    assert!(state.is_absolute());
+    assert_eq!(olo_xdg::state_dir(), state.join("olo"));
+    let first_run = std::env::var("OLO_LANGUAGE").unwrap() == "de";
+    if first_run {
+        let path = state.join("olo/tables/olo.columns-test.json");
+        olo_kit_base::store::write(&path, br#"{"activity-items":{"order":["","","Wer","Was","Wann"],"widths":{"":32,"Wer":118}}}"#).unwrap();
+    }
+    crate::kept::start(true);
+    let _lint = Lint::new();
+    crate::words::set("en");
+    let window = crate::open_window(crate::WindowOptions::new("Activity", 460., 128.), move |_| Activity { list: ListModel::new(false), markers: !first_run, wide: true });
+    let headers = |window: &crate::WindowHandle<Activity>| drawn(window, |cx| crate::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "ColumnHeader").collect::<Vec<_>>());
+    let layout = |window: &crate::WindowHandle<Activity>| {
+        let h = headers(window);
+        (h[0].width, h[1].width, h[2].name.as_deref().unwrap().to_owned(), h[2].width)
+    };
+    if !first_run {
+        assert_eq!(layout(&window), (32., 52., "Who".to_owned(), 118.));
+        window.close();
+        return;
+    }
+
+    let drag = |at, to| {
+        drawn(&window, move |cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(DRAWN_GUARD).unwrap();
+        drawn(&window, move |cx| cx.headless_move(to, Some(MouseButton::Left), Default::default())).recv_timeout(DRAWN_GUARD).unwrap();
+        drawn(&window, move |cx| cx.headless_button(to, MouseButton::Left, false)).recv_timeout(DRAWN_GUARD).unwrap();
+    };
+
+    // Move Who while both blank columns are hidden and the German titles
+    // have no match. Neither blank column should disappear from the layout.
+    let h = &headers(&window)[1];
+    let y = px(h.y + h.height / 2.);
+    drag(point(px(h.x + 16.), y), point(px(h.x - 72.), y));
+    assert_eq!(headers(&window)[0].name.as_deref(), Some("Who"));
+    crate::words::set("de");
+    window.update(|v, cx| {
+        v.markers = true;
+        v.wide = false;
+        cx.invalidate();
+    });
+    crate::lint::settle(&window);
+
+    // Widen the icon column while Who is hidden. The unread dot stays put.
+    assert_eq!(layout(&window), (32., 32., "Was".to_owned(), 90.));
+    let h = &headers(&window)[1];
+    let at = point(px(h.x + h.width), px(h.y + h.height / 2.));
+    drag(at, point(at.x + px(20.), at.y));
+    window.update(|v, cx| {
+        v.wide = true;
+        cx.invalidate();
+    });
+    crate::lint::settle(&window);
+    assert_eq!(layout(&window), (32., 52., "Wer".to_owned(), 118.));
+    window.close();
+    crate::kept::write();
+    olo_kit_base::store::flush();
 }

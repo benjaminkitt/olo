@@ -489,7 +489,7 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_input_region(&self, _region: Option<Vec<Bounds<Pixels>>>) {}
     /// Olo: where the window takes what's dragged over it now (None:
     /// nowhere), as its last frame found.
-    fn set_drop_accept(&self, _accept: Option<DropAccept>) {}
+    fn set_drop_accept(&self, _accept: Option<DropTarget>) {}
     /// Place the external pictures for this frame and hide any omitted ones.
     fn place_externals(&self, _places: &[ExternalPlacement]) {}
     /// Where it was last told its external pictures show
@@ -809,6 +809,14 @@ impl DropOffer {
             DragAction::Ask => self.ask,
         }
     }
+}
+
+/// A view chooses its own action. An element with `on_drop` takes a
+/// copy of the file list or a named file sent by its contents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DropTarget {
+    View(DropAccept),
+    Files(String),
 }
 
 /// Olo: where a window takes what is dragged over it, as a frame found

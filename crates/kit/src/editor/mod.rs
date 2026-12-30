@@ -63,6 +63,7 @@ use olo_interface::{
     Painter, ParentElement as _, Pixels, Point, RenderImage, ScrollHandle, ScrollWheelEvent, SharedString, Styled as _, TextInputEvent, View, WindowCx, div, point, px, size,
 };
 use olo_kit_base::metrics as m;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{agent, style, theme, widgets::ScrollView};
 
@@ -910,7 +911,9 @@ impl Editor {
         let p0 = self.para_of(removed.start);
         let p1 = self.para_of(removed.end);
         let start = self.starts[p0];
-        let end = ((self.starts[p1] + self.paras[p1].len) as isize + delta) as usize;
+        // The edit can add or remove the CR before an existing LF.
+        // Locate that LF from the next paragraph, then read the new ending.
+        let end = self.starts.get(p1 + 1).map_or(text.len(), |&next| shift(next) - 1);
         let was = self.paras[p0];
         let (starts, mut new): (Vec<usize>, Vec<Para>) = split(text, start, end).map(|(s, len)| (s, self.guess(len))).unzip();
         // The first keeps its size until measured (it is most likely the
@@ -975,6 +978,12 @@ impl Editor {
         self.caret = floor(text, r.end);
         self.h_pos = None;
         self.prefer_next = false;
+        self.reveal_caret();
+    }
+
+    /// Scroll the caret into view on the next layout. A change to wrapping
+    /// keeps the selection, including which end has the caret.
+    pub fn reveal_caret(&mut self) {
         self.reveal = true;
     }
 
@@ -1017,6 +1026,13 @@ impl Editor {
     /// Paragraph `i`'s bytes (its newline after them).
     fn span(&self, i: usize) -> Range<usize> {
         self.starts[i]..self.starts[i] + self.paras[i].len
+    }
+
+    // Split a line with its own ending. The last line has none, so
+    // follow the previous line if there is one.
+    fn line_ending(&self, i: usize) -> &'static str {
+        let i = i.min(self.starts.len().saturating_sub(2));
+        if self.starts.get(i + 1).is_some_and(|&next| next - self.span(i).end == 2) { "\r\n" } else { "\n" }
     }
 
     fn para_of(&self, at: usize) -> usize {
@@ -1466,7 +1482,7 @@ impl Editor {
             return self.edit_raw(doc, range, text, text.len());
         }
         let clean: String = text.chars().map(|c| if c == '\t' || c == '\n' { ' ' } else { c }).collect();
-        let kept: String = doc.text()[range.clone()].chars().filter(|c| *c == '\t' || *c == '\n').collect();
+        let kept: String = doc.text()[range.clone()].graphemes(true).filter(|s| matches!(*s, "\t" | "\n" | "\r\n")).collect();
         if clean.is_empty() && kept == doc.text()[range.clone()] {
             // Only structure (a cell's start, backspaced): the caret goes
             // back over it instead.
@@ -1547,11 +1563,12 @@ impl Editor {
     /// A row of `n` empty cells after row `i`, the caret in its first.
     fn add_row(&mut self, doc: &mut dyn Document, i: usize, n: usize) -> bool {
         let end = self.span(i).end;
-        let row = format!("\n{}", "\t".repeat(n.saturating_sub(1)));
+        let ending = self.line_ending(i);
+        let row = format!("{ending}{}", "\t".repeat(n.saturating_sub(1)));
         let before = (self.anchor, self.caret);
         self.anchor = end;
         self.caret = end;
-        let changed = self.edit_raw(doc, end..end, &row, 1);
+        let changed = self.edit_raw(doc, end..end, &row, ending.len());
         if !changed {
             (self.anchor, self.caret) = before;
         }
@@ -1619,7 +1636,10 @@ impl Editor {
         let content_w = |e: &Editor| match o.pages {
             Some(pg) => vw.max(pg.paper.0 + 2.0 * pg.gap),
             None if o.wrap => vw,
-            None => vw.max(e.widest + 2.0 * o.margin.0),
+            // A space at a wrap starts taking room again when the lines
+            // join. The height estimate can already be right, so the
+            // width kept for alignment may still be the old one.
+            None => vw.max(e.heights.widest() + 2.0 * o.margin.0),
         };
         // A scroll bar moved it: from there.
         let bar = self.scroll.offset();
@@ -1903,14 +1923,20 @@ impl Editor {
                     self.relayout_near();
                     return true;
                 }
-                if let Some((r, text, caret)) = doc.types(EditKey::Enter, sel.clone()) {
+                let ending = self.line_ending(self.para_of(sel.start));
+                if let Some((r, mut text, mut caret)) = doc.types(EditKey::Enter, sel.clone()) {
+                    // A list marker or indentation follows the newline.
+                    if ending == "\r\n" && text.starts_with('\n') {
+                        text.insert(0, '\r');
+                        caret += usize::from(caret != 0);
+                    }
                     return self.edit_raw(doc, r, &text, caret);
                 }
                 // In a table, a row below.
                 if let Some((i, cs, _)) = self.cell(doc) {
                     return self.add_row(doc, i, cs.len());
                 }
-                return self.edit(doc, sel, "\n");
+                return self.edit(doc, sel, ending);
             }
             Cmd::Tab(back) => {
                 if o.editable && doc.key(if back { EditKey::BackTab } else { EditKey::Tab }, sel.clone()) {
@@ -2870,8 +2896,8 @@ fn press<V: EditorHost>(host: &mut V, key: usize, e: &MouseDownEvent, cx: &mut C
             let text = doc.text();
             let at = at.min(text.len());
             let r = if clicks >= 3 {
-                let p = ed.span(ed.para_of(at));
-                p.start..(p.end + 1).min(text.len())
+                let i = ed.para_of(at);
+                ed.starts[i]..ed.starts.get(i + 1).copied().unwrap_or(text.len())
             } else {
                 word_at(text, at)
             };
@@ -3210,23 +3236,12 @@ fn row_cells(doc: &mut dyn Document, r: Range<usize>) -> Vec<Range<usize>> {
 /// lengths, without newlines.
 fn split(text: &str, start: usize, end: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
     let mut from = start;
-    let mut done = false;
-    let mut breaks = text[start..end].match_indices('\n').map(move |(k, _)| start + k);
-    std::iter::from_fn(move || {
-        if done {
-            return None;
-        }
-        match breaks.next() {
-            Some(nl) => {
-                let p = (from, nl - from);
-                from = nl + 1;
-                Some(p)
-            }
-            None => {
-                done = true;
-                Some((from, end - from))
-            }
-        }
+    text[start..end].match_indices('\n').map(move |(i, _)| start + i).chain([end]).map(move |nl| {
+        let bytes = text.as_bytes();
+        let crlf = nl > from && bytes[nl - 1] == b'\r' && bytes.get(nl) == Some(&b'\n');
+        let p = (from, nl - from - usize::from(crlf));
+        from = nl + 1;
+        p
     })
 }
 
@@ -3267,24 +3282,27 @@ fn floor(s: &str, mut i: usize) -> usize {
     i
 }
 
+// Arrows and deletion move by the same unit, including a letter's
+// combining marks. Start at the caret even in a long document.
 fn prev_char(t: &str, at: usize) -> usize {
-    t[..at].chars().next_back().map_or(0, |c| at - c.len_utf8())
+    t[..at].grapheme_indices(true).next_back().map_or(0, |(i, _)| i)
 }
 
 fn next_char(t: &str, at: usize) -> usize {
-    t[at..].chars().next().map_or(t.len(), |c| at + c.len_utf8())
+    t[at..].graphemes(true).next().map_or(t.len(), |g| at + g.len())
 }
 
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+// Keep the editor's word rules but count a letter and its marks as one.
+fn is_word(letter: &str) -> bool {
+    letter.starts_with(|c: char| c.is_alphanumeric() || c == '_')
 }
 
 /// The start of the word before `at` (over any space or punctuation first).
 fn prev_word(t: &str, at: usize) -> usize {
-    let mut it = t[..at].char_indices().rev().peekable();
-    while it.next_if(|(_, c)| !is_word(*c)).is_some() {}
-    let mut start = it.peek().map_or(0, |(i, c)| i + c.len_utf8());
-    while let Some((i, _)) = it.next_if(|(_, c)| is_word(*c)) {
+    let mut it = t[..at].grapheme_indices(true).rev().peekable();
+    while it.next_if(|(_, c)| !is_word(c)).is_some() {}
+    let mut start = 0;
+    while let Some((i, _)) = it.next_if(|(_, c)| is_word(c)) {
         start = i;
     }
     start
@@ -3292,20 +3310,20 @@ fn prev_word(t: &str, at: usize) -> usize {
 
 /// The end of the word after `at` (over any space or punctuation first).
 fn next_word(t: &str, at: usize) -> usize {
-    let mut it = t[at..].char_indices().peekable();
-    while it.next_if(|(_, c)| !is_word(*c)).is_some() {}
-    while it.next_if(|(_, c)| is_word(*c)).is_some() {}
+    let mut it = t[at..].grapheme_indices(true).peekable();
+    while it.next_if(|(_, c)| !is_word(c)).is_some() {}
+    while it.next_if(|(_, c)| is_word(c)).is_some() {}
     it.peek().map_or(t.len(), |(i, _)| at + i)
 }
 
 /// The word (or run of spaces, or the one other character) at `at`.
 fn word_at(t: &str, at: usize) -> Range<usize> {
-    let c = t[at..].chars().next().or_else(|| t[..at].chars().next_back());
-    let Some(c) = c else { return at..at };
-    let class = |x: char| {
+    let right = t[at..].graphemes(true).next();
+    let Some(c) = right.or_else(|| t[..at].graphemes(true).next_back()) else { return at..at };
+    let class = |x: &str| {
         if is_word(x) {
             0
-        } else if x.is_whitespace() && x != '\n' {
+        } else if x.starts_with(char::is_whitespace) && !matches!(x, "\n" | "\r\n") {
             1
         } else {
             2
@@ -3313,11 +3331,11 @@ fn word_at(t: &str, at: usize) -> Range<usize> {
     };
     let k = class(c);
     if k == 2 {
-        let start = if t[at..].starts_with(c) { at } else { at - c.len_utf8() };
-        return start..start + c.len_utf8();
+        let start = if right.is_some() { at } else { at - c.len() };
+        return start..start + c.len();
     }
-    let start = t[..at].char_indices().rev().take_while(|(_, x)| class(*x) == k).last().map_or(at, |(i, _)| i);
-    let end = t[at..].char_indices().find(|(_, x)| class(*x) != k).map_or(t.len(), |(i, _)| at + i);
+    let start = t[..at].grapheme_indices(true).rev().take_while(|(_, x)| class(x) == k).last().map_or(at, |(i, _)| i);
+    let end = t[at..].grapheme_indices(true).find(|(_, x)| class(x) != k).map_or(t.len(), |(i, _)| at + i);
     start..end
 }
 

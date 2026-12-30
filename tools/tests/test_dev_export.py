@@ -100,6 +100,21 @@ class DevExport(unittest.TestCase):
             self.assertEqual(path.read_text(), "export " + name)
             self.assertTrue(os.access(path, os.X_OK))
 
+    def test_a_table_example_and_desktop_programs_share_one_managed_build(self):
+        kit = self.root / "apps/kit"
+        (kit / "examples").mkdir(parents=True)
+        (kit / "Cargo.toml").write_text('[package]\nname="kit"\n')
+        (kit / "examples/list.rs").touch()
+        args = ["-p", "kit", "-p", "app", "--bins", "--example", "list"]
+        output, cmd = self.build(*args, PROGRAMS="client list", PROFILE="jato-dev")
+        self.assertEqual(cmd[:-1], ["jato", "dev", "build", *args, "--export-executables"])
+        self.assertEqual((Path(output) / "examples/list").read_text(), "export list")
+        self.assertEqual((Path(output) / "client").read_text(), "export client")
+        self.assertFalse((Path(output) / "list").exists())
+        output, cmd = self.build("-p", "kit", "--example=list", PROGRAMS="list", PROFILE="jato-dev")
+        self.assertIn("--export-executables", cmd)
+        self.assertEqual((Path(output) / "examples/list").read_text(), "export list")
+
     def test_failed_or_incomplete_export_keeps_the_last_good_build(self):
         previous = self.target / "jato-dev/client"
         previous.parent.mkdir(parents=True)

@@ -1622,7 +1622,8 @@ impl IntoElement for CheckBox {
                 return;
             }
             let color = check_label(&p, s.enabled);
-            let text = style::label(g, well.right() + px(gap), r.center().y, style::Align::Left, label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color);
+            let left = r.left() + g.left_padding();
+            let text = style::label(g, left, r.center().y, style::Align::Left, label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color);
             if s.focused {
                 focus_underline(g, text, &p);
             }
@@ -1640,12 +1641,18 @@ impl IntoElement for CheckBox {
             let next = mixed || !checked;
             c = c.on_click(move |_, cx| f(&next, cx));
         }
+        // Let layout place the label and its description from the same
+        // edge. Adding the gap to a rounded mark can cost a pixel.
+        let mark = |control: super::control::Control| {
+            let element = control.into_element();
+            if mark_only { element } else { element.pl(px(m::MARK_SIZE + gap)) }
+        };
         match self.tip {
-            Some(text) if self.enabled => c.tip(text).into_element(),
+            Some(text) if self.enabled => mark(c.tip(text)),
             // (What isn't enabled hears nothing of the pointer, its coming
             // and going neither: its tip is its place's, around it.)
-            Some(text) => crate::tip::on(div().flex_shrink_0().child(c.into_element()), format!("tip-{}", self.id), text),
-            None => c.into_element(),
+            Some(text) => crate::tip::on(div().flex_shrink_0().child(mark(c)), format!("tip-{}", self.id), text),
+            None => mark(c),
         }
     }
 }
@@ -1953,7 +1960,8 @@ impl IntoElement for RadioButton {
                 }
             }
             let color = off(style::c(p.panel_text));
-            let text = style::label(g, r.left() + px(Self::LABEL_INSET), r.center().y, style::Align::Left, label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color);
+            let left = r.left() + g.left_padding();
+            let text = style::label(g, left, r.center().y, style::Align::Left, label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color);
             if s.focused {
                 focus_underline(g, text, &p);
             }
@@ -1968,7 +1976,7 @@ impl IntoElement for RadioButton {
         if let Some(f) = self.on_select {
             c = c.on_click(move |_, cx| f(&(), cx));
         }
-        c.into_element()
+        c.into_element().pl(px(Self::LABEL_INSET))
     }
 }
 
@@ -1976,6 +1984,96 @@ impl IntoElement for RadioButton {
 mod ring_tests {
     use super::Button;
     use crate::{Cx, Element, ParentElement as _, Styled as _, View, WindowOptions, div, lint, px};
+
+    #[test]
+    fn check_and_radio_labels_start_on_the_same_pixel_as_their_descriptions() {
+        use super::{CheckBox, RadioButton};
+
+        // Include odd origins. An 18-point label inset occupies half a
+        // device pixel past a whole number at 1.25 and 1.75.
+        const ROWS: [(f32, &str, &str); 5] = [
+            (12., "Check one", "First description"),
+            (13., "Check two", "Second description"),
+            (14., "Check three", "Third description"),
+            (15., "Check four", "Fourth description"),
+            (14., "Wide gap", "Custom description"),
+        ];
+        struct Marks;
+        impl View for Marks {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let mut form = div().size_full().flex().flex_col();
+                for (x, name, note) in ROWS {
+                    let check = CheckBox::new(name, true);
+                    let check = if name == "Wide gap" { check.label_gap(10.) } else { check };
+                    form = form.child(div().pl(px(x)).child(check.description(note)));
+                    form = form.child(div().pl(px(x)).child(RadioButton::new(format!("Radio {name}"), false).note(format!("Radio {note}"))));
+                }
+                form
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(WindowOptions::new("Marks", 353., 507.), |_| Marks);
+        let mut errors = Vec::new();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&window, "the scaled controls", move |_, cx| cx.scale_factor() == scale);
+            let (ink, nodes) = lint::drawn(&window, |cx| (crate::review::drawn_text(cx), cx.agent_nodes()));
+            for (x, name, note) in ROWS {
+                for prefix in ["", "Radio "] {
+                    let name = format!("{prefix}{name}");
+                    let note = format!("{prefix}{note}");
+                    let actual = ink.iter().find(|t| t.label == name).expect("painted label").left;
+                    let label = nodes.iter().find(|n| n.name.as_ref().is_some_and(|s| s.as_ref() == note.as_str())).expect("description");
+                    let text = f32::from(label.bounds.left());
+                    if (actual - text).abs() > 0.01 {
+                        errors.push((scale, x, name, actual, text, (actual * scale).round(), (text * scale).round()));
+                    }
+                }
+            }
+        }
+        window.close();
+        assert!(errors.is_empty(), "(scale, offset, label, caption/description points, caption/description pixels): {errors:?}");
+    }
+
+    #[test]
+    fn a_check_boxs_clipped_label_follows_its_column_when_its_mark_stays_put() {
+        use super::CheckBox;
+        use olo_interface::IntoElement as _;
+
+        struct Row(f32);
+        impl View for Row {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let check = CheckBox::new("Open on startup", true).into_element().w(px(168.));
+                div().size_full().pl(px(self.0)).child(div().w(px(54.)).overflow_hidden().child(check))
+            }
+        }
+
+        // The clipped label's tip follows the kept drawing. A fresh
+        // layout review would draw it again and hide a stale position.
+        let edges = |cx: &mut olo_interface::WindowCx| {
+            let x = |left| (f32::from(left) * cx.scale_factor()).round() as i32;
+            let mark = cx.agent_nodes().into_iter().find(|n| n.role == "CheckBox").expect("check box");
+            let (label, _) = cx.cut_texts().into_iter().find(|(_, text)| text.as_ref() == "Open on startup").expect("clipped label");
+            (x(mark.bounds.left()), x(label.left()))
+        };
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(WindowOptions::new("Marks", 231., 100.), |_| Row(14.25));
+        lint::drawn(&window, |cx| cx.set_headless_scale(1.25));
+        lint::until_drawn(&window, "the scaled row", |_, cx| cx.scale_factor() == 1.25);
+        let before = lint::drawn(&window, edges);
+        lint::drawn(&window, |cx| {
+            cx.update_main_view(|row: &mut Row, _| row.0 = 14.5).unwrap();
+            cx.invalidate_main_view();
+        });
+        let after = lint::drawn(&window, edges);
+        window.close();
+        assert_eq!((before, after), ((18, 40), (18, 41)));
+    }
 
     #[test]
     fn a_working_button_reports_its_whole_label_unless_the_row_clips_it() {

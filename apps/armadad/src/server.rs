@@ -74,18 +74,16 @@ pub fn default_socket_path() -> PathBuf {
     default_state_dir().join(SOCKET_NAME)
 }
 
-/// The socket `oa` asks: [`default_socket_path`], save in a process of an agent's
-/// (`OLO_ARMADA_AGENT` or `OLO_ARMADA_TREE` set) that has lost its own socket from its
-/// environment (`OLO_ARMADA_SOCK`): the people's is never asked in its place (the daemon
-/// would refuse it, in words; this says it first). A state folder named (a scratch
-/// daemon's) is asked as named.
+const JOB_SOCKET_ADVICE: &str = "Background jobs do not inherit the agent’s OLO_ARMADA_SOCK. Run `oa` from the agent’s terminal.";
+
+/// An agent's process may have lost its socket or started without one.
+/// With no explicit state folder, refuse locally instead of asking the
+/// operator socket. A named state folder still selects its own daemon.
 pub fn client_socket_path() -> Result<PathBuf, String> {
     let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
     if !set(ENV_SOCK) && !set("OLO_ARMADA_STATE_DIR") && (set(olo_armada_proto::ENV_AGENT) || set(olo_armada_proto::ENV_TREE)) {
         let who = [olo_armada_proto::ENV_TREE, olo_armada_proto::ENV_AGENT].iter().filter_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).collect::<Vec<_>>().join("/");
-        return Err(format!(
-            "this is a process of agent `{who}`, and its own socket isn’t in its environment ({ENV_SOCK}): `oa` doesn’t ask the daemon’s own socket, the people’s, in its place. Give it {ENV_SOCK} again (it is in the agent’s terminal’s environment)"
-        ));
+        return Err(format!("This process has no socket for agent `{who}`. `oa` will not use the operator socket. {JOB_SOCKET_ADVICE}"));
     }
     Ok(default_socket_path())
 }
@@ -816,7 +814,12 @@ fn handle_unix_client(engine: Arc<ArmadaEngine>, stream: UnixStream, ask: olo_ar
     let whose = engine.whose(pid);
     if !whose.is_a_persons() {
         let why = match whose {
-            olo_armada_core::endpoints::Whose::Gone => format!("this is the daemon’s own socket, the people’s, and the process that asked ({pid}) is nobody’s: gone, of a run that has ended, or where the daemon can’t see it (another PID namespace)"),
+            olo_armada_core::endpoints::Whose::Gone => format!(
+                "this is the daemon’s own socket, the people’s, and the process that asked ({pid}) is nobody’s: gone, of a run that has ended, or where the daemon can’t see it (another PID namespace)"
+            ),
+            olo_armada_core::endpoints::Whose::Job { tree_id, handle } => {
+                format!("{} ({pid}) belongs to a job for agent `{tree_id}/{handle}` and cannot use the operator socket. {JOB_SOCKET_ADVICE}", olo_armada_pty::tree::name_of(pid))
+            }
             _ => format!(
                 "this is the daemon’s own socket, the people’s, and {} ({pid}) is {}, an agent’s: an agent’s `oa` uses the agent’s own socket (`$OLO_ARMADA_SOCK`), which this process’s environment has lost",
                 olo_armada_pty::tree::name_of(pid),

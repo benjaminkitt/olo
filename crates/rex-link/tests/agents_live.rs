@@ -1014,8 +1014,20 @@ enabled = false
     }
 }
 
+fn have_rex() -> bool {
+    let installed = Path::new("/usr/bin/rex").exists();
+    if !installed {
+        eprintln!("not tried: /usr/bin/rex isn't installed");
+    }
+    installed
+}
+
 fn have_program(name: &str) -> bool {
-    Command::new("sh").args(["-c", &format!("command -v {name} >/dev/null 2>&1")]).status().is_ok_and(|s| s.success())
+    let found = Command::new("sh").args(["-c", &format!("command -v {name} >/dev/null 2>&1")]).status().is_ok_and(|s| s.success());
+    if !found {
+        eprintln!("not tried: {name} isn't on PATH");
+    }
+    found
 }
 
 // Each case owns a Rex server, an agents service and up to three real
@@ -1034,9 +1046,10 @@ fn live_case(test: impl std::future::Future<Output = ()>) {
 /// `olo` with nothing after a command says how it is used; a file named
 /// for a prompt or a message is read here; what is printed with `--json`
 /// is one object on one line.
+#[ignore = "live: rex-link, a private Rex server"]
 #[test]
 fn olo_agent_says_its_usage_reads_its_files_and_prints_one_object() {
-    if !Path::new("/usr/bin/rex").exists() {
+    if !have_rex() {
         return;
     }
     live_case(async {
@@ -1294,9 +1307,10 @@ async fn run_full_harness_lifecycle(rig: &LiveRexHarness, cli: &'static str, mod
     assert!(pruned["pruned"].as_u64().unwrap_or(0) >= 2);
 }
 
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_mock_api_e2e_claude_harness() {
-    if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("claude") {
+    if !have_rex() || !have_program("claude") {
         return;
     }
     live_case(async {
@@ -1316,9 +1330,10 @@ fn live_mock_api_e2e_claude_harness() {
     });
 }
 
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_mock_api_e2e_codex_harness() {
-    if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("codex") {
+    if !have_rex() || !have_program("codex") {
         return;
     }
     live_case(async {
@@ -1327,9 +1342,10 @@ fn live_mock_api_e2e_codex_harness() {
     });
 }
 
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_mock_api_e2e_agy_harness() {
-    if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("agy") {
+    if !have_rex() || !have_program("agy") {
         return;
     }
     live_case(async {
@@ -1342,9 +1358,10 @@ fn live_mock_api_e2e_agy_harness() {
 // Test 4: Concurrent 3-Harness Fuzz & Chaos Suite (Claude + Codex + Agy at once!)
 // ---------------------------------------------------------------------------
 
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_mock_api_concurrent_3_harness_fuzz() {
-    if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("claude") || !have_program("codex") || !have_program("agy") {
+    if !have_rex() || !have_program("claude") || !have_program("codex") || !have_program("agy") {
         return;
     }
     live_case(async {
@@ -1353,7 +1370,7 @@ fn live_mock_api_concurrent_3_harness_fuzz() {
 
         // Keep the expected command order and final message for each mock.
         let mut plans = HashMap::new();
-        let fuzz_cmds = ["sh -c \"echo 'FUZZ_SINGLE_QUOTE' && pwd\"", "sh -c \"printf 'line1\\nline2\\nline3\\n' | wc -l\"", "env | head -n 2"];
+        let fuzz_cmds = ["sh -c \"echo 'FUZZ_SINGLE_QUOTE' && pwd\"", "sh -c \"printf 'line1\\nline2\\nline3\\n' | wc -l\"", "env -i OLO_A=one OLO_B=two | head -n 2"];
         for cli in ["claude", "codex", "agy"] {
             let mut commands = VecDeque::from([(*rng.pick(&fuzz_cmds)).to_owned()]);
             if rng.range(2) != 0 {
@@ -1471,9 +1488,10 @@ fn live_mock_api_concurrent_3_harness_fuzz() {
 // Test 6: Live API Error / Mid-Stream Drop & Recovery Fuzz Across All 3 CLIs
 // ---------------------------------------------------------------------------
 
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_mock_api_error_midstream_drop_and_recovery() {
-    if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("claude") {
+    if !have_rex() || !have_program("claude") {
         return;
     }
     live_case(async {
@@ -1546,9 +1564,10 @@ fn live_mock_api_error_midstream_drop_and_recovery() {
 /// command differently for `alpha` (approved once) and `beta` (refused
 /// and escalated to the lead's watch). Stopping the minder leaves both
 /// agents running under the lead, unminded.
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_mock_api_a_minder_has_its_one_command_and_nothing_else() {
-    if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("claude") {
+    if !have_rex() || !have_program("claude") {
         return;
     }
     live_case(async {
@@ -1962,9 +1981,10 @@ fn agy_conversations_held(pid: i64) -> HashSet<String> {
 /// or none until it has one. Never report another agent's."; one of their launchers resumed what it was
 /// told and another agent's conversation got a turn that wasn't its own). Two Antigravity children, the
 /// first in the middle of a turn, its conversation the newest written, as the second starts.
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_mock_api_a_new_agents_conversation_is_its_own_or_none() {
-    if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("agy") {
+    if !have_rex() || !have_program("agy") {
         return;
     }
     live_case(async {
@@ -2050,9 +2070,10 @@ fn live_mock_api_a_new_agents_conversation_is_its_own_or_none() {
 /// the shell under its process) had `waiting_on: someone` and `background_shells: []` … Please list each
 /// such shell, with its command, its output file and when it last wrote, and say `waiting_on: own_run`").
 /// Claude Code itself, the made-up API its model: a command run in the background, the turn ended.
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_mock_api_an_agents_own_background_shell_is_listed() {
-    if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("claude") {
+    if !have_rex() || !have_program("claude") {
         return;
     }
     live_case(async {
@@ -2104,24 +2125,25 @@ fn live_mock_api_an_agents_own_background_shell_is_listed() {
         }
         assert!(matches!(status["state"].as_str(), Some("done" | "idle")), "{status}");
         let shells = status["background_shells"].as_array().unwrap_or_else(|| panic!("{status}"));
-        // (What the made-up API was asked and in what order, should the shell not be there: whether the
-        // command was ever given to this conversation.)
-        let asked: Vec<String> = rig
-            .mock
-            .requests()
-            .iter()
-            .map(|r| {
-                format!(
-                    "{} bytes, tools {}, a tool's result {}, the background command asked {}, says OWN_SHELL {}",
-                    r.body.len(),
-                    r.body.contains("\"Bash\""),
-                    r.body.contains("tool_result"),
-                    r.body.contains("run_in_background\\\":true") || r.body.contains("\"run_in_background\":true"),
-                    r.body.contains("OWN_SHELL_STARTED")
-                )
-            })
-            .collect();
-        assert_eq!(shells.len(), 1, "expected only the agent’s own shell: {status}\nmock requests: {asked:?}");
+        if shells.len() != 1 {
+            // The status and this test’s own API requests identify the turn.
+            let asked: Vec<String> = rig
+                .mock
+                .requests()
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{} bytes, tools {}, a tool's result {}, the background command asked {}, says OWN_SHELL {}",
+                        r.body.len(),
+                        r.body.contains("\"Bash\""),
+                        r.body.contains("tool_result"),
+                        r.body.contains("run_in_background\\\":true") || r.body.contains("\"run_in_background\":true"),
+                        r.body.contains("OWN_SHELL_STARTED")
+                    )
+                })
+                .collect();
+            panic!("expected one shell for the task, got {}: {status}\nwhat the API was asked:\n  {}", shells.len(), asked.join("\n  "));
+        }
         let shell = &shells[0];
         assert_eq!((&shell["cmd"], &shell["kind"]), (&json!("echo STARTED_WAITING; sleep 45"), &json!("task")), "its own command, as it gave it: {shell}");
         assert_eq!(status["waiting_on"], "own_run", "{status}");
@@ -2160,9 +2182,10 @@ fn live_mock_api_an_agents_own_background_shell_is_listed() {
 /// last message, before the prompt is read … Please tell no turn's end until the prompt's own turn has
 /// ended"; and the same seen of a Claude child started with `--prompt`: told at rest a second after its
 /// start). The model takes four seconds over each prompt here, so what is told before then is told too soon.
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_mock_api_no_rest_is_told_before_the_prompts_own_turn() {
-    if !std::path::Path::new("/usr/bin/rex").exists() {
+    if !have_rex() {
         return;
     }
     live_case(async {
@@ -2227,9 +2250,10 @@ fn live_mock_api_no_rest_is_told_before_the_prompts_own_turn() {
 /// `olo agent run`, with Claude Code itself (the made-up API its model, which takes a second and a half): one
 /// command starts it, waits for its prompt's own turn, prints its whole last message and writes it to the file
 /// named, and stops its tab (the ShiftUp lead's item 36).
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_mock_api_one_agent_for_one_prompt() {
-    if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("claude") {
+    if !have_rex() || !have_program("claude") {
         return;
     }
     live_case(async {
@@ -2268,9 +2292,10 @@ fn live_mock_api_one_agent_for_one_prompt() {
 /// `olo agent run codex` must NOT exit 0 early with Codex's first commentary message
 /// when a subsequent commentary message streams slowly (Codex hides its status line
 /// while streaming assistant text).
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_codex_run_waits_past_commentary_stream_for_final_answer() {
-    if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("codex") {
+    if !have_rex() || !have_program("codex") {
         return;
     }
     live_case(async {
@@ -2355,9 +2380,10 @@ fn live_codex_run_waits_past_commentary_stream_for_final_answer() {
 
 /// Reproduces premature `idle` during `olo agent start --prompt` + `watch` against real Codex 0.172
 /// when a long reasoning summary header truncates off `(Xs • esc to interrupt)` or when commentary streams.
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_codex_watch_waits_past_long_reasoning_and_commentary_stream() {
-    if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("codex") {
+    if !have_rex() || !have_program("codex") {
         return;
     }
     live_case(async {
@@ -2442,9 +2468,10 @@ fn live_codex_watch_waits_past_long_reasoning_and_commentary_stream() {
 /// 2. A turn that completes while a background terminal (`yield_time_ms`) is still running
 ///    must become `done` (never stuck `working`), and a session killed mid-turn and resumed
 ///    without a prompt must NEVER stay stuck `working` on its unclosed rollout.
+#[ignore = "live: rex-link, a private Rex server and installed agents"]
 #[test]
 fn live_codex_queued_message_stays_working_and_bg_or_resumed_rests() {
-    if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("codex") {
+    if !have_rex() || !have_program("codex") {
         return;
     }
     live_case(async {

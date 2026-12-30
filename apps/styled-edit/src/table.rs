@@ -129,7 +129,7 @@ pub fn delete_rows(doc: &mut Doc, rows: Range<usize>, selection: Range<usize>) -
         // With the newline before them: the paragraph before keeps its own.
         let start = doc.para_range(rows.start - 1).end;
         let change = doc.replace_paras(std::slice::from_ref(&(start..last.end)), "", selection, |_| start..start, |_, _| {})?;
-        let caret = if rows.end < n { start + 1 } else { start };
+        let caret = if rows.end < n { doc.para_range(rows.start).start } else { start };
         Some((change, caret..caret))
     } else if rows.end < n {
         // With the newline after them: the paragraph after keeps its own.
@@ -279,6 +279,12 @@ mod tests {
         // Undone, it is all back.
         while d.undo(0..0).is_some() {}
         assert_eq!(rows(&d), [("Before".into(), None)]);
+
+        let mut d = Doc::new("a\tb\r\nc\td\r\nafter".into(), None);
+        convert(&mut d, 0..8, true, 0..0).unwrap();
+        let (_, caret) = delete_rows(&mut d, 1..2, 5..5).unwrap();
+        assert_eq!(d.text(), "a\tb\r\nafter");
+        assert_eq!(caret, 5..5);
     }
 
     #[test]

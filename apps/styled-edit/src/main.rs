@@ -294,6 +294,7 @@ enum Work {
     Writing {
         to: PathBuf,
         generation: u64,
+        revision: doc::Revision,
         after: After,
     },
     /// Writing a copy, with any save, close or revert waiting for it.
@@ -585,6 +586,7 @@ struct DocView {
     /// Asking about unsaved changes (one alert at a time).
     asking: bool,
     latin1: bool,
+    utf8_bom: bool,
     read_only: bool,
     /// The file's stored styles couldn't be read: it shows as plain text
     /// and read-only, so no Save here writes over what is left of them.
@@ -615,9 +617,8 @@ struct DocView {
     /// worker is out with: one at a time (`DocMsg::Stamped`).
     stamps: u64,
     stamping: Option<u64>,
-    /// The selection and view to come back to once loaded (after a
-    /// reload).
-    restore: Option<(Range<usize>, (usize, f32))>,
+    /// Selection, view and whether the snapshot counted the UTF-8 signature.
+    restore: Option<(Range<usize>, (usize, f32), bool)>,
     /// The file as it was when what the window shows was read, or as
     /// our own save left it: another stamp is another program's change.
     on_disk: Stamp,
@@ -1092,6 +1093,7 @@ impl DocView {
             saved_tell: None,
             asking: false,
             latin1: false,
+            utf8_bom: false,
             read_only: false,
             rich: false,
             copied_from: None,
@@ -1212,6 +1214,17 @@ impl DocView {
         self.sync_code();
         self.editor.replaced(self.doc.text(), change.removed, change.inserted);
         self.editor.select(self.doc.text(), select);
+    }
+
+    fn restore_view(&mut self, doc: Doc, mut select: Range<usize>, mut view: (usize, f32), old_offsets: bool) {
+        if old_offsets && self.utf8_bom {
+            let bytes = doc::UTF8_BOM.len_utf8();
+            select.start = select.start.saturating_sub(bytes);
+            select.end = select.end.saturating_sub(bytes);
+            view.0 = view.0.saturating_sub(bytes);
+        }
+        self.reset(doc, select);
+        self.editor.set_view(self.doc.text(), view);
     }
 
     /// Source code's syntax told of the text's changes (undo, Replace).
@@ -1510,19 +1523,6 @@ impl DocView {
                 let to = if command == "undo" { self.doc.undo(selection) } else { self.doc.redo(selection) };
                 if let Some((to, change)) = to {
                     self.changed(change, to);
-                    // Undo can reach the blank page File ▸ New started with.
-                    // An import or restored draft has already gone through reset.
-                    if command == "undo"
-                        && self.documents == 0
-                        && self.path.is_none()
-                        && self.doc.undo_name().is_none()
-                        && self.doc.text().is_empty()
-                        && self.doc.is_plain()
-                        && self.doc.wrap
-                        && self.doc.page.is_none()
-                    {
-                        self.doc.saved_generation = self.doc.generation;
-                    }
                 }
             }
             "copy" | "cut" => {
@@ -1630,8 +1630,9 @@ impl DocView {
             "indent-less" => self.doc.set_paras(bytes, selection, |p| p.level = p.level.saturating_sub(1)),
             "wrap" => {
                 self.doc.wrap = !self.doc.wrap;
+                self.editor.reveal_caret();
                 // Layout changes are edits too (they're saved with the file).
-                self.doc.generation += 1;
+                self.doc.layout_changed();
             }
             "ruler" => self.ruler = !self.ruler,
             "tool-bars" => self.tool_bars = !self.tool_bars,
@@ -1640,7 +1641,8 @@ impl DocView {
                 // Page View itself is temporary. Wrap Lines is saved.
                 if self.page_view && !self.doc.wrap {
                     self.doc.wrap = true;
-                    self.doc.generation += 1;
+                    self.editor.reveal_caret();
+                    self.doc.layout_changed();
                 }
             }
             c if c.starts_with("kind:") => {
@@ -2135,6 +2137,10 @@ fn all_enabled(mut menu: Menu, on: bool) -> Menu {
 impl View for DocView {
     type Message = DocMsg;
 
+    fn accepts_file_drop(&self, path: &Path) -> bool {
+        !is_picture(path) || (self.editable() && self.mode.is_styled())
+    }
+
     fn message(&mut self, message: DocMsg, cx: &mut Cx<Self>) {
         self.handle(message, cx);
         // An act's count answered once the window is idle, and its Save
@@ -2194,6 +2200,7 @@ impl View for DocView {
             untitled: d.untitled,
             known: d.known.as_ref().is_some_and(|(identity, entry)| d.identity == Some(*identity) && d.own_entry.as_ref() == Some(entry)),
             edited: keep_text.then(|| (d.doc.text().to_owned(), d.doc.runs().to_vec())),
+            utf8_bom: Some(d.utf8_bom),
             paras: if keep_text { d.doc.paras().to_vec() } else { Vec::new() },
             align: d.doc.align,
             wrap: d.doc.wrap,
@@ -3096,6 +3103,9 @@ struct SavedDoc {
     known: bool,
     /// Unsaved text and styles; None when the file holds it all.
     edited: Option<(String, Vec<Run>)>,
+    /// Earlier snapshots included a leading UTF-8 signature in the text.
+    #[serde(default)]
+    utf8_bom: Option<bool>,
     /// The unsaved text's paragraphs.
     #[serde(default)]
     paras: Vec<doc::Para>,
@@ -3627,7 +3637,7 @@ impl Hub {
                                     d.copied_entry = entry;
                                 }
                                 // A Markdown file read in: not saved anywhere yet.
-                                None => doc.saved_generation = 0,
+                                None => doc.saved_revision = None,
                             }
                             d.reset(doc, 0..0);
                         });
@@ -3697,9 +3707,10 @@ impl Hub {
                 *path = path.take().map(whole);
             }
             match s.edited {
-                Some((text, runs)) => {
+                Some((mut text, mut runs)) => {
                     let path = s.path.clone();
                     self.add_window(s.path, s.untitled, move |d, cx| {
+                        d.utf8_bom = s.utf8_bom.unwrap_or_else(|| path.as_deref().is_some_and(|p| !doc::is_rich_text(p)) && doc::take_utf8_bom(&mut text, Some(&mut runs)));
                         d.ruler = s.ruler;
                         d.page_view = s.page_view;
                         d.tool_bars = s.tool_bars;
@@ -3741,10 +3752,9 @@ impl Hub {
                         // Unsaved work stays unsaved (an empty new one is
                         // clean, and so is a copy not yet changed).
                         if s.unsaved.unwrap_or(!(doc.text().is_empty() && path.is_none())) {
-                            doc.saved_generation = 0;
+                            doc.saved_revision = None;
                         }
-                        d.reset(doc, s.selection.0..s.selection.1);
-                        d.editor.set_view(d.doc.text(), s.view);
+                        d.restore_view(doc, s.selection.0..s.selection.1, s.view, s.utf8_bom.is_none());
                         // Its file isn't read, so its styles are looked
                         // at: a window never comes back able to write a
                         // file whose styles it couldn't read. (As it was
@@ -3767,7 +3777,7 @@ impl Hub {
                         if let Some(m) = s.mode.as_deref().and_then(|m| Mode::named(m, "")) {
                             d.mode = m;
                         }
-                        d.restore = Some((s.selection.0..s.selection.1, s.view));
+                        d.restore = Some((s.selection.0..s.selection.1, s.view, s.utf8_bom.is_none()));
                         // (Said before the upgrade: not again.)
                         d.styles_unreadable = s.styles_unreadable;
                         d.page_not_kept_said = s.page_not_kept_said;
@@ -4222,7 +4232,7 @@ impl DocView {
         if now == Stamp::Missing || now == self.on_disk {
             return;
         }
-        self.restore = Some((self.editor.selection(), self.editor.view()));
+        self.restore = Some((self.editor.selection(), self.editor.view(), false));
         // (A header and footer only this window has stay through the
         // read, unless the file has its own by now, as after a reload.)
         if self.page_only_here
@@ -4320,9 +4330,9 @@ impl DocView {
                     doc.page = Some(page);
                     self.page_only_here = true;
                 }
-                let (select, view) = self.restore.take().unwrap_or_default();
-                self.reset(doc, select);
-                self.editor.set_view(self.doc.text(), view);
+                let (select, view, old_offsets) = self.restore.take().unwrap_or_default();
+                self.utf8_bom = l.utf8_bom;
+                self.restore_view(doc, select, view, old_offsets);
                 self.latin1 = l.latin1;
                 self.read_only = l.read_only;
                 self.real_folder = l.entry.as_deref().and_then(Path::parent).map(Path::to_path_buf);
@@ -4711,7 +4721,8 @@ impl DocView {
             return self.save_panel(after, Why::Asked, Some(Again::Text), cx);
         }
         // Source code, Markdown and words alone: their text, in place.
-        let (text, wrap, page, generation) = (self.doc.text().to_owned(), self.doc.wrap, self.doc.page.clone(), self.doc.generation);
+        let text = saving::file_text(self.doc.text(), self.utf8_bom);
+        let (wrap, page, generation) = (self.doc.wrap, self.doc.page.clone(), self.doc.generation);
         if !self.start_writing(path.clone(), generation, after, cx) {
             return;
         }
@@ -4745,7 +4756,7 @@ impl DocView {
             }
             self.saving_said.store(true, Ordering::Relaxed);
         }
-        self.work = Work::Writing { to, generation, after };
+        self.work = Work::Writing { to, generation, revision: self.doc.revision_for_save(), after };
         self.check_watch();
         cx.invalidate();
         true
@@ -5298,6 +5309,7 @@ impl DocView {
         saving::Document {
             generation: d.doc.generation,
             text: d.doc.text().to_owned(),
+            utf8_bom: d.utf8_bom,
             runs: if styled { d.doc.runs().to_vec() } else { Vec::new() },
             paras: if styled { d.doc.paras().to_vec() } else { Vec::new() },
             align: if styled { d.doc.align } else { Align::Left },
@@ -5333,8 +5345,8 @@ impl DocView {
 
     fn saved(&mut self, generation: u64, path: PathBuf, outcome: saving::Outcome, cx: &mut Cx<Self>) {
         // (The answer of the writer that is out, and of no other.)
-        let after = match &self.work {
-            Work::Writing { to, generation: written, after } if *to == path && *written == generation => *after,
+        let (after, revision) = match &self.work {
+            Work::Writing { to, generation: written, revision, after } if *to == path && *written == generation => (*after, *revision),
             _ => return,
         };
         self.work = Work::Idle;
@@ -5399,9 +5411,12 @@ impl DocView {
                         self.reset(doc, 0..0);
                         self.editor.relayout();
                     }
-                    Some(_) if self.mode.is_styled() => self.rich = false,
+                    Some(_) if self.mode.is_styled() => {
+                        self.rich = false;
+                        self.doc.saved_revision = None;
+                    }
                     _ => {
-                        self.doc.saved_generation = generation;
+                        self.doc.saved_revision = Some(revision);
                         if self.mode.is_styled() && doc::is_rich_text(&path) {
                             self.rich = true;
                         }
@@ -5587,7 +5602,7 @@ impl DocView {
                     self.legacy = Some(false);
                     self.wrote_own_file();
                     self.on_disk = now;
-                    self.doc.saved_generation = 0;
+                    self.doc.saved_revision = None;
                     cx.invalidate();
                 }
                 let reason = found.reason.unwrap_or_else(|| system_reason(&error));
@@ -6274,9 +6289,8 @@ impl DocView {
     /// Files dropped on the window: a picture goes in the document (at
     /// the caret); anything else opens.
     fn dropped(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
-        let editable = self.editable();
         for p in paths {
-            if editable && is_picture(&p) {
+            if is_picture(&p) {
                 self.put_picture(p, cx);
             } else {
                 to_hub(ToHub::Open(p));
@@ -6482,7 +6496,7 @@ impl MarginsView {
             let editable = d.editable();
             if ok && editable && d.doc.page.as_ref() != Some(&page) {
                 d.doc.page = Some(page);
-                d.doc.generation += 1;
+                d.doc.layout_changed();
             }
             cx.invalidate();
             cx.activate_window();
@@ -7343,6 +7357,73 @@ mod tests {
         assert_eq!(kept_in_window(&window), Some(true), "unsaved, or the header and footer left the window");
         assert_eq!(said_times(&why), 1, "{:?}", said());
         window.close();
+    }
+
+    #[test]
+    fn a_new_markdown_document_declines_pictures_before_the_cache_write() {
+        use olo_kit::{DropOffer, FileDropEvent, lint, point, px};
+        if crate::pictures::tests::own_cache(std::thread::current().name().unwrap()).is_some() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let mut hub = Hub::new(shared());
+        hub.new_doc();
+        let window = &hub.docs[0].window;
+        let takes = |name: &str| {
+            let field = lint::drawn(window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "TextInput").unwrap());
+            let position = point(px(field.x + 16.), px(field.y + 4.));
+            let offer = DropOffer { types: vec![format!(r#"application/octet-stream;name="{name}""#)], copy: true, ..Default::default() };
+            let (released, send) = FileDropEvent::receiving(position, name.into());
+            for event in [FileDropEvent::Offered { offer, position }, released] {
+                lint::drawn(window, move |cx| cx.headless_drop(event)).recv_timeout(HANG_GUARD).unwrap();
+            }
+            lint::drawn(window, |_| ());
+            !send.is_canceled()
+        };
+        assert!(!takes("sun.PNG"), "Markdown accepted a picture it cannot insert");
+        assert!(takes("Notes.md"), "a document should still open");
+        assert!(on(window, |d, cx| d.command("language:styled", cx)));
+        assert!(takes("sun.PNG"), "a styled document can insert a picture");
+        window.close();
+    }
+
+    #[test]
+    fn a_utf8_signature_stays_before_text_typed_at_home() {
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("Hello.txt");
+        let original = "\u{feff}Héllo\u{feff}\n";
+        std::fs::write(&path, original).unwrap();
+        let window = open(Some(&path));
+        settled(&window, "opened");
+        for key in ["home", "a->A"] {
+            olo_kit::lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(HANG_GUARD).unwrap();
+        }
+        assert!(on(&window, |d, cx| d.command("save", cx)));
+        settled(&window, "saved");
+        assert_eq!(text_in(&path), "\u{feff}AHéllo\u{feff}\n");
+        assert!(on(&window, |d, cx| d.command("undo", cx)));
+        assert_eq!(on(&window, |d, _| (d.doc.text().to_owned(), d.bytes())), ("Héllo\u{feff}\n".into(), 0..0));
+        let state = on(&window, |d, cx| d.save_state(cx)).unwrap();
+        window.close();
+        let hub = restored(serde_json::json!([serde_json::from_str::<serde_json::Value>(&state).unwrap()]));
+        let back = &hub.docs[0].window;
+        settled(back, "restored");
+        assert!(on(back, |d, cx| d.command("save", cx)));
+        settled(back, "saved after Undo");
+        assert_eq!(text_in(&path), original);
+        back.close();
+
+        // Older snapshots included the signature in both the style runs and the selection.
+        let mut old = saved_window(&path, true, false);
+        old["edited"] = serde_json::json!([original, [Run { len: 6, style: Style { bold: true, ..Style::default() } }, Run { len: 7, style: Style::default() }]]);
+        old["selection"] = serde_json::json!([3, 6]);
+        let hub = restored(serde_json::json!([old]));
+        let back = &hub.docs[0].window;
+        settled(back, "restored an older snapshot");
+        assert_eq!(on(back, |d, _| (d.selected_text().to_owned(), d.bytes())), ("Hé".into(), 0..3));
+        assert!(on(back, |d, _| d.doc.style_at(3).bold && !d.doc.style_at(4).bold));
+        back.close();
     }
 
     /// A document in a folder whose name isn't UTF-8 keeps its unsaved
@@ -8966,7 +9047,7 @@ mod tests {
         let row = doc::Para { row: Some(doc::Row { columns: vec![0.5, 0.5], header: false }), ..doc::Para::default() };
         let mut doc = doc::Doc::with_paras("Agenda\nLogo\u{FFFC}\tSam\n\u{FFFC}".into(), Some(runs), Some(vec![doc::Para::default(), row, doc::Para::default()]));
         doc.page = Some(doc::Page { header: [String::new(), "Minutes".into(), String::new()], ..doc::Page::default() });
-        doc.saved_generation = 0;
+        doc.saved_revision = None;
         doc
     }
 
@@ -9347,7 +9428,7 @@ mod tests {
         // (As Header & Footer's OK sets it.)
         on(&headed, |d, _| {
             d.doc.page = Some(doc::Page { header: [String::new(), "Minutes".into(), String::new()], ..doc::Page::default() });
-            d.doc.generation += 1;
+            d.doc.layout_changed();
         });
         assert_eq!(reloaded(&headed), (String::new(), true), "an untitled window with only a header came back saved");
         std::fs::write(&source, olo_richtext::write_docx(&olo_richtext::Document::default()).unwrap()).unwrap();
@@ -9808,6 +9889,120 @@ mod tests {
         assert_eq!(paste(&png[..16]), ("caption".into(), None));
     }
 
+    fn editor_key(window: &WindowHandle<DocView>, key: &'static str) {
+        olo_kit::lint::drawn(window, move |cx| cx.headless_key(key)).recv_timeout(HANG_GUARD).unwrap();
+    }
+
+    #[test]
+    fn selecting_and_deleting_a_letter_keeps_its_marks_together() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        for letter in ["é", "e\u{301}", "🧑‍🌾", "🇫🇷", "👍🏽", "☘️"] {
+            on(&window, move |d, cx| {
+                d.reset(doc::Doc::new(format!("caf{letter}!"), None), 0..3 + letter.len());
+                d.editor.focus(cx);
+                cx.invalidate();
+            });
+            editor_key(&window, "right");
+            editor_key(&window, "shift-left");
+            assert_eq!(on(&window, |d, _| d.selected_text().to_owned()), letter);
+            editor_key(&window, "x->Ё");
+            assert_eq!(on(&window, |d, _| d.doc.text().to_owned()), "cafЁ!");
+        }
+        on(&window, |d, cx| {
+            d.reset(doc::Doc::new("ABe\u{301}👩‍💻🇫🇷!".into(), None), 1..1);
+            cx.invalidate();
+        });
+        editor_key(&window, "right");
+        editor_key(&window, "shift-right");
+        assert_eq!(on(&window, |d, _| d.selected_text().to_owned()), "e\u{301}");
+        editor_key(&window, "right");
+        editor_key(&window, "backspace");
+        editor_key(&window, "delete");
+        assert_eq!(on(&window, |d, _| d.doc.text().to_owned()), "AB🇫🇷!");
+        window.close();
+    }
+
+    #[test]
+    fn a_word_selected_with_arrows_or_a_double_click_includes_its_accents() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        const WORD: &str = "cafe\u{301}";
+        on(&window, |d, cx| {
+            d.reset(doc::Doc::new(format!("{WORD} sample"), None), 0..0);
+            d.editor.focus(cx);
+            cx.invalidate();
+        });
+        editor_key(&window, "alt-shift-right");
+        assert_eq!(on(&window, |d, _| d.selected_text().to_owned()), WORD);
+        editor_key(&window, "home");
+        editor_key(&window, "alt-right");
+        assert_eq!(on(&window, |d, _| d.editor.caret()), WORD.len());
+        editor_key(&window, "alt-shift-left");
+        assert_eq!(on(&window, |d, _| (d.selected_text().to_owned(), d.editor.caret())), (WORD.to_owned(), 0));
+        editor_key(&window, "end");
+        let at = olo_kit::lint::drawn(&window, |cx| {
+            let field = olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "TextInput").unwrap();
+            olo_kit::point(olo_kit::px(field.x + super::m::TEXT_INSET + 8.), olo_kit::px(field.y + 10.))
+        });
+        for down in [true, false] {
+            olo_kit::lint::drawn(&window, move |cx| cx.headless_clicks(at, olo_kit::MouseButton::Left, down, Default::default(), 2)).recv_timeout(HANG_GUARD).unwrap();
+        }
+        editor_key(&window, "z->Z");
+        assert_eq!(on(&window, |d, _| d.doc.text().to_owned()), "Z sample");
+        window.close();
+    }
+
+    #[test]
+    fn editing_mixed_line_endings_keeps_each_break_and_the_following_styles_together() {
+        let _lint = olo_kit::lint::Lint::new();
+        const TEXT: &str = "abc\r\n雪\nlast\r\n";
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("Garden.txt");
+        std::fs::write(&path, TEXT).unwrap();
+        let window = open(Some(&path));
+        settled(&window, "opened");
+        on(&window, |d, cx| {
+            d.select_bytes(0..0);
+            d.editor.focus(cx);
+            cx.invalidate();
+        });
+        editor_key(&window, "end");
+        editor_key(&window, "1->!");
+        assert!(on(&window, |d, cx| d.command("save", cx)));
+        settled(&window, "saved");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "abc!\r\n雪\nlast\r\n");
+
+        for (keys, expected) in [
+            (&["end", "backspace"][..], "ab\r\n雪\nlast\r\n"),
+            (&["end", "delete"], "abc雪\nlast\r\n"),
+            (&["down", "home", "backspace"], "abc雪\nlast\r\n"),
+            (&["end", "enter"], "abc\r\n\r\n雪\nlast\r\n"),
+            (&["down", "end", "enter"], "abc\r\n雪\n\nlast\r\n"),
+            (&["ctrl-end", "enter"], "abc\r\n雪\nlast\r\n\r\n"),
+        ] {
+            on(&window, |d, cx| {
+                let runs = vec![
+                    Run { len: "abc\r\n".len(), style: Style::default() },
+                    Run { len: "雪".len(), style: Style { bold: true, ..Style::default() } },
+                    Run { len: "\nlast\r\n".len(), style: Style::default() },
+                ];
+                d.reset(doc::Doc::new(TEXT.into(), Some(runs)), 0..0);
+                cx.invalidate();
+            });
+            for &key in keys {
+                editor_key(&window, key);
+            }
+            let (text, before, snow) = on(&window, |d, _| {
+                let at = d.doc.text().find('雪').unwrap();
+                (d.doc.text().to_owned(), d.doc.style_at(at).bold, d.doc.style_at(at + '雪'.len_utf8()).bold)
+            });
+            assert_eq!(text, expected, "{keys:?}");
+            assert!(!before && snow, "bold moved after {keys:?}");
+        }
+        window.close();
+    }
+
     #[test]
     fn a_table_picture_fits_its_column_on_screen_and_on_paper() {
         if crate::pictures::tests::own_cache("tests::a_table_picture_fits_its_column_on_screen_and_on_paper").is_some() {
@@ -9865,6 +10060,66 @@ mod tests {
             assert_eq!((picture.width, picture.height), (150.0, 75.0), "scale {scale}");
             assert!(std::fs::read(&picture.path).unwrap() == png);
         }
+        window.close();
+    }
+
+    /// The editor paints a selection behind the matching text. A clipped
+    /// end leaves part of the word under the vertical scroll bar.
+    fn whole_match_visible(window: &WindowHandle<DocView>) -> bool {
+        let ink = olo_kit::style::selection_behind(&olo_kit::theme::palette(), false);
+        olo_kit::lint::drawn(window, olo_kit::review::drawn_fills).iter().any(|fill| fill.color == [ink.h, ink.s, ink.l, ink.a] && !fill.cut.iter().any(|cut| *cut))
+    }
+
+    #[test]
+    fn wrap_lines_keeps_a_find_match_and_the_caret_in_view() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        let found = on(&window, |d, cx| {
+            let text = format!("{}silvermarker at the end of the garden path", "paper ".repeat(100));
+            d.reset(doc::Doc::new(text, None), 0..0);
+            d.shared.common().search.find = "silvermarker".into();
+            assert!(d.find_next(cx));
+            (d.bytes(), d.editor.caret())
+        });
+        assert!(whole_match_visible(&window), "the wrapped match was not shown");
+        for wrap in [false, true] {
+            on(&window, |d, cx| assert!(d.command("wrap", cx)));
+            assert!(whole_match_visible(&window), "Wrap Lines {wrap} hid the match until Find Again");
+            assert_eq!(on(&window, |d, _| (d.doc.wrap, d.bytes(), d.editor.caret())), (wrap, found.0.clone(), found.1));
+        }
+
+        let end = on(&window, |d, cx| {
+            let end = d.doc.text().len();
+            d.select_bytes(end..end);
+            cx.invalidate();
+            end
+        });
+        olo_kit::lint::drawn(&window, |_| {});
+        on(&window, |d, cx| assert!(d.command("wrap", cx)));
+        olo_kit::lint::drawn(&window, |_| {});
+        let (selected, caret, (left, width)) = on(&window, |d, _| (d.bytes(), d.editor.caret(), d.editor.text_span().unwrap()));
+        assert_eq!((selected, caret), (end..end, end));
+        assert!(left < -width, "the document still shows the start of the long line");
+        window.close();
+    }
+
+    #[test]
+    fn wrap_lines_allows_scrolling_to_the_last_letter_after_unwrapping_spaces() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        on(&window, |d, cx| {
+            d.reset(doc::Doc::new(format!("{}SILVER tail", "paper ".repeat(60)), None), 0..0);
+            cx.invalidate();
+        });
+        olo_kit::lint::drawn(&window, |_| {});
+        on(&window, |d, cx| assert!(d.command("wrap", cx)));
+        olo_kit::lint::drawn(&window, |_| {});
+        // Find explicitly asks to reveal the end even if the command did not.
+        on(&window, |d, cx| {
+            d.shared.common().search.find = "tail".into();
+            assert!(d.find_next(cx));
+        });
+        assert!(whole_match_visible(&window), "the horizontal scroll bar stopped before the word ended");
         window.close();
     }
 

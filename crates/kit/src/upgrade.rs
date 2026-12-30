@@ -633,7 +633,20 @@ impl Next {
         if let Some(env) = env {
             olo_kit_base::moving::apply(env, &mut cmd);
         }
+        // A checked app can resume work if we cannot hand it over.
+        // Only a file written for this attempt counts as saved state.
+        let checked = self.checked.as_ref().filter(|_| state.as_ref().is_some_and(|s| !s.is_empty()));
+        if checked.is_some() {
+            cmd.env_remove(olo_kit_base::restore::ENV);
+        }
         olo_kit_base::restore::hand_over(&mut cmd, state.as_deref());
+        if let Some((_, _, check)) = checked
+            && !cmd.get_envs().any(|(key, value)| key == olo_kit_base::restore::ENV && value.is_some())
+        {
+            tracing::warn!("keeping the running version because its window state could not be saved");
+            (check.failed)();
+            return;
+        }
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
         if gpu_lost {
             cmd.env(GPU_LOST_ENV, now.as_secs().to_string());
@@ -916,6 +929,58 @@ mod tests {
                 assert_eq!(status.code(), Some(42));
             }
         }
+    }
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn a_checked_restart_keeps_work_when_the_restore_file_cannot_be_written() {
+        use olo_kit_base::restore::ENV;
+        let mut home = None;
+        let test = "upgrade::tests::a_checked_restart_keeps_work_when_the_restore_file_cannot_be_written";
+        if crate::lint::own_program_with(test, |cmd| {
+            let root = home.insert(crate::test_dir::new("restore-failure-")).path();
+            let stale = root.join("old.json");
+            std::fs::write(&stale, "old").unwrap();
+            cmd.env_clear().env("HOME", root).env("TMPDIR", root).env("XDG_RUNTIME_DIR", root).env("XDG_CONFIG_HOME", root).env("XDG_STATE_HOME", root).env(ENV, stale);
+        })
+        .is_some()
+        {
+            return;
+        }
+
+        let root = std::env::temp_dir();
+        let file = root.join(format!("olo-restore-{}.json", std::process::id()));
+        let attempted = root.join("attempted");
+        if attempted.exists() {
+            assert_eq!(std::env::var_os(ENV).as_deref(), Some(file.as_os_str()), "restarted without a fresh restore file");
+            assert_eq!(restored_state().as_deref(), Some("draft after retry"));
+            assert!(restored_state().is_none() && !file.exists());
+            assert_eq!(std::fs::read(root.join("old.json")).unwrap(), b"old");
+            return;
+        }
+
+        let editing = Arc::new(AtomicBool::new(true));
+        let stop = editing.clone();
+        let resume = editing.clone();
+        on_upgrade_check(
+            move |_| {
+                assert!(stop.swap(false, Ordering::SeqCst));
+                Ok(None)
+            },
+            move || assert!(!resume.swap(true, Ordering::SeqCst)),
+        );
+        let binary = Binary::current();
+        let mut state = String::from("draft");
+        std::fs::write(&attempted, b"").unwrap();
+        // A directory prevents a file write even when the test runs as root.
+        std::fs::create_dir(&file).unwrap();
+        let upgrade = |state: &str| binary.for_exec().unwrap().exec_with(Some(state.to_owned()), false, None, None, Some(UpgradeReason::Binary));
+        upgrade(&state);
+        assert!(editing.load(Ordering::SeqCst), "the running copy still refused edits");
+        state.push_str(" after retry");
+        std::fs::remove_dir(file).unwrap();
+        upgrade(&state);
+        panic!("the next restart did not replace the running copy");
     }
 
     /// A package update can replace the file while the app saves.

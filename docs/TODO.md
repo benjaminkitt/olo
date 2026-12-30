@@ -8840,11 +8840,9 @@ spaces when another filter changes. Four tests, each failing on main
   - jato sets its Ctrl-C handler once a process, so in a run where it
     starts Cargo twice a SIGTERM goes to the first Cargo's pid (builder
     6's reading of `session.rs`; to be checked in `~/src/jato`).
-  - A table's column order and widths are kept by its columns' titles
-    as shown (`crates/kit/src/widgets/list.rs`), so they are lost when
-    the language changes; Set Up knows a wrong sudo password only by
-    sudo's English words (`apps/armada/src/host_setup.rs`); the tests'
-    output shows nothing of the watch's thread when a look ends early.
+  - Set Up recognizes a wrong sudo password by sudo's English words
+    (`apps/armada/src/host_setup.rs`). The tests' output shows nothing
+    of the watch's thread when a look ends early.
 
 ### 20:55 to 21:30 UTC, 2026-12-09: **`a102a7de0` on GitHub (21:11:40); main `68aad65f4` (21:25:33);** Activity's rows empty outside English, found in a picture and mended; run 18 started twice
 
@@ -8884,13 +8882,9 @@ spaces when another filter changes. Four tests, each failing on main
   stages after judged run 17's build. Seen 20:57; let finish (nothing
   killed mid-stage); started again 21:02 as run 18b. For later (mine):
   `stack-run2.sh` makes its TREE absolute itself.
-- **For later, found by builder 8 reading (not built):** a table's kept
-  arrangement is keyed by its columns' titles as shown
-  (`crates/kit/src/widgets/list.rs` arrange, order, widths), so a
-  person's moved or widened columns are lost when Olo's language
-  changes, and Activity's two untitled columns share one key;
-  `host_setup.rs:1483` knows "sudo rejected the password" by sudo's
-  English words (a host in another locale: unproven).
+- **For later, found by builder 8 reading the code.** Set Up checks
+  sudo's English reply to recognize a rejected password. The result
+  on a host in another language is unverified (`host_setup.rs`).
 - **The release notes are drafted**
   (`/var/tmp/olo-armada-lead/release/NOTES-next-draft.md`): builder 10's
   lines read into them line by line, its six open points settled against
@@ -16450,13 +16444,6 @@ spaces when another filter changes. Four tests, each failing on main
     kit's rule for a bar whose end isn't known is a timer "a few times a
     second" (`StatusBar::busy`): the wizard's `cx.every(33 ms)` to be
     brought in line, where it moves nothing else.
-  - [ ] **The kit: a field in a background window keeps its focus ring
-    and a caret** (that review's finding, confirmed in Armada's dialog
-    and in Passwords' own window). `TextField` stops its caret blinking
-    when its window isn't active (no timer runs), but the ring and a
-    steady caret stay, so two windows look as though they have the
-    keyboard. BeOS draws neither in a window that isn't active. The
-    kit's, for every app: its own item, with every app's pictures.
   - [ ] **The shared terminal: the letter under a block caret is hard
     to read**, and all but gone on a shell's grey suggestion (that
     review: about 1.4 to 1). The caret is a tint over the letter
@@ -16642,13 +16629,6 @@ spaces when another filter changes. Four tests, each failing on main
     two lines) or 113–125 pt (one line), the person's passage leaves the
     quay where the jib reaches over the water. Start it a jib-length out
     there, or under the crate.
-  - [ ] **Agent Armada: a request over QUIC has no deadline of its own**
-    (Opus 5.5, the eleventh review): a local call gives up after 30 s and
-    one over SSH after 35 (`transport.rs`, `call_reply`), but one over
-    QUIC waits as long as the connection's keep-alive holds it open. The
-    window's status asks go one at a time now, so one that never comes
-    back holds every later one until the next connection. Give
-    `call_reply` one deadline for every transport.
   - [x] The switcher (⌘Tab) and Deskbar drawing the generic icon (found
     2026-12-05: the drawing was gone from Ben's installed icons; after
     each release's install his session copied the data of the tree it
@@ -17140,16 +17120,6 @@ spaces when another filter changes. Four tests, each failing on main
     there, and a fourth where a daemon update waits: "“Daemon update
     ready” and “Update…” beside it are almost level, 1 px apart" (the
     sidebar's line, under every tab; 1× and 1.5×).
-  - [ ] **A view taken out of a window keeps the keyboard** (a
-    reviewer's, 2026-12-05, reading Olo Agent Armada's Edit menu): the
-    kit detaches a view no longer drawn but leaves the focus in it
-    (`tree.rs`'s `destroy`, `window.rs`'s `view_has_focus`), so what is
-    typed goes to a field nobody sees: Armada's Board field after Fleet
-    is chosen, a sheet's field once Return closes it; the text turns up
-    when it's shown again. As BeOS's `RemoveSelf`: the window takes the
-    keyboard back (to its fallback) when the view that has it goes, and
-    `is_focused` says so. Armada's Edit menu counts only the fields it
-    draws meanwhile (`ArmadaApp::edit_field`).
   - [ ] **The kit's `caution_mark` sits a little low** (a reviewer's,
     2026-12-05, Olo Agent Armada's Edit Host): "Its centre is 1.25–2 pt
     below the middle of the capital letters, and its bottom hangs about
@@ -18023,27 +17993,13 @@ spaces when another filter changes. Four tests, each failing on main
      own words. It reaches this host's `olo agent` only with the host's
      pieces (held: `host-upgrade.hold`); until then their way round it
      stands (look for "shift+← to answer", `--key Shift+Left --force`).
-  1a0568d. [ ] **TEST-FEATURES: the agents service's tests are run by
-     nothing.** `crates/rex-link`'s service (`src/agentd`, 77 unit
-     tests) and its suites (`tests/agents.rs`, `agents_live.rs`) are
-     behind the `agents` feature, and neither `tools/dev/test-changed`
-     nor the release's `tools/dev/test-budget` turns a feature on (nor
-     `quic`, `sync`, `screens`; `kit`'s `lint`; `airplay`'s `show`): a
-     change to the service passes "its package's tests" with none of
-     its tests built (found 2026-12-02, with CODEX-QUEUED-Q: the focused
-     run said 3 packages passed and had run 7 of the binary's 77). What
-     turning it on shows today: `agents_live`'s
-     `live_mock_api_a_new_agents_conversation_is_its_own_or_none` fails
-     (its Antigravity child, CLI 1.5.21, never asks leave: `watch
-     --on approval` times out at 30 s); clippy has warnings in
-     `src/agent.rs` (581, 739, 1206, 1665) and `agentd/service.rs`
-     (9193). To do: both tools name each changed (or every) package's
-     features that a target of its own requires (`required-features`
-     in its manifest: `--features PKG/FEATURE`), clippy in the hooks
-     the same; the failing test root-caused (the CLI's screens here are
-     of 1.5.15); the warnings fixed. Until then: `jato test -p
-     olo-rex-link --features agents --lib --bins` by hand after any
-     change to the service (HACKING says so; nothing made anyone).
+  1a0568d. [ ] **TEST-FEATURES.** Recheck
+     `live_mock_api_a_new_agents_conversation_is_its_own_or_none`
+     with Antigravity 1.5.21 and the private mock API. The first
+     agent did not ask for approval before the 30-second watch
+     ended. Identify why. Run Clippy on the enabled Rex Link
+     targets and address any remaining warnings in `src/agent.rs`
+     and `src/agentd/service.rs`.
   1a0568e. [ ] **CODEX-STEER: a message told to a Codex agent, into its
      turn in every state** (Ben, 2026-12-02: "when messages get sent to
      a codex agent it currently queues them and doesn't send until the
@@ -18518,35 +18474,22 @@ spaces when another filter changes. Four tests, each failing on main
     other listeners do not observe `PromptObj::dismiss` `Completed`.
   - *Non-critical `pool-hardening` R3 code follow-ups (`astra-a460d2d373`,
     after the 10 converging items were fixed in the surgical final pass):*
-    - Legacy host replacement ack (#6) & older carry rewriting newer row
-      (#7) & partial-vault carry/remove omission (#8) & pre-mark wire
-      size check for >16 MiB carries (#9) & equal-expiry rotation/replay
-      revision (#11).
+    - Legacy host replacement acknowledgment (#6), an older transfer
+      rewriting a newer row (#7), missing accounts in a partial
+      transfer or removal (#8), rotation with an equal expiration
+      and the replay revision (#11).
     - Persistent restore generation across multiple open stores (#13),
-      backup lock error/cancel/scope (#16), lazy-first-save merge of
-      policy/claim-only stores (#19), validate incoming open backup
-      against active key before replacing (#20), durable
-      restore-in-progress crash-recovery transaction (#21), quarantine
-      hard-link fallback exclusivity (#22).
+      backup lock errors, cancellation and scope (#16), checking the
+      active key before replacing an open backup (#20) and recovering
+      a restore interrupted by a crash (#21).
     - Reset pre-dispatch recheck (#23), login number on reset result
       snapshot (#24), Antigravity profile retry timer identity capture
       (#25), guard-before-spawn & runtime publish order (#28), bounded
       SSH collector in `olo-rex-client` + bounded host-control reply
       write deadline (#29), recheck paid policy right before upstream
       dispatch (#30).
-    - Defer in-place exec fallback while live/unsaved sign-in exists
-      (#31), distinguish `AlreadyExists` vs I/O error on `.taken-ID`
-      (#32), preserve sign-in dir on ambiguous cancel I/O errors (#33),
-      persist import operation ID against replay (#34), three-copy
-      predecessor chain propagation (#35), inspect non-regular file type
-      on inotify `CREATE` (#36), return op number from Sync All
-      reservation (#37), bound `capture::save_to` against `MAX_CAPTURE`
-      (#39), move capture lock cleanup off UI thread (#40); (#41, check
-      exact `OLO_TEST_SKIP_BUS=1`, is gone with the variable: the private-bus
-      tests skip, saying so, where no `dbus-daemon` is installed:
-      DEVLOOP-1, 2026-11-30).
-    - Extra tests noted in `pool-hardening` R2/R3: three-copy drain test,
-      private-bus takeover test for owner pinning, end-to-end Preferences
+    - Extra tests noted in `pool-hardening` R2/R3: private-bus takeover
+      test for owner pinning, end-to-end Preferences
       restore under a live pool, wrapper login-child process group, and
       investigate rare (~1/20) `tests/gateway.rs:2314`
       `antigravity_round1_accounting_allowlist_and_project_invariants`
@@ -18685,27 +18628,6 @@ spaces when another filter changes. Four tests, each failing on main
   after and not in three alone: not looked into (the service presses a
   survey's key again where the survey still stands 300 ms on, and a
   slow stand-in would still be showing it).
-- **A test that fails once in a few hundred runs, not yet explained**
-  (`agents_live.rs`,
-  `live_mock_api_an_agents_own_background_shell_is_listed`; first met
-  2026-11-26 23:51 UTC, twice in one loop of the whole suite; then four
-  times in some 800 runs, each while the machine was busy: a release
-  build beside it, or twenty-four of the test at once). Claude Code's
-  turn has ended with its closing text, and `background_shells` is
-  empty. What the two catches with the test's own account showed: the
-  made-up API was asked what it should be, in order (the first guess,
-  a scripted reply taken by another request, is not it); and at that
-  moment the agent's process has *one* shell under it, a `bash -c
-  "source …/shell-snapshots/snapshot-bash-…"`, whose command line has
-  neither `STARTED_WAITING` nor `sleep 45` in it, while every other
-  run's has both and a `sleep 45` under it. So either Claude Code,
-  hurried, has not yet started the background command when it says it
-  has and is running some other script of its own in that instant, or
-  it runs the command in another form than `eval 'COMMAND'` there,
-  which `own_shell_command` then doesn't read. The test now prints that
-  shell's whole command line when it fails: read it at the next one.
-  To meet it: the test's own binary, twenty-four at once, a dozen
-  rounds (AGENT-NOTES, "A test that passed is run again").
 - ~~**A "Tweaks" tab in Rex's Host window**~~ (Ben, 2026-11-26
   evening; done 2026-11-27: HACKING, "A host made ready for heavy
   work: the Host window's Tweaks"). Left of it:
@@ -19174,11 +19096,6 @@ spaces when another filter changes. Four tests, each failing on main
     under a fresh key and the list skips it … Automatically
     distinguishing these showings requires a trustworthy per-question
     identifier from the child".
-- **A helper's test that failed once under load** (2026-11-27, the
-  whole suite beside thirty test desktops and two container trials):
-  `leave_is_given_by_a_list_and_what_it_names_is_asked`, "the service
-  didn't answer it" within 4 s: 4.70 s. Alone, six of six pass in
-  7.6 s. With the stand-in suite's other meetings under load, above.
 - ~~**The agents service's log has no times on its lines**~~ (fixed
   2026-11-27: every line begins with when, and the service says when
   it begins to serve and as which build; found at
@@ -19328,35 +19245,6 @@ spaces when another filter changes. Four tests, each failing on main
     ~~`Menu::app_items` grouping: separate `About <App>` onto its own
     top group above `Settings…` + `Keyboard Shortcuts`~~ Done 2026-11-26
     (a separator under About, in every app's first menu).
-- **A line under a check box's label, a pixel off it at 1.25× and
-  1.75×** (came with the layout rounding fix, 2026-11-26; the live lint
-  with `--review --scales 1.25,1.75`: "“sav, sv2” (x 214) and “Viewer”
-  under it (x 215) almost line up on the left" in Preferences ▸ Default
-  Apps; "“From the network” (x 196) and “Automatically” under it (x
-  197)" in Network ▸ Ethernet; "“Gateway” (x 44) and “Claude Code uses
-  the pool” under it (x 45)" and "“/workspace/olo · since …” (x 44) and
-  “Codex uses the pool” under it (x 45)" in Token Pool ▸ Machines). The
-  label is drawn in its control's canvas `MARK_SIZE + MARK_GAP` (18
-  points: 22.5 px at 1.25×, 31.5 at 1.75×) from the canvas's rounded
-  edge; the line beside or under it is put by layout the same 18 points
-  from an edge that isn't rounded until after (HACKING, "A node's place
-  is its cumulative place rounded"). The kit's own `described`
-  (buttons.rs) has the same `pl(width + MARK_GAP)`. Not the cure:
-  lengths snapped to device pixels where a style becomes layout (tried
-  and taken out, 2026-11-26; HACKING has the numbers: 7 errors and 23
-  more notes, since 6 + 6 points and 12 points stop being the same
-  pixels). Two ways left, neither small: (1) the control's drawing is
-  told how far its true place is from its rounded one (`place` in
-  crates/interface/src/window.rs sums rounded places; taffy keeps the
-  true ones, `unrounded_layout`), and puts its label where layout
-  would, `round(18 pt + that)`; a drawing kept and moved by whole
-  pixels must then be made again when that part of a pixel changes
-  (a centred form in a window being resized: every other step), for
-  the canvases that asked for it only, and `place` runs for every
-  node of every layout, so measure it; (2) a check box, radio button
-  and light with a label become a row laid out (mark, gap, label)
-  instead of one canvas: three nodes for one, its focus ring, press
-  and agent node on the row.
 - **Found beside the layout rounding fix, all there before it** (one
   round of both reviewers on its before and after, 2026-11-26; both
   reviews whole in `/var/tmp/olo-site-reviews/layout-rounding-*.md` on
@@ -31982,6 +31870,92 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Table layouts in another language.**~~ The kit remembers each
+  column's order and width when the language changes. Resizing one
+  untitled column in Armada's Activity list leaves the other alone.
+  The kit keeps older widths until it can match their headings.
+- ~~**A missing Armada reply over QUIC.**~~ The app now limits
+  the whole request when it opens a dedicated stream. It keeps the
+  caller's deadline or uses the bridge's time allowance, including
+  the extra time for a pin update. A timeout leaves the connection
+  available for other requests and never repeats the action.
+- ~~**Keyboard focus in hidden and inactive fields.**~~ Only the
+  active window shows its field’s focus ring and caret. Closing a
+  form or leaving a page releases the keyboard before the next
+  keystroke. Two quick presses of Escape close a submenu and its
+  parent without sending Escape to the document.
+- ~~**StyledEdit selections and saved changes.**~~ Undo and Redo know
+  which revision was saved, including when editing continues during
+  a save. Changing Wrap Lines keeps the active end of the selection
+  in view. The last letters of a long line are reachable.
+- ~~**Editing text across formats.**~~ Selecting or deleting a letter
+  keeps its accents and emoji together. Edits keep Windows line
+  endings intact and leave a UTF-8 signature at the start of the
+  file. Undo in Find restores a whole word replaced by typing.
+- ~~**Padded fields in Agent Screens.**~~ Text controls report spaces,
+  tabs and blank lines. Setting an indented field no longer repeats
+  the edit when checking its value.
+- ~~**Tracker selection and renaming.**~~ Narrowing a range in Columns
+  view updates the child folder. In each view, Edit Name scrolls the
+  field into sight and follows typing in a long name. Inserting a
+  sorted item or resizing the list keeps the active row visible.
+- ~~**Pictures dropped from the browser.**~~ A late transfer goes to
+  the original control if it is still there. It no longer ends a new
+  drag. An untitled Markdown document declines pictures it cannot
+  insert.
+- ~~**Labels at fractional scales.**~~ Check boxes and radio buttons
+  use the same rounded left edge as their descriptions. Checked
+  Power, Default Apps and Ethernet at five scales.
+
+- ~~**Token Manager sign-ins during an upgrade.**~~ If the new copy
+  cannot claim a Terminal sign-in, it warns once. Cancel keeps the
+  folder when it cannot verify that the launcher stopped. A failed
+  save leaves the running app able to accept changes. A successful
+  final save no longer asks the next copy to import the same sign-in
+  again. A pipe or a link in place of a sign-in file ends the wait
+  (#31 through #34 and #36).
+- ~~**Token Manager captures and Remove Account.**~~ A capture larger
+  than 8 MiB cannot replace the last readable one. A slow capture
+  save no longer holds up the window during removal. Token Manager
+  checks for a newer sign-in before removing the row (#39 and #40).
+- ~~**Token Manager during two upgrades.**~~ The second handover waits
+  for the first copy and its reader to finish (#35). The three-copy
+  test covers the last turn even after the writer closes. The old
+  Sync All command went away in `b8d991f0f` (#37). The private bus
+  tests no longer use `OLO_TEST_SKIP_BUS` (#41).
+- ~~**Syncing a large set of accounts.**~~ Token Manager checks that
+  the entire reply, including the receipt, fits before it marks any
+  accounts as sent (#9). When the first save finds a store with no
+  accounts, it keeps the choice to never use credits (#19). Moving
+  an unreadable file aside already uses a single move that refuses
+  to overwrite another file (#22).
+
+- ~~**Feature-gated test targets.**~~ The changed-package checks,
+  populated-home checks and release suite now enable the features
+  required by the selected packages' test targets. Both release
+  phases use the same list. Tests that launch installed agents run
+  in the live pass for their module. Missing programs are reported
+  as not tried.
+- ~~**Rex background shells at the end of a turn.**~~ Rex reads the
+  transcript before listing processes. A shell the agent started
+  before replying appears in the same status report (`d796809c2`).
+- ~~**The approval list test under load.**~~ The test checks for one
+  Return and verifies that the parent saw no request. It no longer
+  fails when the scheduler takes more than four seconds (`bfcf03034`).
+- ~~**Building an example with desktop programs.**~~
+  `tools/dev/dev-build` now exports the named examples and the
+  requested programs from one Jato build. It keeps examples under
+  `examples/`. Adding the Kit list example no longer switches a
+  desktop build to Cargo’s public artifact paths.
+- ~~**Background jobs and `oa` (#336).**~~ An Armada job can
+  outlive the agent that started it. A command run without the agent’s
+  socket now explains why and says where to run it. The same checks
+  apply after a daemon update.
+- ~~**Codex exits before an Armada agent starts (#337).**~~
+  Armada no longer adds a second copy of a single-use flag already
+  in the project. Repeated configuration entries keep their order.
+  Conflicting models produce an error before the agent starts.
 
 - ~~**Network could check the wrong service and leave stale details
   after a dock changed.**~~ Service Order follows NetworkManager's

@@ -1788,8 +1788,11 @@ where it kept the programs. A successful development build records
 `jato-dev` or `debug` in `.olo-dev-profile` under the target directory.
 For ordinary `-p` selections from the workspace root, the script asks
 recent Jato versions to export the executables. This shares cached
-compiler results with dev tests. Examples, shared libraries, custom
-targets and older Jato versions still use Cargo's artifact list.
+compiler results with dev tests. To keep a named example with the
+desktop, use `tools/dev/dev-build -p olo-kit -p app_server -p olo-bus
+--bins --example list`. Run the example from `examples/list` under
+the reported directory. Shared libraries, custom targets, ambiguous
+names and older Jato versions still use Cargo's artifact list.
 
 [tsession](../tools/dev/tsession) and `tools/dev/ui-lint --dev` use
 `TSESSION_TARGET`, then `CARGO_TARGET_DIR`, then the checkout's `target`.
@@ -3621,18 +3624,19 @@ and offers actions; where it is dropped picks the type and the action.
   Tracker drop can offer Move and Copy together. App_server chooses Copy
   when Option is held and sends its final choice before the drop, even
   if the key changed while the pointer stayed still. Tracker uses that
-  action for the file job. A window that
-  only takes files, copied, wherever an element takes them, needs none
-  of that: `.on_drop(..)` on the element. Such an element is handed a
-  file by its contents too, as a file (`olo_kit::dropped`): a picture
-  dragged out of a web page is taken the platform's way, read where it
-  is dropped and, where something there takes files, saved under its
-  name in a folder of its own in `~/.cache/olo/dropped` (only this
-  account can read it; kept 30 days, `dropped::KEPT`, for a draft
-  that holds it) on a worker, then handed over; nothing is saved for
-  nobody. Until 2026-12-10 no element was handed one: a picture from
-  Chrome dropped on Mail's composer, Telegram's chat, a to-do, Viewer,
-  StyledEdit, a Deskbar row or Armada's terminal did nothing. An element
+  action for the file job.
+* An element that takes files as copies uses `.on_drop(..)`. Its window
+  can decline a file by name with `View::accepts_file_drop`. StyledEdit
+  accepts pictures only where it can insert them. A mixed list can
+  still open its documents. When a browser sends a picture by its
+  contents, the kit remembers the receiver at release and clears the
+  drag outline. A worker saves the picture in a private folder under
+  `~/.cache/olo/dropped` and hands the file to that receiver. The kit
+  keeps the file for 30 days (`dropped::KEPT`) for drafts that refer
+  to it. A refused drop writes nothing. Before 2026-12-10, pictures
+  dragged from Chrome never reached these receivers in Mail, Telegram,
+  To-Do, Viewer, StyledEdit, Deskbar or Armada.
+  An element
   that takes files shows it as a view does, while its `on_hover` says
   the pointer is over it and `WindowCx::drop_offer` that what's dragged
   is files: `olo_kit::dnd::taking(out)` is the outline, a child placed
@@ -4667,6 +4671,15 @@ Terminal's tab menu, Add to Group's submenu opened by the pointer,
 Escape twice, each closing one menu, the shell (a `cat`) getting
 neither.
 
+The display can send two Escapes to the same submenu before its looper
+takes the first one. For a keyboard dismissal, `MenuPopup` calls
+`WindowCx::close_submenu`. It closes immediately. Until the display
+thread finishes with that surface, the looper routes queued plain
+Escape and Left presses to the parent menu. A new submenu cancels
+that route. It ends at the first menu, so an extra Escape cannot
+reach the document or shell underneath. Repeats, typing and keys
+that choose an item stay out of this handoff.
+
 Menus are real `xdg_popup`s drawn by the kit. A submenu with nothing
 enabled in it is drawn disabled and doesn't open, as a BMenu disabled
 whole; its shortcuts and agents' `invoke` do nothing. Split very long
@@ -5013,6 +5026,13 @@ from color spans and marks (marks are runs' backgrounds), and
 found (not on a selected row's colors).
 
 ### The text editor (`olo_kit::editor`)
+
+After changing a document’s wrapping, call `Editor::reveal_caret()`
+and invalidate the view. The next layout scrolls the active end of the
+selection into view without moving the anchor or changing which side of
+a line break the caret sits on. StyledEdit uses this for Wrap Lines
+and when Page View turns wrapping on. Use `Editor::select` to change
+the selection and `Editor::set_view` to restore a saved scroll position.
 
 When replacing controls in a running window, check `Editor::is_composing()`
 and `TextField::is_composing()`. While either returns true the input method
@@ -19827,9 +19847,14 @@ Chrome, GTK 4.16 text), and how Olo does it:
   (twelve new "almost line up" in Token Pool), and a row of fixed parts
   no longer fits what holds it (a Splitter a pixel past its window in
   Phone and Telegram at 1.25× and 1.75×). Layout keeps true lengths,
-  and rounds places: what is at one true place is at one pixel. What
-  is left is for a control's drawing to know its true place (TODO). A
-  layout pass costs what it did
+  and rounds places. Check boxes and radio buttons set the label inset
+  as left padding. `Painter::left_padding()` reads the distance between
+  the two edges rounded by layout. At 1.25× a control at x = 14 pt
+  begins at pixel 18 and its label at pixel 40. Adding the rounded
+  18 pt inset to the mark would put it at pixel 41. The window redraws
+  a canvas that used this padding when the inset changes, even if both
+  outer edges stay put. The earlier timings cover the change to
+  cumulative rounding
   (1,801 nodes, one changed, release: 124 to 131 µs before and after,
   five runs each; `rounding_cost`). The 4-point grid above still holds
   for what is *drawn* from a size (a divider at a column's edge): this
@@ -52739,15 +52764,14 @@ agents through the night, could not move to it.
   for a moment, the old list of processes beside the new file. A live
   test met it two times in five under the suite's own load, and
   a watcher using `waiting_on` to distinguish a finished turn from a wait
-  took a working agent for a finished one at that moment. (`olo agent
-  run` itself ends at the turn's end whatever still runs under the
-  agent, and closes its tab: TODO.) Found by a second investigator, on six failures
-  of six with the times of each step. Now the conversation file is
-  read first and the agent's process tree after it, and the tree is
-  the agent's own alone (`procs::subtree_procs`:
-  `/proc/PID/task/*/children` from its shell down, the whole table
-  only where a kernel hasn't that file); `status` reads the screen
-  before either. One reading of one agent, release build: 122 ms and
+  took a working agent for a finished one at that moment. Six timed
+  failures showed the same sequence. Rex now reads the screen, then
+  the conversation file, then the agent's own process tree. It uses
+  `/proc/PID/task/*/children` where available. If an explicit status
+  check finds a resting agent with no task, it checks the parent IDs
+  in `/proc/PID/stat` before reporting `waiting_on: someone`.
+  `olo agent run` returns the reply and leaves the tab open while a
+  background job runs. One reading of one agent, release build: 122 ms and
   43.9 million instructions before, 1.2 ms and 0.95 million after
   (thirty agents: 134 ms and 3.9 ms).
   `a_background_shell_spawned_before_transcript_end_is_never_missed`
@@ -52822,14 +52846,15 @@ agents through the night, could not move to it.
     with a prompt that loads, is asked the folder's trust and stands at
     its empty prompt is told at rest by none of them, and its turn's
     end answers the start (with the rule as it was, the test fails on
-    the first). The suite is behind a feature: `jato dev test -p
-    olo-rex-link --features agents --test agents`, whole, after any
-    change to the service (without the feature it isn't built, and an
-    assertion in it stood stale for a commit). `agents_live.rs`
-    (Claude Code and Antigravity themselves, a model that takes four
-    seconds): started with a prompt, and a conversation taken up again
-    with one, the first rest told is the prompt's own turn's end and
-    answers the start; after a send, the send.
+    the first). For a private Rex server and the test stand-ins, run
+    `jato dev test -p olo-rex-link --features agents --test agents -- --ignored`.
+    The changed-package and release checks read `required-features`
+    from the selected manifests. `tools/dev/test-changed` runs
+    the affected live tests separately. A missing client counts as
+    “not tried”. The installed clients in `agents_live.rs` use a
+    private service that takes four seconds to answer. A new or
+    resumed conversation reports its first rest when the initial
+    turn ends. Later replies finish the corresponding send.
 - *Auto mode is a child's default* (`spec.rs`, `StartSpec::auto_for`;
   Ben, 2026-11-27: "enable auto mode by default for the olo rex agents
   but provide a way for the parent/launching agent to disable it if
@@ -59314,10 +59339,10 @@ Pins tab in front of them, and the pin's data is what it printed
   worker; Update Now's answer waits for the run and is said on the
   status line. The daemon holds that answer till the run ends, as long
   as its deadline and its grace thrice (36 s at most:
-  `SOURCE_RUN_HELD_MOST_SECS`), and every road waits that much past
-  its own wait for any answer (`Request::held_before_answer`): the
-  app's 30 s on this computer and 35 s over SSH, a bridge's 130 s on
-  the host (over QUIC the app sets no bound of its own). Before, a run
+  `SOURCE_RUN_HELD_MOST_SECS`). The app adds that time
+  (`Request::held_before_answer`) to its usual 30 s on this computer
+  and 35 s over SSH. Over QUIC it uses the bridge's 130 s plus the
+  same allowance unless the caller sets a deadline. Before, a run
   that took its deadline outlasted the app's 30 s and was told as the
   host's trouble. The picture of a pin drawn for its
   agent has the foot, a person's pause by their name (never "you"), and

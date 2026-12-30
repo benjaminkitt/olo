@@ -59,7 +59,7 @@ impl View for Offer {
 }
 
 /// What `read` finds in the window once it has drawn what changed.
-fn drawn<V: View>(window: &WindowHandle<V>, read: fn(&mut WindowCx) -> Vec<f32>) -> Vec<f32> {
+fn drawn<V: View, R: Send + 'static>(window: &WindowHandle<V>, read: fn(&mut WindowCx) -> R) -> R {
     let (tx, rx) = mpsc::channel();
     window.with(move |cx| {
         cx.flush_then(move |cx| {
@@ -132,5 +132,39 @@ fn a_note_given_a_framed_offers_node_is_drawn_without_its_frame() {
         cx.invalidate();
     });
     assert_eq!(drawn(&window, framed_now), [0.0], "after the failed send, the offer is framed and the note at 16 points isn't");
+    window.close();
+}
+
+#[test]
+fn a_browser_picture_only_offers_copy_over_a_file_receiver() {
+    use crate::{DropOffer, FileDropEvent};
+
+    struct Bar;
+    impl View for Bar {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().size_full().child(div().w(px(40.0)).h(px(40.0)).on_drop(|_, _| panic!("the drag was canceled")))
+        }
+    }
+    crate::clock_tests::program();
+    let window = crate::open_window(WindowSpec::new("Drop", 100., 80.), |_| Bar);
+    drawn(&window, |_| ());
+    let accepts = |event| {
+        let (tx, rx) = mpsc::channel();
+        window.with(move |cx| {
+            let _ = tx.send(cx.headless_drop(event));
+        });
+        rx.recv_timeout(HANG_GUARD).expect("window answers").recv_timeout(HANG_GUARD).expect("display queues drag");
+        drawn(&window, |cx| cx.core.drop_accept_sent.as_ref().is_some_and(Option::is_some))
+    };
+    let bar = point(px(10.), px(10.));
+    let blank = point(px(80.), px(10.));
+    let offer = DropOffer { types: vec![r#"application/octet-stream;name="sun.png""#.into()], copy: true, ..Default::default() };
+    assert!(!accepts(FileDropEvent::Offered { offer: offer.clone(), position: blank }));
+    assert!(accepts(FileDropEvent::Pending { position: bar }), "no Copy over the bar");
+    assert!(!accepts(FileDropEvent::Pending { position: blank }), "Copy stayed on after leaving the bar");
+    assert!(!accepts(FileDropEvent::Exited));
+    assert!(!accepts(FileDropEvent::Offered { offer: DropOffer { copy: false, move_: true, ..offer }, position: bar }), "a move-only source was offered Copy");
     window.close();
 }

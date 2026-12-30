@@ -8,6 +8,7 @@
 The release suite needs a fresh result for every test, even in the dev
 profile. Build its test programs with `jato cargo test --workspace --no-run`
 and time only `JATO_OBSERVE=compilers jato cargo test --workspace --no-fail-fast`.
+Both steps enable the features the workspace's test targets require.
 On the verified build, Cargo decides what to rebuild. Jato caches compiler
 calls and leaves the private terminals in Armada's tests alone. Without
 Jato, use Cargo for both steps. Report the slowest tests from libtest's
@@ -62,6 +63,7 @@ import json
 import os
 import re
 import resource
+import runpy
 import shutil
 import signal
 import subprocess
@@ -227,6 +229,11 @@ if sum((build_only, run_only, retry_log is not None)) > 1:
     sys.exit("test-budget: choose one of --build-only, --run-only and --retry-failed")
 if not (repo / "Cargo.toml").is_file():
     sys.exit(f"test-budget: {repo} isn't a Cargo workspace (--repo)")
+
+# The publisher copies these tools together. Read only manifests from
+# the release tree so both phases select the same conditional targets.
+features = runpy.run_path(str(Path(__file__).with_name("dev-build")))["test_features"](repo)
+selection = [*runner, *profile, "--workspace", *features]
 
 # The kit can read the desktop keyboard profile on its first palette lookup,
 # even in a headless test. Keep the desktop out of both Cargo commands.
@@ -394,6 +401,8 @@ def prior_failures(path):
             or previous.get("changes") != hashlib.sha256(b"\0").hexdigest()
             or git("merge-base", head, "HEAD").decode().strip() != head):
         sys.exit("test-budget: need a full build from a clean ancestor in the same profile")
+    if previous.get("features", []) != features:
+        sys.exit("test-budget: the target features changed since the full run")
     tests, failed, unnamed, names, took, last = judge(text)
     programs = {str((repo / p).resolve()) for p in names if p and not p.startswith("doc:")}
     if not programs or programs != set(previous.get("programs", {})):
@@ -423,7 +432,7 @@ if not run_only:
     with private_log(".build", "wb", buffering=0) as log, tempfile.TemporaryFile(dir="/var/tmp") as output:
         build_log = Path(log.name)
         log.write(heading.encode())
-        built = subprocess.run([*runner, *profile, "--workspace", "--no-run"],
+        built = subprocess.run([*selection, "--no-run"],
                                cwd=repo, env=suite_env, stdout=output, stderr=log)
         append_output(build_log, output)
     build = time.monotonic() - build_began
@@ -442,7 +451,7 @@ if not run_only:
         sys.exit(f"test-budget: the source changed during the build, so no test programs were recorded (output {build_log})")
     del source
     made = {"head": head, "changes": changes, "seconds": round(build, 1), "profile": profile,
-            "programs": {p: identity(p) for p in programs}, "files": files}
+            "features": features, "programs": {p: identity(p) for p in programs}, "files": files}
     if retry:
         made["retry"] = retry
     with tempfile.NamedTemporaryFile(mode="w", dir=target, delete=False) as record:
@@ -468,6 +477,8 @@ except (OSError, ValueError):
 if (not isinstance(made, dict) or not made.get("programs") or made.get("profile") != profile
         or not isinstance(made["programs"], dict) or "docs" in made):
     refuse("the record is empty or was made with another profile or runner")
+if made.get("features", []) != features:
+    refuse("the target features changed since the build")
 head, changes, files = tree()
 if made.get("head") != head:
     refuse(f"the tree's HEAD is {head or 'none'}, not {made.get('head') or 'none'}, which it was built at")
@@ -523,7 +534,7 @@ output_log.write(heading.encode())
 test_output = tempfile.TemporaryFile(dir="/var/tmp")
 filters = ["--exact", *sorted({name for _, name in retry})] if retry else []
 run = subprocess.Popen(
-    [*runner, *profile, "--workspace", "--no-fail-fast", "--config", config, "--", "-Z", "unstable-options", "--report-time", *filters],
+    [*selection, "--no-fail-fast", "--config", config, "--", "-Z", "unstable-options", "--report-time", *filters],
     cwd=repo, env=live_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     start_new_session=True,
 )

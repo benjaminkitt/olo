@@ -57,6 +57,13 @@ pub enum TextFieldEvent {
     Entered,
 }
 
+enum Edit {
+    Typing,
+    Command,
+    /// The owner made the edit and needs no change notification.
+    Silent,
+}
+
 /// The input method discarded its marked text.
 pub struct CompositionCancelled;
 
@@ -142,8 +149,10 @@ impl AsRef<str> for FieldWord {
 }
 
 pub struct TextField {
-    /// It has the keyboard (as its `body` last found).
+    /// Inactive windows keep the field and its scroll position.
     focused: Cell<bool>,
+    /// Only the active window shows the caret and strong selection.
+    show_focus: bool,
     text: Text,
     /// A secret being cut, until the display has said whether it took it.
     cutting: Option<Cutting>,
@@ -311,6 +320,7 @@ impl TextField {
     pub fn new() -> TextField {
         TextField {
             focused: Cell::new(false),
+            show_focus: false,
             text: Text::default(),
             cutting: None,
             cuts: 0,
@@ -728,7 +738,6 @@ impl TextField {
     /// calculator's key, Clear), the caret at the end.
     pub fn replace_all(&mut self, text: &str, cx: &mut Cx<Self>) {
         if text != *self.text {
-            self.typed = None;
             self.replace(0..self.text.len(), text, cx);
         }
     }
@@ -738,9 +747,7 @@ impl TextField {
     /// itself sends no event back to the owner.
     pub fn set_text_undoable(&mut self, text: &str, cx: &mut Cx<Self>) {
         if text != *self.text && !self.password && !self.secret && !self.is_composing() {
-            self.typed = None;
-            self.replace_range(0..self.text.len(), text, false, cx);
-            self.typed = None;
+            self.replace_range(0..self.text.len(), text, Edit::Silent, cx);
         }
     }
 
@@ -778,8 +785,8 @@ impl TextField {
         self.move_to(self.text.len(), cx);
     }
 
-    /// Whether it has the keyboard (as its `body` last found: its owner
-    /// asks `Child::is_focused` for now).
+    /// Whether the field has the keyboard. During a focus change, its
+    /// owner can ask `Child::is_focused` directly.
     pub fn is_focused(&self) -> bool {
         self.focused.get()
     }
@@ -875,10 +882,10 @@ impl TextField {
 
     /// Replaces `range` with `new`, as an undo step, the caret after it.
     fn replace(&mut self, range: Range<usize>, new: &str, cx: &mut Cx<Self>) -> bool {
-        self.replace_range(range, new, true, cx)
+        self.replace_range(range, new, Edit::Command, cx)
     }
 
-    fn replace_range(&mut self, range: Range<usize>, new: &str, report: bool, cx: &mut Cx<Self>) -> bool {
+    fn replace_range(&mut self, range: Range<usize>, new: &str, edit: Edit, cx: &mut Cx<Self>) -> bool {
         if !self.enabled {
             return false;
         }
@@ -907,10 +914,10 @@ impl TextField {
         if range.is_empty() && new.is_empty() {
             return false;
         }
-        // A letter typed where the last one went, soon after: the same
-        // step (a space starts the next, as words do).
-        let typing = range.is_empty() && new.chars().count() == 1 && !new.chars().any(char::is_whitespace);
-        let joins = typing && self.typed.is_some_and(|(t, at)| at == range.start && t.elapsed() < std::time::Duration::from_millis(1500));
+        // Typing over a selection starts a word. Only the letters added
+        // at its end can join that first keystroke in the same Undo step.
+        let typing = matches!(edit, Edit::Typing) && new.chars().count() == 1 && !new.chars().any(char::is_whitespace);
+        let joins = typing && range.is_empty() && self.typed.is_some_and(|(t, at)| at == range.start && t.elapsed() < Duration::from_millis(1500));
         self.typed = typing.then(|| (std::time::Instant::now(), range.start + new.len()));
         // (A password keeps no copies to undo to.)
         if !self.password && !self.private_input && !joins {
@@ -929,7 +936,7 @@ impl TextField {
         self.marked = None;
         self.before_marked = None;
         self.show_caret(cx);
-        if report {
+        if !matches!(edit, Edit::Silent) {
             cx.emit(TextFieldEvent::Changed);
         }
         cx.notify();
@@ -1437,12 +1444,14 @@ impl TextField {
         if let Some((timer, _)) = self.blink.take() {
             cx.looper().cancel(timer);
         }
-        self.blink = Some((cx.every(BLINK, || FieldMessage::Blink), Duration::ZERO));
         // (The input method's window keeps beside the caret, as last
         // drawn: only while it has the keyboard, as a field changed by its
         // program while another has it isn't where typing goes.)
         if !cx.is_focused() {
             return;
+        }
+        if cx.is_window_active() {
+            self.blink = Some((cx.every(BLINK, || FieldMessage::Blink), Duration::ZERO));
         }
         if let Some(at) = self.caret_bounds() {
             let at = cx.to_window(at);
@@ -1626,7 +1635,7 @@ impl TextInput for TextField {
             self.commit(range, text, cx);
         } else {
             let range = self.typing_range(self.selected.clone(), text);
-            self.replace(range, text, cx);
+            self.replace_range(range, text, Edit::Typing, cx);
         }
         if !self.private_input && !text.is_empty() {
             cx.emit(TextFieldEvent::Typed(text.to_string().into()));
@@ -1691,7 +1700,8 @@ impl TextInput for TextField {
         let cleaned = self.input_text(text);
         let text: &str = &cleaned;
         let range = self.typing_range(start..end, text);
-        self.replace(range, text, cx);
+        let edit = if range.is_empty() { Edit::Typing } else { Edit::Command };
+        self.replace_range(range, text, edit, cx);
         if !self.private_input && !text.is_empty() {
             cx.emit(TextFieldEvent::Typed(text.to_string().into()));
         }
@@ -1737,10 +1747,10 @@ impl View for TextField {
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         // Blink only while it has the keyboard in an active window.
         self.focused.set(cx.is_focused());
-        let focused = self.focused.get() && cx.is_window_active();
-        if focused && self.blink.is_none() {
+        self.show_focus = self.focused.get() && cx.is_window_active();
+        if self.show_focus && self.blink.is_none() {
             self.show_caret(cx);
-        } else if !focused && self.blink.is_some() {
+        } else if !self.show_focus && self.blink.is_some() {
             self.stop_blinking(cx);
         }
         let mut root = div()
@@ -1752,7 +1762,15 @@ impl View for TextField {
             .unfaded()
             .focusable()
             .on_key_down(cx.listener(Self::key_down))
-            .on_focus_changed(cx.listener(|_: &mut Self, _, cx| cx.notify()))
+            .on_focus_changed(cx.listener(|field: &mut Self, &focused, cx| {
+                // A detached field won't run its body again until it returns.
+                field.focused.set(focused);
+                if !focused {
+                    field.show_focus = false;
+                    field.stop_blinking(cx);
+                }
+                cx.notify();
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::edit_menu))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -1970,7 +1988,7 @@ impl TextField {
                 let end = gap.map_or(selected.end, |g| g.visible(selected.end, true));
                 for span in painted.x_ranges(start..end) {
                     let sel = Bounds::from_corners(point(left + span.start, top), point(left + span.end, top + height));
-                    style::fill_rect(g, sel, style::selection_behind(&palette, focused));
+                    style::fill_rect(g, sel, style::selection_behind(&palette, field.show_focus));
                 }
             }
             let _ = cut.as_ref().unwrap_or(&line).paint(point(left, top), height, g);
@@ -2010,7 +2028,7 @@ impl TextField {
                     style::label_fit(g, x, bounds.center().y, align, hint.clone(), size_px, font, ink, room);
                 }
             }
-            if focused && selected.is_empty() && caret_on {
+            if field.show_focus && selected.is_empty() && caret_on {
                 let x = style::snap_coord(g, (left + line.x_for_index(caret)).min(bounds.right() - caret_w));
                 style::fill_rect(g, Bounds { origin: point(x, top), size: size(caret_w, height) }, style::c(palette.navigation_base));
             }
@@ -2039,7 +2057,6 @@ impl TextField {
         let size_px = field.font_size;
         let lh = TextField::line_height_for(g.scale_factor(), size_px);
         let paragraphs: Vec<olo_interface::WrappedLine> = g.text_system().shape_text(text.clone(), px(size_px), &runs, Some(bounds.size.width), None).map(|l| l.into_vec()).unwrap_or_default();
-        let focused = field.focused.get();
         let (caret, caret_on) = (field.to_shown(field.caret()), field.caret_on && field.enabled);
         let selected = field.to_shown(field.selected.start)..field.to_shown(field.selected.end);
         let (marked, scroll) = (field.marked.clone(), field.scroll.get());
@@ -2090,7 +2107,7 @@ impl TextField {
         }
         let origin = point(bounds.origin.x, bounds.origin.y - scroll);
         g.with_content_mask(Some(ContentMask { bounds }), |g| {
-            let ink = style::selection_behind(&palette, focused);
+            let ink = style::selection_behind(&palette, field.show_focus);
             for b in bands {
                 style::fill_rect(g, Bounds { origin: point(origin.x + b.origin.x, origin.y + b.origin.y), size: b.size }, ink);
             }
@@ -2128,7 +2145,7 @@ impl TextField {
                     top += whole.height;
                 }
             }
-            if focused && selected.is_empty() && caret_on {
+            if field.show_focus && selected.is_empty() && caret_on {
                 let line = g.text_system().shape_line(
                     SharedString::from(" "),
                     px(size_px),

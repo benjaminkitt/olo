@@ -182,7 +182,8 @@ fn a_background_shell_spawned_before_transcript_end_is_never_missed() {
         "launcher",
         r#"echo $BASHPID
 read -r -t 20 start || exit 1
-/bin/bash -c "source /dev/null && eval 'echo \$BASHPID; read -r -t 20 line' <&3 && pwd -P >| /dev/null"
+/bin/bash -c 'source /dev/null; echo "$BASHPID"; read -r -t 20 line <&3' &
+/bin/bash -c "source /dev/null && eval 'echo \$BASHPID; echo \$BASHPID >&4; read -r -t 20 line' <&3 && pwd -P >| /dev/null" 4>&1 >"$HOME/task.output"
 "#,
     );
     let mut item = tree.item("claude");
@@ -190,10 +191,16 @@ read -r -t 20 start || exit 1
     let tx = dir.join("transcript.jsonl");
     std::fs::write(&tx, "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Start the wait.\"}}\n").unwrap();
     item.known_transcript = Some(tx.display().to_string());
+    let output = dir.join("task.output");
     let mut shell = None;
     let rows = inspect_items_with(std::slice::from_ref(&item), tree.places(), |cli, path| {
         writeln!(tree.root.stdin.as_mut().unwrap(), "go").unwrap();
-        shell = Some(tree.ready_pid());
+        // The CLI helper and the task can start in either order. Both
+        // announce themselves, but only the task writes to the file.
+        let ready = [tree.ready_pid(), tree.ready_pid()];
+        let task = std::fs::read_to_string(&output).unwrap().trim().parse::<i32>().unwrap();
+        assert!(ready.contains(&task));
+        shell = Some(task);
         let mut f = OpenOptions::new().append(true).open(&tx).unwrap();
         writeln!(f, "{{\"type\":\"assistant\",\"message\":{{\"id\":\"m1\",\"stop_reason\":\"end_turn\",\"content\":[{{\"type\":\"text\",\"text\":\"Waiting\"}}]}}}}").unwrap();
         read_transcript(cli, path)
@@ -203,7 +210,12 @@ read -r -t 20 start || exit 1
     assert_eq!(r.last_message.as_deref(), Some("Waiting"));
     assert_eq!(r.background_shells.len(), 1, "{r:?}");
     assert_eq!(Some(r.background_shells[0].pid), shell);
-    assert_eq!(r.background_shells[0].cmd, "echo $BASHPID; read -r -t 20 line");
+    let task = &r.background_shells[0];
+    assert_eq!(task.cmd, "echo $BASHPID; echo $BASHPID >&4; read -r -t 20 line");
+    assert_eq!(task.kind, "task");
+    assert_eq!(task.output.as_deref().map(Path::new), Some(output.as_path()));
+    let wrote = output.metadata().unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap();
+    assert_eq!(task.last_wrote_ms, Some(wrote.as_millis() as u64));
     assert_eq!(r.waiting_on, Some("own_run"));
 
     // Both reads of the children files missed the shell. The separate

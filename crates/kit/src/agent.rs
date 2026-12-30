@@ -231,7 +231,7 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
             // filename. A client may use the value to check its next edit.
             value: match n.role {
                 "PasswordInput" => None,
-                "TextInput" | "Cell" => n.value.as_ref().filter(|v| !v.is_empty()).map(ToString::to_string),
+                "TextInput" | "MultilineTextInput" | "Cell" => n.value.as_ref().filter(|v| !v.is_empty()).map(ToString::to_string),
                 _ => text(&n.value),
             },
             detail: if password { None } else { text(&n.detail) },
@@ -1119,7 +1119,14 @@ mod tests {
 
             fn body(&mut self, cx: &mut Cx<Self>) -> Element {
                 let bar = MenuBar::of(self, cx, |_, _| vec![Menu::new("Tickets").item("Show Ticket", "show-ticket")]);
-                div().size_full().flex().flex_col().child(bar).child(TextControl::new(cx, &self.0)).child(div().h(px(25.)).agent("PasswordInput", "Passcode").agent_value("private test value"))
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(bar)
+                    .child(TextControl::new(cx, &self.0))
+                    .child(div().h(px(25.)).agent("MultilineTextInput", "Notes").agent_value("\t \n\n"))
+                    .child(div().h(px(25.)).agent("PasswordInput", "Passcode").agent_value("private test value"))
             }
         }
 
@@ -1135,7 +1142,7 @@ mod tests {
         let _program = Lint::new();
         let _listener = commands::listen(answer).unwrap();
         let pid = std::process::id();
-        let window = crate::open_window(WindowOptions::new("Travel plans", 400., 280.), |cx| Form(text_field(cx, |f| f.name("Destination").with_text("Canberra"))));
+        let window = crate::open_window(WindowOptions::new("Travel plans", 400., 280.), |cx| Form(text_field(cx, |f| f.name("Destination").with_text("  Canberra  "))));
         let visible = |title: &str| trees().iter().any(|t| t.title == title);
         on(&window, |cx| {
             cx.headless_active(true);
@@ -1152,7 +1159,10 @@ mod tests {
         assert_eq!(passwords.len(), 2);
         assert!(passwords.iter().all(|n| n.value.is_none() && n.detail.is_none()));
         assert!(on(&window, |cx| tree(cx).nodes.iter().all(|n| n.role != "PasswordInput" || n.value.is_none())).unwrap());
-        let field = shown.nodes.iter().find(|n| n.name.as_deref() == Some("Destination")).unwrap().id;
+        let field = shown.nodes.iter().find(|n| n.name.as_deref() == Some("Destination")).unwrap();
+        assert_eq!(field.value.as_deref(), Some("  Canberra  "));
+        assert!(shown.nodes.iter().any(|n| n.role == "MultilineTextInput" && n.value.as_deref() == Some("\t \n\n")));
+        let field = field.id;
         assert!(commands::focus(pid, field));
         assert_eq!(invoke("show-ticket".into(), None, None), Some(InvocationResult::Handled(true)));
         assert!(!menus(None).entries.is_empty());

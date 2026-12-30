@@ -85,7 +85,10 @@ def programs(packages, repo, manifest=None, workspace=False, jobs=None):
     for p in packages:
         args += ["-p", p]
     try:
-        built = runpy.run_path(repo / "tools/dev/dev-build")["test_artifacts"](args)
+        tool = runpy.run_path(repo / "tools/dev/dev-build")
+        root = (repo / manifest).parent if manifest else repo
+        args.extend(tool["test_features"](root, None if workspace else packages))
+        built = tool["test_artifacts"](args)
     except subprocess.CalledProcessError:
         sys.exit(2)
     found = []

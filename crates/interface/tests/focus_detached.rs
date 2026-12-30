@@ -15,10 +15,12 @@ impl View for Pane {
 
     fn body(&mut self, _: &mut Cx<Self>) -> Element {
         let heard = self.0.clone();
-        let [down, drag, up, outside] = std::array::from_fn(|_| heard.clone());
+        let [down, drag, up, outside, enter] = std::array::from_fn(|_| heard.clone());
         div()
             .size_full()
             .focusable()
+            .default_key()
+            .on_click(move |_, _| enter.send("open").unwrap())
             .on_key_down(move |_, _| heard.send("pane").unwrap())
             .on_window_mouse_down(move |_, _| down.send("down").unwrap())
             .on_drag_move(move |_, _| drag.send("drag").unwrap())
@@ -97,6 +99,22 @@ fn a_retained_view_taken_out_of_its_window_gives_up_the_keyboard() {
     assert_eq!(press("down"), ["capture", "fallback", "bubble"], "the fallback takes the keyboard");
     place(Some(0));
     assert_eq!(press("down"), ["capture", "fallback", "bubble"], "the fallback keeps the keyboard when the pane is shown again");
+
+    assert_eq!(press("enter"), ["capture", "fallback", "bubble", "open"], "Return invokes the visible default button");
+    // An unselected tab keeps its children in the tree for layout.
+    window.update(|v, cx| v.pane.focus(cx));
+    assert_eq!(press("down"), ["capture", "pane", "bubble"], "the pane has the keyboard before the tab changes");
+    window.update(|v, cx| {
+        v.hidden = true;
+        cx.invalidate();
+    });
+    assert_eq!(press("down"), ["capture", "fallback", "bubble"], "the invisible page took the first key");
+    assert_eq!(press("enter"), ["capture", "fallback", "bubble"], "Return invoked an invisible page's default button");
+    window.update(|v, cx| {
+        v.hidden = false;
+        cx.invalidate();
+    });
+    assert_eq!(press("down"), ["capture", "fallback", "bubble"], "the returning page took the keyboard back");
 
     let drag = || {
         let (tx, rx) = mpsc::channel();

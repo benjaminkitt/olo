@@ -176,6 +176,11 @@ fn an_idle_password_field_stops_after_the_last_whole_dot() {
     window.close();
 }
 
+fn set_active<V: View>(window: &WindowHandle<V>, active: bool) {
+    crate::lint::drawn(window, move |cx| cx.headless_active(active));
+    crate::lint::until_drawn(window, "the editor to change activation", move |_, cx| cx.is_window_active() == active);
+}
+
 #[test]
 fn the_caret_leaves_the_first_letter_of_an_empty_fields_hint_visible() {
     use crate::{lint, review, style};
@@ -183,6 +188,7 @@ fn the_caret_leaves_the_first_letter_of_an_empty_fields_hint_visible() {
     let _lint = lint::Lint::new();
     let window = crate::open_window(crate::WindowOptions::new("Rename Tab", 180., 28.), |cx| Form { field: text_field(cx, |f| f.name("Name").hint("olo-rex")), changes: 0 });
     let ink = style::c(crate::theme::palette().navigation_base);
+    set_active(&window, true);
     on(&window, Instant::now() + lint::DRAWN_GUARD, |form, cx| form.field.focus(cx));
     for scale in [1., 1.25, 1.5, 1.75, 2.] {
         lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
@@ -205,6 +211,7 @@ fn an_empty_field_shortens_its_hint_only_while_the_caret_needs_room() {
     const SHORT: &str = "Find";
     let _lint = lint::Lint::new();
     let window = crate::open_window(crate::WindowOptions::new("Fonts", 280., 28.), |cx| Form { field: text_field(cx, |f| f.name("Font search").hint(FULL).compact_hint(SHORT)), changes: 0 });
+    set_active(&window, true);
     for scale in [1., 1.25, 1.5, 1.75, 2.] {
         lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
         lint::until_drawn(&window, "the search field's scale", move |_, cx| cx.scale_factor() == scale);
@@ -242,6 +249,7 @@ fn the_caret_fits_after_the_last_right_aligned_digit() {
         changes: 0,
     });
     let deadline = Instant::now() + lint::DRAWN_GUARD;
+    set_active(&window, true);
     on(&window, deadline, |form, cx| form.field.focus(cx));
     for scale in [1., 1.25, 1.5, 1.75, 2.] {
         lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
@@ -479,8 +487,18 @@ fn an_input_method_replaces_whole_letters_round_the_caret() {
     // An empty edit adds neither a notification nor an undo step.
     assert_eq!(replaced(2, 0, 0, ""), "Ao");
     assert_eq!(on(&window, deadline, |form, _| form.changes), 3);
-    on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.undo_step(cx)));
-    assert_eq!(on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned()), "Aøé");
+    // Insertions form one word. The earlier replacement keeps its own Undo step.
+    on(&window, deadline, |_, cx| {
+        for letter in ["r", "t", "a"] {
+            cx.headless_text_input(TextInputEvent::ReplaceSurrounding { before: 0, after: 0, text: letter.into() });
+        }
+    });
+    let text = || on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned());
+    assert_eq!(text(), "Aorta");
+    on(&window, deadline, |form, cx| form.field.update(cx, TextField::undo_step));
+    assert_eq!(text(), "Ao");
+    on(&window, deadline, |form, cx| form.field.update(cx, TextField::undo_step));
+    assert_eq!(text(), "Aøé");
     window.close();
 }
 
@@ -612,7 +630,8 @@ fn a_shown_secret_stays_out_of_the_input_method_and_leaves_the_clipboard() {
         Form { field, changes: 0 }
     });
     on(&private, deadline, |form, cx| form.field.focus(cx));
-    on(&private, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert(CUT.into())));
+    on(&private, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert(SECRET.into())));
+    on(&private, deadline, |_, cx| cx.headless_text_input(TextInputEvent::ReplaceSurrounding { before: SECRET.len(), after: 0, text: CUT.into() }));
     for key in ["ctrl-a", "ctrl-c", "ctrl-x", "ctrl-z"] {
         press(&private, key);
     }
@@ -695,6 +714,53 @@ fn a_shown_secret_stays_out_of_the_input_method_and_leaves_the_clipboard() {
         std::thread::sleep(Duration::from_millis(20));
     }
     field.close();
+}
+
+#[test]
+fn typing_over_a_selection_undoes_the_whole_word() {
+    let _lint = crate::lint::Lint::new();
+    let deadline = Instant::now() + crate::lint::DRAWN_GUARD;
+    let window = crate::open_window(crate::WindowOptions::new("Find", 240.0, 80.0), |cx| Form { field: text_field(cx, |f| f.with_text("blue")), changes: 0 });
+    on(&window, deadline, |form, cx| {
+        form.field.focus(cx);
+        form.field.update(cx, |f, cx| f.select_all_text(cx));
+    });
+    let type_word = |word: &'static str| {
+        on(&window, deadline, move |_, cx| {
+            for c in word.chars() {
+                cx.headless_text_input(TextInputEvent::Insert(c.to_string()));
+            }
+        });
+    };
+    let step = |key: &'static str| {
+        on(&window, deadline, move |_, cx| cx.headless_key(key)).recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+        on(&window, deadline, |form, cx| {
+            let f = form.field.read(cx);
+            (f.text().to_owned(), f.selection())
+        })
+    };
+
+    type_word("violet");
+    assert_eq!(step("ctrl-z"), ("blue".into(), 0..4));
+    assert_eq!(step("ctrl-shift-z"), ("violet".into(), 6..6));
+    step("ctrl-z");
+
+    // Paste and an app's own edit each take one step, even for one letter.
+    for paste in [true, false] {
+        on(&window, deadline, move |form, cx| form.field.update(cx, |f, cx| if paste { f.insert("v", cx) } else { f.replace_all("v", cx) }));
+        type_word("iolet");
+        assert_eq!(step("ctrl-z"), ("v".into(), 1..1));
+        assert_eq!(step("ctrl-z"), ("blue".into(), 0..4));
+    }
+
+    // A replacement starts a new step even where the previous typing ended.
+    on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.set_selection(0..0, cx)));
+    type_word("x");
+    on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.set_selection(1..5, cx)));
+    type_word("紫苑");
+    assert_eq!(step("ctrl-z"), ("xblue".into(), 1..5));
+    assert_eq!(step("ctrl-z"), ("blue".into(), 0..0));
+    window.close();
 }
 
 /// Undo cancels a composition and leaves earlier edits in place.
@@ -868,4 +934,90 @@ fn multiline_highlighting_follows_input_and_excludes_composition() {
     on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert("FROM towns".into())));
     assert_eq!(*seen.lock().unwrap(), "SELECT '東京'\nFROM towns");
     window.close();
+}
+
+struct Editor {
+    field: Child<TextField>,
+    open: bool,
+}
+
+impl View for Editor {
+    type Message = ();
+
+    fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        use olo_interface::IntoElement as _;
+        if self.open { crate::widgets::TextControl::new(cx, &self.field).into_element() } else { olo_interface::div().into_element() }
+    }
+}
+
+#[test]
+fn a_background_window_hides_the_fields_ring_and_caret_without_moving_the_insertion_point() {
+    use crate::{lint, review, style};
+
+    let _lint = lint::Lint::new();
+    for multiline in [false, true] {
+        let window = crate::open_window(crate::WindowOptions::new("Editor", 180., 56.), move |cx| {
+            let field = text_field(cx, |f| {
+                let f = f.name("Name").with_text("abc");
+                if multiline { f.multiline(false) } else { f }
+            });
+            Editor { field, open: true }
+        });
+        window.update(|editor, cx| {
+            editor.field.focus(cx);
+            editor.field.update(cx, |field, cx| field.set_selection(1..1, cx));
+        });
+        for active in [true, false, true] {
+            set_active(&window, active);
+            let (focus, selection, ring, caret) = lint::drawn(&window, |cx| {
+                let (focus, selection) = cx.update_main_view(|editor: &mut Editor, cx| (editor.field.is_focused(cx), editor.field.read(cx).selection())).unwrap();
+                let p = crate::theme::palette();
+                let fills = review::drawn_fills(cx);
+                let color = |c| {
+                    let c = style::c(c);
+                    [c.h, c.s, c.l, c.a]
+                };
+                let ring = fills.iter().any(|f| f.color == color(p.keyboard_navigation) && f.rect.width() > 90.);
+                let caret = fills.iter().any(|f| f.color == color(p.navigation_base) && f.rect.height() > 5. && f.rect.left() > 4. && f.rect.right() < 90.);
+                (focus, selection, ring, caret)
+            });
+            assert!(focus);
+            assert_eq!(selection, 1..1);
+            assert_eq!((ring, caret), (active, active), "active {active}, multiline {multiline}");
+        }
+        window.close();
+    }
+}
+
+#[test]
+fn closing_a_form_gives_up_text_focus_before_the_next_keystroke() {
+    use crate::lint;
+    let _lint = lint::Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Editor", 180., 56.), |cx| Editor { field: text_field(cx, |f| f.name("Name").with_text("abc")), open: true });
+    let status = || {
+        lint::drawn(&window, |cx| {
+            cx.update_main_view(|editor: &mut Editor, cx| {
+                let field = editor.field.read(cx);
+                (editor.field.is_focused(cx), field.is_focused(), field.text().to_owned())
+            })
+            .unwrap()
+        })
+    };
+    window.update(|editor, cx| editor.field.focus(cx));
+    lint::drawn(&window, |cx| cx.headless_key("x->x")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+    assert_eq!(status(), (true, true, "abcx".to_owned()));
+    window.update(|editor, cx| {
+        editor.open = false;
+        cx.invalidate();
+    });
+    let closed = status();
+    lint::drawn(&window, |cx| cx.headless_key("y->y")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+    window.update(|editor, cx| {
+        editor.open = true;
+        cx.invalidate();
+    });
+    let returned = status();
+    window.close();
+    assert_eq!(returned, (false, false, "abcx".to_owned()));
+    assert_eq!(closed, (false, false, "abcx".to_owned()));
 }

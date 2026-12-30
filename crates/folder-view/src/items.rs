@@ -924,16 +924,17 @@ impl Rename {
         self.element_within(cx, l, origin, None)
     }
 
-    /// The same, its right edge at `right` at most (a list's cell: a
-    /// longer name scrolls in it).
+    /// Keep the field in its cell. Centered icon names have the same
+    /// room on both sides. A longer name scrolls inside the field.
     pub fn element_within(&self, cx: &WindowCx, l: &ItemLayout, origin: Point<Pixels>, right: Option<Pixels>) -> Element {
         use olo_kit::{IntoElement as _, ParentElement as _, Styled as _};
         let text = self.text(cx);
         let measure = if text.is_empty() { "M".to_owned() } else { text };
         let w = style::text_width(measure, style::PLAIN_SIZE, name_font(self.link));
         let f = l.field(w);
-        let f_right = right.map_or(f.right(), |r| f.right().min(r).max(f.left()));
-        let r = Bounds::from_corners(point(snap(f.left()), snap(f.top())), point(snap(f_right), snap(f.bottom())));
+        let left = right.filter(|_| l.centred).map_or(f.left(), |r| f.left().max(l.x - (r - l.x)));
+        let right = right.map_or(f.right(), |r| f.right().min(r).max(left));
+        let r = Bounds::from_corners(point(snap(left), snap(f.top())), point(snap(right), snap(f.bottom())));
         let frame = olo_kit::canvas(move |g, b| {
             let p = olo_kit::theme::palette();
             style::fill_rect(g, b, style::c(p.document_background));
