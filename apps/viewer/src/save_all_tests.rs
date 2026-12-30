@@ -119,6 +119,85 @@ fn screenshot_edit_checks_the_movie_it_opens_after_the_lookup() {
 }
 
 #[test]
+fn screenshot_play_checks_the_file_across_a_replacement_and_reload() {
+    if !own_program("screenshot_play_checks_the_file_across_a_replacement_and_reload") {
+        return;
+    }
+    use olo_protocol::notifications::FileId;
+    let ended = viewer();
+    let scratch = crate::test_dir::new("play-receipt-");
+    let dir = scratch.path().canonicalize().unwrap();
+    let play = |path: &Path, id: FileId| {
+        let path = path.to_owned();
+        hub(move |h| {
+            h.handle_args(&["--play".to_owned(), format!("--saved-recording={id}"), path.to_str().unwrap().to_owned()], None);
+            h.docs.iter().find(|d| d.path == path).map(|d| d.window.clone())
+        })
+        .expect("Viewer ignored the selected recording")
+    };
+    let wait = |window: &WindowHandle<Doc>, expected: &str| {
+        let (send, received) = mpsc::channel();
+        olo_kit::lint::until_drawn(window, "the checked preview", move |d, cx| {
+            let kind = match &d.content {
+                Content::Failed(_) => "refused",
+                Content::Other(p) if p.read(cx).failed() => "refused",
+                Content::Other(p) if p.read(cx).is_image() => "picture",
+                Content::Other(p) if p.read(cx).is_video() => "video",
+                _ => return false,
+            };
+            send.send((kind, d.video_edit.is_some() || d.opening_video)).unwrap();
+            true
+        });
+        assert_eq!(received.recv_timeout(HANG_GUARD).unwrap(), (expected, false));
+    };
+
+    // A recording can have a different extension after a rename.
+    let movie = dir.join("Movie.gif");
+    video_fixture(&movie);
+    let first = play(&movie, FileId::of(&movie).unwrap());
+    wait(&first, "video");
+    let path = dir.join("Screen Recording.gif");
+    picture_fixture(&path);
+    let receipt = FileId::of(&path).unwrap();
+    let picture = play(&path, receipt);
+    wait(&picture, "picture");
+
+    // Restore the state Viewer actually saved, as the next version does.
+    let state = olo_kit::lint::drawn(&picture, |cx| cx.update_main_view(|d: &mut Doc, cx| d.save_state(cx).unwrap()).unwrap());
+    let saved: SavedDoc = serde_json::from_str(&state).unwrap();
+    picture.close();
+    let until = std::time::Instant::now() + HANG_GUARD;
+    while picture.is_open() {
+        assert!(std::time::Instant::now() < until, "the picture did not close before reload");
+        std::thread::yield_now();
+    }
+    let next = dir.join("Another.gif");
+    picture_fixture(&next);
+    std::fs::rename(&next, &path).unwrap();
+    let restored = hub(move |h| {
+        h.open_file_as(saved.file, None, Some(saved.speed), saved.shown);
+        h.docs.last().unwrap().window.clone()
+    });
+    wait(&restored, "refused");
+
+    // An earlier Play request arriving in an already open Viewer must
+    // also reject the replacement, even if it has the same dimensions.
+    let old = dir.join("Reused.mp4");
+    std::fs::copy(&movie, &old).unwrap();
+    let former = FileId::of(&old).unwrap();
+    std::fs::copy(&movie, &next).unwrap();
+    std::fs::rename(&next, &old).unwrap();
+    let current = opened(&old);
+    wait(&current, "video");
+    play(&old, former);
+    assert_eq!(answer_alert("“Reused.mp4” changed outside this window.", "OK"), 1);
+    current.close();
+    restored.close();
+    first.close();
+    ended.recv_timeout(HANG_GUARD).unwrap();
+}
+
+#[test]
 fn a_slow_watch_does_not_prevent_quitting_viewer() {
     if !own_program("a_slow_watch_does_not_prevent_quitting_viewer") {
         return;

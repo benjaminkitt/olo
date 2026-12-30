@@ -47,6 +47,7 @@ use olo_preview::{
     edit::{self, EditEvent, Editor, Op, SaveWhy},
     kit::{PreviewEvent, PreviewView, VideoZoom},
 };
+use olo_protocol::notifications::FileId;
 use serde::{Deserialize, Serialize};
 
 use crop::CropFrame;
@@ -432,6 +433,12 @@ struct Doc {
     /// The file as it was when it was last loaded, where what shows it
     /// doesn't say which it read ([`Doc::shown_file`]).
     loaded_as: Option<files::Identity>,
+    /// The same lookup as loaded_as. Only use this for a preview whose
+    /// decoder confirms that it read that file.
+    loaded_id: Option<FileId>,
+    /// The recording selected in Screenshot. Keep checking it if the
+    /// directory changes or this window returns after an upgrade.
+    recording: Option<FileId>,
     /// The file is being looked at on a thread, for a load ([`Doc::found`])
     /// or as the disk told of a change to it ([`Doc::is_now`]), and whether
     /// it has told of another since.
@@ -586,6 +593,14 @@ struct Shown {
     /// reload in place every window went back to its document's size.)
     #[serde(default)]
     size: Option<(f32, f32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recording: Option<SavedRecording>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+struct SavedRecording {
+    id: FileId,
+    edit: bool,
 }
 
 /// What one window keeps (`View::save_state`).
@@ -760,7 +775,23 @@ impl Hub {
     /// [`Self::open_file`], shown as it was (after an upgrade in place).
     fn open_file_as(&mut self, path: PathBuf, edit: Option<EditRequest>, speed: Option<f64>, shown: Shown) {
         self.docs.retain(|d| d.window.is_open());
+        let edit = shown.recording.filter(|r| r.edit).map(|r| EditRequest::Recording(r.id)).or(edit);
         if let Some(doc) = self.docs.iter().find(|d| d.path == path) {
+            if let Some(request) = shown.recording.filter(|r| !r.edit) {
+                doc.window.update(move |d, cx| {
+                    if d.path != path {
+                        return;
+                    }
+                    let displayed = matches!(&d.content, Content::Other(p) if d.loaded_as.is_some() && p.read(cx).shown_file() == d.loaded_as);
+                    if displayed && d.loaded_id == Some(request.id) {
+                        d.recording = Some(request.id);
+                        cx.activate_window();
+                    } else {
+                        d.error(olo_kit::tr!("“{}” changed outside this window.", file_name(&path)), cx);
+                    }
+                });
+                return;
+            }
             olo_kit::raise(Some(&doc.window));
             if let Some(edit) = edit {
                 doc.window.messenger().send(DocMsg::EditVideo(edit));
@@ -818,10 +849,12 @@ impl Hub {
         if args.iter().any(|a| a.starts_with("--saved-recording")) {
             let _hold = olo_kit::expect_window();
             if let [flag, receipt, path] = args
-                && flag == "--edit" && Path::new(path).is_absolute()
-                && let Some(id) = receipt.strip_prefix("--saved-recording=").and_then(olo_protocol::notifications::FileId::parse)
+                && matches!(flag.as_str(), "--edit" | "--play")
+                && Path::new(path).is_absolute()
+                && let Some(id) = receipt.strip_prefix("--saved-recording=").and_then(FileId::parse)
             {
-                self.open_file_as(path.into(), Some(EditRequest::Recording(id)), None, Shown::default());
+                let recording = Some(SavedRecording { id, edit: flag == "--edit" });
+                self.open_file_as(path.into(), None, None, Shown { recording, ..Shown::default() });
             }
             return;
         }
@@ -933,6 +966,8 @@ impl Doc {
             pad: None,
             resize: None,
             loaded_as: None,
+            loaded_id: None,
+            recording: shown.recording.map(|r| r.id),
             looking: None,
             missed: false,
             act_waits: None,
@@ -979,8 +1014,10 @@ impl Doc {
         }
         (self.on_disk, self.loaded_as, self.looking, self.missed) = (None, None, Some(false), false);
         self.read_as = None;
+        self.loaded_id = None;
         self.act_document_changed(cx);
         if path != self.path {
+            self.recording = None;
             self.pending_edit = None;
             self.close_after_copy = false;
         }
@@ -1003,7 +1040,7 @@ impl Doc {
         // last file's worker never reaches this one's view.)
         self.load_id += 1;
         self.opening_video = false;
-        if is_pdf(&path) && !matches!(self.pending_edit, Some(EditRequest::Recording(_))) {
+        if is_pdf(&path) && self.recording.is_none() && !matches!(self.pending_edit, Some(EditRequest::Recording(_))) {
             let tx = pdfwork::start(path.clone(), pdf_messages(to.clone(), self.load_id, &path));
             // (The page it was on before an upgrade in place, once.)
             let page = std::mem::take(&mut self.start_page);
@@ -1063,6 +1100,7 @@ impl Doc {
     fn found(&mut self, meta: Option<&std::fs::Metadata>, cx: &mut Cx<Self>) {
         self.on_disk = meta.map(files::Identity::of);
         self.loaded_as = meta.filter(|meta| meta.is_file()).map(files::Identity::of);
+        self.loaded_id = meta.filter(|meta| meta.is_file()).map(FileId::of_meta);
         if self.looking.take() == Some(true) {
             cx.send(DocMsg::OnDisk(vec![self.path.clone()]));
         }
@@ -1076,9 +1114,9 @@ impl Doc {
                 // in place, once.)
                 let page = std::mem::take(&mut self.start_page);
                 let (focus, view_only) = (self.focus.clone(), self.shared.view_only);
-                let edit = self.pending_edit;
+                let recording = self.recording.map(EditRequest::Recording).or(self.pending_edit);
                 let preview = cx.new_view(|cx| {
-                    let mut p = if let Some(request @ EditRequest::Recording(_)) = edit {
+                    let mut p = if let Some(request @ EditRequest::Recording(_)) = recording {
                         let path = item.path.clone();
                         PreviewView::recording(item, generation, move |meta| request.check(&path, meta), cx)
                     } else {
@@ -1528,6 +1566,8 @@ impl Doc {
         let Some(save) = self.writing.take_if(|save| save.id == id) else { return };
         let adopted = adopted && !matches!(save.target, SaveTarget::Copy(_));
         if adopted || self.path == to {
+            self.recording = None;
+            self.loaded_id = None;
             self.on_disk = identity;
             self.read_as = identity;
         }
@@ -3175,6 +3215,7 @@ impl View for Doc {
             _ => self.speed,
         };
         let shown = Shown {
+            recording: self.recording.map(|id| SavedRecording { id, edit: self.pending_edit.is_some() || self.opening_video }),
             page: match &self.content {
                 Content::Pdf(v) => v.read(cx).current_page,
                 Content::Other(p) => p.read(cx).pages_shown().map_or(0, |(_, at)| at),

@@ -111,12 +111,17 @@ pub fn video(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
     video_from(path, cancel, open_held_regular_file(path)?, false)
 }
 
-/// Screenshot can save an MP4 with any extension. Check the receipt
-/// before the poster or player reads a byte from the opened file.
+/// Screenshot can save a GIF or an MP4 under another extension.
+/// Verify the opened file before reading its format or its contents.
 #[cfg(feature = "kit")]
 pub(crate) fn recording(path: &Path, cancel: &Arc<AtomicBool>, check: impl FnOnce(&std::fs::Metadata) -> Result<(), String>) -> Result<Update, String> {
     let (file, metadata, entry) = open_held_regular_file(path)?;
     check(&metadata)?;
+    use std::os::unix::fs::FileExt as _;
+    let mut signature = [0; 6];
+    if file.read_exact_at(&mut signature, 0).is_ok() && matches!(&signature, b"GIF87a" | b"GIF89a") {
+        return crate::load::recording_gif(file, &metadata, path);
+    }
     video_from(path, cancel, (file, metadata, entry), true)
 }
 
