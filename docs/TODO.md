@@ -19654,7 +19654,7 @@ spaces when another filter changes. Four tests, each failing on main
   an idle host. Consider a balloon device with free page reporting
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
-- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#221`/`#241`: avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops. (f) Armada/Pins/Activity/Host Files/Tracker/Watch: review linear `seqs` scans and share `HashSet` in automatic Look/flush.
+- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#241`. On an Intel and NVIDIA laptop, check that startup, scrolling and video on the Intel desktop leave `/dev/nvidia0` closed. Verify GPU buffer sharing on each desktop GPU and compare scrolling CPU use on release builds. (f) Armada/Pins/Activity/Host Files/Tracker/Watch: review linear `seqs` scans and share `HashSet` in automatic Look/flush.
 - **Jato release checks (P3).** Check stale `.rmeta` timestamps
   when switching `JATO_DISABLE=1` on and off. The test runner
   strips this variable for release checks. If a large diagnostic
@@ -20320,13 +20320,6 @@ spaces when another filter changes. Four tests, each failing on main
   in German marks the same icon in both, 21 points high in a 94 point
   band, with no errors. Find what it marks, and fix the icon or the
   lint.
-- **Repeat the populated-home check for desktop tests (P3).** The
-  individual checks now use private folders. Run `tools/dev/stay-home
-  --populated` on `olo-todo`, `olo-styled-edit`, `app_server`,
-  `smithay`, `olo-session`, `olo-rex` and `olo-rex-client`. Check for
-  pictures or Mesa shaders in the account's cache, `olo-state` or
-  bridge sockets in its runtime folder and writes beside a read-only
-  program. Keep the long `TMPDIR` case for Armada's socket paths.
 - **Account Pool comparison.** Compare model, quota and reset time
   with Antigravity on the same computer when a live comparison is
   available. Retain checks for existing status settings and creating
@@ -32061,6 +32054,36 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Browser’s Vulkan driver search.**~~ When the desktop names an
+  Intel GPU, Browser asks the Vulkan loader to skip NVIDIA’s standard
+  driver manifests for Ladybird. A private test checked which driver
+  libraries the loader opened. It used stand-ins for the drivers.
+- ~~**Tests in a populated home folder.**~~ To-Do, StyledEdit,
+  app_server, Smithay, Session, Rex and its client all ran with
+  existing settings and a long temporary path. No test left pictures,
+  shaders, state or sockets in the account folders. The repeat run
+  for Rex passed 1,094 tests and skipped 36. Its keyboard tests now
+  wait for the active pane to get focus.
+- ~~**Agent Screen checks.**~~ Screen History tests now read the
+  counts beside the Result menu choices and check both counts after
+  replacing a history. They distinguish a real action at time zero
+  from a blank file. A workspace test checks both the translated
+  alert and the two reasons the service returns.
+- ~~**Rex instructions for agents.**~~ The generated instructions
+  name the sending host’s permission and explain when a child needs
+  `--desktop inherit`. The private checks included LF and CRLF
+  copies of the instructions.
+- ~~**Clashing test runs.**~~ The desktop and Rex tests keep their
+  own pictures, homes and menu sockets. The slow-link test removes
+  only containers and networks it created. A private keyring test
+  refuses an occupied directory and leaves a replacement alone.
+  Two simultaneous `fixture-home` runs in the same directory produced
+  one sample home and one refusal. Both runs succeeded when each
+  chose its own folder.
+- ~~**Incomplete memory reports.**~~ `memhist` publishes a report
+  after writing its last line. The old reader could miss a batch
+  of allocations if the writer took more than 200 milliseconds.
 
 - ~~**Claude Code’s warning when auto mode cannot check actions.**~~
   Armada waits for a person and keeps the warning out of the reply.
