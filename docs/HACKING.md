@@ -51419,6 +51419,13 @@ agents through the night, could not move to it.
     `id%3AKEY`. The desktop can also resolve a unique host label.
     If several Olo desktops are attached, set `REX_CLIENT` to the
     client ID from `rex client ls --json`.
+    A bare block ID must identify one pane across this server's
+    sessions. The target list omits ambiguous addresses and keeps the
+    sessions. Before each write, the receiving service checks the
+    window, pane, process ID and coding program. Updated desktops also
+    send the expected program in `tell-routed`, since a different
+    program can take over the same process ID. Earlier versions omit
+    or ignore that field.
   - The sending host needs **Control Rex windows and panes** to list
     targets or send to another host. A child also needs
     `--desktop inherit`. The same rules apply to replies. Minders

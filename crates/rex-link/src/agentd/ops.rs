@@ -2073,28 +2073,37 @@ impl Service {
             }
             first
         };
-        let (session, block) = if routed {
+        let (session, window, block) = if routed {
             let (Some(sid), Some(wid), Some(bid)) = (raw["session"].as_str(), raw["window"].as_str(), raw["block"].as_str()) else { return stale() };
-            if !same_block(bid, &to.block) || child.as_ref().is_some_and(|e| e.session_id != sid || e.window_id != wid) {
+            if !same_block(bid, &to.block) {
                 return stale();
             }
             if !self.tell_window(sid, wid, bid).await {
                 return stale();
             }
-            (sid.to_owned(), bid.to_owned())
-        } else if let Some(e) = &child {
-            (e.session_id.clone(), e.block_id.clone())
+            (sid.to_owned(), wid.to_owned(), bid.to_owned())
         } else {
+            // A bare address has no session. A cached match, even a registered
+            // child, cannot rule out a second match or a move since the last view.
             let mut found = None;
-            for candidate in [to.block.clone(), to.block.trim_start_matches("block:").to_owned()] {
-                if let Some(session) = self.session_of_block(&candidate).await {
-                    found = Some((session, candidate));
-                    break;
+            let Ok(sessions) = self.session_ids().await else { return stale() };
+            for sid in sessions {
+                let Ok(view) = self.read_inventory(&sid).await else { return stale() };
+                for (block, window) in view.blocks {
+                    if same_block(&block, &to.block) {
+                        if found.is_some() {
+                            return err("more than one pane has that block ID on this Rex server".into(), 69);
+                        }
+                        found = Some((sid.clone(), window, block));
+                    }
                 }
             }
             let Some(at) = found else { return err(format!("there is no pane `{}` on this Rex server", to.block), 1) };
             at
         };
+        if child.as_ref().is_some_and(|e| e.session_id != session || e.window_id != window) {
+            return stale();
+        }
         if !routed && caller.block.as_deref().is_some_and(|mine| same_block(mine, &block)) {
             return err("that reference is your own pane's".into(), 2);
         }
@@ -2105,10 +2114,16 @@ impl Service {
         if child.as_ref().and_then(|e| e.cli.screen_agent()).is_some_and(|kind| kind != program.1) || (routed && raw["pid"].as_u64() != Some(u64::from(program.0))) {
             return stale();
         }
+        // Desktops from before this check send only the PID.
+        if routed && let Some(expected) = raw.get("program") {
+            if expected.as_str().and_then(AgentCli::parse).and_then(AgentCli::screen_agent) != Some(program.1) {
+                return stale();
+            }
+        }
         let agent = Some(program.1);
         // A pane can move while we wait for the field to clear, even
         // when its foreground process stays the same.
-        let still_here = || async { self.tell_program(&session, &block).await == Some(program) && (!routed || self.tell_window(&session, raw["window"].as_str().unwrap_or_default(), &block).await) };
+        let still_here = || async { self.tell_program(&session, &block).await == Some(program) && self.tell_window(&session, &window, &block).await };
         let write_failed = |e: super::rex::RexErr, action: &str| {
             if matches!(&e, super::rex::RexErr::Api { code, .. } if code != "timeout") {
                 err(format!("Rex refused to {action} in `{name}`'s pane. {e}"), 1)

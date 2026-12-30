@@ -114,6 +114,43 @@ fn connected_agent_targets_and_replies_use_the_host_and_the_whole_pane_id() {
 }
 
 #[test]
+fn agent_targets_keep_sessions_but_skip_ambiguous_panes_on_each_host() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (east, mut local) = hub.test_requests().await;
+        let (west, mut remote) = hub.test_requests().await;
+        install(&hub, &east, &west);
+        let list = async |id: &str| {
+            let call = Delivery::receive(&mut hub.state.lock().unwrap(), "east", &east, &request(id, None)).unwrap().unwrap();
+            let answer = call.send(&hub.state, |req| std::future::ready(sender(&req))).await;
+            serde_json::from_str::<Value>(answer.stdout.as_deref().unwrap()).unwrap()
+        };
+        // Both hosts use the same pane ID, agent name and host label.
+        let original = list("before").await;
+        let east_agents = &original["hosts"][0]["sessions"][1]["agents"];
+        assert_eq!(east_agents.as_array().unwrap().len(), 1);
+        assert_eq!(original["hosts"][1]["sessions"][0]["agents"].as_array().unwrap().len(), 1);
+        assert_ne!(east_agents[0]["reference"], original["hosts"][1]["sessions"][0]["agents"][0]["reference"]);
+        for program in ["bash", "claude"] {
+            {
+                let mut state = hub.state.lock().unwrap();
+                state.hosts.get_mut("west").unwrap().sessions.insert("three".into(), session("three", "same"));
+                let mut pane = BlockRuntime::new(80, 24, &TerminalTheme::default());
+                pane.process = Some(TerminalProcessSnapshot { foreground: Some(olo_rex_client::ProcessInfo { pid: 42, name: program.into(), ..Default::default() }), ..Default::default() });
+                let key = BlockKey { host_key: "west".into(), session_id: "three".into(), block_id: "same".into() };
+                state.blocks.insert(key, Arc::new(Mutex::new(pane)));
+            }
+            let answer = list(program).await;
+            assert_eq!(&answer["hosts"][0]["sessions"][1]["agents"], east_agents);
+            let sessions = answer["hosts"][1]["sessions"].as_array().unwrap();
+            assert_eq!(sessions.len(), 2);
+            assert!(sessions.iter().all(|s| s["agents"] == json!([])), "an ambiguous address was listed beside {program}");
+        }
+        assert!(local.try_recv().is_err() && remote.try_recv().is_err());
+    });
+}
+
+#[test]
 fn a_bridge_message_never_follows_a_replacement_or_a_revoked_grant() {
     let hub = RexHub::test_offline(|_| {});
     hub.rt.block_on(async {
@@ -172,6 +209,38 @@ fn a_bridge_message_never_follows_a_replacement_or_a_revoked_grant() {
         assert!(!pending.send(&hub.state, no_send).await.ok);
         let offline = capture("offline", target).unwrap().send(&hub.state, |r| std::future::ready(sender(&r))).await;
         assert!(!offline.ok && remote.try_recv().is_err());
+    });
+}
+
+#[test]
+fn a_bridged_message_stays_with_the_coding_program_the_desktop_saw() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (east, _local) = hub.test_requests().await;
+        let (west, mut remote) = hub.test_requests().await;
+        install(&hub, &east, &west);
+        let reference = Some("rex-agent://id%3Awest/block:same");
+        for (agent, expected) in [("codex", false), ("claude", true)] {
+            let message = request(agent, reference);
+            let delivery = Delivery::receive(&mut hub.state.lock().unwrap(), "east", &east, &message).unwrap().unwrap();
+            let mut sent = Vec::new();
+            let send = delivery.send(&hub.state, |req| {
+                if req.op == "tell-origin" {
+                    return std::future::ready(sender(&req));
+                }
+                sent.push(req.args);
+                std::future::ready(BridgeResponse { ok: true, ..Default::default() })
+            });
+            let inspect = async {
+                let (_, reply) = tokio::time::timeout(Duration::from_secs(3), remote.recv()).await.unwrap().unwrap();
+                reply.send(json!({"foreground":{"name":agent,"pid":23}})).unwrap();
+            };
+            let (answer, ()) = tokio::join!(send, inspect);
+            assert_eq!((answer.ok, sent.len()), (expected, usize::from(expected)), "{agent}");
+            if expected {
+                assert_eq!(sent[0]["program"], "claude");
+            }
+        }
     });
 }
 
