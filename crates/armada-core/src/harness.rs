@@ -2425,14 +2425,18 @@ pub(crate) struct RestoreTurns {
     pub prompt: bool,
     pub current: RestoreReply,
     pub partial: bool,
-    // A later prompt may already follow the two requests we read.
+    // The next prompt starts at this offset. Leave it for the next reading.
     pub through: u64,
+    pub next_prompt: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RestoreStart {
     Current,
     Previous,
+    // Escape can leave a user row without an answer. A later Stop
+    // belongs to the prompt Claude actually answered.
+    AfterStop,
     // The screen showed work. Either the prompt or its reply can come first.
     Ongoing,
     // How many counted requests still lack their user row.
@@ -2570,8 +2574,9 @@ fn read_claude_page(mut file: &fs::File, range: std::ops::Range<u64>, mut at: Re
                 }
             }
             (RestoreStart::Ongoing, RestoreRow::Prompt) => at = RestoreStart::Previous,
-            (_, RestoreRow::Prompt) if turns.prompt => {
+            (_, RestoreRow::Prompt) if turns.prompt && (origin.1 != RestoreStart::AfterStop || turns.current.finished) => {
                 turns.through = row_start;
+                turns.next_prompt = true;
                 return Ok(turns);
             }
             (_, RestoreRow::Prompt) => {

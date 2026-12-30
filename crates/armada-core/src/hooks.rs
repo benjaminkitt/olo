@@ -787,7 +787,24 @@ impl ArmadaEngine {
                 if let Some(run) = &run {
                     self.conversation_reported(me, report, sender, run);
                 }
-                self.turn_end_handed(me, run.map(|r| r.pty_id))
+                let handed = self.turn_end_handed(me, run.as_ref().map(|r| r.pty_id.clone()));
+                if handed.is_none()
+                    && me.manifest.cli == CliKind::Claude
+                    && matches!(me.state, olo_armada_proto::AgentState::Idle | olo_armada_proto::AgentState::Working)
+                    && let Some(run) = &run
+                    && let Some(session) = report.get("session_id").and_then(Value::as_str)
+                    && me.lineage.conversation_id.as_deref() == Some(session)
+                {
+                    self.with_report_run(&key, run, |m| {
+                        // One return from Working counts one answer. Several
+                        // submissions can finish before the same idle screen.
+                        let several = m.claude_prompt.as_ref().is_some_and(|last| m.prompt.submissions.saturating_sub(last.submissions) > 1);
+                        if !retired() && (matches!(me.state, olo_armada_proto::AgentState::Idle) || several) {
+                            m.claude_stopped_at_prompt(&run.pty_id, session);
+                        }
+                    });
+                }
+                handed
             }
             // (Its turn ended on an API error, in place of `Stop`: nothing to hand over, and
             // its answer ignored. At its account's rate limit, a person's own messages alone

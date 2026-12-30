@@ -977,6 +977,8 @@ struct ClaudeRestore {
     prompt_seen: OnceLock<()>,
     busy_seen: OnceLock<()>,
     idle_watch: Mutex<Option<ClaudeWatch>>,
+    // A Stop between idle readings starts at the previous settled prompt.
+    quiet_stop: bool,
 }
 
 // A prompt or partial row alone has no step yet. A real busy screen
@@ -1040,6 +1042,31 @@ impl ClaudePrompt {
     }
 }
 
+impl RunMarks {
+    /// Claude can finish between two readings of the same idle prompt.
+    /// Keep the last saved file position until this answer is on disk.
+    fn claude_stopped_at_prompt(&mut self, pty_id: &str, session: &str) {
+        let Some(last) = &self.claude_prompt else { return };
+        if !self.hooked || !self.at_rest || self.prompt.restore != Restore::None || last.conversation != session || self.prompt.submissions == last.submissions {
+            return;
+        }
+        let pending = ClaudeRestore {
+            pty_id: pty_id.to_owned(),
+            conversation: last.conversation.clone(),
+            file: last.file.clone().map(OnceLock::from).unwrap_or_default(),
+            submissions: last.submissions,
+            previous: OnceLock::from(PreviousTurn::Settled(last.submissions)),
+            quiet_stop: true,
+            // A late assistant row alone belongs to the preceding prompt.
+            // Require a new user row in the saved range before counting.
+            prefix: OnceLock::from(crate::harness::RestorePrefix { complete: last.file.as_ref().map_or(0, |(_, _, end)| *end), ..Default::default() }),
+            hooked: true,
+            ..Default::default()
+        };
+        self.prompt.restore = Restore::Pending(Some(Arc::new(pending)));
+    }
+}
+
 impl ClaudeRestore {
     fn at_restore(eng: &ArmadaEngine, agent: &StoredAgent, pty_id: &str, submissions: u64, last: Option<&ClaudePrompt>, hooked: bool) -> Option<Self> {
         if agent.manifest.cli != CliKind::Claude {
@@ -1093,7 +1120,9 @@ impl ClaudeRestore {
         // The watcher may have counted the turn before Claude wrote
         // the prompt reported by its hook. An earlier reply still belongs
         // to the older request even if its newline came after Restore.
-        let from = if prefix.awaiting > 0 {
+        let from = if self.quiet_stop {
+            RestoreStart::AfterStop
+        } else if prefix.awaiting > 0 {
             RestoreStart::AwaitingPrompts(prefix.awaiting)
         } else if self.previous.get() == Some(&PreviousTurn::Ongoing) && !prefix.started && !prefix.reply.finished {
             RestoreStart::Ongoing
@@ -4838,6 +4867,7 @@ impl ArmadaEngine {
                         let mut wait_after = None;
                         let mut earlier = None;
                         let mut record_finished = cli == CliKind::Pi && record_turn_end;
+                        let mut another_short_turn = None;
                         let mut previous_preview = None;
                         let working = matches!(prev_state, AgentState::Working);
                         let idle_screen = matches!(next_state, AgentState::Idle);
@@ -4945,6 +4975,11 @@ impl ArmadaEngine {
                                     }
                                 } else if idle_screen {
                                     if turns.current.finished {
+                                        // Only count the prompt whose answer we are about to save.
+                                        // A second submission can already be in the same read.
+                                        if before.quiet_stop && turns.next_prompt && before.submissions.saturating_add(1) < prompt.submissions {
+                                            another_short_turn = Some(before.submissions + 1);
+                                        }
                                         record_turn_end = true;
                                         record_finished = true;
                                         record_said = turns.current.words;
@@ -5283,7 +5318,7 @@ impl ArmadaEngine {
                                 && !hold_turn_end
                                 && settled_prompt.is_none()
                                 && (read.turn_finished || read.state != AgentState::Idle || read.record.is_some());
-                            let position = if note_prompt { ClaudePrompt::at_prompt(&eng, &look, prompt.submissions, read) } else { None };
+                            let position = if note_prompt { ClaudePrompt::at_prompt(&eng, &look, another_short_turn.unwrap_or(prompt.submissions), read) } else { None };
                             let saved = eng.save_look(look, read)?;
                             // Restore can win during a held turn's save. Remember
                             // that prompt, but leave the new Restore for its own look.
@@ -5600,7 +5635,11 @@ impl ArmadaEngine {
                             let expected = PromptProgress { restore: Restore::None, ..prompt };
                             eng.with_run(&key, |m| {
                                 if same_pty() && m.prompt == expected {
+                                    let next = another_short_turn.map(|_| position.conversation.clone());
                                     m.claude_prompt = Some(Arc::new(position));
+                                    if let Some(session) = next {
+                                        m.claude_stopped_at_prompt(&sess.pty_id, &session);
+                                    }
                                 }
                             });
                         }

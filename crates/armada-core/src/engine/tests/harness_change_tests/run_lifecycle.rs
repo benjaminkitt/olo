@@ -1993,6 +1993,83 @@ mod queued_restore {
         serde_json::json!({"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":words}})
     }
 
+    #[test]
+    fn a_short_claude_turn_between_idle_readings_keeps_its_reply_once() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = claude_at_rest(&eng, &dir);
+        let record = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
+        let mut held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let agent = agent_caller(&eng, "site", BUILDER);
+        // A late row for the old prompt cannot answer the new request.
+        append(&record, claude_answer("Old reply."));
+        for n in 1..=2 {
+            // The program finishes before the watcher sees a busy screen.
+            let prompt = format!("Review {n}.");
+            hooked(&eng, &agent, CliKind::Claude, serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":RECORDED,"prompt":prompt}));
+            append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":prompt}}));
+            append(&record, claude_answer("Ready."));
+            hooked(&eng, &agent, CliKind::Claude, serde_json::json!({"hook_event_name":"Stop","session_id":RECORDED,"last_assistant_message":"Ready."}));
+            let shown = format!("❯ Review {n}.");
+            show(&work, n, &format!("{shown}\r\n{}", CLAUDE_IDLE.replace("Done.", "Ready.")));
+            until("Claude returned to its prompt", 60, &|| visible(&eng, &shown));
+            held = next_look(&eng, next_look(&eng, held));
+            assert_eq!(turn_counts(&eng), (steps + n as u64, events + n));
+            assert_eq!(words_told(&eng), vec!["Ready."; n]);
+        }
+    }
+
+    #[test]
+    fn two_short_claude_turns_before_one_read_keep_both_answers() {
+        adjacent_claude_turns(false, false);
+    }
+
+    #[test]
+    fn two_claude_answers_between_work_and_idle_reach_their_waiters() {
+        adjacent_claude_turns(true, false);
+    }
+
+    #[test]
+    fn a_canceled_claude_prompt_cannot_take_the_next_answer() {
+        for working in [false, true] {
+            adjacent_claude_turns(working, true);
+        }
+    }
+
+    fn adjacent_claude_turns(working: bool, canceled: bool) {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = claude_at_rest(&eng, &dir);
+        let record = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
+        let mut held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let agent = agent_caller(&eng, "site", BUILDER);
+        for (prompt, reply) in [("First?", "First."), ("Second?", "Second.")] {
+            hooked(&eng, &agent, CliKind::Claude, serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":RECORDED,"prompt":prompt}));
+            append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":prompt}}));
+            if working && prompt == "First?" {
+                show(&work, 1, THINKING);
+                until("work visible", 60, &|| visible(&eng, "Thinking"));
+                held = next_look(&eng, held);
+                assert_eq!(state_of(&eng), AgentState::Working);
+            }
+            // Escape restores the draft. Claude leaves the first user row
+            // in the file and reports Stop only for the resubmission.
+            if canceled && prompt == "First?" {
+                continue;
+            }
+            append(&record, claude_answer(reply));
+            hooked(&eng, &agent, CliKind::Claude, serde_json::json!({"hook_event_name":"Stop","session_id":RECORDED,"last_assistant_message":reply}));
+        }
+        show(&work, if working { 2 } else { 1 }, &CLAUDE_IDLE.replace("Done.", "Second."));
+        until("second response visible", 60, &|| visible(&eng, "Second."));
+        let _done = next_look(&eng, next_look(&eng, next_look(&eng, held)));
+        let expected: &[&str] = if canceled { &["Second."] } else { &["First.", "Second."] };
+        assert_eq!(words_told(&eng), expected);
+        assert_eq!(turn_counts(&eng), (steps + expected.len() as u64, events + expected.len()));
+    }
+
     fn prompt_then_work(cli: CliKind) {
         let (eng, dir) = test_engine();
         let _stop = StopFixture(&eng);
