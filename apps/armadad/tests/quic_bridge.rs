@@ -557,7 +557,13 @@ async fn connected_with(port: u16, pin: String, transport: Option<quinn::Transpo
         .with_no_client_auth();
     tls.alpn_protocols = vec![olo_armada_proto::QUIC_ALPN.to_vec()];
     let crypto = olo_pqc::quic::client(tls).unwrap();
-    let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+    // The scheduling test stops the client while the bridge queues two
+    // 1 MiB replies. Leave room for both bursts and packet overhead so a
+    // full loopback socket doesn't turn it into a retransmission test.
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let state = quinn::udp::UdpSocketState::new((&socket).into()).unwrap();
+    state.set_recv_buffer_size((&socket).into(), 4 << 20).unwrap();
+    let mut endpoint = quinn::Endpoint::new(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime)).unwrap();
     let mut client = quinn::ClientConfig::new(Arc::new(crypto));
     if let Some(transport) = transport {
         client.transport_config(Arc::new(transport));
@@ -852,7 +858,10 @@ fn come_before_the_rest(name: &str, asked: &[(String, usize)]) -> usize {
     let sock = dir.join("d.sock");
     let daemon = std::os::unix::net::UnixListener::bind(&sock).unwrap();
     let bridge = QuicBridge::start(&dir, &sock);
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    // Check the streams after each driver turn. A batch of turns can
+    // deliver the answer and most of the remaining terminal output
+    // before either reader gets to run.
+    let rt = tokio::runtime::Builder::new_current_thread().event_interval(1).enable_all().build().unwrap();
     rt.block_on(async {
         let (_endpoint, conn) = bridge.connect().await;
         let mut streams = Vec::new();
@@ -896,7 +905,8 @@ fn come_before_the_rest(name: &str, asked: &[(String, usize)]) -> usize {
             }
             first_came.load(Ordering::Relaxed)
         };
-        let (before, ()) = tokio::join!(ahead, read(first, *bytes, &first_came));
+        // Count even the terminal bytes ready in the same turn as the answer.
+        let ((), before) = tokio::join!(biased; read(first, *bytes, &first_came), ahead);
         before
     })
 }
