@@ -10998,6 +10998,13 @@ populated home checks. A build may see fewer processors than the shell
 that launched it. Changing Cargo’s job count changes `NUM_JOBS` for
 native build scripts, even across two runs in the same checkout.
 
+For tests that boot guests, use `tools/dev/test-changed -j16
+--live-threads 2 BASE` to run two live tests at once in each test
+executable. Keep your usual value for `-j`. Only the live test programs
+receive the thread limit. The private sound server still runs one test
+at a time. Exporting `RUST_TEST_THREADS` to the whole build can invalidate
+Jato's compiler cache.
+
 Editing only a Rust test module in an OTalk crate selects its package
 and the usual crash check. Changes to implementation files, package data
 and shared fixtures also select the OTalk host and its integration tests.
