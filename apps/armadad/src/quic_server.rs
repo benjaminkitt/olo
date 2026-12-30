@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use olo_armada_core::endpoints::LineEnd;
+use olo_armada_proto::presence::{PTY_LINE, PTY_OUT, PTY_READY, PTY_RECEIPTS, PTY_WINDOW, PresenceSays, RECEIPT_BYTES, SAYS_LINE_MOST};
 use olo_armada_proto::{AuthLevel, QUIC_ALPN, RpcEnvelope, RpcReply, UserIdentity, new_id};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 
@@ -105,6 +106,8 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
             .map_err(|_| "timed out waiting for QUIC client connection".to_owned())?
             .ok_or_else(|| "QUIC endpoint closed".to_owned())?;
         let conn = incoming.await.map_err(|e| format!("QUIC handshake failed: {e}"))?;
+        // Stream indices are unique only within this authenticated connection.
+        let outputs = Outputs::default();
 
         loop {
             let (mut send, recv) = match conn.accept_bi().await {
@@ -117,6 +120,7 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                 }
             };
             let expected_tok = token.clone();
+            let outputs = outputs.clone();
             let sock = sock_path.clone();
             let ident = identity.clone();
             tokio::spawn(async move {
@@ -139,6 +143,18 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                         return;
                     }
                     let _ = send.set_priority(priority(mode));
+                    if mode == PTY_OUT {
+                        if let Some(index) = parts.next().and_then(|s| s.parse::<u64>().ok())
+                            && index < send.id().index()
+                            && parts.next().is_none()
+                            && let Some(waiting) = outputs.lock().unwrap().remove(&index)
+                        {
+                            let _ = waiting.send(send);
+                        } else {
+                            let _ = send.finish();
+                        }
+                        return;
+                    }
                     // (The app run's keys channel: the daemon's lines out, its answers in.)
                     if mode == "KEYS" {
                         let writer = parts.next().unwrap_or("").to_owned();
@@ -236,7 +252,12 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                             let _ = send.finish();
                             return;
                         }
-                        let app: Presenting = serde_json::from_str(said.trim()).unwrap_or_default();
+                        let mut app: Presenting = serde_json::from_str(said.trim()).unwrap_or_default();
+                        let separate = app.scoped_pty && parts.next() == Some(PTY_OUT) && olo_armada_proto::presence::presents(&ident.handle);
+                        app.draws.retain(|d| d != PTY_RECEIPTS);
+                        if separate {
+                            app.draws.push(PTY_RECEIPTS.to_owned());
+                        }
                         let header = Presenting {
                             ports: crate::stdio_bridge::support(app.ports.version, Some(bridge_port)),
                             quick: olo_armada_proto::quick::supported(app.quick),
@@ -254,6 +275,24 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                         if daemon.write_all(format!("{PRESENT_HEADER} {json}\n").as_bytes()).await.is_err() {
                             let _ = send.finish();
                             return;
+                        }
+                        if separate {
+                            // An older daemon starts with the first JSON push. Give
+                            // the app that byte back and keep the original stream.
+                            let Ok(Ok(first)) = tokio::time::timeout(AUTH_WAIT, daemon.read_u8()).await else { return };
+                            if first == PTY_READY {
+                                let Ok(Ok(channel)) = tokio::time::timeout(AUTH_WAIT, daemon.read_u64()).await else { return };
+                                let Some(output) = pair_output(&mut send, &outputs).await else { return };
+                                if let Err(e) = relay_presence(reader, send, output, daemon, channel).await
+                                    && !app_let_go(&e)
+                                {
+                                    note(&ident, "presence stream", &e);
+                                }
+                                return;
+                            }
+                            if send.write_all(&[first]).await.is_err() {
+                                return;
+                            }
                         }
                         if let Some(e) = relay(reader, send, daemon, Halves::Together).await {
                             note(&ident, "presence stream", &e);
@@ -401,6 +440,114 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
 fn priority(mode: &str) -> i32 {
     use olo_armada_proto::{account_login, keys};
     if matches!(mode, "RPC" | keys::KEYS_HEADER | account_login::HEADER) { 10 } else { 0 }
+}
+
+type Outputs = Arc<std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<quinn::SendStream>>>>;
+
+/// Offer exactly one companion after the daemon agrees. A second PRESENT
+/// would register another viewer and could replace the first one's place.
+async fn pair_output(control: &mut quinn::SendStream, outputs: &Outputs) -> Option<quinn::SendStream> {
+    let index = control.id().index();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    outputs.lock().unwrap().insert(index, tx);
+    let closed = control.stopped();
+    let answer = tokio::time::timeout(AUTH_WAIT, async {
+        control.write_all(&[PTY_READY]).await.ok()?;
+        tokio::select! {
+            _ = closed => None,
+            stream = rx => stream.ok(),
+        }
+    })
+    .await;
+    outputs.lock().unwrap().remove(&index);
+    answer.ok().flatten()
+}
+
+/// Copy through a newline without buffering a whole project listing.
+async fn push_line(from: &mut (impl tokio::io::AsyncBufRead + Unpin), to: &mut (impl tokio::io::AsyncWrite + Unpin)) -> std::io::Result<()> {
+    loop {
+        let chunk = from.fill_buf().await?;
+        if chunk.is_empty() {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        let end = chunk.iter().position(|b| *b == b'\n');
+        let n = end.map_or(chunk.len(), |i| i + 1);
+        to.write_all(&chunk[..n]).await?;
+        from.consume(n);
+        if end.is_some() {
+            return Ok(());
+        }
+    }
+}
+
+/// The local daemon can send at most a window and one numbered change
+/// before it waits. Keep that much room here so a full output stream
+/// never stops us reading the daemon's next control push.
+async fn relay_presence(
+    mut from_app: BufReader<quinn::RecvStream>,
+    mut control: quinn::SendStream,
+    mut output: quinn::SendStream,
+    daemon: tokio::net::UnixStream,
+    channel: u64,
+) -> std::io::Result<()> {
+    let (from_host, to_host) = daemon.into_split();
+    let to_host = tokio::sync::Mutex::new(to_host);
+    let mut from_host = BufReader::with_capacity(64 << 10, from_host);
+    // A PTY read is at most 64 KiB before base64 and the JSON header.
+    let (mut queue, mut queued) = tokio::io::duplex(PTY_WINDOW as usize + (128 << 10));
+    let stopped = control.stopped();
+    let abandoned = output.stopped();
+    let pushes = async {
+        while let Some(first) = from_host.fill_buf().await?.first().copied() {
+            if first == PTY_LINE {
+                from_host.consume(1);
+                push_line(&mut from_host, &mut queue).await?;
+            } else {
+                push_line(&mut from_host, &mut control).await?;
+            }
+        }
+        Ok(())
+    };
+    let terminal = async {
+        let (mut bytes, mut reported) = (0u64, 0u64);
+        let mut part = vec![0u8; 64 << 10];
+        loop {
+            let n = queued.read(&mut part).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            output.write_all(&part[..n]).await?;
+            bytes = bytes.saturating_add(n as u64);
+            if bytes - reported >= RECEIPT_BYTES {
+                let mut line = serde_json::to_vec(&PresenceSays::Received { conn: channel, bytes }).map_err(std::io::Error::other)?;
+                line.push(b'\n');
+                to_host.lock().await.write_all(&line).await?;
+                reported = bytes;
+            }
+        }
+    };
+    let places = async {
+        let mut line = String::new();
+        loop {
+            match bounded_line(&mut from_app, SAYS_LINE_MOST as u64, &mut line).await {
+                Ok(()) if line.ends_with('\n') => {}
+                Err(LineEnd::Closed) => return Ok(()),
+                Err(LineEnd::Failed(e)) => return Err(e),
+                _ => return Err(std::io::ErrorKind::InvalidData.into()),
+            }
+            // Only this bridge can report bytes accepted by the output stream.
+            if !matches!(serde_json::from_str(&line), Ok(PresenceSays::Received { .. })) {
+                to_host.lock().await.write_all(line.as_bytes()).await?;
+            }
+        }
+    };
+    tokio::select! {
+        done = pushes => done,
+        done = terminal => done,
+        done = places => done,
+        _ = stopped => Ok(()),
+        _ = abandoned => Ok(()),
+    }
 }
 
 /// What the failure of one way of a [`relay`] is to the other.

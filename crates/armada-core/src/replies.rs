@@ -265,7 +265,7 @@ impl ArmadaEngine {
                 files: Vec::new(),
                 reply_to: Some(to.id.clone()),
             };
-            let ResponseData::Receipts(mut receipts) = self.dispatch(caller, request)? else { return Err(no_such_message()) };
+            let ResponseData::Receipts(mut receipts) = self.dispatch(caller, request, None)? else { return Err(no_such_message()) };
             let receipt = receipts.pop().ok_or_else(|| has_left(&to.tree_id, &to.handle))?;
             return Ok(ResponseData::Replied { to: Party::Agent { tree: to.tree_id, handle: to.handle }, msg_id: receipt.msg_id.clone(), receipt: Some(receipt) });
         };

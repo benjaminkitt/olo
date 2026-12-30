@@ -173,6 +173,101 @@ fn an_agent_screen_has_no_bluetooth_controls_in_either_panel() {
     }
 }
 
+#[test]
+fn open_panels_follow_language_changes_without_losing_the_selected_tab() {
+    use olo_kit::lint::{drawn, nodes, settle};
+    if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env("OLO_LANGUAGE", "en");
+    })
+    .is_some()
+    {
+        return;
+    }
+
+    let _lint = Lint::new();
+    fresh();
+    let panel = Panel::HotCorners;
+    let (width, height) = PanelView::design(panel);
+    let options = WindowOptions { fixed: true, ..WindowOptions::new(panel.window_title(), width, height).fits_content() };
+    let corners = olo_kit::open_window(options, move |cx| PanelView::new(panel, Settings::default(), cx));
+    let panel = Panel::Performance;
+    let options = WindowOptions::new(panel.window_title(), 700.0, 700.0).fits_content();
+    let performance = olo_kit::open_window(options, move |cx| PanelView::new(panel, Settings::default(), cx));
+    let panel = Panel::Backgrounds;
+    let (width, height) = PanelView::design(panel);
+    let options = WindowOptions { fixed: true, ..WindowOptions::new(panel.window_title(), width, height).fits_content() };
+    let backgrounds = olo_kit::open_window(options, move |cx| PanelView::new(panel, Settings::default(), cx));
+    settle(&corners);
+    settle(&performance);
+    settle(&backgrounds);
+    click(&performance, "Tab", "Watchdog");
+
+    for language in ["fr", "ja", "nl", "ru", "en"] {
+        olo_kit::words::set(language);
+        for window in [&corners, &performance, &backgrounds] {
+            window.update(|_, cx| cx.invalidate());
+            settle(window);
+        }
+        let (width, title) = drawn(&corners, |cx| (f32::from(cx.viewport_size().width), cx.window_title()));
+        let menus = nodes(&corners).into_iter().filter(|n| n.role == "ComboBox").collect::<Vec<_>>();
+        assert_eq!(menus.len(), 4);
+        assert!(menus.iter().all(|m| !m.offscreen && m.x >= 0.0 && m.x + m.width <= width), "{language}, {width}: {menus:?}");
+        assert_eq!(width, PanelView::design(Panel::HotCorners).0);
+        assert_eq!(title.as_ref(), Panel::HotCorners.window_title());
+        assert_eq!(drawn(&performance, |cx| f32::from(cx.viewport_size().width)), 700.0);
+        assert_eq!(drawn(&performance, |cx| cx.window_title()).as_ref(), Panel::Performance.window_title());
+        assert!(nodes(&performance).iter().any(|n| n.role == "Tab" && n.name.as_deref() == Some(olo_kit::words::tr("Watchdog")) && n.selected == Some(true)));
+        let hint = olo_kit::words::tr("A picture of your own");
+        assert!(drawn(&backgrounds, olo_kit::review::drawn_text).iter().any(|t| t.label == hint), "{language} should show {hint}");
+    }
+    backgrounds.close();
+    corners.close();
+    performance.close();
+}
+
+fn check_translated_panel(language: &str, panel: Panel) {
+    crate::test_language::in_language(language, || {
+        let mut lint = Lint::new();
+        fresh();
+        let (width, height) = PanelView::design(panel);
+        let options = WindowOptions { fixed: true, ..WindowOptions::new(panel.window_title(), width, height).fits_content() };
+        let found = lint.window(&options, move |cx| PanelView::new(panel, Settings::default(), cx));
+        assert_clean(panel.title(), &found);
+    });
+}
+
+#[test]
+fn translated_layout_keeps_all_three_rgb_digits_in_russian() {
+    check_translated_panel("ru", Panel::Backgrounds);
+}
+
+#[test]
+fn the_account_search_hint_follows_the_window_language() {
+    use olo_kit::lint::{drawn, nodes, settle};
+    crate::test_language::in_language("en", || {
+        let _lint = Lint::new();
+        fresh();
+        let panel = Panel::Integrations;
+        let at = panel.section_called("IMAP").unwrap();
+        let (w, h) = panel.design();
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::at(panel, at, Settings::default(), cx));
+        for lang in ["en", "nl", "ru", "en"] {
+            olo_kit::words::set(lang);
+            window.update(|_, cx| cx.invalidate());
+            settle(&window);
+            let hint = olo_kit::words::tr("Find an account…");
+            assert!(nodes(&window).iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some(hint)), "{lang} {hint}");
+            assert!(drawn(&window, olo_kit::review::drawn_text).iter().any(|t| t.label == hint), "{lang} {hint}");
+        }
+        window.close();
+    });
+}
+
+#[test]
+fn translated_layout_shows_the_whole_french_password_manager_tab() {
+    check_translated_panel("fr", Panel::Security);
+}
+
 /// Doctor cut the Russian Performance row while the tree still gave
 /// agents its whole name. Check the room the window gives that row.
 #[test]
@@ -546,6 +641,36 @@ fn preferences_home_lists_every_panel_and_finds_settings_in_both_tabs() {
         let nodes = lint.tree_after(&options, crate::Launcher::new, move |v, cx| v.search.update(cx, |s, cx| s.choose(query, cx)));
         assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains(olo_kit::words::tr(panel.title())))), "{query}: {nodes:?}");
     }
+}
+
+#[test]
+fn changing_language_keeps_the_selected_setting_in_preferences_search() {
+    use olo_kit::lint::{drawn, nodes, settle};
+    crate::test_language::in_language("en", || {
+        let _lint = Lint::new();
+        fresh();
+        let window = olo_kit::open_window(WindowOptions::new("Preferences", 746., 200.).fits_content(), crate::Launcher::new);
+        window.update(|v, cx| v.search.update(cx, |s, cx| s.choose("keyboard", cx)));
+        settle(&window);
+        window.update(|v, cx| {
+            let row = v.results.iter().position(|r| r.panel == "keyboard" && r.setting.is_some_and(|s| s.tab == "Shortcuts" && s.name == "Profile")).unwrap();
+            v.selection.select_row(row);
+            v.selection.reveal(cx, row);
+            cx.invalidate();
+        });
+        for language in ["en", "fr", "en"] {
+            olo_kit::words::set(language);
+            window.update(|_, cx| cx.invalidate());
+            settle(&window);
+            let rows = nodes(&window);
+            let selected = rows.iter().find(|n| n.role == "Row" && n.selected == Some(true)).expect("selected search result");
+            let label = selected.name.as_deref().unwrap();
+            assert!(!selected.offscreen && ["Profile", "Keyboard", "Shortcuts"].iter().all(|key| label.contains(olo_kit::words::tr(key))), "{language} {label}");
+            assert!(rows.iter().any(|n| n.value.as_deref() == Some("keyboard") && n.name.as_deref() == Some(olo_kit::words::tr("Find a setting…"))));
+            assert_eq!(drawn(&window, |cx| cx.window_title()).as_ref(), olo_kit::words::tr("Preferences"));
+        }
+        window.close();
+    });
 }
 
 #[ignore = "live: rendering, headless windows"]

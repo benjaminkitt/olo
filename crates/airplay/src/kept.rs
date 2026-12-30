@@ -42,9 +42,16 @@ pub struct Kept {
     pub speaks: Speaks,
 }
 
+// Olo before Cast rewrites every row with just its ID, name and key
+// string. Empty means Cast to later readers. A dash keeps a damaged
+// AirPlay pairing identifiable and cannot parse as either type of key.
+const MISSING_KEY: &str = "-";
+
 impl From<Written> for Kept {
     fn from(w: Written) -> Kept {
-        Kept { speaks: w.speaks(), name: legible(&w.name), device_id: w.device_id, credentials: w.credentials.unwrap_or_default() }
+        let speaks = w.speaks();
+        let credentials = w.credentials.filter(|key| !speaks.is_airplay() || key != MISSING_KEY).unwrap_or_default();
+        Kept { speaks, name: legible(&w.name), device_id: w.device_id, credentials }
     }
 }
 
@@ -53,7 +60,8 @@ impl From<Kept> for Written {
         // (A pairing with its keys is written as it was before
         // Chromecasts; without them it has to say what it is.)
         let speaks = (!k.speaks.is_airplay() || k.credentials.is_empty()).then_some(k.speaks);
-        Written { device_id: k.device_id, name: k.name, credentials: Some(k.credentials), speaks }
+        let key = if k.speaks.is_airplay() && k.credentials.is_empty() { MISSING_KEY.to_owned() } else { k.credentials };
+        Written { device_id: k.device_id, name: k.name, credentials: Some(key), speaks }
     }
 }
 
@@ -321,14 +329,22 @@ mod tests {
             name: String,
             credentials: String,
         }
-        let all = [kept("AA:BB", "Front Room"), cast("0123abcd", "Den")];
+        let missing: Kept = serde_json::from_str(r#"{"device_id":"AA:CC","name":"Hall"}"#).unwrap();
+        assert_eq!(missing.speaks, Speaks::AirPlay);
+        assert!(missing.proof().is_none());
+        let all = [kept("AA:BB", "Front Room"), cast("0123abcd", "Den"), missing];
         let text = serde_json::to_string(&all).unwrap();
         assert_eq!(read(&text).unwrap(), all);
-        assert_eq!(text.matches("speaks").count(), 1);
         let before: Vec<Before> = serde_json::from_str(&text).unwrap();
+        assert!(Credentials::from_line(&before[2].credentials).is_none());
+        assert!(older::Credentials::from_line(&before[2].credentials).is_none());
         let text = serde_json::to_string(&before).unwrap();
-        assert!(!text.contains("speaks"));
-        assert_eq!(read(&text).unwrap(), all);
+        let menus: Vec<olo_protocol::airplay::Paired> = serde_json::from_str(&text).unwrap();
+        assert_eq!(menus[2].speaks, Speaks::AirPlay);
+        let back = read(&text).unwrap();
+        assert_eq!(back[2].speaks, Speaks::AirPlay, "a lost key turned Hall into a Chromecast");
+        assert!(back[2].proof().is_none());
+        assert_eq!(back, all);
     }
 
     /// A receiver there is the one kept by its id; by its name alone

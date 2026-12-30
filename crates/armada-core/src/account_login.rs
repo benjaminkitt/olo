@@ -321,7 +321,12 @@ impl ArmadaEngine {
         // A remote socket belongs to the bridge. Its exit can mean the
         // network went away while the app still has its key.
         let peer = match &open.user.auth_level {
-            olo_armada_proto::AuthLevel::LocalPeer { .. } => crate::endpoints::peer_pidfd(&out),
+            olo_armada_proto::AuthLevel::LocalPeer { .. } => crate::endpoints::peer_pidfd(&out).or_else(|| {
+                // Before Linux 6.5 the socket gives us only the PID.
+                // Watch for exit before replying with the reconnect key.
+                let (pid, _) = crate::endpoints::peer_cred(&out)?;
+                super::waits::exit_fd(pid).map(olo_armada_proto::Asker)
+            }),
             _ => None,
         };
         let session = match action {

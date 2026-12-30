@@ -35,6 +35,15 @@ use crate::{
 
 pub use olo_folder_view::remote::{HostInfo, HostState, ListResult, StatResult};
 
+// The two file managers can use the same host name. Rex's socket receives only the
+// host and path, so check the scheme before sending a request or staging a file.
+fn require_rex(path: &RexPath) -> Result<(), &'static str> {
+    match path.scheme {
+        olo_kit_base::tracker::RemoteScheme::Rex => Ok(()),
+        olo_kit_base::tracker::RemoteScheme::Armada => Err(olo_folder_view::remote::armada_address_error()),
+    }
+}
+
 /// Verified endpoint and source `lstat` inode/version snapshot attached to a
 /// Move's post-copy source removal so concurrent replacement or host
 /// reassignment never deletes newer or unrelated data.
@@ -575,6 +584,7 @@ pub fn list_cancellable(rex: &RexPath, hidden: bool, cancel: &AtomicBool, cancel
     if cancel.load(Ordering::Acquire) {
         return Err("cancelled".into());
     }
+    require_rex(rex)?;
     if demo_mode() {
         return demo_list(rex, hidden);
     }
@@ -634,6 +644,7 @@ fn listed_identity(row: &Value) -> Option<(u64, u64)> {
 }
 
 pub fn stat(rex: &RexPath) -> Result<StatResult, String> {
+    require_rex(rex)?;
     if demo_mode() {
         if rex.host.eq_ignore_ascii_case("held-box")
             && let Some(hold) = std::env::var_os("OLO_TRACKER_DEMO_REX_HOLD")
@@ -651,6 +662,7 @@ pub fn stat_cancellable(rex: &RexPath, cancel: &AtomicBool, cancel_wake: Option<
     if cancel.load(Ordering::Acquire) {
         return Err("cancelled".into());
     }
+    require_rex(rex)?;
     if demo_mode() {
         return demo_stat(rex);
     }
@@ -770,6 +782,7 @@ fn parse_stat_result(val: &Value, rex: &RexPath) -> StatResult {
 }
 
 pub fn mkdir(rex: &RexPath, unique: bool) -> Result<(RexPath, Option<Entry>), String> {
+    require_rex(rex)?;
     let val = call(json!({ "op": "mkdir", "host": rex.host, "path": rex.path, "unique": unique }))?;
     let host = val.get("host").and_then(Value::as_str).unwrap_or(&rex.host).to_owned();
     let path = val.get("path").and_then(Value::as_str).unwrap_or(&rex.path).to_owned();
@@ -778,6 +791,8 @@ pub fn mkdir(rex: &RexPath, unique: bool) -> Result<(RexPath, Option<Entry>), St
 }
 
 pub fn rename(from: &RexPath, to: &RexPath, unique: bool) -> Result<RexPath, String> {
+    require_rex(from)?;
+    require_rex(to)?;
     if !from.same_host(to) {
         return Err("Can’t rename across different hosts.".into());
     }
@@ -788,6 +803,7 @@ pub fn rename(from: &RexPath, to: &RexPath, unique: bool) -> Result<RexPath, Str
 }
 
 pub fn copy_remote(from: &RexPath, to: &RexPath, cancel: &AtomicBool, cancel_wake: Option<&CancelWake>) -> io::Result<RexPath> {
+    require_rex(from).and_then(|_| require_rex(to)).map_err(io::Error::other)?;
     if !from.same_host(to) {
         return Err(io::Error::other("Can’t copy directly across different hosts."));
     }
@@ -807,6 +823,7 @@ pub fn copy_remote(from: &RexPath, to: &RexPath, cancel: &AtomicBool, cancel_wak
 }
 
 pub fn remove(rex: &RexPath) -> Result<(), String> {
+    require_rex(rex)?;
     let _ = call(json!({ "op": "remove", "host": rex.host, "path": rex.path }))?;
     Ok(())
 }
@@ -816,6 +833,7 @@ pub fn remove(rex: &RexPath) -> Result<(), String> {
 /// authenticated SSH handle still matches `expect.endpoint_id` and the source
 /// entry's `lstat` metadata still matches its pre-copy snapshot.
 pub fn remove_verified(rex: &RexPath, expect: &RemoveExpect) -> Result<(), String> {
+    require_rex(rex)?;
     let mut req = json!({
         "op": "verified_remove",
         "host": rex.host,
@@ -890,6 +908,7 @@ pub fn read_to_cache_cancellable(rex: &RexPath, cancel: &AtomicBool, cancel_wake
     if cancel.load(Ordering::Acquire) {
         return Err("cancelled".into());
     }
+    require_rex(rex)?;
     if demo_mode() {
         return demo_read_to_cache(rex);
     }
@@ -1063,6 +1082,7 @@ pub fn write_file(rex: &RexPath, unique: bool, bytes: &[u8]) -> Result<RexPath, 
 /// `/var/tmp` and uploaded via `olo-rex-sync` with remote default new-file
 /// permissions (`default_mode = true`).
 pub fn write_file_with_progress(rex: &RexPath, unique: bool, bytes: &[u8], progress: &Progress, cancel: &AtomicBool, cancel_wake: Option<&CancelWake>) -> io::Result<RexPath> {
+    require_rex(rex).map_err(io::Error::other)?;
     let sock = olo_kit_base::tracker::rex_files_socket();
     let stage_dir = paste_stage_dir();
     maybe_sweep_paste_stages_once(stage_dir.clone());
@@ -1139,6 +1159,7 @@ pub fn download_checked(
     cancel: &AtomicBool,
     cancel_wake: Option<&CancelWake>,
 ) -> io::Result<DownloadResult> {
+    require_rex(rex).map_err(io::Error::other)?;
     let dest_str = require_utf8_path(local_dest_dir, "local destination")?;
     let req = json!({
         "op": "download",
@@ -1171,6 +1192,7 @@ pub fn upload_checked(
     cancel: &AtomicBool,
     cancel_wake: Option<&CancelWake>,
 ) -> io::Result<UploadResult> {
+    require_rex(remote_dest_dir).map_err(io::Error::other)?;
     let local_str = require_utf8_path(local_path, "local source")?;
     let req = json!({
         "op": "upload",

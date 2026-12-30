@@ -328,11 +328,15 @@ pub(crate) fn take_away(conn: &Arc<ArmadaConn>, tree_id: &str, handle: &str, age
 /// How many files [`left_said`] names before it says how many more.
 const LEFT_NAMED: usize = 3;
 
+fn remove_pasted_menu() -> String {
+    olo_kit::words::menu_path(&["Agent", "Remove Pasted Files…"])
+}
+
 /// What is said beside why a message or a press wasn't sent, where files `names` of it may
 /// still be in agent `handle`'s folder: which, and how to empty it (the menu takes all that was
 /// pasted into the agent shown). None where there are none.
 pub(crate) fn left_said(handle: &str, names: &[String]) -> Option<String> {
-    let menu = olo_kit::words::menu_path(&["Agent", "Remove Pasted Files…"]);
+    let menu = remove_pasted_menu();
     let quoted: Vec<String> = names.iter().take(LEFT_NAMED).map(|name| olo_kit::tr!("“{}”", name).to_owned()).collect();
     match names {
         [] => None,
@@ -1253,13 +1257,18 @@ impl ArmadaApp {
             let said = if left == 0 {
                 olo_kit::tr!("Upload stopped: nothing of it is left on the host.").to_owned()
             } else if left == 1 {
-                format!("{} {}", olo_kit::tr!("Upload stopped."), olo_kit::tr!("One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.", target.handle))
+                format!(
+                    "{} {}",
+                    olo_kit::tr!("Upload stopped."),
+                    olo_kit::tr!("One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.", target.handle, remove_pasted_menu())
+                )
             } else {
                 // (Those that had arrived are taken away as it stops: these couldn't be.)
                 olo_kit::tr!(
-                    "Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.",
+                    "Upload stopped. {} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.",
                     olo_kit::words::count(left as u64, "1 file", "{n} files"),
-                    target.handle
+                    target.handle,
+                    remove_pasted_menu()
                 )
             };
             self.say(said, false, cx);
@@ -1270,13 +1279,17 @@ impl ArmadaApp {
             let left = uploaded.left.len();
             let said = match left {
                 0 => why,
-                1 => format!("{why} {}", olo_kit::tr!("One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.", target.handle)),
+                1 => format!(
+                    "{why} {}",
+                    olo_kit::tr!("One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.", target.handle, remove_pasted_menu())
+                ),
                 n => format!(
                     "{why} {}",
                     olo_kit::tr!(
-                        "{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.",
+                        "{} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.",
                         olo_kit::words::count(n as u64, "1 file", "{n} files"),
-                        target.handle
+                        target.handle,
+                        remove_pasted_menu()
                     )
                 ),
             };

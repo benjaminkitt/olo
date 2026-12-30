@@ -442,7 +442,8 @@ if cmd == "op" then
   local flags = "account format vault current-vault destination-vault categories category fields tags template title url env-file file-mode in-file i out-file o"
   for name in flags:gmatch("%S+") do values[name] = true end
   local reads = { i = true, ["in-file"] = true, template = true, ["env-file"] = true }
-  local paths, i = {}, 1
+  local inputs, last, words, i = {}, {}, {}, 1
+  local help, strict = false, false
   while i <= #args and args[i] ~= "--" do
     local flag = args[i]:match("^%-%-?(.+)$")
     if flag then
@@ -457,13 +458,19 @@ if cmd == "op" then
           break
         end
         if switch == "force" then force = setting == "true" end
+        if switch == "help" then help = setting == "true" end
+        if switch == "strict" then strict = setting == "true" end
       elseif values[name] then
-        local attached = value ~= nil
+        local first, attached = i, value ~= nil
         if not value then
           i = i + 1
           value = args[i]
         end
-        if value and reads[name] then paths[#paths + 1] = value end
+        if reads[name] then
+          local kind = name == "i" and "in-file" or name
+          inputs[#inputs + 1] = { name = kind, path = value, first = first, last = i }
+          last[kind] = first
+        end
         if name == "format" then
           local format = (value or ""):lower()
           if format ~= "human" and format ~= "json" then
@@ -476,19 +483,47 @@ if cmd == "op" then
           -- Leave malformed values for op to check when it uses the mode.
           if mode then args[i] = attached and "--file-mode=0600" or "0600" end
         end
+      elseif name == "config" or name == "encoding" or name == "session" then
+        option_error = "Olo's op does not support --" .. name .. "."
+        break
       elseif name ~= "generate-password" and name ~= "ssh-generate-key" then
         option_error = "unknown option " .. args[i]:match("^[^=]*")
         break
       end
+    else
+      words[#words + 1] = args[i]
     end
     i = i + 1
+  end
+  help = help or #words == 0 or (#words == 1 and words[1] == "help")
+  -- The desktop checks whether the host may ask before op reports
+  -- unsupported strict mode. A refusal still goes to the host's op.
+  local skip_input = help or (strict and #words == 1 and words[1] == "inject")
+  -- A skipped input may be a pipe. Omit the flag too so an older
+  -- desktop will never ask for a file we deliberately left out.
+  local paths, skip = {}, {}
+  for _, file in ipairs(inputs) do
+    if skip_input or (file.name ~= "env-file" and last[file.name] ~= file.first) then
+      skip[file.first], skip[file.last] = true, true
+    elseif not file.path or file.path == "" then
+      option_error = option_error or "--" .. file.name .. " needs a file name"
+    else
+      paths[#paths + 1] = file.path
+    end
+  end
+  if next(skip) then
+    local keep = {}
+    for at, arg in ipairs(args) do
+      if not skip[at] then keep[#keep + 1] = arg end
+    end
+    a.args = opt_args(keep)
   end
   -- Older copies of olo leave a named input file for Lua to remove,
   -- even when a bad option means we won't read it.
   local stdin = os.getenv("OLO_BRIDGE_STDIN")
   if stdin and stdin ~= "" then
     local remove = os.getenv("OLO_BRIDGE_STDIN_KEPT") ~= "1"
-    if not option_error then a.stdin = base64_of(stdin, remove)
+    if not option_error and not skip_input then a.stdin = base64_of(stdin, remove)
     elseif remove then os.remove(stdin) end
   end
   if not option_error and #paths > 0 then

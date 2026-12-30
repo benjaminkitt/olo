@@ -134,7 +134,7 @@ impl GeneratorView {
     }
 
     fn copy(&self) {
-        app().copy_secret("the password", &self.generator.password);
+        app().copy_secret(olo_kit::words::tr("password"), &self.generator.password);
     }
 }
 

@@ -27,6 +27,7 @@ import time
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TARGET = os.path.abspath(os.environ.get("TSESSION_TARGET") or os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target"))
 TSESSION = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
+PATHS = runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))
 NAME = "order"
 BINS = ["olo-terminal", "olo-styled-edit"]
 
@@ -60,7 +61,7 @@ def nudge(pids, display, programs):
     sent = 0
     for pid in pids:
         try:
-            fd = os.pidfd_open(pid)
+            fd = PATHS["pidfd_open"](pid)
             try:
                 if os.readlink(f"/proc/{pid}/exe") not in old:
                     continue
@@ -119,5 +120,5 @@ def main():
 
 
 if __name__ == "__main__":
-    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](NAME) as folders:
+    with PATHS["check_folders"](NAME) as folders:
         main()

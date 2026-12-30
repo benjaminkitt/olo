@@ -696,7 +696,7 @@ impl MainView {
         }
         let mut extra = div().w_full().flex().flex_col().gap(px(m::SPACING)).child(TextControl::new(cx, &self.lock).label("Password:").divider(78.0));
         if let Some(e) = &a.lock.error {
-            extra = extra.child(StringView::new(e.clone()).wrap(true).color(c(p.failure)));
+            extra = extra.child(StringView::new(e.clone()).wrap(true).color(style::failure_ink(&p, p.panel_background)));
         }
         let label = if a.lock.checking { "Checking…" } else { "Unlock" };
         let ready = !a.lock.checking && !a.lock.password.is_empty();
@@ -823,7 +823,7 @@ impl MainView {
             let label = text.clone();
             let el = canvas(move |g, b| {
                 let p = theme::palette();
-                let color = if bad { c(p.failure) } else { dim(&p) };
+                let color = if bad { style::failure_ink(&p, p.panel_background) } else { dim(&p) };
                 let r = style::label(g, b.right(), b.center().y, style::Align::Right, label.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), color);
                 agent::record(g, agent::Node { clickable, ..agent::Node::label(label.clone(), r) });
             })
@@ -2320,7 +2320,8 @@ impl View for Detail {
             self.wake.at(None, cx, |_, _| {});
             let empty = canvas(move |g, b| {
                 let p = theme::palette();
-                let r = style::label(g, b.center().x, b.center().y, style::Align::Center, text, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), dim(&p));
+                let ink = style::secondary_on(&p, p.document_background);
+                let r = style::label(g, b.center().x, b.center().y, style::Align::Center, text, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
                 agent::record(g, agent::Node::label(text, r));
             })
             .paint_key(style::key(text))

@@ -863,7 +863,8 @@ impl StreamOpener for HubStreamOpener {
     }
 
     fn stop_screen_guarded(&self, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>) -> Option<Result<(), String>> {
-        Some(self.rt.block_on(self.service.stop_screen_for_host_instance_expected_pinned(&self.host_key, self.host_instance_id, self.conn_id, name, expected_started, expected_last_used)))
+        let expected = olo_rex_link::screen_wire::ExpectedScreen { expected_started, expected_last_used, expected_pid: self.expected_pid };
+        Some(self.rt.block_on(self.service.stop_screen_for_host_instance_expected_pinned(&self.host_key, self.host_instance_id, self.conn_id, name, expected)))
     }
 
     fn clear_history_guarded(&self, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>) -> Option<Result<(), String>> {
@@ -875,21 +876,30 @@ impl StreamOpener for HubStreamOpener {
     }
 }
 
-/// Launch the standalone Agent Screens app focused on `id` (`olo-screen watch [HOST:]NAME`).
-/// Reaps the spawned child via `olo_xdg::reap_child` so forwarded exits never
-/// leave `<defunct>` zombies behind, and returns any spawn error (Astra #24 / Neon #11).
-pub fn open_in_agent_screens(id: &ScreenId) -> Result<(), String> {
+/// Ask Agent Screens to show `id` (`olo-screen watch [HOST:]NAME`).
+pub fn open_in_agent_screens(id: &ScreenId, window: crate::ui::WinId) {
     if crate::server::demo_mode() {
-        return Ok(());
+        return;
     }
+    let program = || std::env::current_exe().ok().map(|p| p.with_file_name("olo-screen")).filter(|p| p.is_file()).unwrap_or_else(|| std::path::PathBuf::from("olo-screen"));
+    let failed = move |error: io::Error| crate::ui::Feedback::start(window).problem("Couldn’t open Agent Screens.", format!("Couldn’t launch Agent Screens: {error}"));
+    if let Err(error) = launch_viewer(id, program, failed) {
+        failed(error);
+    }
+}
+
+fn launch_viewer(id: &ScreenId, program: impl FnOnce() -> std::path::PathBuf + Send + 'static, failed: impl FnOnce(io::Error) + Send + 'static) -> io::Result<()> {
     let target = match &id.location {
         ScreenLocation::Local => id.name.clone(),
         ScreenLocation::Host { host_id, .. } => format!("{host_id}:{}", id.name),
     };
-    let exe = std::env::current_exe().ok().map(|p| p.with_file_name("olo-screen")).filter(|p| p.is_file()).unwrap_or_else(|| std::path::PathBuf::from("olo-screen"));
-    let child = Command::new(exe).args(["watch", &target]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("Couldn’t launch Agent Screens: {e}"))?;
-    olo_xdg::reap_child(child);
-    Ok(())
+    let launch = move || match Command::new(program()).args(["watch", &target]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        Ok(mut child) => {
+            let _ = child.wait();
+        }
+        Err(error) => failed(error),
+    };
+    std::thread::Builder::new().name("rex-open-screen".into()).spawn(launch).map(drop)
 }
 
 // ---------------------------------------------------------------------------
@@ -1556,6 +1566,32 @@ mod tests {
             disconnected_at: None,
             screens,
         }
+    }
+
+    #[test]
+    fn opening_agent_screens_leaves_rex_free_while_it_finds_the_program() {
+        use std::{sync::mpsc, time::Duration};
+        let folder = crate::test_dir::new("slow-viewer");
+        let absent = folder.path().join("olo-screen");
+        let (search, began) = mpsc::channel();
+        let (resume, gate) = mpsc::channel();
+        let (done, returned) = mpsc::channel();
+        let (failed, failure) = mpsc::channel();
+        let caller = std::thread::spawn(move || {
+            let program = move || {
+                search.send(()).unwrap();
+                gate.recv_timeout(Duration::from_secs(10)).expect("waiting for the install folder");
+                absent
+            };
+            launch_viewer(&ScreenId::host("work", "Work", "qa"), program, move |e| failed.send(e.kind()).unwrap()).unwrap();
+            done.send(()).unwrap();
+        });
+        began.recv_timeout(Duration::from_secs(5)).expect("waiting for the viewer search");
+        let available = returned.recv_timeout(Duration::from_secs(2));
+        resume.send(()).unwrap();
+        assert_eq!(failure.recv_timeout(Duration::from_secs(5)).unwrap(), io::ErrorKind::NotFound);
+        caller.join().unwrap();
+        available.expect("Rex was waiting for the install folder");
     }
 
     #[test]

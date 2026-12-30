@@ -30,8 +30,11 @@ const MONO_SIZE: f32 = style::SMALL_SIZE - 1.0;
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccountDo {
-    /// These done, one after another.
+    /// Older clients omit the host. Rex accepts this only when the
+    /// connection identified one account.
     Run(Vec<Item>),
+    /// Set Up applies to the account shown when the button was drawn.
+    RunOn { host: String, items: Vec<Item> },
     /// The skill taken off.
     RemoveSkill,
     /// What is being done stopped, and what waits let go.
@@ -412,6 +415,7 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
         .iter()
         .map(|l| button_width(l, false))
         .fold(m::BUTTON_MIN_WIDTH, f32::max);
+    let run = |items| AccountDo::RunOn { host: shown.key.clone(), items };
     let button = |label: String, id: String, what: AccountDo, enabled: bool| {
         let on_do = on_do.clone();
         Button::new(label).id(id).min_width(wide).enabled(enabled).on_click(move |_, cx| on_do(&what, cx))
@@ -510,7 +514,7 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
             let line = match r.button {
                 Some((label, press, can)) => {
                     let what = match press {
-                        Press::Run => AccountDo::Run(vec![item]),
+                        Press::Run => run(vec![item]),
                         Press::RemoveSkill => AccountDo::RemoveSkill,
                         Press::Repos => AccountDo::Repos,
                         Press::Carry => AccountDo::Carry,
@@ -617,9 +621,9 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
         button(olo_kit::words::tr("Stop").into(), "account-all".into(), AccountDo::Stop, true)
     } else if all.is_empty() {
         let word = if tally(host).is_some_and(|(done, total, _)| done == total) { "All Set" } else { "Set Up" };
-        button(olo_kit::words::tr(word).into(), "account-all".into(), AccountDo::Run(Vec::new()), false)
+        button(olo_kit::words::tr(word).into(), "account-all".into(), run(Vec::new()), false)
     } else {
-        button(parts::set_up_count(all.len()), "account-all".into(), AccountDo::Run(all.clone()), true).default(true)
+        button(parts::set_up_count(all.len()), "account-all".into(), run(all.clone()), true).default(true)
     };
     let foot = div()
         .w_full()

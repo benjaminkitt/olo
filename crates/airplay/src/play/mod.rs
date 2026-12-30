@@ -739,6 +739,7 @@ fn ask_the_older_way(control: &mut Control, address: &str, from: f64, told: &dyn
 fn heard(shared: &Shared, event: Event) {
     let said = match event {
         Event::Said(said) => said,
+        Event::Lost(why) => return shared.over(State::Left, Some(format!("the session was lost: {why}"))),
         Event::Closed => {
             if !shared.stopping() {
                 shared.over(State::Left, Some("the receiver closed the session".into()));

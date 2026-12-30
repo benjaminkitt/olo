@@ -6344,8 +6344,8 @@ impl Deskbar {
                                     // (What waits in an app: put off, not for a time;
                                     // one clock, one name, as its menu says it.)
                                     olo_kit::glance::InboxPart::Snooze if info.top_waits => olo_kit::words::tr("Snooze until more is waiting").to_owned(),
-                                    olo_kit::glance::InboxPart::Snooze => olo_kit::tr!("Snooze for {}", snooze_words(info.snooze_minutes)),
-                                    olo_kit::glance::InboxPart::Dismiss => "Clear".to_owned(),
+                                    olo_kit::glance::InboxPart::Snooze => olo_kit::tr!("Snooze for {}", snooze_words(info.snooze_minutes).replace(' ', "\u{a0}")),
+                                    olo_kit::glance::InboxPart::Dismiss => olo_kit::words::tr("Clear").to_owned(),
                                     // (What goes, and under it what stays.)
                                     // (As a sentence, as the other tips are: `inbox_clear_all_tip`.)
                                     olo_kit::glance::InboxPart::ClearAll => {
@@ -6353,8 +6353,9 @@ impl Deskbar {
                                         let label = olo_kit::glance::inbox_clear_all_tip(clears, clears < info.count);
                                         info.stays.as_ref().map_or_else(|| label.clone(), |stays| format!("{label}\n{stays}"))
                                     }
-                                    part => part.name().to_owned(),
+                                    part => olo_kit::words::tr(part.name()).to_owned(),
                                 };
+                                let (tip, anchor) = olo_kit::glance::inbox_foot_tip(at, bounds, tip, info.preview, w.size);
                                 let btn_key = format!("inbox:{}:{}", w.id, part.name());
                                 if part == olo_kit::glance::InboxPart::ClearAll && pointer.hot(&btn_key) {
                                     d.retext.push((btn_key.clone().into(), tip.clone().into()));
@@ -6363,7 +6364,6 @@ impl Deskbar {
                                 // mouse-down captures the exact targets so a redraw
                                 // while held never adds a newcomer on release, Astra 1.)
                                 // (Its tip centred on it, under the stack: `inbox_tip_anchor`.)
-                                let anchor = olo_kit::glance::inbox_tip_anchor(at, bounds, olo_kit::tip::text_size(&tip).0, info.preview, w.size);
                                 let action = attach_press(hit_tipped(view, &btn_key, bounds, Some(tip), anchor).occlude(), view, w.id, part, cmd.clone());
                                 d.hits.push(action.on_click(move |e: &ClickEvent, cx| {
                                     if e.standard_click() {
@@ -6424,7 +6424,7 @@ impl Deskbar {
                             // (Short enough to stand in the bar: "Open Terminal to
                             // dismiss it" had run over its edge, Opus's look, 2026-11-29.)
                             let tip = if info.top_app.is_empty() { olo_kit::words::tr("Dealt with in its app").to_owned() } else { olo_kit::tr!("Dismiss it in {}", info.top_app) };
-                            let anchor = olo_kit::glance::inbox_tip_anchor(at, off, olo_kit::tip::text_size(&tip).0, info.preview, w.size);
+                            let (tip, anchor) = olo_kit::glance::inbox_foot_tip(at, off, tip, info.preview, w.size);
                             d.hits.push(hit_tipped(view, &format!("inbox:{}:dismiss-off", w.id), off, Some(tip), anchor).occlude());
                         }
                     }
@@ -6743,12 +6743,7 @@ fn notifications_undo_clear_on(conn: &zbus::blocking::Connection, destination: O
 
 /// How long a snooze is, in words ("15 minutes", "1 hour").
 fn snooze_words(minutes: u32) -> String {
-    match minutes {
-        60 => "1 hour".to_owned(),
-        m if m % 60 == 0 => format!("{} hours", m / 60),
-        1 => "1 minute".to_owned(),
-        m => format!("{m} minutes"),
-    }
+    if minutes.is_multiple_of(60) { olo_kit::words::count(u64::from(minutes / 60), "1 hour", "{n} hours") } else { olo_kit::words::count(u64::from(minutes), "1 minute", "{n} minutes") }
 }
 
 /// What an inbox's action does: a card turned here, the rest asked of

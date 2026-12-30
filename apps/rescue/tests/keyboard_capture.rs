@@ -64,6 +64,13 @@ fn rescue_entered_again_at_once_has_its_screen() {
     on_a_desktop("again", &["olo-app-server"]);
 }
 
+/// In German the Restart button reached into the process list.
+#[test]
+#[ignore = "live: Olo Rescue on a private desktop, with app_server built"]
+fn rescue_keeps_the_desktop_buttons_clear_of_the_processes() {
+    on_a_desktop("layout", &["olo-app-server"]);
+}
+
 /// The process chosen in Rescue's list quit by itself, and End ended the one
 /// that had come to its place in the list: once it was app_server.
 #[test]
@@ -82,7 +89,7 @@ fn on_a_desktop(case: &str, programs: &[&str]) {
     let dir = scratch.path();
     let deadline = Instant::now() + Duration::from_secs(75);
     // (Where the person may end a process, only the desktop's are there.)
-    let apart: &[&str] = if case == "processes" { &["/usr/bin/unshare", "--user", "--map-current-user", "--pid", "--fork", "--mount-proc", "--kill-child"] } else { &[] };
+    let apart: &[&str] = if matches!(case, "processes" | "layout") { &["/usr/bin/unshare", "--user", "--map-current-user", "--pid", "--fork", "--mount-proc", "--kill-child"] } else { &[] };
     let command = [apart, &["/usr/bin/python3", "-I", "tests/keyboard_capture.py"]].concat();
     let mut child = Command::new(command[0])
         .args(&command[1..])
@@ -94,7 +101,7 @@ fn on_a_desktop(case: &str, programs: &[&str]) {
         .env("TMPDIR", dir)
         .env("TSESSION_DIR", dir)
         .env("TSESSION_TREE_ONLY", "1")
-        .env("OLO_LANGUAGE", "en")
+        .env("OLO_LANGUAGE", if case == "layout" { "de" } else { "en" })
         .env("TSESSION_PROFILE", "debug")
         .env("CARGO_TARGET_DIR", target)
         // Nothing of the computer's: a test desktop shares its system bus

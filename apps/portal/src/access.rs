@@ -256,8 +256,8 @@ impl View for Dialog {
                 ));
             }
         }
-        let deny = if self.deny.is_empty() { "Deny".to_owned() } else { self.deny.clone() };
-        let grant = if self.grant.is_empty() { "Allow".to_owned() } else { self.grant.clone() };
+        let deny = if self.deny.is_empty() { olo_kit::words::tr("Deny").to_owned() } else { self.deny.clone() };
+        let grant = if self.grant.is_empty() { olo_kit::words::tr("Allow").to_owned() } else { self.grant.clone() };
         let no = Button::new(deny).default(self.remote_control).on_click(cx.listener(|d: &mut Dialog, _: &ClickEvent, cx| d.finish(false, cx)));
         let yes = Button::new(grant).default(!self.remote_control).enabled(!self.remote_control || ui::can_grant(cx)).on_click(cx.listener(|d: &mut Dialog, _: &ClickEvent, cx| d.finish(true, cx)));
         div()
@@ -275,6 +275,31 @@ impl View for Dialog {
 mod tests {
     use super::*;
     use olo_kit::lint::{Lint, assert_clean};
+
+    #[test]
+    fn permission_buttons_translate_only_the_portals_defaults() {
+        crate::test_language::in_language("de", || {
+            let mut lint = Lint::new();
+            for (deny, grant, expected) in [("", "", ["Ablehnen", "Erlauben"]), ("Deny", "Allow", ["Deny", "Allow"])] {
+                let ask = move || Ask {
+                    request: String::new(),
+                    parent: String::new(),
+                    title: "Studio".into(),
+                    subtitle: String::new(),
+                    body: String::new(),
+                    deny: deny.into(),
+                    grant: grant.into(),
+                    remote_control: false,
+                    icon: String::new(),
+                    choices: Vec::new(),
+                    reply: async_channel::bounded(1).0,
+                };
+                let shown = lint.trees(&window(&ask()), move |_| Dialog::new(ask()));
+                let buttons: Vec<_> = shown[0].1.iter().filter(|n| n.role == "Button").filter_map(|n| n.name.as_deref()).collect();
+                assert_eq!(buttons, expected);
+            }
+        });
+    }
 
     /// The question is read whole however long the app's name is: it takes
     /// a second line, and the dialog is as much taller, so that nothing

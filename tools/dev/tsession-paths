@@ -1,5 +1,6 @@
 """The desktop folders and build paths that tsession and ui-lint share."""
 from contextlib import contextmanager
+import errno
 import os
 import shutil
 import stat
@@ -9,6 +10,29 @@ import sys
 PRIVATE = os.environ.get("TSESSION_DIR")
 if PRIVATE and not os.path.isabs(PRIVATE):
     sys.exit("TSESSION_DIR must be an absolute path")
+
+
+def pidfd_open(pid, started=None):
+    """Pin a process or report a confirmed exit, including on older Linux."""
+    try:
+        return os.pidfd_open(pid)
+    except OSError as error:
+        # A reaped group leader and a live thread can both give EINVAL.
+        if error.errno != errno.EINVAL or pid <= 0:
+            raise
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as stat_file:
+                now = int(stat_file.read().rsplit(b")", 1)[1].split()[19])
+        except (FileNotFoundError, ProcessLookupError):
+            # A private procfs can hide a live task. Signal zero checks
+            # for it without sending a signal. Only ESRCH proves an exit.
+            os.kill(pid, 0)
+        except (IndexError, ValueError):
+            raise error
+        else:
+            if started is not None and started != now:
+                raise ProcessLookupError(errno.ESRCH, os.strerror(errno.ESRCH)) from error
+        raise
 
 
 def paths(uid, root=PRIVATE):

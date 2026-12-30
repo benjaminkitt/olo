@@ -181,7 +181,7 @@ impl Parser<'_> {
                 let v = self.expr()?;
                 // A missing ) at the very end is fine: "sin(30" works.
                 if !self.eat(')') && self.peek().is_some() {
-                    return Err("Missing )".into());
+                    return Err(olo_kit::words::tr("Missing )").into());
                 }
                 Ok(v)
             }
@@ -200,7 +200,7 @@ impl Parser<'_> {
                     other => Err(olo_kit::tr!("“{}” isn’t known", other)),
                 }
             }
-            Some(Tok::Op(c)) => Err(format!("Unexpected “{c}”")),
+            Some(Tok::Op(c)) => Err(olo_kit::tr!("Unexpected “{}”", c)),
             None => Err(olo_kit::words::tr("Incomplete expression").into()),
         }
     }

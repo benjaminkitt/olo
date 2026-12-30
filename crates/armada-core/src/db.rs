@@ -245,6 +245,8 @@ impl ReaderPool {
 pub struct Db {
     path: PathBuf,
     conn: Mutex<Connection>,
+    /// IDs reserved for replies still being written, grouped by recipient.
+    notifying: Mutex<HashMap<String, HashSet<i64>>>,
     /// Concurrent WAL read-only connections (declared before `open` so every SQLite handle
     /// closes before `open_dbs::Open` drops in tests).
     readers: ReaderPool,
@@ -302,6 +304,73 @@ pub struct Db {
     /// dropped after `conn`). [`open_dbs`].
     #[cfg(test)]
     open: open_dbs::Open,
+}
+
+/// A socket reply holds at most 200 IDs. The rows stay unread on disk
+/// until the complete reply has been written. No lock spans that write.
+pub(crate) struct NoticeBatch<'a> {
+    db: &'a Db,
+    user: String,
+    ids: Vec<i64>,
+}
+
+impl NoticeBatch<'_> {
+    pub(crate) fn reserve(&mut self, user: &str) -> Result<Vec<QueuedNotification>, DbError> {
+        // Serialize selection and reservation with the other readers and
+        // delivery marks. Another request can take the next page meanwhile.
+        let c = self.db.conn.lock().unwrap();
+        let busy = self.db.notifying.lock().unwrap().get(user).map(serde_json::to_string).transpose()?;
+        let mut stmt = c.prepare_cached(
+            "SELECT id, ts, tree_id, handle, title, body, urgent FROM notifications
+             WHERE user_handle = ?1 AND delivered = 0 AND id NOT IN (SELECT value FROM json_each(?2))
+             ORDER BY id ASC LIMIT 200",
+        )?;
+        let items = stmt
+            .query_map(params![user, busy], |r| {
+                Ok(QueuedNotification { id: r.get::<_, i64>(0)? as u64, ts: r.get(1)?, tree_id: r.get(2)?, handle: r.get(3)?, title: r.get(4)?, body: r.get(5)?, urgent: r.get::<_, i64>(6)? != 0 })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        if !items.is_empty() {
+            self.user = user.to_owned();
+            self.ids = items.iter().map(|n| n.id as i64).collect();
+            self.db.notifying.lock().unwrap().entry(self.user.clone()).or_default().extend(self.ids.iter().copied());
+        }
+        Ok(items)
+    }
+
+    pub(crate) fn matches(&self, items: &[QueuedNotification]) -> bool {
+        !self.ids.is_empty() && self.ids.iter().copied().eq(items.iter().map(|item| item.id as i64))
+    }
+
+    pub(crate) fn delivered(self) -> Result<(), DbError> {
+        if !self.ids.is_empty() {
+            // An earlier page can still be in flight or have failed.
+            let ids = serde_json::to_string(&self.ids)?;
+            self.db
+                .conn
+                .lock()
+                .unwrap()
+                .execute("UPDATE notifications SET delivered = 1 WHERE user_handle = ?1 AND delivered = 0 AND id IN (SELECT value FROM json_each(?2))", params![self.user, ids])?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for NoticeBatch<'_> {
+    fn drop(&mut self) {
+        if self.ids.is_empty() {
+            return;
+        }
+        let mut pending = self.db.notifying.lock().unwrap();
+        if let Some(held) = pending.get_mut(&self.user) {
+            for id in &self.ids {
+                held.remove(id);
+            }
+            if held.is_empty() {
+                pending.remove(&self.user);
+            }
+        }
+    }
 }
 
 /// The databases open in a test's process, each till its connection has closed: what a test
@@ -612,6 +681,7 @@ impl Db {
             path,
             conn: Mutex::new(conn),
             readers,
+            notifying: Mutex::new(HashMap::new()),
             pinned_inbox: Mutex::new(pinned_inbox),
             inbox_gen: std::sync::atomic::AtomicU64::new(1),
             tree_version: std::sync::atomic::AtomicU64::new(1),
@@ -1190,6 +1260,24 @@ impl Db {
     pub(crate) fn has_agent(&self, tree: &str, handle: &str) -> Result<bool, DbError> {
         let db = self.read_conn();
         Ok(db.query_row("SELECT EXISTS (SELECT 1 FROM agents WHERE tree_id = ?1 AND handle = ?2 AND pruned = 0)", params![tree, handle], |row| row.get(0))?)
+    }
+
+    /// After two desktops propose the same name, try a gap in this
+    /// project's terminal numbers. The insert still checks the name.
+    pub(crate) fn free_terminal_handle(&self, tree_id: &str) -> Result<String, DbError> {
+        let taken = {
+            let c = self.read_conn();
+            let mut query = c.prepare_cached("SELECT handle FROM agents WHERE tree_id = ?1 AND handle GLOB 'term-[1-9]*' AND pruned = 0")?;
+            query.query_map([tree_id], |r| r.get(0))?.collect::<Result<HashSet<String>, _>>()?
+        };
+        // Among N + 1 names at least one is free.
+        for n in 1..=taken.len() {
+            let handle = format!("term-{n}");
+            if !taken.contains(&handle) {
+                return Ok(handle);
+            }
+        }
+        Ok(format!("term-{}", taken.len() + 1))
     }
 
     /// Lightweight `(tree_count, live_agent_count)` for `DaemonStatus` without loading or
@@ -4260,20 +4348,14 @@ impl Db {
         Ok(QueuedNotification { id, ts, tree_id: tree_id.to_owned(), handle: handle.map(str::to_owned), title: title.to_owned(), body: body.to_owned(), urgent })
     }
 
+    pub(crate) fn notice_batch(&self) -> NoticeBatch<'_> {
+        NoticeBatch { db: self, user: String::new(), ids: Vec::new() }
+    }
+
     pub fn drain_notifications(&self, user_handle: &str) -> Result<Vec<QueuedNotification>, DbError> {
-        let c = self.conn.lock().unwrap();
-        let tx = write_tx(&c)?;
-        let items = {
-            let mut stmt = tx.prepare_cached("SELECT id, ts, tree_id, handle, title, body, urgent FROM notifications WHERE user_handle = ?1 AND delivered = 0 ORDER BY id ASC LIMIT 200")?;
-            stmt.query_map(params![user_handle], |r| {
-                Ok(QueuedNotification { id: r.get::<_, i64>(0)? as u64, ts: r.get(1)?, tree_id: r.get(2)?, handle: r.get(3)?, title: r.get(4)?, body: r.get(5)?, urgent: r.get::<_, i64>(6)? != 0 })
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-        };
-        if let Some(last) = items.last() {
-            tx.execute("UPDATE notifications SET delivered = 1 WHERE user_handle = ?1 AND delivered = 0 AND id <= ?2", params![user_handle, last.id as i64])?;
-        }
-        tx.commit()?;
+        let mut batch = self.notice_batch();
+        let items = batch.reserve(user_handle)?;
+        batch.delivered()?;
         Ok(items)
     }
 
@@ -4596,7 +4678,7 @@ impl Db {
             // (Each run of changes with one that goes: the newest that does, and the newest
             // before that which stays. `+ts`: found by the pin, never through all the tree's.)
             let mut runs = tx.prepare_cached(
-                "SELECT g.act_key, g.newest, (SELECT MAX(e.seq) FROM events e WHERE e.tree_id = ?1 AND e.act_key = g.act_key AND e.act = 'pin_changed' AND e.seq BETWEEN g.first AND g.newest AND +e.ts >= ?2)
+                "SELECT g.act_key, g.first, g.newest, (SELECT MAX(e.seq) FROM events e WHERE e.tree_id = ?1 AND e.act_key = g.act_key AND e.act = 'pin_changed' AND e.seq BETWEEN g.first AND g.newest AND +e.ts >= ?2)
                  FROM (SELECT act_key, COALESCE(act_from, seq) AS first, MAX(seq) AS newest FROM events WHERE tree_id = ?1 AND ts < ?2 AND act = 'pin_changed' GROUP BY 1, 2) g",
             )?;
             // (Each mark in its turn, the newest last: seen up to it, archived or kept unread as
@@ -4608,10 +4690,11 @@ impl Db {
                  ON CONFLICT(seq, person) DO UPDATE SET seen_at = CASE WHEN excluded.unread = 0 THEN COALESCE(excluded.seen_at, seen_at) END,
                      archived = excluded.archived, unread = excluded.unread",
             )?;
-            let runs = runs.query_map(params![tree_id, cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<(String, i64, Option<i64>)>, _>>()?;
-            for (pin, goes, stays) in runs {
+            let runs = runs.query_map(params![tree_id, cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<Vec<(String, i64, i64, Option<i64>)>, _>>()?;
+            for (pin, first, goes, stays) in runs {
                 if let Some(stays) = stays {
                     marks.execute(params![tree_id, pin, stays, goes])?;
+                    recount_after_gap(&tx, tree_id, &pin, first, goes, cutoff)?;
                 }
             }
         }
@@ -4627,6 +4710,37 @@ impl Db {
         }
         Ok(events)
     }
+}
+
+/// Only a clock rollback can expire a change after an earlier one survives.
+/// Recount the surviving changes after the first such gap. The prefix still
+/// has its original counts, which pin_run uses to subtract earlier expirations.
+fn recount_after_gap(c: &Connection, tree: &str, pin: &str, first: i64, last_expired: i64, cutoff: i64) -> rusqlite::Result<()> {
+    let mut at: i64 = c
+        .prepare_cached(
+            "SELECT MIN(seq) FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND +ts < ?5 AND seq <= ?4
+         AND seq > (SELECT MIN(seq) FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND seq BETWEEN ?3 AND ?4 AND +ts >= ?5)",
+        )?
+        .query_row(params![tree, pin, first, last_expired, cutoff], |r| r.get(0))?;
+    let mut before = run_before(c, tree, pin, at)?;
+    let mut next = c.prepare_cached(
+        "SELECT seq, COALESCE(act_from, seq), handle, payload_json FROM events WHERE tree_id = ?1 AND act_key = ?2
+         AND act = 'pin_changed' AND seq > ?3 AND +ts >= ?4 ORDER BY seq LIMIT 1",
+    )?;
+    let mut update = c.prepare_cached("UPDATE events SET act_n = ?2, act_by_from = ?3 WHERE seq = ?1")?;
+    loop {
+        let row = next.query_row(params![tree, pin, at, cutoff], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, String>(3)?))).optional()?;
+        let Some((seq, run, handle, payload)) = row else { break };
+        if run != first {
+            break;
+        }
+        let payload = serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null);
+        let after = run_after(before.as_ref(), handle.as_deref(), &payload);
+        update.execute(params![seq, after.n, after.by_from])?;
+        before = Some(RunStands { change: true, n: after.n, from: first, by: after.by, by_from: after.by_from.unwrap_or(seq) });
+        at = seq;
+    }
+    Ok(())
 }
 
 /// The meta key that says the update making every project's Vault its agents' was made.

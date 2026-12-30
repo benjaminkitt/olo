@@ -1159,25 +1159,45 @@ pub struct Addressing {
     pub mtu: u32,
 }
 
+/// The invalid setting, so a panel can explain it in its own language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressingError<'a> {
+    Mtu(u32),
+    Ipv6Mtu,
+    Address(&'a str),
+    Router(&'a str),
+    Dns(&'a str),
+}
+
 impl Addressing {
     pub fn check(&self) -> std::result::Result<(), String> {
+        self.validate().map_err(|e| match e {
+            AddressingError::Mtu(mtu) => format!("an MTU of {mtu} isn't one a link has (576 to 65535)"),
+            AddressingError::Ipv6Mtu => "IPv6 needs an MTU of 1280 or more".into(),
+            AddressingError::Address(address) => format!("“{address}” isn't an IPv4 address (192.168.1.20/24)"),
+            AddressingError::Router(router) => format!("“{router}” isn't a router's address"),
+            AddressingError::Dns(bad) => format!("“{bad}” isn't an IPv4 address"),
+        })
+    }
+
+    pub fn validate(&self) -> std::result::Result<(), AddressingError<'_>> {
         if self.mtu != 0 && !(576..=65535).contains(&self.mtu) {
-            return Err(format!("an MTU of {} isn't one a link has (576 to 65535)", self.mtu));
+            return Err(AddressingError::Mtu(self.mtu));
         }
         if self.mtu != 0 && self.mtu < 1280 && !matches!(self.ipv6, Ipv6::Off) {
-            return Err("IPv6 needs an MTU of 1280 or more".into());
+            return Err(AddressingError::Ipv6Mtu);
         }
         if self.manual {
             let (a, prefix) = self.address.split_once('/').unwrap_or((self.address.as_str(), "24"));
             if a.parse::<std::net::Ipv4Addr>().is_err() || !prefix.parse::<u8>().is_ok_and(|p| (1..=32).contains(&p)) {
-                return Err(format!("“{}” isn't an IPv4 address (192.168.1.20/24)", self.address));
+                return Err(AddressingError::Address(&self.address));
             }
             if !self.gateway.is_empty() && self.gateway.parse::<std::net::Ipv4Addr>().is_err() {
-                return Err(format!("“{}” isn't a router's address", self.gateway));
+                return Err(AddressingError::Router(&self.gateway));
             }
         }
         if let Some(bad) = self.dns.iter().find(|d| d.parse::<std::net::Ipv4Addr>().is_err()) {
-            return Err(format!("“{bad}” isn't an IPv4 address"));
+            return Err(AddressingError::Dns(bad));
         }
         Ok(())
     }

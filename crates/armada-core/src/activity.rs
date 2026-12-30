@@ -1853,15 +1853,22 @@ impl ArmadaEngine {
     /// is written first ([`Self::write_marked`]): these are a look's, and those on changes that
     /// couldn't be written. On a row they keep unread (`kept`, [`Self::looks_at`], or marked so
     /// here) a look reads nothing: it says how many they looked at.
-    fn counted_marked(&self, turn: &MarksTurn<'_>, seqs: &BTreeSet<u64>, kept: &HashSet<String>, seen: Option<bool>, archived: Option<bool>, unread: Option<bool>) {
+    fn counted_marked(&self, turn: &MarksTurn<'_>, seqs: &BTreeSet<u64>, kept: &HashSet<String>, saved: Vec<u64>, (seen, archived, unread): (Option<bool>, Option<bool>, Option<bool>)) {
+        let made_unseen = (seen == Some(false) && archived != Some(false)).then(|| saved.into_iter().collect::<HashSet<_>>());
         let mut news: Vec<String> = Vec::new();
         let mut pending = self.pin_changes.pending.lock().unwrap_or_else(|e| e.into_inner());
         let Waiting { counted, marking, .. } = &mut *pending;
         let Some(marks) = marking.get(&turn.n) else { return };
         for ((_, name), p) in counted.iter_mut().filter(|((tree, _), p)| tree == turn.tree && p.is_on(seqs)) {
+            let saved_archive = p.last_seq.is_some_and(|seq| seqs.contains(&seq) && made_unseen.as_ref().is_some_and(|rows| !rows.contains(&seq)));
             let Some(item) = p.on_item_mut() else { continue };
             let (n, on) = (item.made.len(), marks.on(name, item));
             let m = item.marked.entry(turn.person.to_owned()).or_default();
+            // Like a saved row, an archived change stays read until it is
+            // brought back explicitly or someone else changes the pin.
+            if saved_archive && item.made.seen_with_own(m.archived, turn.person) == n {
+                continue;
+            }
             if let Some(unread) = unread {
                 (m.unread, m.looked) = (unread, 0);
             }
@@ -2050,10 +2057,10 @@ pub(crate) fn request(engine: &ArmadaEngine, who: &Who, caller: &CallerContext, 
                 seqs = shown.into_iter().collect();
                 past.extend(next);
             }
-            engine.db.mark_activity_before(&tree_id, &person, &Vec::from_iter(seqs.iter().copied()), seen, archived, unread, &past).map_err(dbe)?;
+            let saved = engine.db.mark_activity_before(&tree_id, &person, &Vec::from_iter(seqs.iter().copied()), seen, archived, unread, &past).map_err(dbe)?;
             // (Kept unread, it is new again; archived, it is seen, as the marks on events are.)
             let (seen, unread) = if archived == Some(true) { (Some(true), Some(false)) } else { (if unread == Some(true) { Some(false) } else { seen }, unread) };
-            engine.counted_marked(&turn, &seqs, &kept, seen, archived, unread);
+            engine.counted_marked(&turn, &seqs, &kept, saved, (seen, archived, unread));
             if archived.is_some() {
                 pins.iter().for_each(|pin| engine.archived_now(&turn.turn, pin));
             }
@@ -7935,6 +7942,17 @@ mod tests {
         let run = at.eng.db.pin_run("site", "kim", "build").unwrap().unwrap();
         assert_eq!((run.total, run.unseen), (2, 2));
         assert_eq!(run.unseen_from, Some(run.from));
+
+        // A clock correction can age a whole group in the middle of the row.
+        mark_as(&at.eng, &person("kim"), &[run.head.seq], READ);
+        event(&at.eng, "b-2", EventKind::PinChanged, "Grouped changes", serde_json::json!({ "name": "build", "title": "build", "count": 3 }));
+        newest_aged(&at.eng, "build");
+        pin_written(&at.eng, "build", 1);
+        swept(&at.eng);
+        let left = at.eng.db.pin_run("site", "kim", "build").unwrap().unwrap();
+        assert_eq!((left.total, left.unseen), (3, 1));
+        assert_eq!(left.unseen_from, Some(left.head.seq));
+        assert_eq!(left.by_from, run.by_from);
     }
 
     #[test]
@@ -8405,7 +8423,7 @@ mod tests {
         eng.pin_changes.writer.store(true, std::sync::atomic::Ordering::SeqCst);
         let (agent, kim) = (agent_caller(&eng, "site", "b-1"), person("kim"));
         let names = ["archived", "own", "late-look", "long-ago", "sourced"];
-        let [.., looked, _, _] = names.map(|name| {
+        let [_, own, looked, _, _] = names.map(|name| {
             pin(&eng, name);
             change_pin(&eng, name, 1);
             let listed = changes_row(&eng, &kim, name, false).expect("the pin's changes").seqs;
@@ -8426,6 +8444,7 @@ mod tests {
         }
         // (A look at the row as it was before is on none of it.)
         mark_as(&eng, &kim, &looked, LOOK);
+        mark_as(&eng, &kim, &own, UNREAD);
         let stand = || (names.map(|name| changes_stand(&eng, &kim, name)), list(&eng, &kim, &[], false).unseen - before);
         let kept = stand();
         sql.execute_batch("DROP TRIGGER no_room").unwrap();
@@ -8461,6 +8480,15 @@ mod tests {
             let waiting = looked();
             if let Some(then) = then {
                 mark_as(&eng, &kim, &row(false), then);
+                if then == ARCHIVE {
+                    // A later command can name the archived row by number.
+                    mark_as(&eng, &kim, &row(true), UNREAD);
+                    let archived = changes_row(&eng, &kim, name, true).unwrap();
+                    assert!(archived.seen && !archived.kept_unread, "marking an archived change unread while its write is pending");
+                    mark_as(&eng, &kim, &archived.seqs, (Some(false), Some(false), Some(true)));
+                    assert!(changes_row(&eng, &kim, name, false).unwrap().kept_unread);
+                    mark_as(&eng, &kim, &row(false), ARCHIVE);
+                }
             }
             write_minute(&eng, name);
             (waiting, if name == "archived" { changes_stand(&eng, &kim, name).into_iter().map(|(archived, seen, kept, _)| (archived, seen, kept)).collect() } else { looked() })

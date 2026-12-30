@@ -247,7 +247,6 @@ A temporary upload item changed.
 A terminal job that stays busy for a minute or more is lowered too. Turning this off puts back batch scheduling and idle I/O; the nice value stays until the program ends.
 A thick line
 A thin line
-A touch of a security key (a YubiKey) can stand for your password once you’re signed in: sudo in Terminal, Passwords and administrator requests. Not to unlock the computer or sign in: someone who found it with the key plugged in could.
 A touch starts at pressure
 A touch types nothing unless something is waiting for the key; three in a row type its one-time code where you are, for a web form Olo doesn’t know.
 A town, an address, or 47.61, -122.33
@@ -1262,6 +1261,15 @@ Clear All
 Clear All Tabs
 Clear All {n} Notifications
 Clear Both Notifications
+Snooze until more is waiting
+Dismiss it in {}
+Dealt with in its app
+{n} pinned stay
+{n} waiting stay
+{} pinned and {} waiting stay
+Clear all {n} notifications
+Clear {n} notifications
+Clear both notifications
 Clear Browsing Data
 Clear Filter
 Clear History
@@ -1537,6 +1545,10 @@ Couldn't look for a newer release: {}
 Couldn’t paste: {}
 Couldn't reach {} on GitHub.
 Couldn’t reload: {}
+Another program changed this to-do.
+This list already has that to-do.
+The due date or reminder changed.
+A repeating to-do can’t be due before it starts.
 Couldn’t save the change: {}
 Couldn’t save the setting: {}
 Couldn't save update settings: {}
@@ -1666,6 +1678,12 @@ Custom
 Custom Message…
 Custom Model
 Custom {} once applied (on {} until then)
+{} (customized)
+This theme uses {} icons and {} as its wallpaper.
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
 Customized.
 Customize…
 Cut
@@ -2023,6 +2041,7 @@ E
 ENE
 ESE
 Each Network’s Own
+Each SSH Key item can contain only one key.
 Each above everything else, as it started (rtkit)
 Each account
 Each agent screen keeps what was done on it and the frames it drew, to replay or export as a video. The oldest goes first.
@@ -2874,6 +2893,9 @@ Incoming port
 Incoming server
 Incoming user name
 Incomplete expression
+Can’t divide by zero
+Missing )
+Unexpected “{}”
 Indent Less
 Indent More
 Index file (Btrfs)
@@ -2907,10 +2929,58 @@ Install and start olo-armadad.service
 Install and start user olo-armadad.service for {}
 Install brush and make it olo-agent-armada’s shell
 Install from:
+A welcome in Terminal
+A new shell opens with Olo's ring in color, what this computer is and how it's doing, and a haiku.
+Remove Welcome
+Show the Olo ring, system, CPU, memory, disk and battery information, and a haiku in each new shell. Only Terminal shows the welcome. Your shell files stay unchanged.
+Install Welcome
+Remove “{}” from the login screen
+This fallback build from {} uses GPUI. Removing the build frees {} and removes its login entry ({}).
+Remove It
+brush is your login shell
+New shells, Terminal's too, are brush. bash scripts run as before.
+Use {} Again
+Use brush as your shell
+brush (github.com/reubeno/brush) is a bash-compatible shell written in Rust. New shells use brush. Existing bash scripts still run. You can switch back in Olo Doctor.
+The next Olo upgrade includes brush.
+Update brush
+Use brush
+Olo can update the older copy of brush in /usr/local/bin to the installed version.
 Install just
 Install olo-armadad and the “oa” command
+The {} fan profile starts with the computer's next start
+The {} fan profile isn't in force
+The thinkpad_acpi driver loaded without fan control. The setting is saved for the next start.
+Olo can update the fan service now.
+For now, the firmware controls the fans. Under load, heat can slow the processor.
+The thinkpad_acpi driver blocks fan control. Olo enables it in /etc/modprobe.d/olo-fans.conf for the next start and later starts.
+Repair the Fan Profile
+The fan service (olo-fans) is stopped. Olo can start it now.
+Olo uses the copy that came with the installed version.
+Start the Fan Service
+Olo's fan service runs an older version
+Olo's fan service isn't set up as this version sets it up
+The system runs a separate copy of olo-fans ({}). Olo updates the copy and its settings, then restarts it. The firmware controls the fans during the restart.
+Update the Fan Service
+The fans run ahead of the heat
+The installed fan service is running with the {} profile.
 Install the Fan Service
 Install the Helper…
+The presence sensor can be read
+Olo's rule gives the session its buffer (73-olo-presence.rules).
+Olo's presence sensor rule is out of date
+The presence sensor can't be read
+In {}, you can have Olo lock the screen when you leave and wake it when you return. Olo installs {} so this session can read the sensor.
+The security key plugged in can be used
+The {} security keys plugged in can be used
+A touch can approve requests from sudo, {} and the lock screen ({}).
+A security key plugged in can't be used
+Olo cannot open the FIDO interface ({}). This prevents setup in {} and approval by touch. Olo installs {} to give the person at this computer access.
+The built-in display's HDR is the kernel's to switch
+Linux started with {}. You can enable HDR in {} at up to {} cd/m².
+The built-in display's HDR is off
+This display supports HDR up to {} cd/m². Olo adds {} to all boot entries, including future kernels. From the next start, the Intel driver also controls brightness through HDR. If brightness stops working, remove {} from {} and the entries in {}.
+Turn On HDR at Start
 Install the Rule
 Install the Service
 Install the Vault service again if it doesn’t start.
@@ -3230,7 +3300,7 @@ the item changed while it was read
 more came than the {} bytes the item lists
 {} bytes came, and the item lists {}
 couldn’t read its attachment “{}”: {}
-last words in its terminal
+latest words in its terminal
 new
 no windows open
 reply to {}
@@ -3361,6 +3431,7 @@ Job {} was canceled
 Jobs
 Jobs List
 Join
+Join…
 Journal
 Judged
 Jul
@@ -3432,6 +3503,17 @@ Kept message
 Kept on this computer.
 Kept on this computer; made in 1Password once you sync an account.
 Kept on {}
+The kernel switches to a woken program at once
+Full preemption, now and at every start.
+The kernel switches to a woken program at once from the next restart
+The kernel was started without full preemption
+A program woken while the processors are busy waits for the kernel's tick
+Preempt at Once
+The running kernel is locked to {}. Full preemption takes effect at the next start.
+Full preemption was saved, but this boot entry lacks preempt=full. The kernel is using {}. Olo restores the option in all boot entries.
+Linux uses {}. Under load, an app can wait up to a millisecond each time it wakes. Full preemption lets the kernel switch to it immediately. Olo adds preempt=full to the boot options.
+The change takes effect now and at every start.
+The running kernel is locked down. The change takes effect at the next start.
 Kernel
 Kernel Threads
 Kernel limits
@@ -3445,6 +3527,7 @@ Key Repeat
 Key password:
 Key {} trusted.
 Key:
+This Keyboard
 Keyboard
 Keyboard Hints
 Keyboard Profile
@@ -3702,6 +3785,20 @@ Locks after {} without use.
 Log Out
 Log Out…
 Login
+No login password was supplied.
+Use the notification or choose {}.
+Olo's keyring opens when you log in
+The Olo login screen uses your password to unlock app secrets. Other login screens may ask for it again.
+Olo's keyring isn't opened by your login yet
+The keyring is open now. The next time olo-secrets starts, it will ask for your login password once so it can unlock the keyring at login.
+Olo's keyring has two login keyrings
+gh reads “login” and can miss a token saved in “Login”. Olo restarts olo-secrets to merge the keyrings. Apps keep running and the newest copy of each secret is kept.
+Merge Them
+Programs' secrets are in one login keyring
+Olo merged the login keyrings at startup.
+Olo kept the newest copy of each duplicate ({}).
+Olo applied the GNOME Keyring schema at startup.
+Olo stores app secrets in a single keyring, as GNOME Keyring does.
 Login Keyring
 Login Window
 Log Viewer
@@ -3841,6 +3938,7 @@ Mark as Read
 Mark as Read or Unread
 Mark as done, or not done
 Markdown
+Markdown Source
 Markdown…
 Match
 Match Appearance
@@ -4029,12 +4127,18 @@ NNW
 NVIDIA GPU (NVDEC)
 NVIDIA's GPU decodes H.264, HEVC, VP9 and AV1, 4K at 60 frames a second with little of the processor. {}
 NVIDIA’s driver says it can’t on this computer ({}).
+NVMe drives run without an I/O scheduler
+Use Kyber
+NVMe drives use the kyber I/O scheduler
+Reads stay responsive under heavy writes and discards, now and at every start.
+Linux uses “none” for {}. Heavy writes and block discards can delay reads. Kyber limits these delays. Olo switches these drives to Kyber now and installs a udev rule to do the same at every start.
 NVMe Scheduler
 NW
 Name
 Name looked up in
 Name or contents
 Name or text
+Name the SSH key field “private key”.
 Name the account to connect as: ssh://you@host
 Name, vault, username or address
 Name:
@@ -4118,6 +4222,25 @@ New Vault…
 New Window
 New Windows Open In
 New Windows in Standard Mode
+Install uv
+Install mise
+Install worktrunk
+just runs commands from a project’s justfile, such as “just test” and “just deploy”.
+uv installs Python and keeps each project’s packages separate.
+When you enter a project, mise selects the versions of tools such as Node.js, Python and Go that the project requests.
+worktrunk creates, switches and cleans up Git worktrees. “wt switch -c feature” creates a worktree for the feature branch.
+The program is in {}.
+Olo installs it from the system repositories.
+Olo checks the download from {} against the published checksum and installs it in ~/.local/bin.
+Worktrunk makes worktrees where Terminal does
+Put Worktrunk's Place Back
+Use Worktrunk's Own Place
+Terminal and “wt switch” both create worktrees in {} ({}).
+Make worktrunk's worktrees where Terminal does
+Worktrunk currently creates worktrees in {}.
+Worktrunk currently creates worktrees beside each repository.
+Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
+Use Terminal's Place
 New Worktree…
 New connections
 New description
@@ -4129,6 +4252,7 @@ New ones go in:
 New shells can’t start until it’s running again.
 New since you last looked
 New windows go:
+New “{}”
 Newest first
 News (blue)
 Next
@@ -4671,6 +4795,29 @@ Olo's display rule is out of date
 Olo's display rule isn't installed
 Olo's input rule is out of date
 Olo's input rule isn't installed
+Olo's login screen can't log anyone in
+PAM cannot check passwords because these rules are missing ({}). Olo restores only the missing files.
+Repair the Login Screen
+Logging in doesn't open your keyring
+Olo's login screen runs an older version
+The keyring module is missing or out of date. You may need to enter your password again after signing in.
+The login screen keeps separate copies of these files ({}). Olo updates them from the installed version for the next sign-in.
+Update the Login Screen
+Olo's own login screen greets you
+The installed version of Olo handles sign-in.
+The installed version of Olo handles sign-in in place of {}.
+Go Back to {}
+{} handles sign-in
+The Olo login screen is available
+The Olo login screen supports passwords, fingerprints and face unlock. Your password also unlocks the keyring. The change takes effect at the next start.
+The current login screen stays installed. You can switch back in Olo Doctor.
+Use Olo's Login Screen
+Olo is on the login screen
+{} runs {}.
+The login screen's Olo entry runs a program that isn't there
+Olo isn't on the login screen
+Olo writes {} to start {}.
+Write the Entry
 Olo’s login screen
 Olo’s own
 Olo’s own model is still in use.
@@ -4740,7 +4887,7 @@ One a week for:
 One account connected wasn’t allowed Google Drive: sign in again there, and allow it.
 One an hour for:
 One differs from the next by
-One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
+One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 One of the colors things are told apart by: tags, graphs, a tab group’s color, Terminal’s {}.
 One of {}'s quotas
@@ -5188,6 +5335,13 @@ Processed: the setting chosen below
 Processes
 Processes as a Tree
 Processor
+A busy program's turn on a processor is short
+A busy program's turn on a processor is short from the next restart
+Under load, what you're waiting for waits its turn behind busy programs
+Keep Turns Short
+Olo uses CPU time slices of {} now and at every start. The kernel default is {}.
+Olo will use CPU time slices of {} from the next start. The running kernel is locked to {}.
+A busy program can keep a processor for {} before another gets a turn. Shortening the time slice to {} can reduce delays when apps redraw windows or handle keystrokes.
 Processor Turns
 Processor:
 Processors:
@@ -5440,6 +5594,8 @@ Remove Token Manager from {}?
 Remove Token Manager from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
 Remove the VPN “{}”? Its settings and keys go with it.
 Remove the bridge, skill and typing helper?
+Remove the duplicate tag.
+Remove the empty tag.
 Remove the files pasted into {}?
 Remove the {}? It will no longer unlock anything.
 Remove this reminder?
@@ -6193,6 +6349,20 @@ Space only
 Spanish
 Spare
 Speaker
+the receiver couldn't be reached ({})
+the receiver was reached and didn't answer
+that isn't the code it shows
+too many tries: it takes no more for {} seconds
+it has as many senders paired as it keeps
+it refused (HomeKit's error {})
+what answered isn't the receiver that was paired with
+it doesn't know this computer any more: pair with it again
+it shows another code now: pair with it again
+it answered with something that isn't pairing's ({})
+it answered with an error ({})
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+paired, but the pairing couldn't be kept: {}
+its pairing here can't be read: pair with it again
 Speaker amp {}
 Speed
 Speed & Resources
@@ -6644,6 +6814,64 @@ The device didn’t connect.
 The disk is full.
 The displays turn off after {}, before the screen saver can lock the screen.
 The displays’ settings are Olo’s own again, from when you leave Rescue.
+Join “{}”
+Certificate:
+Private key:
+Optional, e.g. example.edu
+Choose a CA Certificate
+Choose Your Certificate
+Choose Your Private Key
+System certificates
+A certificate file
+Don’t verify
+Television
+Rescue is on another display.
+Rescue is on {}.
+{} isn’t installed
+app_server didn’t return the settings
+Couldn’t reset the display settings. {}
+Opening {}. Changes take effect when you leave Rescue.
+Couldn’t open Preferences. {}
+{} ({}) was made to quit.
+{} ({}) was asked to quit.
+{} ({}) has already quit.
+Couldn’t end {} ({}). {}
+The shell didn’t start. {}
+End Keyboard Capture
+{} captures the keyboard
+{} and {} capture the keyboard
+While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+Keyboard capture has ended
+The app
+{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.
+{} can’t capture the keyboard again until you quit it and open it again.
+These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.
+These apps can’t capture the keyboard again until you quit them and open them again.
+An MTU of {} is outside the range of 576 to 65535 bytes.
+IPv6 needs an MTU of at least 1280 bytes.
+Enter an IPv4 address, for example 192.168.1.20/24.
+“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.
+“{}” isn’t an IPv4 address for the router.
+“{}” isn’t an IPv4 address.
+Enter an IP address.
+{} has no name.
+“{}” isn’t a valid host name.
+Keep the comment on one line.
+Enter a whole number for bandwidth.
+Enter a whole number for delay.
+Enter a whole number for jitter.
+Loss must be between 0% and 100%.
+Delay and jitter can’t exceed one minute.
+Jitter can’t exceed the delay.
+{} received, {} sent
+{}% lost
+Shaped. Received: {}. Sent: {}.
+{n} apps capture the keyboard
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Every program ends, and you return to the login screen.
+The computer restarts now. Anything not saved is lost.
 The export failed: {}
 The fans' profile isn't in force yet: {}
 The fingerprint couldn’t be removed.
@@ -6888,7 +7116,7 @@ There: {} <{}>  ·  Here: {} <{}>
 There’s already a project named “{}” on this host. Choose another name.
 There’s no fingerprint sensor, or fprintd isn’t running.
 There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.
-There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
+Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 There’s no infrared camera.
 These apps may have these items whenever they ask. Take one back and the app is asked again the next time.
@@ -7272,6 +7500,7 @@ Touchpad
 Touchpad & Mouse
 TrackPoint
 Tracker
+This address works only in Olo Agent Armada. Open the file or folder there.
 Tracker couldn’t show it: {}
 Tracker’s Open With ▸ offers these for this kind, in this order.
 Tracking speed
@@ -7340,8 +7569,10 @@ Turned on
 Turns on {}’s own podman service (podman.socket), which agents’ podman talks to.
 Turns on {}’s own podman service (podman.socket, where it isn’t on already), which agents’ podman talks to.
 Twelve exercises, then a try
+Two fields in this item have the same ID.
 Two fingers
 Two fingers:
+Two sections in this item have the same ID.
 Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} ({} to download). Which do you want? Your windows stay open either way.
 Type
 Type It
@@ -7551,7 +7782,7 @@ Upload Name Conflicts
 Upload Queued
 Upload at most:
 Upload failed. {}
-Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
+Upload stopped. {} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
 Upload stopped.
 Upload stopped: nothing of it is left on the host.
 Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
@@ -7600,6 +7831,7 @@ Use a QR Code
 Use a Reset Credit…
 Use a key already in Passwords
 Use an Armada release for this host’s architecture.
+Use a year from 1000 to 2999 in “{}”.
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on this computer. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on {}. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 Use an admin account on this host’s SSH address.
@@ -7969,6 +8201,19 @@ Workspaces
 Worst
 Wrap Lines
 Write Disk Image…
+Removable disks' writes are limited
+A removable disk's writes pile up in memory
+Limit Removable Disks
+Unwritten data in memory is capped
+Gigabytes of unwritten data can pile up in memory
+Cap Writeback
+Each removable disk can have up to {} waiting to be written.
+A copy can appear complete while data is still waiting to reach the drive. Eject waits for those writes.
+Up to {} can be waiting.
+Olo installs a rule that limits the write buffer to {} per removable disk when you connect it.
+Olo also applies the limit to removable disks already connected.
+Linux starts writing at {} and limits pending data to {}. These settings persist across restarts.
+Up to {} can wait for disk writes on this computer. Writing it all at once can delay reads and Btrfs commits. Olo starts background writes at {} and limits pending data to {}, now and at every start.
 Writeback
 Writes
 Writes {}/.config/systemd/user/olo-armadad.service alongside (never touching) Olo Rex.
@@ -8458,6 +8703,7 @@ one an hour for {n} hours
 Only folder and Find windows can be moved.
 Only terminal windows can be moved.
 op added “{}” to {}.
+one-time password
 op allowed without asking
 op can change your passwords.
 op can use your passwords.
@@ -8493,6 +8739,7 @@ putting it in place
 quitting in {} s at most
 read-only
 recommended for this touchpad
+reference
 reinstall {n} packages
 remote command timed out after {}s
 remove {n} packages
@@ -8671,6 +8918,7 @@ use . for decimals
 used the next time you connect
 user olo-agent-armada present
 user@host or user@host:2222
+username
 validating
 visibility down to {}
 waiting for checks
@@ -8793,7 +9041,7 @@ Quiet by schedule
 {n} new notifications
 {n} not installed
 {n} notifications cleared
-{n} of Fedora {} updates are waiting: install them first, in Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
 {n} of them SSH keys
 {n} of them are being controlled: each can be stopped once it is handed back.
 {n} other private keys in ~/.ssh
@@ -9624,6 +9872,8 @@ This host does not support guarded fills. Update Olo and Set Up Agent Screens ag
 Their histories and pictures will be deleted. Their Chrome profiles and other files will go to Trash.
 Stop the screen first, then clear its history.
 All of Them
+Only Login and Password items can contain websites.
+Only SSH Key items can contain an SSH key.
 Only This One
 {} repeats. Reply to only this one, or all of them?
 You aren’t among this event’s guests.
@@ -10107,7 +10357,132 @@ Anywhere
 In
 Subject
 Mail From
+Mail Forward
 Mail To
+Back to the Conversations
+Back to the Mail
+Nothing unread
+Every conversation has been read.
+Nothing starred
+Star a conversation (S) to keep it here.
+Nothing snoozed
+Snooze a conversation (H) and it waits here until its time.
+Nothing sent
+What you send shows here.
+No drafts
+Messages you’re writing are kept here.
+Nothing archived
+Archive a conversation (E) and it’s kept here.
+The trash is empty
+What you delete waits here before it goes for good.
+This mailbox has no mail.
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+Mail stopped while sending. The message may have been sent.
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+It wasn’t sent: {}
+It couldn’t be saved: {}
+This message couldn’t be read: {}
+{} couldn’t be read ({})
+A message sent couldn’t be put in Sent: {}
+Message sent. What’s left of filing it is being done again ({}).
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+Who is it to? Type an address in To.
+Choose who it’s from in From.
+{} in {}: correct it, or take it out.
+The account this was written from isn’t set up any more: choose one in From.
+it isn’t from an account yet
+the account isn’t set up any more
+the account it was saved in isn’t set up any more
+this account isn’t set up for mail any more
+this account isn’t set up for mail any more: choose another in From
+this account isn’t set up for mail any more: nothing was sent
+Its account isn’t set up any more. Nothing was sent.
+The original message is gone. Nothing was sent.
+its draft here couldn’t be let go of ({})
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+Sent to {}
+{}, but it couldn’t be filed in Sent: {}
+That conversation isn’t here any more.
+That isn’t on its server yet: try again in a moment.
+where it went isn’t known yet: try again in a moment
+{} has no {} mailbox.
+It couldn’t be taken back: {}
+It couldn’t all be taken back: {}
+It couldn’t be done: {}
+It was so already: nothing changed
+{} (what was done of it, Edit ▸ Undo takes back)
+The servers couldn’t all be searched: {}
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+To send mail, connect an account in Preferences ▸ Integrations.
+Archive “{}”
+Ask about your mail
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+Dismissed: nothing was done.
+Mark “{}” as read
+Mark “{}” as unread
+Move “{}” to the Trash
+Move “{}” to {}
+Reply to all on “{}”
+Snooze “{}”
+Star “{}”
+The assistant is off in Preferences ▸ AI ▸ Mail.
+Unstar “{}”
+Moved to the Trash
+Marked as read
+Marked as unread
+Unstarred
+Moved
+Mark Read
+Mark Unread
+Cc:
+Cc
+Bcc:
+Bcc
+Subject:
+Mail From:
+Mail To:
+Cc {}
+Get New Mail
+Next Conversation
+Previous Conversation
+Search the Servers
+Show Every Message
+Show Mailboxes
+Show Quoted Text
+Hide Quoted Text
+Save Draft
+Choose an Account…
+Save All…
+(No Subject)
+(Nobody)
+No mail accounts yet
+No unread mail
+Mail: nothing unread.
+Mail: {}: {}.
+Draft:
+me
+unread
+{} · Draft
+{}, unread
+{} (forwarded)
+Saved “{}” in {}.
+Saved {} attachments in {}.
+Message sent.
+Searching the servers…
+Searching the server…
+Found on this computer and the server
+The servers found nothing more.
+Checking {}: {}…
+Taken back
+{n} messages
+{n} attachments
+{n} found
+The servers found {n} messages.
+Delete {n} conversations for good?
 nothing found
 Found on this computer
 Found {}. Rotating an SSH key requires adding the new public key to GitHub and your servers before retiring the old one. Open the Post-Quantum Transition Wizard to generate a replacement Ed25519 key.
@@ -10619,6 +10994,21 @@ Nothing fights Olo for the keys or the power settings.
 A program of another desktop runs in this session
 {n} programs of another desktop run in this session
 {}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
+Every Olo program runs the installed version
+{} ({}), started by {}
+These commands started before the upgrade and will finish normally. New commands use the installed version.
+Olo programs still running an older version ({})
+The upgrade replaced these programs. Quit them so the session can start the installed versions.
+Another program has Token Manager's port
+{} (PID {}) is using port {}. Claude Code and Codex cannot reach Token Manager. Quit the other program, then quit Token Manager in {}. The session restarts Token Manager.
+Token Manager's gateway isn't running
+Token Manager runs (PID {}) but does not listen on port {}. Restart it so Claude Code and Codex can reach it.
+Start It Again
+Token Manager is running twice
+Claude Code and Codex use Token Manager (PID {}). The extra copy (PID {}) cannot use the same port and shows no requests. Quit the extra copy. The session restarts it to monitor the active copy.
+Quit It
+Token Manager serves Claude Code and Codex
+The gateway listens on port {} (PID {}).
 Quit Them
 {}, process {}
 {}, processes {} and {}
@@ -10704,6 +11094,7 @@ D-Bus starts GNOME's Files (Nautilus) for it, which then keeps the name till Tra
 Programs may open {} instead of Tracker
 D-Bus starts {} for it
 Programs' “Show in folder” can go nowhere
+notes
 nothing answers it
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. Doctor can't have D-Bus start Tracker instead. Olo's programs are in {}, and Doctor can't write that path in a D-Bus service file because it has a backslash, a line break or a character that isn't UTF-8.
@@ -10724,6 +11115,16 @@ The fix keeps it on.
 The fix keeps it on and installs Olo's input rule so it stays on.
 USB power management autosuspends it (power/control is “{}” at USB port {}): a receiver asleep loses the first reports when the hand moves again, and the pointer sits still for a moment.
 {} may be put to sleep
+A Thunderbolt device
+Thunderbolt devices are let in
+All connected Thunderbolt devices are allowed ({}).
+{} is plugged in but not allowed
+Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them.
+Allow It
+The Thunderbolt 5 ports' USB is kept awake
+The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection.
+A USB 2 device in a Thunderbolt 5 port may go unseen
+Try another USB-C port. The USB controller for Thunderbolt 5 may miss a connection while asleep. To test this, keep it awake now and at every start, then reconnect the device. This uses a little more power. Olo Doctor can let it sleep again.
 Keep It Awake
 Olo's display rule is installed
 The brightness of USB-controlled monitors can be set from the seat (70-olo-displays.rules).
@@ -11065,6 +11466,15 @@ A kernel update may restore sound.
 Guard the keys against a flood of controller events
 Guard the Keys
 Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+TCP sends with BBRv3
+New connections use this kernel's own bbr, which is BBRv3.
+New connections use bbr3, the BBRv3 module that comes with this kernel.
+New connections use bbr3. Olo built the module for this kernel and loads it at every start.
+The module has yet to pass its self-check on the {} kernel series.
+TCP sends with BBRv3 only until the next start
+New connections use BBRv3 ({}). The startup service is missing or out of date.
+Olo can install the current service to select BBRv3 at every start.
+Olo cannot install the service because olo-bbr3 is missing.
 TCP could send with BBRv3
 Use BBRv3
 New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
@@ -11195,6 +11605,7 @@ Fingers to the right bring in the next workspace and go forward.
 A selected file changed. Choose the files again.
 About Browser
 About Olo Desktop…
+Part of Olo Desktop, version {}.
 Add Bookmark
 Add Bookmark…
 Add pages I visit to History
@@ -12078,6 +12489,7 @@ Silence banners and sounds
 Choose when to require a password.
 1 GB
 128 MB
+1Password takes tags in plain letters, digits and punctuation only (no accents or emoji).
 2 GB
 256 MB
 512 MB
@@ -12161,6 +12573,36 @@ Close the quotation marks.
 Codex installs in ~/.local/bin and may add that folder to your shell profile.
 Codex sends only some requests for review. Other commands can run directly.
 Customize Agent Program
+Outlines
+Highlight
+Highlighted Text
+Window Tab
+Tab Title
+Tooltips
+Progress
+Success
+Failure
+Notification Dot
+Waiting Dot
+{}, changed
+Restore {} Defaults
+Window, toolbar and menu backgrounds.
+Text throughout the desktop.
+Backgrounds in documents, lists and Terminal.
+Button and field backgrounds.
+Borders around buttons, fields and lists.
+Selections, highlighted menu items and default buttons.
+Text on a highlighted background.
+Keyboard focus, links and the text cursor.
+The active window’s tab.
+The title on the active window’s tab.
+Tooltip backgrounds.
+Progress bars.
+Successful operations.
+Failed operations.
+Warning messages.
+Deskbar marks apps that have notifications with this dot.
+Deskbar marks apps that have unread or pending items with this dot.
 Customize {}
 Defaults for New Agents
 Detected on this host: {}
@@ -13212,6 +13654,7 @@ New files can’t be saved in “{}” without the risk of replacing another fil
 “{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
 It couldn’t be written ({}).
 Untitled
+Untitled Passwords item {}
 Untitled {}
 Saved in {}
 Saved in {n} folders
@@ -13303,7 +13746,7 @@ It closes once it’s sent.
 It couldn’t be disconnected.
 {} · Recorder
 {} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
-{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
 {} is using this computer
 {} is signing in
 Connected over {} since {}.
@@ -13566,6 +14009,7 @@ OTalk Apps
 New App…
 Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
 Close all OTalk windows before turning off OTalk.
+Copied the {}. It leaves the clipboard in {} seconds.
 Copied to the clipboard
 Couldn’t read recording settings.
 Couldn’t start the recorder.
@@ -13577,6 +14021,26 @@ Saved and copied to the clipboard
 Saved. Couldn’t copy to the clipboard.
 Take a screenshot first.
 Taking a screenshot…
+Capture active window
+Include window border
+Include mouse pointer
+PNG image
+JPEG image
+BMP image
+TIFF image
+WebP image
+Discarding…
+Dismiss
+Couldn’t take a screenshot.
+Couldn’t save the screenshot.
+Couldn’t copy the screenshot.
+Settings changed. Recording is still paused.
+Settings changed. Recording continues.
+Allow Keyboard Shortcuts?
+“{}” wants these shortcuts to work even when you’re using another app.
+An app wants these shortcuts to work even when you’re using another app.
+Keys in use
+No keys
 0 for a free port
 A pairing invitation is open on this computer.
 Activation pending. The running server still uses another build.
@@ -13662,6 +14126,7 @@ Extended dark palette
 Extended light palette
 Fallback fonts
 File Browser
+Fill in the address fields for “{}”.
 Fill the tab strip
 Filter Sidebar
 Filter by name…
@@ -14282,6 +14747,7 @@ Create App
 Creating app…
 Detach
 Edit the prompt before you insert it.
+Enter a month and year in “{}”, such as 08/2029.
 Enter a name and describe what the app should do.
 Hide Prompt
 Insert Prompt
@@ -14563,6 +15029,7 @@ Couldn’t update recent paths.
 Custom links are disabled.
 Enter / Exit Copy Mode
 Enter a URL.
+Enter a date in “{}”, such as 2029-08-31.
 Enter a folder and a name prefix.
 Enter a valid URL without hidden characters.
 Folders can contain only regular files and folders.
@@ -14728,6 +15195,12 @@ To restart:
 What went wrong:
 Put Back…
 Reading {}’s settings…
+tabs in a session
+panes in a tab
+sessions
+blocks in all
+open files
+open files at start
 Olo Rex Client sets this as {}:
 Olo Rex Client sets these {} settings as {}:
 Olo Rex Client sets this back as {}:
@@ -15587,7 +16060,6 @@ Discard all {} pending operations?
 Discard changes?
 Discard the unsaved query in this tab?
 Discretionary ligatures
-Dismiss
 Distraction-Free Mode
 Distribute
 Distribute Horizontally
@@ -15727,7 +16199,6 @@ Hide Columns
 Hide Inspector
 Hide Panels
 Hide Rows
-Highlight
 Highlight Whole Words
 Highlight whole words
 Highlights
@@ -16736,11 +17207,8 @@ Ask for a Change…
 Edit Source…
 Show Rules…
 Rule for Control
-Can’t divide by zero
 Expression is nested too deeply
 Expression is too long
-Missing )
-Unexpected “{}”
 Personal server
 Shared server mode
 Login server mode

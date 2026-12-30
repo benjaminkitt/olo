@@ -529,7 +529,7 @@ fn line(text: impl Into<SharedString>, failing: bool, bold: bool, height: f32) -
     let look = style::key((&text, failing, bold));
     canvas(move |g, b| {
         let p = theme::palette();
-        let color = if failing { c(p.failure) } else { c(p.panel_text) };
+        let color = if failing { style::failure_ink(&p, p.panel_background) } else { c(p.panel_text) };
         style::label_fit(g, b.left(), b.center().y, style::Align::Left, text.clone(), style::PLAIN_SIZE, style::ui_font(if bold { FontWeight::BOLD } else { FontWeight::NORMAL }), color, b.size.width);
     })
     .paint_key(look)

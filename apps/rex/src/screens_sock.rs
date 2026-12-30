@@ -1755,7 +1755,58 @@ fn verify_remote_list_generation(stdout: &str, name: &str, expected_started: Opt
     Ok(matched)
 }
 
+/// Only an empty answer or a different verified process means the
+/// screen is gone. A malformed reply is an error the viewer can retry.
+fn verify_current_screen(stdout: &str, name: &str, started: Option<u64>, pid: Option<i32>) -> Result<bool, ()> {
+    #[derive(Deserialize)]
+    struct Current {
+        name: String,
+        state: HostScreenState,
+        pid: i32,
+        started: Option<u64>,
+    }
+
+    // A name is at most 40 ASCII bytes. Leave room for the JSON fields.
+    if stdout.len() > 1024 {
+        return Err(());
+    }
+    let rows: Vec<Current> = serde_json::from_str(stdout).map_err(|_| ())?;
+    match rows.as_slice() {
+        [] => Ok(false),
+        [row] if row.name == name && row.state == HostScreenState::Running && row.pid > 0 && (started.is_none() || row.started.is_some()) => {
+            Ok(started.is_none_or(|t| row.started == Some(t)) && pid.is_none_or(|p| p == row.pid))
+        }
+        _ => Err(()),
+    }
+}
+
 impl ScreensService {
+    /// Ask the host after Live has attached. Its follower can still
+    /// show the previous screen during a rapid restart. With an older
+    /// helper the embedded pane uses the full list and the standalone
+    /// viewer keeps its checks on each side of Ready.
+    async fn verify_live_process(&self, ctx: &ConnectedHostCtx, name: &str, started: Option<u64>, pid: Option<i32>, full_list_if_legacy: bool, deadline: Instant) -> Result<(), String> {
+        let protocol = self.ensure_protocol(&ctx.target, deadline).await?;
+        let single = protocol.proto >= 1 && protocol.capabilities.iter().any(|cap| cap == "list-current");
+        let args = if single {
+            vec!["list".to_owned(), "--current".to_owned(), name.to_owned()]
+        } else if full_list_if_legacy {
+            vec!["list".to_owned()]
+        } else {
+            return Ok(());
+        };
+        let out = self.run_one_shot(&ctx.target, &ctx.label, args, deadline, ctx.host_cancel.clone()).await?;
+        if !out.ok() || out.truncated {
+            return Err(format!("Couldn’t verify “{name}” on “{}”; retrying.", ctx.label));
+        }
+        let matched = if single { verify_current_screen(&out.stdout, name, started, pid) } else { verify_remote_list_generation(&out.stdout, name, started, pid) };
+        match matched {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("__olo_screen_gone__:The screen stopped or restarted.".to_owned()),
+            Err(()) => Err(format!("Couldn’t verify “{name}” on “{}” (unexpected list reply).", ctx.label)),
+        }
+    }
+
     /// Open a direct bidirectional relay to `olo-rex-link screen <stream|history|export>`
     /// through this service's [`ScreenOpener`] (QUIC priority `-1` with SSH fallback)
     /// without going through Rex's local Unix socket server.
@@ -1861,48 +1912,14 @@ impl ScreensService {
             drop(permit);
             return Err(err);
         }
-        // Post-Ready recheck #2 (Astra #3, #8, #11): query the host's live `list`
-        // directly AFTER `stream NAME` has already attached & emitted `initial_remote`.
-        // Checks every available identity field (`expected_started` and/or `expected_pid`),
-        // distinguishes verified generation mismatch (`__olo_screen_gone__`) from a
-        // probe/truncation/parse failure (retryable error, never falsely marking a
-        // healthy screen as Stopped).
         if let DirectRelayKind::Live = &kind
             && (expected_started.is_some() || expected_pid.is_some())
         {
-            let probe = tokio::select! {
-                res = self.run_one_shot(&ctx.target, &ctx.label, vec!["list".to_owned()], deadline, ctx.host_cancel.clone()) => res,
-                _ = wait_direct_cancelled(&cancelled, &cancel_notify) => {
-                    drop(remote);
-                    drop(permit);
-                    return Err("cancelled".to_owned());
-                }
-            };
-            match probe {
-                Ok(out) if out.ok() && !out.truncated => match verify_remote_list_generation(&out.stdout, name, expected_started, expected_pid) {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        drop(remote);
-                        drop(permit);
-                        return Err("__olo_screen_gone__:The screen stopped or restarted.".to_owned());
-                    }
-                    Err(()) => {
-                        drop(remote);
-                        drop(permit);
-                        return Err(format!("Couldn’t verify “{name}” on “{}” (unexpected list reply).", ctx.label));
-                    }
-                },
-                Ok(_) => {
-                    drop(remote);
-                    drop(permit);
-                    return Err(format!("Couldn’t verify “{name}” on “{}”; retrying.", ctx.label));
-                }
-                Err(e) => {
-                    drop(remote);
-                    drop(permit);
-                    return Err(e);
-                }
+            tokio::select! {
+                res = self.verify_live_process(&ctx, name, expected_started, expected_pid, true, deadline) => res?,
+                _ = wait_direct_cancelled(&cancelled, &cancel_notify) => return Err("cancelled".to_owned()),
             }
+            check_live_generation(self, &ctx.target)?;
         }
         let shutdown_rx = self.shutdown_tx.subscribe();
         let host_cancel = ctx.host_cancel;
@@ -1965,7 +1982,8 @@ impl ScreensService {
         expected_started: Option<u64>,
         expected_last_used: Option<u64>,
     ) -> Result<(), String> {
-        self.stop_screen_for_host_instance_expected_pinned(host_key, host_instance_id, None, name, expected_started, expected_last_used).await
+        let expected = screen_wire::ExpectedScreen { expected_started, expected_last_used, expected_pid: None };
+        self.stop_screen_for_host_instance_expected_pinned(host_key, host_instance_id, None, name, expected).await
     }
 
     /// Guarded Stop entrypoint additionally pinning `expected_conn_id` so a host
@@ -1977,16 +1995,15 @@ impl ScreensService {
         host_instance_id: u64,
         expected_conn_id: Option<u64>,
         name: &str,
-        expected_started: Option<u64>,
-        expected_last_used: Option<u64>,
+        expected: screen_wire::ExpectedScreen,
     ) -> Result<(), String> {
         rex_sock::validate_screen_name(name)?;
         let deadline = Instant::now() + self.current_rpc_timeout();
         let ctx = self.resolve_connected_host_pinned(host_key, host_instance_id, expected_conn_id)?;
-        if expected_started.is_none() {
+        if expected.expected_started.is_none() {
             return Err(format!("Update Olo on “{}” to stop a screen from here.", ctx.label));
         }
-        self.run_guarded_stop(ctx, name, expected_started, expected_last_used, deadline).await
+        self.run_guarded_stop(ctx, name, expected, deadline).await
     }
 
     /// Guarded Clear History entrypoint for Rex's embedded `ScreenPane`: pins
@@ -4625,7 +4642,7 @@ impl ScreensService {
                 let deadline = Instant::now() + self.current_handshake_timeout();
                 let resp = match self.resolve_connected_host(&host) {
                     Ok(ctx) => match self.ensure_protocol(&ctx.target, deadline).await {
-                        Ok(p) => RexSockResponse::Protocol { proto: p.proto, commands: p.commands, capabilities: p.capabilities },
+                        Ok(p) => RexSockResponse::Protocol { proto: p.proto, commands: p.commands, capabilities: p.capabilities, stop_pid: true },
                         Err(message) => RexSockResponse::Error { message: truncate_utf8(&message, MAX_ERROR_LEN) },
                     },
                     Err(message) => RexSockResponse::Error { message },
@@ -4651,8 +4668,8 @@ impl ScreensService {
                 let resp = self.handle_start(&host, name, keep, size, scale, sound).await;
                 let _ = write_response_async(&mut write_half, &resp, write_timeout).await;
             }
-            RexSockRequest::Stop { host, name, expected_started, expected_last_used } => {
-                let resp = self.handle_stop(&host, &name, expected_started, expected_last_used).await;
+            RexSockRequest::Stop { host, name, expected_started, expected_last_used, expected_pid } => {
+                let resp = self.handle_stop(&host, &name, expected_started, expected_last_used, expected_pid).await;
                 let _ = write_response_async(&mut write_half, &resp, write_timeout).await;
             }
             RexSockRequest::ClearHistory { host, name, expected_started, expected_last_used } => {
@@ -4887,12 +4904,13 @@ impl ScreensService {
             let _ = write_response_async(&mut write_half, &RexSockResponse::Error { message }, write_timeout).await;
             return;
         }
-        let (width, height, scale) = {
+        let (width, height, scale, started, pid) = {
             let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             st.hosts
                 .get(&ctx.target.host_key)
                 .and_then(|h| h.screens.get(name))
-                .map_or((None, None, None), |s| (Some(s.width).filter(|&w| w > 0), Some(s.height).filter(|&h| h > 0), Some(s.scale).filter(|&sc| sc.is_finite() && sc > 0.0)))
+                .map(|s| (Some(s.width).filter(|&w| w > 0), Some(s.height).filter(|&h| h > 0), Some(s.scale).filter(|&sc| sc.is_finite() && sc > 0.0), s.started, s.pid))
+                .unwrap_or_default()
         };
         let (remote, initial_remote, watchers, _permit) = match self.open_and_confirm_relay(&mut ctx, &read_half, vec!["stream".to_owned(), name.to_owned()], deadline).await {
             Ok(v) => v,
@@ -4901,6 +4919,16 @@ impl ScreensService {
                 return;
             }
         };
+        if started.is_some() || pid.is_some() {
+            let checked = tokio::select! {
+                result = self.verify_live_process(&ctx, name, started, pid, false, deadline) => result,
+                _ = watchers.hup.wait() => return,
+            };
+            if let Err(message) = checked {
+                let _ = write_response_async(&mut write_half, &RexSockResponse::Error { message: truncate_utf8(&message, MAX_ERROR_LEN) }, write_timeout).await;
+                return;
+            }
+        }
         if write_response_async(&mut write_half, &RexSockResponse::Ready { width, height, scale }, write_timeout).await.is_err() {
             return;
         }
@@ -5052,7 +5080,8 @@ impl ScreensService {
         RexSockResponse::Started { screen: Box::new(rex_screen) }
     }
 
-    async fn run_guarded_stop(&self, mut ctx: ConnectedHostCtx, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>, deadline: Instant) -> Result<(), String> {
+    async fn run_guarded_stop(&self, mut ctx: ConnectedHostCtx, name: &str, expected: screen_wire::ExpectedScreen, deadline: Instant) -> Result<(), String> {
+        let screen_wire::ExpectedScreen { expected_started, expected_last_used, expected_pid } = expected;
         let Some(exp_started) = expected_started else {
             return Err("Update Olo on this computer to stop a screen from here.".into());
         };
@@ -5070,6 +5099,24 @@ impl ScreensService {
             argv.push("--expected-last-used".to_owned());
             argv.push(lu.to_string());
         }
+        if let Some(pid) = expected_pid {
+            // Check the latest report even for an older helper. A newer
+            // one checks again under the lifecycle lock on the host.
+            let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let current = st.hosts.get(&ctx.target.host_key).is_some_and(|host| {
+                host.host_instance_id == ctx.target.host_instance_id
+                    && host.conn_id == ctx.target.conn_id
+                    && host.conn_state == RexHostConn::Connected
+                    && host.screens.get(name).is_some_and(|s| s.state == HostScreenState::Running && s.pid == Some(pid) && s.started == expected_started)
+            });
+            if pid <= 0 || !current {
+                return Err("The screen or its connection changed. Try again.".into());
+            }
+            if proto.capabilities.iter().any(|c| c == "stop-expected-pid") {
+                argv.push("--expected-pid".to_owned());
+                argv.push(pid.to_string());
+            }
+        }
         match self.run_one_shot(&ctx.target, &ctx.label, argv, deadline, ctx.host_cancel).await {
             Ok(out) if out.ok() => Ok(()),
             Ok(out) => Err(out.error_words("stop failed")),
@@ -5080,7 +5127,7 @@ impl ScreensService {
     /// Guarded Stop entrypoint for Rex's Host window: pins both `host_key` and
     /// `host_instance_id` and routes through the exact same `stop-expected` +
     /// `--expected-started` check used on the Unix socket.
-    pub async fn stop_screen_for_host_instance(&self, host_key: &str, host_instance_id: u64, name: &str, expected_started: Option<u64>) -> Result<(), String> {
+    pub async fn stop_screen_for_host_instance(&self, host_key: &str, host_instance_id: u64, name: &str, expected_started: Option<u64>, expected_pid: Option<i32>) -> Result<(), String> {
         rex_sock::validate_screen_name(name)?;
         let deadline = Instant::now() + self.current_rpc_timeout();
         let ctx = self.resolve_connected_host_instance(host_key, host_instance_id)?;
@@ -5090,10 +5137,10 @@ impl ScreensService {
         if expected_started.is_none() {
             return Err(format!("Update Olo on “{}” to stop a screen from here.", ctx.label));
         }
-        self.run_guarded_stop(ctx, name, expected_started, None, deadline).await
+        self.run_guarded_stop(ctx, name, screen_wire::ExpectedScreen { expected_started, expected_pid, expected_last_used: None }, deadline).await
     }
 
-    async fn handle_stop(&self, host: &str, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>) -> RexSockResponse {
+    async fn handle_stop(&self, host: &str, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>, expected_pid: Option<i32>) -> RexSockResponse {
         if expected_started.is_none() {
             return RexSockResponse::Error { message: "Update Olo on this computer to stop a screen from here.".into() };
         }
@@ -5102,7 +5149,8 @@ impl ScreensService {
             Ok(v) => v,
             Err(message) => return RexSockResponse::Error { message },
         };
-        match self.run_guarded_stop(ctx, name, expected_started, expected_last_used, deadline).await {
+        let expected = screen_wire::ExpectedScreen { expected_started, expected_last_used, expected_pid };
+        match self.run_guarded_stop(ctx, name, expected, deadline).await {
             Ok(()) => RexSockResponse::Ok,
             Err(message) => RexSockResponse::Error { message },
         }
@@ -5430,6 +5478,7 @@ pub fn rex_screens_to_rows(screens: &[RexScreen]) -> Vec<crate::host_screens::Sc
             archived: s.state == HostScreenState::Archived,
             size: (s.width, s.height),
             started: s.started,
+            pid: s.pid,
         })
         .collect();
     crate::host_screens::in_order(&mut rows);
@@ -6986,7 +7035,7 @@ mod tests {
         let before = opener.recorded_commands().len();
         let archive = rpc_once(&sock, &RexSockRequest::Archive { host: "new-box".into(), name: "qa".into(), archived: true }).await;
         assert!(matches!(archive, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "an older client requested Archive by name alone: {archive:?}");
-        let r_stop = rpc_once(&sock, &RexSockRequest::Stop { host: "old-box".into(), name: "qa".into(), expected_started: Some(500), expected_last_used: Some(1000) }).await;
+        let r_stop = rpc_once(&sock, &RexSockRequest::Stop { expected_pid: None, host: "old-box".into(), name: "qa".into(), expected_started: Some(500), expected_last_used: Some(1000) }).await;
         assert!(matches!(r_stop, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "got: {r_stop:?}");
         let r_clear = rpc_once(&sock, &RexSockRequest::ClearHistory { host: "old-box".into(), name: "qa".into(), expected_started: Some(0), expected_last_used: Some(0) }).await;
         assert!(matches!(r_clear, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "got: {r_clear:?}");
@@ -7009,7 +7058,10 @@ mod tests {
         }
 
         // 2. Capable helper: passes BOTH `--expected-started` and `--expected-last-used` straight through (including `0`)!
-        assert_eq!(rpc_once(&sock, &RexSockRequest::Stop { host: "new-box".into(), name: "qa".into(), expected_started: Some(500), expected_last_used: Some(2000) }).await, RexSockResponse::Ok);
+        assert_eq!(
+            rpc_once(&sock, &RexSockRequest::Stop { expected_pid: None, host: "new-box".into(), name: "qa".into(), expected_started: Some(500), expected_last_used: Some(2000) }).await,
+            RexSockResponse::Ok
+        );
         assert!(opener.recorded_commands().last().is_some_and(|(_, _, a)| a == &["stop", "qa", "--expected-started", "500", "--expected-last-used", "2000"]));
 
         assert_eq!(rpc_once(&sock, &RexSockRequest::ClearHistory { host: "new-box".into(), name: "qa".into(), expected_started: Some(0), expected_last_used: Some(0) }).await, RexSockResponse::Ok);
@@ -7019,7 +7071,7 @@ mod tests {
         assert_eq!(stale_del, RexSockResponse::Error { message: "qa has newer activity since you asked".into() });
         assert!(opener.recorded_commands().last().is_some_and(|(_, _, a)| a == &["delete", "qa", "--expected-started", "0", "--expected-last-used", "111"]));
 
-        let stale_stop = rpc_once(&sock, &RexSockRequest::Stop { host: "new-box".into(), name: "qa".into(), expected_started: Some(999), expected_last_used: None }).await;
+        let stale_stop = rpc_once(&sock, &RexSockRequest::Stop { expected_pid: None, host: "new-box".into(), name: "qa".into(), expected_started: Some(999), expected_last_used: None }).await;
         assert_eq!(stale_stop, RexSockResponse::Error { message: "qa was started again since you asked".into() });
 
         svc.shutdown();
@@ -7086,7 +7138,10 @@ mod tests {
         stop_waiting_fut.as_mut().enable();
         // Start a Stop on Old Machine that awaits the in-flight `--protocol` probe.
         let sock_c = sock.clone();
-        let stop_task = tokio::spawn(async move { rpc_once(&sock_c, &RexSockRequest::Stop { host: "box".into(), name: "qa".into(), expected_started: Some(100), expected_last_used: None }).await });
+        let stop_task =
+            tokio::spawn(
+                async move { rpc_once(&sock_c, &RexSockRequest::Stop { expected_pid: None, host: "box".into(), name: "qa".into(), expected_started: Some(100), expected_last_used: None }).await },
+            );
         tokio::time::timeout(Duration::from_secs(3), stop_waiting_fut).await.expect("stop_task never reached probe_lock");
 
         // Remove Old Machine and replace key `"box"` with New Machine (`id2`)!
@@ -8392,7 +8447,7 @@ mod tests {
         let _ = opener.take_commands();
 
         // 1. Missing expected values on Stop, ClearHistory, Delete -> refused ("Update Olo on this computer...") with ZERO commands!
-        let r_stop_none = rpc_once(&sock, &RexSockRequest::Stop { host: "old-box".into(), name: "qa".into(), expected_started: None, expected_last_used: None }).await;
+        let r_stop_none = rpc_once(&sock, &RexSockRequest::Stop { expected_pid: None, host: "old-box".into(), name: "qa".into(), expected_started: None, expected_last_used: None }).await;
         assert!(matches!(r_stop_none, RexSockResponse::Error { ref message } if message.contains("this computer")), "got: {r_stop_none:?}");
         let r_clear_none = rpc_once(&sock, &RexSockRequest::ClearHistory { host: "old-box".into(), name: "qa".into(), expected_started: None, expected_last_used: None }).await;
         assert!(matches!(r_clear_none, RexSockResponse::Error { ref message } if message.contains("this computer")), "got: {r_clear_none:?}");
@@ -8400,7 +8455,7 @@ mod tests {
         assert!(matches!(r_del_none, RexSockResponse::Error { ref message } if message.contains("this computer")), "got: {r_del_none:?}");
 
         // 2. Old helper advertising ONLY `stop-expected-started` (not `stop-expected`) MUST refuse Stop!
-        let r_stop_old = rpc_once(&sock, &RexSockRequest::Stop { host: "old-box".into(), name: "qa".into(), expected_started: Some(1000), expected_last_used: Some(5000) }).await;
+        let r_stop_old = rpc_once(&sock, &RexSockRequest::Stop { expected_pid: None, host: "old-box".into(), name: "qa".into(), expected_started: Some(1000), expected_last_used: Some(5000) }).await;
         assert!(matches!(r_stop_old, RexSockResponse::Error { ref message } if message.contains("Update Olo on “old-box” to stop a screen from here.")), "got: {r_stop_old:?}");
 
         let cmds = opener.take_commands();
@@ -8618,24 +8673,25 @@ mod tests {
         let _ = opener.take_commands();
 
         // 1. Stale host_instance_id (e.g. replaced host under same key) is rejected with zero dispatch!
-        let err_inst = svc.stop_screen_for_host_instance("new-host", id_old, "qa", Some(888)).await.unwrap_err();
+        let err_inst = svc.stop_screen_for_host_instance("new-host", id_old, "qa", Some(888), None).await.unwrap_err();
         assert!(err_inst.contains("changed"), "got: {err_inst}");
 
         // 2. Missing expected_started on Host window Stop (legacy remote screen
         //    descriptor lacking `started`) blames the remote host, NOT "this computer" (Agy Finding 9)!
-        let err_none = svc.stop_screen_for_host_instance("new-host", id_new, "qa", None).await.unwrap_err();
+        let err_none = svc.stop_screen_for_host_instance("new-host", id_new, "qa", None, None).await.unwrap_err();
         assert!(err_none.contains("Update Olo on “new-host” to stop a screen from here."), "got: {err_none}");
         assert!(!err_none.contains("this computer"), "must not blame this computer: {err_none}");
 
         // 3. Old host advertising only `stop-expected-started` (not `stop-expected`) is refused!
-        let err_old = svc.stop_screen_for_host_instance("old-host", id_old, "qa", Some(777)).await.unwrap_err();
+        let err_old = svc.stop_screen_for_host_instance("old-host", id_old, "qa", Some(777), None).await.unwrap_err();
         assert!(err_old.contains("Update Olo on “old-host” to stop a screen from here."), "got: {err_old}");
 
+        assert!(svc.stop_screen_for_host_instance("new-host", id_new, "qa", Some(888), Some(12346)).await.is_err());
         let cmds_before = opener.take_commands();
         assert!(!cmds_before.iter().any(|(_, a)| a.first().map(String::as_str) == Some("stop")), "unexpected stop dispatched: {cmds_before:?}");
 
         // 4. Capable host with matching instance & started forwards `--expected-started 888`!
-        svc.stop_screen_for_host_instance("new-host", id_new, "qa", Some(888)).await.unwrap();
+        svc.stop_screen_for_host_instance("new-host", id_new, "qa", Some(888), None).await.unwrap();
         let cmds_after = opener.take_commands();
         assert!(cmds_after.iter().any(|(h, a)| h == "new-host" && a == &["stop", "qa", "--expected-started", "888"]), "got: {cmds_after:?}");
 
@@ -9170,6 +9226,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn live_checks_the_named_process_even_when_the_full_list_would_be_truncated() {
+        let dir = scratch_dir();
+        let socket = dir.path().join("rex.sock");
+        let opener = DoubleOpener::new();
+        let answer = |record: &'static str| {
+            opener.set_command_handler(move |_, args, _| {
+                let mut stdout = if args == ["--protocol"] {
+                    r#"{"proto":1,"commands":["follow","stream"],"capabilities":["list-current"]}"#.to_owned()
+                } else if args == ["list", "--current", "qa"] {
+                    record.to_owned()
+                } else if args == ["list"] {
+                    let mut rows: Vec<_> = (0..256).map(|i| serde_json::json!({"name":format!("kept-{i}"),"state":"stopped","title":"a".repeat(1024)})).collect();
+                    rows.push(serde_json::json!({"name":"qa","state":"running","started":10,"pid":12345}));
+                    serde_json::to_string_pretty(&rows).unwrap()
+                } else {
+                    panic!("unexpected screen command {args:?}");
+                };
+                let truncated = stdout.len() > MAX_RPC_OUTPUT_BYTES;
+                stdout.truncate(MAX_RPC_OUTPUT_BYTES);
+                Box::pin(async move { Ok(CommandExecOutput { status: Some(0), stdout, stderr: String::new(), truncated }) })
+            });
+        };
+        answer(r#"[{"name":"qa","state":"running","started":10,"pid":12345}]"#);
+        let svc = ScreensService::new(socket.clone(), dir.path().join("state.json"), std::process::id(), opener.clone(), Arc::new(|_, _| None), None, None);
+        let id = next_host_instance_id();
+        svc.set_initial_hosts(vec![("box".into(), id, "Box".into(), RexHostConn::Disconnected)]);
+        svc.start_server(&tokio::runtime::Handle::current()).unwrap();
+        let row = sample_host_screen("qa", HostScreenState::Running, Some(10), None);
+        let (conn, _follow) = connect_and_seed(&svc, &opener, &socket, "box", id, sample_status(Some("2026.11.27"), true, None), vec![row]).await;
+        let (remote, mut host) = tokio::io::duplex(128);
+        host.write_all(b"first frame").await.unwrap();
+        opener.push_stream("box", "stream", Box::pin(remote));
+        let direct = svc.open_direct_relay("box", id, Some(conn), "qa", DirectRelayKind::Live, Some(10), Some(12345), Arc::new(AtomicBool::new(false)), Arc::new(Notify::new())).await;
+        // Follow still says 12345 while the viewer opens a replacement.
+        let mut ready = Vec::new();
+        for reply in [
+            r#"[{"name":"qa","state":"running","started":10,"pid":12345}]"#,
+            r#"[{"name":"qa","state":"running","started":10,"pid":12346}]"#,
+            r#"[{"name":"other","state":"running","started":10,"pid":12345}]"#,
+            r#"[{"name":"qa","state":"running","started":10,"pid":12345},{}]"#,
+            r#"[{"name":"qa","state":"running","started":10}]"#,
+        ] {
+            answer(reply);
+            let (remote, mut peer) = tokio::io::duplex(128);
+            peer.write_all(b"frame").await.unwrap();
+            opener.push_stream("box", "stream", Box::pin(remote));
+            let response = rpc_once(&socket, &RexSockRequest::Stream { host: "box".into(), name: "qa".into() }).await;
+            ready.push(matches!(response, RexSockResponse::Ready { .. }));
+        }
+        svc.shutdown();
+        assert_eq!((direct.is_ok(), ready), (true, vec![true, false, false, false, false]));
+    }
+
+    #[tokio::test]
     async fn astra_f3_f7_f27_direct_relay_pins_instance_and_verifies_host_generation_post_ready_deterministically() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let scratch = scratch_dir();
@@ -9271,7 +9381,6 @@ mod tests {
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
-        opener.set_command_handler(|_t, _a, _to| Box::pin(std::future::pending()));
         let svc = ScreensService::new(sock.clone(), state_path.clone(), std::process::id(), opener.clone(), Arc::new(|_, _| None), None, None);
         let id = next_host_instance_id();
         svc.set_initial_hosts(vec![("dev".into(), id, "Dev".into(), RexHostConn::Disconnected)]);
@@ -9281,7 +9390,9 @@ mod tests {
         let (cid, _fh) =
             connect_and_seed(&svc, &opener, &sock, "dev", id, sample_status(Some("2026.11.27"), true, None), vec![sample_host_screen("qa", HostScreenState::Running, Some(1000), None)]).await;
 
-        // 1. Deterministic barrier on `run_direct_command` cancellation (ZERO sleeps, Astra #27).
+        // Finish the follower’s initial probe before waiting for the pane.
+        assert!(matches!(rpc_once(&sock, &RexSockRequest::Protocol { host: "dev".into() }).await, RexSockResponse::Protocol { .. }));
+        opener.set_command_handler(|_, _, _| Box::pin(std::future::pending()));
         let cancelled = Arc::new(AtomicBool::new(false));
         let notify = Arc::new(Notify::new());
         let c2 = cancelled.clone();
@@ -9295,9 +9406,19 @@ mod tests {
         let err = tokio::time::timeout(Duration::from_secs(2), jh).await.expect("stalled command must cancel promptly").unwrap().unwrap_err();
         assert_eq!(err, "cancelled");
 
-        // 2. Exercise real `HubStreamOpener` through `StreamScreenSource::follow_history`
-        //    and confirm `set_active(false)` wakes an in-flight stalled probe/handshake
-        //    immediately (Astra #16 / #27 / Neon #10)!
+        // Keep the pane’s protocol request open until deactivation cancels it.
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (mut probe, stalled) = tokio::sync::oneshot::channel::<()>();
+        let gate = Mutex::new(Some((entered, stalled)));
+        opener.set_command_handler(move |_, args, _| {
+            assert_eq!(args, ["--protocol"]);
+            let (entered, stalled) = gate.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap();
+            Box::pin(async move {
+                let _ = entered.send(());
+                let _ = stalled.await;
+                Err("probe should have been canceled".into())
+            })
+        });
         let pane_opener = Arc::new(crate::activity_screens::HubStreamOpener::new(svc.clone(), rt.clone(), "dev", id, Some(cid), Some(1000), Some(12345)));
         let info = olo_screen_pane::ScreenInfo {
             id: olo_screen_pane::ScreenId::host("dev", "Dev", "qa"),
@@ -9315,14 +9436,12 @@ mod tests {
             capabilities: olo_screen_pane::PaneCapabilities::remote_default(),
         };
         let src = Arc::new(olo_screen_pane::StreamScreenSource::with_host_cache(info, pane_opener, Arc::new(olo_screen_pane::HostProtocolCache::new())));
-        let mut hist_handle = src.follow_history(Box::new(|_| {}));
-        let entered_probe = opener.command_entered_notify.notified();
+        let mut hist_handle = src.follow_history_with_active(false, Box::new(|_| {}));
         hist_handle.set_active(true);
-        tokio::time::timeout(Duration::from_secs(2), entered_probe).await.expect("history open entered protocol probe");
+        tokio::time::timeout(Duration::from_secs(2), started).await.expect("waiting for the History probe").unwrap();
         hist_handle.set_active(false);
-        // Dropping the handle joins its worker thread; if `set_active(false)` / shutdown
-        // did not cancel the stalled probe, this join would hang until RPC timeout!
-        tokio::time::timeout(Duration::from_secs(2), tokio::task::spawn_blocking(move || drop(hist_handle))).await.expect("history handle must join promptly after cancel").unwrap();
+        tokio::time::timeout(Duration::from_secs(2), probe.closed()).await.expect("History kept the probe open after deactivation");
+        drop(hist_handle);
         svc.shutdown();
     }
 
@@ -9463,6 +9582,61 @@ mod tests {
         assert_eq!(classify_desktop_owner_watch_changes(&rt_dir, &state_root, &[state_root.join("qa").join("actions.jsonl")]), DesktopWatchDelta::Names(vec!["qa".into()]));
         assert_eq!(classify_desktop_owner_watch_changes(&rt_dir, &state_root, &[state_root.join("qa").join(".owner.lock")]), DesktopWatchDelta::Ignore);
         assert_eq!(classify_desktop_owner_watch_changes(&rt_dir, &state_root, std::slice::from_ref(&rt_dir)), DesktopWatchDelta::Full);
+    }
+
+    #[tokio::test]
+    async fn a_remote_stop_keeps_the_pid_from_the_pane_without_retrying() {
+        use olo_screen_pane::StreamOpener as _;
+        for capable in [true, false] {
+            let scratch = scratch_dir();
+            let sock = scratch.path().join("rex.sock");
+            let opener = DoubleOpener::new();
+            opener.set_command_handler(move |_, args, _| {
+                let probe = args.first().is_some_and(|arg| arg == "--protocol");
+                let guarded = args.iter().any(|arg| arg == "--expected-pid");
+                Box::pin(async move {
+                    let mut caps = vec!["stop-expected"];
+                    if capable {
+                        caps.push("stop-expected-pid");
+                    }
+                    let reply = serde_json::json!({"proto":1, "commands":["follow","stream"], "capabilities":caps});
+                    Ok(CommandExecOutput {
+                        status: Some(if guarded { 75 } else { 0 }),
+                        stdout: if probe { reply.to_string() } else { String::new() },
+                        stderr: if guarded { "the screen restarted".into() } else { String::new() },
+                        truncated: false,
+                    })
+                })
+            });
+            let svc = ScreensService::new(sock.clone(), scratch.path().join("state.json"), std::process::id(), opener.clone(), Arc::new(|_, _| None), None, None);
+            let id = next_host_instance_id();
+            let rt = tokio::runtime::Handle::current();
+            svc.set_initial_hosts(vec![("work".into(), id, "Work".into(), RexHostConn::Disconnected)]);
+            svc.start_server(&rt).unwrap();
+            let screen = sample_host_screen("qa", HostScreenState::Running, Some(42), Some(300));
+            let (conn, _follow) = connect_and_seed(&svc, &opener, &sock, "work", id, sample_status(Some("2026.11.27"), true, None), vec![screen]).await;
+            assert!(matches!(rpc_once(&sock, &RexSockRequest::Protocol { host: "work".into() }).await, RexSockResponse::Protocol { stop_pid: true, .. }));
+            let stale_request = RexSockRequest::Stop { host: "work".into(), name: "qa".into(), expected_started: Some(42), expected_last_used: Some(300), expected_pid: Some(12344) };
+            assert!(matches!(rpc_once(&sock, &stale_request).await, RexSockResponse::Error { .. }));
+            let stop = |pid| {
+                let pane = crate::activity_screens::HubStreamOpener::new(svc.clone(), rt.clone(), "work", id, Some(conn), Some(42), pid);
+                tokio::task::spawn_blocking(move || pane.stop_screen_guarded("qa", Some(42), Some(300)).unwrap())
+            };
+            let stale = stop(Some(12344)).await.unwrap();
+            let current = stop(Some(12345)).await.unwrap();
+            let legacy = stop(None).await.unwrap();
+            svc.shutdown();
+            assert!(stale.is_err());
+            assert_eq!(current.is_err(), capable);
+            legacy.unwrap();
+            let calls: Vec<_> = opener.take_commands().into_iter().map(|(_, args)| args).filter(|args| args[0] == "stop").collect();
+            let old = vec!["stop", "qa", "--expected-started", "42", "--expected-last-used", "300"];
+            let mut expected = old.clone();
+            if capable {
+                expected.extend(["--expected-pid", "12345"]);
+            }
+            assert_eq!(calls, [expected, old]);
+        }
     }
 
     #[tokio::test]

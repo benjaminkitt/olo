@@ -148,17 +148,9 @@ fn when(t: SystemTime) -> String {
 
 /// What a recording is, and its picture `PICTURE` big at `scale` (exact
 /// device pixels, its shape kept), read on a worker.
-fn read(path: &Path, scale: f32) -> (Option<f64>, Option<(u32, u32)>, Option<Arc<RenderImage>>) {
-    let gif = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
-    let (seconds, picture) = if gif {
-        (None, crate::saved::gif_preview(path))
-    } else {
-        let input = olo_preview::input::Input::file(path);
-        let seconds = olo_preview::video::probe(&input).ok().and_then(|i| i.duration);
-        let at = seconds.map_or(0.0, |s| (s * 0.1).min(1.0));
-        let picture = olo_preview::video::picture_at(&input, at).ok().and_then(|b| image::RgbaImage::from_raw(b.size[0] as u32, b.size[1] as u32, b.rgba.clone()));
-        (seconds, picture)
-    };
+fn read(recording: &Recording, scale: f32) -> (Option<f64>, Option<(u32, u32)>, Option<Arc<RenderImage>>) {
+    let Ok(file) = crate::saved::open_saved(&recording.path, recording.id) else { return (None, None, None) };
+    let (seconds, picture) = crate::saved::library_frame(file, &recording.path);
     let pixels = picture.as_ref().map(|p| p.dimensions());
     let image = picture.and_then(|p| {
         let (pw, ph) = p.dimensions();
@@ -275,7 +267,7 @@ impl Library {
         cx.work(
             move || {
                 for r in &mut want {
-                    let (seconds, pixels, picture) = read(&r.path, scale);
+                    let (seconds, pixels, picture) = read(r, scale);
                     r.seconds = seconds;
                     r.pixels = pixels;
                     r.preview = Some((scale, picture));
@@ -292,8 +284,7 @@ impl Library {
     }
 
     fn act(&mut self, command: &str, cx: &mut Cx<Self>) {
-        let Some((path, id)) = self.chosen() else { return };
-        let viewer = |args: &[&std::ffi::OsStr]| match olo_xdg::find_program("olo-viewer") {
+        self.act_with_viewer(command, cx, |args| match olo_xdg::find_program("olo-viewer") {
             Some(v) => {
                 let mut argv = vec![v.into_os_string()];
                 argv.extend(args.iter().map(|a| a.to_os_string()));
@@ -302,10 +293,17 @@ impl Library {
                 }
             }
             None => eprintln!("olo-screenshot: no Viewer here"),
-        };
+        });
+    }
+
+    fn act_with_viewer(&mut self, command: &str, cx: &mut Cx<Self>, viewer: impl FnOnce(&[&std::ffi::OsStr])) {
+        let Some((path, id)) = self.chosen() else { return };
         match command {
-            "play" => viewer(&[path.as_os_str()]),
-            "edit" => viewer(&["--edit".as_ref(), path.as_os_str()]),
+            "play" | "edit" => {
+                let action = if command == "edit" { "--edit" } else { "--play" };
+                let receipt = format!("--saved-recording={id}");
+                viewer(&[action.as_ref(), receipt.as_ref(), path.as_os_str()]);
+            }
             "show" => {
                 let _ = olo_kit::tracker::open(&path);
             }
@@ -601,7 +599,7 @@ impl View for Rename {
             }))
             .child(TextControl::new(cx, &self.field))
             .child(StringView::new(self.error.clone().unwrap_or_else(|| "Its file’s name, in its folder.".into())).color(if self.error.is_some() {
-                style::c(p.failure)
+                style::failure_ink(&p, p.panel_background)
             } else {
                 style::disabled_text(&p)
             }))
@@ -698,6 +696,31 @@ mod tests {
         window.close();
     }
 
+    #[test]
+    fn a_queued_library_preview_cannot_show_a_replacement_recording() {
+        let folder = crate::test_dir::new("library-poster.");
+        let path = folder.path().join("Screen Recording 1.gif");
+        let next = folder.path().join("Next.gif");
+        image::RgbaImage::new(40, 24).save(&path).unwrap();
+        let queued = list(folder.path()).pop().unwrap();
+        let held = crate::saved::open_saved(&path, queued.id).unwrap();
+        std::fs::rename(&path, folder.path().join("Earlier.gif")).unwrap();
+        image::RgbaImage::new(64, 48).save(&next).unwrap();
+        std::fs::rename(&next, &path).unwrap();
+
+        // A reader that started before the rename still has the original.
+        let (_, original) = crate::saved::library_frame(held, &path);
+        assert_eq!(original.unwrap().dimensions(), (40, 24));
+        // The folder watcher has not sent the next list yet.
+        let (_, pixels, poster) = read(&queued, 1.);
+        assert_eq!(pixels, None, "a later file supplied the queued row’s picture");
+        assert!(poster.is_none());
+        let current = list(folder.path()).pop().unwrap();
+        let (_, pixels, poster) = read(&current, 1.);
+        assert_eq!(pixels, Some((64, 48)));
+        assert!(poster.is_some());
+    }
+
     /// Replacing a recording must drop both a stale picture and a failed
     /// attempt to read one. The Library stays open across both changes.
     #[test]
@@ -730,6 +753,19 @@ mod tests {
             cx.invalidate();
         });
         until_drawn(&window, "the selection", |l, _| l.chosen().is_some());
+        // Viewer can receive either request after a replacement has
+        // taken this name. Both must identify the file in the row.
+        let id = FileId::of(&path).unwrap();
+        let (send, received) = std::sync::mpsc::channel();
+        window.update(move |l, cx| {
+            for command in ["play", "edit"] {
+                l.act_with_viewer(command, cx, |args| send.send(args.iter().map(|s| s.to_os_string()).collect::<Vec<_>>()).unwrap());
+            }
+        });
+        for command in ["--play", "--edit"] {
+            let args = received.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap();
+            assert_eq!(args, [std::ffi::OsString::from(command), format!("--saved-recording={id}").into(), path.clone().into_os_string()]);
+        }
         std::fs::write(&part, b"broken").unwrap();
         std::fs::rename(&part, &path).unwrap();
         until_drawn(&window, "the old preview to go", |_, cx| {

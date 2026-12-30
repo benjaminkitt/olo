@@ -411,7 +411,7 @@ impl Terminal {
             Cx.later(std::time::Duration::from_millis(50), move |_, cx| cx.redraw(id));
             StatusBar::new(f).label(text).into_any_element()
         } else if let Some(e) = d.error.clone().or(invalid) {
-            StringView::new(e).color(style::c(p.failure)).wrap(true).into_any_element()
+            StringView::new(e).color(style::failure_ink(&p, p.panel_background)).wrap(true).into_any_element()
         } else {
             div()
         };

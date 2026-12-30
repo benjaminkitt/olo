@@ -111,12 +111,17 @@ pub fn video(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
     video_from(path, cancel, open_held_regular_file(path)?, false)
 }
 
-/// Screenshot can save an MP4 with any extension. Check the receipt
-/// before the poster or player reads a byte from the opened file.
+/// Screenshot can save a GIF or an MP4 under another extension.
+/// Verify the opened file before reading its format or its contents.
 #[cfg(feature = "kit")]
 pub(crate) fn recording(path: &Path, cancel: &Arc<AtomicBool>, check: impl FnOnce(&std::fs::Metadata) -> Result<(), String>) -> Result<Update, String> {
     let (file, metadata, entry) = open_held_regular_file(path)?;
     check(&metadata)?;
+    use std::os::unix::fs::FileExt as _;
+    let mut signature = [0; 6];
+    if file.read_exact_at(&mut signature, 0).is_ok() && matches!(&signature, b"GIF87a" | b"GIF89a") {
+        return crate::load::recording_gif(file, &metadata, path);
+    }
     video_from(path, cancel, (file, metadata, entry), true)
 }
 
@@ -256,7 +261,9 @@ fn mp4(file: File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result
         if sample.is_sync {
             annexb.extend_from_slice(&entry.sets);
         }
-        avcc_to_annexb(&sample.bytes, entry.nal_len, &mut annexb);
+        if avcc_to_annexb(&sample.bytes, entry.nal_len, &mut annexb).is_err() {
+            continue;
+        }
         if let Ok(Some(yuv)) = dec.decode(&annexb) {
             m.picture = Some(yuv_image(&yuv));
             break;
@@ -340,9 +347,11 @@ fn mkv(file: File, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String
                 annexb.extend_from_slice(&[0, 0, 0, 1]);
                 annexb.extend_from_slice(ps);
             }
-            first = false;
         }
-        avcc_to_annexb(&frame.data, len, &mut annexb);
+        if avcc_to_annexb(&frame.data, len, &mut annexb).is_err() {
+            continue;
+        }
+        first = false;
         if let Ok(Some(yuv)) = dec.decode(&annexb) {
             m.picture = Some(yuv_image(&yuv));
             break;
@@ -651,24 +660,29 @@ pub(crate) fn mp4_video<R: std::io::Read + Seek>(reader: &mp4::Mp4Reader<R>, hea
         }
         let runs = track.sample_description_runs().map_err(|e| e.to_string())?;
         let Some(&(_, first)) = runs.first() else { continue };
-        // The reader already parsed entry 1 for ordinary H.264 and VP9.
+        // A short composition table makes playback impossible. Ask the
+        // reader before the poster and probe advertise a playable video.
+        track.sample_durations().map_err(|e| e.to_string())?;
+        // For VP9 the reader has the dimensions but lacks the color boxes.
+        // Read those like any other VP9 description, unless the movie
+        // header exceeds the size we can read whole.
         if first == 1 && runs.len() == 1 {
             let stsd = &track.trak.mdia.minf.stbl.stsd;
-            if stsd.avc1.is_some() || stsd.vp09.is_some() {
-                let mut params = Parameters::default();
-                let codec = if let Some(a) = &stsd.avc1 {
-                    let c = &a.avcc;
-                    params.nal_len = usize::from(c.length_size_minus_one & 3) + 1;
-                    for ps in c.sequence_parameter_sets.iter().chain(&c.picture_parameter_sets) {
-                        params.sets.extend_from_slice(&[0, 0, 0, 1]);
-                        params.sets.extend_from_slice(&ps.bytes);
-                    }
-                    Codec::H264
-                } else {
-                    Codec::Vp9
-                };
+            let mut params = Parameters::default();
+            let parsed = if let Some(a) = &stsd.avc1 {
+                let c = &a.avcc;
+                params.nal_len = usize::from(c.length_size_minus_one & 3) + 1;
+                for ps in c.sequence_parameter_sets.iter().chain(&c.picture_parameter_sets) {
+                    params.sets.extend_from_slice(&[0, 0, 0, 1]);
+                    params.sets.extend_from_slice(&ps.bytes);
+                }
+                Some((Codec::H264, a.width, a.height))
+            } else {
+                stsd.vp09.as_ref().filter(|_| header.is_none()).map(|v| (Codec::Vp9, v.width, v.height))
+            };
+            if let Some((codec, width, height)) = parsed {
                 let entries = Mp4Entries { runs, entries: vec![params] };
-                return Ok(Some(Mp4Video { edit: Mp4Edit::of(track, reader.timescale())?, id, codec, width: track.width(), height: track.height(), colour: Default::default(), hevc: None, entries }));
+                return Ok(Some(Mp4Video { edit: Mp4Edit::of(track, reader.timescale())?, id, codec, width, height, colour: Default::default(), hevc: None, entries }));
             }
         }
         let moov = header.as_deref().ok_or("missing movie header")?;
@@ -854,16 +868,11 @@ pub(crate) fn parse_avcc(b: &[u8]) -> Option<(usize, Vec<Vec<u8>>)> {
 }
 
 /// Length-prefixed NAL units (as stored in mp4/mkv) to start-code form.
-pub(crate) fn avcc_to_annexb(data: &[u8], len: usize, out: &mut Vec<u8>) {
-    let mut at = 0;
-    while at + len <= data.len() {
-        let n = data[at..at + len].iter().fold(0usize, |a, &b| a << 8 | b as usize);
-        at += len;
-        let end = (at + n).min(data.len());
+pub(crate) fn avcc_to_annexb(data: &[u8], len: usize, out: &mut Vec<u8>) -> Result<(), &'static str> {
+    olo_images::visit_nals(data, len, |nal| {
         out.extend_from_slice(&[0, 0, 0, 1]);
-        out.extend_from_slice(&data[at..end]);
-        at = end;
-    }
+        out.extend_from_slice(nal);
+    })
 }
 
 pub(crate) fn yuv_image(yuv: &openh264::decoder::DecodedYUV<'_>) -> Image {
@@ -907,7 +916,7 @@ mod tests {
     #[test]
     fn avcc_conversion() {
         let mut out = Vec::new();
-        avcc_to_annexb(&[0, 0, 0, 2, 0x65, 0xaa, 0, 0, 0, 1, 0x41], 4, &mut out);
+        avcc_to_annexb(&[0, 0, 0, 2, 0x65, 0xaa, 0, 0, 0, 1, 0x41], 4, &mut out).unwrap();
         assert_eq!(out, vec![0, 0, 0, 1, 0x65, 0xaa, 0, 0, 0, 1, 0x41]);
         let rec = [1, 0x64, 0, 0x1f, 0xff, 0xe1, 0, 2, 0x67, 1, 1, 0, 1, 0x68];
         let (len, sets) = parse_avcc(&rec).unwrap();

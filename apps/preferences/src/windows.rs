@@ -389,8 +389,19 @@ fn visible(id: &str, enabled: bool) -> bool {
 }
 
 fn rule_rows(tiling: &olo_protocol::TilingSettings, apps: Option<&[(String, String)]>, adding: bool, enabled: bool) -> Option<Vec<(String, String)>> {
+    // The cached list outlives a change of language. Only Olo's registered
+    // names are catalog keys. A desktop entry can have the same name.
+    let shown = |id: &str, entry: Option<&String>| {
+        if id.starts_with("olo.")
+            && let Some((name, _)) = olo_xdg::apps::our_app(id)
+            && entry.is_none_or(|given| given == name)
+        {
+            return olo_kit::words::tr(name).to_owned();
+        }
+        entry.cloned().unwrap_or_else(|| olo_xdg::apps::app_name(id, None).0)
+    };
     if adding {
-        return Some(apps?.iter().filter(|(id, _)| visible(id, enabled)).cloned().collect());
+        return Some(apps?.iter().filter(|(id, _)| visible(id, enabled)).map(|(id, name)| (id.clone(), shown(id, Some(name)))).collect());
     }
     let mut seen = std::collections::HashSet::new();
     let mut rows = Vec::new();
@@ -400,8 +411,8 @@ fn rule_rows(tiling: &olo_protocol::TilingSettings, apps: Option<&[(String, Stri
             if apps.is_none() && experimental::is_otalk_id(id) {
                 return None;
             }
-            let name = apps.and_then(|apps| apps.iter().find(|(key, _)| key == id)).map(|(_, name)| name.clone()).unwrap_or_else(|| olo_xdg::apps::app_name(id, None).0);
-            rows.push((id.clone(), name));
+            let name = apps.and_then(|apps| apps.iter().find(|(key, _)| key == id)).map(|(_, name)| name);
+            rows.push((id.clone(), shown(id, name)));
         }
     }
     Some(rows)
@@ -623,6 +634,31 @@ fn miniature(g: &mut Painter, well: Bounds<Pixels>, p: &Palette, s: &Settings, (
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_rules_translate_olo_names_but_keep_another_apps_name() {
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let panel = crate::Panel::Windows;
+            let (w, h) = panel.design();
+            let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+            let mut s = Settings::default();
+            s.tiling.floating_apps = vec!["olo.screenshot".into(), "org.example.Screenshot".into()];
+            crate::set_for_tests(crate::Prefs { settings: Some(s.clone()), ..crate::lint::fresh_prefs() });
+            let nodes = lint.tree_after(
+                &options,
+                move |cx| {
+                    cx.window_state::<Windows>().tab = 2;
+                    PanelView::new(panel, s.clone(), cx)
+                },
+                |_, _| {},
+            );
+            let names: Vec<_> = nodes.iter().filter(|n| n.role == "Row").filter_map(|n| n.name.as_deref()).collect();
+            for label in ["Bildschirmfoto", "Screenshot"] {
+                assert!(names.iter().any(|name| name.contains(label)), "{names:?}");
+            }
+        });
+    }
 
     #[test]
     fn switching_otalk_replaces_the_open_app_list() {

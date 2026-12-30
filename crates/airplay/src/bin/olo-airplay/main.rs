@@ -868,19 +868,19 @@ fn play_asked(args: &[String], film: Option<&Path>, tell: impl FnOnce(&str, &str
     // machine, 2026-12-02.)
     let mut now = play.now();
     let mut previous = None;
-    let failed = loop {
-        if let Err(why) = publish(&now) {
-            break Some(why);
-        }
-        if previous != Some(now.state) {
-            said(&now);
-            previous = Some(now.state);
-        }
-        if now.state.over() || play.interrupted() {
-            break None;
-        }
-        now = play.next(&now, None);
-    };
+    let failed = report_playback(
+        &mut now,
+        |now| {
+            publish(now)?;
+            if previous != Some(now.state) {
+                said(now);
+                previous = Some(now.state);
+            }
+            Ok(now.state)
+        },
+        |seen| play.next(seen, None),
+    )
+    .err();
     // Keep a listed play controllable until the receiver is told to stop.
     let stop = play.finish().err().filter(|_| !now.state.over());
     if written.is_some() {
@@ -914,6 +914,19 @@ fn play_asked(args: &[String], film: Option<&Path>, tell: impl FnOnce(&str, &str
         State::Failed => Err(now.why.unwrap_or_else(|| "it didn't play".into()).into()),
         _ => Ok(()),
     }
+}
+
+// Play::next with no timeout returns the same report only on an
+// interrupt. It can still have learned the result before Ctrl-C.
+fn report_playback<T: PartialEq>(now: &mut T, mut publish: impl FnMut(&T) -> Result<State, String>, mut next: impl FnMut(&T) -> T) -> Result<(), String> {
+    while !publish(now)?.over() {
+        let changed = next(now);
+        if *now == changed {
+            break;
+        }
+        *now = changed;
+    }
+    Ok(())
 }
 
 /// How a play goes, in a line: "A film.mp4 on Front Room: playing, 2:03 of 1:32:10".
@@ -992,6 +1005,40 @@ fn tell_plays(args: &[String], signal: i32) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_film_report_received_before_ctrl_c_still_reaches_the_caller() {
+        for terminal in [State::Failed, State::Left, State::Ended] {
+            let mut current = State::Playing;
+            let mut published = Vec::new();
+            // While the first status was being printed, the receiver
+            // finished its report and then the person pressed Ctrl-C.
+            report_playback(
+                &mut current,
+                |state| {
+                    published.push(*state);
+                    Ok(*state)
+                },
+                |_| terminal,
+            )
+            .unwrap();
+            assert_eq!(published, [State::Playing, terminal]);
+            assert_eq!(current, terminal);
+        }
+        // Ctrl-C with no new report must not print Playing again.
+        let mut current = State::Playing;
+        let mut reports = Vec::new();
+        report_playback(
+            &mut current,
+            |s| {
+                reports.push(*s);
+                Ok(*s)
+            },
+            |s| *s,
+        )
+        .unwrap();
+        assert_eq!(reports, [State::Playing]);
+    }
 
     #[test]
     fn failed_web_play_keeps_credentials_and_tickets_out_of_notifications() {

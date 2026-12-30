@@ -669,7 +669,8 @@ impl Browser {
                 };
                 let label = StringView::new(status).small(true);
                 let label = if library_warning.is_some() {
-                    let label = label.color(style::c(theme::palette().failure));
+                    let p = theme::palette();
+                    let label = label.color(style::failure_ink(&p, p.panel_background));
                     if explain { label.lines(3) } else { label.cut_words(true) }
                 } else {
                     label.cut(true)
@@ -949,7 +950,8 @@ impl Browser {
         }
         let mut result = StringView::new(detail).wrap(true);
         if problem {
-            result = result.color(style::c(theme::palette().failure));
+            let p = theme::palette();
+            result = result.color(style::failure_ink(&p, p.panel_background));
         }
         body = body.child(result);
         if let Status::Checking(percent) = status {

@@ -275,7 +275,8 @@ impl NewApp {
             } else {
                 "Review failed"
             };
-            top = top.child(StringView::new(reason).height(height).color(style::c(theme::palette().failure)));
+            let p = theme::palette();
+            top = top.child(StringView::new(reason).height(height).color(style::failure_ink(&p, p.panel_background)));
         }
         top = top.child(div().flex_1()).child(button("Restart").enabled(!busy).on_click(cx.msg_with(|_| Msg::Check)));
         let mut panel = div().flex().flex_col().flex_1().min_h_0().min_w_0().gap(px(m::TIGHT)).child(top);

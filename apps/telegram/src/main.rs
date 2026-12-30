@@ -33,7 +33,7 @@ use olo_kit::{
     search::{SearchEvent, SearchField, search_field},
     size,
     style::{self, Align, c},
-    theme, white,
+    theme,
     widgets::{BBox, Button, CheckBox, EmptyState, ScrollView, SidePane, StatusBar, StringView, TextField, TextFieldEvent, button_row, open_alert, text_field},
 };
 use olo_tg::{Backend, Chat, ChatId, ChatKind, Cmd, Contact, Doing, Event, Me, Media, Message, MsgId, Outgoing, Pending, Pic, Status};
@@ -1990,22 +1990,15 @@ impl View for Tg {
                 if chat_shows && let (Some(text), Some(until)) = (self.banner.text().cloned(), self.banner.until()) {
                     self.wake_in(until.saturating_duration_since(Instant::now()), cx);
                     let b = Bounds { origin: point(right.origin.x + px(12.0), right.origin.y + px(conv::HEADER + 8.0)), size: size(right.size.width - px(24.0), px(30.0)) };
-                    let failure = c(p.failure).opacity(0.92);
+                    // Messages scroll behind the banner. Cover them so their
+                    // words cannot run through the notice.
+                    let failure = c(p.failure);
+                    let ink = c(olo_kit::palette::readable(p.ink_on(p.failure), p.failure, 4.5));
                     layer = layer.child(
                         canvas(move |g, _| {
                             let b = style::snap(g, b);
                             g.paint_quad(olo_kit::fill(b, failure).corner_radii(px(8.0)));
-                            style::label_fit(
-                                g,
-                                b.origin.x + px(12.0),
-                                b.center().y,
-                                Align::Left,
-                                text.clone(),
-                                style::PLAIN_SIZE,
-                                style::ui_font(FontWeight::NORMAL),
-                                white(),
-                                b.size.width - px(24.0),
-                            );
+                            style::label_fit(g, b.origin.x + px(12.0), b.center().y, Align::Left, text.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, b.size.width - px(24.0));
                             olo_kit::agent::record(g, olo_kit::agent::Node { role: "Alert", name: Some(text.clone().into()), bounds: b, ..Default::default() });
                         })
                         .absolute()

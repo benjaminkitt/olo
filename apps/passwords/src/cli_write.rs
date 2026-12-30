@@ -315,7 +315,7 @@ fn answer(data: &Data, id: &str) -> Value {
 
 /// An item not made (a dry run), as it would be given.
 fn preview(data: &Data, item: Item, state: ItemState) -> Value {
-    let entry = Entry { item, state, remote: None, dirty: true, rev: 0 };
+    let entry = Entry { item, state, remote: None, dirty: true, rev: 0, added: None };
     cli::full(data, &entry)
 }
 

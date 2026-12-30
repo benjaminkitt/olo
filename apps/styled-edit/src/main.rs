@@ -381,7 +381,7 @@ impl Mode {
         match self {
             Mode::Styled => None,
             Mode::Code { code, .. } => Some(code.language().name),
-            Mode::Markdown(l) => Some(if l.source { "Markdown Source" } else { "Markdown" }),
+            Mode::Markdown(l) => Some(if l.source { olo_kit::words::tr("Markdown Source") } else { olo_kit::words::tr("Markdown") }),
         }
     }
 }
@@ -6438,7 +6438,10 @@ impl View for FindView {
                     .pb(px(olo_kit::widgets::DEFAULT_RING))
                     // What the last search came to, where the row starts
                     // (the buttons keep to the right).
-                    .child(div().flex_1().min_w_0().children(self.not_found.then(|| StringView::new(olo_kit::words::tr("Not found")).cut(true).color(style::c(theme::palette().failure)))))
+                    .child(div().flex_1().min_w_0().children(self.not_found.then(|| {
+                        let p = theme::palette();
+                        StringView::new(olo_kit::words::tr("Not found")).cut(true).color(style::failure_ink(&p, p.panel_background))
+                    })))
                     .child(Button::new("Cancel").on_click(cx.listener(|v: &mut FindView, _: &ClickEvent, cx| v.done(false, cx))))
                     .child(Button::new(label).default(true).enabled(ready).on_click(cx.listener(|v: &mut FindView, _: &ClickEvent, cx| v.done(true, cx)))),
             )
@@ -9700,6 +9703,39 @@ mod tests {
         assert!(on(&window, |d, _| d.may_run("export:md") && d.doc.text() == "Agenda"), "the document read can't be exported");
         window.close();
         close_what_is_left();
+    }
+
+    #[test]
+    fn a_markdown_selection_follows_the_window_language_without_translating_the_text() {
+        if olo_kit::lint::own_program(std::thread::current().name().unwrap()).is_some() {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("Open Save.md");
+        const TEXT: &str = "Open Save\nMarkdown Source";
+        std::fs::write(&path, TEXT).unwrap();
+        let window = open(Some(&path));
+        settled(&window, "opened the Markdown file");
+        on(&window, |d, cx| {
+            d.command("source", cx);
+            d.select_bytes("Open Save\n".len()..TEXT.len());
+            cx.invalidate();
+        });
+        for (language, position, count, mode) in [
+            ("en", "Line 2, Column 16", "2 of 4 words", "Markdown Source"),
+            ("de", "Zeile 2, Spalte 16", "2 von 4 Wörtern", "Markdown-Quelltext"),
+            ("en", "Line 2, Column 16", "2 of 4 words", "Markdown Source"),
+        ] {
+            on(&window, move |_, cx| {
+                olo_kit::words::set(language);
+                cx.invalidate();
+            });
+            let labels = said();
+            assert!(labels.iter().any(|line| line.contains(position) && line.contains(count) && line.ends_with(mode)), "{language}: {labels:?}");
+            assert_eq!(on(&window, |d, _| d.selected_text().to_owned()), "Markdown Source");
+        }
+        window.close();
     }
 
     #[test]

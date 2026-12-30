@@ -360,6 +360,15 @@ fn inbox_mark_place(part: InboxPart, b: Bounds<Pixels>) -> Bounds<Pixels> {
     }
 }
 
+const INBOX_TIP_EDGE: f32 = 4.0;
+
+/// The text and anchor for a button in the Inbox footer.
+pub fn inbox_foot_tip(row: Bounds<Pixels>, button: Bounds<Pixels>, text: String, preview: bool, size: Size) -> (String, Bounds<Pixels>) {
+    let (text, width) = crate::tip::text_in_width(text, f32::from(row.size.width) - 2.0 * INBOX_TIP_EDGE);
+    let anchor = inbox_tip_anchor(row, button, width, preview, size);
+    (text, anchor)
+}
+
 /// The anchor to give an Inbox foot button's tip, `w` points wide, for
 /// the button `b` in row `r` (Deskbar's): the tip opens under it, as wide
 /// as it, the platform's gap below it (`TipPlace::Below`, 4 points). So
@@ -368,12 +377,11 @@ fn inbox_mark_place(part: InboxPart, b: Bounds<Pixels>) -> Bounds<Pixels> {
 /// right end, Clear All's over the desktop and every one against the
 /// card: Opus's look, 2026-11-29.)
 pub fn inbox_tip_anchor(r: Bounds<Pixels>, b: Bounds<Pixels>, w: f32, preview: bool, size: Size) -> Bounds<Pixels> {
-    const EDGE: f32 = 4.0;
     const TIP_GAP: f32 = 4.0;
     const UNDER: f32 = 2.0;
     let peek = if size == Size::Small { 0.0 } else { INBOX_UNDER as f32 * INBOX_PEEK };
     let stack_bottom = f32::from(r.top()) + INBOX_PAD + inbox_card_height(preview, size) + peek;
-    let left = (f32::from(b.center().x) - w / 2.0).max(f32::from(r.left()) + EDGE).min(f32::from(r.right()) - EDGE - w);
+    let left = (f32::from(b.center().x) - w / 2.0).max(f32::from(r.left()) + INBOX_TIP_EDGE).min(f32::from(r.right()) - INBOX_TIP_EDGE - w);
     let bottom = (stack_bottom + UNDER - TIP_GAP).max(f32::from(b.bottom()));
     Bounds::from_corners(point(px(left), b.top()), point(px(left + w), px(bottom)))
 }
@@ -1826,6 +1834,13 @@ mod tests {
         // Previous, at the left, with a wide tip: in from the row's start.
         let a = inbox_tip_anchor(row, place(InboxPart::Previous), 100.0, true, Size::Medium);
         assert_eq!(a.left(), row.left() + px(4.0));
+        // Longer tips still fit between the same edges, with every word visible.
+        for words in ["Snooze until more is waiting", "Beide Mitteilungen löschen", "Schlummern für 15 Minuten", "Alle 3 Mitteilungen löschen"] {
+            let (tip, at) = inbox_foot_tip(row, all, words.to_owned(), true, Size::Medium);
+            assert_eq!(tip.split_whitespace().collect::<Vec<_>>(), words.split_whitespace().collect::<Vec<_>>());
+            assert_eq!(at.size.width, px(crate::tip::text_size(&tip).0));
+            assert!(at.left() >= row.left() + px(4.0) && at.right() <= row.right() - px(4.0), "{tip}: {at:?}");
+        }
     }
 
     /// Clear All on an inbox's card: there for a stack with more than one

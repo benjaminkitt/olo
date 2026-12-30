@@ -34,8 +34,9 @@ struct Enrolling {
 
 #[derive(Default)]
 struct Shared {
-    /// None until first read; Err when fprintd can't be reached.
-    fingers: Option<Result<Vec<String>, String>>,
+    /// Keep the sensor error's catalog key so a language switch can
+    /// redraw it without waiting for the next read.
+    fingers: Option<Result<Vec<String>, &'static str>>,
     enrolling: Option<Enrolling>,
     busy: bool,
     error: Option<String>,
@@ -73,14 +74,14 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                     let fingers = Some(if fp::available() {
                         fp::fingers(&me).map_err(|e| {
                             if e.to_string().contains("Not Authorized") {
-                                olo_kit::words::tr("Fingerprints can only be changed from a session logged in at this computer.").to_owned()
+                                "Fingerprints can only be changed from a session logged in at this computer."
                             } else {
                                 tracing::warn!("fprintd: {e}");
-                                olo_kit::words::tr("The fingerprint sensor isn’t answering.").to_owned()
+                                "The fingerprint sensor isn’t answering."
                             }
                         })
                     } else {
-                        Err(olo_kit::words::tr("There’s no fingerprint sensor, or fprintd isn’t running.").into())
+                        Err("There’s no fingerprint sensor, or fprintd isn’t running.")
                     });
                     let changed = {
                         let mut s = sh.lock().unwrap();
@@ -253,7 +254,7 @@ fn fingers(ui: &mut Ui, st: &mut State) {
             return;
         }
         Some(Err(why)) => {
-            let why = why.clone();
+            let why = *why;
             drop(sh);
             ui.note(why);
             return;

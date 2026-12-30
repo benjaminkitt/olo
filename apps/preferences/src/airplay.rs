@@ -121,8 +121,8 @@ fn kind_said(r: &Receiver) -> &'static str {
     match r.kind {
         Kind::AppleTv => "Apple TV",
         Kind::Mac => "Mac",
-        Kind::Speaker => "Speaker",
-        Kind::Television => "Television",
+        Kind::Speaker => olo_kit::words::tr("Speaker"),
+        Kind::Television => olo_kit::words::tr("Television"),
         Kind::Chromecast => "Chromecast",
     }
 }
@@ -255,7 +255,7 @@ fn begin_pairing(link: &'static Link, r: Receiver) {
         s.pairing = Some(Pending { prompt: prompt.clone(), connection: None });
     }
     act(link, key, Some(&prompt), "Asking…", move || {
-        let pairing = Pairing::begin(at, r.older, &r.device_id, &r.name, WAIT).map_err(|e| olo_kit::tr!("{} didn’t start pairing: {}.", r.name, e))?;
+        let pairing = Pairing::begin(at, r.older, &r.device_id, &r.name, WAIT).map_err(|e| olo_kit::tr!("{} didn’t start pairing: {}.", r.name, olo_kit::words::of_said(&e.to_string())))?;
         Ok(Done::Code(Box::new(pairing)))
     });
 }
@@ -275,7 +275,7 @@ fn answer(link: &'static Link, prompt: &Arc<Prompt>, code: Option<String>) -> bo
     drop(s);
     let name = prompt.name.clone();
     act(link, prompt.key.clone(), Some(prompt), "Pairing…", move || {
-        p.finish_for_menu(code.trim()).map_err(|e| olo_kit::tr!("Pairing with {} didn’t work: {}.", name, e))?;
+        p.finish_for_menu(code.trim()).map_err(|e| olo_kit::tr!("Pairing with {} didn’t work: {}.", name, olo_kit::words::of_said(&e)))?;
         Ok(Done::Message(olo_kit::tr!("Paired with {}.", name)))
     });
     true
@@ -601,7 +601,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                                 return Ok(Done::Message(olo_kit::tr!("{} answers.", f.name)));
                             }
                             let k = kept::of(f.speaks, &f.device_id, &f.name).ok_or_else(|| olo_kit::tr!("{} isn’t paired with.", f.name))?;
-                            olo_airplay::check(at, &k, WAIT).map_err(|e| format!("{}: {e}.", f.name))?;
+                            olo_airplay::check(at, &k, WAIT).map_err(|e| olo_kit::tr!("{}: {}", f.name, olo_kit::words::of_said(&e)))?;
                             Ok(Done::Message(olo_kit::tr!("{} knows this computer.", f.name)))
                         });
                     }));

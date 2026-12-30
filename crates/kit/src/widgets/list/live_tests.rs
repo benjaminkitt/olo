@@ -253,6 +253,52 @@ fn an_empty_list_exposes_its_message_until_rows_arrive() {
 }
 
 #[test]
+fn sorting_a_numeric_column_keeps_its_title_over_the_numbers() {
+    struct Files(ListModel);
+
+    impl View for Files {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let columns = [Column::new("Name", 100.), Column::new("Size", 96.).right(), Column::new("Remaining", 24.).right(), Column::new("Kind", 90.)];
+            let list = ColumnListView::new(cx, "numeric-headings", &self.0, columns, 1, |_: &Self, cell, g| {
+                cell.text(g, ["Notes", "218", "4", "Text"][cell.column]);
+            })
+            .on_sort(|_, _| {});
+            div().size_full().child(list)
+        }
+    }
+
+    let _lint = Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Files", 371., 128.), |_| Files(ListModel::new(false)));
+    let headers = || drawn(&window, |cx| crate::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "ColumnHeader").collect::<Vec<_>>());
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        drawn(&window, move |cx| cx.set_headless_scale(scale));
+        crate::lint::until_drawn(&window, "the scaled list", move |_, cx| cx.scale_factor() == scale);
+        for (column, direction) in [(0, "ascending"), (1, "ascending"), (1, "descending"), (2, "ascending")] {
+            let header = &headers()[column];
+            let at = point(px(header.x + header.width / 2.), px(header.y + header.height / 2.));
+            drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(DRAWN_GUARD).unwrap();
+            let fields = headers();
+            assert_eq!(fields[column].value.as_deref(), Some(direction));
+            let (lines, cuts) = drawn(&window, |cx| (crate::review::drawn_text(cx), cx.cut_texts()));
+            let bounds = |label: &str| lines.iter().find(|line| line.label == label).unwrap_or_else(|| panic!("missing {label} in {lines:?}")).rect;
+            let name = bounds(fields[0].name.as_deref().unwrap());
+            let size = bounds(fields[1].name.as_deref().unwrap());
+            assert_eq!(name.left(), bounds("Notes").left());
+            assert!((size.right() - bounds("218").right()).abs() * scale <= 1., "misaligned Size at {scale}× sorting column {column} {direction}: {lines:?}");
+            if column == 2 {
+                // At the divider's minimum width the arrow fits alone.
+                let tiny = &fields[2];
+                assert!(cuts.iter().any(|(_, title)| Some(title.as_ref()) == tiny.name.as_deref()));
+                assert!(!lines.iter().any(|line| line.middle < tiny.y + tiny.height && line.rect.left() < tiny.x + tiny.width && line.rect.right() > tiny.x));
+            }
+        }
+    }
+    window.close();
+}
+
+#[test]
 fn a_column_divider_keeps_dragging_when_the_rows_change() {
     let _lint = Lint::new();
     let window = live_rows();

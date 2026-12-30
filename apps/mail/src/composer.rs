@@ -36,6 +36,7 @@ use olo_kit::{
     save_all::{Count, OneWord, ToWindow, Turn},
     style, theme,
     widgets::{Alert, Button, DEFAULT_RING, GlyphButton, Leaving, MenuField, Report, ScrollView, StringView, TextControl, TextField, TextFieldEvent, Unsaved, button_width, text_field},
+    words::{tr, tr_keyed},
 };
 use olo_mail::{
     Account,
@@ -269,13 +270,16 @@ pub fn addresses(typed: &str) -> Vec<Person> {
     out
 }
 
+/// The sending worker and the window can have different languages by the time the answer arrives.
+pub const SEND_INTERRUPTED: &str = "Mail stopped while sending. The message may have been sent.";
+
 /// The server can accept a message and lose the connection before its
 /// answer arrives. In that case a second send could deliver two copies.
 pub fn uncertain_send(error: &str) -> Option<String> {
     if error.starts_with(olo_mail::smtp::MAYBE_SENT) {
-        Some(olo_kit::tr!("It {}.", error.trim_start_matches("it ")))
-    } else if error == olo_kit::words::tr("Mail went wrong while sending it: it may have been sent") {
-        Some(error.to_owned())
+        Some(olo_kit::words::of_said(&format!("It {}.", error.trim_start_matches("it "))))
+    } else if error == SEND_INTERRUPTED {
+        Some(tr(SEND_INTERRUPTED).to_owned())
     } else {
         None
     }
@@ -414,18 +418,18 @@ const LABEL_GAP: f32 = 8.0;
 
 impl Composer {
     pub fn open(o: Opening, serial: u64, store: Store, main: Messenger<Msg>) -> WindowHandle<Composer> {
-        let title = if o.subject.is_empty() { "New Message".to_owned() } else { o.subject.clone() };
+        let title = if o.subject.is_empty() { tr("New Message").to_owned() } else { o.subject.clone() };
         // (Over Mail's window, at its own size: a tab beside Mail's, it
         // took Mail's whole frame.)
         olo_kit::open_window(WindowOptions::new(title, 640.0, 560.0).min_size(400.0, 360.0).keep_size("composer").child(), move |cx| {
             // (Return in a field of the header goes on to the next one: it
             // was the window's, Send's, and sent a message half written:
             // Neon's review.)
-            let field = |cx: &mut Cx<Composer>, name: &'static str, text: &str| text_field(cx, |f| f.name(name).with_text(text.to_owned()).keeps_enter());
-            let to = field(cx, "To", &o.to);
-            let cc = field(cx, "Cc", &o.cc);
-            let bcc = field(cx, "Bcc", &o.bcc);
-            let subject = field(cx, "Subject", &o.subject);
+            let field = |cx: &mut Cx<Composer>, name: &'static str, text: &str| text_field(cx, |f| f.name(SharedString::new(name)).with_text(text.to_owned()).keeps_enter());
+            let to = field(cx, tr_keyed("Mail To", "To"), &o.to);
+            let cc = field(cx, tr("Cc"), &o.cc);
+            let bcc = field(cx, tr("Bcc"), &o.bcc);
+            let subject = field(cx, tr("Subject"), &o.subject);
             let text_scroll = ScrollHandle::new();
             let text = text_field(cx, |f| f.name("Message").multiline(false).with_text(o.text.clone()).scrolled_by(&text_scroll));
             if o.fresh_reply {
@@ -618,7 +622,7 @@ impl Composer {
         // (Each address typed an address: one that isn't was left out,
         // and the message sent to the rest as if all were there: Astra's
         // review.)
-        for (field, typed) in [("To", &d.to), ("Cc", &d.cc), ("Bcc", &d.bcc)] {
+        for (field, typed) in [(tr_keyed("Mail To", "To"), &d.to), (tr("Cc"), &d.cc), (tr("Bcc"), &d.bcc)] {
             if let Err(e) = olo_mail::mime::typed_addresses(typed) {
                 self.wrong = Some(olo_kit::tr!("{} in {}: correct it, or take it out.", e, field));
                 cx.invalidate();
@@ -1089,11 +1093,6 @@ fn display_name() -> String {
     std::env::var("OLO_MAIL_NAME").ok().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| if crate::demo() { "Ada Lovelace".into() } else { String::new() })
 }
 
-/// A field's label: its words at the labels' column's right edge.
-fn label(text: &'static str) -> impl olo_kit::IntoElement {
-    div().w(px(DIVIDER)).flex_shrink_0().flex().flex_row().justify_end().child(StringView::new(text))
-}
-
 impl View for Composer {
     type Message = Said;
 
@@ -1314,10 +1313,12 @@ impl View for Composer {
         let sending = self.busy == Some(Busy::Sending);
         let menus = vec![
             olo_kit::Menu::new("Message")
+                .app_items(Some("mail"))
                 .item("Send", "send")
                 .shift_key("d")
                 .enabled(self.busy.is_none())
                 .item("Save Draft", "save-draft")
+                .keyed_as("save")
                 .key("s")
                 .enabled(self.busy.is_none())
                 .separator()
@@ -1344,6 +1345,11 @@ impl View for Composer {
         ];
         let bar = olo_kit::MenuBar::fixed(cx, menus);
         let row = || div().w_full().flex().flex_row().items_center().gap(px(LABEL_GAP));
+        // These are people. The shared From and To labels describe the ends of a range.
+        let labels = [tr_keyed("Mail From:", "From:"), tr_keyed("Mail To:", "To:"), tr("Cc:"), tr("Bcc:"), tr("Subject:")];
+        let divider = labels.into_iter().map(TextControl::label_room).fold(DIVIDER + m::LABEL_GAP, f32::max) - m::LABEL_GAP;
+        let [sender, recipient, cc, bcc, subject] = labels;
+        let label = |text: &'static str| div().w(px(divider)).flex_shrink_0().flex().flex_row().justify_end().child(StringView::new(SharedString::new(text)));
         let mut col = div().flex_1().min_h_0().flex().flex_col().gap(px(m::STACK)).p(px(m::WINDOW_INSET));
         // From: the account it goes from.
         if self.accounts.len() > 1 || self.from.is_none() {
@@ -1358,17 +1364,18 @@ impl View for Composer {
             }
             let chosen = self.from.unwrap_or(0);
             col = col.child(
-                row().child(label("From:")).child(
+                row().child(label(sender)).child(
                     MenuField::new("from", names, chosen)
+                        .name(SharedString::new(tr_keyed("Mail From", "From")))
                         .enabled(!sending && !self.accounts.is_empty())
                         .on_change(cx.msg_with(move |i: &usize| if none { Said::From(i.saturating_sub(1)) } else { Said::From(*i) })),
                 ),
             );
         } else if let Some(a) = self.account() {
-            col = col.child(row().h(px(m::CONTROL_HEIGHT)).child(label("From:")).child(StringView::new(a.address.clone()).cut(true)));
+            col = col.child(row().h(px(m::CONTROL_HEIGHT)).child(label(sender)).child(StringView::new(a.address.clone()).cut(true)));
         }
         // To, and Cc beside it (Cc and Bcc, once wanted).
-        let mut to = row().child(label("To:")).child(div().flex_1().min_w_0().child(TextControl::new(cx, &self.to)));
+        let mut to = row().child(label(recipient)).child(div().flex_1().min_w_0().child(TextControl::new(cx, &self.to)));
         if !self.copies {
             to = to.child(Button::new("Cc").min_width(0.0).id("copies").enabled(!sending).on_click(cx.listener(|v: &mut Composer, _: &ClickEvent, cx| {
                 v.copies = true;
@@ -1379,10 +1386,10 @@ impl View for Composer {
         col = col.child(to);
         if self.copies {
             col = col
-                .child(row().child(label("Cc:")).child(div().flex_1().min_w_0().child(TextControl::new(cx, &self.cc))))
-                .child(row().child(label("Bcc:")).child(div().flex_1().min_w_0().child(TextControl::new(cx, &self.bcc))));
+                .child(row().child(label(cc)).child(div().flex_1().min_w_0().child(TextControl::new(cx, &self.cc))))
+                .child(row().child(label(bcc)).child(div().flex_1().min_w_0().child(TextControl::new(cx, &self.bcc))));
         }
-        col = col.child(row().child(label("Subject:")).child(div().flex_1().min_w_0().child(TextControl::new(cx, &self.subject))));
+        col = col.child(row().child(label(subject)).child(div().flex_1().min_w_0().child(TextControl::new(cx, &self.subject))));
         // The text: as tall as the window lets it be, scrolling past that. (The room above
         // and below its lines is the well's, not in what scrolls: a line scrolled up past
         // the top left its feet showing in it.)
@@ -1437,7 +1444,7 @@ impl View for Composer {
             col = col.child(files);
         }
         if let Some(wrong) = &self.wrong {
-            col = col.child(StringView::new(wrong.clone()).wrap(true).color(style::c(p.failure)));
+            col = col.child(StringView::new(wrong.clone()).wrap(true).color(style::failure_ink(&p, p.panel_background)));
         } else if let Some(note) = &self.note {
             col = col.child(StringView::new(note.clone()).wrap(true).dim(true));
         }

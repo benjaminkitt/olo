@@ -129,9 +129,40 @@ pub struct Report(pub u64, pub Option<(Agent, State)>);
 /// is activity, but a clock that counts by itself).
 pub struct Activity(pub u64);
 
-/// Shell `.0`'s agent asks a question Auto Approve may answer (`approvable`),
-/// another than before, or none now: sent as it changes.
-pub struct Asking(pub u64, pub Option<Ask>);
+/// A settled change in what the agent asks. A missing choice can mean
+/// a partial repaint or a disconnect. Only Field can release a Stop.
+pub struct Asking(pub u64, pub Approval);
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Approval {
+    Question(Ask),
+    OtherAnswer(u64),
+    OtherTrustAnswer(String),
+    Field(Agent),
+    Unknown,
+}
+
+impl Approval {
+    pub fn read(agent: Agent, screen: &str, state: State) -> Self {
+        if state == State::Blocked {
+            if let Some(ask) = approvable_for(agent, screen) {
+                return Self::Question(ask);
+            }
+            // A partial command can still have the mark on its
+            // original first row. Only a different row is evidence
+            // of a change of selection.
+            if let Some(choice) = olo_agent_screen::parse_approval(agent, screen).filter(|p| p.selected_index.is_some_and(|i| i > 0)) {
+                return Self::OtherAnswer(choice.key);
+            }
+            if let Some(trust) = olo_agent_screen::parse_folder_trust_for(agent, screen).filter(|p| p.whole && p.marked && p.selected_index != p.trust_index) {
+                return Self::OtherTrustAnswer(trust.question);
+            }
+        } else if olo_agent_screen::at_prompt(agent, screen) {
+            return Self::Field(agent);
+        }
+        Self::Unknown
+    }
+}
 
 struct Watched {
     shell: u64,
@@ -142,11 +173,9 @@ struct Watched {
     seen: Option<(Option<(Agent, State)>, u32)>,
     /// What its agent's screen last showed (`fingerprint`).
     print: u64,
-    /// The question last told of (`Asking`), by its key.
-    asked: Option<u64>,
-    /// Another reading of it, and how many times running: told once read
-    /// twice (a screen read halfway through being drawn isn't a change).
-    ask_seen: Option<(Option<u64>, u32)>,
+    asked: Approval,
+    /// Tell Terminal after two matching readings.
+    ask_seen: Option<Approval>,
 }
 
 /// How often the tabs are looked at, at most (while shells print, and
@@ -160,19 +189,27 @@ const LOOK_EVERY: Duration = Duration::from_millis(600);
 pub struct Watcher {
     list: Arc<Mutex<Vec<Watched>>>,
     nudge: Nudge,
+    // A separate lock lets a window ask again while the watcher is
+    // waiting for that window's grid.
+    recheck: Arc<Mutex<std::collections::HashSet<u64>>>,
 }
 
 impl Watcher {
     #[cfg(test)]
     pub(crate) fn test_offline() -> Self {
-        Self { list: Arc::default(), nudge: Nudge::default() }
+        Self { list: Arc::default(), nudge: Nudge::default(), recheck: Arc::default() }
     }
 
     pub fn start(proxy: Proxy) -> Watcher {
+        Self::watching(proxy, |shared| shared.foreground().filter(|&p| Some(p) != shared.shell()).and_then(which))
+    }
+
+    pub(crate) fn watching(proxy: Proxy, identify: fn(&io::Shared) -> Option<Agent>) -> Watcher {
         let list: Arc<Mutex<Vec<Watched>>> = Arc::default();
         let nudge = Nudge::default();
         crate::session::on_output(nudge.clone());
-        let w = Watcher { list: list.clone(), nudge: nudge.clone() };
+        let w = Watcher { list: list.clone(), nudge: nudge.clone(), recheck: Arc::default() };
+        let recheck = w.recheck.clone();
         let _ = std::thread::Builder::new().name("agents".into()).spawn(move || {
             let mut looked = Instant::now();
             loop {
@@ -181,36 +218,33 @@ impl Watcher {
                 // (At most every LOOK_EVERY, however much is printed.)
                 std::thread::sleep((looked + LOOK_EVERY).saturating_duration_since(Instant::now()));
                 looked = Instant::now();
+                let requested = std::mem::take(&mut *recheck.lock().unwrap());
                 let mut list = list.lock().unwrap();
                 list.retain(|w| w.term.strong_count() > 0);
                 for w in list.iter_mut() {
                     let (Some(term), Some(shared)) = (w.term.upgrade(), w.shared.upgrade()) else { continue };
-                    let (mut print, mut ask) = (None, None);
-                    let now = shared.foreground().filter(|&p| Some(p) != shared.shell()).and_then(which).map(|agent| {
+                    let (mut print, mut approval) = (None, Approval::Unknown);
+                    let now = identify(&shared).map(|agent| {
                         let (text, state) = activity(agent, &term.lock());
                         print = Some(fingerprint(&text));
-                        // (Only on a question: nothing more read otherwise.)
-                        if state == State::Blocked {
-                            ask = approvable_for(agent, &text);
-                        }
+                        approval = Approval::read(agent, &text, state);
                         (agent, state)
                     });
-                    let key = ask.as_ref().map(|a| a.key);
+                    let key = if let Approval::Question(ask) = &approval { Some(ask.key) } else { None };
                     // (What each look found, for `RUST_LOG=olo_terminal::agent=debug`:
                     // a question that never settles shows as its key changing.)
                     tracing::debug!(shell = w.shell, ?now, ?key, "agents: looked");
-                    if key == w.asked {
+                    if approval == w.asked {
                         w.ask_seen = None;
-                    } else {
-                        match w.ask_seen {
-                            Some((k, n)) if k == key && n >= 1 => {
-                                w.asked = key;
-                                w.ask_seen = None;
-                                proxy.send(Asking(w.shell, ask));
-                            }
-                            Some((k, n)) if k == key => w.ask_seen = Some((k, n + 1)),
-                            _ => w.ask_seen = Some((key, 1)),
+                        if matches!(approval, Approval::Field(_)) && requested.contains(&w.shell) {
+                            proxy.send(Asking(w.shell, approval));
                         }
+                    } else if w.ask_seen.as_ref() == Some(&approval) {
+                        w.asked = approval.clone();
+                        w.ask_seen = None;
+                        proxy.send(Asking(w.shell, approval));
+                    } else {
+                        w.ask_seen = Some(approval);
                     }
                     if let Some(p) = print
                         && p != w.print
@@ -245,10 +279,17 @@ impl Watcher {
         w
     }
 
+    /// The window missed the last field report while drawing. Verify
+    /// the foreground and the screen again, even if the shell is quiet.
+    pub fn recheck_field(&self, shell: u64) {
+        self.recheck.lock().unwrap().insert(shell);
+        self.nudge.poke();
+    }
+
     pub fn watch(&self, shell: u64, term: &Arc<FairMutex<Term<Listener>>>, shared: &Arc<io::Shared>) {
         let mut list = self.list.lock().unwrap();
         if !list.iter().any(|w| w.shell == shell) {
-            list.push(Watched { shell, term: Arc::downgrade(term), shared: Arc::downgrade(shared), reported: None, seen: None, print: 0, asked: None, ask_seen: None });
+            list.push(Watched { shell, term: Arc::downgrade(term), shared: Arc::downgrade(shared), reported: None, seen: None, print: 0, asked: Approval::Unknown, ask_seen: None });
             self.nudge.poke();
         }
     }

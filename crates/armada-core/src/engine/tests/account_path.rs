@@ -25,6 +25,86 @@ fn program(home: &Path, name: &str, body: &str) -> PathBuf {
     write_fake_script(home, name, body)
 }
 
+#[test]
+fn a_new_terminal_keeps_existing_commands_and_terminals_after_a_stale_listing() {
+    let dir = short_test_dir("nt");
+    let shell = program(&dir, "shell", "#!/bin/sh\nexec /bin/sleep 60\n");
+    if !service(shell.to_str().unwrap()) {
+        return;
+    }
+    let (eng, dir) = test_engine_in(dir);
+    let make = |manifest, start_now| {
+        let wire = serde_json::to_vec(&Request::AgentUpsert { manifest, start_now }).unwrap();
+        ask(&eng, &person("kim"), serde_json::from_slice(&wire).unwrap())
+    };
+    let mut worker = AgentManifest::minimal("t", "term-2", CliKind::Command, dir.to_str().unwrap());
+    worker.flags = vec!["/bin/false".into()];
+    assert!(make(worker, false).ok);
+    let worker = eng.db.get_agent("t", "term-2").unwrap();
+
+    // Two desktops both saw term-1 free. The daemon chooses a free
+    // name for the second, including when a command owns the next one.
+    let open = |folder: &str| {
+        let path = dir.join(folder);
+        fs::create_dir(&path).unwrap();
+        let mut terminal = AgentManifest::minimal("t", "term-1", CliKind::Command, path.to_str().unwrap());
+        terminal.role = Some(olo_armada_proto::TERMINAL_ROLE.into());
+        terminal.tags = vec![olo_armada_proto::TERMINAL_ROLE.into()];
+        terminal.owner_label = Some("kim".into());
+        make(terminal, true)
+    };
+    let first = open("first");
+    let second = open("second");
+    let original = eng.db.get_agent("t", "term-1");
+    let untouched = eng.db.get_agent("t", "term-2");
+    let created = eng.db.get_agent("t", "term-3");
+    for handle in ["term-1", "term-2", "term-3"] {
+        if let Some(session) = eng.ptys.get("t", handle) {
+            session.terminate(std::time::Duration::from_millis(300));
+        }
+    }
+    let Some(ResponseData::Agent(first)) = first.data else { panic!("first terminal: {:?}", first.error) };
+    let original = original.unwrap();
+    assert_eq!(original.manifest.cwd, dir.join("first").to_str().unwrap(), "a second open changed a running terminal's folder");
+    assert_eq!(original.agent_id, first.agent_id);
+    assert_eq!(untouched.unwrap().manifest, worker.manifest);
+    let Some(ResponseData::Agent(second)) = second.data else { panic!("second terminal: {:?}", second.error) };
+    assert_eq!((first.handle.as_str(), second.handle.as_str()), ("term-1", "term-3"));
+    let created = created.unwrap();
+    assert!(created.lineage.opened_by_person);
+    assert_eq!(created.agent_id, second.agent_id);
+    assert_ne!(first.agent_id, second.agent_id);
+    assert_eq!(created.manifest.cwd, dir.join("second").to_str().unwrap());
+}
+
+#[test]
+fn an_operator_upsert_changes_the_named_terminal_in_place() {
+    let dir = short_test_dir("tu");
+    let shell = program(&dir, "shell", "#!/bin/sh\nexec /bin/sleep 60\n");
+    if !service(shell.to_str().unwrap()) {
+        return;
+    }
+    let (eng, dir) = test_engine_in(dir);
+    let make = |manifest, start_now| ask(&eng, &person("kim"), Request::AgentUpsert { manifest, start_now });
+    // oa agent upsert can choose both the terminal role and tag.
+    // Only the app fills the owner label for a new terminal.
+    let mut named = AgentManifest::minimal("t", "term-7", CliKind::Command, dir.to_str().unwrap());
+    named.role = Some(olo_armada_proto::TERMINAL_ROLE.into());
+    named.tags = vec![olo_armada_proto::TERMINAL_ROLE.into()];
+    let Some(ResponseData::Agent(saved)) = make(named.clone(), false).data else { panic!("terminal not saved") };
+    let folder = dir.join("changed");
+    fs::create_dir(&folder).unwrap();
+    named.cwd = folder.to_string_lossy().into_owned();
+    let started = make(named, true);
+    let Some(ResponseData::Agent(view)) = started.data else { panic!("terminal not started: {:?}", started.error) };
+    if let Some(session) = eng.ptys.get("t", &view.handle) {
+        session.terminate(std::time::Duration::from_millis(300));
+    }
+    assert_eq!(view.handle, "term-7");
+    assert_eq!(view.agent_id, saved.agent_id);
+    assert_eq!(view.cwd, folder.to_str().unwrap());
+}
+
 fn run_pi(eng: &Arc<ArmadaEngine>, expected: &Path) {
     assert_eq!(eng.agy_auth.find_cli_binary(CliKind::Pi).as_deref(), Some(expected));
     let mut manifest = AgentManifest::minimal("t", "lead", CliKind::Pi, eng.home_dir.to_string_lossy());

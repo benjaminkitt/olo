@@ -404,6 +404,7 @@ pub struct Shows {
     /// Connection names for the first listing only.
     via: HashMap<PathBuf, String>,
     changed_host: bool,
+    needs_armada: bool,
     /// Every folder of the request read so far, in its order, and
     /// whether it was asked for itself (no file of it was): those of
     /// `folders`, and an earlier part's, whose windows this part's act
@@ -418,6 +419,7 @@ enum Found {
     File { folder: PathBuf, file: PathBuf },
     Via { folder: PathBuf, file: Option<PathBuf>, source: String },
     ChangedHost,
+    NeedsArmada,
     Unreachable(PathBuf),
     Nothing(String),
 }
@@ -435,6 +437,10 @@ impl Shows {
                 Found::Folder(folder) | Found::Unreachable(folder) => (folder, None, None),
                 Found::File { folder, file } => (folder, Some(file), None),
                 Found::Via { folder, file, source } => (folder, file, Some(source)),
+                Found::NeedsArmada => {
+                    shows.needs_armada = true;
+                    continue;
+                }
                 Found::ChangedHost => {
                     shows.changed_host = true;
                     continue;
@@ -481,7 +487,7 @@ impl Shows {
                 Found::Folder(folder) | Found::Unreachable(folder) => (folder, true),
                 Found::File { folder, .. } => (folder, false),
                 Found::Via { folder, file, .. } => (folder, file.is_none()),
-                Found::Nothing(_) | Found::ChangedHost => continue,
+                Found::Nothing(_) | Found::ChangedHost | Found::NeedsArmada => continue,
             };
             match at.get(folder) {
                 Some(&i) => act[i].1 &= named,
@@ -500,6 +506,9 @@ impl Shows {
 /// call it from a worker.
 fn found(path: &Path, in_parent: bool) -> Found {
     if let Some(rp) = fs::rex_path(path) {
+        if rp.scheme == fs::RemoteScheme::Armada {
+            return Found::NeedsArmada;
+        }
         if let Some(local) = rp.local_path() {
             return found(&local, in_parent);
         }
@@ -691,9 +700,12 @@ impl Hub {
     }
 
     fn open_folder(path: PathBuf, from: Option<PathBuf>, token: Option<String>) {
-        let path = fs::rex_path(&path).and_then(|r| r.local_path()).unwrap_or(path);
+        let path = match fs::rex_path(&path) {
+            Some(rp) if rp.scheme == fs::RemoteScheme::Armada => return error(olo_folder_view::remote::armada_address_error().to_owned()),
+            Some(rp) => rp.local_path().unwrap_or_else(|| rp.to_path_buf()),
+            None => path,
+        };
         if fs::is_remote(&path) {
-            let path = fs::rex_path(&path).map_or(path, |r| r.to_path_buf());
             return to_hub(ToHub::FolderReady { path, from, token });
         }
         olo_kit::app_kit::pool::run(move || {
@@ -894,6 +906,9 @@ impl Hub {
     fn show_now(&mut self, asked: u64, shows: Shows, done: bool) {
         let mut shows = self.reveals.take(asked, shows, done);
         let mut alerts: Vec<AppAlert> = shows.nothing.iter().map(|shown| AppAlert::new("Tracker", "warning", &olo_kit::tr!("There’s nothing at {}.", shown), &["OK"], |_| {})).collect();
+        if shows.needs_armada {
+            alerts.push(AppAlert::new("Tracker", "warning", olo_folder_view::remote::armada_address_error(), &["OK"], |_| {}));
+        }
         if shows.changed_host {
             alerts.push(AppAlert::new("Tracker", "warning", olo_kit::words::tr("The host or its connection changed. Choose the host again."), &["OK"], |_| {}));
         }

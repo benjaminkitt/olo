@@ -251,6 +251,7 @@ INBOX, MESSAGING & APPROVALS:
                                                  it, and may answer one message more than once
   oa thread ID                                   A message with everything linked to it, in order
   oa inbox TREE HANDLE [--pinned]                List agent durable inbox (--pinned: its reminders)
+  oa inbox TREE HANDLE --id ITEM_ID              Show the sender, delivery status and full message
   oa inbox unpin TREE HANDLE ITEM_ID             Remove a reminder (as oa reminder rm)
   oa reminder list TREE HANDLE                   An agent's reminders: given to it again, under the
                                                  line of who set each, each time it compacts
@@ -2186,11 +2187,11 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
         }
         Some("status-note") => Ok(Request::AgentSetStatusNote { tree_id: a(1).ok_or("missing TREE")?.into(), handle: a(2).ok_or("missing HANDLE")?.into(), note: a(3).map(str::to_owned) }),
         Some("session") if a(1) == Some("use") => {
-            let fresh = args.iter().any(|x| x == "--fresh");
-            let chosen = a(4).filter(|w| !w.starts_with("--")).map(str::to_owned);
-            if fresh == chosen.is_some() {
-                return Err("give the conversation's ID, or --fresh for none: one of them".into());
-            }
+            let chosen = match args.get(4..) {
+                Some([id]) if id == "--fresh" => None,
+                Some([id]) if !id.is_empty() && !id.starts_with("--") => Some(id.clone()),
+                _ => return Err("give one conversation ID or --fresh".into()),
+            };
             Ok(Request::SessionUse { tree_id: a(2).ok_or("missing TREE")?.into(), handle: a(3).ok_or("missing HANDLE")?.into(), conversation_id: chosen, conversation_cli: None })
         }
         Some("session") if a(1) == Some("list") => Ok(Request::SessionList { tree_id: a(2).ok_or("missing TREE")?.into(), handle: a(3).ok_or("missing HANDLE")?.into() }),
@@ -4666,6 +4667,18 @@ mod tests {
 
     fn parse(words: &[&str]) -> Result<Request, String> {
         parse_request(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn session_use_sends_only_one_unambiguous_choice() {
+        let choose = |tail: &[&str]| parse(&[&["session", "use", "site", "b-1"], tail].concat());
+        for (arg, selected) in [("abc-123", Some("abc-123")), ("--fresh", None)] {
+            let Ok(Request::SessionUse { tree_id, handle, conversation_id, conversation_cli: None }) = choose(&[arg]) else { panic!("{arg}") };
+            assert_eq!((tree_id.as_str(), handle.as_str(), conversation_id.as_deref()), ("site", "b-1", selected));
+        }
+        for invalid in [&["--fresh", "abc-123"][..], &["abc-123", "--fresh"], &["--fresh", "--fresh"], &["--freh", "--fresh"], &["abc", "def"], &["abc", "--typo"], &[""], &[]] {
+            assert!(choose(invalid).is_err(), "accepted {invalid:?}");
+        }
     }
 
     #[test]

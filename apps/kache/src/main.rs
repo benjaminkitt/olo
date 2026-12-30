@@ -420,7 +420,7 @@ impl Kache {
         };
         let p = theme::palette();
         let mut s = StringView::new(text).wrap(true);
-        s = if failed { s.color(style::c(p.failure)) } else { s.dim(true) };
+        s = if failed { s.color(style::failure_ink(&p, p.panel_background)) } else { s.dim(true) };
         Some(s.into_element())
     }
 
@@ -575,14 +575,9 @@ impl Kache {
                     olo_kit::tr!("process {}", h.pid)
                 );
                 let pid = h.pid;
-                list = list.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(m::SPACING))
-                        .child(div().flex_1().min_w_0().child(StringView::new(what).cut(true)))
-                        .child(Button::new("End Test").id(format!("end-test-{pid}")).small().on_click(cx.listener(move |v: &mut Kache, _: &ClickEvent, cx| v.end_test(pid, cx)))),
-                );
+                list = list.child(div().flex().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(StringView::new(what).cut(true))).child(
+                    Button::new("End Test").id(format!("end-test-{pid}")).small().beside(style::PLAIN_SIZE).on_click(cx.listener(move |v: &mut Kache, _: &ClickEvent, cx| v.end_test(pid, cx))),
+                ));
             }
             col = col.child(Card::new("kache-tests", "Tests holding slots").caption("ending one gives its slots back to the pool").child(list));
         }

@@ -507,7 +507,7 @@ impl Feeder {
 
     fn finish_title(&mut self, shared: &Shared) {
         if self.raw_title_pending && self.parser.sync_bytes_count() == 0 {
-            shared.said.lock().unwrap().raw_title = None;
+            shared.said.lock().unwrap().titles_drained();
             self.raw_title_pending = false;
         }
     }
@@ -528,9 +528,14 @@ impl Feeder {
                     title.as_slice()
                 };
                 let spelling = raw.strip_prefix(b";").filter(|_| matches!(bytes[at], 0x07 | 0x1b)).and_then(|text| std::str::from_utf8(text).ok()).filter(|text| text.ends_with(char::is_whitespace));
-                if spelling.is_some() || self.raw_title_pending {
-                    shared.said.lock().unwrap().raw_title = spelling.map(str::to_owned);
-                    self.raw_title_pending = spelling.is_some();
+                let queued = self.parser.sync_bytes_count() != 0 && raw.starts_with(b";") && matches!(bytes[at], 0x07 | 0x1b);
+                if queued || spelling.is_some() || self.raw_title_pending {
+                    let mut said = shared.said.lock().unwrap();
+                    if queued {
+                        said.title_queued();
+                    }
+                    said.raw_title = spelling.map(str::to_owned);
+                    self.raw_title_pending = queued || spelling.is_some();
                 }
             } else if bytes.len() <= room {
                 title.extend_from_slice(bytes);

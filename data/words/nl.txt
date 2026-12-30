@@ -751,9 +751,6 @@ Dikke lijn
 A thin line
 Dunne lijn
 
-A touch of a security key (a YubiKey) can stand for your password once you’re signed in: sudo in Terminal, Passwords and administrator requests. Not to unlock the computer or sign in: someone who found it with the key plugged in could.
-Na het aanmelden kunt u voor sudo in Terminal, Passwords en beheerdersverzoeken een beveiligingssleutel (YubiKey) aanraken in plaats van uw wachtwoord te typen. Voor aanmelden en ontgrendelen blijft een wachtwoord vereist. Zo kan iemand die de computer met aangesloten sleutel vindt er niet zomaar in.
-
 A touch starts at pressure
 Minimale druk voor een aanraking
 
@@ -3816,6 +3813,37 @@ other: Alle {n} meldingen wissen
 Clear Both Notifications
 Beide meldingen wissen
 
+Snooze until more is waiting
+Uitstellen tot er meer is
+
+Dismiss it in {}
+Sluiten in {}
+
+Dealt with in its app
+Afhandelen in de app
+
+{n} pinned stay
+one: {n} blijft vastgezet
+other: {n} blijven vastgezet
+
+{n} waiting stay
+one: {n} blijft wachten
+other: {n} blijven wachten
+
+{} pinned and {} waiting stay
+Vastgezet: {}. Wachtend: {}.
+
+Clear all {n} notifications
+one: {n} melding wissen
+other: Alle {n} meldingen wissen
+
+Clear {n} notifications
+one: {n} melding wissen
+other: {n} meldingen wissen
+
+Clear both notifications
+Beide meldingen wissen
+
 Clear Browsing Data
 Browsegegevens wissen
 
@@ -4648,6 +4676,18 @@ Kan {} niet bereiken op GitHub.
 Couldn’t reload: {}
 Herstarten mislukt: {}
 
+Another program changed this to-do.
+Een ander programma heeft deze taak gewijzigd.
+
+This list already has that to-do.
+Deze taak staat al op de lijst.
+
+The due date or reminder changed.
+De einddatum of de herinnering is gewijzigd.
+
+A repeating to-do can’t be due before it starts.
+Een terugkerende taak kan niet vóór de begindatum aflopen.
+
 Couldn’t save the change: {}
 De wijziging kon niet worden bewaard: {}
 
@@ -5034,6 +5074,24 @@ Eigen model
 
 Custom {} once applied (on {} until then)
 Na toepassen: aangepast {} (tot dan {})
+
+{} (customized)
+{} (aangepast)
+
+This theme uses {} icons and {} as its wallpaper.
+Dit thema gebruikt pictogrammen van {} en {} als achtergrond.
+
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+Platinagrijs, een lavendelkleurige tab en lilablauwe lijnen doen denken aan Mac OS 9.
+
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+De grijze panelen, gele tab en 8-bits pictogrammen van BeOS R5 zijn er ook in een donkere versie.
+
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+Net als Workbench 3 heeft dit thema rechte hoeken, effen grijze, zwarte, witte en blauwe vlakken en pictogrammen in 16 kleuren.
+
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
+Helderwitte panelen, glanzende blauwe knoppen en glimmende pictogrammen doen denken aan het oorspronkelijke Aqua van Mac OS X.
 
 Customized.
 Aangepast.
@@ -6115,6 +6173,9 @@ OZO
 
 Each Network’s Own
 Van elk netwerk zelf
+
+Each SSH Key item can contain only one key.
+Een onderdeel van het type ‘SSH-sleutel’ kan maar één sleutel bevatten.
 
 Each above everything else, as it started (rtkit)
 Allemaal met de hoogste prioriteit, zoals bij de start (rtkit)
@@ -8684,6 +8745,15 @@ Inkomende gebruikersnaam
 Incomplete expression
 Onvolledige uitdrukking
 
+Can’t divide by zero
+Delen door nul kan niet
+
+Missing )
+‘)’ ontbreekt
+
+Unexpected “{}”
+Onverwacht teken ‘{}’
+
 Indent Less
 Inspringing verkleinen
 
@@ -8783,17 +8853,161 @@ brush installeren en de shell van olo-agent-armada maken
 Install from:
 Installeren uit:
 
+A welcome in Terminal
+Begroeting in Terminal
+
+A new shell opens with Olo's ring in color, what this computer is and how it's doing, and a haiku.
+Een nieuwe shell toont de gekleurde Olo-ring, informatie over deze computer en zijn status, en een haiku.
+
+Remove Welcome
+Begroeting verwijderen
+
+Show the Olo ring, system, CPU, memory, disk and battery information, and a haiku in each new shell. Only Terminal shows the welcome. Your shell files stay unchanged.
+Toon in elke nieuwe shell de Olo-ring, informatie over systeem, processor, geheugen, schijf en batterij en een haiku. Alleen Terminal toont de begroeting. Uw shellbestanden blijven ongewijzigd.
+
+Install Welcome
+Begroeting instellen
+
+Remove “{}” from the login screen
+‘{}’ van het aanmeldscherm verwijderen
+
+This fallback build from {} uses GPUI. Removing the build frees {} and removes its login entry ({}).
+Deze reserveversie van {} gebruikt GPUI. Verwijderen maakt {} vrij en haalt de vermelding van het aanmeldscherm ({}).
+
+Remove It
+Verwijderen
+
+brush is your login shell
+brush is uw aanmeldshell
+
+New shells, Terminal's too, are brush. bash scripts run as before.
+Nieuwe shells gebruiken brush, ook in Terminal. bash-scripts werken zoals voorheen.
+
+Use {} Again
+{} weer gebruiken
+
+Use brush as your shell
+brush als shell gebruiken
+
+brush (github.com/reubeno/brush) is a bash-compatible shell written in Rust. New shells use brush. Existing bash scripts still run. You can switch back in Olo Doctor.
+brush (github.com/reubeno/brush) is een in Rust geschreven shell die compatibel is met bash. Nieuwe shells gebruiken brush. Bestaande bash-scripts blijven werken. U kunt terugschakelen in Olo Doctor.
+
+The next Olo upgrade includes brush.
+De volgende Olo-upgrade bevat brush.
+
+Update brush
+brush bijwerken
+
+Use brush
+brush gebruiken
+
+Olo can update the older copy of brush in /usr/local/bin to the installed version.
+Olo kan de oudere kopie van brush in /usr/local/bin bijwerken naar de geïnstalleerde versie.
+
 Install just
 Alleen installeren
 
 Install olo-armadad and the “oa” command
 olo-armadad en de opdracht ‘oa’ installeren
 
+The {} fan profile starts with the computer's next start
+Het ventilatorprofiel ‘{}’ geldt vanaf de volgende start
+
+The {} fan profile isn't in force
+Het ventilatorprofiel ‘{}’ is niet actief
+
+The thinkpad_acpi driver loaded without fan control. The setting is saved for the next start.
+Het stuurprogramma thinkpad_acpi is zonder ventilatorregeling geladen. De instelling is opgeslagen voor de volgende start.
+
+Olo can update the fan service now.
+Olo kan de ventilatorservice nu bijwerken.
+
+For now, the firmware controls the fans. Under load, heat can slow the processor.
+Voorlopig regelt de firmware de ventilatoren. Bij belasting kan warmte de processor vertragen.
+
+The thinkpad_acpi driver blocks fan control. Olo enables it in /etc/modprobe.d/olo-fans.conf for the next start and later starts.
+Het stuurprogramma thinkpad_acpi blokkeert ventilatorregeling. Olo schakelt deze vanaf de volgende start in via /etc/modprobe.d/olo-fans.conf.
+
+Repair the Fan Profile
+Ventilatorprofiel herstellen
+
+The fan service (olo-fans) is stopped. Olo can start it now.
+De ventilatorservice (olo-fans) is gestopt. Olo kan deze nu starten.
+
+Olo uses the copy that came with the installed version.
+Olo gebruikt de kopie van de geïnstalleerde versie.
+
+Start the Fan Service
+Ventilatorservice starten
+
+Olo's fan service runs an older version
+De ventilatorservice van Olo gebruikt een oudere versie
+
+Olo's fan service isn't set up as this version sets it up
+De instellingen van de ventilatorservice zijn verouderd
+
+The system runs a separate copy of olo-fans ({}). Olo updates the copy and its settings, then restarts it. The firmware controls the fans during the restart.
+Het systeem gebruikt een aparte kopie van olo-fans ({}). Olo werkt de kopie en de instellingen bij en herstart de service. Tijdens de herstart regelt de firmware de ventilatoren.
+
+Update the Fan Service
+Ventilatorservice bijwerken
+
+The fans run ahead of the heat
+De ventilatoren komen vroeg op gang
+
+The installed fan service is running with the {} profile.
+De geïnstalleerde ventilatorservice gebruikt het profiel ‘{}’.
+
 Install the Fan Service
 Ventilatordienst installeren
 
 Install the Helper…
 Hulpprogramma installeren…
+
+The presence sensor can be read
+Olo kan de aanwezigheidssensor uitlezen
+
+Olo's rule gives the session its buffer (73-olo-presence.rules).
+De regel 73-olo-presence.rules geeft de sessie toegang tot de sensorbuffer.
+
+Olo's presence sensor rule is out of date
+De Olo-regel voor de aanwezigheidssensor is verouderd
+
+The presence sensor can't be read
+Olo kan de aanwezigheidssensor niet uitlezen
+
+In {}, you can have Olo lock the screen when you leave and wake it when you return. Olo installs {} so this session can read the sensor.
+In {} kunt u Olo het scherm laten vergrendelen als u wegloopt en wekken als u terugkomt. Olo installeert {} zodat deze sessie de sensor kan uitlezen.
+
+The security key plugged in can be used
+De aangesloten beveiligingssleutel is klaar voor gebruik
+
+The {} security keys plugged in can be used
+De {} aangesloten beveiligingssleutels zijn klaar voor gebruik
+
+A touch can approve requests from sudo, {} and the lock screen ({}).
+Met een aanraking kunt u verzoeken van sudo, {} en het vergrendelscherm goedkeuren ({}).
+
+A security key plugged in can't be used
+Een aangesloten beveiligingssleutel is niet beschikbaar
+
+Olo cannot open the FIDO interface ({}). This prevents setup in {} and approval by touch. Olo installs {} to give the person at this computer access.
+Olo kan de FIDO-interface niet openen ({}). Daardoor kunt u de sleutel niet instellen in {} of goedkeuren met een aanraking. Olo installeert {} om de persoon aan deze computer toegang te geven.
+
+The built-in display's HDR is the kernel's to switch
+De kernel regelt HDR op het ingebouwde scherm
+
+Linux started with {}. You can enable HDR in {} at up to {} cd/m².
+Linux is gestart met {}. In {} kunt u HDR inschakelen tot {} cd/m².
+
+The built-in display's HDR is off
+HDR van het ingebouwde scherm staat uit
+
+This display supports HDR up to {} cd/m². Olo adds {} to all boot entries, including future kernels. From the next start, the Intel driver also controls brightness through HDR. If brightness stops working, remove {} from {} and the entries in {}.
+Dit scherm ondersteunt HDR tot {} cd/m². Olo voegt {} toe aan alle opstartvermeldingen, ook voor toekomstige kernels. Vanaf de volgende start regelt het Intel-stuurprogramma ook de helderheid via HDR. Als dit niet meer werkt, verwijder dan {} uit {} en de vermeldingen in {}.
+
+Turn On HDR at Start
+HDR inschakelen bij opstarten
 
 Install the Rule
 Regel installeren
@@ -9757,8 +9971,8 @@ er zijn {} bytes ontvangen en het item vermeldt er {}
 couldn’t read its attachment “{}”: {}
 de bijlage ‘{}’ kon niet worden gelezen: {}
 
-last words in its terminal
-laatste woorden in zijn terminal
+latest words in its terminal
+meest recente tekst in de terminal
 
 new
 nieuw
@@ -10165,6 +10379,9 @@ Lijst met jobs
 Join
 Deelnemen
 
+Join…
+Deelnemen…
+
 Journal
 Logboek
 
@@ -10378,6 +10595,39 @@ Op deze computer bewaard. Wordt in 1Password aangemaakt zodra u een account sync
 Kept on {}
 Bewaard op {}
 
+The kernel switches to a woken program at once
+De kernel schakelt direct over naar een programma dat ontwaakt
+
+Full preemption, now and at every start.
+Volledige preëmptie is nu en na elke start actief.
+
+The kernel switches to a woken program at once from the next restart
+Na de volgende herstart schakelt de kernel direct over naar een programma dat ontwaakt
+
+The kernel was started without full preemption
+De kernel is gestart zonder volledige preëmptie
+
+A program woken while the processors are busy waits for the kernel's tick
+Bij bezette processors wacht een ontwaakt programma op de volgende tik van de kernel
+
+Preempt at Once
+Volledige preëmptie inschakelen
+
+The running kernel is locked to {}. Full preemption takes effect at the next start.
+De actieve kernel staat vast op ‘{}’. Volledige preëmptie gaat bij de volgende start in.
+
+Full preemption was saved, but this boot entry lacks preempt=full. The kernel is using {}. Olo restores the option in all boot entries.
+Volledige preëmptie is opgeslagen, maar preempt=full ontbreekt in deze opstartoptie. De kernel gebruikt ‘{}’. Olo herstelt de instelling in alle opstartopties.
+
+Linux uses {}. Under load, an app can wait up to a millisecond each time it wakes. Full preemption lets the kernel switch to it immediately. Olo adds preempt=full to the boot options.
+Linux gebruikt ‘{}’. Bij grote belasting kan een app telkens bij het ontwaken tot een milliseconde wachten. Met volledige preëmptie kan de kernel direct naar de app overschakelen. Olo voegt preempt=full toe aan de opstartopties.
+
+The change takes effect now and at every start.
+De wijziging gaat direct in en geldt na elke start.
+
+The running kernel is locked down. The change takes effect at the next start.
+De actieve kernel is vergrendeld. De wijziging gaat bij de volgende start in.
+
 Kernel
 Kernel
 
@@ -10416,6 +10666,9 @@ Sleutel {} vertrouwd.
 
 Key:
 Sleutel:
+
+This Keyboard
+Dit toetsenbord
 
 Keyboard
 Toetsenbord
@@ -11193,6 +11446,48 @@ Afmelden…
 Login
 Login
 
+No login password was supplied.
+Er is geen aanmeldwachtwoord opgegeven.
+
+Use the notification or choose {}.
+Open de melding of kies {}.
+
+Olo's keyring opens when you log in
+Olo opent de sleutelbos bij het aanmelden
+
+The Olo login screen uses your password to unlock app secrets. Other login screens may ask for it again.
+Het aanmeldscherm van Olo ontgrendelt appgeheimen met uw wachtwoord. Andere aanmeldschermen kunnen er opnieuw om vragen.
+
+Olo's keyring isn't opened by your login yet
+De sleutelbos van Olo opent nog niet bij het aanmelden
+
+The keyring is open now. The next time olo-secrets starts, it will ask for your login password once so it can unlock the keyring at login.
+De sleutelbos is nu open. Bij de volgende start vraagt olo-secrets eenmalig om uw wachtwoord om de sleutelbos voortaan bij het aanmelden te ontgrendelen.
+
+Olo's keyring has two login keyrings
+Er zijn twee aanmeldsleutelbossen
+
+gh reads “login” and can miss a token saved in “Login”. Olo restarts olo-secrets to merge the keyrings. Apps keep running and the newest copy of each secret is kept.
+gh leest ‘login’ en kan een token in ‘Login’ mislopen. Olo herstart olo-secrets om de sleutelbossen samen te voegen. Apps blijven draaien en de nieuwste kopie van elk geheim blijft bewaard.
+
+Merge Them
+Samenvoegen
+
+Programs' secrets are in one login keyring
+Appgeheimen staan in één aanmeldsleutelbos
+
+Olo merged the login keyrings at startup.
+Olo heeft de aanmeldsleutelbossen bij het opstarten samengevoegd.
+
+Olo kept the newest copy of each duplicate ({}).
+Olo heeft van elke dubbele vermelding de nieuwste kopie bewaard ({}).
+
+Olo applied the GNOME Keyring schema at startup.
+Olo heeft bij het opstarten het schema van GNOME Keyring toegepast.
+
+Olo stores app secrets in a single keyring, as GNOME Keyring does.
+Olo bewaart appgeheimen net als GNOME Keyring in één sleutelbos.
+
 Login Keyring
 Aanmeldsleutelbos
 
@@ -11612,6 +11907,9 @@ Markeren als afgerond, of niet
 
 Markdown
 Markdown
+
+Markdown Source
+Markdown-broncode
 
 Markdown…
 Markdown…
@@ -12177,6 +12475,21 @@ De NVIDIA-GPU decodeert H.264, HEVC, VP9 en AV1 in 4K met 60 beelden per seconde
 NVIDIA’s driver says it can’t on this computer ({}).
 Het NVIDIA-stuurprogramma meldt dat het dit op deze computer niet kan ({}).
 
+NVMe drives run without an I/O scheduler
+NVMe-schijven gebruiken geen I/O-planner
+
+Use Kyber
+Kyber gebruiken
+
+NVMe drives use the kyber I/O scheduler
+NVMe-schijven gebruiken de I/O-planner Kyber
+
+Reads stay responsive under heavy writes and discards, now and at every start.
+Lezen blijft snel, ook bij veel schrijfacties en het vrijgeven van blokken. Dit geldt nu en na elke herstart.
+
+Linux uses “none” for {}. Heavy writes and block discards can delay reads. Kyber limits these delays. Olo switches these drives to Kyber now and installs a udev rule to do the same at every start.
+Linux gebruikt ‘none’ voor {}. Veel schrijfacties en het vrijgeven van blokken kunnen het lezen vertragen. Kyber beperkt die vertraging. Olo schakelt deze schijven nu over op Kyber en installeert hiervoor een udev-regel die bij elke start wordt toegepast.
+
 NVMe Scheduler
 NVMe-scheduler
 
@@ -12194,6 +12507,9 @@ Naam of inhoud
 
 Name or text
 Naam of tekst
+
+Name the SSH key field “private key”.
+Geef het veld voor de SSH-sleutel de naam ‘private key’.
 
 Name the account to connect as: ssh://you@host
 Geef het account voor de verbinding op, zoals in ssh://you@host
@@ -12445,6 +12761,63 @@ Nieuwe vensters openen in
 New Windows in Standard Mode
 Nieuwe vensters in de standaardmodus
 
+Install uv
+uv installeren
+
+Install mise
+mise installeren
+
+Install worktrunk
+worktrunk installeren
+
+just runs commands from a project’s justfile, such as “just test” and “just deploy”.
+just voert opdrachten uit het justfile-bestand van een project uit, zoals ‘just test’ en ‘just deploy’.
+
+uv installs Python and keeps each project’s packages separate.
+uv installeert Python en houdt de pakketten van elk project apart.
+
+When you enter a project, mise selects the versions of tools such as Node.js, Python and Go that the project requests.
+Wanneer u een project opent, kiest mise de versies van hulpmiddelen zoals Node.js, Python en Go die het project vraagt.
+
+worktrunk creates, switches and cleans up Git worktrees. “wt switch -c feature” creates a worktree for the feature branch.
+worktrunk maakt Git-werkbomen, wisselt ertussen en ruimt ze op. ‘wt switch -c feature’ maakt een werkboom voor de branch feature.
+
+The program is in {}.
+Het programma staat in {}.
+
+Olo installs it from the system repositories.
+Olo installeert het uit de pakketbronnen van het systeem.
+
+Olo checks the download from {} against the published checksum and installs it in ~/.local/bin.
+Olo controleert de download van {} aan de hand van de gepubliceerde controlesom en installeert het programma in ~/.local/bin.
+
+Worktrunk makes worktrees where Terminal does
+Worktrunk en Terminal gebruiken dezelfde map voor werkbomen
+
+Put Worktrunk's Place Back
+Worktrunk-map herstellen
+
+Use Worktrunk's Own Place
+Standaardmap van Worktrunk gebruiken
+
+Terminal and “wt switch” both create worktrees in {} ({}).
+Terminal en ‘wt switch’ maken werkbomen in {} ({}).
+
+Make worktrunk's worktrees where Terminal does
+Gebruik de werkboommap van Terminal voor worktrunk
+
+Worktrunk currently creates worktrees in {}.
+Worktrunk maakt nu werkbomen in {}.
+
+Worktrunk currently creates worktrees beside each repository.
+Worktrunk maakt nu werkbomen naast elke repository.
+
+Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
+Olo kan Worktrunk instellen op de map uit {} ({}). De overige instellingen blijven ongewijzigd.
+
+Use Terminal's Place
+Terminal-map gebruiken
+
 New Worktree…
 Nieuwe werkboom…
 
@@ -12477,6 +12850,9 @@ Nieuw sinds u voor het laatst keek
 
 New windows go:
 Nieuwe vensters openen:
+
+New “{}”
+‘{}’ aanmaken
 
 Newest first
 Nieuwste eerst
@@ -14112,6 +14488,75 @@ De invoerregel van Olo is verouderd
 Olo's input rule isn't installed
 De invoerregel van Olo is niet geïnstalleerd
 
+Olo's login screen can't log anyone in
+Niemand kan zich via het Olo-aanmeldscherm aanmelden
+
+PAM cannot check passwords because these rules are missing ({}). Olo restores only the missing files.
+PAM kan wachtwoorden niet controleren omdat er regels ontbreken ({}). Olo herstelt alleen de ontbrekende bestanden.
+
+Repair the Login Screen
+Aanmeldscherm herstellen
+
+Logging in doesn't open your keyring
+Aanmelden ontgrendelt de sleutelbos niet
+
+Olo's login screen runs an older version
+Het Olo-aanmeldscherm gebruikt een oudere versie
+
+The keyring module is missing or out of date. You may need to enter your password again after signing in.
+De sleutelbosmodule ontbreekt of is verouderd. Mogelijk moet u na het aanmelden uw wachtwoord opnieuw invoeren.
+
+The login screen keeps separate copies of these files ({}). Olo updates them from the installed version for the next sign-in.
+Het aanmeldscherm bewaart eigen kopieën van deze bestanden ({}). Olo werkt ze voor de volgende aanmelding bij met de geïnstalleerde versie.
+
+Update the Login Screen
+Aanmeldscherm bijwerken
+
+Olo's own login screen greets you
+Olo toont zijn eigen aanmeldscherm
+
+The installed version of Olo handles sign-in.
+De geïnstalleerde versie van Olo regelt het aanmelden.
+
+The installed version of Olo handles sign-in in place of {}.
+De geïnstalleerde versie van Olo regelt het aanmelden in plaats van {}.
+
+Go Back to {}
+Terug naar {}
+
+{} handles sign-in
+{} regelt het aanmelden
+
+The Olo login screen is available
+Het Olo-aanmeldscherm is beschikbaar
+
+The Olo login screen supports passwords, fingerprints and face unlock. Your password also unlocks the keyring. The change takes effect at the next start.
+Het Olo-aanmeldscherm ondersteunt wachtwoorden, vingerafdrukken en gezichtsherkenning. Uw wachtwoord ontgrendelt ook de sleutelbos. De wijziging geldt vanaf de volgende start.
+
+The current login screen stays installed. You can switch back in Olo Doctor.
+Het huidige aanmeldscherm blijft geïnstalleerd. U kunt terugschakelen in Olo Doctor.
+
+Use Olo's Login Screen
+Olo-aanmeldscherm gebruiken
+
+Olo is on the login screen
+Olo staat op het aanmeldscherm
+
+{} runs {}.
+{} start {}.
+
+The login screen's Olo entry runs a program that isn't there
+De Olo-vermelding verwijst naar een ontbrekend programma
+
+Olo isn't on the login screen
+Olo ontbreekt op het aanmeldscherm
+
+Olo writes {} to start {}.
+Olo schrijft {} om {} te starten.
+
+Write the Entry
+Vermelding schrijven
+
 Olo’s login screen
 Aanmeldscherm van Olo
 
@@ -14319,8 +14764,8 @@ Eén per uur gedurende:
 One differs from the next by
 Verschil tussen opeenvolgende waarden
 
-One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-Misschien staat er nog een bestand in de map van {}: Agent ▸ Geplakte bestanden verwijderen… verwijdert het.
+One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+Er staat misschien nog één bestand in de map van {}. Als je voor die agent ‘{}’ kiest, vraagt Armada of je alle bestanden wilt verwijderen die in die map zijn geplakt.
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Bij dezelfde app, titel en tekst vervangt de nieuwe melding de vorige als die nog zichtbaar of ongelezen is.
@@ -15668,6 +16113,27 @@ Procesboom
 Processor
 Processor
 
+A busy program's turn on a processor is short
+Drukke programma’s krijgen korte tijdschijven op de processor
+
+A busy program's turn on a processor is short from the next restart
+Na de volgende start krijgen drukke programma’s korte tijdschijven op de processor
+
+Under load, what you're waiting for waits its turn behind busy programs
+Bij zware belasting moeten andere apps op hun beurt wachten
+
+Keep Turns Short
+Tijdschijven verkorten
+
+Olo uses CPU time slices of {} now and at every start. The kernel default is {}.
+Olo gebruikt nu en bij elke start tijdschijven van {}. De standaardwaarde van de kernel is {}.
+
+Olo will use CPU time slices of {} from the next start. The running kernel is locked to {}.
+Vanaf de volgende start gebruikt Olo tijdschijven van {}. De actieve kernel staat vast op {}.
+
+A busy program can keep a processor for {} before another gets a turn. Shortening the time slice to {} can reduce delays when apps redraw windows or handle keystrokes.
+Een druk programma kan een processor {} bezet houden voordat een ander programma aan de beurt komt. Tijdschijven van {} kunnen vertraging bij het tekenen van vensters en het verwerken van toetsaanslagen beperken.
+
 Processor Turns
 Processorbeurten
 
@@ -16424,6 +16890,12 @@ VPN ‘{}’ verwijderen? De instellingen en sleutels worden ook verwijderd.
 
 Remove the bridge, skill and typing helper?
 De bridge, skill en typhulp verwijderen?
+
+Remove the duplicate tag.
+Verwijder de dubbele tag.
+
+Remove the empty tag.
+Verwijder de lege tag.
 
 Remove the files pasted into {}?
 De in {} geplakte bestanden verwijderen?
@@ -18690,6 +19162,48 @@ Reserve
 Speaker
 Luidspreker
 
+the receiver couldn't be reached ({})
+de ontvanger is niet bereikbaar ({})
+
+the receiver was reached and didn't answer
+de ontvanger is bereikbaar maar reageert niet
+
+that isn't the code it shows
+de code komt niet overeen met de getoonde code
+
+too many tries: it takes no more for {} seconds
+te veel pogingen. Wacht {} seconden
+
+it has as many senders paired as it keeps
+de ontvanger heeft het maximale aantal gekoppelde zenders bereikt
+
+it refused (HomeKit's error {})
+de ontvanger heeft het verzoek geweigerd (HomeKit-fout {})
+
+what answered isn't the receiver that was paired with
+een andere ontvanger dan de gekoppelde heeft gereageerd
+
+it doesn't know this computer any more: pair with it again
+de ontvanger herkent deze computer niet meer. Koppel opnieuw
+
+it shows another code now: pair with it again
+de ontvanger toont een andere code. Koppel opnieuw
+
+it answered with something that isn't pairing's ({})
+de reactie hoort niet bij het koppelen ({})
+
+it answered with an error ({})
+de ontvanger meldt een fout ({})
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+de ontvanger gaf geen ID of sleutel. Koppel via het adres met olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+koppelen is gelukt, maar opslaan is mislukt. {}
+
+its pairing here can't be read: pair with it again
+de koppelingsgegevens zijn onleesbaar. Koppel opnieuw
+
 Speaker amp {}
 Luidsprekerversterker {}
 
@@ -20052,6 +20566,181 @@ De schermen gaan na {} uit, voordat de schermbeveiliging het scherm kan vergrend
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 Bij het verlaten van de herstelmodus krijgen de schermen weer de standaardinstellingen van Olo.
 
+Join “{}”
+Verbinden met ‘{}’
+
+Certificate:
+Certificaat:
+
+Private key:
+Privésleutel:
+
+Optional, e.g. example.edu
+Optioneel, bijv. example.edu
+
+Choose a CA Certificate
+Een CA-certificaat kiezen
+
+Choose Your Certificate
+Uw certificaat kiezen
+
+Choose Your Private Key
+Uw privésleutel kiezen
+
+System certificates
+Systeemcertificaten
+
+A certificate file
+Certificaatbestand
+
+Don’t verify
+Niet verifiëren
+
+Television
+Televisie
+
+Rescue is on another display.
+Rescue staat op een ander beeldscherm.
+
+Rescue is on {}.
+Rescue staat op {}.
+
+{} isn’t installed
+{} is niet geïnstalleerd
+
+app_server didn’t return the settings
+app_server heeft geen instellingen teruggegeven
+
+Couldn’t reset the display settings. {}
+Kan de beeldscherminstellingen niet herstellen. {}
+
+Opening {}. Changes take effect when you leave Rescue.
+{} wordt geopend. Wijzigingen gelden zodra u Rescue verlaat.
+
+Couldn’t open Preferences. {}
+Kan Voorkeuren niet openen. {}
+
+{} ({}) was made to quit.
+{} ({}) is geforceerd gestopt.
+
+{} ({}) was asked to quit.
+{} ({}) is gevraagd te stoppen.
+
+{} ({}) has already quit.
+{} ({}) is al gestopt.
+
+Couldn’t end {} ({}). {}
+Kan {} ({}) niet stoppen. {}
+
+The shell didn’t start. {}
+Kan de shell niet starten. {}
+
+End Keyboard Capture
+Toetsenbordovername stoppen
+
+{} captures the keyboard
+{} neemt het toetsenbord over
+
+{} and {} capture the keyboard
+{} en {} nemen het toetsenbord over
+
+While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+Als het venster van de app op de voorgrond staat, gaan je toetsaanslagen naar dat venster. In de herstelmodus werkt het toetsenbord zoals gewoonlijk.
+
+While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+Als een van de vensters van deze apps op de voorgrond staat, gaan je toetsaanslagen naar dat venster. In de herstelmodus werkt het toetsenbord zoals gewoonlijk.
+
+Keyboard capture has ended
+De toetsenbordovername is gestopt
+
+The app
+De app
+
+{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.
+{} kan het toetsenbord pas weer overnemen als je de app stopt en opnieuw opent of ‘{}’ kiest in het menu van het tabblad.
+
+{} can’t capture the keyboard again until you quit it and open it again.
+{} kan het toetsenbord pas weer overnemen als je de app stopt en opnieuw opent.
+
+These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.
+Deze apps kunnen het toetsenbord pas weer overnemen als je ze stopt en opnieuw opent of ‘{}’ kiest in het menu van een tabblad.
+
+These apps can’t capture the keyboard again until you quit them and open them again.
+Deze apps kunnen het toetsenbord pas weer overnemen als je ze stopt en opnieuw opent.
+
+An MTU of {} is outside the range of 576 to 65535 bytes.
+De MTU van {} valt buiten het bereik van 576 tot 65535 bytes.
+
+IPv6 needs an MTU of at least 1280 bytes.
+IPv6 vereist een MTU van ten minste 1280 bytes.
+
+Enter an IPv4 address, for example 192.168.1.20/24.
+Voer een IPv4-adres in, bijvoorbeeld 192.168.1.20/24.
+
+“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.
+‘{}’ is geen geldig IPv4-adres. Gebruik de indeling 192.168.1.20/24.
+
+“{}” isn’t an IPv4 address for the router.
+‘{}’ is geen IPv4-adres voor de router.
+
+“{}” isn’t an IPv4 address.
+‘{}’ is geen IPv4-adres.
+
+Enter an IP address.
+Voer een IP-adres in.
+
+{} has no name.
+{} heeft geen naam.
+
+“{}” isn’t a valid host name.
+‘{}’ is geen geldige hostnaam.
+
+Keep the comment on one line.
+Schrijf de opmerking op één regel.
+
+Enter a whole number for bandwidth.
+Vul voor de bandbreedte een geheel getal in.
+
+Enter a whole number for delay.
+Vul voor de vertraging een geheel getal in.
+
+Enter a whole number for jitter.
+Vul voor de jitter een geheel getal in.
+
+Loss must be between 0% and 100%.
+Het verlies moet tussen 0% en 100% liggen.
+
+Delay and jitter can’t exceed one minute.
+De vertraging en de jitter mogen elk niet langer zijn dan één minuut.
+
+Jitter can’t exceed the delay.
+De jitter mag niet groter zijn dan de vertraging.
+
+{} received, {} sent
+{} ontvangen, {} verzonden
+
+{}% lost
+{}% verlies
+
+Shaped. Received: {}. Sent: {}.
+Verkeer beperkt. Ontvangen: {}. Verzonden: {}.
+
+{n} apps capture the keyboard
+one: {n} app neemt het toetsenbord over
+other: {n} apps nemen het toetsenbord over
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+Rescue verbergt uw vensters en gebruikt veilige instellingen voor beeldscherm, toetsenbord en aanwijzer tot u Rescue verlaat. Druk op {} om terug te gaan naar Rescue.
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Zodra u Rescue verlaat, herstelt Olo de standaardresolutie, schaal, indeling en kleuren van elk beeldscherm. De helderheid blijft gelijk.
+
+Every program ends, and you return to the login screen.
+Alle programma’s worden afgesloten en u keert terug naar het aanmeldscherm.
+
+The computer restarts now. Anything not saved is lost.
+De computer start nu opnieuw op. Niet-opgeslagen wijzigingen gaan verloren.
+
 The export failed: {}
 Exporteren mislukt: {}
 
@@ -20785,8 +21474,8 @@ Geen vingerafdruksensor gevonden, of fprintd is niet actief.
 There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.
 Er is nog geen map {} op deze computer. Die wordt gemaakt, met de mappen erboven, en het project werkt daar.
 
-There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
-Er is geen map {} op deze host, en zijn Olo Agent Armada is ouder dan deze app: die kan er geen maken. Maak de map daar, of werk de host bij (Armada ▸ Set Up This Host Again…).
+Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.
+Armada kon de map {} op deze host niet vinden. De versie van Armada op de host is te oud om de map te maken. Maak de map op de host of kies ‘{}’ om Armada bij te werken.
 
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 Er is nog geen map {} op {}. Die wordt gemaakt, met de mappen erboven, en het project werkt daar.
@@ -21949,6 +22638,9 @@ TrackPoint
 Tracker
 Tracker
 
+This address works only in Olo Agent Armada. Open the file or folder there.
+Dit adres werkt alleen in Olo Agent Armada. Open daar het bestand of de map.
+
 Tracker couldn’t show it: {}
 Tracker kon het niet tonen: {}
 
@@ -22153,11 +22845,17 @@ Zet de eigen podman-dienst van {} aan (podman.socket, waar die nog niet aan staa
 Twelve exercises, then a try
 Twaalf oefeningen en daarna een proef
 
+Two fields in this item have the same ID.
+Twee velden in dit onderdeel hebben dezelfde ID.
+
 Two fingers
 Twee vingers
 
 Two fingers:
 Twee vingers:
+
+Two sections in this item have the same ID.
+Twee secties in dit onderdeel hebben dezelfde ID.
 
 Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} ({} to download). Which do you want? Your windows stay open either way.
 Er staan twee upgrades klaar: een nieuwe Olo-build ({}{}) en {} van GitHub, gemaakt {} ({} te downloaden). Welke wilt u installeren? Uw vensters blijven in beide gevallen open.
@@ -22786,8 +23484,8 @@ Uploadlimiet:
 Upload failed. {}
 Upload mislukt. {}
 
-Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-Upload gestopt, maar {} al in de map van {} konden niet worden weggehaald: Agent ▸ Geplakte bestanden verwijderen… verwijdert ze.
+Upload stopped. {} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+Upload gestopt. Er staan misschien nog {} in de map van {}. Als je voor die agent ‘{}’ kiest, vraagt Armada of je alle bestanden wilt verwijderen die in die map zijn geplakt.
 
 Upload stopped.
 Upload gestopt.
@@ -22932,6 +23630,9 @@ Een al in Passwords bewaarde sleutel gebruiken
 
 Use an Armada release for this host’s architecture.
 Gebruik een Armada-versie voor de architectuur van deze host.
+
+Use a year from 1000 to 2999 in “{}”.
+Vul bij ‘{}’ een jaar van 1000 tot en met 2999 in.
 
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on this computer. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 Gebruik een sleutel uit uw SSH-agent of Olo Wachtwoorden voor een beheerdersaccount op deze computer. Gebruik de sleutel van de installatie of vraag de beheerder uw sleutel toe te staan en sudo -n true te controleren.
@@ -24040,6 +24741,45 @@ Regels afbreken
 
 Write Disk Image…
 Schijfkopie schrijven…
+
+Removable disks' writes are limited
+De schrijfbuffer voor verwisselbare schijven is begrensd
+
+A removable disk's writes pile up in memory
+Te schrijven gegevens voor verwisselbare schijven hopen zich op in het geheugen
+
+Limit Removable Disks
+Schrijfbuffers begrenzen
+
+Unwritten data in memory is capped
+De hoeveelheid nog te schrijven gegevens in het geheugen is begrensd
+
+Gigabytes of unwritten data can pile up in memory
+Er kunnen gigabytes aan nog te schrijven gegevens in het geheugen staan
+
+Cap Writeback
+Schrijfbuffer begrenzen
+
+Each removable disk can have up to {} waiting to be written.
+Per verwisselbare schijf kan maximaal {} op schrijven wachten.
+
+A copy can appear complete while data is still waiting to reach the drive. Eject waits for those writes.
+Een kopie kan klaar lijken terwijl de schijf nog gegevens moet opslaan. Uitwerpen wacht tot dit is gebeurd.
+
+Up to {} can be waiting.
+Er kan tot {} in de wachtrij staan.
+
+Olo installs a rule that limits the write buffer to {} per removable disk when you connect it.
+Olo installeert een regel die bij het aansluiten van een verwisselbare schijf de schrijfbuffer tot {} per schijf beperkt.
+
+Olo also applies the limit to removable disks already connected.
+Olo past de limiet ook toe op verwisselbare schijven die al aangesloten zijn.
+
+Linux starts writing at {} and limits pending data to {}. These settings persist across restarts.
+Linux begint bij {} met schrijven en beperkt de wachtrij tot {}. Deze instellingen blijven na een herstart actief.
+
+Up to {} can wait for disk writes on this computer. Writing it all at once can delay reads and Btrfs commits. Olo starts background writes at {} and limits pending data to {}, now and at every start.
+Op deze computer kan tot {} op schrijven naar de schijf wachten. Alles tegelijk schrijven kan leesacties en Btrfs-commits vertragen. Olo begint bij {} op de achtergrond te schrijven en beperkt de wachtrij tot {}. Dit geldt nu en na elke start.
 
 Writeback
 Terugschrijven
@@ -25524,6 +26264,9 @@ Alleen terminalvensters kunnen worden verplaatst.
 op added “{}” to {}.
 op heeft ‘{}’ toegevoegd aan {}.
 
+one-time password
+Eenmalige code
+
 op allowed without asking
 op toegestaan zonder te vragen
 
@@ -25628,6 +26371,9 @@ alleen-lezen
 
 recommended for this touchpad
 aanbevolen voor dit touchpad
+
+reference
+Verwijzing
 
 reinstall {n} packages
 one: {n} pakket opnieuw installeren
@@ -26170,6 +26916,9 @@ gebruiker olo-agent-armada aanwezig
 user@host or user@host:2222
 user@host of user@host:2222
 
+username
+Gebruikersnaam
+
 validating
 controleren
 
@@ -26627,7 +27376,7 @@ other: {n} niet geïnstalleerd
 one: {n} melding gewist
 other: {n} meldingen gewist
 
-{n} of Fedora {} updates are waiting: install them first, in Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
 one: Er staat {n} update voor Fedora {} klaar. Installeer die eerst in Updates.
 other: Er staan {n} updates voor Fedora {} klaar. Installeer die eerst in Updates.
 
@@ -29189,6 +29938,12 @@ Stop het scherm eerst en wis daarna de geschiedenis.
 All of Them
 Alle afspraken
 
+Only Login and Password items can contain websites.
+Alleen inloggegevens en wachtwoorden kunnen websites bevatten.
+
+Only SSH Key items can contain an SSH key.
+Alleen onderdelen van het type ‘SSH-sleutel’ kunnen een SSH-sleutel bevatten.
+
 Only This One
 Alleen deze afspraak
 
@@ -30656,8 +31411,388 @@ Onderwerp
 Mail From
 Van
 
+Mail Forward
+Doorsturen
+
 Mail To
 Aan
+
+Back to the Conversations
+Terug naar de gesprekken
+
+Back to the Mail
+Terug naar de mail
+
+Nothing unread
+Geen ongelezen berichten
+
+Every conversation has been read.
+Alle gesprekken zijn gelezen.
+
+Nothing starred
+Geen berichten met ster
+
+Star a conversation (S) to keep it here.
+Geef een gesprek een ster (S) om het hier te bewaren.
+
+Nothing snoozed
+Geen uitgestelde berichten
+
+Snooze a conversation (H) and it waits here until its time.
+Stel een gesprek uit (H). Het blijft hier tot het gekozen tijdstip.
+
+Nothing sent
+Geen verzonden berichten
+
+What you send shows here.
+Hier ziet u de berichten die u verstuurt.
+
+No drafts
+Geen concepten
+
+Messages you’re writing are kept here.
+Berichten waaraan u werkt, worden hier bewaard.
+
+Nothing archived
+Geen gearchiveerde berichten
+
+Archive a conversation (E) and it’s kept here.
+Archiveer een gesprek (E) om het hier te bewaren.
+
+The trash is empty
+De prullenbak is leeg
+
+What you delete waits here before it goes for good.
+Verwijderde berichten blijven hier tot ze definitief worden verwijderd.
+
+This mailbox has no mail.
+Deze postbus is leeg.
+
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+Mail verwijdert de geselecteerde berichten uit de prullenbak op de server. Dit kan niet ongedaan worden gemaakt.
+
+Mail stopped while sending. The message may have been sent.
+Mail stopte tijdens het verzenden. Het bericht is mogelijk verstuurd.
+
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+Het bericht is mogelijk verstuurd. De verbinding viel weg vóór de bevestiging van de server ({}). Kijk in ‘Verzonden’ voordat u opnieuw verstuurt.
+
+It wasn’t sent: {}
+Het bericht is niet verstuurd. {}
+
+It couldn’t be saved: {}
+Kan niet bewaren. {}
+
+This message couldn’t be read: {}
+Kan dit bericht niet lezen. {}
+
+{} couldn’t be read ({})
+Kan {} niet lezen ({})
+
+A message sent couldn’t be put in Sent: {}
+Een verstuurd bericht kon niet in ‘Verzonden’ worden bewaard. {}
+
+Message sent. What’s left of filing it is being done again ({}).
+Bericht verstuurd. Mail probeert het bewaren opnieuw af te ronden ({}).
+
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+Een verstuurd bericht staat nog in ‘Concepten’. De lokale vermelding kon niet worden verwijderd ({}). Verwijder het concept en verstuur het bericht niet opnieuw.
+
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+De kopie op de server kon niet naar de prullenbak worden verplaatst. Het concept blijft bewaard.
+
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+Het concept kon tijdens het bijwerken van Mail niet op deze computer worden bewaard ({}). Bewaar het opnieuw.
+
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+Het concept staat in ‘Concepten’ op de server, maar de lokale vermelding kon niet worden bijgewerkt ({}). Bewaar het opnieuw.
+
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+Alleen op deze computer bewaard ({}). Bij het volgende opslaan probeert Mail het in ‘Concepten’ op de server te zetten.
+
+Who is it to? Type an address in To.
+Typ een adres in ‘Aan’.
+
+Choose who it’s from in From.
+Kies een account bij ‘Van’.
+
+{} in {}: correct it, or take it out.
+{} in ‘{}’. Corrigeer of verwijder de invoer.
+
+The account this was written from isn’t set up any more: choose one in From.
+Het oorspronkelijke account is niet meer ingesteld. Kies een ander account bij ‘Van’.
+
+it isn’t from an account yet
+er is nog geen afzenderaccount gekozen
+
+the account isn’t set up any more
+het account is niet meer ingesteld
+
+the account it was saved in isn’t set up any more
+het account waarin het concept is bewaard, is niet meer ingesteld
+
+this account isn’t set up for mail any more
+dit account is niet meer voor e-mail ingesteld
+
+this account isn’t set up for mail any more: choose another in From
+dit account is niet meer voor e-mail ingesteld. Kies een ander account bij ‘Van’
+
+this account isn’t set up for mail any more: nothing was sent
+dit account is niet meer voor e-mail ingesteld. Er is niets verstuurd
+
+Its account isn’t set up any more. Nothing was sent.
+Het account is niet meer ingesteld. Er is niets verstuurd.
+
+The original message is gone. Nothing was sent.
+Het oorspronkelijke bericht is verdwenen. Er is niets verstuurd.
+
+its draft here couldn’t be let go of ({})
+het lokale concept kon niet worden verwijderd ({})
+
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+het account van het oorspronkelijke bericht is niet meer ingesteld. De bijlagen kunnen niet worden doorgestuurd
+
+Sent to {}
+Verstuurd naar {}
+
+{}, but it couldn’t be filed in Sent: {}
+{}, maar bewaren in ‘Verzonden’ is mislukt. {}
+
+That conversation isn’t here any more.
+Dit gesprek staat hier niet meer.
+
+That isn’t on its server yet: try again in a moment.
+Het bericht staat nog niet op de server. Probeer het zo opnieuw.
+
+where it went isn’t known yet: try again in a moment
+de bestemming is nog onbekend. Probeer het zo opnieuw
+
+{} has no {} mailbox.
+Het account ‘{}’ heeft geen postbus ‘{}’.
+
+It couldn’t be taken back: {}
+Kan de wijziging niet ongedaan maken. {}
+
+It couldn’t all be taken back: {}
+Niet alle wijzigingen konden ongedaan worden gemaakt. {}
+
+It couldn’t be done: {}
+Kan de actie niet voltooien. {}
+
+It was so already: nothing changed
+Dat was al zo. Er is niets gewijzigd
+
+{} (what was done of it, Edit ▸ Undo takes back)
+{} (Kies Bewerken ▸ Ongedaan maken om de uitgevoerde stappen terug te draaien.)
+
+The servers couldn’t all be searched: {}
+Niet alle servers konden worden doorzocht. {}
+
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+Kan dit gesprek niet uitstellen. Zonder Message-ID kan Mail de berichten later niet terugvinden.
+
+To send mail, connect an account in Preferences ▸ Integrations.
+Verbind een account via Voorkeuren ▸ Integraties om e-mail te versturen.
+
+Archive “{}”
+‘{}’ archiveren
+
+Ask about your mail
+Stel een vraag over je e-mail
+
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+Stel hier vragen over je e-mail. De assistent krijgt de opgeslagen gegevens van je accounts en het geopende gesprek. De assistent kan antwoorden opstellen en wijzigingen voorstellen. Er wordt pas iets verstuurd of gewijzigd als je op de knop op de bijbehorende kaart klikt.
+
+Dismissed: nothing was done.
+Gesloten. Er is niets gedaan.
+
+Mark “{}” as read
+‘{}’ als gelezen markeren
+
+Mark “{}” as unread
+‘{}’ als ongelezen markeren
+
+Move “{}” to the Trash
+‘{}’ naar de prullenbak verplaatsen
+
+Move “{}” to {}
+‘{}’ naar ‘{}’ verplaatsen
+
+Reply to all on “{}”
+Iedereen beantwoorden over ‘{}’
+
+Snooze “{}”
+‘{}’ uitstellen
+
+Star “{}”
+Een ster toevoegen aan ‘{}’
+
+The assistant is off in Preferences ▸ AI ▸ Mail.
+De assistent staat uit in Voorkeuren ▸ AI ▸ Mail.
+
+Unstar “{}”
+De ster van ‘{}’ verwijderen
+
+Moved to the Trash
+Naar de prullenbak verplaatst
+
+Marked as read
+Als gelezen gemarkeerd
+
+Marked as unread
+Als ongelezen gemarkeerd
+
+Unstarred
+Ster verwijderd
+
+Moved
+Verplaatst
+
+Mark Read
+Als gelezen markeren
+
+Mark Unread
+Als ongelezen markeren
+
+Cc:
+Cc:
+
+Cc
+Cc
+
+Bcc:
+Bcc:
+
+Bcc
+Bcc
+
+Subject:
+Onderwerp:
+
+Mail From:
+Van:
+
+Mail To:
+Aan:
+
+Cc {}
+Cc {}
+
+Get New Mail
+Nieuwe mail ophalen
+
+Next Conversation
+Volgend gesprek
+
+Previous Conversation
+Vorig gesprek
+
+Search the Servers
+Zoek op servers
+
+Show Every Message
+Alle berichten tonen
+
+Show Mailboxes
+Postbussen tonen
+
+Show Quoted Text
+Geciteerde tekst tonen
+
+Hide Quoted Text
+Geciteerde tekst verbergen
+
+Save Draft
+Concept bewaren
+
+Choose an Account…
+Account kiezen…
+
+Save All…
+Alles bewaren…
+
+(No Subject)
+(Geen onderwerp)
+
+(Nobody)
+(Niemand)
+
+No mail accounts yet
+Nog geen mailaccounts
+
+No unread mail
+Geen ongelezen mail
+
+Mail: nothing unread.
+Mail: geen ongelezen berichten.
+
+Mail: {}: {}.
+Mail: {}. {}.
+
+Draft:
+Concept:
+
+me
+ik
+
+unread
+ongelezen
+
+{} · Draft
+{} · Concept
+
+{}, unread
+{}, ongelezen
+
+{} (forwarded)
+{} (doorgestuurd)
+
+Saved “{}” in {}.
+‘{}’ is bewaard in {}.
+
+Saved {} attachments in {}.
+{} bijlagen bewaard in {}.
+
+Message sent.
+Bericht verstuurd.
+
+Searching the servers…
+Zoeken op de servers…
+
+Searching the server…
+Zoeken op de server…
+
+Found on this computer and the server
+Gevonden op deze computer en de server
+
+The servers found nothing more.
+De servers hebben niets meer gevonden.
+
+Checking {}: {}…
+{} controleren: {}…
+
+Taken back
+Ongedaan gemaakt
+
+{n} messages
+one: {n} bericht
+other: {n} berichten
+
+{n} attachments
+one: {n} bijlage
+other: {n} bijlagen
+
+{n} found
+one: {n} resultaat
+other: {n} resultaten
+
+The servers found {n} messages.
+one: De servers hebben {n} bericht gevonden.
+other: De servers hebben {n} berichten gevonden.
+
+Delete {n} conversations for good?
+one: {n} gesprek definitief verwijderen?
+other: {n} gesprekken definitief verwijderen?
 
 nothing found
 niets gevonden
@@ -32210,6 +33345,51 @@ other: Er draaien {n} programma’s van een ander bureaublad
 {}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
 {}. Deze programma’s reageren op toetsen en energiegebeurtenissen die voor Olo bestemd zijn. Sommige nemen apparaten over. Olo handelt dit zelf af en sluit de overbodige programma’s.
 
+Every Olo program runs the installed version
+Alle Olo-programma’s draaien op de geïnstalleerde versie
+
+{} ({}), started by {}
+{} ({}), gestart door {}
+
+These commands started before the upgrade and will finish normally. New commands use the installed version.
+Deze opdrachten zijn vóór de upgrade gestart en worden normaal voltooid. Nieuwe opdrachten gebruiken de geïnstalleerde versie.
+
+Olo programs still running an older version ({})
+Olo-programma’s die nog een oudere versie gebruiken ({})
+
+The upgrade replaced these programs. Quit them so the session can start the installed versions.
+De upgrade heeft deze programma’s vervangen. Sluit ze af zodat de sessie de geïnstalleerde versies kan starten.
+
+Another program has Token Manager's port
+Een ander programma gebruikt de poort van Token Manager
+
+{} (PID {}) is using port {}. Claude Code and Codex cannot reach Token Manager. Quit the other program, then quit Token Manager in {}. The session restarts Token Manager.
+{} (PID {}) gebruikt poort {}. Claude Code en Codex kunnen Token Manager niet bereiken. Sluit het andere programma af en sluit daarna Token Manager af in {}. De sessie herstart Token Manager.
+
+Token Manager's gateway isn't running
+De gateway van Token Manager draait niet
+
+Token Manager runs (PID {}) but does not listen on port {}. Restart it so Claude Code and Codex can reach it.
+Token Manager draait (PID {}) maar luistert niet op poort {}. Start het opnieuw zodat Claude Code en Codex verbinding kunnen maken.
+
+Start It Again
+Opnieuw starten
+
+Token Manager is running twice
+Token Manager draait twee keer
+
+Claude Code and Codex use Token Manager (PID {}). The extra copy (PID {}) cannot use the same port and shows no requests. Quit the extra copy. The session restarts it to monitor the active copy.
+Claude Code en Codex gebruiken Token Manager (PID {}). De extra kopie (PID {}) kan dezelfde poort niet gebruiken en toont geen aanvragen. Sluit die kopie af. De sessie start haar opnieuw om de actieve kopie te bewaken.
+
+Quit It
+Afsluiten
+
+Token Manager serves Claude Code and Codex
+Token Manager verwerkt aanvragen van Claude Code en Codex
+
+The gateway listens on port {} (PID {}).
+De gateway luistert op poort {} (PID {}).
+
 Quit Them
 Alle afsluiten
 
@@ -32467,6 +33647,9 @@ start D-Bus {}
 Programs' “Show in folder” can go nowhere
 ‘Tonen in map’ kan zonder gevolg blijven
 
+notes
+Notities
+
 nothing answers it
 antwoordt er niets
 
@@ -32527,6 +33710,36 @@ USB-energiebeheer zet het apparaat automatisch in slaapstand (power/control staa
 
 {} may be put to sleep
 {} kan in slaapstand gaan
+
+A Thunderbolt device
+Een Thunderbolt-apparaat
+
+Thunderbolt devices are let in
+Thunderbolt-apparaten zijn toegestaan
+
+All connected Thunderbolt devices are allowed ({}).
+Alle aangesloten Thunderbolt-apparaten zijn toegestaan ({}).
+
+{} is plugged in but not allowed
+Nog niet toegestaan ({})
+
+Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them.
+Thunderbolt-docks, beeldschermen en schijven hebben uw toestemming nodig. Sta alleen apparaten toe die u herkent. Olo onthoudt uw keuze en laat ze de volgende keer dat u ze aansluit automatisch toe.
+
+Allow It
+Toestaan
+
+The Thunderbolt 5 ports' USB is kept awake
+De USB-controller van de Thunderbolt 5-poorten blijft actief
+
+The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection.
+De regel 75-olo-thunderbolt-usb.rules geldt bij elke start. Sluit uw USB 2-apparaat opnieuw aan op de Thunderbolt 5-poort. Werkt het nu, dan heeft de slapende controller de verbinding mogelijk gemist.
+
+A USB 2 device in a Thunderbolt 5 port may go unseen
+Een Thunderbolt 5-poort herkent een USB 2-apparaat mogelijk niet
+
+Try another USB-C port. The USB controller for Thunderbolt 5 may miss a connection while asleep. To test this, keep it awake now and at every start, then reconnect the device. This uses a little more power. Olo Doctor can let it sleep again.
+Probeer een andere USB-C-poort. De USB-controller van Thunderbolt 5 kan in slaapstand een verbinding missen. Houd de controller nu en bij elke start actief om dit te testen en sluit het apparaat opnieuw aan. Dit kost iets meer stroom. U kunt de slaapstand in Olo Doctor weer toestaan.
 
 Keep It Awake
 Actief houden
@@ -33553,6 +34766,33 @@ Toetsen beschermen
 Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
 Herhaalde meldingen van de ingebouwde laptopcontroller kunnen de helderheidstoetsen, de laadindicator en de detectie van USB-C vertragen. Eén ThinkPad P1 meldde de oplader 23 keer per seconde. Olo bouwt olo_ec_storm voor deze kernel en laadt de module bij elke start. Tijdens de verwerking van de eerste melding telt de module herhalingen en laat hij andere meldingen door.
 
+TCP sends with BBRv3
+TCP verzendt met BBRv3
+
+New connections use this kernel's own bbr, which is BBRv3.
+Nieuwe verbindingen gebruiken de ingebouwde bbr van deze kernel. Dat is BBRv3.
+
+New connections use bbr3, the BBRv3 module that comes with this kernel.
+Nieuwe verbindingen gebruiken bbr3, de BBRv3-module van deze kernel.
+
+New connections use bbr3. Olo built the module for this kernel and loads it at every start.
+Nieuwe verbindingen gebruiken bbr3. Olo heeft de module voor deze kernel gebouwd en laadt hem bij elke start.
+
+The module has yet to pass its self-check on the {} kernel series.
+De module is voor kernelreeks {} nog niet door de zelftest gekomen.
+
+TCP sends with BBRv3 only until the next start
+TCP gebruikt BBRv3 alleen tot de volgende start
+
+New connections use BBRv3 ({}). The startup service is missing or out of date.
+Nieuwe verbindingen gebruiken BBRv3 ({}). De opstartdienst ontbreekt of is verouderd.
+
+Olo can install the current service to select BBRv3 at every start.
+Olo kan de huidige versie van de dienst installeren om bij elke start BBRv3 te kiezen.
+
+Olo cannot install the service because olo-bbr3 is missing.
+Olo kan de dienst niet installeren omdat olo-bbr3 ontbreekt.
+
 TCP could send with BBRv3
 TCP kan met BBRv3 verzenden
 
@@ -33943,6 +35183,9 @@ Over Browser
 
 About Olo Desktop…
 Over Olo Desktop…
+
+Part of Olo Desktop, version {}.
+Onderdeel van Olo Desktop, versie {}.
 
 Add Bookmark
 Bladwijzer toevoegen
@@ -36606,6 +37849,9 @@ Kies wanneer een wachtwoord nodig is.
 128 MB
 128 MB
 
+1Password takes tags in plain letters, digits and punctuation only (no accents or emoji).
+1Password accepteert alleen letters zonder accenten, cijfers en leestekens in tags. Emoji zijn niet toegestaan.
+
 2 GB
 2 GB
 
@@ -36854,6 +38100,96 @@ Codex laat slechts enkele verzoeken beoordelen. Andere opdrachten kunnen direct 
 
 Customize Agent Program
 Agentprogramma aanpassen
+
+Outlines
+Omtreklijnen
+
+Highlight
+Markering
+
+Highlighted Text
+Gemarkeerde tekst
+
+Window Tab
+Venstertab
+
+Tab Title
+Tabtitel
+
+Tooltips
+Tooltips
+
+Progress
+Voortgang
+
+Success
+Geslaagd
+
+Failure
+Mislukt
+
+Notification Dot
+Meldingsstip
+
+Waiting Dot
+Wachtstip
+
+{}, changed
+{}, gewijzigd
+
+Restore {} Defaults
+Standaardwaarden van {} herstellen
+
+Window, toolbar and menu backgrounds.
+Achtergrond van vensters, werkbalken en menu’s.
+
+Text throughout the desktop.
+Tekst op het hele bureaublad.
+
+Backgrounds in documents, lists and Terminal.
+Achtergrond van documenten, lijsten en Terminal.
+
+Button and field backgrounds.
+Achtergrond van knoppen en velden.
+
+Borders around buttons, fields and lists.
+Randen van knoppen, velden en lijsten.
+
+Selections, highlighted menu items and default buttons.
+Selecties, gemarkeerde menuopties en standaardknoppen.
+
+Text on a highlighted background.
+Tekst op een gemarkeerde achtergrond.
+
+Keyboard focus, links and the text cursor.
+Toetsenbordfocus, koppelingen en tekstcursor.
+
+The active window’s tab.
+Tab van het actieve venster.
+
+The title on the active window’s tab.
+Titel op de tab van het actieve venster.
+
+Tooltip backgrounds.
+Achtergrond van tooltips.
+
+Progress bars.
+Voortgangsbalken.
+
+Successful operations.
+Geslaagde bewerkingen.
+
+Failed operations.
+Mislukte bewerkingen.
+
+Warning messages.
+Waarschuwingen.
+
+Deskbar marks apps that have notifications with this dot.
+Deskbar geeft met deze stip aan welke apps meldingen hebben.
+
+Deskbar marks apps that have unread or pending items with this dot.
+Deskbar geeft met deze stip aan welke apps ongelezen of openstaande items hebben.
 
 Customize {}
 {} aanpassen
@@ -40042,6 +41378,9 @@ Kon niet worden geschreven ({}).
 Untitled
 Naamloos
 
+Untitled Passwords item {}
+{} (zonder titel)
+
 Untitled {}
 Naamloos {}
 
@@ -40320,8 +41659,8 @@ De verbinding verbreken is mislukt.
 {} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
 Misschien staan {} nog in de map van {}. Open {} en kies {} om alle daar geplakte bestanden te verwijderen.
 
-{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
-Misschien staan er nog {} in de map van {}: Agent ▸ Geplakte bestanden verwijderen… verwijdert ze.
+{} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+Er staan misschien nog {} in de map van {}. Als je voor die agent ‘{}’ kiest, vraagt Armada of je alle bestanden wilt verwijderen die in die map zijn geplakt.
 
 {} is using this computer
 {} gebruikt deze computer
@@ -41118,6 +42457,9 @@ Kies ‘OTalk-apps’ in het O-menu van Deskbar. Om zelf een app te maken, kiest
 Close all OTalk windows before turning off OTalk.
 Sluit alle OTalk-vensters voordat u OTalk uitschakelt.
 
+Copied the {}. It leaves the clipboard in {} seconds.
+{} gekopieerd. Wordt over {} seconden van het klembord gewist.
+
 Copied to the clipboard
 Naar het klembord gekopieerd
 
@@ -41150,6 +42492,66 @@ Maak eerst een schermafbeelding.
 
 Taking a screenshot…
 Schermafbeelding maken…
+
+Capture active window
+Actief venster vastleggen
+
+Include window border
+Vensterrand opnemen
+
+Include mouse pointer
+Muisaanwijzer opnemen
+
+PNG image
+PNG-afbeelding
+
+JPEG image
+JPEG-afbeelding
+
+BMP image
+BMP-afbeelding
+
+TIFF image
+TIFF-afbeelding
+
+WebP image
+WebP-afbeelding
+
+Discarding…
+Bezig met verwerpen…
+
+Dismiss
+Sluiten
+
+Couldn’t take a screenshot.
+Kan geen schermafbeelding maken.
+
+Couldn’t save the screenshot.
+Kan de schermafbeelding niet bewaren.
+
+Couldn’t copy the screenshot.
+Kan de schermafbeelding niet kopiëren.
+
+Settings changed. Recording is still paused.
+Instellingen gewijzigd. Opname blijft gepauzeerd.
+
+Settings changed. Recording continues.
+Instellingen gewijzigd. Opname gaat door.
+
+Allow Keyboard Shortcuts?
+Sneltoetsen toestaan?
+
+“{}” wants these shortcuts to work even when you’re using another app.
+‘{}’ wil deze sneltoetsen ook gebruiken wanneer u in een andere app werkt.
+
+An app wants these shortcuts to work even when you’re using another app.
+Een app wil deze sneltoetsen ook gebruiken wanneer u in een andere app werkt.
+
+Keys in use
+Al in gebruik
+
+No keys
+Geen toetsen
 
 0 for a free port
 0 voor een vrije poort
@@ -41405,6 +42807,9 @@ Vervangende lettertypen
 
 File Browser
 Bestandsbrowser
+
+Fill in the address fields for “{}”.
+Vul de adresvelden voor ‘{}’ in.
 
 Fill the tab strip
 Tabbladbalk vullen
@@ -43266,6 +44671,9 @@ Loskoppelen
 Edit the prompt before you insert it.
 Bewerk de prompt voordat u deze invoegt.
 
+Enter a month and year in “{}”, such as 08/2029.
+Vul bij ‘{}’ een maand en jaar in, bijvoorbeeld 08/2029.
+
 Enter a name and describe what the app should do.
 Geef de app een naam en beschrijf wat de app moet doen.
 
@@ -44109,6 +45517,9 @@ Kopieermodus in- of uitschakelen
 Enter a URL.
 Voer een URL in.
 
+Enter a date in “{}”, such as 2029-08-31.
+Vul bij ‘{}’ een datum in, bijvoorbeeld 2029-08-31.
+
 Enter a folder and a name prefix.
 Voer een map en het begin van een naam in.
 
@@ -44603,6 +46014,24 @@ Herstellen…
 
 Reading {}’s settings…
 Instellingen van {} lezen…
+
+tabs in a session
+tabbladen per sessie
+
+panes in a tab
+panelen per tabblad
+
+sessions
+sessies
+
+blocks in all
+blokken in totaal
+
+open files
+geopende bestanden
+
+open files at start
+geopende bestanden bij het starten
 
 Olo Rex Client sets this as {}:
 Olo Rex Client stelt als {} deze waarde in:
@@ -47181,9 +48610,6 @@ De niet-opgeslagen query op dit tabblad verwerpen?
 Discretionary ligatures
 Optionele ligaturen
 
-Dismiss
-Sluiten
-
 Distraction-Free Mode
 Focusmodus
 
@@ -47600,9 +49026,6 @@ Panelen verbergen
 
 Hide Rows
 Rijen verbergen
-
-Highlight
-Markering
 
 Highlight Whole Words
 Hele woorden markeren
@@ -50633,20 +52056,11 @@ Regels tonen…
 Rule for Control
 Regel voor bedieningselement
 
-Can’t divide by zero
-Delen door nul
-
 Expression is nested too deeply
 Te diep genest
 
 Expression is too long
 Uitdrukking te lang
-
-Missing )
-‘)’ ontbreekt
-
-Unexpected “{}”
-Onverwacht teken ‘{}’
 
 Personal server
 Persoonlijk

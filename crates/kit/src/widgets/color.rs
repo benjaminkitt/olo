@@ -21,9 +21,9 @@ use olo_kit_base::metrics as m;
 use super::{TextControl, TextField, TextFieldEvent, divider_for};
 use crate::{style, theme};
 
-/// Room for each three-digit value and the usual width of the entire column.
-const NUMBER_W: f32 = 40.0;
-const FIELD_W: f32 = 96.0;
+const LABELS: [&str; 3] = ["Red:", "Green:", "Blue:"];
+/// The well has room for three digits and both text insets.
+const VALUE_WIDTH: f32 = 40.0;
 /// Three rows of fields: the control's height.
 fn height() -> f32 {
     3.0 * m::CONTROL_HEIGHT + 2.0 * m::TIGHT
@@ -53,8 +53,13 @@ impl ColorControl {
         ColorControl { id: id.into(), rgb, ramp_width: 256.0 + 4.0, enabled: true, on_change: None }
     }
 
-    /// Width of the ramps. Long labels borrow space from the ramps
-    /// so all three fields keep their full width and line up.
+    /// The width to reserve beside the ramps for all three labeled fields.
+    pub fn fields_width() -> f32 {
+        (divider_for(&LABELS) + VALUE_WIDTH).max(96.0)
+    }
+
+    /// Preferred width of the ramps. In a narrower row the ramps shrink
+    /// so the three fields keep their full width.
     pub fn ramp_width(mut self, w: f32) -> Self {
         self.ramp_width = w;
         self
@@ -102,10 +107,6 @@ impl ColorControl {
                 });
             }
         }
-        let labels = ["Red:", "Green:", "Blue:"];
-        let divider = divider_for(&labels).max(FIELD_W - NUMBER_W);
-        let column = divider + NUMBER_W;
-        let ramp_width = (ramp_width - (column - FIELD_W)).max(m::TIGHT);
         // The fields follow the colour unless one is being typed in.
         state.rgb.set(rgb);
         *state.on_change.borrow_mut() = on_change;
@@ -140,7 +141,9 @@ impl ColorControl {
                 }
             }
         };
-        let mut ramps = canvas(move |g, b| paint_ramps(g, b, rgb, enabled)).paint_key(style::key((rgb, enabled))).w(px(ramp_width)).h(px(height())).flex_shrink_0();
+        // A pane can end up narrower than its first measurement. Keep room
+        // for the sunken border and the two ends of the draggable ramp.
+        let mut ramps = canvas(move |g, b| paint_ramps(g, b, rgb, enabled)).paint_key(style::key((rgb, enabled))).w(px(ramp_width)).min_w(px(m::TIGHT)).h(px(height())).flex_shrink();
         if enabled {
             let (down, moved, up) = (state.clone(), state.clone(), state.clone());
             let (pressed, dragged) = (set.clone(), set);
@@ -161,13 +164,15 @@ impl ColorControl {
                 })
                 .on_window_mouse_up(move |_, _| up.lane.set(None));
         }
+        let width = Self::fields_width();
         let numbers = div()
             .flex()
             .flex_col()
             .gap(px(m::TIGHT))
-            .w(px(column))
-            .children(state.fields.iter().zip(labels).map(|(f, label)| TextControl::new(cx, f).label(label).divider(divider).width(column).into_element()).collect::<Vec<_>>());
-        div().flex().flex_row().gap(px(m::SPACING)).child(ramps).child(numbers)
+            .w(px(width))
+            .flex_shrink_0()
+            .children(state.fields.iter().zip(LABELS).map(|(f, label)| TextControl::new(cx, f).label(label).divider(width - VALUE_WIDTH).width(width).into_element()).collect::<Vec<_>>());
+        div().flex().flex_row().min_w_0().gap(px(m::SPACING)).child(ramps).child(numbers)
     }
 }
 

@@ -189,17 +189,20 @@ impl Conversation {
 
     /// The field's label: PAM's prompt, ending in a colon.
     pub fn label(&self) -> String {
-        self.prompt.as_ref().map_or("Password:".to_owned(), |(t, _)| {
-            let t = t.trim();
-            if t.ends_with(':') { t.to_owned() } else { format!("{t}:") }
-        })
+        self.prompt.as_ref().map_or_else(
+            || crate::words::tr("Password:").to_owned(),
+            |(t, _)| {
+                let t = t.trim();
+                if t.ends_with(':') { t.to_owned() } else { format!("{t}:") }
+            },
+        )
     }
 
     /// What shows under the field: Checking…, an error, or PAM's message,
     /// and whether it's an error.
     pub fn note(&self) -> Option<(String, bool)> {
         if self.checking {
-            Some(("Checking…".to_owned(), false))
+            Some((crate::words::tr("Checking…").to_owned(), false))
         } else if !self.error.is_empty() {
             Some((self.error.clone(), true))
         } else if !self.info.is_empty() {
@@ -1376,6 +1379,21 @@ mod tests {
             ),
             &["Allow Once", "Always Allow", "Cancel"],
         );
+    }
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn password_alerts_translate_their_own_words_and_keep_pams_prompt() {
+        if crate::lint::own_program(std::thread::current().name().unwrap()).is_some() {
+            return;
+        }
+        crate::words::set("de");
+        let mut conversation = super::Conversation::default();
+        conversation.ask("Password:".into(), false);
+        assert_eq!(conversation.label(), "Password:");
+        conversation.sent();
+        assert_eq!(conversation.label(), "Passwort:");
+        assert_eq!(conversation.note(), Some(("Wird geprüft …".into(), false)));
     }
 
     #[cfg(feature = "lint")]

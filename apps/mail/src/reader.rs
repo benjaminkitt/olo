@@ -233,6 +233,11 @@ pub fn select_all(v: &mut crate::Mail) {
     }
 }
 
+/// Forward a message. The Go menu has its own Forward for navigation.
+pub fn forward_label() -> &'static str {
+    olo_kit::words::tr_keyed("Mail Forward", "Forward")
+}
+
 /// The reader's header: its actions, as many as there's room for; the
 /// rest behind » (they went without a trace in a narrow window). Over a
 /// column centred in a wide pane, its edges the column's (`margin` in
@@ -258,7 +263,7 @@ fn header(v: &mut crate::Mail, width: f32, margin: f32, bar: f32, alone: bool, c
         })));
         used += 24.0 + m::TIGHT;
     }
-    let first: [(&str, &str, bool); 3] = [("Reply", "reply", has), ("Reply All", "reply-all", has), ("Forward", "forward-message", has)];
+    let first: [(&str, &str, bool); 3] = [("Reply", "reply", has), ("Reply All", "reply-all", has), (forward_label(), "forward-message", has)];
     let after: [(&str, &str, bool); 2] = [("Archive", "archive", in_inbox), (if in_trash { "Delete" } else { "Trash" }, "trash", some)];
     let w = |label: &str| button_width(label, false);
     let button = |label: &'static str, command: &'static str, on: bool, cx: &mut Cx<crate::Mail>| {
@@ -300,12 +305,15 @@ fn header(v: &mut crate::Mail, width: f32, margin: f32, bar: f32, alone: bool, c
         row = row.child(button(label, command, on, cx));
     }
     if !hidden.is_empty() {
-        let items: Vec<(String, String, bool)> = hidden.iter().map(|(l, c, on)| ((*l).to_owned(), (*c).to_owned(), *on)).collect();
         row = row.child(Button::new("»").min_width(more_width()).id("more-actions").enabled(some).tip(olo_kit::words::tr("More")).on_click(cx.listener(
             move |v: &mut crate::Mail, e: &ClickEvent, cx| {
                 let mut menu = olo_kit::Menu::new("More");
-                for (label, command, on) in &items {
-                    menu = menu.item(label.clone(), command.clone()).enabled(*on);
+                // Pass the same static labels as the buttons so the menu translates them too.
+                for &(label, command, on) in &hidden {
+                    menu = menu.item(label, command).enabled(on);
+                    if command == "forward-message" {
+                        menu = menu.english("Forward");
+                    }
                 }
                 crate::list::context(v, menu, e.position(), cx);
             },
@@ -422,7 +430,7 @@ pub fn pane(v: &mut crate::Mail, width: f32, alone: bool, cx: &mut Cx<crate::Mai
         } else {
             Vec::new()
         };
-        let to_said = (!to.is_empty()).then(|| olo_kit::tr!("To {}", to.join(", ")));
+        let to_said = (!to.is_empty()).then(|| olo_kit::tr!("To: {}", to.join(", ")));
         let head_key = style::key((&from, &when, unread, draft, open, &l.s.snippet, &to_said, clip));
         let (f2, w2, snippet) = (from.clone(), when.clone(), l.s.snippet.clone());
         let tall = HEAD + if to_said.is_some() { TO_PITCH } else { 0.0 };

@@ -559,6 +559,8 @@ impl Prefs {
 /// (for Revert), and what it keeps of its own.
 pub struct PanelView {
     pub panel: Panel,
+    /// The language used to measure this window and set its title.
+    language: &'static str,
     /// The section of its pane shown (`Panel::sections`; a panel of one
     /// page: 0).
     pub section: usize,
@@ -640,7 +642,7 @@ impl PanelView {
     pub(crate) fn at(panel: Panel, section: usize, opened: Settings, cx: &mut Cx<Self>) -> Self {
         let section = section.min(panel.sections().len().saturating_sub(1));
         let state = panel::State::new(panel.page(section).panel(), cx);
-        PanelView { panel, section, opened, state, kept: Vec::new(), fields: Fields::default() }
+        PanelView { panel, language: olo_kit::words::current().code, section, opened, state, kept: Vec::new(), fields: Fields::default() }
     }
 
     /// What it shows: its panel's page, or its pane's section's.
@@ -1017,6 +1019,13 @@ struct Destination {
 }
 
 impl Destination {
+    /// A translation can change both the label and the order of the results.
+    /// Compare the arguments that open the setting.
+    fn same_target(&self, other: &Self) -> bool {
+        let key = |s: &olo_preferences_index::Setting| (s.tab, s.group, s.name);
+        self.panel == other.panel && self.setting.map(key) == other.setting.map(key)
+    }
+
     fn open(&self) {
         if let Some(s) = self.setting {
             prefs().handle_args(&[s.panel.into(), "--tab".into(), s.tab.into(), "--group".into(), s.group.into(), "--show".into(), s.name.into()]);
@@ -1092,7 +1101,10 @@ fn destinations(query: &str, otalk_enabled: bool) -> Vec<Destination> {
     found
 }
 
+const SEARCH_HINT: &str = "Find a setting…";
+
 struct Launcher {
+    language: &'static str,
     tab: usize,
     hovered: Option<Panel>,
     search: olo_kit::Child<SearchField>,
@@ -1103,10 +1115,10 @@ struct Launcher {
 
 impl Launcher {
     fn new(cx: &mut Cx<Self>) -> Self {
-        let search = search_field(cx, "Find a setting…");
+        let search = search_field(cx, SEARCH_HINT);
         cx.subscribe(&search, |v: &mut Self, event: &SearchEvent, cx| match event {
             SearchEvent::Changed => {
-                v.update_search(olo_xdg::experimental::otalk_enabled(), cx);
+                v.update_search(olo_xdg::experimental::otalk_enabled(), false, cx);
                 v.hovered = None;
                 cx.notify();
             }
@@ -1116,16 +1128,26 @@ impl Launcher {
                 }
             }
         });
-        Self { tab: 0, hovered: None, search, results: Vec::new(), otalk_enabled: false, selection: ListModel::new(false) }
+        Self { language: words::current().code, tab: 0, hovered: None, search, results: Vec::new(), otalk_enabled: false, selection: ListModel::new(false) }
     }
 
-    fn update_search(&mut self, otalk_enabled: bool, cx: &mut Cx<Self>) {
+    fn update_search(&mut self, otalk_enabled: bool, keep_selection: bool, cx: &mut Cx<Self>) {
         self.otalk_enabled = otalk_enabled;
-        self.results = destinations(self.search.read(cx).text(cx), otalk_enabled);
-        self.selection.scroll().set_offset(cx, point(px(0.), px(0.)));
+        let results = destinations(self.search.read(cx).text(cx), otalk_enabled);
+        let selected = if keep_selection {
+            self.selection.selected_row().and_then(|row| self.results.get(row)).and_then(|old| results.iter().position(|item| item.same_target(old)))
+        } else {
+            (!results.is_empty()).then_some(0)
+        };
+        self.results = results;
         self.selection.state_mut().selected.clear();
-        if !self.results.is_empty() {
-            self.selection.select_row(0);
+        if let Some(row) = selected {
+            self.selection.select_row(row);
+        }
+        if let Some(row) = selected.filter(|_| keep_selection) {
+            self.selection.reveal(cx, row);
+        } else {
+            self.selection.scroll().set_offset(cx, point(px(0.), px(0.)));
         }
     }
 
@@ -1243,8 +1265,20 @@ impl View for Launcher {
         let width = f32::from(cx.viewport_size().width) - 4. * m::WINDOW_INSET;
         let query = self.search.read(cx).text(cx).trim().to_owned();
         let otalk_enabled = olo_xdg::experimental::otalk_enabled();
-        if !query.is_empty() && self.otalk_enabled != otalk_enabled {
-            self.update_search(otalk_enabled, cx);
+        let language = words::current().code;
+        let changed = self.language != language;
+        if changed {
+            self.language = language;
+            cx.set_window_title(words::tr("Preferences"));
+            self.search.update(cx, |search, cx| {
+                search.field().update(cx, |field, cx| {
+                    field.set_name(SEARCH_HINT, cx);
+                    field.set_hint(SEARCH_HINT, cx);
+                });
+            });
+        }
+        if !query.is_empty() && (changed || self.otalk_enabled != otalk_enabled) {
+            self.update_search(otalk_enabled, changed, cx);
         }
         let content = if query.is_empty() { self.groups(width, cx) } else { self.matches(&query, width, cx) };
         let tabs = TabView::new("preferences", vec!["System".into(), "Applications".into()], self.tab)

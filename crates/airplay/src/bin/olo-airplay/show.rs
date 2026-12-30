@@ -344,11 +344,15 @@ const GONE_AFTER: Duration = Duration::from_secs(2);
 /// again.
 fn reconnect(old: &Capture, display: Option<&str>, screen: Screen, wake: &Wake) -> Result<Capture, String> {
     let source = old.again();
+    source.check_retry()?;
     let until = Instant::now() + Duration::from_secs(30);
     let mut why = String::from("stopped");
     while Instant::now() < until && !STOP.load(SeqCst) {
         wait(-1, wake.read.as_raw_fd(), Some(Duration::from_millis(250)));
         wake.drain();
+        if STOP.load(SeqCst) {
+            break;
+        }
         // (This display's by its direct socket, as at first.)
         let opened = match display {
             Some(display) => Capture::on(Some(display), &source, true),
@@ -362,7 +366,7 @@ fn reconnect(old: &Capture, display: Option<&str>, screen: Screen, wake: &Wake) 
             Err(e) => why = e,
         }
     }
-    Err(why)
+    Err(format!("the shared source did not return after the reload ({why})"))
 }
 
 /// A frame waiting for the encoder: its rows (or, lent, its buffer on
@@ -661,7 +665,7 @@ fn shown(args: &[String], receiver: &str, target: &Target<'_>) -> Result<(), Str
                 let again = match reconnect(&capture, what.display.as_deref(), screen, &wake) {
                     Ok(again) => again,
                     Err(_) if STOP.load(SeqCst) => return Ok(None),
-                    Err(why) => return Err(format!("app_server didn't come back ({why})")),
+                    Err(why) => return Err(why),
                 };
                 capture = again;
                 conn = capture.fd()?;

@@ -78,8 +78,15 @@ fn stage(file: &Path, bytes: &[u8]) -> io::Result<tempfile::NamedTempFile> {
 }
 
 pub(super) fn save(file: &Path, bytes: &[u8]) -> io::Result<()> {
+    save_noting_rename(file, bytes, || {})
+}
+
+pub(super) fn save_noting_rename(file: &Path, bytes: &[u8], renamed: impl FnOnce()) -> io::Result<()> {
+    let directory = File::open(parent(file)?)?;
     stage(file, bytes)?.persist(file).map_err(|e| e.error)?;
-    sync_parent(file)
+    renamed();
+    checkpoint!(Published, file);
+    directory.sync_all()
 }
 
 /// A fork inherits the descriptor until exec. Release the lock explicitly
@@ -379,6 +386,9 @@ fn parse(plain: &[u8]) -> Checked<Zeroizing<Data>> {
 
 /// What is in the open vault's file.
 pub(super) fn reread(file: &Path, store: &Store, key: &Key) -> io::Result<Zeroizing<Data>> {
+    // A previous save may have reached rename before reporting an error.
+    // Confirm that directory entry before exposing it to readers or sync.
+    sync_parent(file)?;
     parse(&store.header.decode(key, &read(file)?)?).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 

@@ -548,6 +548,36 @@ fn an_unknown_option_cannot_swallow_the_next_switch() {
 }
 
 #[test]
+fn help_and_diagnostics_identify_unsupported_options_without_printing_values() {
+    let dir = scratch();
+    let passwords = Passwords::start(dir.path(), &[]);
+    let help = stdout(&passwords, dir.path(), &["--help"]);
+    for option in ["--config", "--encoding", "--session"] {
+        let attached = format!("{option}=fixture");
+        for args in [&[option, "fixture"][..], &[attached.as_str(), "--help"], &[option]] {
+            let out = op(&passwords, dir.path(), &[], args, "");
+            assert_eq!(out.status.code(), Some(1));
+            let error = stderr(&out);
+            assert!(error.contains(option) && error.contains("does not support") && !error.contains("fixture"), "{error}");
+            assert!(out.stdout.is_empty());
+        }
+        assert!(help.lines().any(|line| line.contains(option) && line.contains("does not support")), "{option}");
+    }
+    assert!(passwords.asked().is_empty());
+}
+
+#[test]
+fn a_missing_template_file_name_cannot_turn_an_edit_into_a_piped_edit() {
+    let dir = scratch();
+    let passwords = Passwords::start(dir.path(), &[]);
+    for args in [&["item", "edit", "db", "--template"][..], &["item", "create", "--template="], &["item", "edit", "db", "--template=old", "--template"]] {
+        let out = op(&passwords, dir.path(), &[], args, r#"{"title":"from stdin"}"#);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(stderr(&out).contains("--template") && out.stdout.is_empty() && passwords.asked().is_empty(), "{args:?}");
+    }
+}
+
+#[test]
 fn a_bad_format_stops_before_any_command_or_output() {
     let dir = scratch();
     let dir = dir.path();

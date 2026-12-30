@@ -355,6 +355,8 @@ pub struct ScreenRow {
     /// epoch; a running one's).
     pub size: (u32, u32),
     pub started: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<i32>,
 }
 
 impl ScreenRow {

@@ -446,6 +446,12 @@ fn image(path: &Path, max: u32) -> Result<Update, String> {
     image_from(open_picture(path)?, path, max)
 }
 
+/// Decode the same GIF whose file identity the caller checked.
+#[cfg(feature = "kit")]
+pub(crate) fn recording_gif(file: File, metadata: &Metadata, path: &Path) -> Result<Update, String> {
+    image_from((file, Leaf::File(fs::Identity::of(metadata))), path, MAX_ZOOMABLE)
+}
+
 fn image_from((file, leaf): (File, Leaf), path: &Path, max: u32) -> Result<Update, String> {
     let source = picture_stamp(&file, path, leaf)?;
     let name = if told_by_name(path) { path } else { Path::new("") };

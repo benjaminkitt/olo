@@ -36,7 +36,7 @@ pub(crate) mod sound;
 pub(crate) mod video;
 
 use std::{
-    io::{Read as _, Write as _},
+    io::{Read, Write as _},
     net::{IpAddr, SocketAddr, TcpStream, UdpSocket},
     os::fd::AsRawFd as _,
     sync::{
@@ -305,6 +305,38 @@ struct Shared {
 }
 
 impl Shared {
+    fn new(options: &Options) -> Self {
+        Shared {
+            ended: Mutex::new(None),
+            changed: Condvar::new(),
+            stop: AtomicBool::new(false),
+            volume: Mutex::new(options.volume),
+            volume_due: AtomicBool::new(false),
+            trace: options.trace.clone(),
+            on_end: options.ended.clone(),
+        }
+    }
+
+    fn watch_data(&self, mut reading: impl Read) {
+        let mut buf = [0u8; 256];
+        loop {
+            match reading.read(&mut buf) {
+                Ok(0) => return self.event(Event::Closed),
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return self.event(Event::Lost(e.to_string())),
+            }
+        }
+    }
+
+    fn event(&self, event: Event) {
+        match event {
+            Event::Said(_) => {}
+            Event::Closed => self.end(End::Stopped("the receiver stopped showing it".into())),
+            Event::Lost(why) => self.end(End::Failed(format!("the receiver can't be reached: {why}"))),
+        }
+    }
+
     fn say(&self, text: impl FnOnce() -> String) {
         if let Some(trace) = &self.trace {
             trace(&text());
@@ -506,15 +538,7 @@ impl Mirror {
     /// waits for pictures. Blocks for as long as it takes to answer each
     /// step: off a looper.
     pub fn begin(at: SocketAddr, credentials: &Credentials, features: u64, version: &str, options: &Options) -> Result<Mirror, Error> {
-        let shared = Arc::new(Shared {
-            ended: Mutex::new(None),
-            changed: Condvar::new(),
-            stop: AtomicBool::new(false),
-            volume: Mutex::new(options.volume),
-            volume_due: AtomicBool::new(false),
-            trace: options.trace.clone(),
-            on_end: options.ended.clone(),
-        });
+        let shared = Arc::new(Shared::new(options));
         let told = |step: &str, answer: &Answer| shared.say(|| format!("{step}: {}{}", answer.status, pl::read(&answer.body).map(|v| format!(" {}", pl::line(&v))).unwrap_or_default()));
         let refused = |step: &'static str, answer: &Answer| if answer.status < 300 { Ok(()) } else { Err(Error::Refused(step, answer.status)) };
         let io = |e: std::io::Error| Error::Receiver(pairing::Error::Io(e.to_string()));
@@ -632,11 +656,7 @@ impl Mirror {
             }
             let keys = Cipher::new(&session.key(EVENTS_SALT, "Events-Read-Encryption-Key"), &session.key(EVENTS_SALT, "Events-Write-Encryption-Key"));
             let hearer = shared.clone();
-            let heard = move |e: Event| {
-                if let Event::Closed = e {
-                    hearer.end(End::Stopped("the receiver stopped showing it".into()));
-                }
-            };
+            let heard = move |e: Event| hearer.event(e);
             Events::connect(SocketAddr::new(peer.ip(), port), keys, options.wait, heard).map(Some).map_err(|e| Error::Receiver(pairing::Error::Io(format!("its event channel: {e}"))))
         };
         let mut events = if control_first { connect_events(event_port)? } else { None };
@@ -740,14 +760,12 @@ impl Mirror {
         // The data connection watched: the receiver closes it when it
         // stops showing.
         let watch = {
-            let (mut reading, shared) = (data.try_clone().map_err(io)?, shared.clone());
+            let (reading, shared) = (data.try_clone().map_err(io)?, shared.clone());
             std::thread::Builder::new()
                 .name("airplay-watch".into())
                 .spawn(move || {
                     let _ = reading.set_read_timeout(None);
-                    let mut buf = [0u8; 256];
-                    while let Ok(1..) = reading.read(&mut buf) {}
-                    shared.end(End::Stopped("the receiver stopped showing it".into()));
+                    shared.watch_data(reading);
                 })
                 .map_err(io)?
         };
@@ -1047,6 +1065,45 @@ mod tests {
 
     /// The volume as AirPlay says it: the slider's place between -30 dB
     /// and 0, silence -144.
+    #[test]
+    fn a_broken_mirror_connection_is_not_a_stop_at_the_receiver() {
+        use std::io::{self, ErrorKind};
+
+        struct Channel {
+            reset: bool,
+            interrupted: bool,
+        }
+        impl io::Read for Channel {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                if !std::mem::replace(&mut self.interrupted, true) {
+                    return Err(ErrorKind::Interrupted.into());
+                }
+                if self.reset { Err(ErrorKind::ConnectionReset.into()) } else { Ok(0) }
+            }
+        }
+        impl io::Write for Channel {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                unreachable!()
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        for events in [false, true] {
+            for reset in [false, true] {
+                let shared = Shared::new(&quick());
+                if events {
+                    Events::listen(Channel { reset, interrupted: false }, Cipher::new(&[0; 32], &[0; 32]), |e| shared.event(e));
+                } else {
+                    shared.watch_data(Channel { reset, interrupted: false });
+                }
+                let ended = shared.ended.into_inner().unwrap().unwrap();
+                assert_eq!(matches!(ended, End::Failed(_)), reset, "events={events} reset={reset} {ended:?}");
+            }
+        }
+    }
+
     #[test]
     fn volumes_in_decibels() {
         assert_eq!([decibels(1.0), decibels(1.5), decibels(0.5), decibels(0.0), decibels(-1.0)], [0.0, 0.0, -15.0, -144.0, -144.0]);

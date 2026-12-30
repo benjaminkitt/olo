@@ -389,7 +389,25 @@ impl ArmadaConn {
         }
     }
 
-    /// Connect to either `"local"` Unix socket or a remote SSH -> CNSA 2.0 QUIC (or SSH fallback) host.
+    /// Verify the host for Set Up without collecting the user's notices.
+    pub(super) fn verify_setup(host: &HostEntry, local_user: &LocalUserConfig) -> Result<(Self, olo_armada_proto::DaemonStatus), String> {
+        let sign_in = SignIn::default();
+        let deadline = Instant::now() + CONNECT_WAIT;
+        let conn = Self::connect_until(host, local_user, &sign_in, deadline)?;
+        let status = conn.status_until(&sign_in, deadline)?;
+        conn.set_daemon_wire(status.wire);
+        Ok((conn, status))
+    }
+
+    pub(super) fn status_until(&self, sign_in: &SignIn, deadline: Instant) -> Result<olo_armada_proto::DaemonStatus, String> {
+        let ResponseData::DaemonStatus(status) = self.read_until(Request::DaemonStatus, sign_in, deadline)? else { return Err("expected daemon status".into()) };
+        if status.protocol_version != PROTOCOL_VERSION {
+            return Err(format!("expected protocol {}, got {}", PROTOCOL_VERSION, status.protocol_version));
+        }
+        Ok(status)
+    }
+
+    #[cfg(test)]
     pub fn connect(host: &HostEntry, local_user: &LocalUserConfig) -> Result<(Self, ResponseData), String> {
         let sign_in = SignIn::default();
         let deadline = Instant::now() + CONNECT_WAIT;
@@ -1186,7 +1204,8 @@ impl ArmadaConn {
 
     pub(super) fn spawn_presence_version(&self, replaces: Option<u64>, quick: u8, on_push: impl Fn(ServerPush) + Send + 'static, on_end: impl FnOnce() + Send + 'static) -> Option<PresenceOut> {
         let ended = Ended(Some(on_end));
-        let (stream, reader) = match self.open_presence(replaces, quick) {
+        let (consumed, window) = matches!(self, Self::RemoteQuic { .. }).then(|| tokio::sync::watch::channel(0u64)).unzip();
+        let (stream, reader) = match self.open_presence(replaces, quick, window) {
             Ok(both) => both,
             Err(e) => {
                 tracing::debug!("presence channel not opened: {e}");
@@ -1197,7 +1216,7 @@ impl ArmadaConn {
         let holding = Arc::downgrade(&held);
         let read = std::thread::Builder::new().name("armada-present".into()).spawn(move || {
             let _ended = ended;
-            read_pushes(reader, &holding, "a host's presence channel", on_push);
+            read_pushes(reader, &holding, "a host's presence channel", consumed, on_push);
         });
         let (tx, rx) = std::sync::mpsc::channel::<olo_armada_proto::presence::PresenceSays>();
         let write = std::thread::Builder::new().name("armada-present-out".into()).spawn(move || say_places(stream, &rx));
@@ -1248,7 +1267,7 @@ impl ArmadaConn {
     }
 
     /// [`ArmadaConn::spawn_presence`]'s channel, opened: its two ends, to write and to read.
-    fn open_presence(&self, replaces: Option<u64>, quick: u8) -> Result<(std::os::unix::net::UnixStream, std::os::unix::net::UnixStream), String> {
+    fn open_presence(&self, replaces: Option<u64>, quick: u8, window: Option<tokio::sync::watch::Receiver<u64>>) -> Result<(std::os::unix::net::UnixStream, std::os::unix::net::UnixStream), String> {
         use olo_armada_proto::presence::{PRESENT_HEADER, Presenting};
         let user = match self {
             #[cfg(unix)]
@@ -1273,7 +1292,11 @@ impl ArmadaConn {
         let stream = match self {
             #[cfg(unix)]
             Self::LocalUnix { sock_path, .. } => local_stream(sock_path, format!("{PRESENT_HEADER} {header}\n"))?,
-            Self::RemoteQuic { rt, conn, token, .. } => quic_stream_with_cancel(rt, conn, format!("AUTH {token} {PRESENT_HEADER}\n{header}\n"), None, QuicClose::FinishSendStopRecv)?,
+            Self::RemoteQuic { rt, conn, token, .. } => {
+                let word = olo_armada_proto::presence::PTY_OUT;
+                let hello = format!("AUTH {token} {PRESENT_HEADER} {word}\n{header}\n");
+                quic_pump(rt, conn, hello, None, QuicClose::FinishSendStopRecv, window)?
+            }
             Self::RemoteSshStdio { rt, ssh, user, key_fp, older, .. } => bridge_stream(rt, ssh, "present", user, key_fp.as_deref(), older, format!("{header}\n").as_bytes())?,
         };
         let reader = stream.try_clone().map_err(|e| e.to_string())?;
@@ -1402,7 +1425,7 @@ impl ArmadaConn {
         let holding = Arc::downgrade(&held);
         let read = std::thread::Builder::new().name("armada-push".into()).spawn(move || {
             let _ended = ended;
-            read_pushes(reader, &holding, "a host's push stream", on_push);
+            read_pushes(reader, &holding, "a host's push stream", None, on_push);
         });
         read.is_ok().then_some(PushStream { stream, held: Some(held) })
     }
@@ -1426,17 +1449,27 @@ impl Drop for PushStream {
 /// The host's pushes off `from`, each to `on_push`, till they stop. The log keeps why they
 /// did, unless the app let the stream go (nothing is `holding` it): its window says only
 /// that it connects again.
-fn read_pushes(from: std::os::unix::net::UnixStream, holding: &std::sync::Weak<()>, what: &str, on_push: impl Fn(ServerPush)) {
-    let mut lines = BufReader::new(from).lines();
+fn read_pushes(from: std::os::unix::net::UnixStream, holding: &std::sync::Weak<()>, what: &str, consumed: Option<tokio::sync::watch::Sender<u64>>, on_push: impl Fn(ServerPush)) {
+    use olo_armada_proto::presence::RECEIPT_BYTES;
+    let mut lines = BufReader::new(from);
+    let (mut read, mut reported) = (0u64, 0u64);
     let why = loop {
-        match lines.next() {
-            Some(Ok(line)) => {
+        let mut line = String::new();
+        match lines.read_line(&mut line) {
+            Ok(0) => break "it was closed".to_owned(),
+            Ok(n) => {
                 if let Ok(push) = serde_json::from_str::<ServerPush>(&line) {
                     on_push(push);
                 }
+                if let Some(consumed) = &consumed {
+                    read = read.saturating_add(n as u64);
+                    if read - reported >= RECEIPT_BYTES {
+                        reported = read;
+                        consumed.send_replace(read);
+                    }
+                }
             }
-            Some(Err(e)) => break format!("reading it failed: {e}"),
-            None => break "it was closed".to_owned(),
+            Err(e) => break format!("reading it failed: {e}"),
         }
     };
     if holding.strong_count() > 0 {
@@ -2128,12 +2161,101 @@ async fn pump_recv_to_app(what: &str, recv_buf: &mut tokio::io::BufReader<&mut q
     }
 }
 
+/// A positive marker is the only permission to open the companion.
+/// An older bridge or daemon starts with JSON, still in the buffer.
+async fn receive_presence(
+    conn: &quinn::Connection,
+    token: &str,
+    index: u64,
+    control: &mut tokio::io::BufReader<&mut quinn::RecvStream>,
+    app: &mut tokio::net::unix::OwnedWriteHalf,
+    mut consumed: tokio::sync::watch::Receiver<u64>,
+) -> std::io::Result<()> {
+    use olo_armada_proto::presence::{PTY_OUT, PTY_READY, PTY_WINDOW};
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
+    if control.fill_buf().await?.first() != Some(&PTY_READY) {
+        drop(consumed);
+        tokio::io::copy_buf(control, app).await?;
+        return Ok(());
+    }
+    control.consume(1);
+    let output = tokio::time::timeout(Duration::from_secs(10), async {
+        let (mut send, output) = conn.open_bi().await.map_err(std::io::Error::other)?;
+        send.write_all(format!("AUTH {token} {PTY_OUT} {index}\n").as_bytes()).await?;
+        let _ = send.finish();
+        Ok::<_, std::io::Error>(output)
+    })
+    .await
+    .map_err(|_| std::io::ErrorKind::TimedOut)??;
+    let mut output = tokio::io::BufReader::with_capacity(64 << 10, output);
+    let mut delivered = 0u64;
+    let mut line = Vec::new();
+    loop {
+        let room = delivered > 0 && delivered.saturating_sub(*consumed.borrow_and_update()) < PTY_WINDOW;
+        // A partial terminal record must not hold up a control push.
+        // Keep up to 128 KiB, enough for a full 64 KiB PTY read in
+        // base64. Stream the rest of any larger record once committed.
+        let terminal = tokio::select! {
+            biased;
+            ready = control.fill_buf() => {
+                if ready?.is_empty() { return Ok(()) }
+                false
+            }
+            changed = consumed.changed(), if !room => {
+                if changed.is_err() { return Ok(()) }
+                continue;
+            }
+            read = async { (&mut output).take((128 << 10) - line.len() as u64).read_until(b'\n', &mut line).await }, if room => {
+                if read? == 0 { return Ok(()) }
+                true
+            }
+        };
+        if terminal {
+            app.write_all(&line).await?;
+            delivered = delivered.saturating_add(line.len() as u64);
+            let complete = line.ends_with(b"\n");
+            line.clear();
+            if complete {
+                continue;
+            }
+        }
+        // Only one line at a time goes to the app, including a large
+        // project listing. No second copy of the listing is needed.
+        let from: &mut (dyn tokio::io::AsyncBufRead + Unpin + Send) = if terminal { &mut output } else { &mut *control };
+        loop {
+            let bytes = from.fill_buf().await?;
+            if bytes.is_empty() {
+                return Ok(());
+            }
+            let end = bytes.iter().position(|b| *b == b'\n');
+            let n = end.map_or(bytes.len(), |i| i + 1);
+            app.write_all(&bytes[..n]).await?;
+            delivered = delivered.saturating_add(n as u64);
+            from.consume(n);
+            if end.is_some() {
+                break;
+            }
+        }
+    }
+}
+
 fn quic_stream_with_cancel(
     rt: &tokio::runtime::Runtime,
     conn: &quinn::Connection,
     header: String,
     cancel: Option<Arc<(AtomicBool, tokio::sync::Notify)>>,
     close: QuicClose,
+) -> Result<std::os::unix::net::UnixStream, String> {
+    quic_pump(rt, conn, header, cancel, close, None)
+}
+
+fn quic_pump(
+    rt: &tokio::runtime::Runtime,
+    conn: &quinn::Connection,
+    header: String,
+    cancel: Option<Arc<(AtomicBool, tokio::sync::Notify)>>,
+    close: QuicClose,
+    window: Option<tokio::sync::watch::Receiver<u64>>,
 ) -> Result<std::os::unix::net::UnixStream, String> {
     let (ours, theirs) = std::os::unix::net::UnixStream::pair().map_err(|e| e.to_string())?;
     theirs.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -2193,6 +2315,7 @@ fn quic_stream_with_cancel(
                         PumpFinish::Done
                     }
                     QuicClose::FinishSendStopRecv => {
+                        let index = send.id().index();
                         let mut to_peer = std::pin::pin!(tokio::io::copy_buf(&mut app_buf, &mut send));
                         let recv_res = tokio::select! {
                             biased;
@@ -2200,7 +2323,17 @@ fn quic_stream_with_cancel(
                                 note(&res);
                                 return if res.is_ok() { PumpFinish::FinishSendStopRecv } else { PumpFinish::ResetBoth };
                             }
-                            res = pump_recv_to_app(what, &mut recv_buf, &mut to_app) => res,
+                            res = async {
+                                if let Some(window) = window {
+                                    let token = header.split_whitespace().nth(1).expect("QUIC presence token");
+                                    if let Err(e) = receive_presence(&conn, token, index, &mut recv_buf, &mut to_app, window).await {
+                                        note_quic_end(what, &e);
+                                    }
+                                    RecvToAppOutcome::PeerEndedOrErrored
+                                } else {
+                                    pump_recv_to_app(what, &mut recv_buf, &mut to_app).await
+                                }
+                            } => res,
                         };
                         match recv_res {
                             // Peer output hit a closed local reader (e.g. `EPIPE` on `to_app`
@@ -5054,7 +5187,7 @@ mod tests {
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: "Sam".into(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let conn = ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: ANSWER_WAIT };
-        let (write, read) = conn.open_presence(Some(9), quick::VERSION).unwrap();
+        let (write, read) = conn.open_presence(Some(9), quick::VERSION, None).unwrap();
         let (mut daemon, _) = listener.accept().unwrap();
         daemon.set_read_timeout(Some(Duration::from_secs(75))).unwrap();
         read.set_read_timeout(Some(Duration::from_secs(75))).unwrap();
@@ -6274,6 +6407,90 @@ pub(crate) mod test_rpc {
             (quic, Arc::new(ssh), token)
         });
         Arc::new(ArmadaConn::RemoteQuic { rt: Arc::new(rt), conn: quic, ssh, token, user: dana_user(), next_id: Arc::default(), older: false })
+    }
+
+    /// A bridge from before separate terminal output ignores the offer.
+    /// Only a positive answer permits the companion, once for this channel.
+    #[test]
+    fn a_quic_terminal_offer_keeps_legacy_pushes_and_prioritizes_the_roster() {
+        use tokio::io::AsyncBufReadExt as _;
+        const WAIT: Duration = Duration::from_secs(15);
+        for separate in [false, true] {
+            let (offered, offer) = std::sync::mpsc::channel();
+            let (release, paused) = std::sync::mpsc::channel();
+            let (ready, sent) = tokio::sync::watch::channel(false);
+            let conn = quic_files_conn(move |mut send, recv| {
+                let (offered, release, ready, mut sent) = (offered.clone(), release.clone(), ready.clone(), sent.clone());
+                async move {
+                    let mut from = tokio::io::BufReader::new(recv).lines();
+                    let header = from.next_line().await.unwrap().expect("authentication line");
+                    let mut words = header.split_whitespace().skip(2);
+                    let primary = words.next() == Some("PRESENT");
+                    if primary {
+                        let _ = offered.send(words.next() == Some("PTY_OUT_1"));
+                        let _ = from.next_line().await.unwrap().expect("presentation");
+                        if separate {
+                            send.write_all(b"+").await.unwrap();
+                        }
+                        let present = ServerPush::Present { conn: 73 }.to_json_line(true).unwrap();
+                        send.write_all(format!("{present}\n").as_bytes()).await.unwrap();
+                    }
+                    if !primary || !separate {
+                        if !primary {
+                            assert!(separate && header.ends_with(" PTY_OUT_1 0"));
+                        }
+                        for n in 1..=8 {
+                            let push = ServerPush::PtyOutput { tree_id: "t".into(), handle: "shell".into(), bytes: vec![b'X'; 60 << 10], pty_id: Some("session".into()), seq: Some(n) };
+                            send.write_all(format!("{}\n", push.to_json_line(true).unwrap()).as_bytes()).await.unwrap();
+                        }
+                        if !primary {
+                            send.finish().unwrap();
+                            let _ = tokio::time::timeout(WAIT, send.stopped()).await.unwrap();
+                            ready.send_replace(true);
+                            return;
+                        }
+                    } else {
+                        tokio::time::timeout(WAIT, sent.wait_for(|v| *v)).await.unwrap().unwrap();
+                    }
+                    let roster = ServerPush::PresenceUpdated(Vec::new()).to_json_line(true).unwrap();
+                    send.write_all(format!("{roster}\n").as_bytes()).await.unwrap();
+                    send.finish().unwrap();
+                    let _ = tokio::time::timeout(WAIT, send.stopped()).await.unwrap();
+                    let _ = release.send(());
+                }
+            });
+            let (tx, events) = std::sync::mpsc::channel();
+            let _out = conn
+                .spawn_presence(
+                    None,
+                    move |push| {
+                        if matches!(push, ServerPush::Present { .. }) {
+                            paused.recv_timeout(WAIT).expect("the host could not deliver the roster while the viewer was paused");
+                        }
+                        let _ = tx.send(push);
+                    },
+                    || {},
+                )
+                .unwrap();
+            assert!(offer.recv_timeout(WAIT).unwrap(), "no separate terminal offer");
+            assert!(matches!(events.recv_timeout(WAIT), Ok(ServerPush::Present { conn: 73 })));
+            let mut ahead = 0;
+            loop {
+                match events.recv_timeout(WAIT).expect("viewer lost the roster") {
+                    ServerPush::PresenceUpdated(_) => break,
+                    ServerPush::PtyOutput { seq, .. } => {
+                        ahead += 1;
+                        assert_eq!(seq, Some(ahead));
+                    }
+                    _ => panic!("unexpected push"),
+                }
+            }
+            if separate {
+                assert!(ahead <= 4, "the roster was behind {ahead} terminal lines");
+            } else {
+                assert_eq!(ahead, 8, "legacy output was truncated");
+            }
+        }
     }
 
     #[test]

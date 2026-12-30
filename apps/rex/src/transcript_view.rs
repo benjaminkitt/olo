@@ -234,7 +234,7 @@ fn viewer_header(
         HeaderStatus::Working => (None, olo_kit::words::tr("Working"), None, false),
         HeaderStatus::Waiting => (Some(p.hue(olo_theme::Hue::Orange)), olo_kit::words::tr("Waiting"), Some(waiting_chrome_color(&p)), true),
         HeaderStatus::Done => (None, olo_kit::words::tr("Done"), None, false),
-        HeaderStatus::Failed => (Some(p.failure), olo_kit::words::tr("Failed"), Some(style::c(p.failure)), true),
+        HeaderStatus::Failed => (Some(p.failure), olo_kit::words::tr("Failed"), Some(style::failure_ink(&p, p.panel_background)), true),
     };
     let badge_text = if read_only_suffix { format!("{word} · {}", olo_kit::words::tr("Read-only")) } else { word.to_owned() };
     let weight = if bold_word { FontWeight::BOLD } else { FontWeight::NORMAL };

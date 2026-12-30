@@ -116,12 +116,15 @@ impl Playback {
     }
 }
 
-/// A composition offset can move sound across either cut, even past
-/// the last decode time. Check the whole track before choosing packets.
+/// A composition offset can move a picture or sound across either cut,
+/// even from a packet past the last decode time we would read.
+fn has_composition_offsets(track: &mp4::Mp4Track) -> bool {
+    track.trak.mdia.minf.stbl.ctts.as_ref().is_some_and(|c| c.entries.iter().any(|e| e.sample_offset != 0))
+        || track.trafs.iter().filter_map(|f| f.trun.as_ref()).any(|run| run.sample_cts.iter().any(|&offset| offset != 0))
+}
+
 pub(crate) fn check_audio_offsets(track: &mp4::Mp4Track) -> Result<(), &'static str> {
-    let shifted = track.trak.mdia.minf.stbl.ctts.as_ref().is_some_and(|c| c.entries.iter().any(|e| e.sample_offset != 0))
-        || track.trafs.iter().filter_map(|f| f.trun.as_ref()).any(|run| run.sample_cts.iter().any(|&offset| offset != 0));
-    if shifted {
+    if has_composition_offsets(track) {
         return Err("audio composition offsets aren't supported");
     }
     Ok(())
@@ -165,6 +168,9 @@ fn trim_with(src: &Path, start: f64, end: f64, cancel: &AtomicBool, create: impl
     let movie_scale = r.moov.mvhd.timescale;
     let video = &r.tracks()[&vt];
     let play = Playback::of(video, movie_scale, end)?;
+    if has_composition_offsets(video) {
+        return Err("this video's frames are reordered (B-frames): it can't be trimmed without encoding it again".into());
+    }
     let from_ticks = play.ticks(start)?;
     let to_ticks = play.ticks(play.end)?;
     if from_ticks >= to_ticks {
@@ -177,9 +183,6 @@ fn trim_with(src: &Path, start: f64, end: f64, cancel: &AtomicBool, create: impl
     for i in 1..=vcount {
         check()?;
         let s = r.read_sample(vt, i).map_err(|e| e.to_string())?.ok_or("missing video sample")?;
-        if s.rendering_offset != 0 {
-            return Err("this video's frames are reordered (B-frames): it can't be trimmed without encoding it again".into());
-        }
         let ends = s.start_time.checked_add(u64::from(s.duration)).ok_or("video sample time overflow")?;
         if ends <= from_ticks {
             if s.is_sync {
@@ -193,9 +196,9 @@ fn trim_with(src: &Path, start: f64, end: f64, cancel: &AtomicBool, create: impl
         if s.start_time >= to_ticks {
             break;
         }
-        // A key frame at the cut can start the copy on its own. Keeping
-        // preroll at a different size would prevent a later export.
-        if s.start_time <= from_ticks && s.is_sync && samples.first().is_some_and(|(k, _)| dimensions(entry_of(*k)) != dimensions(entry_of(i))) {
+        // An independent picture showing at the cut needs no earlier
+        // samples, even if the preceding stream was the same size.
+        if s.start_time <= from_ticks && s.is_sync {
             samples.clear();
         }
         visible_end = ends.min(to_ticks);
@@ -214,14 +217,26 @@ fn trim_with(src: &Path, start: f64, end: f64, cancel: &AtomicBool, create: impl
     if lead > i64::MAX as u64 {
         return Err("the video lead is too long for this MP4".into());
     }
-    // The writer needs a key frame at each retained stream change.
-    // Check this before it opens the destination.
-    for run in entries.windows(2) {
-        if let Ok(at) = samples.binary_search_by_key(&run[1].0, |(i, _)| *i)
-            && !samples[at].1.is_sync
-            && run[0].1 != run[1].1
-        {
+    // Check only the streams kept by this cut, before opening the
+    // destination. The writer needs each one to start at a key frame.
+    let mut left = samples.as_slice();
+    for (i, (_, entry)) in entries.iter().enumerate() {
+        let count = entries.get(i + 1).map_or(left.len(), |&(next, _)| left.partition_point(|&(id, _)| id < next));
+        let (run, rest) = left.split_at(count);
+        left = rest;
+        let Some((_, first)) = run.first() else { continue };
+        if !first.is_sync {
             return Err("another encoder's stream must start with a key frame".into());
+        }
+        let (config, at) = match &entry[4..8] {
+            b"avc1" | b"avc3" => (b"avcC", 4),
+            b"hvc1" | b"hev1" => (b"hvcC", 21),
+            _ => continue,
+        };
+        let width = find(&entry[86..], config).and_then(|c| c.get(at)).ok_or("missing NAL length size")?;
+        for (_, sample) in run {
+            check()?;
+            olo_images::visit_nals(&sample.bytes, usize::from(width & 3) + 1, |_| {})?;
         }
     }
     let shown = visible_end - visible_start;
@@ -779,6 +794,26 @@ mod tests {
         let err = export_copy(src, &dst, false).unwrap_err();
         assert!(err.contains(reason), "{err}");
         assert_eq!(std::fs::read(dst).unwrap(), b"earlier export");
+    }
+
+    #[test]
+    fn mp4_integrity_an_incomplete_nal_cannot_replace_a_cut() {
+        let dir = crate::test_dir::new("olo-nal-cut-");
+        let src = dir.path().join("clip.mp4");
+        still(&src, 64, 1000, 1000, false);
+        let entry = video_entry(&src).unwrap();
+        let key = movie(&src).read_sample(1, 1).unwrap().unwrap().bytes;
+        for bad in [&[0, 0, 0, 2, 0x41][..], &[0, 0], &[0, 0, 0, 0]] {
+            let mut mux = Mp4::copying(&src, 64, 48, 1000, entry.clone()).unwrap();
+            mux.add_sample(&key, true, 1000).unwrap();
+            mux.add_sample(bad, false, 1000).unwrap();
+            mux.add_sample(&key, true, 1000).unwrap();
+            mux.finish().unwrap();
+            assert!(cut(&src, 0., 2.).is_err(), "{bad:?}");
+            refused_export(&src, "NAL");
+            // A cut can still start at the key frame after the damage.
+            assert_eq!(cut(&src, 2.1, 2.9).unwrap().0.frames, 1);
+        }
     }
 
     #[test]
@@ -1358,7 +1393,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("src");
         let (init, pictures) = three_pictures(&src);
-        for offset in [12i32, -12] {
+        for offset in [12i32, -12, -1500] {
             let mut bytes = init.clone();
             fragment(&mut bytes, 1, &pictures.concat(), |at, _| {
                 let header = full(b"tfhd", 9, &[1u32.to_be_bytes().as_slice(), &at.to_be_bytes(), &1000u32.to_be_bytes()].concat());
@@ -1374,6 +1409,11 @@ mod tests {
             std::fs::write(&src, bytes).unwrap();
             let mut r = movie(&src);
             assert!(cut(&src, 0., 3.).unwrap_err().contains("reordered"));
+            if offset == -1500 {
+                // The third packet decodes at 2 s but shows at 0.5 s,
+                // within a cut that ends before the second packet.
+                assert!(cut(&src, 0., 1.).is_err());
+            }
             assert!(r.read_sample(1, 1).unwrap().unwrap().is_sync);
             assert!(!r.read_sample(1, 2).unwrap().unwrap().is_sync);
             assert_eq!(r.read_sample(1, 3).unwrap().unwrap().rendering_offset, offset);

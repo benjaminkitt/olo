@@ -375,7 +375,8 @@ impl Browser {
         });
         let mut body = div().flex().flex_col().size_full().p(px(inset)).gap(px(m::TIGHT)).child(controls);
         if let Some(error) = &preview.error {
-            body = body.child(StringView::new(error.clone()).cut(true).color(style::c(theme::palette().failure)));
+            let p = theme::palette();
+            body = body.child(StringView::new(error.clone()).cut(true).color(style::failure_ink(&p, p.panel_background)));
         } else if preview.count == 0 || preview.busy {
             body = body.child(StringView::new(if preview.count == 0 { tr("Preparing pages…") } else { tr("Sending the document…") }).centred(true));
         }

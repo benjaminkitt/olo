@@ -751,9 +751,6 @@ Linea spessa
 A thin line
 Linea sottile
 
-A touch of a security key (a YubiKey) can stand for your password once you’re signed in: sudo in Terminal, Passwords and administrator requests. Not to unlock the computer or sign in: someone who found it with the key plugged in could.
-Dopo l’accesso puoi toccare una chiave di sicurezza (YubiKey) invece di digitare la password per sudo in Terminal, Passwords e le richieste di amministratore. Per accedere o sbloccare il computer serve ancora la password, così chi trova la chiave collegata non può entrare.
-
 A touch starts at pressure
 Pressione minima del tocco
 
@@ -3816,6 +3813,37 @@ other: Cancella tutte le {n} notifiche
 Clear Both Notifications
 Cancella entrambe le notifiche
 
+Snooze until more is waiting
+Rimanda fino alla prossima
+
+Dismiss it in {}
+Chiudi in {}
+
+Dealt with in its app
+Da gestire nella sua app
+
+{n} pinned stay
+one: Resta {n} fissata
+other: Restano {n} fissate
+
+{n} waiting stay
+one: Ne resta {n} in attesa
+other: Ne restano {n} in attesa
+
+{} pinned and {} waiting stay
+Fissate: {}. In attesa: {}.
+
+Clear all {n} notifications
+one: Cancella {n} notifica
+other: Cancella tutte le {n} notifiche
+
+Clear {n} notifications
+one: Cancella {n} notifica
+other: Cancella {n} notifiche
+
+Clear both notifications
+Cancella entrambe le notifiche
+
 Clear Browsing Data
 Cancella dati di navigazione
 
@@ -4648,6 +4676,18 @@ Impossibile raggiungere {} su GitHub.
 Couldn’t reload: {}
 Impossibile riavviare: {}
 
+Another program changed this to-do.
+Un altro programma ha modificato questa attività.
+
+This list already has that to-do.
+Questa attività è già nell’elenco.
+
+The due date or reminder changed.
+La scadenza o il promemoria è cambiato.
+
+A repeating to-do can’t be due before it starts.
+Un’attività ricorrente non può scadere prima di iniziare.
+
 Couldn’t save the change: {}
 Impossibile salvare la modifica: {}
 
@@ -5034,6 +5074,24 @@ Modello personalizzato
 
 Custom {} once applied (on {} until then)
 Dopo l’applicazione: personalizzato {} (fino ad allora {})
+
+{} (customized)
+{} (personalizzato)
+
+This theme uses {} icons and {} as its wallpaper.
+Questo tema usa le icone di {} e lo sfondo {}.
+
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+Il grigio platino, la scheda color lavanda e i contorni blu lilla ricordano Mac OS 9.
+
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+I pannelli grigi, la scheda gialla e le icone a 8 bit di BeOS R5 sono disponibili anche in una versione scura.
+
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+Come Workbench 3, questo tema ha angoli retti, superfici piatte grigie, nere, bianche e blu e icone a 16 colori.
+
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
+I pannelli bianchissimi, i controlli blu lucidi e le icone brillanti ricordano la prima versione di Aqua in Mac OS X.
 
 Customized.
 Personalizzato.
@@ -6116,6 +6174,9 @@ ESE
 Each Network’s Own
 Quelli di ciascuna rete
 
+Each SSH Key item can contain only one key.
+Ogni elemento di tipo “Chiave SSH” può contenere una sola chiave.
+
 Each above everything else, as it started (rtkit)
 Priorità massima per tutti, come all’avvio (rtkit)
 
@@ -7053,7 +7114,7 @@ Files are being uploaded: wait for them, or stop them, before pasting more.
 È in corso il caricamento di file: attendi che finisca, o fermalo, prima di incollarne altri.
 
 Files for {}: each is put in its own folder when you press one of this pin’s buttons, and it is told where.
-File per {}: quando premi uno dei pulsanti di questo pin, ognuno va nella sua cartella, e gli viene detto dove.
+Quando premi un pulsante di questo pin, Olo salva i file nella cartella dell’agente {} e gli comunica dove trovarli.
 
 Files on a host aren’t changed from here yet.
 I file di un host non si modificano ancora da qui.
@@ -8684,6 +8745,15 @@ Nome utente in entrata
 Incomplete expression
 Espressione incompleta
 
+Can’t divide by zero
+Divisione per zero
+
+Missing )
+Manca “)”
+
+Unexpected “{}”
+“{}” imprevisto
+
 Indent Less
 Riduci rientro
 
@@ -8783,17 +8853,161 @@ Installa brush e rendilo la shell di olo-agent-armada
 Install from:
 Installa da:
 
+A welcome in Terminal
+Messaggio di benvenuto in Terminale
+
+A new shell opens with Olo's ring in color, what this computer is and how it's doing, and a haiku.
+Ogni nuova shell mostra l’anello di Olo a colori, lo stato del computer e un haiku.
+
+Remove Welcome
+Rimuovi benvenuto
+
+Show the Olo ring, system, CPU, memory, disk and battery information, and a haiku in each new shell. Only Terminal shows the welcome. Your shell files stay unchanged.
+Mostra in ogni nuova shell l’anello di Olo, le informazioni su sistema, CPU, memoria, disco e batteria e un haiku. Solo Terminale mostra il benvenuto. I file della shell restano invariati.
+
+Install Welcome
+Attiva benvenuto
+
+Remove “{}” from the login screen
+Rimuovi “{}” dalla schermata di accesso
+
+This fallback build from {} uses GPUI. Removing the build frees {} and removes its login entry ({}).
+Questa versione di riserva del {} usa GPUI. Rimuoverla libera {} ed elimina la relativa voce di accesso ({}).
+
+Remove It
+Rimuovi
+
+brush is your login shell
+brush è la tua shell di accesso
+
+New shells, Terminal's too, are brush. bash scripts run as before.
+Le nuove shell usano brush, anche in Terminale. Gli script bash funzionano come prima.
+
+Use {} Again
+Torna a usare {}
+
+Use brush as your shell
+Usa brush come shell
+
+brush (github.com/reubeno/brush) is a bash-compatible shell written in Rust. New shells use brush. Existing bash scripts still run. You can switch back in Olo Doctor.
+brush (github.com/reubeno/brush) è una shell scritta in Rust e compatibile con bash. Le nuove shell usano brush. Gli script bash continuano a funzionare. Puoi tornare indietro in Olo Doctor.
+
+The next Olo upgrade includes brush.
+Il prossimo aggiornamento di Olo include brush.
+
+Update brush
+Aggiorna brush
+
+Use brush
+Usa brush
+
+Olo can update the older copy of brush in /usr/local/bin to the installed version.
+Olo può aggiornare la vecchia copia di brush in /usr/local/bin alla versione installata.
+
 Install just
 Installa solo
 
 Install olo-armadad and the “oa” command
 Installa olo-armadad e il comando «oa»
 
+The {} fan profile starts with the computer's next start
+Il profilo ventole “{}” si attiverà al prossimo avvio
+
+The {} fan profile isn't in force
+Il profilo ventole “{}” non è attivo
+
+The thinkpad_acpi driver loaded without fan control. The setting is saved for the next start.
+Il driver thinkpad_acpi è stato caricato senza controllo delle ventole. L’impostazione è salvata per il prossimo avvio.
+
+Olo can update the fan service now.
+Olo può aggiornare subito il servizio delle ventole.
+
+For now, the firmware controls the fans. Under load, heat can slow the processor.
+Per ora il firmware controlla le ventole. Sotto carico il calore può rallentare il processore.
+
+The thinkpad_acpi driver blocks fan control. Olo enables it in /etc/modprobe.d/olo-fans.conf for the next start and later starts.
+Il driver thinkpad_acpi impedisce il controllo delle ventole. Olo lo abilita in /etc/modprobe.d/olo-fans.conf a partire dal prossimo avvio.
+
+Repair the Fan Profile
+Ripara profilo ventole
+
+The fan service (olo-fans) is stopped. Olo can start it now.
+Il servizio delle ventole (olo-fans) è fermo. Olo può avviarlo ora.
+
+Olo uses the copy that came with the installed version.
+Olo usa la copia inclusa nella versione installata.
+
+Start the Fan Service
+Avvia servizio ventole
+
+Olo's fan service runs an older version
+Il servizio delle ventole di Olo usa una versione precedente
+
+Olo's fan service isn't set up as this version sets it up
+Le impostazioni del servizio ventole sono obsolete
+
+The system runs a separate copy of olo-fans ({}). Olo updates the copy and its settings, then restarts it. The firmware controls the fans during the restart.
+Il sistema usa una copia separata di olo-fans ({}). Olo aggiorna la copia e le impostazioni, poi la riavvia. Durante il riavvio il firmware controlla le ventole.
+
+Update the Fan Service
+Aggiorna servizio ventole
+
+The fans run ahead of the heat
+Le ventole accelerano in anticipo
+
+The installed fan service is running with the {} profile.
+Il servizio installato usa il profilo “{}”.
+
 Install the Fan Service
 Installa il servizio delle ventole
 
 Install the Helper…
 Installa componente ausiliario…
+
+The presence sensor can be read
+Olo può leggere il sensore di presenza
+
+Olo's rule gives the session its buffer (73-olo-presence.rules).
+La regola 73-olo-presence.rules consente alla sessione di accedere al buffer del sensore.
+
+Olo's presence sensor rule is out of date
+La regola di Olo per il sensore di presenza è obsoleta
+
+The presence sensor can't be read
+Olo non può leggere il sensore di presenza
+
+In {}, you can have Olo lock the screen when you leave and wake it when you return. Olo installs {} so this session can read the sensor.
+In {} puoi far bloccare lo schermo da Olo quando ti allontani e riattivarlo al ritorno. Olo installa {} per consentire alla sessione di leggere il sensore.
+
+The security key plugged in can be used
+La chiave di sicurezza collegata è pronta
+
+The {} security keys plugged in can be used
+Le {} chiavi di sicurezza collegate sono pronte
+
+A touch can approve requests from sudo, {} and the lock screen ({}).
+Con un tocco puoi approvare le richieste di sudo, {} e della schermata di blocco ({}).
+
+A security key plugged in can't be used
+Una chiave di sicurezza collegata non è utilizzabile
+
+Olo cannot open the FIDO interface ({}). This prevents setup in {} and approval by touch. Olo installs {} to give the person at this computer access.
+Olo non può aprire l’interfaccia FIDO ({}). Non puoi configurare la chiave in {} né approvare con un tocco. Olo installa {} per consentire l’accesso a chi usa il computer.
+
+The built-in display's HDR is the kernel's to switch
+Il kernel controlla l’HDR sullo schermo integrato
+
+Linux started with {}. You can enable HDR in {} at up to {} cd/m².
+Linux è stato avviato con {}. Puoi attivare l’HDR in {} fino a {} cd/m².
+
+The built-in display's HDR is off
+HDR disattivato sullo schermo integrato
+
+This display supports HDR up to {} cd/m². Olo adds {} to all boot entries, including future kernels. From the next start, the Intel driver also controls brightness through HDR. If brightness stops working, remove {} from {} and the entries in {}.
+Lo schermo supporta l’HDR fino a {} cd/m². Olo aggiunge {} a tutte le voci di avvio, anche per i kernel futuri. Dal prossimo avvio il driver Intel regolerà anche la luminosità tramite HDR. Se la regolazione non funziona più, rimuovi {} da {} e dalle voci in {}.
+
+Turn On HDR at Start
+Attiva HDR all’avvio
 
 Install the Rule
 Installa la regola
@@ -9691,8 +9905,8 @@ Remove the other copy of Rex
 Rimuovi l’altra copia di Rex
 
 Remove the partial files from {n} interrupted downloads.
-one: Viene rimosso ciò che ha lasciato {n} download interrotto.
-other: Viene rimosso ciò che hanno lasciato {n} download interrotti.
+one: Verrà rimosso il file parziale di {n} download interrotto.
+other: Verranno rimossi i file parziali di {n} download interrotti.
 
 Clean pacman’s package cache?
 Pulire la cache dei pacchetti di pacman?
@@ -9757,8 +9971,8 @@ sono arrivati {} byte e l’elemento ne indica {}
 couldn’t read its attachment “{}”: {}
 impossibile leggere il suo allegato «{}»: {}
 
-last words in its terminal
-ultime parole nel suo terminale
+latest words in its terminal
+testo più recente nel suo terminale
 
 new
 nuovo
@@ -10165,6 +10379,9 @@ Elenco dei job
 Join
 Entra
 
+Join…
+Entra…
+
 Journal
 Diario
 
@@ -10378,6 +10595,39 @@ Salvato su questo computer. Verrà creato in 1Password alla prossima sincronizza
 Kept on {}
 Conservato su {}
 
+The kernel switches to a woken program at once
+Il kernel passa subito al programma appena riattivato
+
+Full preemption, now and at every start.
+La prelazione completa è attiva ora e a ogni avvio.
+
+The kernel switches to a woken program at once from the next restart
+Dal prossimo riavvio il kernel passerà subito al programma appena riattivato
+
+The kernel was started without full preemption
+Il kernel si è avviato senza prelazione completa
+
+A program woken while the processors are busy waits for the kernel's tick
+Se i processori sono occupati, i programmi riattivati attendono il prossimo tick del kernel
+
+Preempt at Once
+Attiva la prelazione completa
+
+The running kernel is locked to {}. Full preemption takes effect at the next start.
+Il kernel in uso è bloccato su “{}”. La prelazione completa sarà attiva dal prossimo avvio.
+
+Full preemption was saved, but this boot entry lacks preempt=full. The kernel is using {}. Olo restores the option in all boot entries.
+La prelazione completa è stata salvata, ma in questa voce di avvio manca preempt=full. Il kernel usa “{}”. Olo ripristina l’opzione in tutte le voci di avvio.
+
+Linux uses {}. Under load, an app can wait up to a millisecond each time it wakes. Full preemption lets the kernel switch to it immediately. Olo adds preempt=full to the boot options.
+Linux usa “{}”. Sotto carico, un’app può attendere fino a un millisecondo ogni volta che si riattiva. Con la prelazione completa il kernel può passare subito all’app. Olo aggiunge preempt=full alle opzioni di avvio.
+
+The change takes effect now and at every start.
+La modifica è attiva ora e a ogni avvio.
+
+The running kernel is locked down. The change takes effect at the next start.
+Il kernel in uso è bloccato. La modifica sarà attiva dal prossimo avvio.
+
 Kernel
 Kernel
 
@@ -10416,6 +10666,9 @@ Chiave {} autorizzata.
 
 Key:
 Chiave:
+
+This Keyboard
+Questa tastiera
 
 Keyboard
 Tastiera
@@ -11193,6 +11446,48 @@ Termina sessione…
 Login
 Login
 
+No login password was supplied.
+Non è stata fornita la password di accesso.
+
+Use the notification or choose {}.
+Usa la notifica o scegli {}.
+
+Olo's keyring opens when you log in
+Olo apre il portachiavi all’accesso
+
+The Olo login screen uses your password to unlock app secrets. Other login screens may ask for it again.
+La schermata di accesso di Olo usa la password per sbloccare i segreti delle app. Altre schermate di accesso potrebbero chiedertela di nuovo.
+
+Olo's keyring isn't opened by your login yet
+Il portachiavi di Olo non si apre ancora all’accesso
+
+The keyring is open now. The next time olo-secrets starts, it will ask for your login password once so it can unlock the keyring at login.
+Il portachiavi è aperto. Al prossimo avvio olo-secrets chiederà una volta la password per poterlo sbloccare all’accesso.
+
+Olo's keyring has two login keyrings
+Ci sono due portachiavi di accesso
+
+gh reads “login” and can miss a token saved in “Login”. Olo restarts olo-secrets to merge the keyrings. Apps keep running and the newest copy of each secret is kept.
+gh legge “login” e potrebbe non trovare un token salvato in “Login”. Olo riavvia olo-secrets per unire i portachiavi. Le app restano in esecuzione e viene conservata la copia più recente di ogni segreto.
+
+Merge Them
+Unisci
+
+Programs' secrets are in one login keyring
+I segreti delle app sono in un solo portachiavi di accesso
+
+Olo merged the login keyrings at startup.
+Olo ha unito i portachiavi di accesso all’avvio.
+
+Olo kept the newest copy of each duplicate ({}).
+Olo ha conservato la copia più recente di ogni duplicato ({}).
+
+Olo applied the GNOME Keyring schema at startup.
+Olo ha applicato lo schema di GNOME Keyring all’avvio.
+
+Olo stores app secrets in a single keyring, as GNOME Keyring does.
+Come GNOME Keyring, Olo salva i segreti delle app in un solo portachiavi.
+
 Login Keyring
 Portachiavi di accesso
 
@@ -11612,6 +11907,9 @@ Segna come completata, o no
 
 Markdown
 Markdown
+
+Markdown Source
+Sorgente Markdown
 
 Markdown…
 Markdown…
@@ -12177,6 +12475,21 @@ La GPU NVIDIA decodifica H.264, HEVC, VP9 e AV1, anche in 4K a 60 fotogrammi al 
 NVIDIA’s driver says it can’t on this computer ({}).
 Il driver NVIDIA dice di non poterlo fare su questo computer ({}).
 
+NVMe drives run without an I/O scheduler
+Le unità NVMe non usano uno scheduler di I/O
+
+Use Kyber
+Usa Kyber
+
+NVMe drives use the kyber I/O scheduler
+Le unità NVMe usano lo scheduler di I/O Kyber
+
+Reads stay responsive under heavy writes and discards, now and at every start.
+Le letture restano rapide anche quando si scrivono molti dati o si liberano molti blocchi, ora e a ogni avvio.
+
+Linux uses “none” for {}. Heavy writes and block discards can delay reads. Kyber limits these delays. Olo switches these drives to Kyber now and installs a udev rule to do the same at every start.
+Linux usa “none” per {}. La scrittura di molti dati e il rilascio dei blocchi possono ritardare le letture. Kyber limita questi ritardi. Olo attiva subito Kyber su queste unità e installa una regola udev per attivarlo a ogni avvio.
+
 NVMe Scheduler
 Scheduler NVMe
 
@@ -12194,6 +12507,9 @@ Nome o contenuto
 
 Name or text
 Nome o testo
+
+Name the SSH key field “private key”.
+Chiama “private key” il campo della chiave SSH.
 
 Name the account to connect as: ssh://you@host
 Indica l’account con cui connetterti, ad esempio ssh://you@host
@@ -12445,6 +12761,63 @@ Apri le nuove finestre in
 New Windows in Standard Mode
 Nuove finestre in modalità Standard
 
+Install uv
+Installa uv
+
+Install mise
+Installa mise
+
+Install worktrunk
+Installa worktrunk
+
+just runs commands from a project’s justfile, such as “just test” and “just deploy”.
+just esegue i comandi del file justfile di un progetto, come “just test” e “just deploy”.
+
+uv installs Python and keeps each project’s packages separate.
+uv installa Python e tiene separati i pacchetti di ogni progetto.
+
+When you enter a project, mise selects the versions of tools such as Node.js, Python and Go that the project requests.
+Quando entri in un progetto, mise seleziona le versioni richieste degli strumenti, come Node.js, Python e Go.
+
+worktrunk creates, switches and cleans up Git worktrees. “wt switch -c feature” creates a worktree for the feature branch.
+worktrunk crea e ripulisce gli alberi di lavoro Git e passa dall’uno all’altro. “wt switch -c feature” ne crea uno per il ramo feature.
+
+The program is in {}.
+Il programma si trova in {}.
+
+Olo installs it from the system repositories.
+Olo lo installa dai repository di sistema.
+
+Olo checks the download from {} against the published checksum and installs it in ~/.local/bin.
+Olo verifica il download da {} con la somma di controllo pubblicata e lo installa in ~/.local/bin.
+
+Worktrunk makes worktrees where Terminal does
+Worktrunk e Terminale usano la stessa cartella per gli alberi di lavoro
+
+Put Worktrunk's Place Back
+Ripristina cartella di Worktrunk
+
+Use Worktrunk's Own Place
+Usa cartella predefinita di Worktrunk
+
+Terminal and “wt switch” both create worktrees in {} ({}).
+Terminale e “wt switch” creano gli alberi di lavoro in {} ({}).
+
+Make worktrunk's worktrees where Terminal does
+Usa la cartella di Terminale per gli alberi di lavoro di worktrunk
+
+Worktrunk currently creates worktrees in {}.
+Worktrunk crea gli alberi di lavoro in {}.
+
+Worktrunk currently creates worktrees beside each repository.
+Worktrunk crea gli alberi di lavoro accanto a ogni repository.
+
+Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
+Olo può impostare Worktrunk per usare la cartella di {} ({}). Le altre impostazioni non cambiano.
+
+Use Terminal's Place
+Usa cartella di Terminale
+
 New Worktree…
 Nuovo albero di lavoro…
 
@@ -12477,6 +12850,9 @@ Nuovo dall’ultima volta che hai guardato
 
 New windows go:
 Apri le nuove finestre:
+
+New “{}”
+Crea “{}”
 
 Newest first
 Prima i più recenti
@@ -14112,6 +14488,75 @@ La regola di input di Olo non è aggiornata
 Olo's input rule isn't installed
 La regola di input di Olo non è installata
 
+Olo's login screen can't log anyone in
+Nessuno può accedere dalla schermata di Olo
+
+PAM cannot check passwords because these rules are missing ({}). Olo restores only the missing files.
+PAM non può verificare le password perché mancano alcune regole ({}). Olo ripristina solo i file mancanti.
+
+Repair the Login Screen
+Ripara la schermata di accesso
+
+Logging in doesn't open your keyring
+L’accesso non apre il portachiavi
+
+Olo's login screen runs an older version
+La schermata di accesso di Olo usa una versione precedente
+
+The keyring module is missing or out of date. You may need to enter your password again after signing in.
+Il modulo del portachiavi è assente o obsoleto. Dopo l’accesso potresti dover inserire di nuovo la password.
+
+The login screen keeps separate copies of these files ({}). Olo updates them from the installed version for the next sign-in.
+La schermata di accesso conserva copie separate di questi file ({}). Olo le aggiorna con la versione installata per il prossimo accesso.
+
+Update the Login Screen
+Aggiorna la schermata di accesso
+
+Olo's own login screen greets you
+Olo mostra la propria schermata di accesso
+
+The installed version of Olo handles sign-in.
+La versione installata di Olo gestisce l’accesso.
+
+The installed version of Olo handles sign-in in place of {}.
+La versione installata di Olo gestisce l’accesso al posto di {}.
+
+Go Back to {}
+Torna a {}
+
+{} handles sign-in
+{} gestisce l’accesso
+
+The Olo login screen is available
+La schermata di accesso di Olo è disponibile
+
+The Olo login screen supports passwords, fingerprints and face unlock. Your password also unlocks the keyring. The change takes effect at the next start.
+La schermata di accesso di Olo supporta password, impronte e riconoscimento del volto. La password sblocca anche il portachiavi. La modifica avrà effetto al prossimo avvio.
+
+The current login screen stays installed. You can switch back in Olo Doctor.
+La schermata attuale resta installata. Puoi ripristinarla in Olo Doctor.
+
+Use Olo's Login Screen
+Usa la schermata di accesso di Olo
+
+Olo is on the login screen
+Olo è nella schermata di accesso
+
+{} runs {}.
+{} esegue {}.
+
+The login screen's Olo entry runs a program that isn't there
+La voce di Olo punta a un programma mancante
+
+Olo isn't on the login screen
+Olo non è nella schermata di accesso
+
+Olo writes {} to start {}.
+Olo scrive {} per avviare {}.
+
+Write the Entry
+Scrivi la voce
+
 Olo’s login screen
 Schermata di accesso di Olo
 
@@ -14319,8 +14764,8 @@ Uno all’ora per:
 One differs from the next by
 Differenza tra valori consecutivi
 
-One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-Un file potrebbe essere ancora nella cartella di {}: Agente ▸ Rimuovi file incollati… lo rimuove.
+One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+Nella cartella di {} potrebbe esserci ancora un file. Se scegli “{}” per quell’agente, Armada ti chiede se vuoi rimuovere tutti i file incollati in quella cartella.
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Se app, titolo e testo coincidono, la nuova notifica sostituisce quella ancora visibile o da leggere.
@@ -15668,6 +16113,27 @@ Processi ad albero
 Processor
 Processore
 
+A busy program's turn on a processor is short
+I programmi che usano molto il processore ricevono brevi intervalli di tempo
+
+A busy program's turn on a processor is short from the next restart
+Dal prossimo avvio i programmi che usano molto il processore riceveranno brevi intervalli di tempo
+
+Under load, what you're waiting for waits its turn behind busy programs
+Sotto carico, le altre app devono aspettare il proprio turno al processore
+
+Keep Turns Short
+Riduci gli intervalli
+
+Olo uses CPU time slices of {} now and at every start. The kernel default is {}.
+Olo usa intervalli di CPU di {} ora e a ogni avvio. Il valore predefinito del kernel è {}.
+
+Olo will use CPU time slices of {} from the next start. The running kernel is locked to {}.
+Dal prossimo avvio Olo userà intervalli di CPU di {}. Il kernel in uso è bloccato su {}.
+
+A busy program can keep a processor for {} before another gets a turn. Shortening the time slice to {} can reduce delays when apps redraw windows or handle keystrokes.
+Un programma può occupare un processore per {} prima di cederlo a un altro. Ridurre l’intervallo a {} può limitare i ritardi nel ridisegno delle finestre e nella gestione dei tasti premuti.
+
 Processor Turns
 Turni del processore
 
@@ -16424,6 +16890,12 @@ Rimuovere la VPN “{}”? Verranno eliminate anche le impostazioni e le chiavi.
 
 Remove the bridge, skill and typing helper?
 Rimuovere il bridge, la skill e l’assistente di digitazione?
+
+Remove the duplicate tag.
+Rimuovi il tag duplicato.
+
+Remove the empty tag.
+Rimuovi il tag vuoto.
 
 Remove the files pasted into {}?
 Rimuovere i file incollati in {}?
@@ -18690,6 +19162,48 @@ Di riserva
 Speaker
 Altoparlante
 
+the receiver couldn't be reached ({})
+impossibile raggiungere il ricevitore ({})
+
+the receiver was reached and didn't answer
+il ricevitore è raggiungibile ma non risponde
+
+that isn't the code it shows
+il codice non corrisponde a quello visualizzato
+
+too many tries: it takes no more for {} seconds
+troppi tentativi. Attendi {} secondi
+
+it has as many senders paired as it keeps
+il ricevitore ha raggiunto il numero massimo di dispositivi abbinati
+
+it refused (HomeKit's error {})
+il ricevitore ha rifiutato la richiesta (errore HomeKit {})
+
+what answered isn't the receiver that was paired with
+ha risposto un ricevitore diverso da quello abbinato
+
+it doesn't know this computer any more: pair with it again
+il ricevitore non riconosce più il computer. Ripeti l’abbinamento
+
+it shows another code now: pair with it again
+il ricevitore mostra un altro codice. Ripeti l’abbinamento
+
+it answered with something that isn't pairing's ({})
+la risposta non riguarda l’abbinamento ({})
+
+it answered with an error ({})
+il ricevitore ha restituito un errore ({})
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+il ricevitore non ha fornito né ID né chiave. Abbinalo tramite indirizzo con olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+abbinamento riuscito, ma impossibile salvarlo. {}
+
+its pairing here can't be read: pair with it again
+impossibile leggere i dati di abbinamento. Ripeti l’abbinamento
+
 Speaker amp {}
 Amplificatore altoparlante {}
 
@@ -20052,6 +20566,181 @@ Gli schermi si spengono dopo {}, prima che il salvaschermo possa bloccare lo sch
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 All’uscita dal recupero gli schermi torneranno alle impostazioni predefinite di Olo.
 
+Join “{}”
+Connettiti a «{}»
+
+Certificate:
+Certificato:
+
+Private key:
+Chiave privata:
+
+Optional, e.g. example.edu
+Facoltativo, ad es. example.edu
+
+Choose a CA Certificate
+Scegli un certificato CA
+
+Choose Your Certificate
+Scegli il tuo certificato
+
+Choose Your Private Key
+Scegli la tua chiave privata
+
+System certificates
+Certificati di sistema
+
+A certificate file
+File del certificato
+
+Don’t verify
+Non verificare
+
+Television
+Televisore
+
+Rescue is on another display.
+Rescue è su un altro schermo.
+
+Rescue is on {}.
+Rescue è su {}.
+
+{} isn’t installed
+{} non è installato
+
+app_server didn’t return the settings
+app_server non ha restituito le impostazioni
+
+Couldn’t reset the display settings. {}
+Impossibile ripristinare le impostazioni degli schermi. {}
+
+Opening {}. Changes take effect when you leave Rescue.
+Apertura di {}. Le modifiche avranno effetto all’uscita da Rescue.
+
+Couldn’t open Preferences. {}
+Impossibile aprire le preferenze. {}
+
+{} ({}) was made to quit.
+Chiusura forzata di {} ({}).
+
+{} ({}) was asked to quit.
+È stato chiesto a {} ({}) di chiudersi.
+
+{} ({}) has already quit.
+{} ({}) è già terminato.
+
+Couldn’t end {} ({}). {}
+Impossibile terminare {} ({}). {}
+
+The shell didn’t start. {}
+Impossibile avviare la shell. {}
+
+End Keyboard Capture
+Termina cattura tastiera
+
+{} captures the keyboard
+{} cattura la tastiera
+
+{} and {} capture the keyboard
+{} e {} catturano la tastiera
+
+While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+Quando la sua finestra è in primo piano, riceve i tasti che premi. In modalità di recupero la tastiera funziona come al solito.
+
+While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+Quando una delle loro finestre è in primo piano, riceve i tasti che premi. In modalità di recupero la tastiera funziona come al solito.
+
+Keyboard capture has ended
+La cattura della tastiera è terminata
+
+The app
+L’app
+
+{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.
+{} non potrà più catturare la tastiera finché non chiudi e riapri l’app o scegli “{}” nel menu della sua scheda.
+
+{} can’t capture the keyboard again until you quit it and open it again.
+{} non potrà più catturare la tastiera finché non chiudi e riapri l’app.
+
+These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.
+Queste app non potranno più catturare la tastiera finché non le chiudi e le riapri o scegli “{}” nel menu di una scheda.
+
+These apps can’t capture the keyboard again until you quit them and open them again.
+Queste app non potranno più catturare la tastiera finché non le chiudi e le riapri.
+
+An MTU of {} is outside the range of 576 to 65535 bytes.
+Il valore MTU di {} è fuori dall’intervallo da 576 a 65535 byte.
+
+IPv6 needs an MTU of at least 1280 bytes.
+IPv6 richiede una MTU di almeno 1280 byte.
+
+Enter an IPv4 address, for example 192.168.1.20/24.
+Inserisci un indirizzo IPv4, ad esempio 192.168.1.20/24.
+
+“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.
+“{}” non è un indirizzo IPv4 valido. Usa il formato 192.168.1.20/24.
+
+“{}” isn’t an IPv4 address for the router.
+“{}” non è un indirizzo IPv4 per il router.
+
+“{}” isn’t an IPv4 address.
+“{}” non è un indirizzo IPv4.
+
+Enter an IP address.
+Inserisci un indirizzo IP.
+
+{} has no name.
+{} non ha un nome.
+
+“{}” isn’t a valid host name.
+“{}” non è un nome host valido.
+
+Keep the comment on one line.
+Scrivi il commento su una sola riga.
+
+Enter a whole number for bandwidth.
+Inserisci un numero intero per la larghezza di banda.
+
+Enter a whole number for delay.
+Inserisci un numero intero per il ritardo.
+
+Enter a whole number for jitter.
+Inserisci un numero intero per il jitter.
+
+Loss must be between 0% and 100%.
+La perdita deve essere compresa tra 0% e 100%.
+
+Delay and jitter can’t exceed one minute.
+Il ritardo e il jitter non possono superare un minuto ciascuno.
+
+Jitter can’t exceed the delay.
+Il jitter non può superare il ritardo.
+
+{} received, {} sent
+{} ricevuti, {} inviati
+
+{}% lost
+{}% di perdita
+
+Shaped. Received: {}. Sent: {}.
+Simulazione attiva. Ricezione: {}. Invio: {}.
+
+{n} apps capture the keyboard
+one: {n} app cattura la tastiera
+other: {n} app catturano la tastiera
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+Rescue nasconde le finestre e usa impostazioni sicure per schermo, tastiera e puntatore fino all’uscita. Premi {} per tornare a Rescue.
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Quando esci da Rescue, Olo ripristina risoluzione, scala, disposizione e colori predefiniti di ogni schermo. La luminosità resta invariata.
+
+Every program ends, and you return to the login screen.
+Tutti i programmi si chiuderanno e tornerai alla schermata di accesso.
+
+The computer restarts now. Anything not saved is lost.
+Il computer si riavvierà adesso. Le modifiche non salvate andranno perse.
+
 The export failed: {}
 Esportazione non riuscita: {}
 
@@ -20785,8 +21474,8 @@ Nessun sensore di impronte rilevato oppure fprintd non è attivo.
 There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.
 Non c’è ancora la cartella {} su questo computer. Viene creata, con le cartelle superiori, e il progetto lavora lì.
 
-There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
-Su questo host non c’è la cartella {}, e il suo Olo Agent Armada è più vecchio di questa app: non può crearla. Crea la cartella lì o aggiorna l’host (Armada ▸ Set Up This Host Again…).
+Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.
+Armada non ha trovato la cartella {} su questo host. La versione di Armada sull’host è troppo vecchia per crearla. Crea la cartella sull’host o scegli “{}” per aggiornare Armada.
 
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 Non c’è ancora la cartella {} su {}. Viene creata, con le cartelle superiori, e il progetto lavora lì.
@@ -21949,6 +22638,9 @@ TrackPoint
 Tracker
 Tracker
 
+This address works only in Olo Agent Armada. Open the file or folder there.
+Questo indirizzo funziona solo in Olo Agent Armada. Apri lì il file o la cartella.
+
 Tracker couldn’t show it: {}
 Tracker non è riuscito a mostrarlo: {}
 
@@ -22153,11 +22845,17 @@ Attiva il servizio podman di {} (podman.socket, dove non è già attivo), con cu
 Twelve exercises, then a try
 Dodici esercizi e poi una prova
 
+Two fields in this item have the same ID.
+Due campi di questo elemento hanno lo stesso ID.
+
 Two fingers
 Due dita
 
 Two fingers:
 Due dita:
+
+Two sections in this item have the same ID.
+Due sezioni di questo elemento hanno lo stesso ID.
 
 Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} ({} to download). Which do you want? Your windows stay open either way.
 Sono disponibili due aggiornamenti: una nuova build di Olo ({}{}) e {} da GitHub, creata {} ({} da scaricare). Quale vuoi installare? In entrambi i casi le finestre resteranno aperte.
@@ -22553,7 +23251,7 @@ Update Olo on this computer
 Aggiorna Olo su questo computer
 
 Update Olo on this computer to attach files to a pin.
-Aggiorna Olo su questo computer per allegare file a una nota.
+Aggiorna Olo su questo computer per allegare file a un pin.
 
 Update Olo on this computer to change these here.
 Aggiorna Olo su questo computer per modificarle qui.
@@ -22571,7 +23269,7 @@ Update Olo on this computer to mark items read.
 Aggiorna Olo su questo computer per segnare gli elementi come letti.
 
 Update Olo on this computer to place pins.
-Aggiorna Olo su questo computer per posizionare le note.
+Aggiorna Olo su questo computer per posizionare i pin.
 
 Update Olo on this computer to search Activity.
 Aggiorna Olo su questo computer per cercare nell’attività.
@@ -22786,8 +23484,8 @@ Limite di upload:
 Upload failed. {}
 Caricamento non riuscito. {}
 
-Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-Caricamento fermato, ma {} già nella cartella di {} non si sono potuti rimuovere: Agente ▸ Rimuovi file incollati… li rimuove.
+Upload stopped. {} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+Caricamento interrotto. Nella cartella di {1} potrebbero esserci ancora {0}. Se scegli “{2}” per quell’agente, Armada ti chiede se vuoi rimuovere tutti i file incollati in quella cartella.
 
 Upload stopped.
 Caricamento interrotto.
@@ -22932,6 +23630,9 @@ Usa una chiave già salvata in Passwords
 
 Use an Armada release for this host’s architecture.
 Usa una versione di Armada per l’architettura di questo host.
+
+Use a year from 1000 to 2999 in “{}”.
+Usa un anno compreso tra 1000 e 2999 in “{}”.
 
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on this computer. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 Usa una chiave del tuo agente SSH o di Password di Olo per un account amministratore su questo computer. Usa la chiave di configurazione o chiedi all’amministratore di autorizzarla e verificare sudo -n true.
@@ -24040,6 +24741,45 @@ A capo automatico
 
 Write Disk Image…
 Scrivi immagine disco…
+
+Removable disks' writes are limited
+Il buffer di scrittura dei dischi rimovibili è limitato
+
+A removable disk's writes pile up in memory
+I dati da scrivere sui dischi rimovibili si accumulano in memoria
+
+Limit Removable Disks
+Limita i dischi rimovibili
+
+Unwritten data in memory is capped
+I dati in memoria in attesa di scrittura hanno un limite
+
+Gigabytes of unwritten data can pile up in memory
+Diversi gigabyte di dati possono accumularsi in memoria prima della scrittura
+
+Cap Writeback
+Limita la scrittura differita
+
+Each removable disk can have up to {} waiting to be written.
+Per ogni disco rimovibile possono esserci fino a {} in attesa di scrittura.
+
+A copy can appear complete while data is still waiting to reach the drive. Eject waits for those writes.
+Una copia può sembrare completa quando restano ancora dati da scrivere sul disco. L’espulsione attende la fine della scrittura.
+
+Up to {} can be waiting.
+Possono restare in attesa fino a {}.
+
+Olo installs a rule that limits the write buffer to {} per removable disk when you connect it.
+Olo installa una regola che limita il buffer di scrittura a {} per ogni disco rimovibile quando lo colleghi.
+
+Olo also applies the limit to removable disks already connected.
+Olo applica il limite anche ai dischi rimovibili già collegati.
+
+Linux starts writing at {} and limits pending data to {}. These settings persist across restarts.
+Linux inizia a scrivere a {} e limita i dati in attesa a {}. Le impostazioni restano attive dopo il riavvio.
+
+Up to {} can wait for disk writes on this computer. Writing it all at once can delay reads and Btrfs commits. Olo starts background writes at {} and limits pending data to {}, now and at every start.
+Su questo computer possono restare in attesa di scrittura fino a {}. Scrivere tutto insieme può rallentare le letture e i commit Btrfs. Olo avvia la scrittura in background a {} e limita i dati in attesa a {}, ora e a ogni avvio.
 
 Writeback
 Scrittura differita
@@ -25524,6 +26264,9 @@ Si possono spostare solo le finestre del terminale.
 op added “{}” to {}.
 op ha aggiunto “{}” a {}.
 
+one-time password
+Codice monouso
+
 op allowed without asking
 op consentito senza chiedere
 
@@ -25628,6 +26371,9 @@ sola lettura
 
 recommended for this touchpad
 consigliato per questo touchpad
+
+reference
+Riferimento
 
 reinstall {n} packages
 one: reinstallare {n} pacchetto
@@ -26170,6 +26916,9 @@ utente olo-agent-armada presente
 user@host or user@host:2222
 user@host o user@host:2222
 
+username
+Nome utente
+
 validating
 verifica
 
@@ -26627,7 +27376,7 @@ other: {n} non installati
 one: {n} notifica cancellata
 other: {n} notifiche cancellate
 
-{n} of Fedora {} updates are waiting: install them first, in Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
 one: È in attesa {n} aggiornamento di Fedora {}. Installalo prima in Aggiornamenti.
 other: Sono in attesa {n} aggiornamenti di Fedora {}. Installali prima in Aggiornamenti.
 
@@ -27163,10 +27912,10 @@ fino a {} cd/m², {} su tutto lo schermo
 {} ha cambiato la cartella del progetto «{}» in {}
 
 {} changed the pin “{}”
-{} ha modificato la nota “{}”
+{} ha modificato il pin “{}”
 
 {} changed the pin “{}” {} times
-{} ha modificato la nota “{}” {} volte
+{} ha modificato il pin “{}” {} volte
 
 {} checked · {} passed
 {} controllati · {} corretti
@@ -29189,6 +29938,12 @@ Prima arresta lo schermo, poi cancella la cronologia.
 All of Them
 Tutti gli eventi
 
+Only Login and Password items can contain websites.
+Solo gli elementi di tipo login e password possono contenere siti web.
+
+Only SSH Key items can contain an SSH key.
+Solo gli elementi di tipo “Chiave SSH” possono contenere una chiave SSH.
+
 Only This One
 Solo questo evento
 
@@ -29997,7 +30752,7 @@ Select a row to see what it is and what can be done.
 Seleziona una riga per vedere cos’è e cosa si può fare.
 
 Settings files
-File di impostazioni
+File di configurazione
 
 Since the review
 Dall’esame
@@ -30327,7 +31082,7 @@ other: {n} sezioni
 {} ha messo in pausa {}
 
 {} pressed “{}” on the pin “{}”
-{} ha premuto “{}” nella nota “{}”
+{} ha premuto “{}” sul pin “{}”
 
 {} removed a reminder of {}’s: {}
 {} ha rimosso un promemoria per {}: {}
@@ -30656,8 +31411,388 @@ Oggetto
 Mail From
 Da
 
+Mail Forward
+Inoltra
+
 Mail To
 A
+
+Back to the Conversations
+Torna alle conversazioni
+
+Back to the Mail
+Torna alla posta
+
+Nothing unread
+Nessun messaggio non letto
+
+Every conversation has been read.
+Tutte le conversazioni sono state lette.
+
+Nothing starred
+Nessun messaggio speciale
+
+Star a conversation (S) to keep it here.
+Aggiungi una stella a una conversazione (S) per tenerla qui.
+
+Nothing snoozed
+Nessun messaggio posticipato
+
+Snooze a conversation (H) and it waits here until its time.
+Posticipa una conversazione (H). Resterà qui fino all’ora scelta.
+
+Nothing sent
+Nessun messaggio inviato
+
+What you send shows here.
+Qui vedrai i messaggi che invii.
+
+No drafts
+Nessuna bozza
+
+Messages you’re writing are kept here.
+Qui vengono conservati i messaggi che stai scrivendo.
+
+Nothing archived
+Nessun messaggio archiviato
+
+Archive a conversation (E) and it’s kept here.
+Archivia una conversazione (E) per conservarla qui.
+
+The trash is empty
+Il cestino è vuoto
+
+What you delete waits here before it goes for good.
+I messaggi eliminati restano qui finché non vengono cancellati definitivamente.
+
+This mailbox has no mail.
+Questa casella è vuota.
+
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+Mail eliminerà i messaggi selezionati dal cestino del server. Non potrai annullare questa azione.
+
+Mail stopped while sending. The message may have been sent.
+Mail si è fermato durante l’invio. Il messaggio potrebbe essere stato inviato.
+
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+Il messaggio potrebbe essere stato inviato. La connessione si è interrotta prima della conferma del server ({}). Controlla «Inviati» prima di inviarlo di nuovo.
+
+It wasn’t sent: {}
+Il messaggio non è stato inviato. {}
+
+It couldn’t be saved: {}
+Salvataggio non riuscito. {}
+
+This message couldn’t be read: {}
+Impossibile leggere il messaggio. {}
+
+{} couldn’t be read ({})
+Impossibile leggere {} ({})
+
+A message sent couldn’t be put in Sent: {}
+Impossibile archiviare un messaggio inviato in «Inviati». {}
+
+Message sent. What’s left of filing it is being done again ({}).
+Messaggio inviato. Mail riprova a completare l’archiviazione ({}).
+
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+Un messaggio inviato è ancora in «Bozze». Non è stato possibile rimuovere la copia locale ({}). Elimina la bozza senza inviare di nuovo il messaggio.
+
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+Impossibile spostare la copia sul server nel cestino. La bozza è stata conservata.
+
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+Impossibile salvare la bozza sul computer durante l’aggiornamento di Mail ({}). Salvala di nuovo.
+
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+La bozza è in «Bozze» sul server, ma il record locale non è stato aggiornato ({}). Salvala di nuovo.
+
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+Salvato solo su questo computer ({}). Al prossimo salvataggio Mail proverà a inserirlo in «Bozze» sul server.
+
+Who is it to? Type an address in To.
+Inserisci un indirizzo nel campo «A».
+
+Choose who it’s from in From.
+Scegli un account nel campo «Da».
+
+{} in {}: correct it, or take it out.
+{} in «{}». Correggi o rimuovi la voce.
+
+The account this was written from isn’t set up any more: choose one in From.
+L’account originale non è più configurato. Scegline un altro nel campo «Da».
+
+it isn’t from an account yet
+non è ancora stato scelto un account di invio
+
+the account isn’t set up any more
+l’account non è più configurato
+
+the account it was saved in isn’t set up any more
+l’account in cui era stata salvata la bozza non è più configurato
+
+this account isn’t set up for mail any more
+questo account non è più configurato per la posta
+
+this account isn’t set up for mail any more: choose another in From
+questo account non è più configurato per la posta. Scegline un altro nel campo «Da»
+
+this account isn’t set up for mail any more: nothing was sent
+questo account non è più configurato per la posta. Non è stato inviato nulla
+
+Its account isn’t set up any more. Nothing was sent.
+L’account non è più configurato. Non è stato inviato nulla.
+
+The original message is gone. Nothing was sent.
+Il messaggio originale non è più disponibile. Non è stato inviato nulla.
+
+its draft here couldn’t be let go of ({})
+impossibile rimuovere la bozza locale ({})
+
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+l’account del messaggio originale non è più configurato. Non è possibile inoltrare gli allegati
+
+Sent to {}
+Inviato a {}
+
+{}, but it couldn’t be filed in Sent: {}
+{}, ma non è stato possibile salvarlo in «Inviati». {}
+
+That conversation isn’t here any more.
+La conversazione non è più qui.
+
+That isn’t on its server yet: try again in a moment.
+Il messaggio non è ancora sul server. Riprova tra poco.
+
+where it went isn’t known yet: try again in a moment
+la destinazione non è ancora nota. Riprova tra poco
+
+{} has no {} mailbox.
+Nell’account «{}» manca la casella «{}».
+
+It couldn’t be taken back: {}
+Impossibile annullare la modifica. {}
+
+It couldn’t all be taken back: {}
+Non è stato possibile annullare tutte le modifiche. {}
+
+It couldn’t be done: {}
+Impossibile completare l’azione. {}
+
+It was so already: nothing changed
+Era già così. Nessuna modifica
+
+{} (what was done of it, Edit ▸ Undo takes back)
+{} (Usa Modifica ▸ Annulla per annullare i passaggi completati.)
+
+The servers couldn’t all be searched: {}
+Impossibile cercare su tutti i server. {}
+
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+Impossibile posticipare la conversazione. Senza Message-ID, Mail non può ritrovare i messaggi.
+
+To send mail, connect an account in Preferences ▸ Integrations.
+Per inviare messaggi, collega un account in Preferenze ▸ Integrazioni.
+
+Archive “{}”
+Archivia “{}”
+
+Ask about your mail
+Chiedi informazioni sulla tua posta
+
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+Fai qui le tue domande sulla posta. L’assistente riceve i dati salvati dei tuoi account e la conversazione aperta. Può preparare risposte e suggerire modifiche. Nulla viene inviato o modificato finché non premi il pulsante sulla scheda corrispondente.
+
+Dismissed: nothing was done.
+Proposta chiusa. Nessuna azione eseguita.
+
+Mark “{}” as read
+Segna “{}” come letto
+
+Mark “{}” as unread
+Segna “{}” come non letto
+
+Move “{}” to the Trash
+Sposta “{}” nel cestino
+
+Move “{}” to {}
+Sposta “{}” in “{}”
+
+Reply to all on “{}”
+Rispondi a tutti in “{}”
+
+Snooze “{}”
+Posticipa “{}”
+
+Star “{}”
+Aggiungi una stella a “{}”
+
+The assistant is off in Preferences ▸ AI ▸ Mail.
+L’assistente è disattivato in Preferenze ▸ IA ▸ Mail.
+
+Unstar “{}”
+Rimuovi la stella da “{}”
+
+Moved to the Trash
+Spostato nel cestino
+
+Marked as read
+Segnato come letto
+
+Marked as unread
+Segnato come non letto
+
+Unstarred
+Stella rimossa
+
+Moved
+Spostato
+
+Mark Read
+Segna come letto
+
+Mark Unread
+Segna come non letto
+
+Cc:
+Cc:
+
+Cc
+Cc
+
+Bcc:
+Ccn:
+
+Bcc
+Ccn
+
+Subject:
+Oggetto:
+
+Mail From:
+Da:
+
+Mail To:
+A:
+
+Cc {}
+Cc {}
+
+Get New Mail
+Scarica nuovi messaggi
+
+Next Conversation
+Conversazione successiva
+
+Previous Conversation
+Conversazione precedente
+
+Search the Servers
+Cerca sui server
+
+Show Every Message
+Mostra tutti i messaggi
+
+Show Mailboxes
+Mostra caselle
+
+Show Quoted Text
+Mostra testo citato
+
+Hide Quoted Text
+Nascondi testo citato
+
+Save Draft
+Salva bozza
+
+Choose an Account…
+Scegli un account…
+
+Save All…
+Salva tutto…
+
+(No Subject)
+(Nessun oggetto)
+
+(Nobody)
+(Nessuno)
+
+No mail accounts yet
+Nessun account di posta
+
+No unread mail
+Nessun messaggio non letto
+
+Mail: nothing unread.
+Mail: nessun messaggio non letto.
+
+Mail: {}: {}.
+Mail: {}. {}.
+
+Draft:
+Bozza:
+
+me
+io
+
+unread
+non letto
+
+{} · Draft
+{} · Bozza
+
+{}, unread
+{}, non letto
+
+{} (forwarded)
+{} (inoltrato)
+
+Saved “{}” in {}.
+«{}» salvato in {}.
+
+Saved {} attachments in {}.
+{} allegati salvati in {}.
+
+Message sent.
+Messaggio inviato.
+
+Searching the servers…
+Ricerca sui server…
+
+Searching the server…
+Ricerca sul server…
+
+Found on this computer and the server
+Su questo computer e sul server
+
+The servers found nothing more.
+I server non hanno trovato altro.
+
+Checking {}: {}…
+Verifica di {}: {}…
+
+Taken back
+Annullato
+
+{n} messages
+one: {n} messaggio
+other: {n} messaggi
+
+{n} attachments
+one: {n} allegato
+other: {n} allegati
+
+{n} found
+one: {n} risultato
+other: {n} risultati
+
+The servers found {n} messages.
+one: I server hanno trovato {n} messaggio.
+other: I server hanno trovato {n} messaggi.
+
+Delete {n} conversations for good?
+one: Eliminare definitivamente {n} conversazione?
+other: Eliminare definitivamente {n} conversazioni?
 
 nothing found
 nessun risultato
@@ -31366,7 +32501,7 @@ Whole hour {} PM
 {} PM
 
 The pin “{}” was changed {} times, last by {}
-La nota “{}” è stata modificata {} volte, l’ultima da {}
+Il pin “{}” è stato modificato {} volte, l’ultima da {}
 
 {} resolved “{}”
 {} ha risolto “{}”
@@ -31375,25 +32510,25 @@ La nota “{}” è stata modificata {} volte, l’ultima da {}
 {} ha riaperto “{}”
 
 {} removed the pin “{}”
-{} ha rimosso la nota “{}”
+{} ha rimosso il pin “{}”
 
 {} gave the pin “{}” to {} and removed the command set by {}
-{} ha ceduto la nota “{}” a {} e rimosso il comando di {}
+{} ha ceduto il pin “{}” a {} e rimosso il comando di {}
 
 {} removed the source of the pin “{}”
-{} ha rimosso la fonte della nota “{}”
+{} ha rimosso la fonte del pin “{}”
 
 {} set the pin “{}” to run “{}” every {} s in {}
-{} ha impostato la nota “{}” per eseguire “{}” ogni {} s in {}
+{} ha impostato il pin “{}” per eseguire “{}” ogni {} s in {}
 
 {} waits for your answer on the pin “{}”
-{} attende la tua risposta sulla nota “{}”
+{} attende la tua risposta sul pin “{}”
 
 {} waits for your approval of the pin “{}”
-{} attende la tua approvazione sulla nota “{}”
+{} attende la tua approvazione del pin “{}”
 
 {} asks you to look at the pin “{}”
-{} ti chiede di controllare la nota “{}”
+{} ti chiede di controllare il pin “{}”
 
 {} asks to use a tool
 {} chiede di usare uno strumento
@@ -31420,7 +32555,7 @@ Controlla con {}
 {} ha inviato un file
 
 {} changed a pin
-{} ha modificato una nota
+{} ha modificato un pin
 
 {} asked for your attention
 {} ha richiesto la tua attenzione
@@ -32210,6 +33345,51 @@ other: Sono attivi {n} programmi di un altro desktop
 {}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
 {}. Questi programmi rispondono a eventi di tastiera e alimentazione destinati a Olo. Alcuni occupano i dispositivi. Olo se ne occupa già e chiuderà i programmi superflui.
 
+Every Olo program runs the installed version
+Tutti i programmi di Olo usano la versione installata
+
+{} ({}), started by {}
+{} ({}), avviato da {}
+
+These commands started before the upgrade and will finish normally. New commands use the installed version.
+Questi comandi sono iniziati prima dell’aggiornamento e termineranno normalmente. I nuovi comandi useranno la versione installata.
+
+Olo programs still running an older version ({})
+Programmi Olo che usano ancora una versione precedente ({})
+
+The upgrade replaced these programs. Quit them so the session can start the installed versions.
+L’aggiornamento ha sostituito questi programmi. Chiudili per consentire alla sessione di avviare le versioni installate.
+
+Another program has Token Manager's port
+Un altro programma occupa la porta di Token Manager
+
+{} (PID {}) is using port {}. Claude Code and Codex cannot reach Token Manager. Quit the other program, then quit Token Manager in {}. The session restarts Token Manager.
+{} (PID {}) usa la porta {}. Claude Code e Codex non possono raggiungere Token Manager. Chiudi l’altro programma e poi Token Manager in {}. La sessione riavvierà Token Manager.
+
+Token Manager's gateway isn't running
+Il gateway di Token Manager non è in esecuzione
+
+Token Manager runs (PID {}) but does not listen on port {}. Restart it so Claude Code and Codex can reach it.
+Token Manager è in esecuzione (PID {}) ma non ascolta sulla porta {}. Riavvialo per consentire a Claude Code e Codex di raggiungerlo.
+
+Start It Again
+Riavvia
+
+Token Manager is running twice
+Token Manager è in esecuzione due volte
+
+Claude Code and Codex use Token Manager (PID {}). The extra copy (PID {}) cannot use the same port and shows no requests. Quit the extra copy. The session restarts it to monitor the active copy.
+Claude Code e Codex usano Token Manager (PID {}). La copia in più (PID {}) non può usare la stessa porta e non mostra richieste. Chiudila. La sessione la riavvierà per monitorare la copia attiva.
+
+Quit It
+Esci
+
+Token Manager serves Claude Code and Codex
+Token Manager risponde a Claude Code e Codex
+
+The gateway listens on port {} (PID {}).
+Il gateway ascolta sulla porta {} (PID {}).
+
 Quit Them
 Chiudi tutti
 
@@ -32467,6 +33647,9 @@ D-Bus avvia {}
 Programs' “Show in folder” can go nowhere
 “Mostra nella cartella” potrebbe non funzionare
 
+notes
+Note
+
 nothing answers it
 nessuno risponde
 
@@ -32527,6 +33710,36 @@ Il risparmio energetico USB lo sospende automaticamente (power/control è “{}�
 
 {} may be put to sleep
 {} può entrare in sospensione
+
+A Thunderbolt device
+Un dispositivo Thunderbolt
+
+Thunderbolt devices are let in
+I dispositivi Thunderbolt sono autorizzati
+
+All connected Thunderbolt devices are allowed ({}).
+Tutti i dispositivi Thunderbolt collegati sono autorizzati ({}).
+
+{} is plugged in but not allowed
+In attesa di autorizzazione ({})
+
+Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them.
+Dock, schermi e unità Thunderbolt richiedono il tuo permesso. Autorizza solo i dispositivi che riconosci. Olo ricorderà la scelta e li autorizzerà automaticamente al prossimo collegamento.
+
+Allow It
+Autorizza
+
+The Thunderbolt 5 ports' USB is kept awake
+Il controller USB delle porte Thunderbolt 5 rimane attivo
+
+The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection.
+La regola 75-olo-thunderbolt-usb.rules si applica a ogni avvio. Ricollega il dispositivo USB 2 alla porta Thunderbolt 5. Se ora funziona, il controller in sospensione potrebbe non aver rilevato il collegamento.
+
+A USB 2 device in a Thunderbolt 5 port may go unseen
+Una porta Thunderbolt 5 potrebbe non rilevare un dispositivo USB 2
+
+Try another USB-C port. The USB controller for Thunderbolt 5 may miss a connection while asleep. To test this, keep it awake now and at every start, then reconnect the device. This uses a little more power. Olo Doctor can let it sleep again.
+Prova un’altra porta USB-C. Il controller USB di Thunderbolt 5 in sospensione potrebbe non rilevare un collegamento. Per verificarlo, tienilo attivo ora e a ogni avvio, poi ricollega il dispositivo. Questo consuma un po’ più di energia. In Olo Doctor puoi ripristinare la sospensione.
 
 Keep It Awake
 Mantieni attivo
@@ -33553,6 +34766,33 @@ Proteggi i tasti
 Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
 Gli eventi ripetuti del controller integrato del portatile possono ritardare la risposta dei tasti della luminosità, gli aggiornamenti della carica e il rilevamento USB-C. Un ThinkPad P1 segnalava il caricabatterie 23 volte al secondo. Olo compila olo_ec_storm per questo kernel e lo carica a ogni avvio. Mentre gestisce il primo evento, il modulo conta le ripetizioni e lascia passare gli altri eventi.
 
+TCP sends with BBRv3
+TCP invia dati con BBRv3
+
+New connections use this kernel's own bbr, which is BBRv3.
+Le nuove connessioni usano il bbr incluso nel kernel, che è BBRv3.
+
+New connections use bbr3, the BBRv3 module that comes with this kernel.
+Le nuove connessioni usano bbr3, il modulo BBRv3 incluso in questo kernel.
+
+New connections use bbr3. Olo built the module for this kernel and loads it at every start.
+Le nuove connessioni usano bbr3. Olo ha compilato il modulo per questo kernel e lo carica a ogni avvio.
+
+The module has yet to pass its self-check on the {} kernel series.
+Il modulo non ha ancora superato l’autotest sulla serie {} del kernel.
+
+TCP sends with BBRv3 only until the next start
+TCP userà BBRv3 solo fino al prossimo avvio
+
+New connections use BBRv3 ({}). The startup service is missing or out of date.
+Le nuove connessioni usano BBRv3 ({}). Il servizio di avvio manca o è obsoleto.
+
+Olo can install the current service to select BBRv3 at every start.
+Olo può installare la versione aggiornata del servizio per selezionare BBRv3 a ogni avvio.
+
+Olo cannot install the service because olo-bbr3 is missing.
+Olo non può installare il servizio perché manca olo-bbr3.
+
 TCP could send with BBRv3
 TCP potrebbe inviare dati con BBRv3
 
@@ -33943,6 +35183,9 @@ Informazioni su Browser
 
 About Olo Desktop…
 Informazioni su Olo Desktop…
+
+Part of Olo Desktop, version {}.
+Fa parte di Olo Desktop, versione {}.
 
 Add Bookmark
 Aggiungi segnalibro
@@ -36606,6 +37849,9 @@ Scegli quando chiedere la password.
 128 MB
 128 MB
 
+1Password takes tags in plain letters, digits and punctuation only (no accents or emoji).
+1Password accetta nei tag solo lettere non accentate, cifre e segni di punteggiatura. Le emoji non sono ammesse.
+
 2 GB
 2 GB
 
@@ -36854,6 +38100,96 @@ Codex invia solo alcune richieste per la revisione. Può eseguire altri comandi 
 
 Customize Agent Program
 Personalizza programma agente
+
+Outlines
+Contorni
+
+Highlight
+Evidenziazione
+
+Highlighted Text
+Testo evidenziato
+
+Window Tab
+Scheda della finestra
+
+Tab Title
+Titolo della scheda
+
+Tooltips
+Suggerimenti
+
+Progress
+Avanzamento
+
+Success
+Esito positivo
+
+Failure
+Errore
+
+Notification Dot
+Punto di notifica
+
+Waiting Dot
+Punto di attesa
+
+{}, changed
+{}, con modifiche
+
+Restore {} Defaults
+Ripristina le impostazioni di {}
+
+Window, toolbar and menu backgrounds.
+Sfondo di finestre, barre degli strumenti e menu.
+
+Text throughout the desktop.
+Testo in tutto il desktop.
+
+Backgrounds in documents, lists and Terminal.
+Sfondo di documenti, elenchi e Terminal.
+
+Button and field backgrounds.
+Sfondo di pulsanti e campi.
+
+Borders around buttons, fields and lists.
+Bordi di pulsanti, campi ed elenchi.
+
+Selections, highlighted menu items and default buttons.
+Selezioni, voci di menu evidenziate e pulsanti predefiniti.
+
+Text on a highlighted background.
+Testo su sfondo evidenziato.
+
+Keyboard focus, links and the text cursor.
+Focus della tastiera, collegamenti e cursore del testo.
+
+The active window’s tab.
+Scheda della finestra attiva.
+
+The title on the active window’s tab.
+Titolo sulla scheda della finestra attiva.
+
+Tooltip backgrounds.
+Sfondo dei suggerimenti.
+
+Progress bars.
+Barre di avanzamento.
+
+Successful operations.
+Operazioni riuscite.
+
+Failed operations.
+Operazioni non riuscite.
+
+Warning messages.
+Messaggi di avviso.
+
+Deskbar marks apps that have notifications with this dot.
+Deskbar indica con questo punto le app con notifiche.
+
+Deskbar marks apps that have unread or pending items with this dot.
+Deskbar indica con questo punto le app con elementi da leggere o in attesa.
 
 Customize {}
 Personalizza {}
@@ -40042,6 +41378,9 @@ Impossibile scrivere il file ({}).
 Untitled
 Senza titolo
 
+Untitled Passwords item {}
+{} (senza titolo)
+
 Untitled {}
 Senza titolo {}
 
@@ -40320,8 +41659,8 @@ Impossibile disconnettere.
 {} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
 {} potrebbero essere ancora nella cartella di {}. Per rimuovere tutti i file incollati lì, apri {} e scegli {}.
 
-{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
-{} potrebbero essere ancora nella cartella di {}: Agente ▸ Rimuovi file incollati… li rimuove.
+{} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+Nella cartella di {1} potrebbero esserci ancora {0}. Se scegli “{2}” per quell’agente, Armada ti chiede se vuoi rimuovere tutti i file incollati in quella cartella.
 
 {} is using this computer
 {} sta usando questo computer
@@ -41118,6 +42457,9 @@ Nel menu O della Deskbar scegli “App OTalk”. Per creare la tua app, scegli �
 Close all OTalk windows before turning off OTalk.
 Chiudi tutte le finestre di OTalk prima di disattivarlo.
 
+Copied the {}. It leaves the clipboard in {} seconds.
+{} copiato. Verrà cancellato dagli appunti tra {} secondi.
+
 Copied to the clipboard
 Copiato negli appunti
 
@@ -41150,6 +42492,66 @@ Prima acquisisci un’istantanea.
 
 Taking a screenshot…
 Acquisizione dello schermo…
+
+Capture active window
+Acquisisci la finestra attiva
+
+Include window border
+Includi il bordo della finestra
+
+Include mouse pointer
+Includi il puntatore del mouse
+
+PNG image
+Immagine PNG
+
+JPEG image
+Immagine JPEG
+
+BMP image
+Immagine BMP
+
+TIFF image
+Immagine TIFF
+
+WebP image
+Immagine WebP
+
+Discarding…
+Eliminazione…
+
+Dismiss
+Chiudi
+
+Couldn’t take a screenshot.
+Impossibile acquisire la schermata.
+
+Couldn’t save the screenshot.
+Impossibile salvare la schermata.
+
+Couldn’t copy the screenshot.
+Impossibile copiare la schermata.
+
+Settings changed. Recording is still paused.
+Impostazioni modificate. Registrazione in pausa.
+
+Settings changed. Recording continues.
+Impostazioni modificate. La registrazione continua.
+
+Allow Keyboard Shortcuts?
+Consentire le scorciatoie da tastiera?
+
+“{}” wants these shortcuts to work even when you’re using another app.
+«{}» chiede di usare queste scorciatoie anche mentre usi un’altra app.
+
+An app wants these shortcuts to work even when you’re using another app.
+Un’app chiede di usare queste scorciatoie anche mentre usi un’altra app.
+
+Keys in use
+Tasti già in uso
+
+No keys
+Nessun tasto
 
 0 for a free port
 0 per una porta libera
@@ -41405,6 +42807,9 @@ Caratteri di riserva
 
 File Browser
 Browser dei file
+
+Fill in the address fields for “{}”.
+Compila i campi dell’indirizzo per “{}”.
 
 Fill the tab strip
 Riempi la barra delle schede
@@ -43266,6 +44671,9 @@ Stacca
 Edit the prompt before you insert it.
 Modifica il prompt prima di inserirlo.
 
+Enter a month and year in “{}”, such as 08/2029.
+Inserisci mese e anno in “{}”, ad esempio 08/2029.
+
 Enter a name and describe what the app should do.
 Inserisci un nome e descrivi cosa deve fare l’app.
 
@@ -44109,6 +45517,9 @@ Attiva o disattiva la modalità copia
 Enter a URL.
 Inserisci un URL.
 
+Enter a date in “{}”, such as 2029-08-31.
+Inserisci una data in “{}”, ad esempio 2029-08-31.
+
 Enter a folder and a name prefix.
 Inserisci una cartella e l’inizio di un nome.
 
@@ -44603,6 +46014,24 @@ Ripristina…
 
 Reading {}’s settings…
 Lettura delle impostazioni di {}…
+
+tabs in a session
+schede per sessione
+
+panes in a tab
+riquadri per scheda
+
+sessions
+sessioni
+
+blocks in all
+blocchi totali
+
+open files
+file aperti
+
+open files at start
+file aperti all’avvio
 
 Olo Rex Client sets this as {}:
 Olo Rex Client imposta questo valore come {}:
@@ -47181,9 +48610,6 @@ Scartare la query non salvata di questa scheda?
 Discretionary ligatures
 Legature facoltative
 
-Dismiss
-Chiudi
-
 Distraction-Free Mode
 Modalità senza distrazioni
 
@@ -47600,9 +49026,6 @@ Nascondi pannelli
 
 Hide Rows
 Nascondi righe
-
-Highlight
-Evidenziazione
 
 Highlight Whole Words
 Evidenzia parole intere
@@ -50633,20 +52056,11 @@ Mostra regole…
 Rule for Control
 Regola del controllo
 
-Can’t divide by zero
-Divisione per zero
-
 Expression is nested too deeply
 Troppi livelli di annidamento
 
 Expression is too long
 Espressione troppo lunga
-
-Missing )
-Manca “)”
-
-Unexpected “{}”
-Simbolo “{}” imprevisto
 
 Personal server
 Personale

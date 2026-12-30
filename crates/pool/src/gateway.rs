@@ -6581,6 +6581,7 @@ fn reauth_locked(p: &mut Pool, id: &str, credential: Credential, discard: bool, 
         _ => None,
     };
     let prior = p.saved.credentials.get(id);
+    let identical = prior == Some(&credential);
     let changed_sign_in = prior.is_some_and(|c| !same_sign_in(c, &credential));
     let same_id = same_known(prior.and_then(|c| c.account_id.as_deref()), credential.account_id.as_deref());
     let a = p.account_mut(id)?;
@@ -6620,8 +6621,11 @@ fn reauth_locked(p: &mut Pool, id: &str, credential: Credential, discard: bool, 
         new_identity(p, id);
     }
     let a = p.account_mut(id)?;
-    // (A sign-in made anew: `Account::login`.)
-    a.login = crate::model::next_login(a.login);
+    // An exact reimport can correct the organization while the retiring
+    // copy renews this sign-in. Keep its login so that renewal still applies.
+    if !identical || was != a.email || discard || a.kept_on.is_some() {
+        a.login = crate::model::next_login(a.login);
+    }
     // (Signed in anew here: this pool's own from now on, whichever pool
     // kept the one before. Nothing waits on that pool: a build from before
     // held this account's reset claims until the old keeper had taken the
@@ -7784,6 +7788,62 @@ mod tests {
         assert!(!s.pool.lock().unwrap().usable(&Account::new("a".into(), "Work".into(), Provider::Claude)), "chosen with the vault shut");
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         assert!(rt.block_on(s.renewed("a", Provider::Claude)).is_err(), "lent with the vault shut");
+    }
+
+    #[test]
+    fn an_exact_reimport_keeps_the_previous_copys_renewal_and_the_corrected_organization() {
+        let dir = crate::test_dir::new("pool-");
+        let path = dir.path().join("pool.vault");
+        let disk = Store::with_key(path.clone(), [7; 32]);
+        let mut saved = Saved::default();
+        for id in ["access", "refresh", "workspace", "owner", "same"] {
+            let workspace = id == "workspace";
+            let mut row = Account::new(id.into(), id.into(), if workspace { Provider::Codex } else { Provider::Claude });
+            row.login = 1;
+            row.email = Some(format!("{id}@example.invalid"));
+            row.org = (!workspace).then(|| "old".into());
+            saved.accounts.push(row);
+            let prior = Credential { access: id.into(), refresh: Some(format!("r-{id}")), expires_at: Some(now() + 3600), account_id: workspace.then(|| "old".into()) };
+            saved.credentials.insert(id.into(), prior);
+        }
+        disk.save(&saved).unwrap();
+        // Use only this private store. In-memory fixtures never read
+        // or remove a real client's capture.
+        let next = Shared::new(saved.clone(), None, Upstreams::fake("http://127.0.0.1:0"), || {});
+        *next.store.lock().unwrap() = Some(Store::with_key(path, [7; 32]));
+        let old = crate::drain::Drain::default();
+        next.drain.took_over_from(old.finishing().unwrap());
+        old.retire();
+        let writing = crate::store::lock_at(&disk.lock_path()).unwrap();
+        let mut expected = Vec::new();
+        for row in &saved.accounts {
+            let id = row.id.as_str();
+            let prior = &saved.credentials[id];
+            let rotated = Credential { access: format!("renewed-{id}"), refresh: Some(format!("second-{id}")), ..prior.clone() };
+            let mut incoming = prior.clone();
+            let mut said = SignedInAs { email: row.email.clone(), org: row.org.clone(), separate: true, ..Default::default() };
+            match id {
+                "access" => incoming.access = "different".into(),
+                "refresh" => incoming.refresh = Some("different".into()),
+                "workspace" => incoming.account_id = Some("different".into()),
+                "owner" => said.email = Some("other@example.invalid".into()),
+                "same" => said.org = Some("corrected".into()),
+                _ => unreachable!(),
+            }
+            next.take_sign_in(Some(id), row.clone(), incoming.clone(), said, |_| true).unwrap().unwrap();
+            assert!(disk.put_credential(id, prior, &rotated, row.login).unwrap());
+            expected.push((id, if id == "same" { rotated } else { incoming }));
+        }
+        old.finished();
+        drop(writing);
+        next.keep(HANG_GUARD).unwrap();
+        for committed in [disk.read().unwrap(), next.snapshot().saved] {
+            let row = committed.accounts.iter().find(|a| a.id == "same").unwrap();
+            assert_eq!(row.org.as_deref(), Some("corrected"));
+            for (id, credential) in &expected {
+                assert_eq!(&committed.credentials[*id], credential, "wrong sign-in after handover for {id}");
+            }
+        }
     }
 
     async fn last_renewal(read_first: bool) {

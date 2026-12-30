@@ -12,10 +12,11 @@ class WatcherTest(unittest.TestCase):
         # Run the watcher in the foreground so the test can wait for it.
         # The private guest folders have no machine, disk or pidfile.
         driver = r"""
-import os, runpy, select, sys
+import errno, os, runpy, select, subprocess, sys
 from pathlib import Path
 watch = runpy.run_path(sys.argv[1])["goes_with"]
 case = sys.argv[2]
+owner = os.getpid()
 vm = Path("demo")
 def create():
     vm.mkdir()
@@ -36,6 +37,16 @@ if case == "owner alive":
         vm.rename("moved")
         return wait(read, write, errors, 2)
     select.select = ready
+elif case == "older exit":
+    child = subprocess.Popen(["/bin/true"], env={})
+    owner = child.pid
+    native_open = os.pidfd_open
+    def reaped(pid):
+        os.pidfd_open = native_open
+        if pid != owner or child.wait(timeout=2) != 0:
+            raise AssertionError("wrong private owner")
+        raise OSError(errno.EINVAL, "reaped")
+    os.pidfd_open = reaped
 else:
     def gone(pid):
         raise ProcessLookupError()
@@ -47,15 +58,15 @@ else:
             create()
             launch(program, args)
         os.execv = replace
-watch("demo", os.getpid())
+watch("demo", owner)
 """
         tool = Path(__file__).resolve().parents[1] / "dev/armada-vm"
-        for case in ("owner alive", "owner gone", "name reused"):
+        for case in ("owner alive", "owner gone", "older exit", "name reused"):
             with self.subTest(case=case), tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
                 env = dict(HOME=tmp, PATH=tmp, TMPDIR=tmp, OLO_ARMADA_VM_ROOT=tmp)
                 result = subprocess.run([sys.executable, "-IB", "-c", driver, tool, case], env=env, cwd=tmp, timeout=6)
                 self.assertEqual(result.returncode, 0)
-                self.assertEqual((Path(tmp) / "moved").is_dir(), case != "owner gone")
+                self.assertEqual((Path(tmp) / "moved").is_dir(), case not in ("owner gone", "older exit"))
                 self.assertEqual((Path(tmp) / "demo").is_dir(), case == "name reused")
 
 

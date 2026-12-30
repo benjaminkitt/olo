@@ -458,7 +458,7 @@ mod tests {
     use olo_armada_proto::{AgentManifest, AuthLevel, CallerContext, CliKind, Request, ResponseData, RpcEnvelope, RpcReply, UserIdentity};
 
     use super::super::ArmadaEngine;
-    use super::super::tests::{agent_caller, ask, project, test_engine, until};
+    use super::super::tests::{agent_caller, ask, pin_owner_at_prompt, project, test_engine, until};
 
     fn person(handle: &str) -> CallerContext {
         let user = UserIdentity { handle: handle.into(), email: String::new(), display_name: handle.into(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
@@ -780,20 +780,12 @@ mod tests {
     /// comment meanwhile was said to be waiting for it for good.)
     #[test]
     fn a_comment_is_typed_to_a_running_agent_while_other_pins_are_written() {
-        use std::os::unix::fs::PermissionsExt;
         use std::time::Duration;
         // (Ends a broken run, which would wait for good.)
         const HANG: Duration = Duration::from_secs(75);
         let (eng, dir): (Arc<ArmadaEngine>, _) = test_engine();
         project(&eng, "site");
-        let fake = dir.join("fake-pi");
-        std::fs::write(&fake, "#!/bin/sh\nwhile IFS= read -r line; do echo \"got<$line>\"; done\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        eng.agy_auth.override_cli(CliKind::Pi, fake);
-        let owner = AgentManifest::minimal("site", "b-run", CliKind::Pi, dir.to_str().unwrap());
-        let started = eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest: owner, start_now: true } });
-        assert!(started.ok, "{:?}", started.error);
-        let sess = eng.ptys.get("site", "b-run").expect("the agent runs");
+        let sess = pin_owner_at_prompt(&eng, "site", &dir);
         let run = agent_caller(&eng, "site", "b-run");
         for name in ["plan", "notes"] {
             let view = serde_json::json!({ "type": "text", "text": "{{n}}" });

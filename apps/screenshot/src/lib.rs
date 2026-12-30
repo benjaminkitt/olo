@@ -58,7 +58,8 @@ use olo_kit::{
     metrics as m, point, px,
     save_folder::{self, FolderMenu, Picked},
     size, style, theme,
-    widgets::{Button, CheckBox, MenuField, StringView, TextControl, TextField, TextFieldEvent, button_width, open_alert, separator, text_field},
+    widgets::{Button, CheckBox, MenuField, StringView, TextControl, TextField, TextFieldEvent, button_width, divider_for, open_alert, separator, text_field},
+    words::tr,
 };
 use serde::{Deserialize, Serialize};
 
@@ -77,8 +78,6 @@ const PREVIEW_OVER_LEAST: f32 = 120.0;
 /// A screen's shape, before a picture's taken (16 by 10).
 const DEFAULT_ASPECT: f32 = 1.6;
 const PREVIEW_OVER_MOST: f32 = 260.0;
-/// Labels' column in the form.
-const DIVIDER: f32 = 66.0;
 /// The least room the form takes beside the preview (its fields a
 /// popup's longest choice wide): narrower, the preview goes over it.
 const FORM_LEAST: f32 = 214.0;
@@ -724,7 +723,7 @@ impl Screenshot {
         let (encoder, codec) = (self.options.recordings.encoder.clone(), self.options.recordings.codec.clone());
         cx.work(
             move || {
-                let failed = |why: String| format!("Couldn't start recording.\n\n{why}");
+                let failed = |why: String| format!("{}\n\n{why}", tr("Couldn’t start the recorder."));
                 // (It may have begun since the menu was opened, from an agent
                 // or by the shortcut. The recorder would refuse too, but only
                 // to its standard error, with our window gone.)
@@ -885,7 +884,7 @@ impl View for Screenshot {
                         self.shot = Some(shot);
                         self.taken += 1;
                     }
-                    Err(e) => self.show_error(format!("Couldn't take a screenshot.\n\n{e}"), cx),
+                    Err(e) => self.show_error(format!("{}\n\n{e}", tr("Couldn’t take a screenshot.")), cx),
                 }
             }
             Msg::Preview(taken, size, image) => {
@@ -939,7 +938,7 @@ impl View for Screenshot {
                             olo_kit::quit();
                         });
                     }
-                    Err(e) => self.show_error(format!("Couldn't save the screenshot.\n\n{e}"), cx),
+                    Err(e) => self.show_error(format!("{}\n\n{e}", tr("Couldn’t save the screenshot.")), cx),
                 }
             }
             Msg::Copied(r) => {
@@ -949,7 +948,7 @@ impl View for Screenshot {
                         clipboard::write(ClipboardItem::from_entries(vec![ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, png))]));
                         self.note = "Copied to the clipboard".into();
                     }
-                    Err(e) => self.show_error(format!("Couldn't copy the screenshot.\n\n{e}"), cx),
+                    Err(e) => self.show_error(format!("{}\n\n{e}", tr("Couldn’t copy the screenshot.")), cx),
                 }
             }
             Msg::Recording(Ok(())) => {
@@ -1014,9 +1013,9 @@ impl View for Screenshot {
         let preview = self.shown_preview();
         let missing = self.settings.folder.as_ref().filter(|d| **d != self.folder && self.busy.is_none());
         let caption = match (self.busy, missing, &self.shot) {
-            (Some(Busy::Taking), _, _) => "Taking a screenshot…".to_owned(),
-            (Some(Busy::Saving), _, _) => "Saving…".to_owned(),
-            (Some(Busy::Copying), _, _) => "Copying…".to_owned(),
+            (Some(Busy::Taking), _, _) => tr("Taking a screenshot…").to_owned(),
+            (Some(Busy::Saving), _, _) => tr("Saving…").to_owned(),
+            (Some(Busy::Copying), _, _) => tr("Copying…").to_owned(),
             (None, Some(dir), _) => olo_kit::tr!("The folder “{}” can’t be found.", self.usual.name(dir)),
             (None, None, _) if !self.note.is_empty() => self.note.clone(),
             (None, None, Some(s)) => olo_kit::tr!("{} × {} pixels", s.image.width(), s.image.height()),
@@ -1064,6 +1063,7 @@ impl View for Screenshot {
         // Folder….
         let folders = FolderMenu::new(Some(&self.folder), &self.folder, &self.usual, save_folder::PICTURE_FOLDERS);
         let (fx, fw) = (l.form_x, l.form_w);
+        let divider = divider_for(&["Delay:", "Name:", "Format:", "Save in:"]);
         let form = div()
             .child(at(fx, rows[0].0, fw).child(check("Capture active window", self.settings.window, true, |s, v| s.window = v)))
             .child(at(fx, rows[1].0, fw).child(check("Include window border", self.settings.border, self.settings.window, |s, v| s.border = v)))
@@ -1073,16 +1073,16 @@ impl View for Screenshot {
                     .flex()
                     .items_center()
                     .gap(px(m::LABEL_GAP))
-                    .child(TextControl::new(cx, &self.delay).label("Delay:").divider(DIVIDER).width(DIVIDER + 44.0))
+                    .child(TextControl::new(cx, &self.delay).label("Delay:").divider(divider).width(divider + 44.0))
                     .child(StringView::new("seconds")),
             )
             .child(at(fx, rows[4].0, fw).child(separator()))
-            .child(at(fx, rows[5].0, fw).child(TextControl::new(cx, &self.name).label("Name:").divider(DIVIDER).width(fw)))
-            .child(at(fx, rows[6].0, fw).child(MenuField::new("format", labels, fi).label("Save as:").divider(DIVIDER).width(fw).on_change(cx.listener(|s: &mut Screenshot, i: &usize, cx| {
+            .child(at(fx, rows[5].0, fw).child(TextControl::new(cx, &self.name).label("Name:").divider(divider).width(fw)))
+            .child(at(fx, rows[6].0, fw).child(MenuField::new("format", labels, fi).label("Format:").divider(divider).width(fw).on_change(cx.listener(|s: &mut Screenshot, i: &usize, cx| {
                 s.settings.format = Format::ALL[*i];
                 s.settings_changed(cx);
             }))))
-            .child(at(fx, rows[7].0, fw).child(folders.field("folder").label("Save in:").divider(DIVIDER).width(fw).on_change(cx.listener(move |s: &mut Screenshot, i: &usize, cx| {
+            .child(at(fx, rows[7].0, fw).child(folders.field("folder").label("Save in:").divider(divider).width(fw).on_change(cx.listener(move |s: &mut Screenshot, i: &usize, cx| {
                 match folders.picked(*i) {
                     Picked::Folder(f) => cx.send(Msg::Folder(f)),
                     Picked::Choose => s.choose_folder(cx),
@@ -1377,11 +1377,11 @@ fn sound_parts(sound: &str) -> (bool, bool) {
 mod tests {
     use super::*;
 
-    fn private_window() -> bool {
+    fn private_window(language: &str) -> bool {
         let mut scratch = None;
         olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
             let home = scratch.insert(crate::test_dir::new("screenshot-folder.")).path();
-            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", "en");
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", language).env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
         })
         .is_none()
     }
@@ -1389,7 +1389,7 @@ mod tests {
     #[test]
     fn the_preview_aligns_with_the_buttons_when_its_caption_meets_a_form_row() {
         use olo_kit::lint::{Lint, drawn, until_drawn};
-        if !private_window() {
+        if !private_window("en") {
             return;
         }
         let _lint = Lint::new();
@@ -1397,7 +1397,7 @@ mod tests {
         let mut windows = Vec::new();
         for width in [WIDTH, 349.0] {
             // The 2208 × 1600 display's aspect puts the caption just
-            // below Save as. The picture itself can fill the column.
+            // below Format. The picture itself can fill the column.
             let shot = Shot { png: capture::home().join("synthetic.png"), image: Arc::new(image::RgbaImage::new(690, 500)) };
             let first = First::new(Settings::default(), Ok(shot), None);
             let mut options = WindowOptions::new("Screenshot", width, 400.0);
@@ -1430,9 +1430,25 @@ mod tests {
     }
 
     #[test]
+    fn the_image_format_has_its_own_label_in_japanese() {
+        if !private_window("ja") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let settings = Settings { format: Format::Jpeg, ..Settings::default() };
+        let shot = Shot { png: capture::home().join("synthetic.png"), image: Arc::new(image::RgbaImage::new(64, 48)) };
+        let first = First::new(settings, Ok(shot), Some("Sunrise".into()));
+        let window = olo_kit::open_window(WindowOptions::new("Screenshot", WIDTH, 400.0), move |cx| Screenshot::new(first, std::sync::mpsc::channel().0, cx));
+        let fields = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "ComboBox").map(|n| (n.name, n.value)).collect::<Vec<_>>());
+        window.close();
+        assert!(fields.iter().any(|(name, _)| name.as_deref() == Some("保存先")), "{fields:?}");
+        assert!(fields.iter().any(|(name, value)| name.as_deref() == Some("形式") && value.as_deref() == Some("JPEG画像")), "{fields:?}");
+    }
+
+    #[test]
     fn save_folder_follows_the_choice_when_it_disappears_and_returns() {
         use olo_kit::lint::{Lint, until_drawn};
-        if !private_window() {
+        if !private_window("en") {
             return;
         }
         let _lint = Lint::new();

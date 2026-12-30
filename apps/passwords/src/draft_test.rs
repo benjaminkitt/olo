@@ -96,7 +96,7 @@ impl Held {
     fn refuses(&self) {
         let mut a = app();
         for (_, job) in self.asked.try_iter() {
-            if let Job::Put { editor: Some(editor), .. } | Job::Create { editor: Some(editor), .. } = job {
+            if let Job::Put { editor: Some(editor), .. } | Job::Create { editor: Some((editor, _)), .. } = job {
                 a.apply_reply(Reply::NotSaved { editor, message: "The disk is full.".into() });
             }
         }
@@ -178,6 +178,78 @@ fn status(a: &Passwords) -> String {
 fn stored(a: &Passwords, id: &str) -> (String, String) {
     let item = &a.details[id];
     (item.field("password").unwrap().value.clone(), item.notes.clone())
+}
+
+#[test]
+fn a_german_window_names_the_fields_that_could_not_be_copied() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let id = new_login(&main, "Login", "first");
+    olo_kit::words::set("de");
+    clipboard::headless_refuse(true);
+    let failures = ["username", "password", "reference", "website"].map(|kind| {
+        {
+            let mut a = app();
+            a.status.clear();
+            if kind == "website" {
+                a.copy_field(&id, "url:https://sample.example");
+            } else {
+                a.command(&format!("copy:{kind}"));
+            }
+        }
+        until(&main, "the refused copy", |a| !status(a).is_empty());
+        status(&app())
+    });
+    clipboard::headless_refuse(false);
+    assert_eq!(failures, ["Benutzername", "Passwort", "Referenz", "Website"].map(|noun| format!("„{noun}“ konnte nicht kopiert werden: eine andere App wurde verwendet.")));
+}
+
+#[test]
+fn a_german_window_explains_a_refused_save_and_names_an_untitled_login() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 750]) else { return };
+    olo_kit::words::set("de");
+    let (tags, date) = {
+        let mut a = app();
+        a.command("new:Login");
+        draft(&mut a, |e| e.tags = "Café".into());
+        a.save_editor();
+        let tags = a.editor.as_ref().unwrap().error.clone().unwrap();
+        a.add_edit_field(ItemFieldType::Date, None);
+        draft(&mut a, |e| {
+            e.tags = "Work".into();
+            let date = e.fields.iter_mut().find(|f| f.kind == ItemFieldType::Date).unwrap();
+            date.label = "Expires On".into();
+            date.value = "tomorrow".into();
+        });
+        a.save_editor();
+        let date = a.editor.as_ref().unwrap().error.clone().unwrap();
+        draft(&mut a, |e| e.fields.iter_mut().find(|f| f.kind == ItemFieldType::Date).unwrap().value = "2029-08-31".into());
+        a.save_editor();
+        (tags, date)
+    };
+    until(&main, "the login saved", |a| a.editor.is_none() && a.items.len() == 1 && a.details.contains_key(&a.items[0].id));
+    let a = app();
+    let saved = &a.details[&a.items[0].id];
+    assert_eq!(saved.tags, ["Work"]);
+    assert!(saved.fields.iter().any(|f| f.title == "Expires On" && f.value == "2029-08-31"));
+    assert_eq!(
+        [tags.as_str(), date.as_str(), &saved.title],
+        ["1Password erlaubt in Schlagwörtern keine Akzente oder Emoji.", "Geben Sie für „Expires On“ ein Datum ein, zum Beispiel 2029-08-31.", "Anmeldung (ohne Titel)",]
+    );
+    let id = saved.id.clone();
+    drop(a);
+
+    // Once saved, the title belongs to the login. Changing the
+    // language and saving another field must keep the original title.
+    olo_kit::words::set("en");
+    {
+        let mut a = app();
+        edit(&mut a, &id, |e| e.notes = "Later".into());
+        a.save_editor();
+    }
+    until(&main, "the note saved in English", |a| a.editor.is_none());
+    let a = app();
+    assert_eq!(a.details[&id].notes, "Later");
+    assert_eq!(a.details[&id].title, "Anmeldung (ohne Titel)");
 }
 
 #[test]
@@ -1667,6 +1739,64 @@ fn undo_of_a_save_brings_back_nothing_taken_out_since() {
     until(&main, "the item moved", move |a| a.editor.is_none() && vault_of(a).as_deref() == Some("two"));
     app().command("undo");
     until(&main, "the item moved back", move |a| vault_of(a).as_deref() == Some("one"));
+}
+
+#[test]
+fn retrying_add_after_a_lost_reply_keeps_the_first_id() {
+    retry_after_lost_reply(false);
+}
+
+#[test]
+fn retrying_add_after_a_lost_reply_and_a_sync_does_not_recreate_the_login() {
+    retry_after_lost_reply(true);
+}
+
+fn retry_after_lost_reply(sync: bool) {
+    let Some(main) = start_under_password(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    app().command("new:Login");
+    draft(&mut app(), |e| e.title = "travel".into());
+    // The worker commits the Add, but the window misses that answer
+    // and hears only that the save could not be confirmed.
+    let held = Held::new();
+    app().save_editor();
+    let (generation, add) = held.asked.try_iter().find(|(_, j)| matches!(j, Job::Create { .. })).unwrap();
+    held.worker.send((generation + 1, add)).unwrap();
+    held.let_go();
+    {
+        let mut a = app();
+        let editor = a.editor.as_ref().unwrap().number;
+        a.apply_reply(Reply::NotSaved { editor, message: "Save unconfirmed".into() });
+        a.store.send(Job::SyncDone(Ok(sync::Report::default())));
+    }
+    until(&main, "the installed login", |a| a.items.len() == 1);
+    let first = app().items[0].clone();
+    if sync {
+        let mut current = item("travel", ItemCategory::Login, vec![]);
+        current.id = first.id.clone();
+        current.vault_id = first.vault_id.clone();
+        let moved = sync_reusing(current, ItemState::Active, "Unrelated");
+        app().store.send(moved);
+        until(&main, "the sync that reused the first ID", |a| a.items.len() == 2);
+    }
+    draft(&mut app(), |e| e.notes = "second".into());
+    {
+        let mut a = app();
+        a.do_lock();
+        unlock(&mut a);
+    }
+    until(&main, "the draft restored", |a| a.conn == Conn::Ready && !a.loading && a.editor.is_some());
+    app().save_editor();
+    until(&main, "the answer to the retried Add", |a| a.editor.as_ref().is_none_or(|e| e.saving.is_none()));
+    let a = app();
+    assert_eq!(a.items.iter().filter(|i| i.title == "travel").count(), 1, "Add created a second login");
+    if sync {
+        assert_eq!(a.overview(&first.id).unwrap().title, "Unrelated");
+        assert_eq!(a.overview("synced-travel").unwrap().title, "travel");
+        assert!(a.editor.as_ref().is_some_and(|e| e.notes == "second"), "the refused draft was lost");
+    } else {
+        assert!(a.editor.is_none());
+        assert_eq!(a.details[&first.id].notes, "second");
+    }
 }
 
 /// (Fault: what couldn't be written stayed in the store: Save pressed again

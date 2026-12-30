@@ -11,7 +11,7 @@ use olo_kit::{
 };
 use olo_system::{
     network::{Kind, Status},
-    shaping::{PRESETS, Shape, Shaping},
+    shaping::{PRESETS, Shape, ShapeError, Shaping},
 };
 
 use super::{Extra, Request, State, state_of};
@@ -35,16 +35,25 @@ impl Way {
 
     fn shape(&self, cx: &WindowCx) -> Result<Option<Shape>, String> {
         let text = |i: usize| self.0[i].read(cx).text().trim().to_owned();
-        let whole = |i: usize, what: &str| -> Result<u64, String> {
+        let whole = |i: usize, problem: &'static str| -> Result<u64, String> {
             let t = text(i);
-            if t.is_empty() { Ok(0) } else { t.parse::<u64>().map_err(|_| olo_kit::tr!("The {} is a whole number.", what)) }
+            if t.is_empty() { Ok(0) } else { t.parse::<u64>().map_err(|_| olo_kit::words::tr(problem).to_owned()) }
         };
         let loss = match text(3) {
             t if t.is_empty() => 0.0,
             t => t.trim_end_matches('%').trim().parse::<f32>().map_err(|_| olo_kit::words::tr("The loss is a number, in percent.").to_owned())?,
         };
-        let s = Shape { rate_kbit: whole(0, "bandwidth")?, delay_ms: whole(1, "delay")?.min(u32::MAX as u64) as u32, jitter_ms: whole(2, "jitter")?.min(u32::MAX as u64) as u32, loss };
-        s.check().map_err(|e| format!("{}{}.", e[..1].to_uppercase(), &e[1..]))?;
+        let s = Shape {
+            rate_kbit: whole(0, "Enter a whole number for bandwidth.")?,
+            delay_ms: whole(1, "Enter a whole number for delay.")?.min(u32::MAX as u64) as u32,
+            jitter_ms: whole(2, "Enter a whole number for jitter.")?.min(u32::MAX as u64) as u32,
+            loss,
+        };
+        s.validate().map_err(|problem| match problem {
+            ShapeError::Loss => olo_kit::words::tr("Loss must be between 0% and 100%."),
+            ShapeError::Delay => olo_kit::words::tr("Delay and jitter can’t exceed one minute."),
+            ShapeError::Jitter => olo_kit::words::tr("Jitter can’t exceed the delay."),
+        })?;
         Ok((!s.is_nothing()).then_some(s))
     }
 
@@ -92,7 +101,7 @@ fn way_text(s: &Shape) -> String {
         parts.push(if s.jitter_ms > 0 { format!("{} ± {} ms", s.delay_ms, s.jitter_ms) } else { format!("{} ms", s.delay_ms) });
     }
     if s.loss > 0.0 {
-        parts.push(format!("{}% lost", s.loss));
+        parts.push(olo_kit::tr!("{}% lost", s.loss));
     }
     parts.join(", ")
 }
@@ -123,7 +132,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         (None, None) => olo_kit::words::tr("Not shaped: as fast as it goes.").to_owned(),
         (d, u) => {
             let way = |s: Option<Shape>| s.map(|s| way_text(&s)).unwrap_or_else(|| olo_kit::words::tr("as it goes").into());
-            format!("Shaped. Received: {}. Sent: {}.", way(d), way(u))
+            olo_kit::tr!("Shaped. Received: {}. Sent: {}.", way(d), way(u))
         }
     };
     ui.add(super::labelled(DIVIDER, "Now:", StringView::new(state)));

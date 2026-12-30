@@ -2499,8 +2499,7 @@ impl Passwords {
         let seconds = u64::from(self.security.clear_seconds);
         let clear_after = Duration::from_secs(seconds);
         self.secret_until = self.secret_until.max(Some(Instant::now() + clear_after));
-        let said = olo_kit::tr!("Copied {}. It leaves the clipboard in {} seconds.", what, seconds);
-        let what = what.strip_prefix("the ").unwrap_or(what);
+        let said = olo_kit::tr!("Copied the {}. It leaves the clipboard in {} seconds.", what, seconds);
         olo_kit::copy::secret(text, clear_after, self.tells_copied(what, said, Some(clear_after)));
     }
 
@@ -2539,10 +2538,10 @@ impl Passwords {
     /// for a website.
     pub fn dragged_field(&self, item: &str, field: &str) -> Option<(String, String)> {
         match field.strip_prefix("url:") {
-            Some(url) => Some((url.to_owned(), "website".to_owned())),
+            Some(url) => Some((url.to_owned(), olo_kit::words::tr("website").to_owned())),
             None => {
                 let f = self.details.get(item).and_then(|i| i.field(field).cloned().or_else(|| agent::derived_field(i, field)))?;
-                let label = if f.title.is_empty() { edit::kind_label(f.field_type).to_lowercase() } else { f.title.clone() };
+                let label = edit::copy_label(&f);
                 let value = match f.field_type {
                     ItemFieldType::Totp => otp_code(&f.value).or_else(|| f.otp().and_then(|o| o.code.clone()))?,
                     _ => f.value.clone(),
@@ -2554,19 +2553,20 @@ impl Passwords {
 
     pub fn copy_field(&mut self, item: &str, field: &str) {
         if let Some(url) = field.strip_prefix("url:") {
-            return self.copy_plain("website", olo_kit::words::tr("Copied the website.").to_string(), url.to_owned());
+            let website = olo_kit::words::tr("website");
+            return self.copy_plain(website, olo_kit::tr!("Copied the {}.", website), url.to_owned());
         }
         // (Or one worked out from its SSH key: its public key, fingerprint
         // or type.)
         let Some(f) = self.details.get(item).and_then(|i| i.field(field).cloned().or_else(|| agent::derived_field(i, field))) else { return };
-        let label = if f.title.is_empty() { edit::kind_label(f.field_type).to_lowercase() } else { f.title.clone() };
+        let label = edit::copy_label(&f);
         match f.field_type {
             ItemFieldType::Totp => {
                 if let Some(code) = otp_code(&f.value).or_else(|| f.otp().and_then(|o| o.code.clone())) {
-                    self.copy_secret("the one-time password", &code);
+                    self.copy_secret(olo_kit::words::tr("one-time password"), &code);
                 }
             }
-            t if edit::concealed(t) || t == ItemFieldType::CreditCardNumber => self.copy_secret(&format!("the {label}"), &f.value),
+            t if edit::concealed(t) || t == ItemFieldType::CreditCardNumber => self.copy_secret(&label, &f.value),
             _ => self.copy_plain(&label, olo_kit::tr!("Copied the {}.", label), f.value.clone()),
         }
     }
@@ -2594,16 +2594,12 @@ impl Passwords {
         let Some(i) = self.details.get(item).cloned() else { return };
         let vault = self.vaults.iter().find(|v| v.id == i.vault_id).map_or_else(|| i.vault_id.clone(), |v| v.title.clone());
         let found = match field {
-            Some("notesPlain") => Some((cli::notes_reference(&vault, &i), "notes".to_owned())),
-            Some(f) => i
-                .field(f)
-                .cloned()
-                .or_else(|| agent::derived_field(&i, f))
-                .map(|f| (cli::reference(&vault, &i, &f), if f.title.is_empty() { edit::kind_label(f.field_type).to_lowercase() } else { f.title.clone() })),
-            None => cli::main_field(&i).map(|f| (cli::reference(&vault, &i, f), if f.title.is_empty() { edit::kind_label(f.field_type).to_lowercase() } else { f.title.clone() })),
+            Some("notesPlain") => Some((cli::notes_reference(&vault, &i), olo_kit::words::tr("notes").to_owned())),
+            Some(f) => i.field(f).cloned().or_else(|| agent::derived_field(&i, f)).map(|f| (cli::reference(&vault, &i, &f), edit::copy_label(&f))),
+            None => cli::main_field(&i).map(|f| (cli::reference(&vault, &i, f), edit::copy_label(f))),
         };
         match found {
-            Some((reference, what)) => self.copy_plain("reference", olo_kit::tr!("Copied the reference to “{}”’s {}.", i.title, what), reference),
+            Some((reference, what)) => self.copy_plain(olo_kit::words::tr("reference"), olo_kit::tr!("Copied the reference to “{}”’s {}.", i.title, what), reference),
             None => {
                 self.flash(olo_kit::tr!("“{}” has nothing to refer to.", i.title));
                 self.changed();
@@ -2628,7 +2624,14 @@ impl Passwords {
         };
         match field {
             Some(f) => self.copy_field(&item.id, &f.id.clone()),
-            None => self.flash(olo_kit::tr!("“{}” has no {}.", item.title, if kind == "otp" { "one-time password" } else { kind })),
+            None => {
+                let what = match kind {
+                    "username" => olo_kit::words::tr("username"),
+                    "password" => olo_kit::words::tr("password"),
+                    _ => olo_kit::words::tr("one-time password"),
+                };
+                self.flash(olo_kit::tr!("“{}” has no {}.", item.title, what));
+            }
         }
         self.changed();
     }
@@ -2987,7 +2990,7 @@ impl Passwords {
         let Some(saving) = &editor.saving else { return };
         let name = match &saving.base {
             Some(base) => olo_kit::tr!("Changes to “{}”", base.title),
-            None => format!("New “{}”", saving.item.title),
+            None => olo_kit::tr!("New “{}”", saving.item.title),
         };
         let tag = store::Tag { purpose: olo_kit::undo::Purpose::Do, name, before: None };
         let Some(job) = editor.save_job(Some(tag)) else { return };

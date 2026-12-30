@@ -2711,7 +2711,8 @@ def watch(lint, work, keep=False, desktops=None):
     import select
     import shutil
     try:
-        select.select([os.pidfd_open(lint)], [], [])
+        with os.fdopen(PATHS["pidfd_open"](lint), "rb") as owner:
+            select.select([owner], [], [])
     except ProcessLookupError:
         pass
     # (The fake servers ended, and each seed still seeding stopped, which ends the daemon it
@@ -2750,7 +2751,7 @@ def watch(lint, work, keep=False, desktops=None):
         using = {}
         for pid, _ in run_procs(mark):
             try:
-                using[pid] = os.pidfd_open(pid)
+                using[pid] = PATHS["pidfd_open"](pid)
             except ProcessLookupError:
                 pass
         if not using:

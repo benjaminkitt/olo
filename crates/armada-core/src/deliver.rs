@@ -260,8 +260,8 @@ fn sender(envelope: &MessageEnvelope) -> ActivitySender {
     let name = |value: &str| said(value).unwrap_or_else(|| "?".to_owned());
     match envelope {
         MessageEnvelope::Human { user, .. } => ActivitySender::Person { name: said(&user.handle) },
-        MessageEnvelope::Peer { sender_agent, sender_tree, .. } => ActivitySender::Peer { name: format!("{}/{}", name(sender_tree), name(sender_agent)) },
-        MessageEnvelope::Relayed { original_person, via_agent, .. } => ActivitySender::Relayed { name: name(original_person), via: name(via_agent) },
+        MessageEnvelope::Peer { sender_agent, sender_tree, .. } => ActivitySender::Peer { name: format!("{}/{}", name(sender_tree), olo_armada_proto::agent_handle_in_line(sender_agent)) },
+        MessageEnvelope::Relayed { original_person, via_agent, .. } => ActivitySender::Relayed { name: name(original_person), via: olo_armada_proto::agent_handle_in_line(via_agent) },
     }
 }
 
@@ -1108,7 +1108,7 @@ impl ArmadaEngine {
         // gave, never an address or a key; an agent by its handle.)
         let said = |value: &str| olo_armada_proto::said_in_line(value, 64);
         let who = match (&by.handle, &by.person) {
-            (Some(agent), _) => format!("the agent {}", said(agent).unwrap_or_else(|| "?".to_owned())),
+            (Some(agent), _) => format!("the agent {}", olo_armada_proto::agent_handle_in_line(agent)),
             (None, Some(person)) => said(person).map_or_else(|| "a person".to_owned(), |name| format!("{name}, a person")),
             (None, None) => "a person".to_owned(),
         };

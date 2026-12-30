@@ -686,10 +686,10 @@ A recording is already in progress.\n\nOlo makes one recording at a time. To sta
 すでに録画中です。\n\nOloが一度に行う録画は1つだけです。別の録画を始めるには、まず「録画…」メニューで「録画を停止」を選んでください。
 
 A red dot beside a window’s or a tab’s name says something there is unread.
-ウインドウやタブの名前の横の赤いドットは、そこに未読のものがあることを示します。
+ウィンドウやタブの名前の横の赤いドットは、そこに未読のものがあることを示します。
 
 A red dot beside a window’s or a tab’s name says something there is unread. It goes the moment you look.
-ウインドウやタブの名前の横の赤いドットは、そこに未読のものがあることを示します。見た瞬間に消えます。
+ウィンドウやタブの名前の横の赤いドットは、そこに未読のものがあることを示します。見た瞬間に消えます。
 
 A red dot for an app with something unread in it
 未読項目があるアプリに赤い点を表示
@@ -747,9 +747,6 @@ A thick line
 
 A thin line
 細線
-
-A touch of a security key (a YubiKey) can stand for your password once you’re signed in: sudo in Terminal, Passwords and administrator requests. Not to unlock the computer or sign in: someone who found it with the key plugged in could.
-サインイン後は、セキュリティキー（YubiKey）に触れるだけで、Terminalのsudo、Passwords、管理者の承認に使えます。キーを挿したままでも第三者に使われないよう、画面のロック解除とサインインには使えません。
 
 A touch starts at pressure
 タッチを検出する圧力
@@ -3793,6 +3790,33 @@ other: {n}件の通知をすべて消去
 Clear Both Notifications
 2件の通知をどちらも消去
 
+Snooze until more is waiting
+次の項目が届くまで延期
+
+Dismiss it in {}
+{}で閉じる
+
+Dealt with in its app
+アプリで対応
+
+{n} pinned stay
+other: ピン留めした{n}件は残ります
+
+{n} waiting stay
+other: 保留中の{n}件は残ります
+
+{} pinned and {} waiting stay
+ピン留め{}件と保留中{}件は残ります
+
+Clear all {n} notifications
+other: {n}件の通知をすべて消去
+
+Clear {n} notifications
+other: {n}件の通知を消去
+
+Clear both notifications
+2件の通知をどちらも消去
+
 Clear Browsing Data
 閲覧履歴データを削除
 
@@ -4618,6 +4642,18 @@ GitHubで{}に接続できませんでした。
 Couldn’t reload: {}
 再起動できません：{}
 
+Another program changed this to-do.
+別のプログラムがこのタスクを変更しました。
+
+This list already has that to-do.
+このタスクはすでにリストにあります。
+
+The due date or reminder changed.
+期限または通知が変更されました。
+
+A repeating to-do can’t be due before it starts.
+繰り返しタスクの期限は開始日時より前に設定できません。
+
 Couldn’t save the change: {}
 変更を保存できませんでした：{}
 
@@ -5004,6 +5040,24 @@ Custom Model
 
 Custom {} once applied (on {} until then)
 適用後はカスタム{}（現在は{}）
+
+{} (customized)
+{}（カスタマイズ済み）
+
+This theme uses {} icons and {} as its wallpaper.
+このテーマでは {} のアイコンと壁紙「{}」を使います。
+
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+プラチナグレー、ラベンダー色のタブ、薄紫がかった青の輪郭が Mac OS 9 を思わせます。
+
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+BeOS R5 のグレーのパネル、黄色いタブ、8 ビットのアイコンにはダーク版もあります。
+
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+Workbench 3 と同じく、直角の隅、グレー、黒、白、青の平らな面と 16 色のアイコンが特徴です。
+
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
+真っ白なパネル、光沢のある青いコントロール、輝くアイコンが Mac OS X 初期の Aqua を思わせます。
 
 Customized.
 カスタマイズ済み。
@@ -5408,7 +5462,7 @@ Deskbar clock
 Deskbarの時計
 
 Deskbar folds only at the top right, where it covers no window.
-Deskbarを折りたためるのは、ウインドウを隠さない右上だけです。
+Deskbarを折りたためるのは、ウィンドウを隠さない右上だけです。
 
 Deskbar shows: {}
 Deskbarの表示：{}
@@ -6075,6 +6129,9 @@ ESE
 
 Each Network’s Own
 各ネットワークの設定
+
+Each SSH Key item can contain only one key.
+1 つの「SSH 鍵」項目に保存できる鍵は 1 つだけです。
 
 Each above everything else, as it started (rtkit)
 すべて起動時の最優先設定を維持（rtkit）
@@ -7421,7 +7478,7 @@ Form
 フォーム
 
 Format:
-フォーマット:
+形式:
 
 Formats
 フォーマット
@@ -8465,7 +8522,7 @@ In Use for Internet Traffic
 インターネット通信に使用中
 
 In a corner, windows stop beside it. Along the top or the bottom, it keeps that edge from windows.
-隅に置くと、ウインドウはその横で止まります。上端か下端に置くと、その端をウインドウに使わせません。
+隅に置くと、ウィンドウはその横で止まります。上端か下端に置くと、その端をウィンドウに使わせません。
 
 In a group
 グループ内
@@ -8629,6 +8686,15 @@ Incoming user name
 Incomplete expression
 式が未完成です
 
+Can’t divide by zero
+0 では割れません
+
+Missing )
+「)」がありません
+
+Unexpected “{}”
+予期しない「{}」です
+
 Indent Less
 インデントを減らす
 
@@ -8728,17 +8794,161 @@ brush をインストールして olo-agent-armada のシェルにする
 Install from:
 インストール元:
 
+A welcome in Terminal
+ターミナルのウェルカムメッセージ
+
+A new shell opens with Olo's ring in color, what this computer is and how it's doing, and a haiku.
+新しいシェルには Olo のカラーリング、コンピューターの情報と状態、俳句が表示されます。
+
+Remove Welcome
+メッセージを削除
+
+Show the Olo ring, system, CPU, memory, disk and battery information, and a haiku in each new shell. Only Terminal shows the welcome. Your shell files stay unchanged.
+新しいシェルに Olo のリング、システム、CPU、メモリー、ディスク、バッテリーの情報と俳句を表示します。ターミナルでのみ表示し、シェルのファイルは変更しません。
+
+Install Welcome
+メッセージを有効にする
+
+Remove “{}” from the login screen
+ログイン画面から「{}」を削除
+
+This fallback build from {} uses GPUI. Removing the build frees {} and removes its login entry ({}).
+{} に作成されたこの予備のビルドは GPUI を使います。削除すると {} の空きができ、ログイン画面の項目も削除されます（{}）。
+
+Remove It
+削除
+
+brush is your login shell
+ログインシェルは brush です
+
+New shells, Terminal's too, are brush. bash scripts run as before.
+ターミナルを含め、新しいシェルは brush です。bash スクリプトはこれまでどおり動作します。
+
+Use {} Again
+再び {} を使う
+
+Use brush as your shell
+brush をシェルにする
+
+brush (github.com/reubeno/brush) is a bash-compatible shell written in Rust. New shells use brush. Existing bash scripts still run. You can switch back in Olo Doctor.
+brush（github.com/reubeno/brush）は Rust で書かれた bash 互換のシェルです。新しいシェルは brush になります。既存の bash スクリプトは引き続き動作します。Olo Doctor で元に戻せます。
+
+The next Olo upgrade includes brush.
+次回の Olo アップグレードに brush が含まれます。
+
+Update brush
+brush を更新
+
+Use brush
+brush を使う
+
+Olo can update the older copy of brush in /usr/local/bin to the installed version.
+Olo は /usr/local/bin にある古い brush をインストール済みのバージョンに更新できます。
+
 Install just
 これだけをインストール
 
 Install olo-armadad and the “oa” command
 olo-armadad と “oa” コマンドをインストール
 
+The {} fan profile starts with the computer's next start
+ファンプロファイル「{}」は次回の起動時に有効になります
+
+The {} fan profile isn't in force
+ファンプロファイル「{}」が有効になっていません
+
+The thinkpad_acpi driver loaded without fan control. The setting is saved for the next start.
+thinkpad_acpi ドライバーがファン制御を無効にして読み込まれました。設定は保存され、次回の起動時に適用されます。
+
+Olo can update the fan service now.
+Olo はファンサービスを今すぐ更新できます。
+
+For now, the firmware controls the fans. Under load, heat can slow the processor.
+現在はファームウェアがファンを制御しています。高負荷時には熱でプロセッサーの速度が落ちることがあります。
+
+The thinkpad_acpi driver blocks fan control. Olo enables it in /etc/modprobe.d/olo-fans.conf for the next start and later starts.
+thinkpad_acpi ドライバーがファン制御を許可していません。Olo は /etc/modprobe.d/olo-fans.conf で次回の起動以降の制御を有効にします。
+
+Repair the Fan Profile
+ファンプロファイルを修復
+
+The fan service (olo-fans) is stopped. Olo can start it now.
+ファンサービス（olo-fans）は停止しています。Olo で今すぐ起動できます。
+
+Olo uses the copy that came with the installed version.
+Olo はインストール済みのバージョンに付属するコピーを使います。
+
+Start the Fan Service
+ファンサービスを起動
+
+Olo's fan service runs an older version
+Olo のファンサービスは古いバージョンです
+
+Olo's fan service isn't set up as this version sets it up
+ファンサービスの設定が古くなっています
+
+The system runs a separate copy of olo-fans ({}). Olo updates the copy and its settings, then restarts it. The firmware controls the fans during the restart.
+システムは別の olo-fans（{}）を使用しています。Olo はそのコピーと設定を更新し、再起動します。その間はファームウェアがファンを制御します。
+
+Update the Fan Service
+ファンサービスを更新
+
+The fans run ahead of the heat
+温度が上がる前にファンが加速します
+
+The installed fan service is running with the {} profile.
+インストール済みのファンサービスは「{}」プロファイルで動作しています。
+
 Install the Fan Service
 ファンサービスをインストール
 
 Install the Helper…
 補助プログラムをインストール…
+
+The presence sensor can be read
+在席センサーを読み取れます
+
+Olo's rule gives the session its buffer (73-olo-presence.rules).
+73-olo-presence.rules によりセッションからセンサーのバッファーにアクセスできます。
+
+Olo's presence sensor rule is out of date
+Olo の在席センサーのルールが古くなっています
+
+The presence sensor can't be read
+在席センサーを読み取れません
+
+In {}, you can have Olo lock the screen when you leave and wake it when you return. Olo installs {} so this session can read the sensor.
+{} で、離席時に画面をロックし、戻ったときに画面を点灯するよう設定できます。Olo はこのセッションでセンサーを読み取れるように {} をインストールします。
+
+The security key plugged in can be used
+接続したセキュリティキーを使用できます
+
+The {} security keys plugged in can be used
+接続した {} 個のセキュリティキーを使用できます
+
+A touch can approve requests from sudo, {} and the lock screen ({}).
+タッチして sudo、{}、ロック画面からのリクエストを承認できます（{}）。
+
+A security key plugged in can't be used
+接続したセキュリティキーを使用できません
+
+Olo cannot open the FIDO interface ({}). This prevents setup in {} and approval by touch. Olo installs {} to give the person at this computer access.
+Olo は FIDO インターフェイスを開けません（{}）。{} での設定もタッチによる承認もできません。Olo は、このコンピューターを使っている人にアクセスを許可するため {} をインストールします。
+
+The built-in display's HDR is the kernel's to switch
+カーネルが内蔵ディスプレイの HDR を制御します
+
+Linux started with {}. You can enable HDR in {} at up to {} cd/m².
+Linux は {} で起動しました。{} で最大 {} cd/m² の HDR を有効にできます。
+
+The built-in display's HDR is off
+内蔵ディスプレイのHDRがオフ
+
+This display supports HDR up to {} cd/m². Olo adds {} to all boot entries, including future kernels. From the next start, the Intel driver also controls brightness through HDR. If brightness stops working, remove {} from {} and the entries in {}.
+このディスプレイは最大 {} cd/m² の HDR に対応します。Olo は今後のカーネルも含め、すべての起動項目に {} を追加します。次回の起動から Intel ドライバーは HDR 経由で明るさも調整します。調整できなくなった場合は、{} を {} と {} 内の各項目から削除してください。
+
+Turn On HDR at Start
+起動時に HDR を有効にする
 
 Install the Rule
 ルールをインストール
@@ -9697,8 +9907,8 @@ more came than the {} bytes the item lists
 couldn’t read its attachment “{}”: {}
 添付項目「{}」を読めませんでした：{}
 
-last words in its terminal
-ターミナルでの最後の言葉
+latest words in its terminal
+ターミナルでの直近の発言
 
 new
 新着
@@ -9980,7 +10190,7 @@ Its skills couldn’t be installed: {}
 スキルをインストールできませんでした：{}
 
 Its terminal shows once this window is connected to the host.
-このウインドウがホストに接続されると、そのターミナルが表示されます。
+このウィンドウがホストに接続されると、そのターミナルが表示されます。
 
 Its vault is gone from 1Password
 保管庫は1Passwordから削除されました
@@ -10089,6 +10299,9 @@ Jobs List
 
 Join
 参加
+
+Join…
+参加…
 
 Journal
 ジャーナル
@@ -10303,6 +10516,39 @@ Kept on this computer; made in 1Password once you sync an account.
 Kept on {}
 {}で保持
 
+The kernel switches to a woken program at once
+カーネルは復帰したプログラムにすぐ切り替わります
+
+Full preemption, now and at every start.
+完全プリエンプションは現在も次回以降の起動時も有効です。
+
+The kernel switches to a woken program at once from the next restart
+次回の起動から、カーネルは復帰したプログラムにすぐ切り替わります
+
+The kernel was started without full preemption
+カーネルは完全プリエンプションを無効にして起動しました
+
+A program woken while the processors are busy waits for the kernel's tick
+全プロセッサがビジーのとき、復帰したプログラムは次のカーネルティックまで待機します
+
+Preempt at Once
+完全プリエンプションを有効にする
+
+The running kernel is locked to {}. Full preemption takes effect at the next start.
+実行中のカーネルは「{}」に固定されています。次回の起動時に完全プリエンプションが有効になります。
+
+Full preemption was saved, but this boot entry lacks preempt=full. The kernel is using {}. Olo restores the option in all boot entries.
+完全プリエンプションは保存されていますが、この起動項目には preempt=full がありません。現在のカーネルは「{}」を使用しています。Olo はすべての起動項目にこの設定を戻します。
+
+Linux uses {}. Under load, an app can wait up to a millisecond each time it wakes. Full preemption lets the kernel switch to it immediately. Olo adds preempt=full to the boot options.
+Linux は「{}」を使用しています。負荷が高いと、アプリは復帰のたびに最大 1 ミリ秒待つことがあります。完全プリエンプションを使うと、カーネルはすぐにアプリに切り替えられます。Olo は起動オプションに preempt=full を追加します。
+
+The change takes effect now and at every start.
+変更は今すぐ適用され、再起動後も有効です。
+
+The running kernel is locked down. The change takes effect at the next start.
+実行中のカーネルはロックされています。変更は次回の起動時に適用されます。
+
 Kernel
 カーネル
 
@@ -10341,6 +10587,9 @@ Key {} trusted.
 
 Key:
 鍵：
+
+This Keyboard
+このキーボード
 
 Keyboard
 キーボード
@@ -11113,6 +11362,48 @@ Log Out…
 Login
 ログイン
 
+No login password was supplied.
+ログインパスワードが渡されませんでした。
+
+Use the notification or choose {}.
+通知を開くか、{} を選んでください。
+
+Olo's keyring opens when you log in
+ログイン時に Olo のキーリングが開きます
+
+The Olo login screen uses your password to unlock app secrets. Other login screens may ask for it again.
+Olo のログイン画面ではパスワードでアプリのシークレットを解除します。他のログイン画面では再入力が必要な場合があります。
+
+Olo's keyring isn't opened by your login yet
+ログイン時に Olo のキーリングがまだ開きません
+
+The keyring is open now. The next time olo-secrets starts, it will ask for your login password once so it can unlock the keyring at login.
+キーリングは現在開いています。次回の起動時に olo-secrets がログインパスワードを 1 回尋ねます。その後はログイン時にキーリングを解除できます。
+
+Olo's keyring has two login keyrings
+ログイン用のキーリングが 2 つあります
+
+gh reads “login” and can miss a token saved in “Login”. Olo restarts olo-secrets to merge the keyrings. Apps keep running and the newest copy of each secret is kept.
+gh は「login」を読み取るため、「Login」に保存したトークンが見つからないことがあります。Olo は olo-secrets を再起動してキーリングを統合します。アプリは動作を続け、各シークレットの最新版が残ります。
+
+Merge Them
+統合
+
+Programs' secrets are in one login keyring
+アプリのシークレットは 1 つのログインキーリングにあります
+
+Olo merged the login keyrings at startup.
+Olo は起動時にログインキーリングを統合しました。
+
+Olo kept the newest copy of each duplicate ({}).
+Olo は重複した各項目の最新版を残しました（{} 件）。
+
+Olo applied the GNOME Keyring schema at startup.
+Olo は起動時に GNOME Keyring のスキーマを適用しました。
+
+Olo stores app secrets in a single keyring, as GNOME Keyring does.
+Olo は GNOME Keyring と同じようにアプリのシークレットを 1 つのキーリングに保存します。
+
 Login Keyring
 ログインキーリング
 
@@ -11477,7 +11768,7 @@ Open Transition Wizard…
 移行アシスタントを開く…
 
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
-アカウントとサービスはそのウインドウで管理します。そこの「デスクトップから同期…」であなたのアカウントを移せます。
+アカウントとサービスはそのウィンドウで管理します。そこの「デスクトップから同期…」であなたのアカウントを移せます。
 
 Managed policy keeps PostQuantumKeyAgreementEnabled on for Chrome/Chromium.
 管理ポリシーにより、Chrome/Chromium の PostQuantumKeyAgreementEnabled は常に有効です。
@@ -11529,6 +11820,9 @@ Mark as done, or not done
 
 Markdown
 Markdown
+
+Markdown Source
+Markdown ソース
 
 Markdown…
 Markdown…
@@ -12094,6 +12388,21 @@ NVIDIAのGPUでH.264、HEVC、VP9、AV1をデコードします。4K・60 fpsで
 NVIDIA’s driver says it can’t on this computer ({}).
 NVIDIAのドライバーは、このコンピュータではできないと報告しています（{}）。
 
+NVMe drives run without an I/O scheduler
+NVMe ドライブで I/O スケジューラを使っていません
+
+Use Kyber
+Kyber を使う
+
+NVMe drives use the kyber I/O scheduler
+NVMe ドライブで Kyber I/O スケジューラを使っています
+
+Reads stay responsive under heavy writes and discards, now and at every start.
+大量の書き込みやブロックの解放中も読み取りの応答性を保ちます。再起動後も有効です。
+
+Linux uses “none” for {}. Heavy writes and block discards can delay reads. Kyber limits these delays. Olo switches these drives to Kyber now and installs a udev rule to do the same at every start.
+Linux は {} に「none」を使っています。大量の書き込みやブロックの解放で読み取りが遅れることがあります。Kyber はこの遅延を抑えます。Olo は今すぐこれらのドライブを Kyber に切り替え、起動時にも切り替える udev ルールをインストールします。
+
 NVMe Scheduler
 NVMe スケジューラ
 
@@ -12111,6 +12420,9 @@ Name or contents
 
 Name or text
 名前またはテキスト
+
+Name the SSH key field “private key”.
+SSH 鍵のフィールド名を「private key」にしてください。
 
 Name the account to connect as: ssh://you@host
 ssh://you@host のように、接続に使うアカウントを指定してください。
@@ -12361,6 +12673,63 @@ New Windows Open In
 New Windows in Standard Mode
 標準モードの新しいウィンドウ
 
+Install uv
+uv をインストール
+
+Install mise
+mise をインストール
+
+Install worktrunk
+worktrunk をインストール
+
+just runs commands from a project’s justfile, such as “just test” and “just deploy”.
+just はプロジェクトの justfile から「just test」や「just deploy」などのコマンドを実行します。
+
+uv installs Python and keeps each project’s packages separate.
+uv は Python をインストールし、プロジェクトごとにパッケージを管理します。
+
+When you enter a project, mise selects the versions of tools such as Node.js, Python and Go that the project requests.
+プロジェクトに移動すると、mise が Node.js、Python、Go などのツールをプロジェクト指定のバージョンに切り替えます。
+
+worktrunk creates, switches and cleans up Git worktrees. “wt switch -c feature” creates a worktree for the feature branch.
+worktrunk は Git ワークツリーを作成、切り替え、整理します。「wt switch -c feature」は feature ブランチのワークツリーを作成します。
+
+The program is in {}.
+プログラムは {} にあります。
+
+Olo installs it from the system repositories.
+Olo はシステムのリポジトリからインストールします。
+
+Olo checks the download from {} against the published checksum and installs it in ~/.local/bin.
+Olo は {} からのダウンロードを公開されたチェックサムで確認し、~/.local/bin にインストールします。
+
+Worktrunk makes worktrees where Terminal does
+Worktrunk とターミナルは同じ場所にワークツリーを作成します
+
+Put Worktrunk's Place Back
+Worktrunk の場所を復元
+
+Use Worktrunk's Own Place
+Worktrunk の既定の場所を使う
+
+Terminal and “wt switch” both create worktrees in {} ({}).
+ターミナルと「wt switch」はどちらも {} にワークツリーを作成します（{}）。
+
+Make worktrunk's worktrees where Terminal does
+ターミナルと同じ場所に worktrunk のワークツリーを作成
+
+Worktrunk currently creates worktrees in {}.
+現在、Worktrunk は {} にワークツリーを作成します。
+
+Worktrunk currently creates worktrees beside each repository.
+現在、Worktrunk は各リポジトリの隣にワークツリーを作成します。
+
+Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
+Olo は {} のフォルダー（{}）を使うよう Worktrunk を設定できます。他の設定は変更しません。
+
+Use Terminal's Place
+ターミナルの場所を使う
+
 New Worktree…
 新しいワークツリー…
 
@@ -12393,6 +12762,9 @@ New since you last looked
 
 New windows go:
 新しいウィンドウの位置:
+
+New “{}”
+「{}」を作成
 
 Newest first
 新しい順
@@ -13814,7 +14186,7 @@ Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client はどのタブが閉じたかを確認できませんでした。
 
 Olo Rex Client has no such window for this host.
-Olo Rex Clientには、このホスト用のそのウインドウはありません。
+Olo Rex Clientには、このホスト用のそのウィンドウはありません。
 
 Olo Rex Client isn’t running
 Olo Rex Clientは起動していません
@@ -13832,7 +14204,7 @@ Olo Rex Client isn’t running. It keeps your repositories and clones them on a 
 Olo Rex Clientは起動していません。リポジトリを管理してホストにクローンするのはOlo Rex Clientが行います。起動すると内容が表示されます。
 
 Olo Rex Client isn’t running. It looks after the host’s Rex server: open it, then open this again.
-Olo Rex Clientは起動していません。ホストのRexサーバーの管理はOlo Rex Clientが行います。起動してから、このウインドウを開き直してください。
+Olo Rex Clientは起動していません。ホストのRexサーバーの管理はOlo Rex Clientが行います。起動してから、このウィンドウを開き直してください。
 
 Olo Rex Client isn’t running. It moves the account: open it, then begin the move again.
 Olo Rex Clientは起動していません。アカウントの移動はOlo Rex Clientが行います。起動してから、もう一度移動を始めてください。
@@ -14019,6 +14391,75 @@ Oloの入力ルールが古くなっています
 
 Olo's input rule isn't installed
 Oloの入力ルールがインストールされていません
+
+Olo's login screen can't log anyone in
+Olo のログイン画面から誰もログインできません
+
+PAM cannot check passwords because these rules are missing ({}). Olo restores only the missing files.
+ルールがないため PAM がパスワードを確認できません（{}）。Olo は不足しているファイルだけを復元します。
+
+Repair the Login Screen
+ログイン画面を修復
+
+Logging in doesn't open your keyring
+ログインしてもキーリングが開きません
+
+Olo's login screen runs an older version
+Olo のログイン画面は古いバージョンです
+
+The keyring module is missing or out of date. You may need to enter your password again after signing in.
+キーリングモジュールがないか、古くなっています。ログイン後に再度パスワードの入力を求められることがあります。
+
+The login screen keeps separate copies of these files ({}). Olo updates them from the installed version for the next sign-in.
+ログイン画面ではファイルの別のコピー（{}）を使います。Olo は次回のログインに備えて、インストール済みのバージョンに更新します。
+
+Update the Login Screen
+ログイン画面を更新
+
+Olo's own login screen greets you
+Olo のログイン画面が表示されます
+
+The installed version of Olo handles sign-in.
+インストール済みの Olo がログインを処理します。
+
+The installed version of Olo handles sign-in in place of {}.
+インストール済みの Olo が {} に代わってログインを処理します。
+
+Go Back to {}
+{} に戻す
+
+{} handles sign-in
+{} がログインを処理します
+
+The Olo login screen is available
+Olo のログイン画面を使用できます
+
+The Olo login screen supports passwords, fingerprints and face unlock. Your password also unlocks the keyring. The change takes effect at the next start.
+Olo のログイン画面ではパスワード、指紋、顔認証を使えます。パスワードはキーリングも解除します。変更は次回の起動時に有効になります。
+
+The current login screen stays installed. You can switch back in Olo Doctor.
+現在のログイン画面はインストールされたままです。Olo Doctor で元に戻せます。
+
+Use Olo's Login Screen
+Olo のログイン画面を使う
+
+Olo is on the login screen
+ログイン画面で Olo を選べます
+
+{} runs {}.
+{} が {} を起動します。
+
+The login screen's Olo entry runs a program that isn't there
+ログイン画面の Olo の項目が存在しないプログラムを指定しています
+
+Olo isn't on the login screen
+ログイン画面に Olo がありません
+
+Olo writes {} to start {}.
+Olo は {} を書き込んで {} を起動します。
+
+Write the Entry
+項目を書き込む
 
 Olo’s login screen
 Oloのログイン画面
@@ -14227,8 +14668,8 @@ One an hour for:
 One differs from the next by
 隣り合う値の差
 
-One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-{} のフォルダーにファイルが 1 つ残っているかもしれません。エージェント ▸ 貼り付けたファイルを削除… で削除できます。
+One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+{} のフォルダーにファイルが1つ残っている可能性があります。そのエージェントで「{}」を選ぶと、そのフォルダーに貼り付けたファイルをすべて削除するかどうかを Armada が確認します。
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 同じアプリでタイトルと本文が同じなら、表示中・未読の通知を置き換えます。
@@ -14366,7 +14807,7 @@ other: 異常終了{n}件
 {}（{} スレッド）
 
 Olo’s window server
-Olo のウインドウサーバー
+Olo のウィンドウサーバー
 
 Olo’s session
 Olo セッション
@@ -15571,6 +16012,27 @@ Processes as a Tree
 Processor
 プロセッサー
 
+A busy program's turn on a processor is short
+負荷の高いプログラムには短いタイムスライスが割り当てられます
+
+A busy program's turn on a processor is short from the next restart
+次回の起動から、負荷の高いプログラムには短いタイムスライスが割り当てられます
+
+Under load, what you're waiting for waits its turn behind busy programs
+高負荷時にほかのアプリがプロセッサの空きを待っています
+
+Keep Turns Short
+タイムスライスを短くする
+
+Olo uses CPU time slices of {} now and at every start. The kernel default is {}.
+Olo は現在も次回以降の起動時も CPU のタイムスライスを {} にします。カーネルの既定値は {} です。
+
+Olo will use CPU time slices of {} from the next start. The running kernel is locked to {}.
+次回の起動から Olo は CPU のタイムスライスを {} にします。実行中のカーネルは {} に固定されています。
+
+A busy program can keep a processor for {} before another gets a turn. Shortening the time slice to {} can reduce delays when apps redraw windows or handle keystrokes.
+負荷の高いプログラムはほかのプログラムに交代するまで {} にわたってプロセッサを使えます。タイムスライスを {} に短縮すると、ウィンドウの再描画やキー入力の処理の遅れを抑えられます。
+
 Processor Turns
 プロセッサの持ち時間
 
@@ -16326,6 +16788,12 @@ VPN「{}」を削除しますか？ 設定と鍵も削除します。
 
 Remove the bridge, skill and typing helper?
 ブリッジ、スキル、入力ヘルパーを削除しますか？
+
+Remove the duplicate tag.
+重複するタグを削除してください。
+
+Remove the empty tag.
+空のタグを削除してください。
 
 Remove the files pasted into {}?
 {} に貼り付けたファイルを削除しますか？
@@ -18586,6 +19054,48 @@ Spare
 Speaker
 スピーカー
 
+the receiver couldn't be reached ({})
+受信機に接続できませんでした（{}）
+
+the receiver was reached and didn't answer
+受信機に接続できましたが、応答がありませんでした
+
+that isn't the code it shows
+表示されているコードと一致しません
+
+too many tries: it takes no more for {} seconds
+試行回数が多すぎます。{}秒お待ちください
+
+it has as many senders paired as it keeps
+受信機にペアリングできる送信機の数が上限に達しています
+
+it refused (HomeKit's error {})
+受信機が要求を拒否しました（HomeKitエラー{}）
+
+what answered isn't the receiver that was paired with
+ペアリングした受信機とは異なる機器が応答しました
+
+it doesn't know this computer any more: pair with it again
+受信機がこのコンピュータを認識しません。もう一度ペアリングしてください
+
+it shows another code now: pair with it again
+別のコードが表示されています。もう一度ペアリングしてください
+
+it answered with something that isn't pairing's ({})
+ペアリングとは異なる応答がありました（{}）
+
+it answered with an error ({})
+受信機がエラーを返しました（{}）
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+受信機からIDも鍵も届きませんでした。アドレスでペアリングするには次のコマンドを実行します。olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+ペアリングに成功しましたが保存できませんでした。{}
+
+its pairing here can't be read: pair with it again
+ペアリング情報を読み込めません。もう一度ペアリングしてください
+
 Speaker amp {}
 スピーカーアンプ {}
 
@@ -19939,6 +20449,180 @@ The displays turn off after {}, before the screen saver can lock the screen.
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 復旧モードを終了すると、ディスプレイ設定はOloの標準に戻ります。
 
+Join “{}”
+「{}」に接続
+
+Certificate:
+証明書:
+
+Private key:
+秘密鍵:
+
+Optional, e.g. example.edu
+任意（例：example.edu）
+
+Choose a CA Certificate
+CA証明書を選択
+
+Choose Your Certificate
+自分の証明書を選択
+
+Choose Your Private Key
+自分の秘密鍵を選択
+
+System certificates
+システムの証明書
+
+A certificate file
+証明書ファイル
+
+Don’t verify
+検証しない
+
+Television
+テレビ
+
+Rescue is on another display.
+Rescueは別のディスプレイに表示されています。
+
+Rescue is on {}.
+Rescueは「{}」に表示されています。
+
+{} isn’t installed
+{}がインストールされていません
+
+app_server didn’t return the settings
+app_serverから設定が返されませんでした
+
+Couldn’t reset the display settings. {}
+ディスプレイ設定をリセットできませんでした。{}
+
+Opening {}. Changes take effect when you leave Rescue.
+「{}」を開きます。変更はRescueを終了すると適用されます。
+
+Couldn’t open Preferences. {}
+環境設定を開けませんでした。{}
+
+{} ({}) was made to quit.
+{}（{}）を強制終了しました。
+
+{} ({}) was asked to quit.
+{}（{}）に終了を要求しました。
+
+{} ({}) has already quit.
+{}（{}）はすでに終了しています。
+
+Couldn’t end {} ({}). {}
+{}（{}）を終了できませんでした。{}
+
+The shell didn’t start. {}
+シェルを起動できませんでした。{}
+
+End Keyboard Capture
+キーボードのキャプチャを終了
+
+{} captures the keyboard
+{}がキーボードをキャプチャしています
+
+{} and {} capture the keyboard
+{}と{}がキーボードをキャプチャしています
+
+While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+このアプリのウィンドウが最前面にあるときは、キー入力がそのウィンドウに送られます。復旧モードでは通常どおりキーボードを使えます。
+
+While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+これらのアプリのウィンドウが最前面にあるときは、キー入力がそのウィンドウに送られます。復旧モードでは通常どおりキーボードを使えます。
+
+Keyboard capture has ended
+キーボードのキャプチャが終了しました
+
+The app
+このアプリ
+
+{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.
+{}で再びキーボードをキャプチャするには、アプリを終了して開き直すか、タブのメニューで「{}」を選んでください。
+
+{} can’t capture the keyboard again until you quit it and open it again.
+{}で再びキーボードをキャプチャするには、アプリを終了して開き直してください。
+
+These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.
+これらのアプリで再びキーボードをキャプチャするには、各アプリを終了して開き直すか、タブのメニューで「{}」を選んでください。
+
+These apps can’t capture the keyboard again until you quit them and open them again.
+これらのアプリで再びキーボードをキャプチャするには、各アプリを終了して開き直してください。
+
+An MTU of {} is outside the range of 576 to 65535 bytes.
+MTUの値「{}」は576から65535バイトの範囲外です。
+
+IPv6 needs an MTU of at least 1280 bytes.
+IPv6には1280バイト以上のMTUが必要です。
+
+Enter an IPv4 address, for example 192.168.1.20/24.
+192.168.1.20/24のようにIPv4アドレスを入力してください。
+
+“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.
+「{}」は有効なIPv4アドレスではありません。192.168.1.20/24の形式で入力してください。
+
+“{}” isn’t an IPv4 address for the router.
+「{}」はルーターのIPv4アドレスではありません。
+
+“{}” isn’t an IPv4 address.
+「{}」はIPv4アドレスではありません。
+
+Enter an IP address.
+IPアドレスを入力してください。
+
+{} has no name.
+{}に名前がありません。
+
+“{}” isn’t a valid host name.
+「{}」は有効なホスト名ではありません。
+
+Keep the comment on one line.
+コメントは1行で入力してください。
+
+Enter a whole number for bandwidth.
+帯域幅には整数を入力してください。
+
+Enter a whole number for delay.
+遅延には整数を入力してください。
+
+Enter a whole number for jitter.
+ジッターには整数を入力してください。
+
+Loss must be between 0% and 100%.
+パケット損失は0%から100%の範囲で指定してください。
+
+Delay and jitter can’t exceed one minute.
+遅延とジッターはそれぞれ1分以内にしてください。
+
+Jitter can’t exceed the delay.
+ジッターは遅延以下にしてください。
+
+{} received, {} sent
+受信 {}、送信 {}
+
+{}% lost
+パケット損失 {}%
+
+Shaped. Received: {}. Sent: {}.
+通信制御中。受信は{}、送信は{}です。
+
+{n} apps capture the keyboard
+other: {n}個のアプリがキーボードをキャプチャしています
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+Rescueを終了するまでウィンドウを隠し、ディスプレイ、キーボード、ポインタに安全な設定を使用します。Rescueに戻るには{}を押してください。
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+Rescueを終了すると、各ディスプレイの解像度、拡大率、配置、色が初期設定に戻ります。明るさは変わりません。
+
+Every program ends, and you return to the login screen.
+すべてのプログラムを終了し、ログイン画面に戻ります。
+
+The computer restarts now. Anything not saved is lost.
+今すぐコンピュータを再起動します。保存していない変更は失われます。
+
 The export failed: {}
 書き出しに失敗しました：{}
 
@@ -20414,7 +21098,7 @@ The repository has a worktree called {} already.
 このリポジトリには「{}」というワークツリーがすでにあります。
 
 The rest of this host’s page (its Rex server, Olo’s integration, its files, screens and tweaks) shows in a wider window.
-このホストのページの残り（Rexサーバー、Olo連携、ファイル、スクリーン、調整）は、ウインドウを広げると表示されます。
+このホストのページの残り（Rexサーバー、Olo連携、ファイル、スクリーン、調整）は、ウィンドウを広げると表示されます。
 
 The right edge
 右端
@@ -20606,7 +21290,7 @@ Their windows float over the tiles, and over the window Focus shows. Uncheck an 
 これらのアプリはタイルの手前に表示され、フォーカスモードでも前面に残ります。チェックを外すと再びタイル表示になります。
 
 Their windows keep their own size and place, and aren’t tiled. Uncheck an app to tile its windows again.
-これらのAppのウインドウは独自のサイズと位置を保ち、タイル表示されません。ウインドウを再びタイル表示するには、Appのチェックを外してください。
+これらのAppのウィンドウは独自のサイズと位置を保ち、タイル表示されません。ウィンドウを再びタイル表示するには、Appのチェックを外してください。
 
 Theme
 テーマ
@@ -20671,8 +21355,8 @@ There’s no fingerprint sensor, or fprintd isn’t running.
 There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.
 このコンピューターにはまだフォルダー {} がありません。上位のフォルダーとともに作成され、プロジェクトはそこで作業します。
 
-There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
-このホストにはフォルダー {} がなく、ホストの Olo Agent Armada はこのアプリより古いため作成できません。ホストでフォルダーを作成するか、ホストを更新してください（Armada ▸ Set Up This Host Again…）。
+Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.
+このホストにフォルダー {} が見つかりませんでした。ホストの Armada はバージョンが古いため、このフォルダーを作成できません。ホストでフォルダーを作成するか、「{}」を選んで Armada を更新してください。
 
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 {1} にはまだフォルダー {0} がありません。上位のフォルダーとともに作成され、プロジェクトはそこで作業します。
@@ -21083,7 +21767,7 @@ This picture is {} (too large to preview here). Save it to open it.
 この画像は {} です（プレビューの上限を超えています）。開くには保存してください。
 
 This picture wasn’t copied. Close this window and open the picture again.
-この画像はコピーされませんでした。このウインドウを閉じて、画像をもう一度開いてください。
+この画像はコピーされませんでした。このウィンドウを閉じて、画像をもう一度開いてください。
 
 This pin is no longer pinned in this project.
 このピンはこのプロジェクトから削除されました。
@@ -21823,6 +22507,9 @@ TrackPoint
 Tracker
 Tracker
 
+This address works only in Olo Agent Armada. Open the file or folder there.
+このアドレスは Olo Agent Armada でのみ使用できます。ファイルまたはフォルダーはそちらで開いてください。
+
 Tracker couldn’t show it: {}
 Tracker で表示できませんでした：{}
 
@@ -22027,11 +22714,17 @@ Turns on {}’s own podman service (podman.socket, where it isn’t on already),
 Twelve exercises, then a try
 12種類の練習後にテストします
 
+Two fields in this item have the same ID.
+この項目に同じ ID のフィールドが 2 つあります。
+
 Two fingers
 2本指
 
 Two fingers:
 2本指:
+
+Two sections in this item have the same ID.
+この項目に同じ ID のセクションが 2 つあります。
 
 Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} ({} to download). Which do you want? Your windows stay open either way.
 更新が2つあります。Oloの新しいビルド（{}{}）と、GitHubの{}（作成：{}、ダウンロード：{}）です。どちらをインストールしますか？ どちらでもウィンドウは開いたままです。
@@ -22660,8 +23353,8 @@ Upload at most:
 Upload failed. {}
 アップロードに失敗しました。{}
 
-Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-アップロードを停止しましたが、{}が {} のフォルダーに残り、削除できませんでした。エージェント ▸ 貼り付けたファイルを削除… で削除できます。
+Upload stopped. {} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+アップロードを停止しました。{1} のフォルダーに{0}が残っている可能性があります。そのエージェントで「{2}」を選ぶと、そのフォルダーに貼り付けたファイルをすべて削除するかどうかを Armada が確認します。
 
 Upload stopped.
 アップロードを停止しました。
@@ -22806,6 +23499,9 @@ Passwordsに保存済みのキーを使う
 
 Use an Armada release for this host’s architecture.
 このホストのアーキテクチャに対応する Armada リリースを使用してください。
+
+Use a year from 1000 to 2999 in “{}”.
+「{}」には 1000 年から 2999 年までの年を入力してください。
 
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on this computer. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 このコンピューターの管理者アカウント用に、SSH エージェントまたは Olo パスワードの SSH 鍵を使用してください。セットアップ時の鍵を使うか、ホスト管理者に鍵の承認と sudo -n true の確認を依頼してください。
@@ -23914,6 +24610,45 @@ Wrap Lines
 Write Disk Image…
 ディスクイメージを書き込む…
 
+Removable disks' writes are limited
+リムーバブルディスクの書き込みバッファに上限があります
+
+A removable disk's writes pile up in memory
+リムーバブルディスクへの書き込み待ちデータがメモリにたまります
+
+Limit Removable Disks
+リムーバブルディスクのバッファを制限
+
+Unwritten data in memory is capped
+メモリ内の書き込み待ちデータに上限があります
+
+Gigabytes of unwritten data can pile up in memory
+数 GB の書き込み待ちデータがメモリにたまることがあります
+
+Cap Writeback
+書き戻しの上限を設定
+
+Each removable disk can have up to {} waiting to be written.
+リムーバブルディスクごとに最大 {} のデータが書き込みを待ちます。
+
+A copy can appear complete while data is still waiting to reach the drive. Eject waits for those writes.
+コピーが完了したように見えても、ドライブへの書き込みが残っていることがあります。取り出しは書き込みが終わるまで待機します。
+
+Up to {} can be waiting.
+最大 {} のデータが待機する場合があります。
+
+Olo installs a rule that limits the write buffer to {} per removable disk when you connect it.
+Olo はリムーバブルディスクの接続時に書き込みバッファを 1 台あたり {} に制限するルールをインストールします。
+
+Olo also applies the limit to removable disks already connected.
+Olo は接続済みのリムーバブルディスクにも上限を適用します。
+
+Linux starts writing at {} and limits pending data to {}. These settings persist across restarts.
+Linux は {} で書き込みを始め、待機データを {} に制限します。設定は再起動後も有効です。
+
+Up to {} can wait for disk writes on this computer. Writing it all at once can delay reads and Btrfs commits. Olo starts background writes at {} and limits pending data to {}, now and at every start.
+このコンピュータでは最大 {} のデータが書き込みを待つことがあります。一度に書き込むと、読み取りや Btrfs のコミットが遅れる場合があります。Olo は {} でバックグラウンド書き込みを開始し、待機データを {} に制限します。再起動後も有効です。
+
 Writeback
 ライトバック
 
@@ -24092,7 +24827,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 バックアップは送信前に暗号化します。鍵はPasswordsに「DiskBackup Key」として保存されており、どのコンピューターでも復元できます。
 
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
-ブラウザがそのアカウントでサインインしていました。先にそちらでサインアウトするか、ページが開いたら「アカウント」▸「サインインリンクをコピー」を選び、プライベートウインドウに貼り付けてください。
+ブラウザがそのアカウントでサインインしていました。先にそちらでサインアウトするか、ページが開いたら「アカウント」▸「サインインリンクをコピー」を選び、プライベートウィンドウに貼り付けてください。
 
 Your face wasn’t recognized. Type your password.
 顔を認識できませんでした。パスワードを入力してください。
@@ -25381,6 +26116,9 @@ Only terminal windows can be moved.
 op added “{}” to {}.
 opが「{}」を{}に追加しました。
 
+one-time password
+ワンタイムコード
+
 op allowed without asking
 確認なしでopを許可しました
 
@@ -25485,6 +26223,9 @@ read-only
 
 recommended for this touchpad
 このタッチパッドの推奨設定
+
+reference
+参照
 
 reinstall {n} packages
 other: {n}個のパッケージを再インストール
@@ -26020,6 +26761,9 @@ user olo-agent-armada present
 user@host or user@host:2222
 user@host または user@host:2222
 
+username
+ユーザー名
+
 validating
 検証中
 
@@ -26386,7 +27130,7 @@ other: 未インストール {n}件
 {n} notifications cleared
 other: {n}件の通知を消去しました
 
-{n} of Fedora {} updates are waiting: install them first, in Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
 other: Fedora {}の更新が{n}件あります。先に「更新」でインストールしてください。
 
 {n} of them SSH keys
@@ -28592,7 +29336,7 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 「{}」はこのプロジェクトから削除されました。
 
 “{}” is on the agent screen “{}”.\n\nA window it opens now opens there. Bring Here moves all of its windows to your screen, the ones the agent is using too.
-「{}」はエージェント画面「{}」にあります。\n\n今開くウインドウはそこに開きます。「ここに持ってくる」は、エージェントが使っているものも含めて、すべてのウインドウをあなたの画面に移します。
+「{}」はエージェント画面「{}」にあります。\n\n今開くウィンドウはそこに開きます。「ここに持ってくる」は、エージェントが使っているものも含めて、すべてのウィンドウをあなたの画面に移します。
 
 “{}” is out of reach or its Bluetooth is off. It’s tried again by itself.
 「{}」は通信範囲外か、Bluetoothがオフです。自動的に再接続を試みます。
@@ -28878,6 +29622,12 @@ Stop the screen first, then clear its history.
 
 All of Them
 すべての予定
+
+Only Login and Password items can contain websites.
+ウェブサイトを保存できるのはログイン項目とパスワード項目だけです。
+
+Only SSH Key items can contain an SSH key.
+SSH 鍵を保存できるのは「SSH 鍵」項目だけです。
 
 Only This One
 この予定のみ
@@ -29336,7 +30086,7 @@ Mixed {}
 混在 {}
 
 Window {}
-ウインドウ {}
+ウィンドウ {}
 
 Unknown app
 不明なアプリ
@@ -29387,10 +30137,10 @@ Release input first.
 先に入力の占有を解除してください。
 
 This window must stay visible.
-このウインドウは表示したままにしてください。
+このウィンドウは表示したままにしてください。
 
 This window is being shared.
-このウインドウは共有中です。
+このウィンドウは共有中です。
 
 Bundle {n} Tabs
 other: {n} 個のタブを束ねる
@@ -29408,7 +30158,7 @@ Put Back in Bundle
 束に戻す
 
 Show in Separate Window
-別のウインドウで表示
+別のウィンドウで表示
 
 Hide Group
 グループを隠す
@@ -30328,8 +31078,383 @@ Subject
 Mail From
 差出人
 
+Mail Forward
+転送
+
 Mail To
 宛先
+
+Back to the Conversations
+スレッドに戻る
+
+Back to the Mail
+メールに戻る
+
+Nothing unread
+未読メッセージはありません
+
+Every conversation has been read.
+すべてのスレッドが既読です。
+
+Nothing starred
+スター付きのメッセージはありません
+
+Star a conversation (S) to keep it here.
+スレッドにスターを付けると（S）、ここに表示されます。
+
+Nothing snoozed
+スヌーズ中のメッセージはありません
+
+Snooze a conversation (H) and it waits here until its time.
+スレッドをスヌーズすると（H）、指定した時刻までここに表示されます。
+
+Nothing sent
+送信済みメッセージはありません
+
+What you send shows here.
+送信したメッセージがここに表示されます。
+
+No drafts
+下書きはありません
+
+Messages you’re writing are kept here.
+作成中のメッセージがここに保存されます。
+
+Nothing archived
+アーカイブしたメッセージはありません
+
+Archive a conversation (E) and it’s kept here.
+スレッドをアーカイブすると（E）、ここに保存されます。
+
+The trash is empty
+ゴミ箱は空です
+
+What you delete waits here before it goes for good.
+削除したメッセージは完全に削除されるまでここに残ります。
+
+This mailbox has no mail.
+このメールボックスは空です。
+
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+選択したメッセージをサーバのゴミ箱から削除します。この操作は取り消せません。
+
+Mail stopped while sending. The message may have been sent.
+送信中にMailが停止しました。メッセージは送信された可能性があります。
+
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+メッセージは送信された可能性があります。サーバの確認前に接続が切れました（{}）。再送信する前に「送信」を確認してください。
+
+It wasn’t sent: {}
+送信できませんでした。{}
+
+It couldn’t be saved: {}
+保存できませんでした。{}
+
+This message couldn’t be read: {}
+メッセージを読み込めませんでした。{}
+
+{} couldn’t be read ({})
+{}を読み込めませんでした（{}）
+
+A message sent couldn’t be put in Sent: {}
+送信したメッセージを「送信」に保存できませんでした。{}
+
+Message sent. What’s left of filing it is being done again ({}).
+送信しました。Mailが残りの保存処理を再試行しています（{}）。
+
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+送信したメッセージが「下書き」に残っています。ローカルの記録を削除できませんでした（{}）。下書きを削除し、再送信しないでください。
+
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+サーバ上のコピーをゴミ箱に移動できませんでした。下書きは保持されています。
+
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+Mailのアップデート時に下書きをこのコンピュータに保存できませんでした（{}）。もう一度保存してください。
+
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+サーバの「下書き」に保存しましたが、このコンピュータの記録を更新できませんでした（{}）。もう一度保存してください。
+
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+このコンピュータにのみ保存しました（{}）。次回の保存時にサーバの「下書き」への保存を再試行します。
+
+Who is it to? Type an address in To.
+「宛先」にアドレスを入力してください。
+
+Choose who it’s from in From.
+「差出人」でアカウントを選択してください。
+
+{} in {}: correct it, or take it out.
+「{1}」の{0}を修正または削除してください。
+
+The account this was written from isn’t set up any more: choose one in From.
+作成時のアカウントはもう設定されていません。「差出人」で別のアカウントを選択してください。
+
+it isn’t from an account yet
+差出人のアカウントが選択されていません
+
+the account isn’t set up any more
+アカウントはもう設定されていません
+
+the account it was saved in isn’t set up any more
+下書きの保存先アカウントはもう設定されていません
+
+this account isn’t set up for mail any more
+このアカウントはメール用に設定されていません
+
+this account isn’t set up for mail any more: choose another in From
+このアカウントはメール用に設定されていません。「差出人」で別のアカウントを選択してください
+
+this account isn’t set up for mail any more: nothing was sent
+このアカウントはメール用に設定されていません。何も送信されませんでした
+
+Its account isn’t set up any more. Nothing was sent.
+アカウントはもう設定されていません。何も送信されませんでした。
+
+The original message is gone. Nothing was sent.
+元のメッセージはもうありません。何も送信されませんでした。
+
+its draft here couldn’t be let go of ({})
+ローカルの下書きを削除できませんでした（{}）
+
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+元のメッセージのアカウントはもう設定されていないため、添付ファイルを転送できません
+
+Sent to {}
+{}に送信しました
+
+{}, but it couldn’t be filed in Sent: {}
+{}が、「送信」に保存できませんでした。{}
+
+That conversation isn’t here any more.
+このスレッドはもうここにありません。
+
+That isn’t on its server yet: try again in a moment.
+メッセージはまだサーバにありません。しばらくしてからもう一度お試しください。
+
+where it went isn’t known yet: try again in a moment
+移動先がまだわかりません。しばらくしてからもう一度お試しください
+
+{} has no {} mailbox.
+「{}」に「{}」メールボックスがありません。
+
+It couldn’t be taken back: {}
+変更を取り消せませんでした。{}
+
+It couldn’t all be taken back: {}
+一部の変更を取り消せませんでした。{}
+
+It couldn’t be done: {}
+操作を完了できませんでした。{}
+
+It was so already: nothing changed
+すでにこの状態のため、変更はありません
+
+{} (what was done of it, Edit ▸ Undo takes back)
+{}（完了した操作は「編集」▸「元に戻す」で取り消せます）
+
+The servers couldn’t all be searched: {}
+一部のサーバを検索できませんでした。{}
+
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+メッセージにMessage-IDがなく、あとで検索できないため、このスレッドはスヌーズできません。
+
+To send mail, connect an account in Preferences ▸ Integrations.
+送信するには「環境設定」▸「連携」でアカウントを接続してください。
+
+Archive “{}”
+「{}」をアーカイブ
+
+Ask about your mail
+メールについて質問
+
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+ここでメールについて質問できます。アシスタントには、保存されているアカウントのデータと開いている会話の内容が渡されます。アシスタントは返信の下書きを作成したり、変更を提案したりできます。各カードのボタンを押すまで、送信も変更も行われません。
+
+Dismissed: nothing was done.
+閉じました。何も実行していません。
+
+Mark “{}” as read
+「{}」を既読にする
+
+Mark “{}” as unread
+「{}」を未読にする
+
+Move “{}” to the Trash
+「{}」をゴミ箱に移動
+
+Move “{}” to {}
+「{}」を「{}」に移動
+
+Reply to all on “{}”
+「{}」で全員に返信
+
+Snooze “{}”
+「{}」をスヌーズ
+
+Star “{}”
+「{}」にスターを付ける
+
+The assistant is off in Preferences ▸ AI ▸ Mail.
+環境設定 ▸ AI ▸ Mail でアシスタントがオフになっています。
+
+Unstar “{}”
+「{}」のスターを外す
+
+Moved to the Trash
+ゴミ箱に移動しました
+
+Marked as read
+既読にしました
+
+Marked as unread
+未読にしました
+
+Unstarred
+スターを外しました
+
+Moved
+移動しました
+
+Mark Read
+既読にする
+
+Mark Unread
+未読にする
+
+Cc:
+Cc:
+
+Cc
+Cc
+
+Bcc:
+Bcc:
+
+Bcc
+Bcc
+
+Subject:
+件名:
+
+Mail From:
+差出人:
+
+Mail To:
+宛先:
+
+Cc {}
+Cc: {}
+
+Get New Mail
+新着メールを受信
+
+Next Conversation
+次のスレッド
+
+Previous Conversation
+前のスレッド
+
+Search the Servers
+サーバを検索
+
+Show Every Message
+すべてのメッセージを表示
+
+Show Mailboxes
+メールボックスを表示
+
+Show Quoted Text
+引用文を表示
+
+Hide Quoted Text
+引用文を隠す
+
+Save Draft
+下書きを保存
+
+Choose an Account…
+アカウントを選択…
+
+Save All…
+すべて保存…
+
+(No Subject)
+（件名なし）
+
+(Nobody)
+（参加者なし）
+
+No mail accounts yet
+メールアカウントがありません
+
+No unread mail
+未読メールはありません
+
+Mail: nothing unread.
+Mail：未読メッセージはありません。
+
+Mail: {}: {}.
+Mail：{}。{}.
+
+Draft:
+下書き:
+
+me
+自分
+
+unread
+未読
+
+{} · Draft
+{}・下書き
+
+{}, unread
+{}、未読
+
+{} (forwarded)
+{}（転送）
+
+Saved “{}” in {}.
+「{}」を「{}」に保存しました。
+
+Saved {} attachments in {}.
+添付ファイル{}件を「{}」に保存しました。
+
+Message sent.
+メッセージを送信しました。
+
+Searching the servers…
+サーバを検索中…
+
+Searching the server…
+サーバを検索中…
+
+Found on this computer and the server
+このコンピュータとサーバで見つかった項目
+
+The servers found nothing more.
+サーバにはほかに見つかりませんでした。
+
+Checking {}: {}…
+{}を確認中：{}…
+
+Taken back
+取り消しました
+
+{n} messages
+other: メッセージ{n}件
+
+{n} attachments
+other: 添付ファイル{n}件
+
+{n} found
+other: {n}件の検索結果
+
+The servers found {n} messages.
+other: サーバにメッセージが{n}件見つかりました。
+
+Delete {n} conversations for good?
+other: {n}件のスレッドを完全に削除しますか？
 
 nothing found
 見つかりません
@@ -31864,6 +32989,51 @@ other: 別のデスクトップのプログラムが{n}件動作しています
 {}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
 {}。Olo宛てのキーや電源イベントに反応し、機器を占有することもあります。Oloが処理するため終了します。
 
+Every Olo program runs the installed version
+すべての Olo プログラムがインストール済みのバージョンで動作しています
+
+{} ({}), started by {}
+{}（{}）、起動元 {}
+
+These commands started before the upgrade and will finish normally. New commands use the installed version.
+アップグレード前に開始したコマンドはそのまま完了します。次のコマンドからインストール済みのバージョンを使います。
+
+Olo programs still running an older version ({})
+古いバージョンで動作中の Olo プログラム（{} 件）
+
+The upgrade replaced these programs. Quit them so the session can start the installed versions.
+アップグレードでこれらのプログラムが置き換わりました。いったん終了すると、セッションがインストール済みのバージョンを起動できます。
+
+Another program has Token Manager's port
+別のプログラムが Token Manager のポートを使用しています
+
+{} (PID {}) is using port {}. Claude Code and Codex cannot reach Token Manager. Quit the other program, then quit Token Manager in {}. The session restarts Token Manager.
+{}（PID {}）がポート {} を使用しているため、Claude Code と Codex が Token Manager に接続できません。もう一方のプログラムを終了してから、{} で Token Manager を終了してください。セッションが Token Manager を再起動します。
+
+Token Manager's gateway isn't running
+Token Manager のゲートウェイが動作していません
+
+Token Manager runs (PID {}) but does not listen on port {}. Restart it so Claude Code and Codex can reach it.
+Token Manager は動作中（PID {}）ですが、ポート {} で待ち受けていません。Claude Code と Codex が接続できるよう再起動してください。
+
+Start It Again
+再起動
+
+Token Manager is running twice
+Token Manager が二重に起動しています
+
+Claude Code and Codex use Token Manager (PID {}). The extra copy (PID {}) cannot use the same port and shows no requests. Quit the extra copy. The session restarts it to monitor the active copy.
+Claude Code と Codex は Token Manager（PID {}）を使用しています。余分なコピー（PID {}）は同じポートを使用できず、リクエストが表示されません。余分なコピーを終了してください。セッションが監視用にそのコピーを再起動します。
+
+Quit It
+終了
+
+Token Manager serves Claude Code and Codex
+Token Manager が Claude Code と Codex の要求を処理します
+
+The gateway listens on port {} (PID {}).
+ゲートウェイがポート {} で待ち受けています（PID {}）。
+
 Quit Them
 すべて終了
 
@@ -32119,6 +33289,9 @@ D-Busが{}を起動します
 Programs' “Show in folder” can go nowhere
 「フォルダーに表示」が反応しないことがあります
 
+notes
+メモ
+
 nothing answers it
 応答がありません
 
@@ -32178,6 +33351,36 @@ USBの電源管理が自動的に機器を休止させます（USBポート{1}�
 
 {} may be put to sleep
 {}がスリープすることがあります
+
+A Thunderbolt device
+Thunderbolt デバイス
+
+Thunderbolt devices are let in
+Thunderbolt デバイスは許可されています
+
+All connected Thunderbolt devices are allowed ({}).
+接続中の Thunderbolt デバイスはすべて許可されています（{} 台）。
+
+{} is plugged in but not allowed
+{} の接続はまだ許可されていません
+
+Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them.
+Thunderbolt のドック、ディスプレイ、ドライブを使うには許可が必要です。心当たりのあるデバイスだけ許可してください。Olo は選択を記憶し、次回から接続時に自動的に許可します。
+
+Allow It
+許可
+
+The Thunderbolt 5 ports' USB is kept awake
+Thunderbolt 5 ポートの USB コントローラーはスリープしません
+
+The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection.
+75-olo-thunderbolt-usb.rules は起動するたびに適用されます。USB 2 デバイスを Thunderbolt 5 ポートに接続し直してください。動作する場合は、コントローラーがスリープ中に接続を見逃した可能性があります。
+
+A USB 2 device in a Thunderbolt 5 port may go unseen
+Thunderbolt 5 ポートで USB 2 デバイスを検出できない場合があります
+
+Try another USB-C port. The USB controller for Thunderbolt 5 may miss a connection while asleep. To test this, keep it awake now and at every start, then reconnect the device. This uses a little more power. Olo Doctor can let it sleep again.
+別の USB-C ポートをお試しください。Thunderbolt 5 の USB コントローラーはスリープ中に接続を見逃す場合があります。確認するには、今すぐと毎回の起動時にスリープさせない設定にしてデバイスを接続し直してください。消費電力は少し増えます。Olo Doctor でスリープを再び許可できます。
 
 Keep It Awake
 スリープを防ぐ
@@ -33202,6 +34405,33 @@ Guard the Keys
 Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
 ノートパソコンの組み込みコントローラーが同じイベントを繰り返し通知すると、輝度キーの反応や充電表示の更新、USB-C の検出が遅れることがあります。ある ThinkPad P1 では充電器の通知が毎秒 23 回届きました。Olo はこのカーネル用に olo_ec_storm をビルドし、起動のたびに読み込みます。このモジュールは最初のイベントの処理中に届く同じイベントを数えるだけにして、ほかのイベントを通します。
 
+TCP sends with BBRv3
+TCP は BBRv3 で送信します
+
+New connections use this kernel's own bbr, which is BBRv3.
+新しい接続では、このカーネルに組み込まれた bbr（BBRv3）を使います。
+
+New connections use bbr3, the BBRv3 module that comes with this kernel.
+新しい接続では、このカーネルに付属する BBRv3 モジュールの bbr3 を使います。
+
+New connections use bbr3. Olo built the module for this kernel and loads it at every start.
+新しい接続では bbr3 を使います。Olo はこのカーネル用にモジュールをビルドし、起動時に毎回読み込みます。
+
+The module has yet to pass its self-check on the {} kernel series.
+このモジュールはカーネル {} 系列での自己診断にまだ合格していません。
+
+TCP sends with BBRv3 only until the next start
+TCP で BBRv3 が使えるのは次回の起動までです
+
+New connections use BBRv3 ({}). The startup service is missing or out of date.
+新しい接続では BBRv3（{}）を使います。起動時に設定するサービスがないか、古くなっています。
+
+Olo can install the current service to select BBRv3 at every start.
+Olo は、起動時に毎回 BBRv3 を選ぶための最新のサービスをインストールできます。
+
+Olo cannot install the service because olo-bbr3 is missing.
+olo-bbr3 がないため、Olo はサービスをインストールできません。
+
 TCP could send with BBRv3
 TCP の送信に BBRv3 を使用できます
 
@@ -33509,7 +34739,7 @@ The account was changed elsewhere while you edited it.
 編集中に、このアカウントが別の場所で変更されました。
 
 Close this window and edit the account again.
-このウインドウを閉じて、もう一度アカウントを編集してください。
+このウィンドウを閉じて、もう一度アカウントを編集してください。
 
 The account was changed elsewhere, so Olo didn’t remove it.
 アカウントが別の場所で変更されたため、Oloは削除しませんでした。
@@ -33591,6 +34821,9 @@ Browser について
 
 About Olo Desktop…
 Olo Desktopについて…
+
+Part of Olo Desktop, version {}.
+Olo Desktop の一部です。バージョン {}。
 
 Add Bookmark
 ブックマークを追加
@@ -33854,7 +35087,7 @@ Choose a username to fill.
 入力するユーザー名を選んでください。
 
 Choose a window or screen to share with this site.
-このサイトと共有するウインドウまたは画面を選んでください。
+このサイトと共有するウィンドウまたは画面を選んでください。
 
 Choose how to use a passkey.
 パスキーの使用方法を選んでください。
@@ -34505,7 +35738,7 @@ Sharing a screen
 画面を共有中
 
 Sharing a window
-ウインドウを共有中
+ウィンドウを共有中
 
 Sharing location. Click to stop.
 位置情報を共有中です。クリックすると停止します。
@@ -36074,7 +37307,7 @@ App Rules
 アプリ別のルール
 
 Applies to standard and floating windows.
-標準ウインドウとフローティングウインドウに適用します。
+標準ウィンドウとフローティングウィンドウに適用します。
 
 Apply immediately
 すぐに適用
@@ -36092,7 +37325,7 @@ Bell count color:
 ベルの件数の色:
 
 Between windows
-ウインドウの間
+ウィンドウの間
 
 Choose Current workspace to remove only the workspace rule.
 「現在のワークスペース」を選ぶとワークスペースのルールだけが削除されます。
@@ -36119,7 +37352,7 @@ Current workspace
 現在のワークスペース
 
 Drag inside windows:
-ウインドウ内でドラッグ:
+ウィンドウ内でドラッグ:
 
 Dragging
 ドラッグ
@@ -36149,16 +37382,16 @@ Let go at a side for half the screen, in a corner for a quarter, or at the top f
 左右の端で離すと画面の半分、隅で離すと4分の1、上端で離すと画面全体に配置します。
 
 Main windows:
-メインウインドウ数:
+メインウィンドウ数:
 
 Move read notifications to Cleared
 既読の通知を「消去済み」に移動
 
 New windows
-新規ウインドウ
+新規ウィンドウ
 
 New windows:
-新規ウインドウ:
+新規ウィンドウ:
 
 No app rules
 アプリ別のルールはありません
@@ -36206,7 +37439,7 @@ Show the placement guide when dragging a tab
 タブのドラッグ中に配置ガイドを表示
 
 Skip spacing for a single auto-tiled window
-自動タイル表示のウインドウが1つのときは余白をなくす
+自動タイル表示のウィンドウが1つのときは余白をなくす
 
 Snap at screen edges
 画面の端でスナップ
@@ -36240,6 +37473,9 @@ Choose when to require a password.
 
 128 MB
 128 MB
+
+1Password takes tags in plain letters, digits and punctuation only (no accents or emoji).
+1Password のタグには半角英数字と記号のみ使えます。アクセント記号付きの文字や絵文字は使えません。
 
 2 GB
 2 GB
@@ -36489,6 +37725,96 @@ Codex は一部のリクエストだけを審査に送ります。他のコマ�
 
 Customize Agent Program
 エージェントプログラムをカスタマイズ
+
+Outlines
+輪郭
+
+Highlight
+強調表示
+
+Highlighted Text
+強調表示された文字
+
+Window Tab
+ウィンドウのタブ
+
+Tab Title
+タブのタイトル
+
+Tooltips
+ツールチップ
+
+Progress
+進捗
+
+Success
+成功
+
+Failure
+失敗
+
+Notification Dot
+通知ドット
+
+Waiting Dot
+待機ドット
+
+{}, changed
+{}、変更済み
+
+Restore {} Defaults
+{} を初期設定に戻す
+
+Window, toolbar and menu backgrounds.
+ウィンドウ、ツールバー、メニューの背景。
+
+Text throughout the desktop.
+デスクトップ全体の文字。
+
+Backgrounds in documents, lists and Terminal.
+書類、リスト、Terminal の背景。
+
+Button and field backgrounds.
+ボタンと入力欄の背景。
+
+Borders around buttons, fields and lists.
+ボタン、入力欄、リストの枠線。
+
+Selections, highlighted menu items and default buttons.
+選択範囲、強調表示したメニュー項目、デフォルトのボタン。
+
+Text on a highlighted background.
+強調表示された背景の上の文字。
+
+Keyboard focus, links and the text cursor.
+キーボードのフォーカス、リンク、テキストカーソル。
+
+The active window’s tab.
+アクティブなウィンドウのタブ。
+
+The title on the active window’s tab.
+アクティブなウィンドウのタブに表示するタイトル。
+
+Tooltip backgrounds.
+ツールチップの背景。
+
+Progress bars.
+進捗バー。
+
+Successful operations.
+成功した操作。
+
+Failed operations.
+失敗した操作。
+
+Warning messages.
+警告メッセージ。
+
+Deskbar marks apps that have notifications with this dot.
+Deskbar で通知があるアプリにこのドットが付きます。
+
+Deskbar marks apps that have unread or pending items with this dot.
+Deskbar で未読または保留中の項目があるアプリにこのドットが付きます。
 
 Customize {}
 {} をカスタマイズ
@@ -39065,7 +40391,7 @@ StyledEdit is about to restart. Save again after it restarts.
 まもなくStyledEditが再起動します。再起動後にもう一度保存してください。
 
 {} is busy. Try moving its windows again later.
-{}は処理中です。しばらくしてからもう一度ウインドウを移動してください。
+{}は処理中です。しばらくしてからもう一度ウィンドウを移動してください。
 
 StyledEdit couldn’t read the picture on the clipboard.
 StyledEditはクリップボードの画像を読み込めませんでした。
@@ -39643,6 +40969,9 @@ It couldn’t be written ({}).
 Untitled
 名称未設定
 
+Untitled Passwords item {}
+{}（名称未設定）
+
 Untitled {}
 名称未設定 {}
 
@@ -39916,8 +41245,8 @@ It couldn’t be disconnected.
 {} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
 {}が {} のフォルダーにまだ残っているかもしれません。そこに貼り付けたファイルをすべて削除するには、{} を開いて {} を選びます。
 
-{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
-{}が {} のフォルダーにまだ残っているかもしれません。エージェント ▸ 貼り付けたファイルを削除… で削除できます。
+{} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+{1} のフォルダーに{0}が残っている可能性があります。そのエージェントで「{2}」を選ぶと、そのフォルダーに貼り付けたファイルをすべて削除するかどうかを Armada が確認します。
 
 {} is using this computer
 {} がこのコンピューターを使用中です
@@ -40705,6 +42034,9 @@ Deskbar の O メニューで「OTalk アプリ」を選びます。自分でア
 Close all OTalk windows before turning off OTalk.
 OTalk を無効にする前に、OTalk の全ウィンドウを閉じてください。
 
+Copied the {}. It leaves the clipboard in {} seconds.
+{}をコピーしました。{}秒後にクリップボードから消去します。
+
 Copied to the clipboard
 クリップボードにコピーしました
 
@@ -40737,6 +42069,66 @@ Take a screenshot first.
 
 Taking a screenshot…
 スクリーンショットを撮影中…
+
+Capture active window
+アクティブなウィンドウを撮影
+
+Include window border
+ウィンドウの枠を含める
+
+Include mouse pointer
+マウスポインタを含める
+
+PNG image
+PNG画像
+
+JPEG image
+JPEG画像
+
+BMP image
+BMP画像
+
+TIFF image
+TIFF画像
+
+WebP image
+WebP画像
+
+Discarding…
+破棄中…
+
+Dismiss
+閉じる
+
+Couldn’t take a screenshot.
+スクリーンショットを撮影できませんでした。
+
+Couldn’t save the screenshot.
+スクリーンショットを保存できませんでした。
+
+Couldn’t copy the screenshot.
+スクリーンショットをコピーできませんでした。
+
+Settings changed. Recording is still paused.
+設定を変更しました。録画は一時停止中です。
+
+Settings changed. Recording continues.
+設定を変更しました。録画は続行中です。
+
+Allow Keyboard Shortcuts?
+キーボードショートカットを許可しますか？
+
+“{}” wants these shortcuts to work even when you’re using another app.
+「{}」は、ほかのアプリを使用中でもこれらのショートカットを使えるようにすることを求めています。
+
+An app wants these shortcuts to work even when you’re using another app.
+あるアプリが、ほかのアプリを使用中でもこれらのショートカットを使えるようにすることを求めています。
+
+Keys in use
+使用中
+
+No keys
+未設定
 
 0 for a free port
 0 で空きポートを自動選択
@@ -40992,6 +42384,9 @@ Fallback fonts
 
 File Browser
 ファイルブラウザー
+
+Fill in the address fields for “{}”.
+「{}」の住所欄に入力してください。
 
 Fill the tab strip
 タブをタブバーの幅いっぱいに広げる
@@ -41807,7 +43202,7 @@ Vertical padding
 上下の余白
 
 Hide the Rex windows to review the update after transfers finish.
-Rex のウインドウを隠すと、転送の完了後にアップデートを確認できます。
+Rex のウィンドウを隠すと、転送の完了後にアップデートを確認できます。
 
 Waiting for input
 入力待ち
@@ -42853,6 +44248,9 @@ Detach
 Edit the prompt before you insert it.
 挿入前にプロンプトを編集してください。
 
+Enter a month and year in “{}”, such as 08/2029.
+「{}」に 08/2029 のように月と年を入力してください。
+
 Enter a name and describe what the app should do.
 アプリの名前と、何をするアプリかを入力してください。
 
@@ -43427,10 +44825,10 @@ The terminal or its input mode changed. Check the pane and paste again.
 端末または入力モードが変わりました。ペインを確認してからもう一度ペーストしてください。
 
 The window closed before confirming the change.
-変更を確認する前にウインドウが閉じられました。
+変更を確認する前にウィンドウが閉じられました。
 
 The window did not confirm the change.
-ウインドウから変更の確認が届きませんでした。
+ウィンドウから変更の確認が届きませんでした。
 
 There is no adjacent session.
 隣のセッションがありません。
@@ -43454,7 +44852,7 @@ This server cannot undo the close.
 このサーバーでは閉じる操作を取り消せません。
 
 This window is already closing.
-このウインドウはすでに閉じかけています。
+このウィンドウはすでに閉じかけています。
 
 Too many file transfers are in progress.
 同時に転送中のファイルが多すぎます。
@@ -43696,6 +45094,9 @@ Enter / Exit Copy Mode
 Enter a URL.
 URL を入力してください。
 
+Enter a date in “{}”, such as 2029-08-31.
+「{}」に 2029-08-31 のように日付を入力してください。
+
 Enter a folder and a name prefix.
 フォルダと名前の先頭部分を入力してください。
 
@@ -43871,7 +45272,7 @@ The terminal or its input mode changed.
 端末または入力モードが変わりました。
 
 The window closed before the paste could finish.
-ペーストが完了する前にウインドウが閉じられました。
+ペーストが完了する前にウィンドウが閉じられました。
 
 This drag has expired. Drag the files again.
 ドラッグがタイムアウトしました。ファイルをもう一度ドラッグしてください。
@@ -44191,6 +45592,24 @@ Put Back…
 Reading {}’s settings…
 {} の設定を読み込み中…
 
+tabs in a session
+セッションごとのタブ数
+
+panes in a tab
+タブごとのペイン数
+
+sessions
+セッション数
+
+blocks in all
+ブロック総数
+
+open files
+開いているファイル数
+
+open files at start
+起動時のオープンファイル数
+
 Olo Rex Client sets this as {}:
 Olo Rex Client は {} として次の値を設定します:
 
@@ -44351,7 +45770,7 @@ Rex’s server, shared by everyone on {}, gets its new limits when it next start
 {} の共有 Rex サーバーは次回の起動時に新しい上限を使います。再起動すると全員のすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
 
 Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
-Rex のサービスが変更されました。Olo は現在の上限を保持して新しいサービスに合わせて設定ファイルを作り直します。変更は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウインドウから再起動してください。
+Rex のサービスが変更されました。Olo は現在の上限を保持して新しいサービスに合わせて設定ファイルを作り直します。変更は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウィンドウから再起動してください。
 
 Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
 Rex のサービスが変更されました。Olo は現在の上限を保持してあなたの設定ファイルを作り直します。変更するのはこのホスト上のあなたの Rex サーバーだけです。他のアカウントに影響はありません。再起動するとすべてのタブでプログラムが終了します。
@@ -44393,7 +45812,7 @@ Then {} can use the shared server, the next time they sign in. Every terminal on
 {} は次回のログインから共有サーバーを利用できます。共有サーバーの端末はすべて rex アカウントで動作します。
 
 This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
-新しい上限は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウインドウから再起動してください。「詳細設定」の「元に戻す…」で以前の上限に戻せます。
+新しい上限は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウィンドウから再起動してください。「詳細設定」の「元に戻す…」で以前の上限に戻せます。
 
 Updating Rex
 Rex を更新中
@@ -46768,9 +48187,6 @@ Discard the unsaved query in this tab?
 Discretionary ligatures
 任意の合字
 
-Dismiss
-閉じる
-
 Distraction-Free Mode
 集中モード
 
@@ -47187,9 +48603,6 @@ Hide Panels
 
 Hide Rows
 行を非表示
-
-Highlight
-強調色
 
 Highlight Whole Words
 単語単位で強調
@@ -50215,20 +51628,11 @@ Show Rules…
 Rule for Control
 コントロールのルール
 
-Can’t divide by zero
-0では割れません
-
 Expression is nested too deeply
 式の入れ子が深すぎます
 
 Expression is too long
 式が長すぎます
-
-Missing )
-「)」がありません
-
-Unexpected “{}”
-予期しない「{}」です
 
 Personal server
 個人用

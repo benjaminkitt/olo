@@ -818,6 +818,32 @@ pub fn text_size(text: &str) -> (f32, f32) {
     tip_size(&clipped(SharedString::from(text.to_owned())))
 }
 
+/// Wrap a tip to fit beside its neighbors. Keep the original text when it fits.
+pub(crate) fn text_in_width(text: String, limit: f32) -> (String, f32) {
+    let width = text_size(&text).0;
+    if width <= limit {
+        return (text, width);
+    }
+    let text = clipped(text.into());
+    let inner = px((limit - 2.0 * PAD_X - 2.0).max(1.0));
+    let mut wrapper = olo_interface::text_system().line_wrapper(style::ui_font(FontWeight::NORMAL), px(style::PLAIN_SIZE));
+    let mut wrapped = String::with_capacity(text.len());
+    for (i, line) in text.split('\n').enumerate() {
+        if i != 0 {
+            wrapped.push('\n');
+        }
+        let mut start = 0;
+        for end in wrapper.wrap_line(&[olo_interface::LineFragment::text(line)], inner) {
+            wrapped.push_str(line[start..end.ix].trim_end_matches(' '));
+            wrapped.push('\n');
+            start = end.ix;
+        }
+        wrapped.push_str(&line[start..]);
+    }
+    let width = text_size(&wrapped).0;
+    (wrapped, width)
+}
+
 /// Whether `text` is one line in a tip: no wider than a tip grows.
 fn one_line(text: &str) -> bool {
     f32::from(style::text_width(text.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) <= MAX_WIDTH - 2.0 * PAD_X - 2.0

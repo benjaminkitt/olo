@@ -39,6 +39,8 @@ pub struct State {
     sdr_nits: Option<(String, f32, Instant)>,
     /// The tab beside the display's settings: its panel, or its colours.
     side_tab: usize,
+    /// Each column has its own label width in the current language.
+    dividers: Option<(&'static str, f32, f32)>,
     /// The screen being dragged in the map: where the press was and
     /// where the pointer is.
     drag: Option<(String, Point<Pixels>, Point<Pixels>)>,
@@ -217,6 +219,26 @@ fn display_name(o: &OutputInfo) -> String {
     o.display_name()
 }
 
+fn label_width() -> f32 {
+    olo_kit::widgets::divider_for(&["Resolution:", "Refresh rate:", "Scale:", "Rotation:", "Use as:", "Technology:", "Stripes:", "Text:", "Show sRGB:"]).max(90.0)
+}
+
+fn identify_width() -> f32 {
+    let note = style::text_width(olo_kit::tr!("Main display: the desktop is here."), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+    let left = olo_kit::widgets::check_box_width("Make this the main display").max(m::TEXT_INSET + f32::from(note).ceil());
+    let row = left + m::SPACING + olo_kit::widgets::button_width("Identify", false);
+    (row / 2.0).ceil() * 2.0
+}
+
+/// Keep the sensor controls and the Identify row on one line. A second
+/// line in either can push Graphics below the smallest desktop.
+pub fn window_width() -> u32 {
+    let field = ["Variable refresh rate", "Rotate automatically in tablet mode", "Adjust brightness automatically"].into_iter().map(olo_kit::widgets::check_box_width).fold(identify_width(), f32::max);
+    let column = 2.0 * m::BOX_INSET + label_width() + field;
+    let width = 2.0 * (m::WINDOW_INSET + column) + crate::form::COLUMN_GAP;
+    (width.max(1000.0) / 2.0).ceil() as u32 * 2
+}
+
 /// The panel: its window grows to a display's rows (its brightness, its
 /// panel's notes), scrolling only past the screen's room (`panel::Fit`).
 /// How wide Display's window is at least for the display's box and its
@@ -321,7 +343,17 @@ fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serve
     let Some(o) = outputs.iter().find(|o| st.selected.as_deref() == Some(&o.name)).cloned() else {
         return;
     };
-    let label_w = olo_kit::widgets::divider_for(&["Resolution:", "Refresh rate:", "Scale:", "Rotation:", "Use as:", "Technology:", "Stripes:", "Text:", "Show sRGB:"]).max(90.0);
+    let language = olo_kit::words::current().code;
+    let (label_w, panel_w) = match st.dividers {
+        Some((lang, left, right)) if lang == language => (left, right),
+        _ => {
+            let left = label_width();
+            // “Refresh rate” can take twice as much room as any label on the right.
+            let right = olo_kit::widgets::divider_for(&["Make:", "Size:", "Refresh:", "Technology:", "Stripes:", "Text:"]).max(90.0);
+            st.dividers = Some((language, left, right));
+            (left, right)
+        }
+    };
     let title = shown_name(&o, outputs);
     // The display's settings, and beside them its panel: what it is and
     // how Olo draws for it (side by side, so a laptop's short screen has
@@ -340,7 +372,7 @@ fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serve
     let has_color = o.color.as_ref().is_some_and(|c| c.primaries().is_some());
     let facts = if has_color {
         let tab = st.side_tab.min(1);
-        let items = ui.collect(|ui| if tab == 0 { panel_box(ui, &o, label_w, server, field, refresh) } else { color_box(ui, &o, &title, label_w, server, st) });
+        let items = ui.collect(|ui| if tab == 0 { panel_box(ui, &o, panel_w, server, field, refresh) } else { color_box(ui, &o, &title, label_w, server, st) });
         let pick = ui.on_view(|v, i: &usize, cx| {
             if let Some(st) = state_of(v) {
                 st.side_tab = *i;
@@ -350,7 +382,7 @@ fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serve
         let tabs: Vec<SharedString> = ["Display Panel", "Color"].into_iter().map(SharedString::from).collect();
         vec![TabView::new(format!("display-side-{}", o.name), tabs, tab).grows().on_select(pick).child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).children(items)).into_element()]
     } else {
-        ui.collect(|ui| ui.bbox("Display Panel", |ui| panel_box(ui, &o, label_w, server, field, refresh)))
+        ui.collect(|ui| ui.bbox("Display Panel", |ui| panel_box(ui, &o, panel_w, server, field, refresh)))
     };
     // (Narrower than the two need, beside Deskbar at 2×: the panel's box
     // under the display's, scrolled only down; side by side, scrolled
@@ -527,10 +559,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     // main display note or checkbox beside the button.
     let mut field = field_width(names.iter().chain(&rate_texts).chain(&scale_texts).chain(&rotation_texts).chain(&uses)).max(panel_field);
     if !uses.is_empty() && o.mirror_of.is_none() && !o.off {
-        let note = style::text_width(olo_kit::tr!("Main display: the desktop is here."), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
-        let left = olo_kit::widgets::check_box_width("Make this the main display").max(m::TEXT_INSET + f32::from(note).ceil());
-        let row = left + m::SPACING + olo_kit::widgets::button_width("Identify", false);
-        field = field.max((row / 2.0).ceil() * 2.0);
+        field = field.max(identify_width());
     }
     // A new mode, to be kept or reverted (to what worked before, even
     // after several changes).
@@ -1101,6 +1130,30 @@ mod tests {
     fn refresh_rates_use_the_local_decimal_mark() {
         crate::test_language::in_language("de", || {
             assert_eq!(rate_labels(&[120_000, 119_980, 119_979, 59_940]), ["120 Hz", "119,98 Hz", "119,979 Hz", "60 Hz"]);
+        });
+    }
+
+    #[test]
+    fn the_display_panel_shows_each_auto_choice_in_full_in_french() {
+        use olo_kit::{WindowOptions, lint};
+        use panel::Panel;
+
+        crate::test_language::in_language("fr", || {
+            let _lint = lint::Lint::new();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            let panel = Panel::Display;
+            let (w, h) = PanelView::design(panel);
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
+            lint::settle(&window);
+            let cuts = lint::drawn(&window, |cx| cx.cut_texts());
+            let fields = lint::nodes(&window);
+            window.close();
+            let automatic = olo_kit::words::tr("Automatic");
+            let choices: Vec<_> = fields.iter().filter(|n| n.role == "ComboBox" && !n.offscreen).filter_map(|n| n.value.as_deref()).filter(|v| v.starts_with(automatic)).collect();
+            assert_eq!(choices.len(), 3);
+            for choice in choices {
+                assert!(!cuts.iter().any(|(_, whole)| whole.as_str() == choice), "Display shortened {choice}");
+            }
         });
     }
 

@@ -169,7 +169,7 @@ pub fn cancel_screens(hub: &Arc<RexHub>) {
 /// the Host window is still showing the same `(host_key, host_instance_id)`
 /// that the button was rendered for (so a socket-driven switch to another host
 /// never retargets a queued click).
-pub fn stop_screen(hub: &Arc<RexHub>, host_key: &str, host_instance_id: u64, name: &str, expected_started: Option<u64>) {
+pub fn stop_screen(hub: &Arc<RexHub>, host_key: &str, host_instance_id: u64, name: &str, expected_started: Option<u64>, expected_pid: Option<i32>) {
     {
         let mut live = live();
         let Some(shown) = live.as_mut().filter(|shown| shown.key == host_key && shown.host_instance_id == host_instance_id && shown.screen_doing(name).is_none()) else { return };
@@ -189,7 +189,7 @@ pub fn stop_screen(hub: &Arc<RexHub>, host_key: &str, host_instance_id: u64, nam
         }
         crate::ui::host_changed();
     };
-    hub.stop_screen_guarded(host_key, host_instance_id, name, expected_started, ended);
+    hub.stop_screen_guarded(host_key, host_instance_id, name, expected_started, expected_pid, ended);
 }
 
 /// Record a screen action failure (e.g. "Look at Screen" refused on an older

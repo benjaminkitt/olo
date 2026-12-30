@@ -361,34 +361,32 @@ pub(crate) struct AutoApprove {
     pub(crate) pending: Option<Pending>,
     /// How many it has answered.
     pub(crate) approved: u32,
-    /// The question the person stopped before Terminal restarted (its
-    /// key, at least 1): still theirs when it's seen again.
+    /// Stop belongs to the tab until the agent returns to its field.
+    /// Keep a nonzero key for compatibility with older saved windows.
     theirs: Option<u64>,
 }
 
 impl AutoApprove {
     /// As kept: 0, or the key of the question the person stopped.
     fn saved(&self) -> u64 {
-        match &self.pending {
-            Some(p) if p.stopped => p.key.max(1),
-            Some(_) => 0,
-            None => self.theirs.unwrap_or(0),
-        }
+        self.theirs.unwrap_or(0)
+    }
+
+    fn stop(&mut self) -> bool {
+        let Some(p) = self.pending.take() else { return false };
+        self.theirs = Some(p.key.max(1));
+        true
     }
 }
 
 pub(crate) struct Pending {
     /// Which question (`agent::Ask::key`).
     key: u64,
-    /// The key it had before a box with no command of its own was keyed
-    /// by what it asks about (`agent::Ask::was`): what a Stop holds by,
-    /// while the box stands.
-    was: u64,
+    /// The distance to Yes when the countdown started.
+    down: usize,
     question: String,
     /// When it answers.
     pub(crate) due: Instant,
-    /// The person typed, or pressed Stop: it's theirs.
-    pub(crate) stopped: bool,
     /// Looks once due that didn't find it (a screen read as it's drawn).
     misses: u32,
     /// Its mark was moved down to its yes for this once (a question
@@ -396,6 +394,17 @@ pub(crate) struct Pending {
     /// mark is seen to stand there.
     moved: bool,
     _timer: Timer,
+}
+
+impl Pending {
+    fn selection_changed(&self, read: &agent::Approval) -> bool {
+        match read {
+            agent::Approval::Question(ask) => ask.key == self.key && ask.down != self.down && !(self.moved && ask.down == 0),
+            agent::Approval::OtherAnswer(key) => *key == self.key,
+            agent::Approval::OtherTrustAnswer(question) => question == &self.question,
+            _ => false,
+        }
+    }
 }
 
 /// How long a question shows before it's answered ("after 30s").
@@ -514,7 +523,7 @@ impl Tab {
         let says = self.keep_going_says(says);
         let keep = self.keep_going.as_ref().map(|_| format!("kept going (\u{201c}{says}\u{201d} after two quiet minutes, at most hourly)"));
         let approve = self.auto_approve.as_ref().map(|a| match &a.pending {
-            Some(p) if !p.stopped => format!("auto approving: Yes to \u{201c}{}\u{201d} in {} s", p.question, p.due.saturating_duration_since(Instant::now()).as_secs_f32().ceil()),
+            Some(p) => format!("auto approving: Yes to \u{201c}{}\u{201d} in {} s", p.question, p.due.saturating_duration_since(Instant::now()).as_secs_f32().ceil()),
             _ => olo_kit::tr!("auto approving (Yes after {} s; {} answered)", auto_approve_after().as_secs(), a.approved),
         });
         let what = match self.agent {
@@ -523,6 +532,33 @@ impl Tab {
         };
         let parts: Vec<String> = [what, keep, approve].into_iter().flatten().collect();
         (!parts.is_empty()).then(|| parts.join("; "))
+    }
+
+    /// Ignore keys that only scroll history and empty input method replies.
+    fn typed_here(&mut self, cx: &mut Cx, win: WindowId, before: u64) {
+        if self.session.input_serial() == before {
+            return;
+        }
+        if let Some(k) = self.keep_going.as_mut() {
+            k.since = Instant::now();
+        }
+        let Some(a) = self.auto_approve.as_mut() else { return };
+        if a.stop() {
+            cx.redraw(win);
+        } else if a.theirs.is_none()
+            && let Some((agent, _)) = self.agent
+        {
+            // The watcher can still be waiting for a second reading
+            // when the person types into a partly drawn chooser.
+            let Some(term) = self.session.term.try_lock_unfair() else {
+                a.theirs = Some(1);
+                return;
+            };
+            let (text, state) = agent::activity(agent, &term);
+            if state == State::Blocked || (state == State::Idle && !olo_agent_screen::at_prompt(agent, &text) && olo_agent_screen::unread_box_question_for(agent, &text).is_some()) {
+                a.theirs = Some(agent::approvable_for(agent, &text).map_or(1, |ask| ask.key.max(1)));
+            }
+        }
     }
 
     /// The agent in its foreground, if one is.
@@ -2451,7 +2487,7 @@ impl Terminal {
         let ask = if on { tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(a, &tab.session.term.lock()))) } else { None };
         cx.redraw(win);
         if let Some(ask) = ask {
-            self.auto_approve_asking(cx, agent::Asking(shell, Some(ask)));
+            self.auto_approve_asking(cx, agent::Asking(shell, agent::Approval::Question(ask)));
         }
     }
 
@@ -2460,36 +2496,44 @@ impl Terminal {
     fn auto_approve_asking(&mut self, cx: &mut Cx, agent::Asking(shell, ask): agent::Asking) {
         let Some((win, i)) = self.find_shell(shell) else { return };
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
-        let Some(a) = t.tabs[i].auto_approve.as_mut() else { return };
+        let tab = &mut t.tabs[i];
+        let Some(a) = tab.auto_approve.as_mut() else { return };
+        if a.pending.as_ref().is_some_and(|p| p.selection_changed(&ask)) {
+            a.stop();
+            self.remember_soon(cx);
+            cx.redraw(win);
+            return;
+        }
         match ask {
-            None => {
-                if a.pending.take().is_some() {
-                    cx.redraw(win);
-                }
-            }
-            Some(ask) if a.pending.as_ref().is_some_and(|p| p.key == ask.key) => {}
-            // A question the person stopped stays theirs for as long as what stands is the same by the key
-            // it had before (its newer key is of the rows read of it, which change with the pane's size): the
-            // countdown goes by the newer key, a Stop is never lost to it.
-            Some(ask) if a.pending.as_ref().is_some_and(|p| p.stopped && p.was == ask.was) => {
-                if let Some(p) = a.pending.as_mut() {
-                    p.key = ask.key;
-                }
-            }
-            // Stopped before Terminal restarted: still theirs.
-            // (By the key it has now, or the one a build before this one's saved: `Ask::was`.)
-            Some(ask) if a.theirs == Some(ask.key.max(1)) || a.theirs == Some(ask.was.max(1)) => {
-                tracing::info!(shell, question = ask.question, "auto approve: stopped before the restart; still the person's");
-                a.pending = Some(Pending { key: ask.key, was: ask.was, question: ask.question, due: Instant::now(), stopped: true, misses: 0, moved: false, _timer: Timer::none() });
-            }
-            Some(ask) => {
-                a.theirs = None;
+            agent::Approval::Question(ask) if a.theirs.is_some() || a.pending.as_ref().is_some_and(|p| p.key == ask.key) => {}
+            agent::Approval::Question(ask) => {
                 let key = ask.key;
                 // (Looked at once now, then as often as it says.)
                 let timer = cx.repeating(std::time::Duration::ZERO, move |t, cx| t.auto_approve_tick(cx, shell, key));
                 tracing::info!(shell, question = ask.question, "auto approve: waiting {} s to answer Yes", auto_approve_after().as_secs());
-                a.pending = Some(Pending { key, was: ask.was, question: ask.question, due: Instant::now() + auto_approve_after(), stopped: false, misses: 0, moved: false, _timer: timer });
+                a.pending = Some(Pending { key, down: ask.down, question: ask.question, due: Instant::now() + auto_approve_after(), misses: 0, moved: false, _timer: timer });
                 cx.redraw(win);
+            }
+            other => {
+                if a.pending.take().is_some() {
+                    cx.redraw(win);
+                }
+                // A newer redraw may have overtaken this field report.
+                if let agent::Approval::Field(agent) = other
+                    && a.theirs.is_some()
+                    && tab.session.exited.is_none()
+                {
+                    let Some(term) = tab.session.term.try_lock_unfair() else {
+                        self.agents.recheck_field(shell);
+                        return;
+                    };
+                    let (text, state) = agent::activity(agent, &term);
+                    drop(term);
+                    if state != State::Blocked && olo_agent_screen::at_prompt(agent, &text) {
+                        a.theirs = None;
+                        self.remember_soon(cx);
+                    }
+                }
             }
         }
     }
@@ -2503,7 +2547,7 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return None };
         let title = t.tabs[i].title.clone();
         let tab = &mut t.tabs[i];
-        let p = tab.auto_approve.as_ref()?.pending.as_ref().filter(|p| p.key == key && !p.stopped)?;
+        let p = tab.auto_approve.as_ref()?.pending.as_ref().filter(|p| p.key == key)?;
         let left = p.due.saturating_duration_since(Instant::now());
         cx.redraw(win);
         if !left.is_zero() {
@@ -2517,8 +2561,18 @@ impl Terminal {
         // yes is further down (Claude Code's read outside the working
         // directories: the fourth), the mark is moved there first, once,
         // and Return is only for a mark seen to stand on it.
-        let now = tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(a, &tab.session.term.lock())));
+        let now = tab.agent().map_or(agent::Approval::Unknown, |agent| {
+            let (text, state) = agent::activity(agent, &tab.session.term.lock());
+            agent::Approval::read(agent, &text, state)
+        });
+        let changed = p.selection_changed(&now);
         let a = tab.auto_approve.as_mut()?;
+        if changed {
+            a.stop();
+            self.remember_soon(cx);
+            return None;
+        }
+        let now = if let agent::Approval::Question(ask) = now { Some(ask) } else { None };
         if let Some(ask) = now.as_ref().filter(|n| n.key == key && n.down > 0) {
             let p = a.pending.as_mut()?;
             if !p.moved {
@@ -2550,9 +2604,9 @@ impl Terminal {
     pub(crate) fn auto_approve_stop(&mut self, cx: &mut Cx, shell: u64) {
         let Some((win, i)) = self.find_shell(shell) else { return };
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
-        if let Some(p) = t.tabs[i].auto_approve.as_mut().and_then(|a| a.pending.as_mut()).filter(|p| !p.stopped) {
-            p.stopped = true;
-            tracing::info!(shell, question = p.question, "auto approve: stopped; the person answers");
+        if t.tabs[i].auto_approve.as_mut().is_some_and(AutoApprove::stop) {
+            tracing::info!(shell, "auto approve: stopped; the person answers");
+            self.remember_soon(cx);
             cx.redraw(win);
         }
     }
@@ -2653,7 +2707,7 @@ impl Terminal {
             State::Blocked => (olo_kit::tr!("{} needs your answer", agent.name()), NoteKind::Important),
             _ => (olo_kit::tr!("{} is waiting for you", agent.name()), NoteKind::Information),
         };
-        let body = match tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).filter(|p| state == State::Blocked && !p.stopped) {
+        let body = match tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).filter(|_| state == State::Blocked) {
             Some(p) => olo_kit::tr!("{} Auto Approve answers Yes in {} s.", body, p.due.saturating_duration_since(Instant::now()).as_secs_f32().ceil()),
             None => body,
         };
@@ -3034,9 +3088,12 @@ impl Terminal {
     /// Files dropped on a terminal are typed as their paths (quoted for
     /// the shell, as macOS's Terminal does), text as if pasted.
     pub(crate) fn dropped(&mut self, cx: &mut Cx, window: WindowId, paths: &[PathBuf], text: Option<&str>) {
-        let Some(Win::Term(t)) = self.windows.get(&window) else { return };
+        let Some(Win::Term(t)) = self.windows.get_mut(&window) else { return };
         let text = if paths.is_empty() { text.unwrap_or_default().to_owned() } else { paths.iter().map(|p| shell_quote(&p.to_string_lossy())).collect::<Vec<_>>().join(" ") + " " };
+        let before = t.tab().session.input_serial();
         view::paste(&t.tab().session, &text);
+        t.tab_mut().typed_here(cx, window, before);
+        self.remember_soon(cx);
         cx.activate(window);
     }
 
@@ -3870,28 +3927,45 @@ impl Terminal {
     }
 
     fn remember(&mut self, now: bool) {
-        // (Nor once it has quit: kept as it was then. A Terminal that
-        // stays on after Quit, holding what was copied for the clipboard,
-        // wrote its windows again as they closed, none: all of them, their
-        // groups and each tab's Keep It Going and Auto Approve forgotten.)
-        if self.link.ended() || self.link.leaving() {
-            return;
+        if now {
+            // A worker may still have the same layout queued at Quit.
+            self.remembered = None;
         }
-        let Ok(text) = serde_json::to_string(&self.layout()) else { return };
-        if self.remembered.as_deref() == Some(text.as_str()) {
-            return;
-        }
-        self.remembered = Some(text.clone());
-        let write = move || {
-            if let Some(path) = layout_path() {
-                let _ = wire::write_kept(&path, text.as_bytes());
-            }
-        };
+        let Some(write) = self.layout_write() else { return };
         if now {
             write();
         } else {
             std::thread::spawn(write);
         }
+    }
+
+    fn layout_write(&mut self) -> Option<impl FnOnce() + Send + 'static + use<>> {
+        // (Nor once it has quit: kept as it was then. A Terminal that
+        // stays on after Quit, holding what was copied for the clipboard,
+        // wrote its windows again as they closed, none: all of them, their
+        // groups and each tab's Keep It Going and Auto Approve forgotten.)
+        if self.link.ended() || self.link.leaving() {
+            return None;
+        }
+        let text = serde_json::to_string(&self.layout()).ok()?;
+        if self.remembered.as_deref() == Some(text.as_str()) {
+            return None;
+        }
+        self.remembered = Some(text.clone());
+        // The last window can close before an earlier worker even
+        // starts. Take turns at the file and skip superseded layouts.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static LATEST: AtomicU64 = AtomicU64::new(0);
+        static WRITER: Mutex<()> = Mutex::new(());
+        let job = LATEST.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        Some(move || {
+            let _writer = WRITER.lock().unwrap_or_else(|e| e.into_inner());
+            if LATEST.load(Ordering::Relaxed) == job
+                && let Some(path) = layout_path()
+            {
+                let _ = wire::write_kept(&path, text.as_bytes());
+            }
+        })
     }
 }
 

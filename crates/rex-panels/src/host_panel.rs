@@ -109,7 +109,17 @@ pub fn screens_section<V: crate::Holds>(
         let host_label = shown.name.clone();
         move |row: &usize, cx: &mut WindowCx| {
             if can_live_stream && let Some(line) = lines.get(*row).filter(|l| l.row.running && l.doing.is_none()) {
-                on_do(&HostDo::ScreenLook { host_key: host_key.clone(), host_instance_id, host_label: host_label.clone(), name: line.row.name.clone(), expected_started: line.row.started }, cx);
+                on_do(
+                    &HostDo::ScreenLook {
+                        host_key: host_key.clone(),
+                        host_instance_id,
+                        host_label: host_label.clone(),
+                        name: line.row.name.clone(),
+                        expected_started: line.row.started,
+                        expected_pid: line.row.pid,
+                    },
+                    cx,
+                );
             }
         }
     };
@@ -129,7 +139,7 @@ pub fn screens_section<V: crate::Holds>(
         }
     })
     .row_key(move |v: &V, row| {
-        v.host_screen_lines().get(row).map_or(0, |l| style::key((&l.row.name, &l.row.title, l.row.size, l.row.running, l.row.archived, l.row.started, clock, l.doing.map(|d| d as u8))))
+        v.host_screen_lines().get(row).map_or(0, |l| style::key((&l.row.name, &l.row.title, l.row.size, l.row.running, l.row.archived, l.row.started, l.row.pid, clock, l.doing.map(|d| d as u8))))
     })
     .empty_text(none)
     .on_open(opened)
@@ -140,13 +150,15 @@ pub fn screens_section<V: crate::Holds>(
     // (The one chosen, where it runs and nothing is being done to it.)
     let chosen = list.state().single().and_then(|i| lines.get(i));
     let free = chosen.filter(|l| l.row.running && l.doing.is_none() && reached);
-    let stop_action = free.map(|l| HostDo::ScreenStop { host_key: shown.key.clone(), host_instance_id: shown.host_instance_id, name: l.row.name.clone(), expected_started: l.row.started });
+    let stop_action =
+        free.map(|l| HostDo::ScreenStop { host_key: shown.key.clone(), host_instance_id: shown.host_instance_id, name: l.row.name.clone(), expected_started: l.row.started, expected_pid: l.row.pid });
     let look_action = free.filter(|_| can_live_stream).map(|l| HostDo::ScreenLook {
         host_key: shown.key.clone(),
         host_instance_id: shown.host_instance_id,
         host_label: shown.name.clone(),
         name: l.row.name.clone(),
         expected_started: l.row.started,
+        expected_pid: l.row.pid,
     });
     let look_tip = if !can_live_stream && reached { "Update Olo’s helper on this host to view screens live in Olo Rex Client." } else { "Opens the screen live in Olo Rex Client." };
     let wide = ["Look at Screen", "Stop Screen"].iter().map(|l| button_width(l, false)).fold(m::BUTTON_MIN_WIDTH, f32::max);
@@ -354,14 +366,26 @@ pub enum HostDo {
     ScreensDefault(bool),
     /// Olo being put on the host for its screens, stopped where it is.
     ScreensCancel,
-    /// One of the host's screens stopped, carrying the displayed host identity
-    /// and observed `started` generation so a queued click can never retarget
-    /// another host or stop a replacement run.
-    ScreenStop { host_key: String, host_instance_id: u64, name: String, expected_started: Option<u64> },
-    /// Look at one of the host's screens live in Rex, carrying the rendered
-    /// `(host_key, host_instance_id, expected_started)` so queued clicks never
-    /// retarget another host or a replacement session (Astra #4).
-    ScreenLook { host_key: String, host_instance_id: u64, host_label: String, name: String, expected_started: Option<u64> },
+    /// Keep the host and the screen process shown when Stop was pressed.
+    /// An older helper may supply only the start time.
+    ScreenStop {
+        host_key: String,
+        host_instance_id: u64,
+        name: String,
+        expected_started: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_pid: Option<i32>,
+    },
+    /// Look at the same screen in Rex, even if the click was queued.
+    ScreenLook {
+        host_key: String,
+        host_instance_id: u64,
+        host_label: String,
+        name: String,
+        expected_started: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_pid: Option<i32>,
+    },
     /// A kept folder (by its path there) let go of: `true` asks to confirm
     /// first (`Forget…`), `false` forgets immediately (gone folders).
     StopKept(String, bool),
@@ -959,7 +983,7 @@ fn tweaks_page<V: crate::Holds>(
         move |label: &'static str, what: ServerDo| {
             let on_do = on_do.clone();
             let what = HostDo::Tweak(what);
-            Button::new(olo_kit::words::tr(label).to_owned()).min_width(m::BUTTON_MIN_WIDTH).on_click(move |_, cx| on_do(&what, cx))
+            Button::new(crate::server_panel::button_label(label)).min_width(m::BUTTON_MIN_WIDTH).on_click(move |_, cx| on_do(&what, cx))
         }
     };
     // In brush's question: whether the accounts there are get it too
@@ -2001,6 +2025,25 @@ pub fn render_host_panel<V: crate::Holds>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_screen_actions_keep_the_process_shown_by_preferences() {
+        use serde_json::json;
+        for command in ["screen_stop", "screen_look"] {
+            let mut request = json!({command: {"host_key":"box","host_instance_id":12,"name":"qa","expected_started":10}});
+            if command == "screen_look" {
+                request[command]["host_label"] = json!("Box");
+            }
+            // A page received from an earlier Rex has no process number.
+            for pid in [None, Some(47)] {
+                if let Some(pid) = pid {
+                    request[command]["expected_pid"] = json!(pid);
+                }
+                let action: HostDo = serde_json::from_value(request.clone()).unwrap();
+                assert_eq!(serde_json::to_value(action).unwrap(), request);
+            }
+        }
+    }
 
     fn host() -> HostStands {
         HostStands {

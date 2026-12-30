@@ -228,6 +228,9 @@ struct State {
     turn: usize,
     /// What was taken isn't all written yet.
     writing: bool,
+    /// Both stay zero unless the QUIC bridge offers receipts.
+    sent: u64,
+    received: u64,
     asleep: bool,
     /// No sender is left.
     over: bool,
@@ -249,13 +252,21 @@ pub(super) struct Ended {
 }
 
 impl State {
+    fn output_paused(&self) -> bool {
+        self.sent.saturating_sub(self.received) >= olo_armada_proto::presence::PTY_WINDOW
+    }
+
+    fn has_output(&self) -> bool {
+        self.frames > 0 || self.terminals.iter().any(|t| t.first.is_some())
+    }
+
     /// Whether something can be written now.
     fn ready(&self) -> bool {
-        !self.control.is_empty() || self.frames > 0 || self.terminals.iter().any(|t| t.first.is_some())
+        !self.control.is_empty() || (!self.output_paused() && self.has_output())
     }
 
     fn busy(&self) -> bool {
-        !self.closed && (self.writing || self.ready())
+        !self.closed && (self.writing || !self.control.is_empty() || self.has_output())
     }
 
     /// Those that wait for the channel to be idle, where it is: to be woken once this is
@@ -385,7 +396,7 @@ impl Queue {
             return Err(());
         }
         let look = match change(&push.push).filter(|_| self.scoped) {
-            Some(output) => state.output(push, output, now),
+            Some(output) => state.output(push, output, now) && !state.output_paused(),
             None if state.control(push, self.scoped) => true,
             None => {
                 state.end(BEHIND);
@@ -439,10 +450,30 @@ impl Queue {
                 *held -= cost;
                 push
             }
+            None if state.output_paused() => return None,
             None => state.take_output(now)?,
         };
         state.writing = true;
         Some(push)
+    }
+
+    /// Count a line before writing it. The peer may reply before the
+    /// writer gets another turn.
+    pub fn sending(&self, bytes: usize) {
+        let mut state = self.state();
+        state.sent = state.sent.saturating_add(bytes as u64);
+    }
+
+    pub fn received(&self, bytes: u64) {
+        let mut state = self.state();
+        if bytes <= state.received || bytes > state.sent {
+            return;
+        }
+        let paused = state.output_paused();
+        state.received = bytes;
+        if paused && !state.output_paused() {
+            self.look(&mut state);
+        }
     }
 
     /// All that was taken is written. Those that wait for the channel to be idle go on,
@@ -466,7 +497,7 @@ impl Queue {
             if state.over || state.closed {
                 return false;
             }
-            let due = state.terminals.iter().filter_map(Terminal::due).min();
+            let due = if state.output_paused() { None } else { state.terminals.iter().filter_map(Terminal::due).min() };
             let left = due.map(|due| due.saturating_duration_since(Instant::now()));
             if left.is_some_and(|left| left.is_zero()) {
                 return true;

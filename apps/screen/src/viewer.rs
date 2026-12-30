@@ -1443,10 +1443,10 @@ fn open_host_in_rex(client: RexSockClient, host_key: String, host_label: String,
     });
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum StopSession {
     Local(screens::LaunchIdentity),
-    Remote { started: Option<u64>, rex_epoch: u64, host_epoch: u64 },
+    Remote { started: Option<u64>, pid: Option<i32>, rex_epoch: u64, host_epoch: u64 },
     Inactive,
 }
 
@@ -1472,7 +1472,7 @@ pub struct StopReads {
 
 enum BoundSource {
     Local { source: Arc<LocalScreenSource>, launch: Option<screens::LaunchIdentity> },
-    Remote { source: Arc<StreamScreenSource>, started: Option<u64>, rex_epoch: u64, host_epoch: u64 },
+    Remote { source: Arc<StreamScreenSource>, started: Option<u64>, pid: Option<i32>, rex_epoch: u64, host_epoch: u64 },
 }
 
 impl BoundSource {
@@ -2221,6 +2221,7 @@ impl Viewer {
                 // Avoid cloning the entire host + all its screens (Finding 29).
                 let host_key = host.key.clone();
                 let started = screen.started;
+                let pid = screen.pid;
                 let info = remote_screen_info(host, screen);
                 let host_caps = host_caps_from_rex(host);
                 let cur_rex_epoch = self.rex_epoch;
@@ -2228,9 +2229,10 @@ impl Viewer {
 
                 // Findings 5 & 13: rebind whenever screen session `started`,
                 // Rex socket epoch, or host connection/capability epoch changes.
-                if let Some(BoundSource::Remote { source, started: bound_started, rex_epoch, host_epoch }) = &self.source
+                if let Some(BoundSource::Remote { source, started: bound_started, pid: bound_pid, rex_epoch, host_epoch }) = &self.source
                     && source.id() == &id
                     && *bound_started == started
+                    && *bound_pid == pid
                     && *rex_epoch == cur_rex_epoch
                     && *host_epoch == cur_host_epoch
                 {
@@ -2239,14 +2241,12 @@ impl Viewer {
                     self.pane.update(cx, |p, cx| p.update_info(info, cx));
                 } else {
                     let cache = self.proto_cache_for(&host_key, host_caps);
-                    // B.1 (#5): bind `open_live` to this session's `started` generation so
-                    // reconnect retries never attach to a replacement session under the same name.
-                    let opener = Arc::new(RexSockOpener::new(self.rex_client(), &host_key).with_expected_started(started));
+                    let opener = Arc::new(RexSockOpener::new(self.rex_client(), &host_key).with_expected_started(started).with_expected_pid(pid));
                     let source = Arc::new(StreamScreenSource::with_host_cache(info, opener, cache));
                     source.set_session_started(started);
                     let dyn_src: Arc<dyn ScreenSource> = source.clone();
                     self.clear_replay_sidebar();
-                    self.source = Some(BoundSource::Remote { source, started, rex_epoch: cur_rex_epoch, host_epoch: cur_host_epoch });
+                    self.source = Some(BoundSource::Remote { source, started, pid, rex_epoch: cur_rex_epoch, host_epoch: cur_host_epoch });
                     self.pane.update(cx, |p, cx| p.set_source(Some(dyn_src), cx));
                 }
             }
@@ -2400,21 +2400,21 @@ impl Viewer {
         }
     }
 
+    fn stop_session(&self, id: &ScreenId) -> StopSession {
+        match &id.location {
+            ScreenLocation::Local => self.screens.iter().find(|s| s.name == id.name).map(|s| StopSession::Local(s.launch_identity())),
+            ScreenLocation::Host { host_id, .. } => self.find_remote(host_id, &id.name).filter(|(h, s)| h.state.is_connected() && s.is_running()).map(|(_, s)| StopSession::Remote {
+                started: s.started,
+                pid: s.pid,
+                rex_epoch: self.rex_epoch,
+                host_epoch: self.host_epochs.get(host_id).copied().unwrap_or(0),
+            }),
+        }
+        .unwrap_or(StopSession::Inactive)
+    }
+
     fn stop_selection(&self, chosen: &[ScreenId]) -> HashMap<ScreenId, StopSession> {
-        chosen
-            .iter()
-            .map(|id| {
-                let session = match &id.location {
-                    ScreenLocation::Local => self.screens.iter().find(|s| s.name == id.name).map(|s| StopSession::Local(s.launch_identity())),
-                    ScreenLocation::Host { host_id, .. } => self.find_remote(host_id, &id.name).filter(|(h, s)| h.state.is_connected() && s.is_running()).map(|(_, s)| StopSession::Remote {
-                        started: s.started,
-                        rex_epoch: self.rex_epoch,
-                        host_epoch: self.host_epochs.get(host_id).copied().unwrap_or(0),
-                    }),
-                };
-                (id.clone(), session.unwrap_or(StopSession::Inactive))
-            })
-            .collect()
+        chosen.iter().map(|id| (id.clone(), self.stop_session(id))).collect()
     }
 
     /// The running local screens of `chosen` whose histories the list
@@ -2469,6 +2469,7 @@ impl Viewer {
         struct StopTarget {
             id: ScreenId,
             started: Option<u64>,
+            remote: Option<StopSession>,
             last_used: Option<u64>,
             shown: String,
             supported: Option<bool>,
@@ -2504,7 +2505,7 @@ impl Viewer {
                             unreadable.push(self.single_screen_target_label(&id, &shown));
                             return None;
                         };
-                        Some(StopTarget { id, started: exp_s, last_used: exp_lu, shown, supported: None, launch: Some(s.launch_identity()) })
+                        Some(StopTarget { id, started: exp_s, remote: None, last_used: exp_lu, shown, supported: None, launch: Some(s.launch_identity()) })
                     }),
                     ScreenLocation::Host { host_id, .. } => self.find_remote(host_id, &id.name).filter(|(_, s)| s.is_running()).and_then(|(h, s)| {
                         let shown = s.display_name().to_owned();
@@ -2514,7 +2515,7 @@ impl Viewer {
                             return None;
                         };
                         let has_stop_expected = if h.capabilities.is_empty() { None } else { Some(h.capabilities.iter().any(|c| c == "stop-expected" || c == "stop_expected")) };
-                        Some(StopTarget { id, started: exp_s, last_used: exp_lu, shown, supported: has_stop_expected, launch: None })
+                        Some(StopTarget { remote: Some(self.stop_session(&id)), id, started: exp_s, last_used: exp_lu, shown, supported: has_stop_expected, launch: None })
                     }),
                 }
             })
@@ -2544,15 +2545,22 @@ impl Viewer {
             if *choice != Some(1) {
                 return;
             }
-            let targets = targets.clone();
+            let mut targets = targets.clone();
             me.update(cx, move |v, cx| {
+                // A remote screen may restart in the same second while
+                // the question is open. Keep the other confirmed targets.
+                let before = targets.len();
+                targets.retain(|target| target.remote.is_none_or(|expected| v.stop_session(&target.id) == expected));
+                let changed = targets.len() != before;
                 // Only release control for the session the dialog confirmed.
                 let bound = v.selected_screen().and_then(|sel| {
                     targets.iter().position(|target| {
                         target.id == *sel
                             && match &v.source {
                                 Some(BoundSource::Local { launch, .. }) => target.launch.is_some() && target.launch == *launch,
-                                Some(BoundSource::Remote { started, .. }) => target.launch.is_none() && target.started == *started,
+                                Some(BoundSource::Remote { started, pid, rex_epoch, host_epoch, .. }) => {
+                                    target.remote == Some(StopSession::Remote { started: *started, pid: *pid, rex_epoch: *rex_epoch, host_epoch: *host_epoch })
+                                }
                                 None => false,
                             }
                     })
@@ -2574,6 +2582,9 @@ impl Viewer {
                         release.err().map(|err| (i, err))
                     });
                     let mut failed = Vec::new();
+                    if changed {
+                        failed.push(olo_kit::tr!("The screen or its connection changed. Try again.").to_string());
+                    }
                     for (i, target) in targets.iter().enumerate() {
                         if let Some((_, err)) = release_failed.as_ref().filter(|(released, _)| *released == i) {
                             failed.push(err.clone());
@@ -2592,7 +2603,11 @@ impl Viewer {
                                 if !supported {
                                     Err(format!("Update Olo on “{host_label}” to stop a screen from here."))
                                 } else {
-                                    client.stop_screen(host_id, &target.id.name, target.started, target.last_used)
+                                    let pid = match target.remote {
+                                        Some(StopSession::Remote { pid, .. }) => pid,
+                                        _ => None,
+                                    };
+                                    client.stop_screen_if_current(host_id, &target.id.name, target.started, target.last_used, pid)
                                 }
                             }
                         };
@@ -2894,7 +2909,7 @@ impl Viewer {
             let target_host = self.selected_startable_host();
             let target_label = if target_host == LOCAL_HOST_KEY { "New Screen on This Computer…".to_owned() } else { format!("New Screen on {}…", self.host_label_for(&target_host)) };
             let target_cmd = if target_host == LOCAL_HOST_KEY { "new-local".to_owned() } else { format!("new-host:{target_host}") };
-            screen_base = screen_base.item(target_label, target_cmd).key("n").enabled(!self.busy);
+            screen_base = screen_base.item(target_label, target_cmd).keyed_as("new").key("n").enabled(!self.busy);
             let mut sub = Menu::new("New Screen On").item("This Computer", "new-local").enabled(!self.busy).separator();
             for (key, label) in startable_remotes {
                 sub = sub.item(label, format!("new-host:{key}")).enabled(!self.busy);
@@ -4793,6 +4808,39 @@ mod tests {
                 });
             }
         })
+    }
+
+    #[test]
+    fn stop_discards_a_same_second_remote_restart_during_a_local_history_read() {
+        let own = crate::test_dir::with_limit("remote-stop-", 107 - "/olo-menus-4294967295.sock".len());
+        if !in_own_program("viewer::tests::stop_discards_a_same_second_remote_restart_during_a_local_history_read", own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Stop test", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        for (seen, now, ask) in [(Some(41), Some(42), false), (Some(41), None, false), (None, None, true)] {
+            window.update(move |v, cx| {
+                let listed = |pid: Option<i32>| {
+                    let mut host = sample_host("h", "dev-box", RexHostConn::Connected, true);
+                    host.screens.push(
+                        serde_json::from_value(serde_json::json!({
+                            "name":"qa", "state":"running", "pid":pid, "started":100, "actions":0
+                        }))
+                        .unwrap(),
+                    );
+                    host
+                };
+                two_screens(v, cx, &["a"]);
+                hosts_are(v, cx, vec![listed(seen)]);
+                choose(v, cx, &["a"]);
+                v.pick(ScreenId::host("h", "dev-box", "qa"), false, cx);
+                v.command("stop", cx);
+                assert!(v.checking_stop.is_some());
+                hosts_are(v, cx, vec![listed(now)]);
+            });
+            assert_eq!(!stop_messages(&window).is_empty(), ask, "PID changed from {seen:?} to {now:?}");
+        }
+        window.close();
     }
 
     #[test]

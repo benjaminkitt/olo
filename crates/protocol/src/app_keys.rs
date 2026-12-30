@@ -86,6 +86,7 @@ const DOCTOR: Option<&str> = Some("olo.doctor");
 const SPEEDTEST: Option<&str> = Some("olo.speedtest");
 const TODO: Option<&str> = Some("olo.todo");
 const PHONE: Option<&str> = Some("olo.phone");
+const MAIL: Option<&str> = Some("olo.mail");
 const CALENDAR: Option<&str> = Some("olo.calendar");
 const WEATHER: Option<&str> = Some("olo.weather");
 const DISKBACKUP: Option<&str> = Some("olo.diskbackup");
@@ -124,6 +125,7 @@ pub const APPS: &[(&str, &str)] = &[
     ("olo.speedtest", "Speed Test"),
     ("olo.todo", "To-Do"),
     ("olo.phone", "Phone"),
+    ("olo.mail", "Mail"),
     ("olo.calendar", "Calendar"),
     ("olo.camera", "Camera"),
     ("olo.browser", "Browser"),
@@ -482,6 +484,9 @@ pub const APP_KEYS: &[AppKey] = &[
     k("phone.messages", PHONE, "tab:messages", "Messages", &["Cmd+1"], &["Ctrl+1"], &["Alt+1"]),
     k("phone.contacts", PHONE, "tab:contacts", "Contacts", &["Cmd+2"], &["Ctrl+2"], &["Alt+2"]),
     k("phone.music", PHONE, "music:toggle", "Play or pause the phone’s music", &["Cmd+P"], &["Ctrl+P"], &["Alt+P"]),
+    // Mail's composer. Save Draft follows the standard Save binding.
+    k("mail.send", MAIL, "send", "Send", &["Shift+Cmd+D"], &["Ctrl+Shift+D"], &["Alt+Shift+D"]),
+    k("mail.attach", MAIL, "attach", "Attach File…", &["Shift+Cmd+A"], &["Ctrl+Shift+A"], &["Alt+Shift+A"]),
     // The others whose menus had keys of their own alone (found by the
     // window review, which now reports any: `app_menu::review`).
     k("calendar.new-event", CALENDAR, "new-event", "New event", &["Cmd+N"], &["Ctrl+N"], &["Alt+N"]),

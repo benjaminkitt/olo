@@ -626,6 +626,72 @@ fn a_codex_correction_survives_a_refused_save() {
 }
 
 #[test]
+fn an_antigravity_first_answer_excludes_the_account_prompt_and_mode_notice() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let work = with_fake_claude(&eng, &dir, SHOWS, Default::default(), vec![]);
+    eng.agy_auth.override_cli(CliKind::Antigravity, dir.join("fake-claude"));
+    eng.db.update_agent("site", BUILDER, |agent| agent.manifest.cli = CliKind::Antigravity).unwrap();
+    show(&work, 0, AGY_AT_REST);
+    let started = start(&eng, BUILDER);
+    assert!(started.ok, "{started:?}");
+    until("Antigravity prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+    show(&work, 1, AGY_WORKING);
+    until("first turn", 60, &|| state_of(&eng) == AgentState::Working);
+    let answered = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-screen/tests/fixtures/agy-1.5.26-auto-notice-at-prompt.txt")).unwrap();
+    show(&work, 2, &answered);
+    until("first idle event with an answer", 60, &|| !words_told(&eng).is_empty());
+    assert_eq!(words_told(&eng), ["ok"]);
+    let Some(ResponseData::Last(last)) = operator(&eng, Request::Last { tree_id: "site".into(), handle: BUILDER.into() }).data else { panic!("oa last did not answer") };
+    assert_eq!((last.words_from.as_deref(), last.words.as_deref()), (Some("screen"), Some("ok")));
+
+    show(&work, 3, AGY_WORKING);
+    until("next turn", 60, &|| state_of(&eng) == AgentState::Working);
+    let prompt = AGY_AT_REST.replace("\n>\n", "\n> An unsent draft\n");
+    show(&work, 4, &format!("● First line.\n> A quoted line.\n\nLast line.\n{prompt}"));
+    until("next answer", 60, &|| words_told(&eng).len() > 1);
+    assert_eq!(words_told(&eng), ["ok", "● First line.\n> A quoted line.\nLast line."]);
+}
+
+#[test]
+fn antigravitys_first_short_turn_can_begin_after_the_startup_checks() {
+    for later in [false, true] {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = with_fake_claude(&eng, &dir, &draws_and_holds(), Default::default(), vec![]);
+        eng.agy_auth.override_cli(CliKind::Antigravity, dir.join("fake-claude"));
+        let agent = eng.db.update_agent("site", BUILDER, |a| a.manifest.cli = CliKind::Antigravity).unwrap();
+        let store = eng.store_of(&agent.manifest);
+        show(&work, 0, AGY_AT_REST);
+        let started = start(&eng, BUILDER);
+        assert!(started.ok, "{started:?}");
+        until("first prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+        let key = ("site".to_owned(), BUILDER.to_owned());
+        eng.look_hold.hold(key.clone());
+        let held = Release(&eng.look_hold);
+        assert!(eng.look_hold.reached(60));
+        if later {
+            eng.with_run(&key, |marks| marks.since = marks.since.checked_sub(CONVERSATION_LOOKED_FOR_AT_START).unwrap());
+        }
+        let terminal = eng.ptys.get("site", BUILDER).unwrap();
+        terminal.write_human_input(b"Go\r".to_vec()).unwrap();
+        until("first prompt received", 60, &|| std::fs::read(work.join("keys")).is_ok_and(|keys| keys.ends_with(b"Go\r")));
+        agy_record(&eng, &dir, &work, REPORTED, false);
+        let log = store.agy_log(REPORTED);
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(&log, "").unwrap();
+        append_answer(&log);
+        holds(&work, &store.agy().join("presence").join(format!("{REPORTED}.lock")));
+        show(&work, 1, &format!("> Go\n\n  Done.\n\n{AGY_AT_REST}"));
+        until("reply at the prompt", 60, &|| visible(&eng, "Done."));
+        looked(&eng, held);
+        looked_at(&eng);
+        let read = eng.db.get_agent("site", BUILDER).unwrap();
+        assert_eq!((read.lineage.conversation_id.as_deref(), words_told(&eng)), (Some(REPORTED), vec!["Done.".to_owned()]), "after startup: {later}");
+    }
+}
+
+#[test]
 fn an_antigravity_turn_between_idle_looks_survives_a_refused_save() {
     let (eng, dir) = test_engine();
     let _stop = StopFixture(&eng);
@@ -2598,6 +2664,8 @@ mod queued_restore {
         Working,
         Retry,
         Late,
+        Image,
+        ToolImage,
     }
 
     fn working_before_pause(next: NextTurn) {
@@ -2619,7 +2687,13 @@ mod queued_restore {
             }
             append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Start here."}}));
         }
-        if !matches!(next, NextTurn::Late) {
+        if matches!(next, NextTurn::ToolImage) {
+            append(
+                &record,
+                serde_json::json!({"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use",
+                "content":[{"type":"text","text":"Inspecting the picture."},{"type":"tool_use","id":"read","name":"Read","input":{}}]}}),
+            );
+        } else if !matches!(next, NextTurn::Late) {
             append(&record, claude_answer("First answer."));
         }
         show(&work, 2, &CLAUDE_IDLE.replace("Done.", "answer."));
@@ -2634,7 +2708,14 @@ mod queued_restore {
             assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
             assert_eq!(words_told(&eng), ["First answer."]);
         } else {
-            claude_prompt(&eng);
+            let image = serde_json::json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}});
+            if matches!(next, NextTurn::ToolImage) {
+                append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"read","content":[image]}]}}));
+                append(&record, claude_answer("First answer."));
+            }
+            if !matches!(next, NextTurn::Image) {
+                claude_prompt(&eng);
+            }
             let mut frame = 3;
             if matches!(next, NextTurn::Working | NextTurn::Late) {
                 show(&work, frame, THINKING);
@@ -2650,7 +2731,8 @@ mod queued_restore {
                 assert_eq!(turn_counts(&eng).1, events);
                 append(&record, claude_answer("First answer."));
             }
-            append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Review this."}}));
+            let content = if matches!(next, NextTurn::Image) { serde_json::json!([image]) } else { serde_json::json!("Review this.") };
+            append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":content}}));
             append(&record, claude_answer("Second answer."));
             if matches!(next, NextTurn::Retry) {
                 refuse_saves(&eng);
@@ -2675,6 +2757,16 @@ mod queued_restore {
     #[test]
     fn a_fast_second_turn_keeps_the_turn_finished_during_pause() {
         working_before_pause(NextTurn::Finished);
+    }
+
+    #[test]
+    fn a_claude_image_prompt_after_restore_keeps_both_answers() {
+        working_before_pause(NextTurn::Image);
+    }
+
+    #[test]
+    fn a_claude_image_from_a_tool_started_before_restore_stays_with_its_request() {
+        working_before_pause(NextTurn::ToolImage);
     }
 
     #[test]
@@ -3524,54 +3616,188 @@ mod queued_restore {
         assert_eq!(eng.pending_stage2_verify.lock().unwrap()[&key()].pty_id, new.pty_id);
     }
 
+    fn give_all(eng: &Arc<ArmadaEngine>) {
+        let said = hook(eng, serde_json::json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash" }));
+        assert!(said.is_some(), "expected pending inbox item for hook delivery");
+        eng.request_answered(true);
+    }
+
+    fn send_from_sam(eng: &Arc<ArmadaEngine>, text: &str) -> String {
+        let req = Request::Send {
+            selector: TargetSelector { tree_id: "site".into(), handles: vec![BUILDER.into()], ..Default::default() },
+            text: text.into(),
+            envelope: sam(),
+            pin: false,
+            place: None,
+            about: None,
+            files: Vec::new(),
+            reply_to: None,
+        };
+        let reply = ask(eng, &person("sam"), req);
+        assert!(reply.ok, "{:?}", reply.error);
+        let Some(ResponseData::Receipts(receipts)) = reply.data else { panic!("no receipts") };
+        receipts[0].msg_id.clone()
+    }
+
+    fn thread_bodies(eng: &Arc<ArmadaEngine>, thread: &str) -> Vec<(String, bool)> {
+        let reply = ask(eng, &person("sam"), Request::AgentMessages { tree_id: "site".into(), handle: BUILDER.into(), before: None, limit: 50 });
+        assert!(reply.ok, "{:?}", reply.error);
+        let Some(ResponseData::AgentMessages(page)) = reply.data else { panic!("no messages") };
+        page.messages.into_iter().filter(|m| m.thread == thread).map(|m| (m.text, m.last_words)).collect()
+    }
+
+    #[derive(Clone, Copy)]
+    enum Boundary {
+        Input,
+        Working,
+        Exit,
+    }
+
+    fn retire_codex_preview(boundary: Boundary) {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, _record) = codex_at_its_prompt(&eng, &dir);
+        eng.hold_clock();
+        show(&work, 1, CODEX_WORKING);
+        until("Codex working", 60, &|| state_of(&eng) == AgentState::Working);
+        let held = hold_look(&eng);
+        let give = || {
+            let road = olo_armada_proto::DeliveryRoad::Typed;
+            let items = eng.db.take_kept("site", BUILDER, road, |_| true).unwrap();
+            assert!(!items.is_empty());
+            eng.given("site", BUILDER, road, &items);
+        };
+        eng.persons_key(&eng.ptys.get("site", BUILDER).unwrap());
+        let message = send_from_sam(&eng, "Check the build.");
+        give();
+        let mut agent = eng.db.get_agent("site", BUILDER).unwrap();
+        agent.state = AgentState::Idle;
+        eng.tell_turn_end(&agent, &eng.turn_end(&agent));
+        give();
+
+        show(&work, 2, &format!("• On screen.\r\n{CODEX_AT_REST}"));
+        until("Codex answer visible", 60, &|| visible(&eng, "On screen.") && visible(&eng, "Ask Codex"));
+        let held = next_look(&eng, held);
+        eng.turn_clock(TURN_WORDS_WAIT.as_millis() as i64);
+        let held = next_look(&eng, held);
+        let event = events_of(&eng, EventKind::AgentIdle).pop().unwrap();
+        let shown = thread_bodies(&eng, &message);
+        assert_eq!(shown, [("Check the build.".to_owned(), false), ("On screen.".to_owned(), true)]);
+        match boundary {
+            Boundary::Input => person_input(&eng, 1, b"Next question.\r", vec![]),
+            Boundary::Working => {
+                show(&work, 3, CODEX_WORKING);
+                until("Codex working again", 60, &|| visible(&eng, "Working"));
+            }
+            Boundary::Exit => ends_by_itself(&eng),
+        }
+        let _next = if matches!(boundary, Boundary::Exit) {
+            drop(held);
+            until("Codex exit", 60, &|| !events_of(&eng, EventKind::AgentExited).is_empty());
+            None
+        } else {
+            Some(next_look(&eng, held))
+        };
+        // A correction for the abandoned screen must no longer be
+        // able to change the person's thread.
+        agent.last_message = Some("A later answer.".to_owned());
+        eng.last_words_came(&agent, event.seq);
+        assert_eq!(thread_bodies(&eng, &message), shown);
+    }
+
+    #[test]
+    fn a_codex_preview_retires_on_new_input() {
+        retire_codex_preview(Boundary::Input);
+    }
+
+    #[test]
+    fn a_codex_preview_retires_when_work_resumes() {
+        retire_codex_preview(Boundary::Working);
+    }
+
+    #[test]
+    fn a_codex_preview_retires_on_exit() {
+        retire_codex_preview(Boundary::Exit);
+    }
+
+    fn owed_build_answer(eng: &Arc<ArmadaEngine>) -> String {
+        eng.db.update_agent("site", BUILDER, |a| a.state = AgentState::Working).unwrap();
+        let message = send_from_sam(eng, "Check the build.");
+        give_all(eng);
+        let mut at_rest = eng.db.get_agent("site", BUILDER).unwrap();
+        (at_rest.state, at_rest.last_message) = (AgentState::Idle, Some("Noted.".into()));
+        eng.tell_turn_end(&at_rest, &eng.turn_end(&at_rest));
+        give_all(eng);
+        message
+    }
+
+    fn answer_during_pause(flushed: bool) {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = claude_at_rest(&eng, &dir);
+        let held = hold_look(&eng);
+        let message = owed_build_answer(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let record = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
+        append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Check the build."}}));
+        if flushed {
+            append(&record, claude_answer("The build passed."));
+        }
+        eng.record_hold.hold(key());
+        let reading = Release(&eng.record_hold);
+        drop(held);
+        assert!(eng.record_hold.reached(60));
+        pause_at_prompt(&eng);
+        eng.look_hold.hold(key());
+        let held = Release(&eng.look_hold);
+        drop(reading);
+        assert!(eng.look_hold.reached(60));
+        assert_eq!(state_of(&eng), AgentState::Paused { acked: true });
+        assert_eq!(turn_counts(&eng), (steps + 1, events));
+        restore_with_a_draft(&eng);
+        if flushed {
+            // The next request has no connection to Sam's message.
+            claude_prompt(&eng);
+            append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Review this."}}));
+            append(&record, claude_answer("Review complete."));
+        } else {
+            append(&record, claude_answer("The build passed."));
+        }
+        let _done = next_look(&eng, next_look(&eng, held));
+        assert_eq!(turn_counts(&eng), (steps + 1 + u64::from(flushed), events + 1));
+        let latest = if flushed { "Review complete." } else { "The build passed." };
+        assert_eq!(words_told(&eng).last().map(String::as_str), Some(latest));
+        assert_eq!(thread_bodies(&eng, &message), [("Check the build.".to_owned(), false), ("The build passed.".to_owned(), true)]);
+    }
+
+    #[test]
+    fn a_pause_before_the_first_save_keeps_the_reply_owed_when_the_turn_ended() {
+        answer_during_pause(false);
+    }
+
+    #[test]
+    fn an_answer_flushed_before_pause_keeps_the_next_reply_out_of_its_thread() {
+        answer_during_pause(true);
+    }
+
     /// Overlapping Claude corrections after Restore update only the stand-in created by their own
     /// turn-end event: a second preview with no new debt must not discard turn 1's stand-in, and
     /// turn 1's late correction must never overwrite turn 2's stand-in.
     #[test]
     fn overlapping_claude_corrections_update_only_their_own_thread() {
-        let give_all = |eng: &Arc<ArmadaEngine>| {
-            let said = hook(eng, serde_json::json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash" }));
-            assert!(said.is_some(), "expected pending inbox item for hook delivery");
-            eng.request_answered(true);
-        };
-        let send_from_sam = |eng: &Arc<ArmadaEngine>, text: &str| -> String {
-            let req = Request::Send {
-                selector: TargetSelector { tree_id: "site".into(), handles: vec![BUILDER.into()], ..Default::default() },
-                text: text.into(),
-                envelope: sam(),
-                pin: false,
-                place: None,
-                about: None,
-                files: Vec::new(),
-                reply_to: None,
-            };
-            let reply = ask(eng, &person("sam"), req);
-            assert!(reply.ok, "{:?}", reply.error);
-            let Some(ResponseData::Receipts(receipts)) = reply.data else { panic!("no receipts") };
-            receipts[0].msg_id.clone()
-        };
-        let thread_bodies = |eng: &Arc<ArmadaEngine>, thread: &str| -> Vec<(String, bool)> {
-            let reply = ask(eng, &person("sam"), Request::AgentMessages { tree_id: "site".into(), handle: BUILDER.into(), before: None, limit: 50 });
-            assert!(reply.ok, "{:?}", reply.error);
-            let Some(ResponseData::AgentMessages(page)) = reply.data else { panic!("no messages") };
-            page.messages.into_iter().filter(|m| m.thread == thread).map(|m| (m.text, m.last_words)).collect()
-        };
-
-        // Case A: turn 1 already owes a stand-in, turn 2's preview falls due before turn 1's final
-        // arrives; turn 1's correction must still replace turn 1's preview in its thread.
-        {
+        // The first turn already owes a reply. A second message may
+        // need its own preview while the first correction is pending.
+        for overlap in [false, true] {
             let (eng, dir) = test_engine();
             let _stop = StopFixture(&eng);
             let work = claude_at_rest(&eng, &dir);
             let held = hold_look(&eng);
-            eng.db.update_agent("site", BUILDER, |a| a.state = AgentState::Working).unwrap();
-            let m1 = send_from_sam(&eng, "Check the build.");
-            give_all(&eng);
-            let mut at_rest = eng.db.get_agent("site", BUILDER).unwrap();
-            (at_rest.state, at_rest.last_message) = (AgentState::Idle, Some("Noted.".into()));
-            eng.tell_turn_end(&at_rest, &eng.turn_end(&at_rest));
-            give_all(&eng);
-
+            let m1 = owed_build_answer(&eng);
+            let m2 = overlap.then(|| {
+                let message = send_from_sam(&eng, "Review this.");
+                give_all(&eng);
+                message
+            });
             let (steps, events) = turn_counts(&eng);
             eng.db.update_agent("site", BUILDER, |a| a.state = AgentState::Working).unwrap();
             let mut held = next_look(&eng, held);
@@ -3583,6 +3809,9 @@ mod queued_restore {
             assert!(preview1.contains("Done."), "unexpected preview1: {preview1:?}");
             assert_eq!(thread_bodies(&eng, &m1), [("Check the build.".to_owned(), false), (preview1, true)]);
 
+            if overlap {
+                give_all(&eng);
+            }
             pause_at_prompt(&eng);
             let record = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
             restore_with_a_draft(&eng);
@@ -3602,6 +3831,10 @@ mod queued_restore {
             assert_eq!(turn_counts(&eng), (steps + 2, events + 2), "after second preview due");
             let seq2 = events_of(&eng, EventKind::AgentIdle).last().unwrap().seq;
             assert_ne!(seq1, seq2);
+            let second_preview = m2.as_ref().map(|id| thread_bodies(&eng, id));
+            if let Some(second) = &second_preview {
+                assert!(matches!(second.as_slice(), [_, (text, true)] if text.contains("Second on screen.")), "{second:?}");
+            }
 
             append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Check the build."}}));
             append(&record, claude_answer("First answer."));
@@ -3610,12 +3843,16 @@ mod queued_restore {
             assert_eq!(ends.last().unwrap().payload["corrects"], seq1);
             assert_eq!(thread_bodies(&eng, &m1), [("Check the build.".to_owned(), false), ("First answer.".to_owned(), true)]);
 
+            assert_eq!(m2.as_ref().map(|id| thread_bodies(&eng, id)), second_preview);
             append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":"Review this."}}));
             append(&record, claude_answer("Second answer."));
             let _done = next_look(&eng, held);
             let ends = events_of(&eng, EventKind::AgentIdle);
             assert_eq!(ends.last().unwrap().payload["corrects"], seq2);
             assert_eq!(thread_bodies(&eng, &m1), [("Check the build.".to_owned(), false), ("First answer.".to_owned(), true)]);
+            if let Some(id) = m2 {
+                assert_eq!(thread_bodies(&eng, &id), [("Review this.".to_owned(), false), ("Second answer.".to_owned(), true)]);
+            }
             assert_eq!(resume_receipt(&eng), None);
             let id = eng.db.get_agent("site", BUILDER).unwrap().agent_id;
             assert!(!eng.stood_in.lock().unwrap().contains_key(&id));

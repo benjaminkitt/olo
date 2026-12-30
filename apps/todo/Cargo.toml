@@ -24,6 +24,7 @@ tracing-subscriber.workspace = true
 jiff = "0.2"
 
 [dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }
 libc = "0.2"
 tempfile = "3"
 olo-bus = { path = "../../crates/bus" }

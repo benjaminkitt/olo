@@ -14,8 +14,8 @@
 use std::rc::Rc;
 
 use olo_kit::{
-    Child, Element, ParentElement as _, Styled as _, WindowCx, div, metrics as m, px, style,
-    widgets::{Button, Column, ColumnListView, ListModel, StringView, TextControl, TextField, button_row, button_width, divider_for},
+    Child, Element, IntoElement as _, ParentElement as _, Styled as _, WindowCx, div, metrics as m, px, style,
+    widgets::{Button, Column, ColumnListView, DEFAULT_RING, ListModel, StringView, TextControl, TextField, button_row, button_width, divider_for},
 };
 use std::sync::Mutex;
 
@@ -52,8 +52,11 @@ pub enum ReposAsk {
     /// removed): kept, and the Account window's host asked again how
     /// they stand there.
     Set(Vec<Repo>),
-    /// What is missing on the Account window's host, cloned.
+    /// Older Preferences sent no key. Rex can use this only if that
+    /// connection has identified exactly one account.
     Clone,
+    /// Clone on the host named on the button's page.
+    CloneOn { host: String },
 }
 
 /// The repositories' page as the app says it (the manage socket's
@@ -170,6 +173,7 @@ pub fn render_panel<V: Holds>(
     to_clone: usize,
     set_up_only: bool,
     failed: Option<String>,
+    problem: Option<String>,
     on_chosen: impl Fn(&(), &mut WindowCx) + 'static,
     on_do: impl Fn(&ReposDo, &mut WindowCx) + 'static,
 ) -> Element {
@@ -265,13 +269,17 @@ pub fn render_panel<V: Holds>(
             .child(div().flex_1().min_w_0().child(StringView::new(text).wrap(true)))
     };
     let quiet = |text: String| div().w_full().child(StringView::new(text).dim(true).wrap(true));
-    let line = div().w_full().min_h(px(row)).child(match (chosen.and_then(|i| rows.get(i)), failed, host) {
-        (Some(r), ..) if r.trouble => wrong(r.line.clone()),
-        (Some(r), ..) => quiet(r.line.clone()),
-        // (What the host said when a run couldn't clone.)
-        (None, Some(failed), _) => wrong(failed),
-        (None, None, Some(host)) => quiet(olo_kit::tr!("Each is cloned into its folder in your home on {}, then set up once with its command.", host).into()),
-        (None, None, None) => quiet(olo_kit::words::tr("Open a host’s Account window to see how each stands there, and to clone.").into()),
+    let line = div().w_full().min_h(px(row)).child(if let Some(problem) = problem {
+        wrong(problem)
+    } else {
+        match (chosen.and_then(|i| rows.get(i)), failed, host) {
+            (Some(r), ..) if r.trouble => wrong(r.line.clone()),
+            (Some(r), ..) => quiet(r.line.clone()),
+            // (What the host said when a run couldn't clone.)
+            (None, Some(failed), _) => wrong(failed),
+            (None, None, Some(host)) => quiet(olo_kit::tr!("Each is cloned into its folder in your home on {}, then set up once with its command.", host).into()),
+            (None, None, None) => quiet(olo_kit::words::tr("Open a host’s Account window to see how each stands there, and to clone.").into()),
+        }
     });
 
     div().w_full().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).child(view).child(div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(actions).child(line))
@@ -299,13 +307,15 @@ pub fn wrong(repo: &Repo, others: &[Repo]) -> Option<String> {
 /// is wrong with what is typed (after a red light), or, with nothing
 /// wrong, what the command is for. A field's hint is what an empty
 /// field comes to.
-pub fn render_form(cx: &WindowCx, fields: &[Child<TextField>; 3], others: &[Repo], adding: bool, on_done: impl Fn(&bool, &mut WindowCx) + 'static) -> Element {
+pub fn render_form(cx: &WindowCx, fields: &[Child<TextField>; 3], others: &[Repo], adding: bool, problem: Option<String>, on_done: impl Fn(&bool, &mut WindowCx) + 'static) -> Element {
     let on_done = Rc::new(on_done);
     let (cancel, done) = (on_done.clone(), on_done);
     let divider = divider_for(&["Address:", "Folder:", "Set up with:"]);
     let width = FORM_WIDTH - 2.0 * m::WINDOW_INSET;
     let repo = typed(cx, fields);
-    let good = wrong(&repo, others).is_none();
+    let saving = !fields[0].read(cx).enabled();
+    let issue = wrong(&repo, others);
+    let good = !saving && issue.is_none();
     // (Nothing typed yet isn't something wrong.)
     // (Both begin on the same line under the fields: the light is
     // centred in a line of the text's own height, beside a paragraph
@@ -313,7 +323,8 @@ pub fn render_form(cx: &WindowCx, fields: &[Child<TextField>; 3], others: &[Repo
     // error stood lower than the note it took the place of: Gemini's
     // second look.)
     let line = style::line_row(style::SMALL_SIZE);
-    let note = match wrong(&repo, others).filter(|_| !repo.url.is_empty()) {
+    let note = match issue.filter(|_| !repo.url.is_empty()).or(problem) {
+        _ if saving => div().w_full().child(StringView::new(olo_kit::words::tr("Saving…").to_string()).size(style::SMALL_SIZE).dim(true).wrap(true)),
         Some(wrong) => div()
             .w_full()
             .flex()
@@ -326,7 +337,10 @@ pub fn render_form(cx: &WindowCx, fields: &[Child<TextField>; 3], others: &[Repo
     };
     // (The default button only where it has something to do: greyed,
     // it wore the default's ring. Gemini's look.)
-    let confirm = Button::new(if adding { "Add" } else { "Save" }).default(good).enabled(good).on_click(move |_, cx| done(&true, cx));
+    let confirm = Button::new(if adding { "Add" } else { "Save" }).default(good).enabled(good).on_click(move |_, cx| done(&true, cx)).into_element();
+    // Leave the default ring's rounded margins while the button is disabled.
+    let scale = cx.scale_factor();
+    let confirm = if good { confirm } else { confirm.mx(px((DEFAULT_RING * scale).round() / scale)) };
     div()
         .flex()
         .flex_col()
@@ -336,7 +350,7 @@ pub fn render_form(cx: &WindowCx, fields: &[Child<TextField>; 3], others: &[Repo
         .child(TextControl::new(cx, &fields[0]).label("Address:").divider(divider).width(width))
         .child(TextControl::new(cx, &fields[1]).label("Folder:").divider(divider).width(width))
         .child(TextControl::new(cx, &fields[2]).label("Set up with:").divider(divider).width(width))
-        .child(div().pl(px(divider)).child(note))
+        .child(div().pl(px(divider)).min_h(px(line)).child(note))
         .child(button_row().pt(px(m::TIGHT)).child(Button::new("Cancel").on_click(move |_, cx| cancel(&false, cx))).child(confirm))
 }
 

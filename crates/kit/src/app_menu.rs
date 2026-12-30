@@ -385,7 +385,7 @@ fn spawn(command: &str) {
 /// About the app, over its window: its icon and name, and Olo's version;
 /// About Olo Desktop… opens Preferences' About.
 fn about(cx: &mut WindowCx) {
-    let message = format!("Part of Olo Desktop, version {}.", env!("CARGO_PKG_VERSION"));
+    let message = crate::tr!("Part of Olo Desktop, version {}.", env!("CARGO_PKG_VERSION"));
     crate::widgets::open_alert(cx, &app_name(), &app_icon(), &message, &["About Olo Desktop…", "OK"], |chosen, _| {
         if *chosen == Some(0) {
             spawn("olo-preferences about");
@@ -574,6 +574,13 @@ mod tests {
     #[cfg(feature = "lint")]
     #[test]
     fn about_uses_the_chosen_window_and_keeps_the_default_alert_for_others() {
+        if crate::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
         use crate::{
             Cx, Element, View, WindowOptions,
             lint::{Lint, on},
@@ -593,25 +600,27 @@ mod tests {
         let alerts = || {
             olo_interface::ask_windows_with(std::time::Duration::from_secs(5), |cx, reply| {
                 cx.flush_then(move |cx| {
-                    let generic = crate::agent::tree(cx).nodes.iter().any(|node| node.name.as_deref() == Some(crate::words::tr("About Olo Desktop…")));
-                    if generic {
+                    let nodes = crate::agent::tree(cx).nodes;
+                    let message = nodes.iter().any(|node| node.name.as_deref() == Some("Über Olo Desktop…")).then(|| {
                         cx.close_window();
-                    }
-                    let _ = reply.send(generic);
+                        nodes.iter().find(|node| node.role == "Label").and_then(|node| node.name.clone()).unwrap_or_default()
+                    });
+                    let _ = reply.send(message);
                 });
             })
             .into_iter()
-            .filter(|shown| *shown)
-            .count()
+            .flatten()
+            .collect::<Vec<_>>()
         };
+        let version = format!("Teil von Olo Desktop, Version {}.", env!("CARGO_PKG_VERSION"));
         on(&custom, |cx| on_about(cx, |cx| cx.set_window_title("About Log"))).unwrap();
         assert_eq!(on(&custom, |cx| run(ABOUT, cx) && cx.window_title().as_ref() == "About Log"), Some(true));
-        assert_eq!(alerts(), 0);
+        assert!(alerts().is_empty());
         assert_eq!(on(&ordinary, |cx| run(ABOUT, cx)), Some(true));
-        assert_eq!(alerts(), 1);
+        assert_eq!(alerts(), [version.clone()]);
         on(&custom, clear_about).unwrap();
         assert_eq!(on(&custom, |cx| run(ABOUT, cx)), Some(true));
-        assert_eq!(alerts(), 1);
+        assert_eq!(alerts(), [version]);
         custom.close();
         ordinary.close();
     }

@@ -360,7 +360,7 @@ pub(crate) fn put_back(receipt: &Receipt) -> io::Result<(PathBuf, FileId)> {
 /// The file saved as `receipt` at `path`, opened: a file of its own (not
 /// a link, a pipe or a device; never waited on) and the very one saved.
 /// What's read from it is that file's, whatever has its name since.
-fn open_saved(path: &Path, receipt: FileId) -> Result<std::fs::File, String> {
+pub(super) fn open_saved(path: &Path, receipt: FileId) -> Result<std::fs::File, String> {
     let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path).map_err(|e| format!("couldn't open {}: {e}", path.display()))?;
     let m = file.metadata().map_err(|e| format!("couldn't open {}: {e}", path.display()))?;
     if !m.file_type().is_file() || FileId::of_meta(&m) != receipt {
@@ -507,9 +507,17 @@ fn poster_at(seconds: Option<f64>) -> f64 {
     seconds.map_or(1.0, |s| (s * 0.1).min(1.0))
 }
 
-/// The Library shows the first frame even when the GIF starts with a zero delay.
-pub(super) fn gif_preview(path: &Path) -> Option<image::RgbaImage> {
-    gif_frame(open_plain(path)?, 0.0)
+/// The Library reads the recording it opened, even after a rename.
+/// For a GIF, show the first frame even if its delay is zero.
+pub(super) fn library_frame(file: std::fs::File, path: &Path) -> (Option<f64>, Option<image::RgbaImage>) {
+    if gif_by_its_bytes(&file) {
+        return (None, gif_frame(file, 0.0));
+    }
+    let input = input_of(&std::sync::Arc::new(file), path);
+    let seconds = olo_preview::video::probe(&input).ok().and_then(|i| i.duration);
+    let at = seconds.map_or(0.0, |s| (s * 0.1).min(1.0));
+    let picture = olo_preview::video::picture_at(&input, at).ok().and_then(|b| image::RgbaImage::from_raw(b.size[0] as u32, b.size[1] as u32, b.rgba.clone()));
+    (seconds, picture)
 }
 
 /// Read through the requested moment, keeping the last frame we can

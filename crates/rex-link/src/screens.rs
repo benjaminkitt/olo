@@ -170,8 +170,19 @@ pub(crate) struct RuntimeScreen {
     /// lacking `started`; never conflated with `0`, Finding 25).
     #[serde(default)]
     pub started: Option<u64>,
+    /// Older screen records have only the wall clock time.
+    #[serde(default)]
+    pub start_ticks: Option<u64>,
     #[serde(default)]
     pub launch_token: Option<[u8; 16]>,
+}
+
+impl RuntimeScreen {
+    /// A stream already has a pidfd for its session. Check any new
+    /// descriptor against that process before accepting its socket.
+    pub(crate) fn matches_process(&self, pid: i32) -> bool {
+        self.pid == pid && self.start_ticks.is_none_or(|when| proc_start_ticks(pid) == Some(when))
+    }
 }
 
 fn default_one() -> f64 {
@@ -1088,7 +1099,7 @@ fn read_of_process(pid: i32, file: &str) -> Result<Option<(Vec<u8>, bool)>, Stri
 /// [`screen_presence`], by what `read` gives of the process's `/proc` files
 /// ([`read_of_process`]).
 fn screen_presence_from(name: &str, pid: i32, read: impl FnMut(&str) -> Result<Option<(Vec<u8>, bool)>, String>) -> ScreenPresence {
-    match session_environ_from(name, pid, read) {
+    match session_environ_from(name, pid, None, read) {
         Ok(Some(_)) => ScreenPresence::Running,
         Ok(None) => ScreenPresence::Gone,
         Err(why) => ScreenPresence::Unknown(why),
@@ -1111,7 +1122,7 @@ struct SessionEnviron {
 /// another program's. An error where that can't be known: the screen may
 /// run. One reading for every look at a session, so that a session in the
 /// middle of `exec` is taken for stopped by none of them.
-fn session_environ_from(name: &str, pid: i32, mut read: impl FnMut(&str) -> Result<Option<(Vec<u8>, bool)>, String>) -> Result<Option<SessionEnviron>, String> {
+fn session_environ_from(name: &str, pid: i32, start_ticks: Option<u64>, mut read: impl FnMut(&str) -> Result<Option<(Vec<u8>, bool)>, String>) -> Result<Option<SessionEnviron>, String> {
     /// The flag of a kernel thread in `stat`'s flags (the kernel's `PF_KTHREAD`).
     const KERNEL_THREAD: u64 = 0x0020_0000;
     let Some((stat, _)) = read("stat")? else { return Ok(None) };
@@ -1172,6 +1183,11 @@ fn session_environ_from(name: &str, pid: i32, mut read: impl FnMut(&str) -> Resu
     whole.truncate(whole.iter().rposition(|b| *b == 0).unwrap_or(0));
     let primary = if olo_rex_link::screen_session_executable(&cmdline) == Some(b"tabula-session") { b"TABULA_SCREEN=".as_slice() } else { b"OLO_SCREEN=".as_slice() };
     if whole.split(|b| *b == 0).any(|v| v.strip_prefix(primary) == Some(name.as_bytes())) || (!cut && olo_rex_link::screen_session_name(&cmdline, &whole) == Some(name.as_bytes())) {
+        // Another screen with the same name can inherit the PID. Keep
+        // its history intact until we can identify the running session.
+        if start_ticks.is_some() && parse_proc_stat(&stat).map(|(_, _, began)| began) != start_ticks {
+            return Err(format!("the process start time doesn't match the record for {name}"));
+        }
         Ok(Some(SessionEnviron { cmdline, whole, cut }))
     } else if cut {
         Err(environ_cut(pid))
@@ -1189,12 +1205,8 @@ fn environ_cut(pid: i32) -> String {
 
 /// Whether process `pid` is alive (not zombie), runs `olo-session` /
 /// `tabula-session`, and carries its screen name in its environment.
-pub(crate) fn screen_pid_running(name: &str, pid: i32) -> io::Result<bool> {
-    match screen_presence(name, pid) {
-        ScreenPresence::Running => Ok(true),
-        ScreenPresence::Gone => Ok(false),
-        ScreenPresence::Unknown(reason) => Err(io::Error::other(reason)),
-    }
+pub(crate) fn screen_pid_running(name: &str, pid: i32, start_ticks: Option<u64>) -> io::Result<bool> {
+    session_environ_from(name, pid, start_ticks, |file| read_of_process(pid, file)).map(|session| session.is_some()).map_err(io::Error::other)
 }
 
 /// Pin a session or one of its processes. Report a reaped leader as
@@ -1270,7 +1282,7 @@ pub(crate) fn find_running_screen_pinned_in(rt_dirs: &[PathBuf], name: &str) -> 
         if screen.name != name {
             return Err(io::Error::other(format!("wrong screen name in {}", path.display())));
         }
-        match pin_live_pid(screen.pid, |p| screen_pid_running(name, p)) {
+        match pin_live_pid(screen.pid, |p| screen_pid_running(name, p, screen.start_ticks)) {
             PinResult::Alive(pidfd) => return Ok(Some((rt.clone(), screen, pidfd))),
             PinResult::Failed(error) => return Err(error),
             PinResult::Exited => {}
@@ -1633,7 +1645,7 @@ pub fn run(args: Vec<String>) -> ! {
             // (`install-repo`: `install` takes `--repo`. A helper from before it ignores the
             // flag and installs the official release of the tag, so Armada's daemon asks a
             // fork's release only of a helper that says this.)
-            let mut caps = vec!["control-ack", "warning-status", "history-frame-error", "history-snapshot-done", "export-part-ranges", "install-repo"];
+            let mut caps = vec!["control-ack", "warning-status", "history-frame-error", "history-snapshot-done", "export-part-ranges", "install-repo", "list-current"];
             let prog = prefix().join("bin/olo-screen");
             if prog.is_file() && host_cli_supports_export_part(&prog) {
                 caps.push("discontiguous_part");
@@ -1644,6 +1656,7 @@ pub fn run(args: Vec<String>) -> ! {
             if host_cli_honors_lifecycle_lock().is_ok_and(|yes| yes) {
                 caps.push("stop-expected");
                 caps.push("stop-expected-started");
+                caps.push("stop-expected-pid");
                 caps.push("delete-expected");
                 caps.push("archive-expected");
                 caps.push("clear-expected");
@@ -1675,6 +1688,22 @@ pub fn run(args: Vec<String>) -> ! {
         }
         Some("default") => default(&args[1..]),
         Some("remove") => remove(),
+        // A Live relay asks about one process. Do not run the installed
+        // viewer or enumerate the other screens and their histories.
+        Some("list") if args.get(1).is_some_and(|arg| arg == "--current") => {
+            let [_, _, name] = args.as_slice() else {
+                fail("list --current needs one screen name");
+            };
+            if !valid_name(name) {
+                fail("invalid screen name");
+            }
+            match find_running_screen_pinned_checked(name) {
+                Ok(Some((_, screen, _pin))) => say(json!([{"name":name, "state":"running", "pid":screen.pid, "started":screen.started}])),
+                Ok(None) => say(json!([])),
+                Err(_) => fail("couldn't verify the running screen"),
+            }
+            std::process::exit(0);
+        }
         Some("follow") => crate::screen_follow::run(&args[1..]),
         Some("stream") => crate::screen_stream::run(&args[1..]),
         // Distinct binary wire verb (`history-stream NAME`, or `history --wire NAME`)
@@ -1920,11 +1949,11 @@ pub(crate) fn archive_directory(fd: &OwnedFd) -> io::Result<ArchiveDirectory> {
 
 /// Whether process `pid` is screen `name`'s session in the runtime folder
 /// `rt_path` (open as `rt_dir_fd`), for a guarded stop, delete or clear.
-fn verify_session_process(name: &str, rt_dir_fd: &OwnedFd, rt_path: &Path, pid: i32) -> PidVerify {
+fn verify_session_process(name: &str, rt_dir_fd: &OwnedFd, rt_path: &Path, pid: i32, start_ticks: Option<u64>) -> PidVerify {
     if pid <= 0 {
         return PidVerify::Unverifiable(format!("descriptor for {name} has invalid session pid {pid}"));
     }
-    verify_session_process_from(name, rt_dir_fd, rt_path, pid, |file| read_of_process(pid, file))
+    verify_session_process_from(name, rt_dir_fd, rt_path, pid, start_ticks, |file| read_of_process(pid, file))
 }
 
 /// [`verify_session_process`], by what `read` gives of the process's `/proc`
@@ -1933,9 +1962,9 @@ fn verify_session_process(name: &str, rt_dir_fd: &OwnedFd, rt_path: &Path, pid: 
 /// upgrade, and for a moment has no command line, or an environment that is
 /// empty or cut short. Read as stopped then, a guarded delete took the
 /// history and state of a screen that ran.
-fn verify_session_process_from(name: &str, rt_dir_fd: &OwnedFd, rt_path: &Path, pid: i32, read: impl FnMut(&str) -> Result<Option<(Vec<u8>, bool)>, String>) -> PidVerify {
+fn verify_session_process_from(name: &str, rt_dir_fd: &OwnedFd, rt_path: &Path, pid: i32, start_ticks: Option<u64>, read: impl FnMut(&str) -> Result<Option<(Vec<u8>, bool)>, String>) -> PidVerify {
     let unknown = |why: String| PidVerify::Unverifiable(format!("couldn't inspect session pid {pid}: {why}"));
-    let environ = match session_environ_from(name, pid, read) {
+    let environ = match session_environ_from(name, pid, start_ticks, read) {
         Ok(Some(environ)) => environ,
         Ok(None) => return PidVerify::DeadOrUnrelated,
         Err(why) => return unknown(why),
@@ -2031,7 +2060,7 @@ fn probe_running_in_locked_rts(locked: &[LockedRuntime], name: &str) -> RunningP
             Err(e) if e.raw_os_error() == Some(libc::ESRCH) => continue,
             Err(e) => return RunningProbe::Unverifiable(format!("couldn't verify session pid {} via pidfd_open: {e}", screen.pid)),
         };
-        match verify_session_process(name, &rt.dir_fd, &rt.path, screen.pid) {
+        match verify_session_process(name, &rt.dir_fd, &rt.path, screen.pid, screen.start_ticks) {
             PidVerify::Alive => {
                 if pidfd_exited(&pidfd) {
                     continue;
@@ -3109,6 +3138,11 @@ fn run_guarded_action(
     // Item 9 (Finding 25): check already-proved state / `expected_started`
     // mismatches BEFORE opening `actions.jsonl`!
     check_expected_started_state(name, verb, expected, running.as_ref().map(|(_, s, _)| s.started))?;
+    if let Some(pid) = expected.expected_pid
+        && running.as_ref().is_none_or(|(_, screen, _)| screen.pid != pid)
+    {
+        return Err(GuardedError::Stale(format!("{name} was started again since you asked")));
+    }
     // A confirmed Stop gives the current action time to finish. It may
     // need the lifecycle lock for its history entry. Check the pinned
     // launch again after waiting, then check the latest activity below.
@@ -3347,7 +3381,7 @@ fn run_guarded_action_for(parsed: GuardedAction, kept: Option<KeptSession>) -> !
 
 fn print_lifecycle_help(cmd: &str) -> ! {
     match cmd {
-        "stop" => println!("usage: olo screen stop NAME [--quick] [--expected-started SECONDS] [--expected-last-used MILLIS]"),
+        "stop" => println!("usage: olo screen stop NAME [--quick] [--expected-started SECONDS [--expected-pid PID]] [--expected-last-used MILLIS]"),
         "delete" => println!("usage: olo screen delete NAME [--expected-started SECONDS] [--expected-last-used MILLIS]"),
         "history" => println!(
             "usage: olo screen history NAME [--clear [--expected-started SECONDS] [--expected-last-used MILLIS]] [--kind KIND] [--search TEXT] [--last N] [--json] [--look N [OUT]] [--export OUT …]"
@@ -4503,7 +4537,7 @@ mod tests {
         let root = folder.path().join("state");
         let trash = folder.path().join("trash");
         let paths = GuardedPaths { rt_dirs: std::slice::from_ref(&rt), state_root: &root, trash_root: &trash };
-        let expected = ExpectedScreen { expected_started: Some(0), expected_last_used: None };
+        let expected = ExpectedScreen { expected_pid: None, expected_started: Some(0), expected_last_used: None };
         let delete = || run_guarded_action_with_hook(&paths, GuardedVerb::Delete, "qa", expected, || {});
         let marker = root.join("qa/screen.json");
         std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
@@ -4918,6 +4952,7 @@ wait
             scale: 1.0,
             sound: false,
             started: Some(1),
+            start_ticks: None,
             launch_token: None,
         };
         let began = Instant::now();
@@ -5008,9 +5043,9 @@ wait
         });
         std::fs::write(dir.path().join("qa.json"), serde_json::to_vec(&descriptor).unwrap()).unwrap();
         let listed = find_running_screen_pinned_in(&[dir.path().to_owned()], "qa").unwrap().is_some();
-        let wrong_name = screen_pid_running("elsewhere", pid).unwrap();
+        let wrong_name = screen_pid_running("elsewhere", pid, None).unwrap();
         let dir_fd = open_verified_owned_dir(dir.path(), false).unwrap();
-        let verified = matches!(verify_session_process("qa", &dir_fd, dir.path(), pid), PidVerify::Alive);
+        let verified = matches!(verify_session_process("qa", &dir_fd, dir.path(), pid, None), PidVerify::Alive);
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!((listed, wrong_name, verified), (true, false, true));
@@ -5399,6 +5434,36 @@ wait
         assert_eq!(fallback_runtime_dir_in(uid, &missing_run, &var_tmp).unwrap(), fb1);
     }
 
+    #[test]
+    fn a_guarded_stop_refuses_a_reused_pid_even_for_the_same_screen_name() {
+        let (_scratch, base) = crate::scratch::new("stale-screen");
+        let rt = base.join("run/olo-screens");
+        let state = base.join("state");
+        std::fs::create_dir_all(&rt).unwrap();
+        std::fs::create_dir_all(state.join("qa")).unwrap();
+        let paths = GuardedPaths { rt_dirs: std::slice::from_ref(&rt), state_root: &state, trash_root: &base.join("trash") };
+        let mut session = StandIn::start(Path::new("/bin/sleep"), "qa");
+        let pid = session.pid();
+        let ticks = proc_start_ticks(pid).unwrap();
+        let descriptor = rt.join("qa.json");
+        let mut screen = json!({"name":"qa", "olo_socket":rt.join("qa.sock"), "pid":pid, "width":800, "height":600, "started":42});
+        for recorded in [None, Some(ticks)] {
+            if let Some(start) = recorded {
+                screen["start_ticks"] = json!(start);
+            }
+            std::fs::write(&descriptor, screen.to_string()).unwrap();
+            assert!(find_running_screen_pinned_in(paths.rt_dirs, "qa").unwrap().is_some());
+        }
+        screen["start_ticks"] = json!(ticks + 1);
+        std::fs::write(&descriptor, screen.to_string()).unwrap();
+        let selected = matches!(find_running_screen_pinned_in(paths.rt_dirs, "qa"), Ok(Some(_)));
+        let expected = ExpectedScreen { expected_pid: None, expected_started: Some(42), expected_last_used: None };
+        let stopped = run_guarded_action_with_hook(&paths, GuardedVerb::Stop, "qa", expected, || {});
+        assert_eq!((selected, stopped.is_ok(), session.0.try_wait().unwrap().is_some()), (false, false, false));
+        assert_eq!(std::fs::read_to_string(&descriptor).unwrap(), screen.to_string());
+        assert!(!state.join("qa/actions.jsonl").exists());
+    }
+
     /// Round 3 Req 1 (hardened in Round 3b): deterministic zero-window proof
     /// using bounded channel rendezvous (zero sleeps, parent sender dropped so a
     /// panicking contender never hangs).
@@ -5443,7 +5508,7 @@ wait
         let mut nb_tx = Some(nb_tx);
         let mut contender: Option<std::thread::JoinHandle<StandIn>> = None;
 
-        let res = run_guarded_action_with_hook(&paths, GuardedVerb::Stop, "s1", ExpectedScreen { expected_started: Some(1000), expected_last_used: None }, || {
+        let res = run_guarded_action_with_hook(&paths, GuardedVerb::Stop, "s1", ExpectedScreen { expected_pid: None, expected_started: Some(1000), expected_last_used: None }, || {
             let rt_c = rt_for_thread.clone();
             let tx = nb_tx.take().unwrap();
             contender = Some(std::thread::spawn(move || {
@@ -5479,9 +5544,10 @@ wait
         let s_new = contender.unwrap().join().unwrap();
         let cur = read_runtime_screen(&rt_dir.join("s1.json")).expect("replacement s1.json must survive");
         assert_eq!(cur.started, Some(2000));
-        assert!(screen_pid_running("s1", s_new.pid()).unwrap());
-        let stale =
-            run_guarded_action_with_hook(&paths, GuardedVerb::Stop, "s1", ExpectedScreen { expected_started: Some(1000), expected_last_used: None }, || panic!("hook must not run when check fails"));
+        assert!(screen_pid_running("s1", s_new.pid(), None).unwrap());
+        let stale = run_guarded_action_with_hook(&paths, GuardedVerb::Stop, "s1", ExpectedScreen { expected_pid: None, expected_started: Some(1000), expected_last_used: None }, || {
+            panic!("hook must not run when check fails")
+        });
         assert_eq!(stale, Err(GuardedError::Stale("s1 was started again since you asked".into())));
         drop(s_new);
         let _ = std::fs::remove_file(rt_dir.join("s1.json"));
@@ -5496,7 +5562,7 @@ wait
         let mut contender2: Option<std::thread::JoinHandle<()>> = None;
         let rt_c2 = rt_dir.clone();
         let st_c2 = s2_dir.clone();
-        let res2 = run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, "s2", ExpectedScreen { expected_started: Some(0), expected_last_used: Some(5010) }, || {
+        let res2 = run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, "s2", ExpectedScreen { expected_pid: None, expected_started: Some(0), expected_last_used: Some(5010) }, || {
             let tx = nb_tx2.take().unwrap();
             contender2 = Some(std::thread::spawn(move || {
                 let f = std::fs::OpenOptions::new().read(true).write(true).open(rt_c2.join("s2.lifecycle.lock")).unwrap();
@@ -5524,7 +5590,7 @@ wait
         let mut contender3: Option<std::thread::JoinHandle<()>> = None;
         let rt_c3 = rt_dir.clone();
         let st_c3 = s2_dir.clone();
-        let res3 = run_guarded_action_with_hook(&paths, GuardedVerb::Delete, "s2", ExpectedScreen { expected_started: Some(0), expected_last_used: Some(10_000) }, || {
+        let res3 = run_guarded_action_with_hook(&paths, GuardedVerb::Delete, "s2", ExpectedScreen { expected_pid: None, expected_started: Some(0), expected_last_used: Some(10_000) }, || {
             let tx = nb_tx3.take().unwrap();
             contender3 = Some(std::thread::spawn(move || {
                 let f = std::fs::OpenOptions::new().read(true).write(true).open(rt_c3.join("s2.lifecycle.lock")).unwrap();
@@ -5654,7 +5720,7 @@ wait
         drop(old_lock_f);
         // Now stop `mig`: removes `rt_old/mig.owner.json`, leaves `rt_new/mig.owner.json` untouched!
         let paths_dual = GuardedPaths { rt_dirs: &dual_rts, state_root: &state_root, trash_root: &trash_root };
-        run_guarded_action_with_hook(&paths_dual, GuardedVerb::Stop, "mig", ExpectedScreen { expected_started: Some(7000), expected_last_used: None }, || {}).unwrap();
+        run_guarded_action_with_hook(&paths_dual, GuardedVerb::Stop, "mig", ExpectedScreen { expected_pid: None, expected_started: Some(7000), expected_last_used: None }, || {}).unwrap();
         let _ = test_child::wait(&mut s_mig.0, Instant::now() + HANG_GUARD);
         assert!(!rt_old.join("mig.owner.json").exists(), "F9: target runtime owner must be removed");
         assert!(rt_new.join("mig.owner.json").exists(), "F9: other runtime's owner.json must NOT be touched");
@@ -5667,7 +5733,7 @@ wait
         std::fs::write(swap_a.join("screen.json"), r#"{"width":800,"height":600,"scale":1.0,"sound":false}"#).unwrap();
         std::fs::write(swap_a.join("actions.jsonl"), "{\"at\":4000,\"ms\":10,\"kind\":\"click\"}\n").unwrap();
         let paths_single = GuardedPaths { rt_dirs: std::slice::from_ref(&rt_new), state_root: &state_root, trash_root: &trash_root };
-        run_guarded_action_with_hook(&paths_single, GuardedVerb::ClearHistory, "swap_clr", ExpectedScreen { expected_started: Some(0), expected_last_used: Some(4010) }, || {
+        run_guarded_action_with_hook(&paths_single, GuardedVerb::ClearHistory, "swap_clr", ExpectedScreen { expected_pid: None, expected_started: Some(0), expected_last_used: Some(4010) }, || {
             std::fs::rename(&swap_a, &swap_aside).unwrap();
             std::fs::create_dir_all(&swap_a).unwrap();
             std::fs::write(swap_a.join("actions.jsonl"), "{\"at\":99999,\"ms\":1,\"kind\":\"click\"}\n").unwrap();
@@ -5753,6 +5819,7 @@ wait
             scale: 1.0,
             sound: false,
             started: Some(1),
+            start_ticks: None,
             launch_token: None,
         };
         std::thread::scope(|scope| {
@@ -5896,16 +5963,17 @@ wait
         let pdir_c = pdir.clone();
         let pdir_aside_c = pdir_aside.clone();
         let mut ctl_was_locked = false;
-        let stop_res = run_guarded_action_with_hook(&paths_p, GuardedVerb::Stop, "pin_stop", ExpectedScreen { expected_started: Some(7777), expected_last_used: Some(3005) }, || {
-            // Item 5: control lock MUST STILL be held here (before send_home & Stop)!
-            let cf = std::fs::OpenOptions::new().read(true).write(true).open(rt_chk.join("pin_stop.control.lock")).unwrap();
-            let rc = unsafe { libc::flock(cf.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-            ctl_was_locked = rc != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK);
-            // Item 7: move original folder aside and put a replacement directory at `state/pin_stop`!
-            std::fs::rename(&pdir_c, &pdir_aside_c).unwrap();
-            std::fs::create_dir_all(&pdir_c).unwrap();
-            std::fs::write(pdir_c.join("actions.jsonl"), "{\"at\":99999,\"ms\":1,\"kind\":\"start\"}\n").unwrap();
-        });
+        let stop_res =
+            run_guarded_action_with_hook(&paths_p, GuardedVerb::Stop, "pin_stop", ExpectedScreen { expected_pid: None, expected_started: Some(7777), expected_last_used: Some(3005) }, || {
+                // Item 5: control lock MUST STILL be held here (before send_home & Stop)!
+                let cf = std::fs::OpenOptions::new().read(true).write(true).open(rt_chk.join("pin_stop.control.lock")).unwrap();
+                let rc = unsafe { libc::flock(cf.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+                ctl_was_locked = rc != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK);
+                // Item 7: move original folder aside and put a replacement directory at `state/pin_stop`!
+                std::fs::rename(&pdir_c, &pdir_aside_c).unwrap();
+                std::fs::create_dir_all(&pdir_c).unwrap();
+                std::fs::write(pdir_c.join("actions.jsonl"), "{\"at\":99999,\"ms\":1,\"kind\":\"start\"}\n").unwrap();
+            });
         let _ = test_child::wait(&mut s_pin.0, Instant::now() + HANG_GUARD);
         assert_eq!(stop_res, Ok(None));
         assert!(ctl_was_locked, "Item 5: control.lock must remain held through mutation!");
@@ -5940,6 +6008,7 @@ wait
             scale: 1.0,
             sound: false,
             started: Some(1),
+            start_ticks: None,
             launch_token: None,
         };
         let t0 = Instant::now();
@@ -6114,7 +6183,7 @@ wait
             receipt.recv_timeout(Duration::from_secs(6)).unwrap().unwrap();
             let before = std::fs::read(&path).unwrap();
             let refused = matches!(
-                run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, name, ExpectedScreen { expected_started: Some(0), expected_last_used: Some(confirmed) }, || {}),
+                run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, name, ExpectedScreen { expected_pid: None, expected_started: Some(0), expected_last_used: Some(confirmed) }, || {}),
                 Err(GuardedError::Stale(_))
             );
             results.push((name, unreadable, budgeted, refused, std::fs::read(&path).ok() == Some(before)));
@@ -6154,7 +6223,7 @@ wait
         let path = root.join("qa/actions.jsonl");
         let row = b"{\"at\":0,\"kind\":\"click\"}\n";
         std::fs::write(&path, row).unwrap();
-        let clear = |at| run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, "qa", ExpectedScreen { expected_started: Some(0), expected_last_used: Some(at) }, || {});
+        let clear = |at| run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, "qa", ExpectedScreen { expected_pid: None, expected_started: Some(0), expected_last_used: Some(at) }, || {});
         assert!(matches!(clear(0), Err(GuardedError::Stale(_))));
         assert_eq!(std::fs::read(&path).unwrap(), row);
         let dir = open_verified_subdir(&root, "qa").unwrap();
@@ -6177,7 +6246,9 @@ wait
         let dir = open_verified_subdir(&root, "qa").unwrap();
         let LastUsedProbe::Value { last_used, .. } = probe_last_used_at(&dir) else { panic!("expected checked activity") };
         assert_eq!(last_used, 150);
-        assert!(run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, "qa", ExpectedScreen { expected_started: Some(0), expected_last_used: Some(last_used) }, || {}).is_ok());
+        assert!(
+            run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, "qa", ExpectedScreen { expected_pid: None, expected_started: Some(0), expected_last_used: Some(last_used) }, || {}).is_ok()
+        );
         assert!(!path.exists());
     }
 
@@ -6479,7 +6550,7 @@ wait
         let pid = session.pid();
         assert!(std::fs::read(format!("/proc/{pid}/stat")).is_ok_and(|stat| std::str::from_utf8(&stat).is_err()), "the stand-in's name is no UTF-8");
         assert_eq!(screen_presence("work", pid), ScreenPresence::Running);
-        assert!(screen_pid_running("work", pid).unwrap());
+        assert!(screen_pid_running("work", pid, None).unwrap());
         assert_eq!(screen_presence("other", pid), ScreenPresence::Gone, "another screen's session");
         assert_eq!(screen_presence("work", std::process::id() as i32), ScreenPresence::Gone, "no session at all");
         drop(session);
@@ -6568,12 +6639,12 @@ wait
         // A hidden procfs entry and a missing field both return ENOENT.
         // Keep the process live while making that observation.
         let pid = std::process::id() as i32;
-        let hidden = verify_session_process_from("work", &rt.fd, &rt.path, pid, |_| read_of_process(pid, "missing-test-field"));
+        let hidden = verify_session_process_from("work", &rt.fd, &rt.path, pid, None, |_| read_of_process(pid, "missing-test-field"));
         assert!(matches!(hidden, Unverifiable(_)));
         // What is read of process 7: its name, state and flags in `stat`,
         // its command line, and its environment, which may be cut short.
         let seen = |comm: &[u8], state: &str, flags: &str, cmdline: &[u8], environ: &[u8], may_be_cut: bool| {
-            verify_session_process_from("work", &rt.fd, &rt.path, 7, |file| match file {
+            verify_session_process_from("work", &rt.fd, &rt.path, 7, None, |file| match file {
                 "stat" => Ok(Some(([b"7 (".as_slice(), comm, format!(") {state} 1 7 7 0 -1 {flags} 0 0").as_bytes()].concat(), false))),
                 "cmdline" => Ok(Some((cmdline.to_vec(), false))),
                 "environ" => Ok(Some((environ.to_vec(), may_be_cut))),

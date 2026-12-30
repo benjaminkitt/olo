@@ -112,28 +112,28 @@ fn note_language() {
     }
 }
 
-fn finding_note(findings: &[&Finding]) -> Note {
+fn finding_note(report: &checks::Report, findings: &[&Finding]) -> Note {
     let n = findings.len() as u64;
     let (summary, icon) = match findings.first().map(|f| f.severity) {
         Some(Severity::Suggestion) => (count(n, "Olo has a suggestion", "Olo has {n} suggestions"), "suggestions"),
         Some(Severity::Critical) if n == 1 => (tr("Olo Doctor found a critical problem").to_owned(), "doctor"),
         _ => (count(n, "Olo Doctor found a problem", "Olo Doctor found {n} problems"), "doctor"),
     };
-    let body = findings.iter().map(|f| crate::app::curled(&f.title)).collect::<Vec<_>>().join("\n");
+    let body = findings.iter().map(|f| report.shown_detail(&f.title).unwrap_or_else(|| crate::app::curled(&f.title))).collect::<Vec<_>>().join("\n");
     Note::new(summary).body(body).icon(icon).action("default", tr("Show")).action("show", tr("Show in Olo Doctor"))
 }
 
 /// Tell of the suggestions in `findings` not told before (one note,
 /// the suggestion box its picture).
-fn tell_suggestions(notes: &Notifier, findings: &[Finding]) {
+fn tell_suggestions(notes: &Notifier, report: &checks::Report) {
     let mut told = read_told();
-    let new = new_suggestions(findings, &mut told);
+    let new = new_suggestions(&report.findings, &mut told);
     if new.is_empty() {
         return;
     }
     write_told(&told);
     note_language();
-    notes.show(None, finding_note(&new));
+    notes.show(None, finding_note(report, &new));
 }
 
 /// What's waiting in Olo Doctor, as Deskbar's red dot and Notifications'
@@ -166,13 +166,13 @@ fn look(notes: &Notifier, suggestions: bool) -> bool {
     told.ids = remember.ids;
     write_told(&told);
     if suggestions {
-        tell_suggestions(notes, &report.findings);
+        tell_suggestions(notes, &report);
     }
     if new.is_empty() {
         return false;
     }
     note_language();
-    notes.show(None, finding_note(&new));
+    notes.show(None, finding_note(&report, &new));
     true
 }
 
@@ -585,10 +585,23 @@ mod tests {
     #[test]
     fn doctor_notes_follow_the_language_and_keep_names_actions_and_history() {
         crate::test_language::in_language("de", || {
+            use checks::Detail::{Data, Phrase, Said};
+            let mut report = checks::Report::default();
+            let dock = Finding { title: "Pat's Dock is plugged in but not allowed".into(), ..finding("thunderbolt:0-1", Severity::Problem) };
+            let fan = Finding { title: "The Cooler fan profile isn't in force".into(), ..finding("fans:driver", Severity::Problem) };
+            report.describe(&dock.title, Phrase("{} is plugged in but not allowed", vec![Data("Pat's Dock".into())]));
+            report.describe(&fan.title, Phrase("The {} fan profile isn't in force", vec![Said("Cooler".into())]));
+            report.findings.extend([dock.clone(), fan.clone()]);
+            let shown = crate::app::shown(&report, "de");
+            let translated = finding_note(&report, &[&dock, &fan]);
+            for title in ["Noch nicht zugelassen (Pat's Dock)", "Das Lüfterprofil „Kühler“ ist nicht aktiv"] {
+                assert!(shown.contains(title), "{shown}");
+                assert!(translated.body.contains(title), "{}", translated.body);
+            }
             let issue = Finding { title: "rtkit isn't running".into(), ..finding("rtkit", Severity::Problem) };
             let other = finding("example", Severity::Problem);
             let old = told_as(&issue);
-            let note = finding_note(&[&issue, &other]);
+            let note = finding_note(&report, &[&issue, &other]);
             assert_eq!(note.summary, "Olo Doctor hat 2 Probleme gefunden");
             assert_eq!(note.body, "rtkit läuft nicht\nexample");
             assert_eq!(note.actions, [("default".to_owned(), "Zeigen".to_owned()), ("show".to_owned(), "In Olo Doctor anzeigen".to_owned())]);
@@ -597,7 +610,8 @@ mod tests {
             assert_eq!(note.summary, "Olo hat das WLAN repariert");
             assert!(note.body.contains("error 27") && note.body.contains("O'Neil"), "{}", note.body);
             olo_kit::words::set("en");
-            assert_eq!(finding_note(&[&issue]).summary, "Olo Doctor found a problem");
+            assert_eq!(finding_note(&report, &[&issue]).summary, "Olo Doctor found a problem");
+            assert_eq!(finding_note(&report, &[&dock]).body, dock.title);
             assert_eq!(told_as(&issue), old);
         });
     }

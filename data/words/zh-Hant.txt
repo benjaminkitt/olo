@@ -748,9 +748,6 @@ A thick line
 A thin line
 細線
 
-A touch of a security key (a YubiKey) can stand for your password once you’re signed in: sudo in Terminal, Passwords and administrator requests. Not to unlock the computer or sign in: someone who found it with the key plugged in could.
-登入後，觸碰安全金鑰（YubiKey）即可在 Terminal 的 sudo、Passwords 和管理員權限要求中代替輸入密碼。登入和解鎖電腦時不能使用，以免他人撿到插著金鑰的電腦就能進入。
-
 A touch starts at pressure
 觸碰起始壓力
 
@@ -3521,7 +3518,7 @@ Choose Conversation…
 選擇對話…
 
 Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
-選擇「打開 Token Manager…」登入 Claude 或 ChatGPT 帳號。設為使用 Token Manager 的程式會共用它。
+選擇「開啟 Token Manager…」登入 Claude 或 ChatGPT 帳號。設為使用 Token Manager 的程式會共用它。
 
 Choose None
 取消全選
@@ -3793,6 +3790,33 @@ other: 清除全部 {n} 則通知
 Clear Both Notifications
 清除這兩則通知
 
+Snooze until more is waiting
+延後到有新項目時
+
+Dismiss it in {}
+在{}中關閉
+
+Dealt with in its app
+請在相關應用程式中處理
+
+{n} pinned stay
+other: 保留 {n} 則已釘選的通知
+
+{n} waiting stay
+other: 保留 {n} 個待處理項目
+
+{} pinned and {} waiting stay
+保留 {} 則釘選通知和 {} 個待處理項目
+
+Clear all {n} notifications
+other: 清除全部 {n} 則通知
+
+Clear {n} notifications
+other: 清除 {n} 則通知
+
+Clear both notifications
+清除這兩則通知
+
 Clear Browsing Data
 清除瀏覽資料
 
@@ -4007,7 +4031,7 @@ Collapse All
 全部收合
 
 Collapse All Pins
-收合所有固定項
+收合所有釘選項目
 
 Collapse Screens
 收合螢幕
@@ -4618,6 +4642,18 @@ Couldn't reach {} on GitHub.
 Couldn’t reload: {}
 無法重新啟動：{}
 
+Another program changed this to-do.
+其他程式已更改此待辦事項。
+
+This list already has that to-do.
+此列表中已有這個待辦事項。
+
+The due date or reminder changed.
+到期時間或提醒已更改。
+
+A repeating to-do can’t be due before it starts.
+重複待辦事項的到期時間不能早於開始時間。
+
 Couldn’t save the change: {}
 無法儲存變更：{}
 
@@ -5004,6 +5040,24 @@ Custom Model
 
 Custom {} once applied (on {} until then)
 套用後使用自訂{0}（目前為{1}）
+
+{} (customized)
+{}（已自訂）
+
+This theme uses {} icons and {} as its wallpaper.
+此主題使用 {} 圖像和「{}」桌布。
+
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+鉑灰色背景、淡紫色分頁和藍紫色外框讓人想起 Mac OS 9。
+
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+BeOS R5 的灰色面板、黃色分頁和 8 位元圖像也有深色版本。
+
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+如同 Workbench 3，此主題使用直角、灰黑白藍純色塊和 16 色圖像。
+
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
+亮白色面板、有光澤的藍色控制項和閃亮的圖像讓人想起 Mac OS X 最初的 Aqua。
 
 Customized.
 已自訂。
@@ -6076,6 +6130,9 @@ ESE
 Each Network’s Own
 使用各網路的設定
 
+Each SSH Key item can contain only one key.
+每個「SSH 金鑰」項目只能包含一個金鑰。
+
 Each above everything else, as it started (rtkit)
 各自保持啟動時的最高優先順序（rtkit）
 
@@ -6710,7 +6767,7 @@ Expand All
 全部展開
 
 Expand All Pins
-展開所有固定項
+展開所有釘選項目
 
 Expand Screens
 展開螢幕
@@ -7004,7 +7061,7 @@ Files are being uploaded: wait for them, or stop them, before pasting more.
 正在上傳檔案：請等待完成或停止上傳後再貼上更多。
 
 Files for {}: each is put in its own folder when you press one of this pin’s buttons, and it is told where.
-給 {} 的檔案：按下此固定項的某個按鈕時，每個檔案都會放進它自己的檔案夾，並告訴它位置。
+按下此釘選項目的任一按鈕時，Olo 會將檔案存入代理程式 {} 的檔案夾，並告知它檔案的位置。
 
 Files on a host aren’t changed from here yet.
 暫時還不能從這裡更改主機上的檔案。
@@ -7358,7 +7415,7 @@ For {} · process {}
 已執行 {} · 行程 {}
 
 For {}, sent with this pin’s next press
-給 {}，下次按下此固定項時一併送出
+給 {}，下次按下此釘選項目時一併送出
 
 For {}.
 用於 {}。
@@ -8629,6 +8686,15 @@ Incoming user name
 Incomplete expression
 表達式不完整
 
+Can’t divide by zero
+不能除以零
+
+Missing )
+缺少「)」
+
+Unexpected “{}”
+非預期的符號「{}」
+
 Indent Less
 減少縮進
 
@@ -8728,17 +8794,161 @@ Install brush and make it olo-agent-armada’s shell
 Install from:
 安裝來源：
 
+A welcome in Terminal
+終端機歡迎訊息
+
+A new shell opens with Olo's ring in color, what this computer is and how it's doing, and a haiku.
+新開啟的 shell 會顯示 Olo 彩色圓環、電腦資訊與狀態，以及一首俳句。
+
+Remove Welcome
+移除歡迎訊息
+
+Show the Olo ring, system, CPU, memory, disk and battery information, and a haiku in each new shell. Only Terminal shows the welcome. Your shell files stay unchanged.
+在每個新 shell 中顯示 Olo 圓環、系統、CPU、記憶體、磁碟與電池資訊，以及一首俳句。只有終端機會顯示歡迎訊息，shell 檔案不會變更。
+
+Install Welcome
+啟用歡迎訊息
+
+Remove “{}” from the login screen
+從登入畫面移除「{}」
+
+This fallback build from {} uses GPUI. Removing the build frees {} and removes its login entry ({}).
+這個於 {} 建立的備用版本使用 GPUI。移除後會釋出 {} 的空間，並刪除對應的登入項目（{}）。
+
+Remove It
+移除
+
+brush is your login shell
+登入 shell 是 brush
+
+New shells, Terminal's too, are brush. bash scripts run as before.
+新的 shell（包括終端機中的 shell）都使用 brush。bash 指令稿照常執行。
+
+Use {} Again
+重新使用 {}
+
+Use brush as your shell
+使用 brush 作為 shell
+
+brush (github.com/reubeno/brush) is a bash-compatible shell written in Rust. New shells use brush. Existing bash scripts still run. You can switch back in Olo Doctor.
+brush（github.com/reubeno/brush）是使用 Rust 編寫、相容於 bash 的 shell。新 shell 會使用 brush，現有 bash 指令稿照常執行。你可以在 Olo Doctor 中切換回來。
+
+The next Olo upgrade includes brush.
+下次 Olo 升級會包含 brush。
+
+Update brush
+更新 brush
+
+Use brush
+使用 brush
+
+Olo can update the older copy of brush in /usr/local/bin to the installed version.
+Olo 可以將 /usr/local/bin 中的舊版 brush 更新到已安裝的版本。
+
 Install just
 僅安裝
 
 Install olo-armadad and the “oa” command
 安裝 olo-armadad 和「oa」命令
 
+The {} fan profile starts with the computer's next start
+風扇設定檔「{}」會在下次啟動時生效
+
+The {} fan profile isn't in force
+風扇設定檔「{}」未生效
+
+The thinkpad_acpi driver loaded without fan control. The setting is saved for the next start.
+thinkpad_acpi 驅動程式載入時未啟用風扇控制。設定已儲存，會在下次啟動時生效。
+
+Olo can update the fan service now.
+Olo 現在可以更新風扇服務。
+
+For now, the firmware controls the fans. Under load, heat can slow the processor.
+目前由韌體控制風扇。高負載下，熱量可能使處理器降速。
+
+The thinkpad_acpi driver blocks fan control. Olo enables it in /etc/modprobe.d/olo-fans.conf for the next start and later starts.
+thinkpad_acpi 驅動程式禁止風扇控制。Olo 會在 /etc/modprobe.d/olo-fans.conf 中啟用此功能，從下次啟動起生效。
+
+Repair the Fan Profile
+修復風扇設定檔
+
+The fan service (olo-fans) is stopped. Olo can start it now.
+風扇服務（olo-fans）已停止。Olo 現在可以啟動它。
+
+Olo uses the copy that came with the installed version.
+Olo 會使用已安裝版本隨附的副本。
+
+Start the Fan Service
+啟動風扇服務
+
+Olo's fan service runs an older version
+Olo 風扇服務正在執行舊版本
+
+Olo's fan service isn't set up as this version sets it up
+風扇服務設定已過時
+
+The system runs a separate copy of olo-fans ({}). Olo updates the copy and its settings, then restarts it. The firmware controls the fans during the restart.
+系統執行獨立的 olo-fans 副本（{}）。Olo 會更新副本及設定，再重新啟動服務。重新啟動期間由韌體控制風扇。
+
+Update the Fan Service
+更新風扇服務
+
+The fans run ahead of the heat
+風扇會在升溫前加速
+
+The installed fan service is running with the {} profile.
+已安裝的風扇服務正在使用「{}」設定檔。
+
 Install the Fan Service
 安裝風扇服務
 
 Install the Helper…
 安裝輔助程式…
+
+The presence sensor can be read
+可讀取在席感應器
+
+Olo's rule gives the session its buffer (73-olo-presence.rules).
+73-olo-presence.rules 規則允許工作階段存取感應器緩衝區。
+
+Olo's presence sensor rule is out of date
+Olo 的在席感應器規則已過時
+
+The presence sensor can't be read
+無法讀取在席感應器
+
+In {}, you can have Olo lock the screen when you leave and wake it when you return. Olo installs {} so this session can read the sensor.
+在{}中，你可以讓 Olo 在你離開時鎖定螢幕，回來時喚醒螢幕。Olo 會安裝 {}，讓目前的工作階段能讀取感應器。
+
+The security key plugged in can be used
+可使用已連接的安全金鑰
+
+The {} security keys plugged in can be used
+可使用已連接的 {} 把安全金鑰
+
+A touch can approve requests from sudo, {} and the lock screen ({}).
+輕觸即可核准來自 sudo、「{}」與鎖定畫面的要求（{}）。
+
+A security key plugged in can't be used
+有一把已連接的安全金鑰無法使用
+
+Olo cannot open the FIDO interface ({}). This prevents setup in {} and approval by touch. Olo installs {} to give the person at this computer access.
+Olo 無法開啟 FIDO 介面（{}），因此無法在{}中設定，也無法以輕觸核准要求。Olo 會安裝 {}，將存取權授予在這台電腦前的使用者。
+
+The built-in display's HDR is the kernel's to switch
+核心控制內建顯示器的 HDR
+
+Linux started with {}. You can enable HDR in {} at up to {} cd/m².
+Linux 已使用 {} 啟動。你可以在{}中啟用 HDR，亮度最高為 {} cd/m²。
+
+The built-in display's HDR is off
+內建顯示器的 HDR 已關閉
+
+This display supports HDR up to {} cd/m². Olo adds {} to all boot entries, including future kernels. From the next start, the Intel driver also controls brightness through HDR. If brightness stops working, remove {} from {} and the entries in {}.
+此顯示器支援亮度最高為 {} cd/m² 的 HDR。Olo 會將 {} 加入所有開機項目，包括日後安裝的核心。下次開機起，Intel 驅動程式也會透過 HDR 控制亮度。若無法再調整亮度，請移除 {}，位置在 {} 和 {} 下的開機項目。
+
+Turn On HDR at Start
+開機時啟用 HDR
 
 Install the Rule
 安裝規則
@@ -9314,10 +9524,10 @@ Open Page…
 開啟網頁…
 
 Open Pictures Folder
-打開圖片檔案夾
+開啟圖片檔案夾
 
 Open Videos Folder
-打開影片檔案夾
+開啟影片檔案夾
 
 Opens in your browser
 在瀏覽器中開啟
@@ -9365,10 +9575,10 @@ Removing this account permanently deletes the Vault’s passwords and keys on th
 移除此帳號會永久刪除此主機保險庫中的密碼和金鑰。
 
 Reopen
-重新打開
+重新開啟
 
 Reopen Pin
-重新打開釘選
+重新開啟釘選
 
 Reply withheld
 回覆被扣留
@@ -9593,7 +9803,7 @@ There isn’t enough USB bandwidth for {}.
 USB 頻寬不足，無法使用 {}。
 
 These keys can’t be changed. They open Olo Rescue whatever your settings are.
-這些按鍵無法更改。無論您如何設定，它們都會打開 Olo Rescue。
+這些按鍵無法更改。無論您如何設定，它們都會開啟 Olo Rescue。
 
 These still work, so you can always get the keyboard back:
 以下按鍵仍然有效，您隨時可以收回鍵盤：
@@ -9697,8 +9907,8 @@ more came than the {} bytes the item lists
 couldn’t read its attachment “{}”: {}
 無法讀取其附件「{}」：{}
 
-last words in its terminal
-它在終端機裡的最後幾句話
+latest words in its terminal
+終端機中最近說的話
 
 new
 新
@@ -10090,6 +10300,9 @@ Jobs List
 Join
 加入
 
+Join…
+加入…
+
 Journal
 日誌
 
@@ -10303,6 +10516,39 @@ Kept on this computer; made in 1Password once you sync an account.
 Kept on {}
 保管在 {}
 
+The kernel switches to a woken program at once
+核心會立即切換到剛喚醒的程式
+
+Full preemption, now and at every start.
+完全搶佔目前已啟用，每次開機時也會啟用。
+
+The kernel switches to a woken program at once from the next restart
+下次開機後，核心會立即切換到剛喚醒的程式
+
+The kernel was started without full preemption
+核心開機時未啟用完全搶佔
+
+A program woken while the processors are busy waits for the kernel's tick
+處理器都忙碌時，剛喚醒的程式要等到核心的下一個時脈節拍
+
+Preempt at Once
+啟用完全搶佔
+
+The running kernel is locked to {}. Full preemption takes effect at the next start.
+目前核心鎖定為「{}」。完全搶佔將在下次開機時生效。
+
+Full preemption was saved, but this boot entry lacks preempt=full. The kernel is using {}. Olo restores the option in all boot entries.
+完全搶佔設定已儲存，但此開機項目缺少 preempt=full。核心正在使用「{}」。Olo 會在所有開機項目中還原此選項。
+
+Linux uses {}. Under load, an app can wait up to a millisecond each time it wakes. Full preemption lets the kernel switch to it immediately. Olo adds preempt=full to the boot options.
+Linux 使用「{}」。負載較高時，App 每次喚醒都可能等候最多一毫秒。完全搶佔讓核心能立即切換到該 App。Olo 會在開機選項中加入 preempt=full。
+
+The change takes effect now and at every start.
+更改會立即生效，並在每次開機時套用。
+
+The running kernel is locked down. The change takes effect at the next start.
+目前核心已鎖定。更改將在下次開機時生效。
+
 Kernel
 核心
 
@@ -10341,6 +10587,9 @@ Key {} trusted.
 
 Key:
 金鑰：
+
+This Keyboard
+此鍵盤
 
 Keyboard
 鍵盤
@@ -11113,6 +11362,48 @@ Log Out…
 Login
 登入
 
+No login password was supplied.
+未提供登入密碼。
+
+Use the notification or choose {}.
+開啟通知或選擇{}。
+
+Olo's keyring opens when you log in
+登入時 Olo 會開啟鑰匙圈
+
+The Olo login screen uses your password to unlock app secrets. Other login screens may ask for it again.
+Olo 登入畫面會用密碼解鎖 App 的機密資料。其他登入畫面可能會再次要求輸入密碼。
+
+Olo's keyring isn't opened by your login yet
+登入時仍無法自動開啟 Olo 鑰匙圈
+
+The keyring is open now. The next time olo-secrets starts, it will ask for your login password once so it can unlock the keyring at login.
+鑰匙圈已開啟。下次啟動時，olo-secrets 會要求輸入一次登入密碼，方便日後在登入時自動解鎖鑰匙圈。
+
+Olo's keyring has two login keyrings
+有兩個登入鑰匙圈
+
+gh reads “login” and can miss a token saved in “Login”. Olo restarts olo-secrets to merge the keyrings. Apps keep running and the newest copy of each secret is kept.
+gh 讀取的是「login」，可能找不到儲存在「Login」的權杖。Olo 會重新啟動 olo-secrets 來合併鑰匙圈。App 會繼續執行，每項機密都會保留最新的副本。
+
+Merge Them
+合併
+
+Programs' secrets are in one login keyring
+App 機密資料都在同一個登入鑰匙圈中
+
+Olo merged the login keyrings at startup.
+Olo 已在啟動時合併登入鑰匙圈。
+
+Olo kept the newest copy of each duplicate ({}).
+Olo 只保留每個重複項目的最新副本（共 {} 項）。
+
+Olo applied the GNOME Keyring schema at startup.
+Olo 已在啟動時套用 GNOME Keyring 結構描述。
+
+Olo stores app secrets in a single keyring, as GNOME Keyring does.
+Olo 和 GNOME Keyring 一樣，在同一個鑰匙圈中儲存 App 機密資料。
+
 Login Keyring
 登入鑰匙圈
 
@@ -11471,10 +11762,10 @@ Manage Rex Server…
 管理 Rex 伺服器…
 
 Open Token Manager…
-打開 Token Manager…
+開啟 Token Manager…
 
 Open Transition Wizard…
-打開移轉輔助程式…
+開啟移轉輔助程式…
 
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 在它的視窗中管理帳號和服務。那裡的「從桌面同步…」可把您的帳號移過去。
@@ -11529,6 +11820,9 @@ Mark as done, or not done
 
 Markdown
 Markdown
+
+Markdown Source
+Markdown 原始碼
 
 Markdown…
 Markdown…
@@ -12094,6 +12388,21 @@ NVIDIA GPU 可解碼 H.264、HEVC、VP9 和 AV1，播放 4K 60 影格影片時�
 NVIDIA’s driver says it can’t on this computer ({}).
 NVIDIA 驅動程式表示在這部電腦上無法做到（{}）。
 
+NVMe drives run without an I/O scheduler
+NVMe 磁碟未使用 I/O 排程器
+
+Use Kyber
+使用 Kyber
+
+NVMe drives use the kyber I/O scheduler
+NVMe 磁碟使用 Kyber I/O 排程器
+
+Reads stay responsive under heavy writes and discards, now and at every start.
+即使大量寫入資料或釋放區塊，讀取仍能快速回應。此設定立即生效，並在每次開機時套用。
+
+Linux uses “none” for {}. Heavy writes and block discards can delay reads. Kyber limits these delays. Olo switches these drives to Kyber now and installs a udev rule to do the same at every start.
+Linux 為 {} 使用「none」。大量寫入或釋放區塊可能拖慢讀取。Kyber 可減少這類延遲。Olo 會立即為這些磁碟啟用 Kyber，並安裝 udev 規則，讓系統每次開機時都啟用 Kyber。
+
 NVMe Scheduler
 NVMe 排程器
 
@@ -12111,6 +12420,9 @@ Name or contents
 
 Name or text
 名稱或文字
+
+Name the SSH key field “private key”.
+請將 SSH 金鑰欄位命名為「private key」。
 
 Name the account to connect as: ssh://you@host
 請在位址中指定連線用的帳號，例如 ssh://you@host
@@ -12361,6 +12673,63 @@ New Windows Open In
 New Windows in Standard Mode
 標準模式下的新視窗
 
+Install uv
+安裝 uv
+
+Install mise
+安裝 mise
+
+Install worktrunk
+安裝 worktrunk
+
+just runs commands from a project’s justfile, such as “just test” and “just deploy”.
+just 會從專案的 justfile 執行指令，例如「just test」和「just deploy」。
+
+uv installs Python and keeps each project’s packages separate.
+uv 會安裝 Python，並將各專案的套件分開管理。
+
+When you enter a project, mise selects the versions of tools such as Node.js, Python and Go that the project requests.
+進入專案時，mise 會選擇專案指定的 Node.js、Python 和 Go 等工具版本。
+
+worktrunk creates, switches and cleans up Git worktrees. “wt switch -c feature” creates a worktree for the feature branch.
+worktrunk 可以建立、切換和清理 Git 工作樹。「wt switch -c feature」會為 feature 分支建立工作樹。
+
+The program is in {}.
+程式位於 {}。
+
+Olo installs it from the system repositories.
+Olo 會從系統套件庫安裝此程式。
+
+Olo checks the download from {} against the published checksum and installs it in ~/.local/bin.
+Olo 會用公布的校驗碼驗證從 {} 下載的檔案，再安裝到 ~/.local/bin。
+
+Worktrunk makes worktrees where Terminal does
+Worktrunk 和終端機在同一位置建立工作樹
+
+Put Worktrunk's Place Back
+還原 Worktrunk 資料夾
+
+Use Worktrunk's Own Place
+使用 Worktrunk 的預設資料夾
+
+Terminal and “wt switch” both create worktrees in {} ({}).
+終端機和「wt switch」都會在 {} 建立工作樹（{}）。
+
+Make worktrunk's worktrees where Terminal does
+在終端機使用的位置建立 worktrunk 工作樹
+
+Worktrunk currently creates worktrees in {}.
+Worktrunk 目前在 {} 建立工作樹。
+
+Worktrunk currently creates worktrees beside each repository.
+Worktrunk 目前在每個儲存庫旁建立工作樹。
+
+Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
+Olo 可將 Worktrunk 的資料夾設成{}中的資料夾（{}）。其他 Worktrunk 設定不會變更。
+
+Use Terminal's Place
+使用終端機的資料夾
+
 New Worktree…
 新增工作樹…
 
@@ -12393,6 +12762,9 @@ New since you last looked
 
 New windows go:
 新視窗位置：
+
+New “{}”
+新增「{}」
 
 Newest first
 最新優先
@@ -12662,10 +13034,10 @@ No account is listed: nobody can sign in through the login server.
 清單中沒有帳號：沒有人能透過登入伺服器登入。
 
 No accounts yet. Choose Open Token Manager… to sign in to one.
-尚無帳號。選擇「打開 Token Manager…」登入一個帳號。
+尚無帳號。選擇「開啟 Token Manager…」登入一個帳號。
 
 No accounts yet. Open Token Manager to add one.
-尚無帳號。打開 Token Manager 加入一個。
+尚無帳號。開啟 Token Manager 加入一個。
 
 No accounts yet.
 還沒有帳號。
@@ -14020,6 +14392,75 @@ Olo 輸入規則已過時
 Olo's input rule isn't installed
 未安裝 Olo 輸入規則
 
+Olo's login screen can't log anyone in
+無人能透過 Olo 登入畫面登入
+
+PAM cannot check passwords because these rules are missing ({}). Olo restores only the missing files.
+由於缺少規則（{}），PAM 無法驗證密碼。Olo 只會還原遺失的檔案。
+
+Repair the Login Screen
+修復登入畫面
+
+Logging in doesn't open your keyring
+登入時未開啟鑰匙圈
+
+Olo's login screen runs an older version
+Olo 登入畫面使用舊版本
+
+The keyring module is missing or out of date. You may need to enter your password again after signing in.
+鑰匙圈模組遺失或已過時。登入後可能需要再次輸入密碼。
+
+The login screen keeps separate copies of these files ({}). Olo updates them from the installed version for the next sign-in.
+登入畫面會另外儲存這些檔案的副本（{}）。Olo 會在下次登入前使用已安裝的版本更新副本。
+
+Update the Login Screen
+更新登入畫面
+
+Olo's own login screen greets you
+已啟用 Olo 登入畫面
+
+The installed version of Olo handles sign-in.
+已安裝的 Olo 版本會處理登入。
+
+The installed version of Olo handles sign-in in place of {}.
+已安裝的 Olo 版本已取代 {} 處理登入。
+
+Go Back to {}
+改回 {}
+
+{} handles sign-in
+由 {} 處理登入
+
+The Olo login screen is available
+可使用 Olo 登入畫面
+
+The Olo login screen supports passwords, fingerprints and face unlock. Your password also unlocks the keyring. The change takes effect at the next start.
+Olo 登入畫面支援密碼、指紋與臉部解鎖。密碼也會解鎖鑰匙圈。變更將在下次啟動時生效。
+
+The current login screen stays installed. You can switch back in Olo Doctor.
+現有登入畫面會保留。你可以在 Olo Doctor 中切換回來。
+
+Use Olo's Login Screen
+使用 Olo 登入畫面
+
+Olo is on the login screen
+登入畫面中有 Olo
+
+{} runs {}.
+{} 啟動 {}。
+
+The login screen's Olo entry runs a program that isn't there
+登入畫面中的 Olo 項目指向不存在的程式
+
+Olo isn't on the login screen
+登入畫面中沒有 Olo
+
+Olo writes {} to start {}.
+Olo 會寫入 {} 來啟動 {}。
+
+Write the Entry
+寫入項目
+
 Olo’s login screen
 Olo 登入界面
 
@@ -14227,8 +14668,8 @@ One an hour for:
 One differs from the next by
 相鄰兩項之差
 
-One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-{} 的資料夾中可能還留有一個檔案：用代理程式 ▸ 移除貼上的檔案… 移除它。
+One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+{} 的資料夾中可能還留有一個檔案。如果為該代理程式選擇「{}」，Armada 會詢問是否移除貼到該資料夾的所有檔案。
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 同一應用程式發來標題和正文均相同的通知時，會替換仍在顯示或尚未讀過的舊通知。
@@ -14432,10 +14873,10 @@ Open There
 在那裡開啟
 
 Open Token Manager
-打開 Token Manager
+開啟 Token Manager
 
 Open Token Manager to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
-打開 Token Manager 登入 Claude 或 ChatGPT 帳號。設為使用 Token Manager 的程式會共用它。
+開啟 Token Manager 登入 Claude 或 ChatGPT 帳號。設為使用 Token Manager 的程式會共用它。
 
 Open Weather to set up its data provider
 開啟 Weather 設定資料提供方
@@ -14498,7 +14939,7 @@ Open the sign-in page on this computer, or scan the code with your phone. After 
 在這台電腦上開啟登入頁面，或用手機掃描條碼。登入後，此頁面會顯示配對碼。
 
 Open the website
-打開網站
+開啟網站
 
 Open the {} Tab
 開啟「{}」標籤頁
@@ -14534,7 +14975,7 @@ Opening the backup…
 正在開啟備份…
 
 Opening the accounts…
-正在打開帳號…
+正在開啟帳號…
 
 Opening {}…
 正在開啟 {}…
@@ -14549,10 +14990,10 @@ Opens with this computer’s app for its kind; a program is never opened.
 用這台電腦上對應類型的應用程式開啟；絕不開啟程式。
 
 Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Manager.
-在瀏覽器中打開 {} 的登入頁面。登入會交給 {} 的 Token Manager。
+在瀏覽器中開啟 {} 的登入頁面。登入會交給 {} 的 Token Manager。
 
 Opens {}’s sign-in page in your browser. The sign-in is this Token Manager’s own.
-在瀏覽器中打開 {} 的登入頁面。此登入只屬於這個 Token Manager。
+在瀏覽器中開啟 {} 的登入頁面。此登入只屬於這個 Token Manager。
 
 Open…
 開啟…
@@ -15571,6 +16012,27 @@ Processes as a Tree
 Processor
 處理器
 
+A busy program's turn on a processor is short
+高負載程式使用較短的處理器時間片
+
+A busy program's turn on a processor is short from the next restart
+下次開機後，高負載程式將使用較短的處理器時間片
+
+Under load, what you're waiting for waits its turn behind busy programs
+負載較高時，其他 App 必須等候處理器空閒
+
+Keep Turns Short
+縮短時間片
+
+Olo uses CPU time slices of {} now and at every start. The kernel default is {}.
+Olo 目前及每次開機時都使用 {} 的 CPU 時間片。核心預設值為 {}。
+
+Olo will use CPU time slices of {} from the next start. The running kernel is locked to {}.
+下次開機後，Olo 將使用 {} 的 CPU 時間片。目前核心鎖定為 {}。
+
+A busy program can keep a processor for {} before another gets a turn. Shortening the time slice to {} can reduce delays when apps redraw windows or handle keystrokes.
+高負載程式可以占用處理器 {}，然後才輪到其他程式。將時間片縮短為 {} 可減少重繪視窗或處理按鍵時的延遲。
+
 Processor Turns
 處理器輪轉
 
@@ -16271,7 +16733,7 @@ Remove Picture
 移除圖片
 
 Remove Pin
-移除固定項
+移除釘選項目
 
 Remove Place
 移除地點
@@ -16326,6 +16788,12 @@ Remove the VPN “{}”? Its settings and keys go with it.
 
 Remove the bridge, skill and typing helper?
 要移除橋接工具、代理程式技能與輸入輔助程式嗎？
+
+Remove the duplicate tag.
+請移除重複的標籤。
+
+Remove the empty tag.
+請移除空白標籤。
 
 Remove the files pasted into {}?
 移除貼上到 {} 的檔案？
@@ -18586,6 +19054,48 @@ Spare
 Speaker
 揚聲器
 
+the receiver couldn't be reached ({})
+無法連接接收器（{}）
+
+the receiver was reached and didn't answer
+已連接接收器，但未收到回應
+
+that isn't the code it shows
+與顯示的代碼不符
+
+too many tries: it takes no more for {} seconds
+嘗試次數過多，請等候 {} 秒
+
+it has as many senders paired as it keeps
+接收器配對的傳送器數量已達上限
+
+it refused (HomeKit's error {})
+接收器拒絕要求（HomeKit 錯誤 {}）
+
+what answered isn't the receiver that was paired with
+回應的裝置與已配對的接收器不符
+
+it doesn't know this computer any more: pair with it again
+接收器無法再辨識此電腦，請重新配對
+
+it shows another code now: pair with it again
+接收器顯示了新代碼，請重新配對
+
+it answered with something that isn't pairing's ({})
+收到的回應與配對無關（{}）
+
+it answered with an error ({})
+接收器傳回錯誤（{}）
+
+the receiver gave no ID or key. Pair by address with olo-airplay pair NAME --at older:HOST:PORT
+接收器未提供 ID 或密鑰。請使用下列指令依位址配對：olo-airplay pair NAME --at older:HOST:PORT
+
+paired, but the pairing couldn't be kept: {}
+配對成功，但無法儲存。{}
+
+its pairing here can't be read: pair with it again
+無法讀取配對資訊，請重新配對
+
 Speaker amp {}
 喇叭功放 {}
 
@@ -19628,7 +20138,7 @@ That job is another project’s: “{}”.
 該工作屬於另一個專案：「{}」。
 
 That passphrase didn’t open “{}”.
-該通關密語未能打開「{}」。
+該通關密語未能開啟「{}」。
 
 That password isn’t right.
 密碼不正確。
@@ -19748,7 +20258,7 @@ Token Manager’s accounts are in {}’s Token Manager now.
 Token Manager 的帳號現在位於 {} 的 Token Manager 中。
 
 Token Manager’s accounts are still on {} ({}). Open {}’s Token Manager there to use them, or sign in again on {}.
-Token Manager 的帳號仍在 {} 上（{}）。請在那裡打開 {} 的 Token Manager 來使用它們，或在 {} 上重新登入。
+Token Manager 的帳號仍在 {} 上（{}）。請在那裡開啟 {} 的 Token Manager 來使用它們，或在 {} 上重新登入。
 
 Token Manager’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
 Token Manager 的帳號仍在 {} 上：兩台主機都必須在 Olo Rex Client 中，才能把它們取回。
@@ -19938,6 +20448,180 @@ The displays turn off after {}, before the screen saver can lock the screen.
 
 The displays’ settings are Olo’s own again, from when you leave Rescue.
 離開救援模式後，顯示器將重新使用 Olo 的原有設定。
+
+Join “{}”
+加入「{}」
+
+Certificate:
+憑證：
+
+Private key:
+私密金鑰：
+
+Optional, e.g. example.edu
+選填，例如 example.edu
+
+Choose a CA Certificate
+選擇 CA 憑證
+
+Choose Your Certificate
+選擇您的憑證
+
+Choose Your Private Key
+選擇您的私密金鑰
+
+System certificates
+系統憑證
+
+A certificate file
+憑證檔案
+
+Don’t verify
+不驗證
+
+Television
+電視
+
+Rescue is on another display.
+Rescue 顯示在另一部顯示器上。
+
+Rescue is on {}.
+Rescue 顯示在「{}」上。
+
+{} isn’t installed
+未安裝 {}
+
+app_server didn’t return the settings
+app_server 未傳回設定
+
+Couldn’t reset the display settings. {}
+無法重置顯示器設定。{}
+
+Opening {}. Changes take effect when you leave Rescue.
+正在開啟「{}」。變更將在離開 Rescue 後生效。
+
+Couldn’t open Preferences. {}
+無法開啟偏好設定。{}
+
+{} ({}) was made to quit.
+已強制結束 {}（{}）。
+
+{} ({}) was asked to quit.
+已要求 {}（{}）結束。
+
+{} ({}) has already quit.
+{}（{}）已結束。
+
+Couldn’t end {} ({}). {}
+無法結束 {}（{}）。{}
+
+The shell didn’t start. {}
+無法啟動 shell。{}
+
+End Keyboard Capture
+停止擷取鍵盤
+
+{} captures the keyboard
+{}正在擷取鍵盤輸入
+
+{} and {} capture the keyboard
+{}和{}正在擷取鍵盤輸入
+
+While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+此應用程式的視窗位於最前方時，按鍵會傳送到該視窗。在救援模式下，鍵盤照常運作。
+
+While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+這些應用程式的其中一個視窗位於最前方時，按鍵會傳送到該視窗。在救援模式下，鍵盤照常運作。
+
+Keyboard capture has ended
+鍵盤擷取已結束
+
+The app
+此應用程式
+
+{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.
+若要讓{}再次擷取鍵盤輸入，請結束並重新開啟該應用程式，或在其標籤頁選單中選擇「{}」。
+
+{} can’t capture the keyboard again until you quit it and open it again.
+若要讓{}再次擷取鍵盤輸入，請結束並重新開啟該應用程式。
+
+These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.
+若要讓這些應用程式再次擷取鍵盤輸入，請結束並重新開啟這些應用程式，或在標籤頁選單中選擇「{}」。
+
+These apps can’t capture the keyboard again until you quit them and open them again.
+若要讓這些應用程式再次擷取鍵盤輸入，請結束並重新開啟這些應用程式。
+
+An MTU of {} is outside the range of 576 to 65535 bytes.
+MTU 值 {} 超出 576 至 65535 位元組的範圍。
+
+IPv6 needs an MTU of at least 1280 bytes.
+IPv6 需要至少 1280 位元組的 MTU。
+
+Enter an IPv4 address, for example 192.168.1.20/24.
+請輸入 IPv4 位址，例如 192.168.1.20/24。
+
+“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.
+「{}」不是有效的 IPv4 位址。請使用 192.168.1.20/24 的格式。
+
+“{}” isn’t an IPv4 address for the router.
+「{}」不是路由器的 IPv4 位址。
+
+“{}” isn’t an IPv4 address.
+「{}」不是 IPv4 位址。
+
+Enter an IP address.
+請輸入 IP 位址。
+
+{} has no name.
+{} 沒有名稱。
+
+“{}” isn’t a valid host name.
+「{}」不是有效的主機名稱。
+
+Keep the comment on one line.
+註解只能寫一行。
+
+Enter a whole number for bandwidth.
+請輸入整數作為頻寬。
+
+Enter a whole number for delay.
+請輸入整數作為延遲。
+
+Enter a whole number for jitter.
+請輸入整數作為抖動。
+
+Loss must be between 0% and 100%.
+封包遺失率必須介於 0% 到 100% 之間。
+
+Delay and jitter can’t exceed one minute.
+延遲和抖動各自都不能超過一分鐘。
+
+Jitter can’t exceed the delay.
+抖動不能超過延遲。
+
+{} received, {} sent
+已接收 {}，已傳送 {}
+
+{}% lost
+封包遺失率 {}%
+
+Shaped. Received: {}. Sent: {}.
+已啟用流量控制。接收：{}。傳送：{}。
+
+{n} apps capture the keyboard
+other: {n} 個應用程式正在擷取鍵盤輸入
+
+Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
+離開 Rescue 前，視窗會隱藏，顯示器、鍵盤和指標會使用安全設定。按下 {} 返回 Rescue。
+
+When you leave Rescue, Olo restores the default resolution, scale, arrangement and colors on each display. Brightness stays the same.
+離開 Rescue 時，Olo 會回復每部顯示器的預設解析度、縮放比例、排列方式和顏色。亮度保持不變。
+
+Every program ends, and you return to the login screen.
+所有程式將結束，您會返回登入畫面。
+
+The computer restarts now. Anything not saved is lost.
+電腦將立即重新啟動。未儲存的更改會遺失。
 
 The export failed: {}
 匯出失敗：{}
@@ -20357,13 +21041,13 @@ The picture couldn’t be saved to attach it ({}).
 無法儲存圖片以作為附件（{}）。
 
 The pin no longer shows the files you attached. Nothing was sent.
-固定項不再顯示您附加的檔案。未傳送任何內容。
+釘選項目不再顯示您附加的檔案。未傳送任何內容。
 
 The pin stays as it is, and {} can set a command again.
-固定項保持原樣，{} 可以再次設定命令。
+釘選項目保持原樣，{} 可以再次設定命令。
 
 The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
-儲存「{}」時固定項已被移除。若要停止儲存，請在「代理程式釘選」中選擇「檢視」▸「操作」▸「停止儲存」。
+儲存「{}」時釘選項目已被移除。若要停止儲存，請在「代理程式釘選」中選擇「檢視」▸「操作」▸「停止儲存」。
 
 The place search answered {}.
 地點搜尋回應：{}。
@@ -20671,8 +21355,8 @@ There’s no fingerprint sensor, or fprintd isn’t running.
 There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.
 這台電腦上還沒有資料夾 {}。它會連同上層資料夾一起建立，專案將在那裡工作。
 
-There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
-此主機上沒有資料夾 {}，且其 Olo Agent Armada 比本應用程式舊，無法建立資料夾。請在主機上建立該資料夾，或更新主機（Armada ▸ Set Up This Host Again…）。
+Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.
+Armada 在此主機上找不到資料夾 {}。主機上的 Armada 版本過舊，無法建立該資料夾。請在主機上建立資料夾，或選擇「{}」更新 Armada。
 
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 {1} 上還沒有資料夾 {0}。它會連同上層資料夾一起建立，專案將在那裡工作。
@@ -21389,13 +22073,13 @@ Token Manager is on.
 Token Manager 已開啟。
 
 Token Manager is running on “{}”, with 1 account. Click to open it.
-Token Manager 正在「{}」上執行，有 1 個帳號。按一下來打開。
+Token Manager 正在「{}」上執行，有 1 個帳號。按一下來開啟。
 
 Token Manager is running on “{}”, with {} accounts. Click to open it.
-Token Manager 正在「{}」上執行，有 {} 個帳號。按一下來打開。
+Token Manager 正在「{}」上執行，有 {} 個帳號。按一下來開啟。
 
 Token Manager is running on “{}”. Click to open it.
-Token Manager 正在「{}」上執行。按一下來打開。
+Token Manager 正在「{}」上執行。按一下來開啟。
 
 That account left Token Manager while its sign-in was read.
 讀取登入資訊時，該帳號已從 Token Manager 移除。
@@ -21713,7 +22397,7 @@ Token Manager isn’t running on this computer.
 Token Manager 未在這台電腦上執行。
 
 Token Manager isn’t running on this computer. Open it, then try again.
-這台電腦上沒有執行 Token Manager。請打開它，然後再試一次。
+這台電腦上沒有執行 Token Manager。請開啟它，然後再試一次。
 
 Token Manager on {}
 {} 上的 Token Manager
@@ -21722,10 +22406,10 @@ Token Manager on “{}” couldn’t be asked: {}
 無法詢問「{}」上的 Token Manager：{}
 
 Token Manager on “{}” is stopped. Click to open it.
-「{}」上的 Token Manager 已停止。按一下來打開。
+「{}」上的 Token Manager 已停止。按一下來開啟。
 
 Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
-「{}」上的 Token Manager 已關閉：那裡的代理程式使用各自的登入。按一下來打開。
+「{}」上的 Token Manager 已關閉：那裡的代理程式使用各自的登入。按一下來開啟。
 
 Token Manager · {} · {}
 Token Manager · {} · {}
@@ -21822,6 +22506,9 @@ TrackPoint
 
 Tracker
 Tracker
+
+This address works only in Olo Agent Armada. Open the file or folder there.
+此位址只能在 Olo Agent Armada 中使用。請在那裡開啟檔案或資料夾。
 
 Tracker couldn’t show it: {}
 Tracker 無法顯示它：{}
@@ -22027,11 +22714,17 @@ Turns on {}’s own podman service (podman.socket, where it isn’t on already),
 Twelve exercises, then a try
 先做十二項練習，再測試
 
+Two fields in this item have the same ID.
+此項目中有兩個欄位的 ID 相同。
+
 Two fingers
 雙指
 
 Two fingers:
 雙指：
+
+Two sections in this item have the same ID.
+此項目中有兩個區段的 ID 相同。
 
 Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} ({} to download). Which do you want? Your windows stay open either way.
 有兩個升級可用：本機的新 Olo 建置版本（{0}{1}），以及 GitHub 上的 {2}（建置於 {3}，需下載 {4}）。要安裝哪一個？兩種方式都會保留開啟的視窗。
@@ -22409,7 +23102,7 @@ Update Olo host helper
 更新 Olo 主機輔助程式
 
 Update Olo on the host to attach files to a pin.
-在主機上更新 Olo 即可向固定項附加檔案。
+在主機上更新 Olo 即可向釘選項目附加檔案。
 
 Update Olo on the host to copy a reference to an item.
 在主機上更新 Olo 即可複製對項目的參照。
@@ -22418,7 +23111,7 @@ Update Olo on the host to mark items read.
 在主機上更新 Olo 即可將項目標為已讀。
 
 Update Olo on the host to place pins.
-在主機上更新 Olo 即可放置固定項。
+在主機上更新 Olo 即可放置釘選項目。
 
 Update Olo on the host to search Activity.
 在主機上更新 Olo 即可搜尋活動。
@@ -22457,7 +23150,7 @@ Update Olo on {}
 在 {} 上更新 Olo
 
 Update Olo on {} to attach files to a pin.
-在 {} 上更新 Olo 即可向固定項附加檔案。
+在 {} 上更新 Olo 即可向釘選項目附加檔案。
 
 Update Olo on {} to change these here.
 在 {} 上更新 Olo 即可在此變更這些設定。
@@ -22475,7 +23168,7 @@ Update Olo on {} to mark items read.
 在 {} 上更新 Olo 即可將項目標為已讀。
 
 Update Olo on {} to place pins.
-在 {} 上更新 Olo 即可放置固定項。
+在 {} 上更新 Olo 即可放置釘選項目。
 
 Update Olo on {} to search Activity.
 在 {} 上更新 Olo 即可搜尋活動。
@@ -22660,8 +23353,8 @@ Upload at most:
 Upload failed. {}
 上傳失敗。{}
 
-Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-上傳已停止，但 {}已在 {} 的資料夾中，無法移除：用代理程式 ▸ 移除貼上的檔案… 移除它們。
+Upload stopped. {} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+上傳已停止。{1} 的資料夾中可能還留有 {0}。如果為該代理程式選擇「{2}」，Armada 會詢問是否移除貼到該資料夾的所有檔案。
 
 Upload stopped.
 上傳已停止。
@@ -22806,6 +23499,9 @@ Use a key already in Passwords
 
 Use an Armada release for this host’s architecture.
 請使用適用於此主機架構的 Armada 版本。
+
+Use a year from 1000 to 2999 in “{}”.
+請在「{}」中輸入 1000 到 2999 之間的年份。
 
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on this computer. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 請為這台電腦的管理員帳戶使用 SSH 代理或 Olo 密碼中的 SSH 金鑰。使用設定主機時的金鑰，或請主機管理員授權您的金鑰並驗證 sudo -n true。
@@ -23477,7 +24173,7 @@ What you attached to “{}” was taken off and sent to nobody: it no longer ask
 您附加到「{}」的內容已移除，未傳送給任何人：它不再要求檔案。
 
 What you attached to “{}” was taken off and sent to nobody: the pin was removed.
-您附加到「{}」的內容已移除，未傳送給任何人：固定項已被移除。
+釘選項目已移除，您附加到「{}」的內容也已一併移除，未傳送給任何人。
 
 What you change applies when you leave Rescue.
 所做更改在離開救援模式時生效。
@@ -23914,6 +24610,45 @@ Wrap Lines
 Write Disk Image…
 寫入磁碟映像…
 
+Removable disks' writes are limited
+卸除式磁碟的寫入緩衝區已設上限
+
+A removable disk's writes pile up in memory
+等待寫入卸除式磁碟的資料會累積在記憶體中
+
+Limit Removable Disks
+限制卸除式磁碟緩衝區
+
+Unwritten data in memory is capped
+記憶體中等待寫入的資料已設上限
+
+Gigabytes of unwritten data can pile up in memory
+記憶體中可能累積數 GB 等待寫入的資料
+
+Cap Writeback
+限制回寫緩衝區
+
+Each removable disk can have up to {} waiting to be written.
+每個卸除式磁碟最多可有 {} 資料等待寫入。
+
+A copy can appear complete while data is still waiting to reach the drive. Eject waits for those writes.
+複製看似完成時，可能還有資料等待寫入磁碟。退出磁碟時，系統會等到寫入完成。
+
+Up to {} can be waiting.
+最多可能有 {} 資料在等候。
+
+Olo installs a rule that limits the write buffer to {} per removable disk when you connect it.
+Olo 會安裝規則，在連接卸除式磁碟時將每個磁碟的寫入緩衝區限制為 {}。
+
+Olo also applies the limit to removable disks already connected.
+Olo 也會將上限套用至已連接的卸除式磁碟。
+
+Linux starts writing at {} and limits pending data to {}. These settings persist across restarts.
+Linux 會在累積 {} 資料時開始寫入，並將待寫入資料限制為 {}。重新開機後這些設定仍會生效。
+
+Up to {} can wait for disk writes on this computer. Writing it all at once can delay reads and Btrfs commits. Olo starts background writes at {} and limits pending data to {}, now and at every start.
+這部電腦最多可能有 {} 資料等待寫入。一次寫入全部資料可能拖慢讀取和 Btrfs 提交。Olo 會在累積 {} 資料時啟動背景寫入，並將待寫入資料限制為 {}。設定立即生效，每次開機時也會生效。
+
 Writeback
 回寫
 
@@ -24092,7 +24827,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 備份離開本機前會先加密。金鑰儲存在 Passwords 的「DiskBackup Key」項中，可用它在任意電腦上還原備份。
 
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
-您的瀏覽器當時登入的是那個帳號。請先在那裡登出，或在頁面打開後選擇「帳號」▸「拷貝登入連結」，並將其貼到私密視窗中。
+您的瀏覽器當時登入的是那個帳號。請先在那裡登出，或在頁面開啟後選擇「帳號」▸「拷貝登入連結」，並將其貼到私密視窗中。
 
 Your face wasn’t recognized. Type your password.
 未能辨識您的臉，請輸入密碼。
@@ -24842,7 +25577,7 @@ it is being controlled: it must be handed back first
 它正被控制：須先交還
 
 it is bigger than a pin’s picture can be
-超出了固定項圖片允許的大小
+超出了釘選項目圖片允許的大小
 
 it is bigger than an inline preview allows
 超出內嵌預覽允許的大小
@@ -24866,7 +25601,7 @@ its address can’t be found (is the computer online?)
 找不到位址（電腦已聯網嗎？）
 
 its bytes aren’t the ones its pin names
-其位元組與固定項所指定的不一致
+其位元組與釘選項目所指定的不一致
 
 its clock as the driver has it, up to {} MHz
 按驅動的頻率設定，最高 {} MHz
@@ -25381,6 +26116,9 @@ Only terminal windows can be moved.
 op added “{}” to {}.
 op 已將「{}」加入{}。
 
+one-time password
+一次性驗證碼
+
 op allowed without asking
 已未經詢問允許 op
 
@@ -25485,6 +26223,9 @@ read-only
 
 recommended for this touchpad
 此觸控板建議設定
+
+reference
+參照
 
 reinstall {n} packages
 other: 重新安裝 {n} 個套件
@@ -26020,6 +26761,9 @@ user olo-agent-armada present
 user@host or user@host:2222
 user@host 或 user@host:2222
 
+username
+使用者名稱
+
 validating
 正在驗證
 
@@ -26386,7 +27130,7 @@ other: {n} 個未安裝
 {n} notifications cleared
 other: 已清除 {n} 則通知
 
-{n} of Fedora {} updates are waiting: install them first, in Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
 other: Fedora {} 有 {n} 項待安裝的更新，請先在「更新」中安裝。
 
 {n} of them SSH keys
@@ -27053,10 +27797,10 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} 小時 {} 分鐘
 
 {} has changed since Armada read it. Open Armada again to read it.
-自 Armada 讀取後，{} 已變更。請再次打開 Armada 以讀取它。
+自 Armada 讀取後，{} 已變更。請再次開啟 Armada 以讀取它。
 
 {} has changed · open Armada again
-{} 已變更 · 請再次打開 Armada
+{} 已變更 · 請再次開啟 Armada
 
 {} has had this since {} and hasn’t answered.
 {} 自 {} 起已收到，尚未回覆。
@@ -28694,13 +29438,13 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 無法連線「{}」。請確認裝置在附近、已解鎖並已開啟藍牙。
 
 “{}” isn’t taking this computer’s connection. On the phone, open its Bluetooth settings and tap this computer’s name there; if it isn’t listed, pair the two again.
-「{}」不接受這部電腦的連線。請在手機上打開藍牙設定，點一下其中這部電腦的名稱；如果列表中沒有，請重新配對。
+「{}」不接受這部電腦的連線。請在手機上開啟藍牙設定，點一下其中這部電腦的名稱；如果列表中沒有，請重新配對。
 
 “{}” may have closed: Olo Rex Client couldn’t confirm it.
 「{}」可能已關閉：Olo Rex Client 無法確認。
 
 “{}” may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
-「{}」可能還留在 {} 的資料夾中。若要移除貼上到那裡的所有檔案，請打開 {}，然後選擇 {}。
+「{}」可能還留在 {} 的資料夾中。若要移除貼上到那裡的所有檔案，請開啟 {}，然後選擇 {}。
 
 “{}” needs you
 「{}」需要你處理
@@ -28878,6 +29622,12 @@ Stop the screen first, then clear its history.
 
 All of Them
 所有行程
+
+Only Login and Password items can contain websites.
+只有登入項目和密碼項目可以包含網站。
+
+Only SSH Key items can contain an SSH key.
+只有「SSH 金鑰」項目可以包含 SSH 金鑰。
 
 Only This One
 僅此行程
@@ -30328,8 +31078,383 @@ Subject
 Mail From
 寄件者
 
+Mail Forward
+轉寄
+
 Mail To
 收件者
+
+Back to the Conversations
+返回對話列表
+
+Back to the Mail
+返回郵件
+
+Nothing unread
+沒有未讀郵件
+
+Every conversation has been read.
+所有對話皆已讀取。
+
+Nothing starred
+沒有加上星號的郵件
+
+Star a conversation (S) to keep it here.
+為對話加上星號 (S)，即可在這裡查看。
+
+Nothing snoozed
+沒有已延後提醒的郵件
+
+Snooze a conversation (H) and it waits here until its time.
+為對話設定稍後提醒 (H)，對話會保留在這裡，直到指定時間。
+
+Nothing sent
+沒有已傳送的郵件
+
+What you send shows here.
+您傳送的郵件會顯示在這裡。
+
+No drafts
+沒有草稿
+
+Messages you’re writing are kept here.
+撰寫中的郵件會保留在這裡。
+
+Nothing archived
+沒有封存的郵件
+
+Archive a conversation (E) and it’s kept here.
+封存對話 (E) 後，對話會保留在這裡。
+
+The trash is empty
+垃圾桶是空的
+
+What you delete waits here before it goes for good.
+刪除的郵件會保留在這裡，直到永久刪除。
+
+This mailbox has no mail.
+此信箱中沒有郵件。
+
+Mail will remove the selected messages from the server’s Trash. You can’t undo this.
+Mail 會從伺服器的垃圾桶中移除所選郵件。此動作無法復原。
+
+Mail stopped while sending. The message may have been sent.
+Mail 在傳送期間停止。郵件可能已寄出。
+
+It may have been sent: the server was given it, but the connection went before it said it took it ({}); look in Sent before sending it again.
+郵件可能已寄出。伺服器確認前連線已中斷（{}）。重新傳送前請先查看「已傳送」。
+
+It wasn’t sent: {}
+郵件未傳送。{}
+
+It couldn’t be saved: {}
+無法儲存。{}
+
+This message couldn’t be read: {}
+無法讀取這封郵件。{}
+
+{} couldn’t be read ({})
+無法讀取{}（{}）
+
+A message sent couldn’t be put in Sent: {}
+無法將已寄出的郵件儲存到「已傳送」。{}
+
+Message sent. What’s left of filing it is being done again ({}).
+郵件已傳送。Mail 正在重試剩下的儲存作業（{}）。
+
+A message sent is still in Drafts here (its record couldn’t be let go of: {}): delete it, don’t send it again.
+已寄出的郵件仍在「草稿」中。無法移除本機記錄（{}）。請刪除草稿，不要再次傳送。
+
+A draft’s copy on the server couldn’t be moved to the trash: the draft is kept.
+無法將伺服器上的副本移到垃圾桶。草稿已保留。
+
+It couldn’t be kept on this computer when Mail was upgraded ({}): save it again.
+更新 Mail 時無法在此電腦上儲存草稿（{}）。請再次儲存。
+
+It’s in Drafts on the server, but its record on this computer couldn’t be updated ({}): save it again.
+草稿已儲存到伺服器上的「草稿」中，但無法更新本機記錄（{}）。請再次儲存。
+
+Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.
+只儲存在此電腦上（{}）。下次儲存時，Mail 會嘗試將它存到伺服器上的「草稿」中。
+
+Who is it to? Type an address in To.
+請在「收件者」中輸入地址。
+
+Choose who it’s from in From.
+請在「寄件者」中選擇帳號。
+
+{} in {}: correct it, or take it out.
+「{1}」中有{0}，請修正或移除。
+
+The account this was written from isn’t set up any more: choose one in From.
+撰寫時使用的帳號已不再設定，請在「寄件者」中選擇其他帳號。
+
+it isn’t from an account yet
+尚未選擇寄件帳號
+
+the account isn’t set up any more
+帳號已不再設定
+
+the account it was saved in isn’t set up any more
+儲存草稿的帳號已不再設定
+
+this account isn’t set up for mail any more
+此帳號已不再設定郵件服務
+
+this account isn’t set up for mail any more: choose another in From
+此帳號已不再設定郵件服務，請在「寄件者」中選擇其他帳號
+
+this account isn’t set up for mail any more: nothing was sent
+此帳號已不再設定郵件服務，未傳送任何內容
+
+Its account isn’t set up any more. Nothing was sent.
+帳號已不再設定，未傳送任何內容。
+
+The original message is gone. Nothing was sent.
+原始郵件已不存在，未傳送任何內容。
+
+its draft here couldn’t be let go of ({})
+無法移除本機草稿（{}）
+
+the message forwarded is in an account that isn’t set up any more: its attachments can’t go with it
+原始郵件的帳號已不再設定，無法轉寄附件
+
+Sent to {}
+已寄給{}
+
+{}, but it couldn’t be filed in Sent: {}
+{}，但無法儲存到「已傳送」。{}
+
+That conversation isn’t here any more.
+此對話已不在這裡。
+
+That isn’t on its server yet: try again in a moment.
+伺服器上還沒有這封郵件，請稍後再試。
+
+where it went isn’t known yet: try again in a moment
+還無法確定移到何處，請稍後再試
+
+{} has no {} mailbox.
+帳號「{}」沒有「{}」信箱。
+
+It couldn’t be taken back: {}
+無法復原變更。{}
+
+It couldn’t all be taken back: {}
+無法復原所有變更。{}
+
+It couldn’t be done: {}
+無法完成操作。{}
+
+It was so already: nothing changed
+已是此狀態，未做任何變更
+
+{} (what was done of it, Edit ▸ Undo takes back)
+{}（選擇「編輯」▸「復原」可復原已完成的步驟）
+
+The servers couldn’t all be searched: {}
+無法搜尋所有伺服器。{}
+
+This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
+郵件沒有 Message-ID，Mail 稍後將無法再次找到這些郵件，因此無法為此對話設定稍後提醒。
+
+To send mail, connect an account in Preferences ▸ Integrations.
+如要傳送郵件，請在「偏好設定」▸「服務整合」中連接帳號。
+
+Archive “{}”
+封存「{}」
+
+Ask about your mail
+詢問有關郵件的問題
+
+Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
+你可以在這裡詢問有關郵件的問題。助理會收到已儲存的帳號資料和目前開啟的對話內容。助理可以草擬回覆並建議變更。只有按下對應卡片上的按鈕後，才會傳送郵件或進行變更。
+
+Dismissed: nothing was done.
+已關閉。未執行任何操作。
+
+Mark “{}” as read
+將「{}」標為已讀
+
+Mark “{}” as unread
+將「{}」標為未讀
+
+Move “{}” to the Trash
+將「{}」移到垃圾桶
+
+Move “{}” to {}
+將「{}」移到「{}」
+
+Reply to all on “{}”
+在「{}」中回覆所有人
+
+Snooze “{}”
+稍後提醒我查看「{}」
+
+Star “{}”
+為「{}」加上星號
+
+The assistant is off in Preferences ▸ AI ▸ Mail.
+助理已在「偏好設定」▸「AI」▸「Mail」中關閉。
+
+Unstar “{}”
+移除「{}」的星號
+
+Moved to the Trash
+已移到垃圾桶
+
+Marked as read
+已標為已讀
+
+Marked as unread
+已標為未讀
+
+Unstarred
+已移除星號
+
+Moved
+已移動
+
+Mark Read
+標為已讀
+
+Mark Unread
+標為未讀
+
+Cc:
+副本：
+
+Cc
+副本
+
+Bcc:
+密件副本：
+
+Bcc
+密件副本
+
+Subject:
+主旨：
+
+Mail From:
+寄件者：
+
+Mail To:
+收件者：
+
+Cc {}
+副本： {}
+
+Get New Mail
+收取新郵件
+
+Next Conversation
+下一個對話
+
+Previous Conversation
+上一個對話
+
+Search the Servers
+搜尋伺服器
+
+Show Every Message
+顯示所有郵件
+
+Show Mailboxes
+顯示信箱
+
+Show Quoted Text
+顯示引用文字
+
+Hide Quoted Text
+隱藏引用文字
+
+Save Draft
+儲存草稿
+
+Choose an Account…
+選擇帳號…
+
+Save All…
+全部儲存…
+
+(No Subject)
+（無主旨）
+
+(Nobody)
+（沒有參與者）
+
+No mail accounts yet
+尚無郵件帳號
+
+No unread mail
+沒有未讀郵件
+
+Mail: nothing unread.
+Mail：沒有未讀郵件。
+
+Mail: {}: {}.
+Mail：{}。{}.
+
+Draft:
+草稿：
+
+me
+我
+
+unread
+未讀
+
+{} · Draft
+{} · 草稿
+
+{}, unread
+{}，未讀
+
+{} (forwarded)
+{}（已轉寄）
+
+Saved “{}” in {}.
+已將「{}」儲存到{}。
+
+Saved {} attachments in {}.
+已將 {} 個附件儲存到{}。
+
+Message sent.
+郵件已傳送。
+
+Searching the servers…
+正在搜尋伺服器…
+
+Searching the server…
+正在搜尋伺服器…
+
+Found on this computer and the server
+在此電腦和伺服器上找到
+
+The servers found nothing more.
+伺服器上沒有更多結果。
+
+Checking {}: {}…
+正在檢查{}：{}…
+
+Taken back
+已還原
+
+{n} messages
+other: {n} 封郵件
+
+{n} attachments
+other: {n} 個附件
+
+{n} found
+other: 找到 {n} 項
+
+The servers found {n} messages.
+other: 伺服器找到 {n} 封郵件。
+
+Delete {n} conversations for good?
+other: 要永久刪除 {n} 個對話嗎？
 
 nothing found
 找不到結果
@@ -31037,7 +32162,7 @@ The pin “{}” was changed {} times, last by {}
 {} 解決了「{}」
 
 {} reopened “{}”
-{} 重新打開了「{}」
+{} 重新開啟了「{}」
 
 {} removed the pin “{}”
 {} 移除了釘選項目「{}」
@@ -31864,6 +32989,51 @@ other: 此工作階段中有 {n} 個其他桌面的程式正在執行
 {}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
 {}。這些程式回應本應由 Olo 處理的按鍵和電源事件，有些還會獨占裝置。Olo 自行處理這些事件，將結束多餘的程式。
 
+Every Olo program runs the installed version
+所有 Olo 程式都在執行已安裝的版本
+
+{} ({}), started by {}
+{}（{}），由 {} 啟動
+
+These commands started before the upgrade and will finish normally. New commands use the installed version.
+升級前啟動的指令會正常完成。新指令會使用已安裝的版本。
+
+Olo programs still running an older version ({})
+仍在執行舊版本的 Olo 程式（{} 個）
+
+The upgrade replaced these programs. Quit them so the session can start the installed versions.
+升級已取代這些程式。請結束這些程式，讓工作階段啟動已安裝的版本。
+
+Another program has Token Manager's port
+其他程式占用了 Token Manager 的連接埠
+
+{} (PID {}) is using port {}. Claude Code and Codex cannot reach Token Manager. Quit the other program, then quit Token Manager in {}. The session restarts Token Manager.
+{}（PID {}）正在使用連接埠 {}。Claude Code 和 Codex 無法連上 Token Manager。請結束其他程式，再在「{}」中結束 Token Manager。目前的工作階段會重新啟動 Token Manager。
+
+Token Manager's gateway isn't running
+Token Manager 閘道未執行
+
+Token Manager runs (PID {}) but does not listen on port {}. Restart it so Claude Code and Codex can reach it.
+Token Manager 正在執行（PID {}），但未監聽連接埠 {}。請重新啟動，讓 Claude Code 和 Codex 能夠連線。
+
+Start It Again
+重新啟動
+
+Token Manager is running twice
+Token Manager 啟動了兩次
+
+Claude Code and Codex use Token Manager (PID {}). The extra copy (PID {}) cannot use the same port and shows no requests. Quit the extra copy. The session restarts it to monitor the active copy.
+Claude Code 和 Codex 使用 Token Manager（PID {}）。多餘的副本（PID {}）無法使用相同連接埠，也不會顯示要求。請結束多餘的副本。工作階段會重新啟動該副本，以監看使用中的副本。
+
+Quit It
+結束
+
+Token Manager serves Claude Code and Codex
+Token Manager 為 Claude Code 和 Codex 提供服務
+
+The gateway listens on port {} (PID {}).
+閘道正在監聽連接埠 {}（PID {}）。
+
 Quit Them
 全部結束
 
@@ -32021,7 +33191,7 @@ Olo needs {n} packages that aren't installed
 other: 缺少 Olo 所需的 {n} 個套件
 
 Open Kache
-打開 Kache
+開啟 Kache
 
 The build cache isn't running
 建置快取未執行
@@ -32096,7 +33266,7 @@ Disable Copy-on-Write
 關閉寫入時複製
 
 Programs' “Show in folder” opens Tracker
-「在檔案夾中顯示」會打開 Tracker
+「在檔案夾中顯示」會開啟 Tracker
 
 While Olo runs, D-Bus starts Tracker when a program asks for the file manager and none is running yet (Olo's session names it, in {}).
 在 Olo 中，程式要求檔案管理器且尚無檔案管理器執行時，D-Bus 會依 Olo 工作階段在 {} 中的設定啟動 Tracker。
@@ -32105,19 +33275,22 @@ D-Bus starts Tracker when a program asks for the file manager and none is runnin
 程式要求檔案管理器且尚無檔案管理器執行時，D-Bus 會啟動 Tracker（{}）。
 
 Programs may open GNOME's Files instead of Tracker
-程式可能打開 GNOME 檔案而非 Tracker
+程式可能開啟 GNOME 檔案而非 Tracker
 
 D-Bus starts GNOME's Files (Nautilus) for it, which then keeps the name till Tracker waits it out
 D-Bus 會啟動 GNOME 檔案（Nautilus），它會佔用服務名稱，讓 Tracker 等待
 
 Programs may open {} instead of Tracker
-程式可能打開 {} 而非 Tracker
+程式可能開啟 {} 而非 Tracker
 
 D-Bus starts {} for it
 D-Bus 會啟動 {}
 
 Programs' “Show in folder” can go nowhere
 「在檔案夾中顯示」可能沒有反應
+
+notes
+備注
 
 nothing answers it
 沒有程式回應
@@ -32178,6 +33351,36 @@ USB 電源管理會自動暫停裝置（USB 埠 {1} 的 power/control 為「{0}�
 
 {} may be put to sleep
 {} 可能會休眠
+
+A Thunderbolt device
+一部 Thunderbolt 裝置
+
+Thunderbolt devices are let in
+已允許連接 Thunderbolt 裝置
+
+All connected Thunderbolt devices are allowed ({}).
+已允許使用所有連接的 Thunderbolt 裝置（共 {} 部）。
+
+{} is plugged in but not allowed
+尚未允許連接（{}）
+
+Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them.
+Thunderbolt 擴充基座、顯示器和磁碟機需要你的許可才能使用。請只允許你認得的裝置。Olo 會記住你的選擇，下次連接時自動允許這些裝置。
+
+Allow It
+允許
+
+The Thunderbolt 5 ports' USB is kept awake
+Thunderbolt 5 連接埠的 USB 控制器保持喚醒
+
+The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection.
+每次啟動都會套用 75-olo-thunderbolt-usb.rules 規則。請將 USB 2 裝置重新接到 Thunderbolt 5 連接埠。如果現在可以使用，可能是控制器在睡眠時未偵測到連接。
+
+A USB 2 device in a Thunderbolt 5 port may go unseen
+Thunderbolt 5 連接埠可能無法偵測到 USB 2 裝置
+
+Try another USB-C port. The USB controller for Thunderbolt 5 may miss a connection while asleep. To test this, keep it awake now and at every start, then reconnect the device. This uses a little more power. Olo Doctor can let it sleep again.
+請嘗試其他 USB-C 連接埠。Thunderbolt 5 的 USB 控制器在睡眠時可能錯過連接。若要測試，讓它現在及每次啟動時都保持喚醒，再重新連接裝置。這會多耗一點電。你可以在 Olo Doctor 中重新允許控制器進入睡眠。
 
 Keep It Awake
 保持喚醒
@@ -33202,6 +34405,33 @@ Guard the Keys
 Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
 筆記型電腦的嵌入式控制器重複回報相同事件時，亮度鍵反應、充電狀態更新和 USB-C 偵測都可能延遲。有一台 ThinkPad P1 曾每秒回報充電器狀態 23 次。Olo 會為此核心編譯 olo_ec_storm，並在每次啟動時載入。模組處理第一個事件時只記錄重複次數，讓其他事件能及時得到處理。
 
+TCP sends with BBRv3
+TCP 使用 BBRv3 傳送資料
+
+New connections use this kernel's own bbr, which is BBRv3.
+新連線會使用此核心內建的 bbr，也就是 BBRv3。
+
+New connections use bbr3, the BBRv3 module that comes with this kernel.
+新連線使用此核心隨附的 BBRv3 模組 bbr3。
+
+New connections use bbr3. Olo built the module for this kernel and loads it at every start.
+新連線使用 bbr3。Olo 已為此核心編譯模組，並在每次開機時載入。
+
+The module has yet to pass its self-check on the {} kernel series.
+此模組尚未通過 {} 系列核心的自我檢查。
+
+TCP sends with BBRv3 only until the next start
+TCP 只會在下次開機前使用 BBRv3
+
+New connections use BBRv3 ({}). The startup service is missing or out of date.
+新連線使用 BBRv3（{}）。啟動服務已遺失或過期。
+
+Olo can install the current service to select BBRv3 at every start.
+Olo 可安裝目前版本的服務，以便每次開機時都選用 BBRv3。
+
+Olo cannot install the service because olo-bbr3 is missing.
+由於缺少 olo-bbr3，Olo 無法安裝此服務。
+
 TCP could send with BBRv3
 TCP 可以使用 BBRv3 傳送資料
 
@@ -33591,6 +34821,9 @@ About Browser
 
 About Olo Desktop…
 關於 Olo Desktop…
+
+Part of Olo Desktop, version {}.
+屬於 Olo Desktop，版本 {}。
 
 Add Bookmark
 加入書籤
@@ -34214,7 +35447,7 @@ On for {}
 已為 {} 開啟
 
 Open Link in New Tab
-在新分頁中打開連結
+在新分頁中開啟連結
 
 Open File…
 開啟檔案…
@@ -35636,7 +36869,7 @@ No background apps
 沒有背景應用程式
 
 Open Home
-打開個人資料夾
+開啟個人資料夾
 
 Beside the tray
 系統匣旁
@@ -36241,6 +37474,9 @@ Choose when to require a password.
 128 MB
 128 MB
 
+1Password takes tags in plain letters, digits and punctuation only (no accents or emoji).
+1Password 標籤只能使用英文字母、數字和標點符號。不能使用帶重音符號的字母或表情符號。
+
 2 GB
 2 GB
 
@@ -36489,6 +37725,96 @@ Codex 只提交部分請求供審核。其他指令可直接執行。
 
 Customize Agent Program
 自訂代理程式
+
+Outlines
+外框
+
+Highlight
+反白
+
+Highlighted Text
+反白文字
+
+Window Tab
+視窗分頁
+
+Tab Title
+分頁標題
+
+Tooltips
+工具提示
+
+Progress
+進度
+
+Success
+成功
+
+Failure
+失敗
+
+Notification Dot
+通知圓點
+
+Waiting Dot
+等待圓點
+
+{}, changed
+{}，已更改
+
+Restore {} Defaults
+還原 {} 的預設值
+
+Window, toolbar and menu backgrounds.
+視窗、工具列和選單的背景。
+
+Text throughout the desktop.
+整個桌面上的文字。
+
+Backgrounds in documents, lists and Terminal.
+文件、列表和 Terminal 的背景。
+
+Button and field backgrounds.
+按鈕和欄位的背景。
+
+Borders around buttons, fields and lists.
+按鈕、欄位和列表的外框。
+
+Selections, highlighted menu items and default buttons.
+選取範圍、反白的選單項目和預設按鈕。
+
+Text on a highlighted background.
+反白背景上的文字。
+
+Keyboard focus, links and the text cursor.
+鍵盤焦點、連結和文字游標。
+
+The active window’s tab.
+作用中視窗的分頁。
+
+The title on the active window’s tab.
+作用中視窗分頁上的標題。
+
+Tooltip backgrounds.
+工具提示的背景。
+
+Progress bars.
+進度列。
+
+Successful operations.
+成功的操作。
+
+Failed operations.
+失敗的操作。
+
+Warning messages.
+警告訊息。
+
+Deskbar marks apps that have notifications with this dot.
+Deskbar 以這個圓點標示有通知的 App。
+
+Deskbar marks apps that have unread or pending items with this dot.
+Deskbar 以這個圓點標示有未讀或待處理項目的 App。
 
 Customize {}
 自訂 {}
@@ -38576,7 +39902,7 @@ Next Lead
 下一位負責人
 
 Open Screen
-打開螢幕
+開啟螢幕
 
 Play or Pause
 播放或暫停
@@ -38792,16 +40118,16 @@ Its Own Sign-In
 其自己的登入
 
 Open Activity File
-打開活動檔案
+開啟活動檔案
 
 Open Picture
-打開圖片
+開啟圖片
 
 Open Pin File
-打開釘選項目檔案
+開啟釘選項目檔案
 
 Open Selected Activity
-打開所選活動
+開啟所選活動
 
 Program…
 程式…
@@ -38903,10 +40229,10 @@ Retry Account Change
 重試切換帳戶
 
 Collapse Pin
-收合固定項
+收合釘選項目
 
 Expand Pin
-展開固定項
+展開釘選項目
 
 Collapse Section
 收合節
@@ -39643,6 +40969,9 @@ It couldn’t be written ({}).
 Untitled
 未命名
 
+Untitled Passwords item {}
+{}（未命名）
+
 Untitled {}
 未命名 {}
 
@@ -39914,10 +41243,10 @@ It couldn’t be disconnected.
 {} · 螢幕錄製
 
 {} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
-{}可能還留在 {} 的資料夾中。若要移除貼上到那裡的所有檔案，請打開 {}，然後選擇 {}。
+{}可能還留在 {} 的資料夾中。若要移除貼上到那裡的所有檔案，請開啟 {}，然後選擇 {}。
 
-{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
-{}可能還留在 {} 的資料夾中：用代理程式 ▸ 移除貼上的檔案… 移除它們。
+{} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+{1} 的資料夾中可能還留有 {0}。如果為該代理程式選擇「{2}」，Armada 會詢問是否移除貼到該資料夾的所有檔案。
 
 {} is using this computer
 {} 正在使用這台電腦
@@ -40415,7 +41744,7 @@ The Trash on this host can’t be made: {}.
 無法建立此主機上的垃圾桶：{}。
 
 The Trash on this host can’t be opened: {}
-無法打開此主機上的垃圾桶：{}
+無法開啟此主機上的垃圾桶：{}
 
 The Trash on this host can’t take a record: {}.
 此主機上的垃圾桶無法寫入記錄：{}。
@@ -40490,7 +41819,7 @@ This download is more than 16 TiB. Download fewer at a time.
 此次下載超過 16 TiB。請分批下載。
 
 This host’s home can’t be opened: {}.
-無法打開此主機上的個人資料夾：{}。
+無法開啟此主機上的個人資料夾：{}。
 
 Where “{}” came from is on another disk now, so it was left in the Trash.
 「{}」的原位置現在在另一個磁碟上，因此已將其留在垃圾桶中。
@@ -40499,7 +41828,7 @@ You don’t have permission to make a folder in ~/{}.
 您沒有在 ~/{} 中建立資料夾的權限。
 
 You don’t have permission to open {}.
-您沒有打開 {} 的權限。
+您沒有開啟 {} 的權限。
 
 Your home folder itself can’t be changed from here.
 個人資料夾本身無法從這裡變更。
@@ -40705,6 +42034,9 @@ Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New A
 Close all OTalk windows before turning off OTalk.
 停用 OTalk 前，請先關閉所有 OTalk 視窗。
 
+Copied the {}. It leaves the clipboard in {} seconds.
+已複製{}。{} 秒後會從剪貼簿清除。
+
 Copied to the clipboard
 已拷貝到剪貼板
 
@@ -40737,6 +42069,66 @@ Take a screenshot first.
 
 Taking a screenshot…
 正在擷取螢幕畫面…
+
+Capture active window
+擷取作用中視窗
+
+Include window border
+包含視窗邊框
+
+Include mouse pointer
+包含滑鼠指標
+
+PNG image
+PNG 影像
+
+JPEG image
+JPEG 影像
+
+BMP image
+BMP 影像
+
+TIFF image
+TIFF 影像
+
+WebP image
+WebP 影像
+
+Discarding…
+正在捨棄…
+
+Dismiss
+關閉
+
+Couldn’t take a screenshot.
+無法擷取螢幕。
+
+Couldn’t save the screenshot.
+無法儲存螢幕快照。
+
+Couldn’t copy the screenshot.
+無法拷貝螢幕快照。
+
+Settings changed. Recording is still paused.
+設定已更改。錄製仍為暫停狀態。
+
+Settings changed. Recording continues.
+設定已更改。錄製繼續。
+
+Allow Keyboard Shortcuts?
+要允許使用鍵盤快速鍵嗎？
+
+“{}” wants these shortcuts to work even when you’re using another app.
+「{}」希望在您使用其他 App 時也能使用這些快速鍵。
+
+An app wants these shortcuts to work even when you’re using another app.
+某個 App 希望在您使用其他 App 時也能使用這些快速鍵。
+
+Keys in use
+按鍵使用中
+
+No keys
+未設定按鍵
 
 0 for a free port
 輸入 0 自動選擇可用的連接埠
@@ -40992,6 +42384,9 @@ Fallback fonts
 
 File Browser
 檔案瀏覽器
+
+Fill in the address fields for “{}”.
+請填寫「{}」的地址欄位。
 
 Fill the tab strip
 填滿分頁列
@@ -42853,6 +44248,9 @@ Detach
 Edit the prompt before you insert it.
 插入前可編輯提示詞。
 
+Enter a month and year in “{}”, such as 08/2029.
+請在「{}」中輸入月份和年份，例如 08/2029。
+
 Enter a name and describe what the app should do.
 請輸入名稱並說明應用程式的功能。
 
@@ -43172,7 +44570,7 @@ Couldn’t insert the files.
 無法插入檔案。
 
 Couldn’t open the selection.
-無法打開所選內容。
+無法開啟所選內容。
 
 Couldn’t read the file browser menu.
 無法讀取檔案瀏覽器選單。
@@ -43190,7 +44588,7 @@ Download Selection
 下載所選項目
 
 Download and open this file from {}?\n\n{}
-要從{}下載並打開這個檔案嗎？\n\n{}
+要從{}下載並開啟這個檔案嗎？\n\n{}
 
 Enter Copy Mode first.
 請先進入複製模式。
@@ -43202,7 +44600,7 @@ Folder link
 資料夾連結
 
 Forward the port from {} and open this link?\n\n{}
-要轉送{}的連接埠並打開這個連結嗎？\n\n{}
+要轉送{}的連接埠並開啟這個連結嗎？\n\n{}
 
 Go to Directory
 前往目錄
@@ -43235,16 +44633,16 @@ No matching files or folders.
 沒有相符的檔案或資料夾。
 
 Open Folder
-打開資料夾
+開啟資料夾
 
 Open a workspace to view diagnostics.
-請打開工作區以查看診斷資訊。
+請開啟工作區以查看診斷資訊。
 
 Open another tab in this session first.
 請先在這個工作階段中開啟另一個分頁。
 
 Open this link from {}?\n\n{}
-要打開來自{}的這個連結嗎？\n\n{}
+要開啟來自{}的這個連結嗎？\n\n{}
 
 Paste into this terminal?\n\nThe text contains line breaks or control characters. Pasting it could run commands immediately.
 貼到這個終端機？\n\n文字含有換行符號或控制字元。貼上時可能會立即執行指令。
@@ -43358,7 +44756,7 @@ The pane or selection changed.
 窗格或選取範圍已變更。
 
 The pane or selection changed. Open the menu again.
-窗格或所選項目已更改。請重新打開選單。
+窗格或所選項目已更改。請重新開啟選單。
 
 The request ended or the host permissions changed.
 要求已結束或主機權限已更改。
@@ -43601,7 +44999,7 @@ The server took too long. Try refreshing.
 伺服器回應逾時。請嘗試重新整理。
 
 This connection ended. Open Host Tools again to check the current server.
-這個連線已結束。請重新打開「主機工具」檢查目前的伺服器。
+這個連線已結束。請重新開啟「主機工具」檢查目前的伺服器。
 
 {} to {}
 {} 到 {}
@@ -43695,6 +45093,9 @@ Enter / Exit Copy Mode
 
 Enter a URL.
 請輸入網址。
+
+Enter a date in “{}”, such as 2029-08-31.
+請在「{}」中輸入日期，例如 2029-08-31。
 
 Enter a folder and a name prefix.
 請輸入資料夾和名稱開頭。
@@ -44190,6 +45591,24 @@ Put Back…
 
 Reading {}’s settings…
 正在讀取 {} 的設定…
+
+tabs in a session
+每個工作階段的分頁數
+
+panes in a tab
+每個分頁的窗格數
+
+sessions
+工作階段數
+
+blocks in all
+區塊總數
+
+open files
+開啟中的檔案數
+
+open files at start
+啟動時開啟的檔案數
 
 Olo Rex Client sets this as {}:
 Olo Rex Client 會以 {} 的身分設定下列值：
@@ -46768,9 +48187,6 @@ Discard the unsaved query in this tab?
 Discretionary ligatures
 選用連字
 
-Dismiss
-關閉
-
 Distraction-Free Mode
 專注模式
 
@@ -47187,9 +48603,6 @@ Hide Panels
 
 Hide Rows
 隱藏列
-
-Highlight
-醒目提示
 
 Highlight Whole Words
 醒目標示整個單字
@@ -50215,20 +51628,11 @@ Show Rules…
 Rule for Control
 控制項規則
 
-Can’t divide by zero
-不能除以零
-
 Expression is nested too deeply
 表達式巢狀層級過深
 
 Expression is too long
 表達式過長
-
-Missing )
-缺少「)」
-
-Unexpected “{}”
-非預期的符號「{}」
 
 Personal server
 個人

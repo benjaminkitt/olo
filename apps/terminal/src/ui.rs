@@ -253,7 +253,7 @@ pub struct Later {
 pub struct Timer(Arc<AtomicBool>);
 
 impl Timer {
-    /// One that has nothing to do.
+    #[cfg(test)]
     pub fn none() -> Timer {
         Timer(Arc::new(AtomicBool::new(true)))
     }
@@ -1466,7 +1466,7 @@ impl Terminal {
             }
             // Auto Approve waiting on a question: its countdown, in the
             // pane's corner, with Stop.
-            if let Some(p) = tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).filter(|p| !p.stopped) {
+            if let Some(p) = tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()) {
                 let left = p.due.saturating_duration_since(std::time::Instant::now()).as_secs_f32().ceil() as u32;
                 root = root.child(auto_approve_box(screen, shell, left));
             }
@@ -1534,18 +1534,9 @@ impl Terminal {
             key.shift = false;
         }
         let tab = t.tab_mut();
-        // (Typing is something happening: Keep It Going's quiet starts again.)
-        if let Some(k) = tab.keep_going.as_mut() {
-            k.since = std::time::Instant::now();
-        }
-        // (And a question Auto Approve waits on is the person's now.)
-        let waiting = tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).is_some_and(|p| !p.stopped).then_some(tab.session.id);
-        if let Some(shell) = waiting {
-            self.auto_approve_stop(&mut Cx, shell);
-        }
-        let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
-        let tab = t.tab_mut();
+        let before = tab.session.input_serial();
         if view::key(&tab.session, key, true, e.is_held) {
+            tab.typed_here(&mut Cx, id, before);
             tab.mouse.cancel_link_press();
             let hovered = tab.mouse.clear_hover();
             w.stop_propagation();
@@ -1575,16 +1566,9 @@ impl Terminal {
     pub(crate) fn typed_text(&mut self, cx: &mut Cx, id: WindowId, text: &str) {
         let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
         let tab = t.tab_mut();
-        if let Some(k) = tab.keep_going.as_mut() {
-            k.since = std::time::Instant::now();
-        }
-        let waiting = tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).is_some_and(|p| !p.stopped).then_some(tab.session.id);
-        if let Some(shell) = waiting {
-            self.auto_approve_stop(cx, shell);
-        }
-        let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
-        let tab = t.tab_mut();
+        let before = tab.session.input_serial();
         view::text(&tab.session, text);
+        tab.typed_here(cx, id, before);
         tab.mouse.cancel_link_press();
         if tab.mouse.clear_hover() {
             cx.redraw_screens(id);
@@ -1716,9 +1700,13 @@ impl Terminal {
     pub(crate) fn paste(&mut self, _: &mut Cx, id: WindowId) {
         olo_kit::clipboard::paste_item(move |item| {
             let Some(text) = item.and_then(|c| c.text()) else { return };
-            let t = terminal();
-            if let Some(Win::Term(w)) = t.windows.get(&id) {
-                view::paste(&w.tab().session, &text);
+            let mut t = terminal();
+            if let Some(Win::Term(w)) = t.windows.get_mut(&id) {
+                let tab = w.tab_mut();
+                let before = tab.session.input_serial();
+                view::paste(&tab.session, &text);
+                tab.typed_here(&mut Cx, id, before);
+                t.remember_soon(&mut Cx);
                 Cx.redraw_screens(id);
             }
         });

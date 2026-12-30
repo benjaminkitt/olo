@@ -353,7 +353,8 @@ impl MultiSidebar {
                             let st_color = if selected {
                                 if *status_error { sel_text } else { sel_text.opacity(0.85) }
                             } else if *status_error {
-                                style::c(p.failure)
+                                let behind = if cstate.hovered { style::hovered_ground(&p, ground_rgba) } else { ground_rgba };
+                                style::failure_ink(&p, behind)
                             } else if *disconnected {
                                 tert
                             } else {

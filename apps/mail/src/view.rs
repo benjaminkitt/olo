@@ -186,12 +186,15 @@ pub fn body(v: &mut Mail, cx: &mut Cx<Mail>) -> Element {
     // way to an account, the window's default (Return).
     if !v.loading && v.accounts.is_empty() {
         let scale = cx.scale_factor();
+        // Keep the inset below Add Account even in a horizontal third.
+        let short = f32::from(cx.viewport_size().height) < SHORT;
+        let side = if short { 48.0 } else { 64.0 };
         let icon = canvas(|g, b| {
             olo_kit::icons::paint(g, b, "mail");
         })
-        .paint_key(style::key(("mail", theme::palette().is_dark(), scale.to_bits())))
-        .w(px(64.0))
-        .h(px(64.0));
+        .paint_key(style::key(("mail", theme::palette().is_dark(), scale.to_bits(), short)))
+        .w(px(side))
+        .h(px(side));
         let group = div()
             .w(px(320.0))
             .flex()
@@ -396,7 +399,7 @@ fn list_column(v: &mut Mail, width: f32, no_sidebar: bool, cx: &mut Cx<Mail>) ->
         let words = canvas(move |g, b| {
             let p = theme::palette();
             let base = style::baseline_at(g, b.center().y, style::PLAIN_SIZE);
-            let ink = if wrong { style::c(p.failure) } else { style::secondary_text(&p) };
+            let ink = if wrong { style::failure_ink(&p, p.panel_background) } else { style::secondary_text(&p) };
             let plain = style::ui_font(olo_kit::FontWeight::NORMAL);
             // (Beside the mailboxes, whose chosen row names the place, only
             // what it has: its name said again on the line read as a

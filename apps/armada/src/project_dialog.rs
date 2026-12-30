@@ -237,8 +237,9 @@ fn made_as_a_tree(conn: &ArmadaConn, name: &str, folder: &str, home: &str, taken
         return Err(Refused {
             code: Some("invalid_folder".into()),
             words: olo_kit::tr!(
-                "There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).",
-                folder
+                "Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.",
+                folder,
+                olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"])
             ),
         });
     };
@@ -476,6 +477,27 @@ mod tests {
             window.close();
         }
         assert!(asked.try_recv().is_err(), "an invalid project name reached the host");
+    }
+
+    #[test]
+    fn a_missing_folder_on_an_older_host_names_the_menu_action_in_german() {
+        use crate::projects::test_host::{alone_in, drawn_until};
+        if !alone_in("de", "project_dialog::tests::a_missing_folder_on_an_older_host_names_the_menu_action_in_german") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("old-project-host");
+        let sock = dir.join("old.sock");
+        let asked = serve(&sock, |_| Err(("not_found".into(), "no such folder".into())));
+        let (window, made) = dialog_on(&sock, ProjectAsk::New, false, false, Vec::new());
+        let folder = "~/src/Archive O'Neil";
+        typed(&window, "Site", folder);
+        let error = drawn_until(&window, |nodes| nodes.iter().find(|n| n.role == "Error").and_then(|n| n.name.clone())).unwrap();
+        let menu = olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"]);
+        assert!(error.contains(folder) && error.contains(&menu), "{error}");
+        assert!(matches!(asked.try_recv(), Ok(Request::FsList { .. })));
+        assert!(asked.try_recv().is_err() && made.try_recv().is_err());
+        window.close();
     }
 
     /// A project is made as its host makes one: from its name and its folder by a daemon

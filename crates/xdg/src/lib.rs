@@ -906,7 +906,7 @@ fn replace_file_with(path: &Path, bytes: &[u8], after_write: impl FnOnce()) -> s
 
 /// [`replace_file`], where nothing is at `path` yet: what is there, or comes
 /// before the new file does, stays and is an `AlreadyExists` error.
-pub(crate) fn new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_whole(path, bytes, || (), rustix::fs::RenameFlags::NOREPLACE)
 }
 

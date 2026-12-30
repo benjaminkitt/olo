@@ -381,6 +381,10 @@ impl CheckLease {
 // open between rotations. Pin the process before checking its environment.
 // Never signal it. The worker wakes on exit and checks the whole set again.
 pub(crate) fn process(pid: i32) -> io::Result<OwnedFd> {
+    #[cfg(test)]
+    if let Some(open) = pidfd_tests::PIDFD_FAILURE.take() {
+        return Err(io::Error::from_raw_os_error(open()));
+    }
     // SAFETY: pidfd_open takes a process number and flags, returning a new descriptor.
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
     if fd < 0 {
@@ -392,11 +396,25 @@ pub(crate) fn process(pid: i32) -> io::Result<OwnedFd> {
 
 fn using(pid: i32, root: &Path, key: &str) -> io::Result<Option<OwnedFd>> {
     let dir = PathBuf::from(format!("/proc/{pid}"));
+    let before = fs::metadata(&dir)?;
     // SAFETY: geteuid has no preconditions.
-    if fs::metadata(&dir)?.uid() != unsafe { libc::geteuid() } {
+    if before.uid() != unsafe { libc::geteuid() } {
         return Ok(None);
     }
-    let fd = process(pid)?;
+    let fd = match process(pid) {
+        Ok(fd) => fd,
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOENT | libc::ESRCH)) => {
+            // A reaped group leader and a live thread can both give
+            // EINVAL. Recheck the process we saw. A replacement may
+            // itself be a writer, so scan again if the number changed hands.
+            let after = fs::metadata(&dir)?;
+            if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            return Err(e);
+        }
+        Err(e) => return Err(e),
+    };
     let writing = writes_in(&dir, root, key, fs::File::open(dir.join("environ")))?;
     Ok(writing.then_some(fd))
 }
@@ -495,7 +513,16 @@ pub(crate) fn wait_for_writers(root: &Path, cli: CliKind, stop: &Cancel, candida
             let fd = match using(pid, root, variable(cli)) {
                 Ok(None) => continue,
                 Ok(Some(fd)) => fd,
-                Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => continue,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue 'scan,
+                Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => {
+                    // Procfs can hide a live task. Signal zero checks its
+                    // thread number even when a pidfd cannot pin it.
+                    // SAFETY: signal zero delivers no signal.
+                    if pid > 0 && unsafe { libc::syscall(libc::SYS_tkill, pid, 0) } < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                        continue;
+                    }
+                    return Err(Uncertain);
+                }
                 Err(_) => return Err(Uncertain),
             };
             report(Waiting);
@@ -899,6 +926,47 @@ impl Session {
             result
         }).map_err(|_| Uncertain)?;
         Ok(Session { watch, events, worker })
+    }
+}
+
+#[cfg(test)]
+mod pidfd_tests {
+    use super::*;
+
+    // Only this test thread gets the older kernel's reply, at the next open.
+    thread_local! {
+        pub(super) static PIDFD_FAILURE: std::cell::Cell<Option<Box<dyn FnOnce() -> i32>>> = const { std::cell::Cell::new(None) };
+    }
+
+    fn check(pid: i32) -> Result<()> {
+        let dir = tempfile::tempdir().unwrap();
+        wait_for_writers(dir.path(), CliKind::Codex, &Cancel::new().unwrap(), &|| Ok(vec![pid]), &|_| panic!("an unpinned writer was followed"))
+    }
+
+    #[test]
+    fn a_writer_that_exits_during_pidfd_open_does_not_block_the_save() {
+        let mut child = std::process::Command::new("/bin/true").env_clear().spawn().unwrap();
+        let pid = child.id() as i32;
+        PIDFD_FAILURE.set(Some(Box::new(move || {
+            assert!(child.wait().unwrap().success());
+            libc::EINVAL
+        })));
+        assert_eq!(check(pid), Ok(()));
+    }
+
+    #[test]
+    fn a_live_thread_refused_a_pidfd_still_blocks_the_save() {
+        thread::spawn(|| {
+            // SAFETY: gettid returns the calling thread's number.
+            let tid = unsafe { libc::gettid() };
+            assert_ne!(tid, std::process::id() as i32);
+            for code in [libc::EINVAL, libc::ENOSYS, libc::EPERM, libc::ENOENT] {
+                PIDFD_FAILURE.set(Some(Box::new(move || code)));
+                assert_eq!(check(tid), Err(Uncertain), "a live thread was skipped on error {code}");
+            }
+        })
+        .join()
+        .unwrap();
     }
 }
 

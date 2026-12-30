@@ -816,9 +816,6 @@ struct ConnectedPayload {
     /// The host's daemon is another build than the one this app carries for it.
     daemon_behind: bool,
     profile: UserProfile,
-    /// Hello drained these for this user. Show them once when this host
-    /// comes to the front, after restoring its project and selected agent.
-    queued_notifications: Vec<olo_armada_proto::QueuedNotification>,
     snapshot: FullSnapshot,
     pending: Option<vault_signing::Initial>,
     /// Its pushes, heard from before `snapshot` was asked: applied after it.
@@ -11940,13 +11937,17 @@ fn main() {
         }
         return;
     }
-    assets::register_bundled();
 
     // Detect standalone operation (no Olo compositor socket or explicit --standalone).
     let args: Vec<String> = std::env::args().skip(1).collect();
     let standalone_flag = args.iter().any(|a| a == "--standalone");
     let no_olo_socket = std::env::var_os("OLO_SOCKET").is_none_or(|v| v.is_empty());
     let is_standalone = standalone_flag || no_olo_socket;
+    // A launch with options opens its requested tab or dialog at startup.
+    if !is_standalone && args.is_empty() && olo_kit::instance::forward(APP_ID, &args) {
+        return;
+    }
+    assets::register_bundled();
     let standalone_mode = if is_standalone {
         let env_theme = std::env::var("OLO_THEME").ok().filter(|s| !s.is_empty());
         let cfg = load_config();
@@ -11973,7 +11974,7 @@ fn main() {
     olo_kit::on_upgrade_failed(activity_marks::upgrade_failed);
     let restored: Option<SavedWindowState> = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok());
 
-    olo_kit::run(APP_ID, move |_app| {
+    olo_kit::run(APP_ID, move |app| {
         // What a download left that a crash cut short, and a run that ended as its Viewer
         // did, removed off the looper.
         let config::AppFiles { downloads, looks, .. } = config::AppFiles::the_accounts();
@@ -11986,7 +11987,15 @@ fn main() {
             theme::set_standalone_mode(mode);
         }
         let opts = WindowOptions { min_size: Some((MIN_WIDTH, MIN_HEIGHT)), keep_size: Some(SharedString::from("main")), ..WindowOptions::new("Olo Agent Armada", 1060.0, 680.0) };
-        open_window(opts, move |cx| ArmadaApp::new(restored, cx));
+        let window = open_window(opts, move |cx| ArmadaApp::new(restored, cx));
+        if !is_standalone {
+            olo_kit::instance::listen(APP_ID, olo_kit::proxy());
+            olo_kit::message_handler(app, move |message, _| {
+                if message.is::<olo_kit::instance::Launch>() {
+                    olo_kit::raise_app(&window);
+                }
+            });
+        }
     });
     private_login::finish();
     activity_marks::finish(activity_marks::MOST);
@@ -14289,7 +14298,6 @@ mod tree_rows {
                 status: ordered_status(),
                 daemon_behind: false,
                 profile: Default::default(),
-                queued_notifications: Vec::new(),
                 snapshot,
                 pending: None,
                 hearing: transport::Hearing::none(),
@@ -19387,16 +19395,28 @@ mod projects_shown {
             assert_eq!(held, (true, false), "after Back, whether the window holds the keyboard and whether the page's list has it");
             press_key(&window, "up");
             assert_eq!(here(), (MainTab::Screens, None, false, false), "↑ after Back, the pages in a menu");
-            window.close();
-            return;
+        } else {
+            assert_eq!(here(), (MainTab::Screens, None, true, false), "Back to Agent Screens");
+            press_key(&window, "up");
+            assert_eq!(here(), (MainTab::TokenPool, None, false, false), "↑ after Back");
+            press_key(&window, "down");
+            assert_eq!(here(), (MainTab::Screens, None, true, false), "↓ from Providers");
+            press_key(&window, "down");
+            assert_eq!(here(), (MainTab::Agent, Some(RowKey::Agent("shop-lead".into())), false, true), "↓ from Agent Screens");
+            press_key(&window, "up");
+            assert_eq!(here(), (MainTab::Screens, None, true, false));
         }
-        assert_eq!(here(), (MainTab::Screens, None, true, false), "Back to Agent Screens");
-        press_key(&window, "up");
-        assert_eq!(here(), (MainTab::TokenPool, None, false, false), "↑ after Back");
-        press_key(&window, "down");
-        assert_eq!(here(), (MainTab::Screens, None, true, false), "↓ from Providers");
-        press_key(&window, "down");
-        assert_eq!(here(), (MainTab::Agent, Some(RowKey::Agent("shop-lead".into())), false, true), "↓ from Agent Screens");
+        press_row(&window, "web");
+        assert_eq!(here().1, Some(RowKey::Screen("web@r1".into())));
+        ask(&window, |app, cx| app.command("focus.tree", cx));
+        assert!(here().3, "the screen row has the keyboard");
+        assert!(ask(&window, |app, cx| app.command("back", cx)));
+        olo_kit::lint::until_drawn(&window, "Back leaving the screen row", |app, _| !app.screen_opened);
+        assert_eq!(here(), (MainTab::Screens, None, rows, false), "Back skipped the Agent Screens page");
+        if !rows {
+            assert!(ask(&window, |app, cx| app.navigation.fallback.is_focused(cx)), "the empty page did not get the keyboard");
+        }
+        back_to(&window, MainTab::Agent);
         window.close();
     }
 

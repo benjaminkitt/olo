@@ -225,7 +225,7 @@ impl View for Ask {
         let note = if self.checking {
             Some((olo_kit::tr!("Checking…").to_owned(), style::disabled_text(&p)))
         } else if !self.error.is_empty() {
-            Some((self.error.clone(), style::c(p.failure)))
+            Some((self.error.clone(), style::failure_ink(&p, p.panel_background)))
         } else if !self.props.warning.is_empty() {
             let warning = match olo_system::auth::also_asked(&self.props.warning) {
                 Some(question) => olo_kit::tr!("Your password can’t be checked here, because this computer also asks “{}”.", question),
@@ -235,7 +235,7 @@ impl View for Ask {
                     if first == "Incorrect password" { format!("{}{rest}", shown(&self.props, first)) } else { warning.clone() }
                 }
             };
-            Some((warning, style::c(p.failure)))
+            Some((warning, style::failure_ink(&p, p.panel_background)))
         } else {
             None
         };
