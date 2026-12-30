@@ -416,6 +416,10 @@ impl TurnRecord {
         }
     }
 
+    pub(crate) fn screen_event(&self) -> Option<u64> {
+        if let End::Screen(event) = self.last.end { event } else { None }
+    }
+
     pub(crate) fn screen_announced(&mut self, seq: u64) {
         if let End::Screen(event) = &mut self.last.end {
             *event = Some(seq);

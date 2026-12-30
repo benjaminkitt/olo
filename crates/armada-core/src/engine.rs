@@ -971,6 +971,7 @@ struct ClaudeRestore {
     submitted_before: bool,
     hooked: bool,
     prefix: OnceLock<crate::harness::RestorePrefix>,
+    page: Mutex<Option<Box<crate::harness::RestorePage>>>,
     prompt_seen: OnceLock<()>,
     busy_seen: OnceLock<()>,
     idle_watch: Mutex<Option<ClaudeWatch>>,
@@ -1085,7 +1086,7 @@ impl ClaudeRestore {
     // A settled prompt keeps the raw offset and skips that old row.
     fn read_until(&self, file: &std::fs::File, after: u64, end: u64) -> Option<RestoreTurns> {
         let Some(prefix) = self.prefix.get() else {
-            return crate::harness::claude_turns_in(file, after..end, RestoreStart::Current).ok();
+            return crate::harness::claude_turns_in(file, after..end, RestoreStart::Current, &self.page).ok();
         };
         // The watcher may have counted the turn before Claude wrote
         // the prompt reported by its hook. An earlier reply still belongs
@@ -1097,8 +1098,8 @@ impl ClaudeRestore {
         } else {
             RestoreStart::Previous
         };
-        let mut turns = crate::harness::claude_turns_in(file, prefix.complete..end, from).ok()?;
-        if prefix.awaiting == 0 && !turns.previous.finished {
+        let mut turns = crate::harness::claude_turns_in(file, prefix.complete..end, from, &self.page).ok()?;
+        if !turns.more && prefix.awaiting == 0 && !turns.previous.finished {
             turns.previous.clone_from(&prefix.reply);
         }
         Some(turns)
@@ -1133,11 +1134,14 @@ impl ClaudeRestore {
                 if start.pty_id != self.pty_id || start.conversation != self.conversation {
                     return None;
                 }
-                let (path, stamp, offset) = start.file.get_or_init(|| (record.path.clone(), first.clone(), 0));
-                if path != &record.path || !stamp.can_append(first) {
+                let (path, initial, offset) = start.file.get_or_init(|| (record.path.clone(), first.clone(), 0));
+                if path != &record.path || !initial.can_append(first) {
                     return None;
                 }
                 let prior = start.read_until(&file, *offset, *after)?;
+                if prior.more {
+                    return Some((record, prior, stamp));
+                }
                 prefix.awaiting = prior.awaiting;
                 if matches!(turn, ClaudeTurn::Current(_)) {
                     // Both screens may still be waiting for their user
@@ -1250,6 +1254,9 @@ impl TurnWait {
             return Some(());
         };
         let (record, turns, stamp) = after.record().turns(eng, stored, read.pty_id.as_deref()?, None)?;
+        if turns.more {
+            return None;
+        }
         read.claude_position = Some((record.path.clone(), stamp, turns.through));
         let reply = after.reply(turns);
         if !reply.finished {
@@ -1293,6 +1300,9 @@ impl EarlierTurn {
             return true;
         }
         let turns = self.record.turns(eng, agent, pty, None).map(|(_, turns, _)| turns).unwrap_or_default();
+        if turns.more {
+            return false;
+        }
         let final_words = turns.previous.finished || turns.prompt;
         if !final_words && (self.announced.is_some() || elapsed < TURN_WORDS_WAIT) {
             return false;
@@ -3399,6 +3409,9 @@ impl ArmadaEngine {
                 // a mid-turn `tool_use` progress message, so once the `end_turn` final line flushes
                 // we update `last_message` and emit an updated `AgentIdle` event even if screen stays Idle.
                 awaiting_final_turn: HashMap<String, (TurnWait, Option<String>, u64)>,
+                // The reader can retire a Codex preview when new input
+                // arrives. The terminal can also close before another read.
+                codex_screen: Option<u64>,
                 // Keep the submission count at a saved prompt or the screen
                 // that acknowledged Pause before its step could be saved.
                 last_prompt: HashMap<String, PreviousTurn>,
@@ -3432,6 +3445,9 @@ impl ArmadaEngine {
                     self.last_prompt.clear();
                     self.compaction_latched.clear();
                     if let Some(eng) = self.owner.upgrade() {
+                        if let Some(seq) = self.codex_screen.take() {
+                            eng.forget_stood_in_seq(seq);
+                        }
                         for (_, turn) in self.earlier_turn.drain() {
                             if let Some(seq) = turn.announced {
                                 eng.forget_stood_in_seq(seq);
@@ -4840,6 +4856,9 @@ impl ArmadaEngine {
                             if idle_screen || waiting || uncounted || before.file.get().is_none() {
                                 let mut turns = RestoreTurns::default();
                                 if let Some((record, fresh, stamp)) = before.turns(&eng, &stored, pty, previous) {
+                                    if fresh.more {
+                                        continue;
+                                    }
                                     read.claude_position = Some((record.path.clone(), stamp, fresh.through));
                                     read.record = Some(record);
                                     turns = fresh;
@@ -4968,6 +4987,7 @@ impl ArmadaEngine {
                         // Delivery or a dialog can change the screen decision after the read.
                         // Use that same read, including any final written after a screen end.
                         let mut codex_correction = None;
+                        let mut accepting = None;
                         let mut screen_end = None;
                         if let Some(reader) = &codex_reader {
                             use crate::harness::codex_last::Decision;
@@ -4999,11 +5019,16 @@ impl ArmadaEngine {
                                 }
                                 Decision::None => {}
                             }
+                            accepting = record.screen_event();
+                        }
+                        if state.codex_screen != accepting && let Some(seq) = state.codex_screen.take() {
+                            eng.forget_stood_in_seq(seq);
                         }
                         let late_answer = codex_correction.is_some();
-                        let announced = |seq| {
+                        let mut announced = |seq| {
                             if let Some(reader) = screen_end {
                                 reader.lock().unwrap_or_else(|e| e.into_inner()).screen_announced(seq);
+                                state.codex_screen = Some(seq);
                                 true
                             } else {
                                 false
@@ -5340,13 +5365,16 @@ impl ArmadaEngine {
                             // typed into it meanwhile, which `next_state` has seen to.)
                         } else if hold_turn_end && (matches!(wait_after, Some(ClaudeTurn::Current(_))) || !crate::harness::same_standing(&next_state, &stored.state)) {
                             stored.state = next_state.clone();
+                            // Capture what the turn left unanswered while it is
+                            // still idle. A concurrent Pause can win the save.
+                            let wait = TurnWait::new(&eng, wait_after, &stored);
                             let Some(saved) = save(stored, &mut read) else { continue };
                             stored = saved;
                             if let Some(earlier) = earlier {
                                 earlier_turn.insert(sess.pty_id.clone(), earlier);
                                 awaiting_final_turn.remove(&sess.pty_id);
                             }
-                            held_turn_end.insert(sess.pty_id.clone(), TurnWait::new(&eng, wait_after, &stored));
+                            held_turn_end.insert(sess.pty_id.clone(), wait);
                         } else if !crate::harness::same_standing(&next_state, &stored.state) || raise_late {
                             // A Restore wait keeps its own prompt boundary even
                             // when another turn changes the screen first.

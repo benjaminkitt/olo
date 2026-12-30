@@ -2402,8 +2402,9 @@ pub(crate) struct RestorePrefix {
     pub reply: RestoreReply,
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct RestoreTurns {
+    pub more: bool,
     pub previous: RestoreReply,
     pub awaiting: usize,
     pub prompt: bool,
@@ -2413,6 +2414,7 @@ pub(crate) struct RestoreTurns {
     pub through: u64,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RestoreStart {
     Current,
     Previous,
@@ -2420,6 +2422,16 @@ pub(crate) enum RestoreStart {
     Ongoing,
     // How many counted requests still lack their user row.
     AwaitingPrompts(usize),
+}
+
+/// Only a Restore that spans more than one bounded read keeps a page.
+/// A new Restore can ask the old one for an earlier point in the file.
+#[derive(Debug)]
+pub(crate) struct RestorePage {
+    origin: (u64, RestoreStart),
+    stamp: quick_record::Stamp,
+    at: RestoreStart,
+    turns: RestoreTurns,
 }
 
 enum RestoreRow {
@@ -2431,9 +2443,10 @@ fn claude_restore_row(line: &[u8]) -> Option<RestoreRow> {
     let entry = serde_json::from_slice::<serde_json::Value>(line).ok()?;
     if given_to_model(&entry) {
         let content = &entry["message"]["content"];
-        if content.as_str().is_some_and(|s| !s.trim().is_empty())
-            || content.as_array().is_some_and(|parts| parts.iter().any(|part| part["type"] == "text" && part["text"].as_str().is_some_and(|s| !s.trim().is_empty())))
-        {
+        // A person can submit an image alone. An image inside a tool
+        // result still belongs to the request that called the tool.
+        let prompt = |part: &serde_json::Value| part["type"] == "image" || (part["type"] == "text" && part["text"].as_str().is_some_and(|s| !s.trim().is_empty()));
+        if content.as_str().is_some_and(|s| !s.trim().is_empty()) || content.as_array().is_some_and(|parts| parts.iter().any(prompt)) {
             return Some(RestoreRow::Prompt);
         }
         // A tool result leaves the current turn open.
@@ -2477,7 +2490,11 @@ pub(crate) fn claude_before_restore(file: &fs::File, range: std::ops::Range<u64>
 
 /// The first new prompt separates the two answers. A third turn
 /// cannot supply either answer, even if all three arrive together.
-pub(crate) fn claude_turns_in(mut file: &fs::File, range: std::ops::Range<u64>, mut at: RestoreStart) -> std::io::Result<RestoreTurns> {
+pub(crate) fn claude_turns_in(file: &fs::File, range: std::ops::Range<u64>, at: RestoreStart, page: &olo_sync::Mutex<Option<Box<RestorePage>>>) -> std::io::Result<RestoreTurns> {
+    read_claude_page(file, range, at, page, WORDS_LOOK_MAX)
+}
+
+fn read_claude_page(mut file: &fs::File, range: std::ops::Range<u64>, mut at: RestoreStart, page: &olo_sync::Mutex<Option<Box<RestorePage>>>, limit: u64) -> std::io::Result<RestoreTurns> {
     use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
     let mut turns = RestoreTurns { through: range.start, ..Default::default() };
     if let RestoreStart::AwaitingPrompts(count) = at {
@@ -2486,14 +2503,31 @@ pub(crate) fn claude_turns_in(mut file: &fs::File, range: std::ops::Range<u64>, 
     if range.is_empty() {
         return Ok(turns);
     }
+    let origin = (range.start, at);
+    let stamp = if range.end - range.start > limit {
+        let stamp = quick_record::Stamp::of(&file.metadata()?);
+        let saved = page.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = saved.as_ref()
+            && p.origin == origin
+            && p.turns.through <= range.end
+            && p.stamp.can_append(&stamp)
+        {
+            at = p.at;
+            turns.clone_from(&p.turns);
+        }
+        Some(stamp)
+    } else {
+        None
+    };
     // Start one byte back. Discard the separator or the rest of a row
     // that began before Restore, including when the offset is one.
-    let start = range.start.saturating_sub(1);
-    let end = range.end.min(range.start.saturating_add(WORDS_LOOK_MAX));
+    let resumed = turns.through;
+    let start = resumed.saturating_sub(1);
+    let end = range.end.min(resumed.saturating_add(limit));
     file.seek(SeekFrom::Start(start))?;
     let mut rows = BufReader::new(file.take(end - start));
     let mut line = Vec::new();
-    let mut discard = start < range.start;
+    let mut discard = start < resumed;
     let mut offset = start;
     loop {
         line.clear();
@@ -2523,7 +2557,7 @@ pub(crate) fn claude_turns_in(mut file: &fs::File, range: std::ops::Range<u64>, 
             (RestoreStart::Ongoing, RestoreRow::Prompt) => at = RestoreStart::Previous,
             (_, RestoreRow::Prompt) if turns.prompt => {
                 turns.through = row_start;
-                break;
+                return Ok(turns);
             }
             (_, RestoreRow::Prompt) => {
                 at = RestoreStart::Current;
@@ -2536,6 +2570,16 @@ pub(crate) fn claude_turns_in(mut file: &fs::File, range: std::ops::Range<u64>, 
                 turns.previous = reply;
             }
         }
+    }
+    // Resume at the last whole row. A page ending inside a row must
+    // read that row again, with the same two requests still in scope.
+    if let Some(stamp) = stamp
+        && end < range.end
+        && turns.through > resumed
+    {
+        turns.partial = false;
+        *page.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(RestorePage { origin, stamp, at, turns }));
+        return Ok(RestoreTurns { more: true, ..Default::default() });
     }
     Ok(turns)
 }
@@ -4336,6 +4380,29 @@ mod tests {
         let listed = read(&format!("● Here is the plan:\n  1. Build the site\n  2. Deploy it\n\n{}", codex_box("make deploy")));
         assert!(listed.unread && listed.choices.is_empty(), "{:?}", choices(&listed));
         assert_eq!(listed.command.as_deref(), Some("make deploy"));
+    }
+
+    #[test]
+    fn a_claude_answer_split_across_reads_stays_with_its_request() {
+        use std::io::Write;
+        let answer = |text| serde_json::json!({"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":text}});
+        let prompt = serde_json::json!({"type":"user","message":{"role":"user","content":"Review this."}});
+        let mut file = tempfile::tempfile().unwrap();
+        writeln!(file, "{}\n{prompt}", answer("First.")).unwrap();
+        let start = file.metadata().unwrap().len();
+        writeln!(file, "{}", answer("Second.")).unwrap();
+        let next = file.metadata().unwrap().len();
+        writeln!(file, "{prompt}\n{}", answer("Third.")).unwrap();
+        let end = file.metadata().unwrap().len();
+        // The first read stops just inside the second answer. The next
+        // can see a third request, whose answer must stay out of both.
+        let page = olo_sync::Mutex::default();
+        let read = || read_claude_page(&file, 0..end, RestoreStart::Previous, &page, start + 1).unwrap();
+        assert!(read().more);
+        let turns = read();
+        assert_eq!(turns.previous.words.as_deref(), Some("First."));
+        assert_eq!(turns.current.words.as_deref(), Some("Second."));
+        assert_eq!(turns.through, next);
     }
 
     #[test]
