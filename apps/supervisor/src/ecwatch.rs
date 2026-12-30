@@ -12,6 +12,11 @@ use olo_protocol::performance::EcStorm;
 use olo_sync::Mutex;
 use std::sync::Arc;
 
+fn controller_notice() -> Note {
+    olo_kit::words::choose();
+    Note::new(olo_kit::words::tr(EcStorm::title())).body(olo_kit::words::tr(EcStorm::summary())).kind(NoteKind::Important).sticky(true).action("default", olo_kit::words::tr("Open Olo Doctor"))
+}
+
 /// Follow the controller from now on.
 pub fn start() {
     let notes = Notifier::with_events("Olo Doctor", "olo-doctor", |e| {
@@ -26,7 +31,7 @@ pub fn start() {
             let found = EcStorm { since, events_per_second: s.events_per_second, waiting: s.waiting };
             tracing::warn!("supervisor: the embedded controller is flooding the kernel: {:.0} events a second, {} handlers waiting", s.events_per_second, s.waiting);
             olo_kit::store::save_bytes(EcStorm::path(), serde_json::to_vec(&found).unwrap_or_default());
-            let note = Note::new(EcStorm::title()).body(EcStorm::summary()).kind(NoteKind::Important).sticky(true).action("default", "Open Olo Doctor");
+            let note = controller_notice();
             let mut shown = shown.lock().unwrap();
             *shown = Some(notes.show(*shown, note));
         }
@@ -56,4 +61,22 @@ pub fn start() {
     if !following {
         tracing::info!("supervisor: no UPower to say when the power supply changes: the embedded controller isn't followed");
     }
+}
+
+#[cfg(test)]
+#[expect(dead_code, reason = "The service tests use in_locale to set a private desktop socket.")]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[test]
+fn the_controller_notice_uses_the_desktop_language_and_keeps_the_diagnostic() {
+    test_language::in_locale("de", "UTC", &[("OLO_SOCKET", "/dev/null")], || {
+        olo_kit::words::set("en");
+        let note = controller_notice();
+        assert_eq!(note.summary, "Der Laptop-Controller meldet zu viele Ereignisse");
+        assert!(note.body.contains("Helligkeitstasten") && note.body.contains("Olo Doctor"), "{}", note.body);
+        assert_eq!(note.actions, [("default".to_owned(), "Olo Doctor öffnen".to_owned())]);
+        assert!(note.sticky);
+        assert_eq!(EcStorm::title(), "The laptop’s controller is flooding the system");
+    });
 }

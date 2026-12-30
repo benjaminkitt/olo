@@ -633,6 +633,38 @@ fn another_agent_of_the_name_has_none_of_the_messages() {
     }
 }
 
+#[test]
+fn an_ordinary_message_names_the_agent_the_person_saw() {
+    let _lint = olo_kit::lint::Lint::new();
+    let mut desk = desk("send-to-agent", 680.0, Vec::new(), true);
+    desk.write(MessageFrom::Agent, "Check the report.");
+    desk.send(MessageFrom::Agent);
+    let request = desk.asked("the message", |r| matches!(r, Request::Send { .. }).then(|| serde_json::to_value(r).unwrap()));
+    assert_eq!(request["params"]["selector"]["handles"], serde_json::json!(["b-api"]));
+    assert_eq!(request["params"]["selector"]["agent_id"], "id-b-api");
+    desk.window.close();
+}
+
+#[test]
+fn a_replacement_just_before_send_does_not_get_the_previous_agents_draft() {
+    let _lint = olo_kit::lint::Lint::new();
+    let desk = desk("send-replaced", 680.0, Vec::new(), true);
+    let bar = MessageFrom::Agent;
+    desk.write(bar, "Check the old report.");
+    ask(&desk.window, move |app, cx| {
+        // A new listing reaches this window after Send was drawn, before
+        // the next paint can display the replacement.
+        let from = Arc::downgrade(app.conn.as_ref().unwrap());
+        let replacement = AgentView { agent_id: "id-another".into(), ..agent("b-api") };
+        let list = ActionRefresh::Agents { tree_id: "site".into(), project_gen: app.project_generation, asked: u64::MAX, agents: vec![agent("lead"), replacement] };
+        app.message(Msg::ActionRefreshed(from, Box::new(list)), cx);
+        app.message(Msg::Message(MessageMsg::Send(bar)), cx);
+    });
+    assert_eq!(desk.bar(bar), ("Check the old report.".to_owned(), 0), "the draft was sent to the new agent");
+    assert!(!desk.asked.try_iter().any(|r| matches!(r, Request::Send { .. })));
+    desk.window.close();
+}
+
 /// An answer whose agent has left goes to nobody, its words and files with it, however
 /// another agent came to have the name: Send is off, the line over it says why, and the
 /// messages there are the new one's. Let go, or in answer to one of those, the words go to the

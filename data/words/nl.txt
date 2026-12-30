@@ -1223,6 +1223,96 @@ Agentinstellingen
 Agent Settings on “{}”
 Agentinstellingen op ‘{}’
 
+Merge
+Samenvoegen
+
+Remembered
+Onthouden
+
+Differs
+Afwijkend
+
+Same
+Gelijk
+
+Checking “{}”…
+‘{}’ controleren…
+
+Comparing agent settings…
+Agentinstellingen vergelijken…
+
+Updating “{}”…
+‘{}’ bijwerken…
+
+Applying settings…
+Instellingen toepassen…
+
+Same as this computer
+Zoals op deze computer
+
+{}, {} decided
+{}, waarvan {} afgehandeld
+
+{} same
+{} gelijk
+
+Same as this computer.
+Zoals op deze computer.
+
+Merge {}
+{} samenvoegen
+
+Skip {}
+{} overslaan
+
+Nothing to review
+Niets te controleren
+
+Settings that exist only on {} are left alone.
+Instellingen die alleen op {} bestaan, blijven ongewijzigd.
+
+Remember
+Onthouden
+
+Checking differences…
+Verschillen controleren…
+
+{} selected:
+{} geselecteerd:
+
+Remember choice
+Keuze onthouden
+
+Both versions
+Beide versies
+
+Skipped. This setting won’t be copied to {}.
+Overgeslagen. Deze instelling wordt niet naar {} gekopieerd.
+
+Result on {}
+Resultaat op {}
+
+Not on {} yet.
+Nog niet op {}.
+
+No remembered choices for this host.
+Geen keuzes onthouden voor deze host.
+
+Forget All
+Alles vergeten
+
+Remembered choices apply without asking. Forget one to be asked again.
+Onthouden keuzes worden zonder vragen toegepast. Vergeet een keuze om de vraag opnieuw te krijgen.
+
+Remembered ({})
+Onthouden ({})
+
+Changes
+Wijzigingen
+
+Save Choices
+Keuzes bewaren
+
 Agent Settings…
 Agentinstellingen…
 
@@ -1594,6 +1684,66 @@ Altijd openen op werkblad
 
 Always Open on Workspace {}
 Altijd openen op werkblad {}
+
+Lock to Slot
+Op een plek vastzetten
+
+Unlock from {}
+‘{}’ vrijgeven
+
+Always Open as Main
+Altijd als hoofdvenster openen
+
+Always Open Where It Is
+Altijd op deze plek openen
+
+Always Open in Left Half
+Altijd in de linkerhelft openen
+
+Always Open in Right Half
+Altijd in de rechterhelft openen
+
+Always Open in Top Half
+Altijd in de bovenste helft openen
+
+Always Open in Bottom Half
+Altijd in de onderste helft openen
+
+Always Open in Top Left Quarter
+Altijd in het kwart linksboven openen
+
+Always Open in Top Right Quarter
+Altijd in het kwart rechtsboven openen
+
+Always Open in Bottom Left Quarter
+Altijd in het kwart linksonder openen
+
+Always Open in Bottom Right Quarter
+Altijd in het kwart rechtsonder openen
+
+Always Open in Left Third
+Altijd in het linker derde openen
+
+Always Open in Center Third
+Altijd in het middelste derde openen
+
+Always Open in Right Third
+Altijd in het rechter derde openen
+
+Always Open in Left Two Thirds
+Altijd in de linker twee derde openen
+
+Always Open in Center Two Thirds
+Altijd in de middelste twee derde openen
+
+Always Open in Right Two Thirds
+Altijd in de rechter twee derde openen
+
+Always Open in Top Two Thirds
+Altijd in de bovenste twee derde openen
+
+Always Open in Bottom Two Thirds
+Altijd in de onderste twee derde openen
 
 Always Right
 Altijd rechts
@@ -2688,6 +2838,30 @@ Backspace
 Backup
 Back-up
 
+The backup service there answered more than expected.
+Het antwoord van de back-updienst op die host was te lang.
+
+The backup service there didn’t answer.
+De back-updienst op die host gaf geen antwoord.
+
+The backup service there answered something unexpected.
+De back-updienst op die host gaf een onverwacht antwoord.
+
+Olo has no backup service for that host.
+Olo heeft geen back-updienst voor die host.
+
+Olo has no backup service for {}.
+Olo heeft geen back-updienst voor {}.
+
+The backup service couldn’t be put there: {}
+De back-updienst kon niet op die host worden geïnstalleerd ({}).
+
+The backup service couldn’t be started there: {}
+De back-updienst kon niet op die host worden gestart ({}).
+
+The backup service couldn’t be started: {}
+De back-updienst kon niet worden gestart ({}).
+
 Saved “{}”, sealed.
 ‘{}’ is versleuteld opgeslagen.
 
@@ -2731,6 +2905,36 @@ Back-up gestopt
 
 Backups
 Back-ups
+
+Backups on “{}” couldn’t be checked: {}
+De back-ups op ‘{}’ konden niet worden gecontroleerd ({}).
+
+Backups aren’t set up on “{}”. Click to set them up.
+Op ‘{}’ zijn geen back-ups ingesteld. Klik om ze in te stellen.
+
+Backup service on “{}” is stopped. Click to open Backups.
+De back-updienst op ‘{}’ is gestopt. Klik om Back-ups te openen.
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+Op ‘{}’ zijn nog geen back-ups ingesteld. Klik om Back-ups te openen.
+
+Backups on “{}” are paused. Click to open Backups.
+Back-ups op ‘{}’ zijn gepauzeerd. Klik om Back-ups te openen.
+
+Backing up “{}” ({}). Click to open Backups.
+Er wordt een back-up van ‘{}’ gemaakt ({}). Klik om Back-ups te openen.
+
+Backing up “{}”… Click to open Backups.
+Er wordt een back-up van ‘{}’ gemaakt… Klik om Back-ups te openen.
+
+Backups on “{}” had an error: {}. Click to open Backups.
+Fout bij de back-up op ‘{}’ ({}). Klik om Back-ups te openen.
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+Back-ups op ‘{}’ zijn actief. Laatste back-up {}. Klik om Back-ups te openen.
+
+Backups active on “{}” ({}). Click to open Backups.
+Back-ups op ‘{}’ zijn actief ({}). Klik om Back-ups te openen.
 
 Backups Kept
 Bewaarde back-ups
@@ -3437,6 +3641,38 @@ Controleren
 Check Again
 Opnieuw controleren
 
+{n} remembered choices
+one: {n} onthouden keuze
+other: {n} onthouden keuzes
+
+{n} settings checked
+one: {n} instelling gecontroleerd
+other: {n} instellingen gecontroleerd
+
+{n} settings differ from this computer
+one: {n} instelling wijkt af van deze computer
+other: {n} instellingen wijken af van deze computer
+
+{n} conflicts
+one: {n} conflict
+other: {n} conflicten
+
+{n} remembered
+one: {n} keuze onthouden
+other: {n} keuzes onthouden
+
+Remember {n} choices
+one: {n} keuze onthouden
+other: {n} keuzes onthouden
+
+Remembered {n} new choices
+one: {n} nieuwe keuze onthouden
+other: {n} nieuwe keuzes onthouden
+
+Updated {n} files
+one: {n} bestand bijgewerkt
+other: {n} bestanden bijgewerkt
+
 Check Health
 Integriteit controleren
 
@@ -4117,6 +4353,30 @@ Opdracht
 
 Command Center: unlock terminal
 Command Center: ontgrendel terminal
+
+Search the web
+Zoeken op het web
+
+Ask AI
+AI vragen
+
+Type a web search after {}
+Typ na {} een zoekopdracht voor het web
+
+Type a question for AI after {}
+Typ na {} een vraag voor AI
+
+Search the web for “{}”
+Op het web zoeken naar ‘{}’
+
+Web browser
+Webbrowser
+
+Ask “{}”
+‘{}’ vragen
+
+Press Return to ask the model in {}
+Druk op Return om het model uit {} te vragen
 
 Command Palette
 Opdrachtenpalet
@@ -5264,6 +5524,33 @@ Afspraak verwijderen
 Delete Item
 Onderdeel verwijderen
 
+Delete Items
+Onderdelen verwijderen
+
+Delete {n} Items
+one: {n} onderdeel verwijderen
+other: {n} onderdelen verwijderen
+
+Merge {n} Items…
+one: {n} onderdeel samenvoegen…
+other: {n} onderdelen samenvoegen…
+
+Delete {n} Items…
+one: {n} onderdeel verwijderen…
+other: {n} onderdelen verwijderen…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+one: {n} onderdeel verwijderen? U kunt het verwijderen met {} ongedaan maken totdat Passwords wordt vergrendeld.
+other: {n} onderdelen verwijderen? U kunt het verwijderen met {} ongedaan maken totdat Passwords wordt vergrendeld.
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+one: {n} onderdeel definitief verwijderen? Minstens één onderdeel bevat een bestand. U kunt deze verwijdering niet ongedaan maken.
+other: {n} onderdelen definitief verwijderen? Minstens één onderdeel bevat een bestand. U kunt deze verwijdering niet ongedaan maken.
+
+Deleted {n} items.
+one: {n} onderdeel verwijderd.
+other: {n} onderdelen verwijderd.
+
 Delete List
 Lijst verwijderen
 
@@ -6318,6 +6605,15 @@ Repository bewerken
 Edit Video…
 Video bewerken…
 
+Start or Finish Editing a Video
+Videobewerking starten of voltooien
+
+Crop Image or Add Mark
+Afbeelding bijsnijden of markering toevoegen
+
+Export Flattened PDF or Video
+PDF met samengevoegde lagen of video exporteren
+
 Edit the event
 Wijzig de activiteit
 
@@ -6375,6 +6671,9 @@ E-mail:
 Emoji
 Emoji
 
+Color emoji aren’t installed, so some can’t be shown.
+Zonder kleurenemoji zijn sommige emoji onzichtbaar.
+
 Emoji & symbols
 Emoji en symbolen
 
@@ -6392,6 +6691,75 @@ Verzamelvak legen
 
 Emptying the Trash
 Prullenbak legen
+
+Preparing…
+Voorbereiden…
+
+Saved {} to {}
+{} opgeslagen in {}
+
+Saving {} to {}
+{} opslaan in {}
+
+Copied {} to {}
+{} naar {} gekopieerd
+
+Copying {} to {}
+{} naar {} kopiëren
+
+Copied {}
+{} gekopieerd
+
+Copying {}
+{} kopiëren
+
+Moved {} to {}
+{} naar {} verplaatst
+
+Moving {} to {}
+{} naar {} verplaatsen
+
+Moved {}
+{} verplaatst
+
+Moving {}
+{} verplaatsen
+
+Duplicated {}
+{} gedupliceerd
+
+Duplicating {}
+{} dupliceren
+
+Moved {} to the Trash
+{} naar de prullenbak verplaatst
+
+Restored {}
+{} hersteld
+
+Restoring {}
+{} herstellen
+
+Emptied the Trash
+Prullenbak geleegd
+
+Deleted {}
+{} verwijderd
+
+Put {} back
+{} teruggezet
+
+Compressed {} ({})
+{} gecomprimeerd ({})
+
+Compressing {} ({})
+{} comprimeren ({})
+
+Extracted {}
+{} uitgepakt
+
+Extracting {}
+{} uitpakken
 
 Enable Screen Saver
 Schermbeveiliging inschakelen
@@ -11854,6 +12222,18 @@ Token Manager openen…
 Open Transition Wizard…
 Overgangsassistent openen…
 
+Weak SSH key used: {}
+Zwakke SSH-sleutel gebruikt ({})
+
+Legacy Crypto
+Verouderde crypto
+
+Transition Wizard
+Overgangsassistent
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+Open de overgangsassistent voor postkwantumcryptografie in Olo Doctor om een vervangende Ed25519-sleutel te maken.
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Beheer zijn accounts en dienst in zijn venster. Synchroniseren vanaf desktop… daar brengt de jouwe over.
 
@@ -12417,6 +12797,30 @@ Verhuisd naar {}, waarvan de Token Manager deze aanmelding nu bewaart. Om het ac
 
 Moved “{}” to the Archive.
 ‘{}’ naar het archief verplaatst.
+
+Archive {n} Items
+one: {n} onderdeel archiveren
+other: {n} onderdelen archiveren
+
+Unarchive {n} Items
+one: {n} onderdeel dearchiveren
+other: {n} onderdelen dearchiveren
+
+Move {n} Items to {}
+one: {n} onderdeel naar ‘{}’ verplaatsen
+other: {n} onderdelen naar ‘{}’ verplaatsen
+
+Moved {n} items to the Archive.
+one: {n} onderdeel naar het archief verplaatst.
+other: {n} onderdelen naar het archief verplaatst.
+
+Restored {n} items from the Archive.
+one: {n} onderdeel teruggezet uit het archief.
+other: {n} onderdelen teruggezet uit het archief.
+
+Moved {n} items to {}.
+one: {n} onderdeel naar ‘{}’ verplaatst.
+other: {n} onderdelen naar ‘{}’ verplaatst.
 
 Move…
 Verplaatsen…
@@ -14875,6 +15279,12 @@ Meldingen openen
 Open Olo Doctor
 Olo Doctor openen
 
+The laptop’s controller is flooding the system
+De controller van de laptop stuurt te veel gebeurtenissen door
+
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
+De helderheidstoetsen en het opladen van de accu werken mogelijk pas weer als u de computer helemaal uitzet en weer aanzet. Meer informatie vindt u in Olo Doctor.
+
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor kon het hulpprogramma voor beheertaken niet starten.
 
@@ -15015,6 +15425,12 @@ In Olo Rex Client openen
 
 Open in Terminal
 In Terminal openen
+
+Calculator
+Rekenmachine
+
+Web
+Web
 
 Open in Tracker
 In Tracker openen
@@ -16861,6 +17277,16 @@ Token Manager van {} verwijderen? Zijn dienst stopt, en Claude Code en Codex daa
 Remove Worktree…
 Werkboom verwijderen…
 
+Remove the worktree “{}”?
+Werkboom ‘{}’ verwijderen?
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal verwijdert de map ‘{}’ en behoudt de branch.
+
+You’ll lose uncommitted changes to {n} items.
+one: Wijzigingen aan {n} onderdeel die nog niet in een commit staan, gaan verloren.
+other: Wijzigingen aan {n} onderdelen die nog niet in een commit staan, gaan verloren.
+
 Remove brush
 brush verwijderen
 
@@ -17132,6 +17558,15 @@ Paneelgrootten herstellen
 Reset Passwords
 Passwords opnieuw instellen
 
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+Alles wissen wat Passwords op deze computer bewaart en opnieuw beginnen? De onderdelen, de wijzigingen die nog niet naar 1Password zijn verstuurd en de accountkeuze worden gewist. In 1Password verandert er niets. U kunt dit niet ongedaan maken.
+
+Erase and Start Again
+Wissen en opnieuw beginnen
+
+Allow {} to restore “{}” from the Archive?
+Mag {} ‘{}’ uit het archief terugzetten?
+
 Reset Passwords…
 Passwords opnieuw instellen…
 
@@ -17234,6 +17669,36 @@ In rust: niets nieuws te tonen
 Restore
 Herstellen
 
+Restore Files on “{}”
+Bestanden op ‘{}’ herstellen
+
+Restore Files
+Bestanden herstellen
+
+Restore destination
+Herstelbestemming
+
+“{}” is already on {}. Replace it, or keep both?
+‘{}’ staat al op {}. Vervangen of beide bewaren?
+
+{} of these are already on {}. Replace them, or keep both?
+Hiervan staan er al {} op {}. Vervangen of beide versies bewaren?
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client is niet actief. Open de app om back-ups op deze host te bekijken en te herstellen.
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+De back-updienst en de bijbehorende inloggegevens van {} verwijderen? Bestaande back-ups in Google Drive blijven behouden.
+
+Folder path
+Maplocatie
+
+~/restored or /tmp/restore
+~/restored of /tmp/restore
+
+~/projects or /etc
+~/projects of /etc
+
 Restore Copy-on-Write on index.db
 Copy-on-write voor index.db herstellen
 
@@ -17242,6 +17707,54 @@ Standaard herstellen
 
 Restore Files…
 Bestanden herstellen…
+
+Setting up backups on {}…
+Back-ups instellen op {}…
+
+Installing backup service on {}…
+Back-updienst installeren op {}…
+
+Preparing {}’s Google Drive…
+Google Drive voorbereiden voor {}…
+
+Connecting {} directly to Google Drive…
+{} rechtstreeks met Google Drive verbinden…
+
+Disconnecting Google Drive…
+Google Drive loskoppelen…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Google Drive is losgekoppeld. Bestaande back-ups in Drive blijven behouden.
+
+Saving encryption key in Passwords…
+Versleutelingssleutel bewaren in Passwords…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+De versleutelingssleutel is in Passwords bewaard als ‘DiskBackup Key’.
+
+Starting backup service on {}…
+Back-updienst starten op {}…
+
+Updating backup service on {}…
+Back-updienst bijwerken op {}…
+
+Backup service on {} is up to date.
+De back-updienst op {} is bijgewerkt.
+
+Removing backup service from {}…
+Back-updienst verwijderen van {}…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+De back-updienst is verwijderd van {}. Bestaande back-ups in Google Drive blijven behouden.
+
+Opening backups…
+Back-ups openen…
+
+No backups have finished yet.
+Er is nog geen back-up voltooid.
+
+Starting restore on host…
+Herstel op de host starten…
 
 Resume Project
 Project hervatten
@@ -17260,6 +17773,12 @@ Lingering van systemd weer uitzetten voor {}
 
 Restored as {}.
 Hersteld als {}.
+
+Restored {} ({}) from {} as {}.
+{} ({}) uit de reservekopie van {} hersteld als {}.
+
+Restored {} ({}) from {} into {}.
+{} ({}) uit de reservekopie van {} hersteld in {}.
 
 Restored to off
 Weer uitgezet
@@ -17353,6 +17872,45 @@ Rex
 
 Rex Server
 Rex-server
+
+Weak SSH host key on {}
+Zwakke SSH-hostsleutel op {}
+
+Legacy Rex helper on {}
+Verouderd Rex-hulpprogramma op {}
+
+Weak SSH key used for {}
+Zwakke SSH-sleutel gebruikt voor {}
+
+Weak SSH encryption on {}
+Zwakke SSH-versleuteling op {}
+
+Classical SSH encryption on {}
+Klassieke SSH-versleuteling op {}
+
+128-bit SSH cipher on {}
+128-bits SSH-versleuteling op {}
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+Deze server identificeert zich met een verouderde hostsleutel ({}). De verbinding is niet geblokkeerd.
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+U hebt zich aangemeld met een verouderde sleutel ({}). De verbinding is niet geblokkeerd.
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+U hebt zich bij {} aangemeld met een verouderde sleutel ({}). De verbinding is niet geblokkeerd.
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+De verbinding gebruikt klassiek QUIC omdat het hulpprogramma op deze host nog geen update naar ML-KEM-1024 / ML-DSA-87 heeft gehad. De verbinding is niet geblokkeerd.
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+De verbinding gebruikt de klassieke methode {} en 128-bits {} omdat deze host postkwantum-ML-KEM en 256-bits versleuteling nog niet ondersteunt. De verbinding is niet geblokkeerd.
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+De verbinding gebruikt {} in plaats van postkwantum-ML-KEM. Daarvoor is OpenSSH 9.9 of hoger nodig op de externe host. De verbinding is niet geblokkeerd.
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+De verbinding gebruikt {} omdat met deze host geen 256-bits versleuteling is overeengekomen. De verbinding is niet geblokkeerd.
 
 Rex Server on {}
 Rex-server op {}
@@ -19282,6 +19840,48 @@ Starten na
 Start and Stop
 Starten en stoppen
 
+Move to the start of the line
+Naar het begin van de regel gaan
+
+Move to the end of the line
+Naar het einde van de regel gaan
+
+Select to the start of the line
+Selecteren tot het begin van de regel
+
+Select to the end of the line
+Selecteren tot het einde van de regel
+
+Move to the start of the document
+Naar het begin van het document gaan
+
+Move to the end of the document
+Naar het einde van het document gaan
+
+Select to the start of the document
+Selecteren tot het begin van het document
+
+Select to the end of the document
+Selecteren tot het einde van het document
+
+Move a word back
+Een woord teruggaan
+
+Move a word on
+Een woord vooruitgaan
+
+Select a word back
+Een woord terug selecteren
+
+Select a word on
+Een woord vooruit selecteren
+
+Delete to the start of the line
+Wissen tot het begin van de regel
+
+Delete the word before
+Vorig woord wissen
+
 Start or end of the document
 Begin of einde van het document
 
@@ -21137,6 +21737,15 @@ De telefoon is verbonden maar reageert niet. Mogelijk slaapt hij. Olo probeert h
 
 The phone isn’t connected.
 De telefoon is niet verbonden.
+
+Not sent
+Niet verzonden
+
+Give Code
+Code doorgeven
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+Bluetooth is bezig met ‘{}’. De verbinding wordt automatisch hersteld…
 
 The phone service isn’t running.
 De telefoondienst is niet actief.
@@ -24180,6 +24789,9 @@ Procesbewaking
 Weak Password
 Zwak wachtwoord
 
+Signed in with a legacy {} key. Your connection was not blocked.
+U hebt zich aangemeld met een verouderde sleutel ({}). De verbinding is niet geblokkeerd.
+
 Weather
 Weather
 
@@ -25140,6 +25752,12 @@ Vergroten om te vullen
 
 Zoom to Fit
 Passend maken
+
+Zoom to 75%
+Zoomen naar 75%
+
+Zoom to 50%
+Zoomen naar 50%
 
 Zoom vertically
 Verticaal zoomen
@@ -28388,6 +29006,21 @@ Het quotum voor {} is bij alle accounts op
 {} is waiting for you
 {} wacht op u
 
+In “{}”.
+In ‘{}’.
+
+In “{}”, in {}.
+In ‘{}’, in de map ‘{}’.
+
+Approved without asking
+Zonder te vragen goedgekeurd
+
+sudo said no
+sudo heeft de opdracht geweigerd
+
+{} (in “{}”)
+{} (in ‘{}’)
+
 {} is working: it gets this after its current step.
 {} is bezig: het krijgt dit na zijn huidige stap.
 
@@ -29143,6 +29776,30 @@ quotum {1} van {0}
 
 {}, all day
 {}, hele dag
+
+Add “{}”
+‘{}’ toevoegen
+
+New title
+Nieuwe titel
+
+Was
+Eerder
+
+Where
+Waar
+
+Its calendar can’t be changed here.
+U kunt deze agenda hier niet wijzigen.
+
+Dismissed: nothing was changed.
+Voorstel afgewezen. Er is niets gewijzigd.
+
+{} – {}, all day
+{} tot en met {}, hele dag
+
+It couldn’t be written: {}.
+De wijziging kon niet worden bewaard ({}).
 
 {}, all disks
 {}, alle schijven
@@ -31596,6 +32253,24 @@ Verbind een account via Voorkeuren ▸ Integraties om e-mail te versturen.
 
 Archive “{}”
 ‘{}’ archiveren
+
+Unarchive “{}”
+‘{}’ dearchiveren
+
+Already in {}.
+Al in ‘{}’.
+
+Restored “{}” from the Archive.
+‘{}’ teruggezet uit het archief.
+
+Moved “{}” to {}.
+‘{}’ naar ‘{}’ verplaatst.
+
+Undid {}.
+‘{}’ ongedaan gemaakt.
+
+Redid {}.
+‘{}’ opnieuw uitgevoerd.
 
 Ask about your mail
 Stel een vraag over je e-mail
@@ -35136,6 +35811,30 @@ Dit account is gewijzigd. Mail heeft de suggestie niet toegepast.
 Back from snooze
 Herinnering aan uitgesteld gesprek
 
+What needs my attention today?
+Wat vraagt vandaag mijn aandacht?
+
+Summarize this conversation
+Vat dit gesprek samen
+
+What’s unread, in short?
+Vat de ongelezen berichten kort samen
+
+Who’s waiting for a reply from me?
+Wie wacht op een antwoord van mij?
+
+Find my flight booking
+Zoek mijn vluchtboeking
+
+Draft a reply to this
+Maak een conceptantwoord op dit bericht
+
+Archive what’s been dealt with
+Archiveer afgehandelde berichten
+
+Snooze the newsletters until the weekend
+Stel de nieuwsbrieven uit tot het weekend
+
 Swiping
 Vegen
 
@@ -36322,6 +37021,9 @@ Privacyschild gebruiken
 
 Use Strong Password
 Sterk wachtwoord gebruiken
+
+24 characters
+24 tekens
 
 Use this field for your username on this site?
 Dit veld gebruiken voor uw gebruikersnaam op deze site?
@@ -40169,6 +40871,108 @@ other: {} van {n} onderdelen
 Broken Link
 Verbroken koppeling
 
+It points through links that lead round in a loop.
+De koppelingen vormen een lus.
+
+It’s no longer there.
+De koppeling bestaat niet meer.
+
+The item it points to can’t be reached.
+Het doel van de koppeling is niet bereikbaar.
+
+The item it points to is missing.
+Het doel van de koppeling ontbreekt.
+
+The item it points to is missing: {}.
+Het doel van de koppeling ({}) ontbreekt.
+
+The item it points to, {}, can’t be reached.
+Het doel van de koppeling ({}) is niet bereikbaar.
+
+The items they point to are missing or can’t be reached.
+De doelen van de koppelingen ontbreken of zijn niet bereikbaar.
+
+The items they point to are missing.
+De doelen van de koppelingen ontbreken.
+
+The link it points to points to an item that’s missing.
+De koppeling verwijst naar een andere koppeling waarvan het doel ontbreekt.
+
+The link it points to, {}, points to an item that’s missing.
+De koppeling verwijst naar een andere koppeling ({}) waarvan het doel ontbreekt.
+
+You don’t have permission to open the item it points to, {}.
+U hebt geen toestemming om het doel van de koppeling ({}) te openen.
+
+You don’t have permission to open the item it points to.
+U hebt geen toestemming om het doel van de koppeling te openen.
+
+You don’t have permission to open the items they point to.
+U hebt geen toestemming om de doelen van de koppelingen te openen.
+
+“{}” and {} other links can’t be opened.
+‘{}’ en {} andere koppelingen kunnen niet worden geopend.
+
+“{}” and “{}” can’t be opened.
+‘{}’ en ‘{}’ kunnen niet worden geopend.
+
+“{}” in {}
+‘{}’ in {}
+
+This file can’t be read.
+Dit bestand kan niet worden gelezen.
+
+This file is empty.
+Dit bestand is leeg.
+
+This file is no longer there.
+Dit bestand bestaat niet meer.
+
+This image file is damaged and can’t be opened.
+Dit afbeeldingsbestand is beschadigd en kan niet worden geopend.
+
+This image is too big to show.
+De afbeelding is te groot om weer te geven.
+
+This isn’t a file that can be shown.
+Dit is geen bestand dat kan worden weergegeven.
+
+This kind of image can’t be shown.
+Dit type afbeelding kan niet worden weergegeven.
+
+You don’t have permission to open this file.
+U hebt geen toestemming om dit bestand te openen.
+
+This drawing can’t be read.
+Deze tekening kan niet worden gelezen.
+
+This drawing is damaged and can’t be opened.
+Deze tekening is beschadigd en kan niet worden geopend.
+
+This drawing is empty.
+Deze tekening is leeg.
+
+This drawing is too big to show.
+De tekening is te groot om weer te geven.
+
+This font can’t be read.
+Dit lettertype kan niet worden gelezen.
+
+This font is too big to show.
+Het lettertype is te groot om weer te geven.
+
+Tracker couldn’t be asked to show “{}”: {}
+Het verzoek aan Tracker om ‘{}’ te tonen is mislukt: {}
+
+Year
+Jaar
+
+Genre
+Genre
+
+Format
+Formaat
+
 Downloading, {}
 Wordt gedownload, {}
 
@@ -41192,6 +41996,12 @@ De opname stoppen en de video bewaren voordat u de computer uitzet?
 
 Screenshot can’t find the original file. It may have moved or changed.
 Schermafdruk kan het oorspronkelijke bestand niet vinden. Het is mogelijk verplaatst of gewijzigd.
+
+An encoder failed. Recording continued with {}.
+Een encoder is uitgevallen. De opname ging verder met {}.
+
+The recording stopped early. The part recorded so far was saved.
+De opname is voortijdig gestopt. Het opgenomen deel is bewaard.
 
 Save changes to “{}” before logging out?
 Wijzigingen in ‘{}’ opslaan voordat u zich afmeldt?
@@ -42299,6 +43109,27 @@ Uw ~/.ssh/config legt de SSH-sleuteluitwisseling vast zonder post-kwantumalgorit
 
 “{}” couldn’t be put back: {}.
 ‘{}’ kon niet worden teruggezet: {}.
+
+Input/output error
+Invoer-/uitvoerfout
+
+Device or resource busy
+Apparaat of bron in gebruik
+
+Read-only file system
+Bestandssysteem is alleen-lezen
+
+No space left on device
+Geen ruimte meer op het apparaat
+
+The folder isn’t empty
+De map is niet leeg
+
+No such file or folder
+Bestand of map niet gevonden
+
+Operation not permitted
+Bewerking niet toegestaan
 
 “{}” couldn’t be removed: {}.
 ‘{}’ kon niet worden verwijderd: {}.
@@ -46462,9 +47293,6 @@ Lettertype controleren…
 Checking {} items…
 {} onderdelen controleren…
 
-Checking “{}”…
-‘{}’ controleren…
-
 Choose Left
 Links kiezen
 
@@ -47326,9 +48154,6 @@ SQLite kon deze rij niet identificeren.
 SQLite could not read the columns.
 SQLite kon de kolommen niet lezen.
 
-Same
-Gelijk
-
 Sample text
 Voorbeeldtekst
 
@@ -47580,9 +48405,6 @@ Dit bestand is alleen-lezen. Gebruik ‘Opslaan als’ om een kopie op te slaan.
 
 This file no longer exists.
 Dit bestand bestaat niet meer.
-
-This font can’t be read.
-Dit lettertype is niet leesbaar.
 
 This page has 768 objects. Delete one to add another.
 Deze pagina bevat 768 objecten. Verwijder er een om een ander toe te voegen.
@@ -48024,9 +48846,6 @@ Titel wijzigen
 
 Changed regions
 Gewijzigde gebieden
-
-Changes
-Wijzigingen
 
 Channel routing
 Kanaaltoewijzing
@@ -48937,9 +49756,6 @@ Gebruik voor Excel bladnamen van hoogstens 31 tekens zonder blokhaken, schuine s
 Foreign key
 Refererende sleutel
 
-Format
-Indeling
-
 Format Cells
 Cellen opmaken
 
@@ -49227,9 +50043,6 @@ Markeringen
 
 Master volume
 Hoofdvolume
-
-Merge
-Samenvoegen
 
 Merge Down
 Omlaag samenvoegen
@@ -52079,14 +52892,6 @@ De aanmeldserver laat alleen accounts toe die in het bestand staan. Deze regels 
 
 Set Up Account Items {}
 {} instellen
-
-{n} remembered
-one: {n} keuze onthouden
-other: {n} keuzes onthouden
-
-{n} conflicts
-one: {n} conflict
-other: {n} conflicten
 
 Their sessions will run as {}, with that account’s own files and rights.
 De sessies draaien onder {} met de bestanden en rechten van dat account.

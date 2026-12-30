@@ -323,6 +323,18 @@ struct Allowing {
     ssh: bool,
 }
 
+fn legacy_key_note(title: &str, algorithm: &str) -> Note {
+    let signed_in = olo_kit::tr!("Signed in with a legacy {} key. Your connection was not blocked.", algorithm);
+    let advice = olo_kit::words::tr("Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.");
+    let mut note = Note::new(olo_kit::tr!("Weak SSH key used: {}", title))
+        .body(format!("{signed_in} {advice}"))
+        .badge(olo_kit::words::tr("Legacy Crypto"))
+        .apart(format!("weak-ssh-key:{title}"))
+        .action("pqc-wizard", olo_kit::words::tr("Transition Wizard"));
+    note.silent = true;
+    note
+}
+
 /// Said in a notification that makes no sound.
 fn quietly(n: &Notifier, title: &str, body: String) {
     let mut note = Note::new(title).body(body);
@@ -3452,7 +3464,12 @@ impl Passwords {
             self.flash(olo_kit::tr!("Already in {}.", to_title));
             return;
         }
-        let name = if targets.len() == 1 { olo_kit::tr!("Move “{}” to {}", targets[0].title, to_title) } else { olo_kit::tr!("Move {} Items to {}", targets.len(), to_title) };
+        let name = if targets.len() == 1 {
+            olo_kit::tr!("Move “{}” to {}", targets[0].title, to_title)
+        } else {
+            let label = olo_kit::words::count(targets.len() as u64, "Move 1 Item to {}", "Move {n} Items to {}");
+            olo_kit::words::fill(&label, &[&to_title])
+        };
         let targets = targets.iter().map(undo::Target::from).collect();
         let tag = Some(store::Tag { purpose: olo_kit::undo::Purpose::Do, name, before: None });
         self.store.send(Job::MoveItems { targets, to_vault: dest.id, to_title, unarchive: true, tag });
@@ -3504,7 +3521,7 @@ impl Passwords {
             } else {
                 olo_kit::tr!("Delete “{}” for good? Its attached files can’t come back.", o.title)
             };
-            let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: format!("Delete “{}”", o.title), before: None });
+            let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: olo_kit::tr!("Delete “{}”", o.title), before: None });
             self.alert("Delete Item", "warning", message, &["Cancel", "Delete"], move |a, choice| {
                 if choice == Some(1) {
                     a.store.send(Job::DeleteItems { targets: vec![undo::Target::from(&o)], tag: tag.clone() });
@@ -3515,9 +3532,15 @@ impl Passwords {
         let n = targets.len();
         let back = targets.iter().all(|o| self.details.get(&o.id).is_none_or(undo::can_come_back) && self.index.get(&o.id).is_none_or(|s| !s.files));
         let message = if back {
-            olo_kit::tr!("Delete {} items? Edit ▸ Undo makes them again until Passwords locks.", n)
+            let question =
+                olo_kit::words::grouped_count(n as u64, "Delete 1 item? You can restore it with {} until Passwords locks.", "Delete {n} items? You can restore them with {} until Passwords locks.");
+            olo_kit::words::fill(&question, &[&olo_kit::words::menu_path(&["Edit", "Undo"])])
         } else {
-            olo_kit::tr!("Delete {} items for good? Items with attached files can’t come back.", n)
+            olo_kit::words::grouped_count(
+                n as u64,
+                "Delete 1 item permanently? It contains a file. You can’t undo this deletion.",
+                "Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.",
+            )
         };
         let targets: Vec<_> = targets.iter().map(undo::Target::from).collect();
         let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: olo_kit::words::count(n as u64, "Delete 1 Item", "Delete {n} Items"), before: None });
@@ -3727,14 +3750,7 @@ impl Passwords {
             Reply::Allowed(list) => self.allowed = list,
             Reply::WeakSshKeyUsed { title, algorithm } => {
                 if self.warned_weak_ssh_keys.insert(title.clone()) {
-                    let mut note = Note::new(format!("Weak SSH key used: {title}"))
-                        .body(format!(
-                            "Signed in with a legacy {algorithm} key. Your connection was not blocked — open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement."
-                        ))
-                        .badge("Legacy Crypto")
-                        .apart(format!("weak-ssh-key:{title}"))
-                        .action("pqc-wizard", "Transition Wizard");
-                    note.silent = true;
+                    let note = legacy_key_note(&title, &algorithm);
                     self.notifier.show(None, note);
                 }
             }
@@ -5176,6 +5192,19 @@ impl Served {
 #[cfg(test)]
 mod tests {
     use super::{command_name, unasked};
+
+    #[test]
+    fn the_key_notice_translates_the_warning_and_keeps_the_saved_title() {
+        crate::test_language::in_language("de", || {
+            let note = super::legacy_key_note("Open", "RSA (2048-bit)");
+            assert_eq!(note.summary, "Schwacher SSH-Schlüssel verwendet (Open)");
+            assert!(note.body.contains("RSA (2048-bit)") && note.body.contains("Die Verbindung wurde nicht blockiert.") && note.body.contains("Ed25519"), "{}", note.body);
+            assert_eq!(note.look.badge.as_deref(), Some("Veraltete Kryptografie"));
+            assert_eq!(note.look.apart.as_deref(), Some("weak-ssh-key:Open"));
+            assert_eq!(note.actions, [("pqc-wizard".to_owned(), "Umstiegsassistent".to_owned())]);
+            assert!(note.silent);
+        });
+    }
 
     #[test]
     fn forwarded_ssh_lists_wait_for_host_approval() {

@@ -41,7 +41,7 @@ use olo_rex_panels::{
     host_panel::HostDo,
     move_panel::MoveDo,
     moving::Move,
-    records::{BackupRestoreDo, HostBackupRestorePage, HostPage, Managed},
+    records::{BackupRestoreDo, HostBackupRestorePage, HostPage, Managed, PageAction, RestoreTarget},
     repos_panel::ReposAsk,
     server_panel::ServerAsk,
     setup::Setup,
@@ -790,14 +790,20 @@ pub fn show_carry(key: &str) {
     }
 }
 
+pub fn carry_selected(host: &str) -> bool {
+    matches!(&live().carry, Of::Said(shown) if shown.key == host)
+}
+
 /// What the agent settings' window asks, asked of the app.
-pub fn carry_ask(what: &CarryAsk) {
+pub fn carry_ask(host: &str, what: &CarryAsk) {
     {
         let mut live = live();
         if live.demo.is_some() {
             // (The made-up page: which tab and which preview show are
             // the things of it a click changes.)
-            if let Of::Said(shown) = &mut live.carry {
+            if let Of::Said(shown) = &mut live.carry
+                && shown.key == host
+            {
                 match what {
                     CarryAsk::Tab(tab) => shown.tab = *tab,
                     CarryAsk::SetPreviewResult(result) => shown.preview_result = *result,
@@ -807,7 +813,7 @@ pub fn carry_ask(what: &CarryAsk) {
             return;
         }
     }
-    if let Ok(what) = serde_json::to_value(what) {
+    if let Ok(what) = serde_json::to_value(PageAction { target: host, action: what }) {
         ask(Page::Carry, Do::Carry(what));
     }
 }
@@ -923,12 +929,18 @@ pub fn show_backup_restore(key: &str) {
     }
 }
 
+pub fn restore_selected(target: &RestoreTarget) -> bool {
+    matches!(&live().backup_restore, Of::Said(page) if &page.target() == target)
+}
+
 /// Send an action from Preferences' Host Restore window to Olo Rex Client.
-pub fn backup_restore_do(what: &BackupRestoreDo) {
+pub fn backup_restore_do(target: &RestoreTarget, what: &BackupRestoreDo) {
     {
         let mut live = live();
         if live.demo.is_some() {
-            if let Of::Said(page) = &mut live.backup_restore {
+            if let Of::Said(page) = &mut live.backup_restore
+                && &page.target() == target
+            {
                 match what {
                     BackupRestoreDo::SelectSnapshot { id } => {
                         page.selected_snapshot = Some(id.clone());
@@ -947,7 +959,7 @@ pub fn backup_restore_do(what: &BackupRestoreDo) {
             return;
         }
     }
-    if let Ok(what) = serde_json::to_value(what) {
+    if let Ok(what) = serde_json::to_value(PageAction { target, action: what }) {
         ask(Page::BackupRestore, Do::BackupRestore(what));
     }
 }
@@ -1754,6 +1766,110 @@ mod tests {
         assert!(matches!(account(), Of::Said(a) if a.shown.name == "Updated"));
         assert!(matches!(carry(), Of::Said(c) if c.name == "Updated"));
         assert!(matches!(backup_restore(), Of::Said(r) if r.host_name == "Updated"));
+    }
+
+    fn window_in_demo() -> Option<olo_kit::lint::Lint> {
+        let mut profile = None;
+        olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            let root = profile.insert(super::test_dir::new("rex-stale-")).path();
+            cmd.env_clear()
+                .current_dir(root)
+                .env("OLO_SOCKET", root.join("no-display"))
+                .env("OLO_PREFS_DEMO_REX", "ordinary")
+                .env("OLO_LANGUAGE", "en")
+                .env("OLO_DATA", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"));
+            for var in ["HOME", "TMPDIR", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
+                cmd.env(var, root);
+            }
+        })
+        .is_none()
+        .then(|| {
+            let lint = olo_kit::lint::Lint::new();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            assert_eq!(super::live().demo, Some(true));
+            assert!(super::live().client.is_none());
+            lint
+        })
+    }
+
+    #[test]
+    fn a_stale_window_click_cannot_change_another_hosts_agent_settings() {
+        use super::*;
+        use crate::rex_windows::{CarryMsg, CarryWindow, carry_options};
+        use olo_kit::{lint, point, px};
+
+        let Some(_lint) = window_in_demo() else { return };
+        let window = olo_kit::open_window(carry_options(), |cx| CarryWindow::of("dev-box", cx));
+        let click = |switch| {
+            lint::drawn(&window, move |cx| {
+                let nodes = olo_kit::agent::tree(cx).nodes;
+                let tab = nodes.iter().find(|n| n.role == "Tab" && n.name.as_deref().is_some_and(|name| name.starts_with("Remembered"))).expect("the Remembered tab");
+                if switch {
+                    // The page changed after the last draw, before this
+                    // click on the previous host's tab reached the view.
+                    live().demo_windows.pages.carry.get_mut("plain").unwrap().key = "build".into();
+                    show_carry("build");
+                }
+                cx.click_at(point(px(tab.x + tab.width / 2.0), px(tab.y + tab.height / 2.0)));
+            });
+            lint::settle(&window);
+            let Of::Said(shown) = carry() else { panic!("missing Agent Settings") };
+            assert_eq!(shown.key, "build");
+            shown.tab
+        };
+        let stale = click(true);
+        window.messenger().send(CarryMsg::Changed);
+        lint::settle(&window);
+        let fresh = click(false);
+        assert_eq!([stale, fresh], [0, 1], "the previous host's click changed the new host's tab");
+    }
+
+    #[test]
+    fn a_stale_window_answer_cannot_dismiss_another_hosts_restore_question() {
+        use super::*;
+        use crate::rex_windows::{BackupRestoreMsg, BackupRestoreWindow, backup_restore_options};
+        use olo_kit::{lint, point, px};
+        use olo_rex_panels::records::RestoreConfirm;
+
+        let Some(_lint) = window_in_demo() else { return };
+        {
+            let mut l = live();
+            let page = l.demo_backup_restore.as_mut().unwrap();
+            page.confirm_replace = Some(RestoreConfirm { question: "first".into(), snapshot_id: page.selected_snapshot.clone().unwrap(), existing: vec!["notes.md".into()], ..Default::default() });
+        }
+        let window = olo_kit::open_window(backup_restore_options(), |cx| BackupRestoreWindow::of("dev-box", cx));
+        lint::settle(&window);
+        let cancel = || {
+            let pressed = olo_kit::ask_windows_with(std::time::Duration::from_secs(5), |cx, tx| {
+                cx.flush_then(move |cx| {
+                    let nodes = olo_kit::agent::tree(cx).nodes;
+                    if nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Keep Both"))
+                        && let Some(b) = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Cancel"))
+                    {
+                        cx.click_at(point(px(b.x + b.width / 2.0), px(b.y + b.height / 2.0)));
+                        let _ = tx.send(());
+                    }
+                });
+            });
+            assert_eq!(pressed.len(), 1, "expected one Restore alert");
+            lint::settle(&window);
+            let Of::Said(page) = backup_restore() else { panic!("missing Restore page") };
+            assert_eq!(page.host_key, "build");
+            page.confirm_replace.is_some()
+        };
+        // Both hosts have a file with this name and the same display name.
+        // Only their keys differ. The old alert still belongs to dev-box.
+        live().demo_backup_restore.as_mut().unwrap().host_key = "build".into();
+        show_backup_restore("build");
+        assert!(cancel(), "the old alert answered the new host's question");
+        window.messenger().send(BackupRestoreMsg::Changed);
+        lint::settle(&window);
+        live().demo_backup_restore.as_mut().unwrap().confirm_replace.as_mut().unwrap().question = "second".into();
+        show_backup_restore("build");
+        assert!(cancel(), "the old alert answered a later question on the same host");
+        window.messenger().send(BackupRestoreMsg::Changed);
+        lint::settle(&window);
+        assert!(!cancel(), "Cancel ignored the current host's question");
     }
 
     fn private_rex_window() -> Option<(olo_kit::lint::Lint, super::Client, impl FnMut() -> super::Ask)> {

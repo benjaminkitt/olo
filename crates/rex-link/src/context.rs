@@ -970,42 +970,29 @@ mod tests {
         assert!(!home.join(".agents").exists());
     }
 
-    /// A folder put in the place of one Olo made, while Olo's pieces were
-    /// being put, is somebody else's: never said Olo's, and left by
-    /// `remove` (Astra and Neon, round 2: its identity was read after the
-    /// pieces were put, and the other's taken for Olo's). The other comes
-    /// while Codex's file is written: a link to a pipe, read and written
-    /// by the test.
+    /// Replace the folder after Olo creates it and before it records
+    /// ownership. Removing the helper must leave the replacement alone.
     #[test]
     fn a_folder_put_in_the_place_of_one_olo_made_is_not_said_olos() {
-        use std::io::{Read as _, Write as _};
         let (_fixture, home) = crate::scratch::new("made-swapped");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill\n").unwrap();
         std::fs::create_dir_all(home.join(".gemini")).unwrap();
         std::fs::create_dir_all(home.join(".codex")).unwrap();
-        let pipe = home.join("codex-agents.pipe");
-        let c = std::ffi::CString::new(pipe.as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: a NUL-terminated path of the test's own scratch folder.
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-        std::os::unix::fs::symlink(&pipe, home.join(".codex/AGENTS.md")).unwrap();
-        let at = home.clone();
-        let putting = std::thread::spawn(move || put(&at, &Env::default()));
-        // (Codex's file read: then, its folders made, another's in the place
-        // of `~/.agents`; then its file written, and the rest goes on.)
-        std::fs::OpenOptions::new().write(true).open(&pipe).unwrap().write_all(b"Mine.\n").unwrap();
-        std::fs::rename(home.join(".agents"), home.join(".agents-aside")).unwrap();
-        std::fs::create_dir(home.join(".agents")).unwrap();
-        let mut written = String::new();
-        std::fs::File::open(&pipe).unwrap().read_to_string(&mut written).unwrap();
-        let (said, failed) = putting.join().unwrap();
+        let agents = home.join(".codex/AGENTS.md");
+        std::fs::write(&agents, "Mine.\n").unwrap();
+        BEFORE_MOVE.set(Some(|skill| {
+            let folder = skill.ancestors().find(|p| p.ends_with(".agents")).unwrap();
+            std::fs::rename(folder, folder.with_file_name(".agents-aside")).unwrap();
+            std::fs::create_dir(folder).unwrap();
+        }));
+        let (said, failed) = put(&home, &env);
         assert!(!failed, "{said:?}");
-        assert!(written.starts_with("Mine.\n"), "{written:?}");
+        assert_eq!(std::fs::read_to_string(home.join(".agents-aside/skills/olo-rex-bridge/SKILL.md")).unwrap(), "the skill\n");
+        assert!(std::fs::read_to_string(&agents).unwrap().starts_with("Mine.\n"));
         let dirs = made_here(&home).unwrap().into_iter().map(|m| m.dir).collect::<Vec<_>>();
         assert_eq!(dirs, [".gemini/config", ".gemini/config/rules"], "the other's folder said Olo's");
-        // (Codex's file a plain one again, for `remove`.)
-        std::fs::remove_file(home.join(".codex/AGENTS.md")).unwrap();
         taken(&home, &env);
         assert!(home.join(".agents").is_dir(), "the other's folder taken away");
         assert!(!home.join(".gemini/config").exists(), "Olo's own goes");

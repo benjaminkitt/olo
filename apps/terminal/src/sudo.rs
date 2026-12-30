@@ -305,11 +305,23 @@ impl Request {
         }
     }
 
-    /// Who asked for what, for the log and the notification.
+    /// Who asked for what, in English for the log.
     pub fn summary(&self) -> String {
         let who = self.who.map_or("sudo", |a| a.name());
         let tab = self.tab.as_ref().map(|t| format!(" (in “{t}”)")).unwrap_or_default();
         format!("{who}{tab}: {}", self.command)
+    }
+
+    pub fn result_note(&self, ok: bool) -> olo_kit_base::notify::Note {
+        let title = if ok { olo_kit::words::tr("Approved without asking") } else { olo_kit::words::tr("sudo said no") };
+        let who = self.who.map_or("sudo", |a| a.name());
+        let source = match &self.tab {
+            Some(tab) => olo_kit::tr!("{} (in “{}”)", who, tab),
+            None => who.to_owned(),
+        };
+        let mut note = olo_kit_base::notify::Note::new(title).body(format!("{source}: {}", self.command));
+        note.silent = true;
+        note
     }
 
     /// Approved without asking, what sudo said, and what comes of it.

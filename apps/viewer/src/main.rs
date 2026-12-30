@@ -1920,13 +1920,22 @@ impl Doc {
                 // Editing: its steps, undone and done again, and its tools.
                 Some(e) => {
                     let busy = e.exporting.is_some();
-                    olo_kit::undo::edit_items_as(Menu::new("Edit"), e.undo_name().filter(|_| !busy), e.redo_name().filter(|_| !busy), ("edit-undo", "edit-redo"))
-                        .separator()
+                    let mut edit = olo_kit::undo::edit_items_as(Menu::new("Edit"), e.undo_name().filter(|_| !busy), e.redo_name().filter(|_| !busy), ("edit-undo", "edit-redo"));
+                    for item in &mut edit.items {
+                        if let olo_kit::MenuItem::Action(a) = item {
+                            a.keyed_as = match a.command.as_str() {
+                                "edit-undo" => Some("undo"),
+                                "edit-redo" => Some("redo"),
+                                _ => continue,
+                            };
+                        }
+                    }
+                    edit.separator()
                         .item("Cut", "edit-cut")
-                        .key("x")
+                        .keyed_as("cut")
                         .enabled(!busy && (e.selection.is_some() || e.mark.is_some()))
                         .item("Add Mark", "edit-add-mark")
-                        .key("k")
+                        .keyed_as("crop")
                         .enabled(!busy)
                         .item("Delete Mark", "edit-delete-mark")
                         .enabled(!busy && e.mark.is_some())
@@ -1939,14 +1948,14 @@ impl Doc {
                         .enabled(!busy)
                         .separator()
                         .item("Export…", "edit-export")
-                        .shift_key("e")
+                        .keyed_as("export")
                         .enabled(!busy)
                         .item("Done Editing", "edit-done")
-                        .key("e")
+                        .keyed_as("toggle-video-edit")
                 }
                 None => Menu::new("Edit")
                     .item("Edit Video…", "edit-video")
-                    .key("e")
+                    .keyed_as("toggle-video-edit")
                     .enabled(ready && selection.is_none())
                     .separator()
                     .item("Trim…", "trim")
@@ -2112,10 +2121,10 @@ impl Doc {
             menus.push(
                 Menu::new("View")
                     .item("Actual Size", "video-actual")
-                    .key("0")
+                    .keyed_as("zoom-100")
                     .checked(zoom == VideoZoom::Actual)
                     .item("Zoom to Fit", "video-fit")
-                    .key("9")
+                    .keyed_as("zoom-fit")
                     .checked(zoom == VideoZoom::Fit)
                     .item("Zoom to Fill", "video-fill")
                     .shift_key("9")
@@ -2593,7 +2602,34 @@ impl Doc {
         cx.stop_propagation();
     }
 
+    // Before movie menus followed the keyboard profile, Windows also
+    // used Ctrl+Shift+Z for Redo. Keep it until the person changes Redo
+    // or assigns that shortcut, even as the first of two presses.
+    fn previous_video_redo(e: &KeyDownEvent) -> bool {
+        use olo_kit::keys::{Shortcut, evdev, pressed, profile};
+        use olo_protocol::{Chord, CommandKey, Keys, Platform};
+
+        let z = evdev("z");
+        if !pressed(&Shortcut::command(z).shifted(), &e.keystroke) {
+            return false;
+        }
+        let p = profile();
+        if p.platform != Platform::Windows || p.command_key != CommandKey::Control || p.shortcuts.contains_key("app.redo") {
+            return false;
+        }
+        let layout = olo_protocol::letters::current();
+        let Some(old) = layout.press(Chord { ctrl: true, shift: true, ..Chord::new(z) }) else { return false };
+        !p.shortcuts.iter().any(|(id, keys)| {
+            keys.iter().filter_map(|s| s.parse::<Keys>().ok()).any(|k| layout.press(k.first) == Some(old))
+                && olo_protocol::app_keys::by_id(id).and_then(|entry| entry.app).is_none_or(|app| app == APP_ID)
+        })
+    }
+
     fn keys(&mut self, e: &KeyDownEvent, cx: &mut Cx<Self>) {
+        if self.video_edit.is_some() && e.keystroke.modifiers.control && e.keystroke.modifiers.shift && Self::previous_video_redo(e) && self.command("redo", cx) {
+            cx.stop_propagation();
+            return;
+        }
         let key = e.keystroke.key.as_str();
         let plain = !e.keystroke.modifiers.modified();
         // A video or a sound: `>` a speed faster, `<` slower.
@@ -3182,6 +3218,17 @@ impl View for Doc {
     }
 
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        // For a two-step shortcut app_server sends the profile command.
+        // Use the enabled item in the current video menu, as a single key does.
+        if matches!(command, "zoom-100" | "zoom-fit" | "toggle-video-edit" | "undo" | "redo" | "cut" | "crop" | "export") && matches!(&self.content, Content::Other(p) if p.read(cx).is_video()) {
+            let target = self.menus(cx).into_iter().flat_map(|menu| menu.items).find_map(|item| match item {
+                olo_kit::MenuItem::Action(a) if a.enabled && a.keyed_as == Some(command) => Some(a.command),
+                _ => None,
+            });
+            let Some(target) = target else { return false };
+            self.run(&target, cx);
+            return true;
+        }
         self.run(command, cx);
         true
     }
@@ -3271,7 +3318,7 @@ impl View for Doc {
                         e.clone(),
                         style::PLAIN_SIZE,
                         style::ui_font(FontWeight::NORMAL),
-                        style::disabled_text(&p),
+                        style::failure_ink(&p, p.panel_background),
                         b.size.width - px(2.0 * m::WINDOW_INSET),
                     );
                     agent::record(g, agent::Node::label(e.clone(), at));
@@ -4901,6 +4948,89 @@ mod key_tests {
                 _ => None,
             })
             .expect("missing menu item")
+    }
+
+    #[test]
+    fn video_menus_follow_the_keyboard_profile() {
+        use olo_protocol::{KeyboardProfile, Keys, Platform, app_keys, shortcuts};
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Trip.mp4");
+        video_fixture(&path);
+        let window = open(path, false);
+        loaded(&window, "Trip.mp4");
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, cx| tx.send(d.menus(cx)).unwrap());
+        let menus = rx.recv_timeout(HANG_GUARD).unwrap();
+        window.close();
+
+        let keys = |command: &str, profile: &KeyboardProfile| {
+            let item = menus.iter().find_map(|m| m.find_action(command)).expect(command);
+            let entry = app_keys::app_key(APP_ID, item.keyed_as.unwrap_or(&item.command)).expect(command);
+            shortcuts::working_keys(entry.id, profile)
+        };
+        for (platform, modifier) in [(Platform::Mac, "Cmd"), (Platform::Windows, "Ctrl"), (Platform::Beos, "Alt")] {
+            let profile = KeyboardProfile::builtin(platform);
+            for (command, key) in [("edit-video", "E"), ("trim", "T"), ("video-actual", "0"), ("video-fit", "9"), ("video-fill", "Shift+9")] {
+                assert_eq!(keys(command, &profile), [format!("{modifier}+{key}").parse::<Keys>().unwrap()], "{platform:?} {command}");
+            }
+        }
+        let mut profile = KeyboardProfile::builtin(Platform::Windows);
+        profile.shortcuts.insert("viewer.zoom-100".into(), Vec::new());
+        profile.shortcuts.insert("viewer.zoom-fit".into(), vec!["Ctrl+F7".into()]);
+        assert!(keys("video-actual", &profile).is_empty());
+        assert_eq!(keys("video-fit", &profile), ["Ctrl+F7".parse::<Keys>().unwrap()]);
+    }
+
+    #[test]
+    fn video_menus_take_two_step_shortcuts_only_when_enabled() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Trip.mp4");
+        video_fixture(&path);
+        let window = open(path, false);
+        loaded(&window, "Trip.mp4");
+        olo_kit::lint::until_drawn(&window, "video duration", |d, cx| matches!(&d.content, Content::Other(p) if p.read(cx).duration().is_some_and(|n| n > 1.0)));
+
+        // On a second press the server invokes the profile command.
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, cx| {
+            d.run("video-fill", cx);
+            let fit = d.command("zoom-fit", cx) && matches!(&d.content, Content::Other(p) if p.read(cx).video_zoom() == VideoZoom::Fit);
+            let actual = d.command("zoom-100", cx) && matches!(&d.content, Content::Other(p) if p.read(cx).video_zoom() == VideoZoom::Actual);
+            d.run("trim", cx);
+            let blocked = !menu_enabled(d, cx, "edit-video") && !d.command("toggle-video-edit", cx) && !d.opening_video;
+            d.run("trim-cancel", cx);
+            tx.send((fit, actual, blocked)).unwrap();
+        });
+        let player = rx.recv_timeout(HANG_GUARD).unwrap();
+
+        edit_video(&window);
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, cx| {
+            let menus = d.menus(cx);
+            let blocked = !d.command("cut", cx) && !d.command("undo", cx);
+            let marked = d.command("crop", cx) && menu_enabled(d, cx, "edit-cut");
+            let cut = d.command("cut", cx) && !menu_enabled(d, cx, "edit-cut");
+            let undo = d.command("undo", cx) && menu_enabled(d, cx, "edit-redo");
+            let redo = d.command("redo", cx) && !menu_enabled(d, cx, "edit-redo");
+            d.command("undo", cx);
+            d.command("undo", cx);
+            let done = d.command("toggle-video-edit", cx) && d.video_edit.is_none();
+            tx.send((menus, [blocked, marked, cut, undo, redo, done])).unwrap();
+        });
+        let (menus, actions) = rx.recv_timeout(HANG_GUARD).unwrap();
+        window.close();
+        assert_eq!(player, (true, true, true), "Fit, Actual Size and Edit while trimming");
+        assert_eq!(actions, [true; 6], "disabled commands, Add Mark, Cut, Undo, Redo and Done Editing");
+        for (command, id) in
+            [("edit-undo", "app.undo"), ("edit-redo", "app.redo"), ("edit-cut", "app.cut"), ("edit-add-mark", "viewer.crop"), ("edit-export", "viewer.export"), ("edit-done", "viewer.edit-video")]
+        {
+            let item = menus.iter().find_map(|m| m.find_action(command)).expect(command);
+            let entry = olo_protocol::app_keys::app_key(APP_ID, item.keyed_as.unwrap_or(&item.command)).expect(command);
+            assert_eq!(entry.id, id, "{command}");
+        }
     }
 
     #[test]

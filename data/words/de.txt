@@ -1223,6 +1223,96 @@ Agenteneinstellungen
 Agent Settings on “{}”
 Agenteneinstellungen auf „{}“
 
+Merge
+Zusammenführen
+
+Remembered
+Gemerkt
+
+Differs
+Anders
+
+Same
+Identisch
+
+Checking “{}”…
+„{}“ wird geprüft …
+
+Comparing agent settings…
+Agenteneinstellungen werden verglichen…
+
+Updating “{}”…
+„{}“ wird aktualisiert…
+
+Applying settings…
+Einstellungen werden angewendet…
+
+Same as this computer
+Wie auf diesem Computer
+
+{}, {} decided
+{}, davon {} entschieden
+
+{} same
+{} gleich
+
+Same as this computer.
+Wie auf diesem Computer.
+
+Merge {}
+{} zusammenführen
+
+Skip {}
+{} überspringen
+
+Nothing to review
+Nichts zu prüfen
+
+Settings that exist only on {} are left alone.
+Einstellungen, die nur auf {} vorhanden sind, bleiben unverändert.
+
+Remember
+Merken
+
+Checking differences…
+Unterschiede werden geprüft…
+
+{} selected:
+{} ausgewählt:
+
+Remember choice
+Auswahl merken
+
+Both versions
+Beide Versionen
+
+Skipped. This setting won’t be copied to {}.
+Übersprungen. Diese Einstellung wird nicht nach {} kopiert.
+
+Result on {}
+Ergebnis auf {}
+
+Not on {} yet.
+Noch nicht auf {}.
+
+No remembered choices for this host.
+Für diesen Host ist keine Auswahl gespeichert.
+
+Forget All
+Alle vergessen
+
+Remembered choices apply without asking. Forget one to be asked again.
+Gemerkte Entscheidungen gelten ohne Rückfrage. Zum erneuten Nachfragen wählen Sie „Vergessen“.
+
+Remembered ({})
+Gemerkt ({})
+
+Changes
+Änderungen
+
+Save Choices
+Auswahl sichern
+
 Agent Settings…
 Agenteneinstellungen…
 
@@ -1594,6 +1684,66 @@ Immer auf Arbeitsfläche öffnen
 
 Always Open on Workspace {}
 Immer auf Arbeitsfläche {} öffnen
+
+Lock to Slot
+Auf Bereich festlegen
+
+Unlock from {}
+„{}“ freigeben
+
+Always Open as Main
+Immer als Hauptfenster öffnen
+
+Always Open Where It Is
+Immer an dieser Stelle öffnen
+
+Always Open in Left Half
+Immer in der linken Hälfte öffnen
+
+Always Open in Right Half
+Immer in der rechten Hälfte öffnen
+
+Always Open in Top Half
+Immer in der oberen Hälfte öffnen
+
+Always Open in Bottom Half
+Immer in der unteren Hälfte öffnen
+
+Always Open in Top Left Quarter
+Immer im oberen linken Viertel öffnen
+
+Always Open in Top Right Quarter
+Immer im oberen rechten Viertel öffnen
+
+Always Open in Bottom Left Quarter
+Immer im unteren linken Viertel öffnen
+
+Always Open in Bottom Right Quarter
+Immer im unteren rechten Viertel öffnen
+
+Always Open in Left Third
+Immer im linken Drittel öffnen
+
+Always Open in Center Third
+Immer im mittleren Drittel öffnen
+
+Always Open in Right Third
+Immer im rechten Drittel öffnen
+
+Always Open in Left Two Thirds
+Immer in den linken zwei Dritteln öffnen
+
+Always Open in Center Two Thirds
+Immer in den mittleren zwei Dritteln öffnen
+
+Always Open in Right Two Thirds
+Immer in den rechten zwei Dritteln öffnen
+
+Always Open in Top Two Thirds
+Immer in den oberen zwei Dritteln öffnen
+
+Always Open in Bottom Two Thirds
+Immer in den unteren zwei Dritteln öffnen
 
 Always Right
 Immer rechts
@@ -2688,6 +2838,30 @@ Rückschritt
 Backup
 Backup
 
+The backup service there answered more than expected.
+Die Antwort des Backup-Dienstes auf diesem Host war zu lang.
+
+The backup service there didn’t answer.
+Der Backup-Dienst auf diesem Host hat nicht geantwortet.
+
+The backup service there answered something unexpected.
+Der Backup-Dienst auf diesem Host hat unerwartet geantwortet.
+
+Olo has no backup service for that host.
+Olo hat keinen Backup-Dienst für diesen Host.
+
+Olo has no backup service for {}.
+Olo hat keinen Backup-Dienst für {}.
+
+The backup service couldn’t be put there: {}
+Der Backup-Dienst konnte auf diesem Host nicht installiert werden ({}).
+
+The backup service couldn’t be started there: {}
+Der Backup-Dienst konnte auf diesem Host nicht gestartet werden ({}).
+
+The backup service couldn’t be started: {}
+Der Backup-Dienst konnte nicht gestartet werden ({}).
+
 Saved “{}”, sealed.
 „{}“ wurde verschlüsselt gespeichert.
 
@@ -2731,6 +2905,36 @@ Sicherung angehalten
 
 Backups
 Backups
+
+Backups on “{}” couldn’t be checked: {}
+Backups auf „{}“ konnten nicht geprüft werden ({}).
+
+Backups aren’t set up on “{}”. Click to set them up.
+Auf „{}“ sind keine Backups eingerichtet. Klicken Sie hier, um sie einzurichten.
+
+Backup service on “{}” is stopped. Click to open Backups.
+Der Backup-Dienst auf „{}“ ist gestoppt. Klicken Sie hier, um Backups zu öffnen.
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+Auf „{}“ sind noch keine Backups eingerichtet. Klicken Sie hier, um Backups zu öffnen.
+
+Backups on “{}” are paused. Click to open Backups.
+Die Backups auf „{}“ sind pausiert. Klicken Sie hier, um Backups zu öffnen.
+
+Backing up “{}” ({}). Click to open Backups.
+„{}“ wird gesichert ({}). Klicken Sie hier, um Backups zu öffnen.
+
+Backing up “{}”… Click to open Backups.
+„{}“ wird gesichert… Klicken Sie hier, um Backups zu öffnen.
+
+Backups on “{}” had an error: {}. Click to open Backups.
+Fehler bei der Sicherung auf „{}“ ({}). Klicken Sie hier, um Backups zu öffnen.
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+Backups auf „{}“ sind aktiv. Letzte Sicherung {}. Klicken Sie hier, um Backups zu öffnen.
+
+Backups active on “{}” ({}). Click to open Backups.
+Backups auf „{}“ sind aktiv ({}). Klicken Sie hier, um Backups zu öffnen.
 
 Backups Kept
 Aufbewahrte Backups
@@ -3437,6 +3641,38 @@ Prüfen
 Check Again
 Erneut prüfen
 
+{n} remembered choices
+one: {n} gemerkte Entscheidung
+other: {n} gemerkte Entscheidungen
+
+{n} settings checked
+one: {n} Einstellung geprüft
+other: {n} Einstellungen geprüft
+
+{n} settings differ from this computer
+one: {n} Einstellung weicht von diesem Computer ab
+other: {n} Einstellungen weichen von diesem Computer ab
+
+{n} conflicts
+one: {n} Konflikt
+other: {n} Konflikte
+
+{n} remembered
+one: {n} Auswahl gemerkt
+other: {n} Auswahlen gemerkt
+
+Remember {n} choices
+one: {n} Entscheidung merken
+other: {n} Entscheidungen merken
+
+Remembered {n} new choices
+one: {n} neue Entscheidung gemerkt
+other: {n} neue Entscheidungen gemerkt
+
+Updated {n} files
+one: {n} Datei aktualisiert
+other: {n} Dateien aktualisiert
+
 Check Health
 Zustand prüfen
 
@@ -4117,6 +4353,30 @@ Befehl
 
 Command Center: unlock terminal
 Command Center: Terminal entsperren
+
+Search the web
+Im Web suchen
+
+Ask AI
+KI fragen
+
+Type a web search after {}
+Suchbegriff für das Web nach {} eingeben
+
+Type a question for AI after {}
+Frage an die KI nach {} eingeben
+
+Search the web for “{}”
+Im Web nach „{}“ suchen
+
+Web browser
+Webbrowser
+
+Ask “{}”
+„{}“ fragen
+
+Press Return to ask the model in {}
+Mit Return das Modell aus {} fragen
 
 Command Palette
 Befehlspalette
@@ -5264,6 +5524,33 @@ Termin löschen
 Delete Item
 Objekt löschen
 
+Delete Items
+Objekte löschen
+
+Delete {n} Items
+one: {n} Objekt löschen
+other: {n} Objekte löschen
+
+Merge {n} Items…
+one: {n} Objekt zusammenführen …
+other: {n} Objekte zusammenführen …
+
+Delete {n} Items…
+one: {n} Objekt löschen …
+other: {n} Objekte löschen …
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+one: {n} Objekt löschen? Mit {} können Sie die Löschung widerrufen, bis sich Passwords sperrt.
+other: {n} Objekte löschen? Mit {} können Sie die Löschung widerrufen, bis sich Passwords sperrt.
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+one: {n} Objekt endgültig löschen? Mindestens ein Objekt enthält eine Datei. Sie können diesen Löschvorgang nicht widerrufen.
+other: {n} Objekte endgültig löschen? Mindestens ein Objekt enthält eine Datei. Sie können diesen Löschvorgang nicht widerrufen.
+
+Deleted {n} items.
+one: {n} Objekt gelöscht.
+other: {n} Objekte gelöscht.
+
 Delete List
 Liste löschen
 
@@ -6318,6 +6605,15 @@ Repository bearbeiten
 Edit Video…
 Video bearbeiten …
 
+Start or Finish Editing a Video
+Videobearbeitung starten oder beenden
+
+Crop Image or Add Mark
+Bild zuschneiden oder Markierung hinzufügen
+
+Export Flattened PDF or Video
+Reduziertes PDF oder Video exportieren
+
 Edit the event
 Termin bearbeiten
 
@@ -6375,6 +6671,9 @@ E-Mail:
 Emoji
 Emoji
 
+Color emoji aren’t installed, so some can’t be shown.
+Farb-Emojis fehlen. Einige Emojis sind nicht sichtbar.
+
 Emoji & symbols
 Emoji & Symbole
 
@@ -6392,6 +6691,75 @@ Sammler leeren
 
 Emptying the Trash
 Papierkorb wird geleert
+
+Preparing…
+Wird vorbereitet…
+
+Saved {} to {}
+{} in {} gesichert
+
+Saving {} to {}
+{} in {} sichern
+
+Copied {} to {}
+{} nach {} kopiert
+
+Copying {} to {}
+{} nach {} kopieren
+
+Copied {}
+{} kopiert
+
+Copying {}
+{} kopieren
+
+Moved {} to {}
+{} nach {} verschoben
+
+Moving {} to {}
+{} nach {} verschieben
+
+Moved {}
+{} verschoben
+
+Moving {}
+{} verschieben
+
+Duplicated {}
+{} dupliziert
+
+Duplicating {}
+{} duplizieren
+
+Moved {} to the Trash
+{} in den Papierkorb gelegt
+
+Restored {}
+{} wiederhergestellt
+
+Restoring {}
+{} wiederherstellen
+
+Emptied the Trash
+Papierkorb geleert
+
+Deleted {}
+{} gelöscht
+
+Put {} back
+{} zurückgelegt
+
+Compressed {} ({})
+{} komprimiert ({})
+
+Compressing {} ({})
+{} komprimieren ({})
+
+Extracted {}
+{} entpackt
+
+Extracting {}
+{} entpacken
 
 Enable Screen Saver
 Bildschirmschoner einschalten
@@ -8752,7 +9120,7 @@ Missing )
 „)“ fehlt
 
 Unexpected “{}”
-Unerwartetes Zeichen „{}“
+„{}“ nicht erwartet
 
 Indent Less
 Einzug verkleinern
@@ -11854,6 +12222,18 @@ Token Manager öffnen …
 Open Transition Wizard…
 Umstiegsassistent öffnen …
 
+Weak SSH key used: {}
+Schwacher SSH-Schlüssel verwendet ({})
+
+Legacy Crypto
+Veraltete Kryptografie
+
+Transition Wizard
+Umstiegsassistent
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+Öffnen Sie in Olo Doctor den Umstiegsassistenten für Post-Quanten-Kryptografie, um einen Ed25519-Ersatzschlüssel zu erzeugen.
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Verwalten Sie seine Konten und seinen Dienst in seinem Fenster. „Vom Desktop synchronisieren …“ dort bringt Ihre hinüber.
 
@@ -12417,6 +12797,30 @@ Nach {} umgezogen, dessen Token Manager diese Anmeldung jetzt hält. Um das Kont
 
 Moved “{}” to the Archive.
 „{}“ ins Archiv verschoben.
+
+Archive {n} Items
+one: {n} Objekt archivieren
+other: {n} Objekte archivieren
+
+Unarchive {n} Items
+one: {n} Objekt aus dem Archiv holen
+other: {n} Objekte aus dem Archiv holen
+
+Move {n} Items to {}
+one: {n} Objekt nach „{}“ verschieben
+other: {n} Objekte nach „{}“ verschieben
+
+Moved {n} items to the Archive.
+one: {n} Objekt ins Archiv verschoben.
+other: {n} Objekte ins Archiv verschoben.
+
+Restored {n} items from the Archive.
+one: {n} Objekt aus dem Archiv wiederhergestellt.
+other: {n} Objekte aus dem Archiv wiederhergestellt.
+
+Moved {n} items to {}.
+one: {n} Objekt nach „{}“ verschoben.
+other: {n} Objekte nach „{}“ verschoben.
 
 Move…
 Umziehen …
@@ -14875,6 +15279,12 @@ Mitteilungen öffnen
 Open Olo Doctor
 Olo Doctor öffnen
 
+The laptop’s controller is flooding the system
+Der Laptop-Controller meldet zu viele Ereignisse
+
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
+Die Helligkeitstasten und das Laden des Akkus funktionieren möglicherweise erst wieder, wenn Sie den Computer ganz ausschalten und wieder einschalten. Mehr dazu in Olo Doctor.
+
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor konnte das Hilfsprogramm für Administratoraufgaben nicht starten.
 
@@ -15015,6 +15425,12 @@ In Olo Rex Client öffnen
 
 Open in Terminal
 Im Terminal öffnen
+
+Calculator
+Rechner
+
+Web
+Web
 
 Open in Tracker
 In Tracker öffnen
@@ -16861,6 +17277,16 @@ Token Manager von {} entfernen? Sein Dienst wird beendet, und Claude Code und Co
 Remove Worktree…
 Worktree entfernen …
 
+Remove the worktree “{}”?
+Worktree „{}“ entfernen?
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal löscht den Ordner „{}“. Der Branch bleibt erhalten.
+
+You’ll lose uncommitted changes to {n} items.
+one: Die Änderungen an {n} Objekt sind in keinem Commit enthalten und gehen verloren.
+other: Die Änderungen an {n} Objekten sind in keinem Commit enthalten und gehen verloren.
+
 Remove brush
 brush entfernen
 
@@ -17132,6 +17558,15 @@ Bereichsgrößen zurücksetzen
 Reset Passwords
 Passwörter zurücksetzen
 
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+Alle Daten löschen, die Passwords auf diesem Computer speichert, und neu beginnen? Alle Objekte, noch nicht an 1Password gesendete Änderungen und die Kontoauswahl werden gelöscht. In 1Password ändert sich nichts. Das lässt sich nicht widerrufen.
+
+Erase and Start Again
+Löschen und neu beginnen
+
+Allow {} to restore “{}” from the Archive?
+{} erlauben, „{}“ aus dem Archiv wiederherzustellen?
+
 Reset Passwords…
 Passwörter zurücksetzen …
 
@@ -17234,6 +17669,36 @@ Ruhend: nichts Neues darauf
 Restore
 Wiederherstellen
 
+Restore Files on “{}”
+Dateien auf „{}“ wiederherstellen
+
+Restore Files
+Dateien wiederherstellen
+
+Restore destination
+Wiederherstellungsziel
+
+“{}” is already on {}. Replace it, or keep both?
+„{}“ ist auf {} schon vorhanden. Ersetzen oder beide behalten?
+
+{} of these are already on {}. Replace them, or keep both?
+{} davon sind auf {} schon vorhanden. Ersetzen oder beide Versionen behalten?
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client läuft nicht. Öffnen Sie ihn, um Backups auf diesem Host zu durchsuchen und wiederherzustellen.
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+Den Backup-Dienst und seine Zugangsdaten von {} entfernen? Vorhandene Backups in Google Drive bleiben erhalten.
+
+Folder path
+Ordnerpfad
+
+~/restored or /tmp/restore
+~/restored oder /tmp/restore
+
+~/projects or /etc
+~/projects oder /etc
+
 Restore Copy-on-Write on index.db
 Copy-on-Write für index.db wiederherstellen
 
@@ -17242,6 +17707,54 @@ Standard wiederherstellen
 
 Restore Files…
 Dateien wiederherstellen …
+
+Setting up backups on {}…
+Backups auf {} werden eingerichtet…
+
+Installing backup service on {}…
+Backup-Dienst wird auf {} installiert…
+
+Preparing {}’s Google Drive…
+Google Drive für {} wird vorbereitet…
+
+Connecting {} directly to Google Drive…
+{} wird direkt mit Google Drive verbunden…
+
+Disconnecting Google Drive…
+Verbindung zu Google Drive wird getrennt…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Die Verbindung zu Google Drive wurde getrennt. Vorhandene Backups in Drive bleiben erhalten.
+
+Saving encryption key in Passwords…
+Verschlüsselungsschlüssel wird in Passwords gesichert…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+Der Verschlüsselungsschlüssel wurde in Passwords als „DiskBackup Key“ gesichert.
+
+Starting backup service on {}…
+Backup-Dienst wird auf {} gestartet…
+
+Updating backup service on {}…
+Backup-Dienst wird auf {} aktualisiert…
+
+Backup service on {} is up to date.
+Der Backup-Dienst auf {} ist aktuell.
+
+Removing backup service from {}…
+Backup-Dienst wird von {} entfernt…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+Der Backup-Dienst wurde von {} entfernt. Vorhandene Backups in Google Drive bleiben erhalten.
+
+Opening backups…
+Backups werden geöffnet…
+
+No backups have finished yet.
+Noch kein Backup wurde abgeschlossen.
+
+Starting restore on host…
+Wiederherstellung auf dem Host wird gestartet…
 
 Resume Project
 Projekt fortsetzen
@@ -17260,6 +17773,12 @@ systemd-Lingering für {} wieder ausschalten
 
 Restored as {}.
 Als {} wiederhergestellt.
+
+Restored {} ({}) from {} as {}.
+{} ({}) aus der Sicherung „{}“ als {} wiederhergestellt.
+
+Restored {} ({}) from {} into {}.
+{} ({}) aus der Sicherung „{}“ in {} wiederhergestellt.
 
 Restored to off
 Wieder ausgeschaltet
@@ -17353,6 +17872,45 @@ Rex
 
 Rex Server
 Rex-Server
+
+Weak SSH host key on {}
+Schwacher SSH-Hostschlüssel auf {}
+
+Legacy Rex helper on {}
+Veraltetes Rex-Hilfsprogramm auf {}
+
+Weak SSH key used for {}
+Schwacher SSH-Schlüssel für {} verwendet
+
+Weak SSH encryption on {}
+Schwache SSH-Verschlüsselung auf {}
+
+Classical SSH encryption on {}
+Klassische SSH-Verschlüsselung auf {}
+
+128-bit SSH cipher on {}
+SSH-Verschlüsselung mit 128 Bit auf {}
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+Dieser Server weist sich mit einem veralteten Hostschlüssel ({}) aus. Die Verbindung wurde nicht blockiert.
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+Die Anmeldung erfolgte mit einem veralteten Schlüssel ({}). Die Verbindung wurde nicht blockiert.
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+Die Anmeldung bei {} erfolgte mit einem veralteten Schlüssel ({}). Die Verbindung wurde nicht blockiert.
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+Die Verbindung verwendet klassisches QUIC, da das Hilfsprogramm auf diesem Host noch nicht auf ML-KEM-1024 / ML-DSA-87 aktualisiert wurde. Die Verbindung wurde nicht blockiert.
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+Die Verbindung verwendet das klassische Verfahren {} und {} mit 128 Bit, da dieser Host weder das Post-Quanten-Verfahren ML-KEM noch 256-Bit-Verschlüsselung unterstützt. Die Verbindung wurde nicht blockiert.
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+Die Verbindung verwendet {} statt des Post-Quanten-Verfahrens ML-KEM. Dafür benötigt der entfernte Host OpenSSH 9.9 oder neuer. Die Verbindung wurde nicht blockiert.
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+Die Verbindung verwendet {}, da dieser Host keine 256-Bit-Verschlüsselung ausgehandelt hat. Die Verbindung wurde nicht blockiert.
 
 Rex Server on {}
 Rex-Server auf {}
@@ -19282,6 +19840,48 @@ Starten nach
 Start and Stop
 Start und Stopp
 
+Move to the start of the line
+Zum Zeilenanfang gehen
+
+Move to the end of the line
+Zum Zeilenende gehen
+
+Select to the start of the line
+Bis zum Zeilenanfang auswählen
+
+Select to the end of the line
+Bis zum Zeilenende auswählen
+
+Move to the start of the document
+Zum Dokumentanfang gehen
+
+Move to the end of the document
+Zum Dokumentende gehen
+
+Select to the start of the document
+Bis zum Dokumentanfang auswählen
+
+Select to the end of the document
+Bis zum Dokumentende auswählen
+
+Move a word back
+Ein Wort zurückgehen
+
+Move a word on
+Ein Wort vorgehen
+
+Select a word back
+Ein Wort rückwärts auswählen
+
+Select a word on
+Ein Wort vorwärts auswählen
+
+Delete to the start of the line
+Bis zum Zeilenanfang löschen
+
+Delete the word before
+Vorheriges Wort löschen
+
 Start or end of the document
 Dokumentanfang oder -ende
 
@@ -21137,6 +21737,15 @@ Das Telefon ist verbunden, antwortet aber nicht (vielleicht schläft es). Es wir
 
 The phone isn’t connected.
 Das Telefon ist nicht verbunden.
+
+Not sent
+Nicht gesendet
+
+Give Code
+Code weitergeben
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+Bluetooth ist mit „{}“ beschäftigt. Die Verbindung wird automatisch wiederhergestellt…
 
 The phone service isn’t running.
 Der Telefondienst läuft nicht.
@@ -24180,6 +24789,9 @@ Watchdog
 Weak Password
 Schwaches Passwort
 
+Signed in with a legacy {} key. Your connection was not blocked.
+Die Anmeldung erfolgte mit einem veralteten Schlüssel ({}). Die Verbindung wurde nicht blockiert.
+
 Weather
 Weather
 
@@ -25140,6 +25752,12 @@ Füllend zoomen
 
 Zoom to Fit
 Passend zoomen
+
+Zoom to 75%
+Auf 75 % zoomen
+
+Zoom to 50%
+Auf 50 % zoomen
 
 Zoom vertically
 Vertikal zoomen
@@ -28388,6 +29006,21 @@ Olo konnte die bisherigen Einstellungen für {} nicht wiederherstellen. Prüfen 
 {} is waiting for you
 {} wartet auf Sie
 
+In “{}”.
+In „{}“.
+
+In “{}”, in {}.
+In „{}“ im Ordner „{}“.
+
+Approved without asking
+Ohne Nachfrage genehmigt
+
+sudo said no
+sudo hat den Befehl abgelehnt
+
+{} (in “{}”)
+{} (in „{}“)
+
 {} is working: it gets this after its current step.
 {} arbeitet gerade: Es erhält dies nach seinem aktuellen Schritt.
 
@@ -29143,6 +29776,30 @@ Kontingent von {}
 
 {}, all day
 {}, ganztägig
+
+Add “{}”
+„{}“ hinzufügen
+
+New title
+Neuer Titel
+
+Was
+Bisher
+
+Where
+Wo
+
+Its calendar can’t be changed here.
+Dieser Kalender kann hier nicht geändert werden.
+
+Dismissed: nothing was changed.
+Verworfen. Es wurde nichts geändert.
+
+{} – {}, all day
+{} bis {}, ganztägig
+
+It couldn’t be written: {}.
+Der Eintrag konnte nicht gesichert werden ({}).
 
 {}, all disks
 {}, alle Laufwerke
@@ -31596,6 +32253,24 @@ Verbinden Sie zum Senden ein Konto unter Einstellungen ▸ Integrationen.
 
 Archive “{}”
 „{}“ archivieren
+
+Unarchive “{}”
+„{}“ aus dem Archiv holen
+
+Already in {}.
+Bereits in „{}“.
+
+Restored “{}” from the Archive.
+„{}“ aus dem Archiv wiederhergestellt.
+
+Moved “{}” to {}.
+„{}“ nach „{}“ verschoben.
+
+Undid {}.
+»{}« wurde widerrufen.
+
+Redid {}.
+»{}« wurde wiederholt.
 
 Ask about your mail
 Fragen zu Ihren E-Mails
@@ -35136,6 +35811,30 @@ Dieses Konto hat sich geändert. Mail hat den Vorschlag nicht umgesetzt.
 Back from snooze
 Erinnerung an die zurückgestellte Unterhaltung
 
+What needs my attention today?
+Was braucht heute meine Aufmerksamkeit?
+
+Summarize this conversation
+Diese Unterhaltung zusammenfassen
+
+What’s unread, in short?
+Was ist noch ungelesen? Bitte kurz zusammenfassen.
+
+Who’s waiting for a reply from me?
+Wer wartet auf eine Antwort von mir?
+
+Find my flight booking
+Meine Flugbuchung finden
+
+Draft a reply to this
+Eine Antwort darauf entwerfen
+
+Archive what’s been dealt with
+Erledigte Nachrichten archivieren
+
+Snooze the newsletters until the weekend
+Newsletter bis zum Wochenende zurückstellen
+
 Swiping
 Wischen
 
@@ -36322,6 +37021,9 @@ Schutz vor Tracking verwenden
 
 Use Strong Password
 Starkes Passwort verwenden
+
+24 characters
+24 Zeichen
 
 Use this field for your username on this site?
 Dieses Feld auf dieser Website für Ihren Benutzernamen verwenden?
@@ -40169,6 +40871,108 @@ other: {} von {n} Objekten
 Broken Link
 Defekter Link
 
+It points through links that lead round in a loop.
+Die Links verweisen im Kreis aufeinander.
+
+It’s no longer there.
+Dieser Link ist nicht mehr vorhanden.
+
+The item it points to can’t be reached.
+Das Ziel des Links ist nicht erreichbar.
+
+The item it points to is missing.
+Das Ziel des Links fehlt.
+
+The item it points to is missing: {}.
+Das Ziel des Links fehlt ({}).
+
+The item it points to, {}, can’t be reached.
+Das Ziel des Links ist nicht erreichbar ({}).
+
+The items they point to are missing or can’t be reached.
+Die Ziele der Links fehlen oder sind nicht erreichbar.
+
+The items they point to are missing.
+Die Ziele der Links fehlen.
+
+The link it points to points to an item that’s missing.
+Der Link verweist auf einen weiteren Link, dessen Ziel fehlt.
+
+The link it points to, {}, points to an item that’s missing.
+Der Link verweist auf den Link {}, dessen Ziel fehlt.
+
+You don’t have permission to open the item it points to, {}.
+Sie dürfen das Linkziel {} nicht öffnen.
+
+You don’t have permission to open the item it points to.
+Sie dürfen das Ziel des Links nicht öffnen.
+
+You don’t have permission to open the items they point to.
+Sie dürfen die Ziele der Links nicht öffnen.
+
+“{}” and {} other links can’t be opened.
+„{}“ und {} weitere Links können nicht geöffnet werden.
+
+“{}” and “{}” can’t be opened.
+„{}“ und „{}“ können nicht geöffnet werden.
+
+“{}” in {}
+„{}“ in {}
+
+This file can’t be read.
+Diese Datei kann nicht gelesen werden.
+
+This file is empty.
+Diese Datei ist leer.
+
+This file is no longer there.
+Diese Datei ist nicht mehr vorhanden.
+
+This image file is damaged and can’t be opened.
+Diese Bilddatei ist beschädigt und kann nicht geöffnet werden.
+
+This image is too big to show.
+Dieses Bild ist zu groß zum Anzeigen.
+
+This isn’t a file that can be shown.
+Dieses Objekt ist keine Datei, die angezeigt werden kann.
+
+This kind of image can’t be shown.
+Dieses Bildformat kann nicht angezeigt werden.
+
+You don’t have permission to open this file.
+Sie dürfen diese Datei nicht öffnen.
+
+This drawing can’t be read.
+Diese Zeichnung kann nicht gelesen werden.
+
+This drawing is damaged and can’t be opened.
+Diese Zeichnung ist beschädigt und kann nicht geöffnet werden.
+
+This drawing is empty.
+Diese Zeichnung ist leer.
+
+This drawing is too big to show.
+Diese Zeichnung ist zu groß zum Anzeigen.
+
+This font can’t be read.
+Diese Schrift kann nicht gelesen werden.
+
+This font is too big to show.
+Diese Schrift ist zu groß zum Anzeigen.
+
+Tracker couldn’t be asked to show “{}”: {}
+Die Anfrage an Tracker, „{}“ anzuzeigen, ist fehlgeschlagen: {}
+
+Year
+Jahr
+
+Genre
+Genre
+
+Format
+Format
+
 Downloading, {}
 Wird heruntergeladen, {}
 
@@ -41192,6 +41996,12 @@ Vor dem Ausschalten die Aufnahme beenden und das Video sichern?
 
 Screenshot can’t find the original file. It may have moved or changed.
 Bildschirmfoto findet die Originaldatei nicht. Sie wurde möglicherweise verschoben oder geändert.
+
+An encoder failed. Recording continued with {}.
+Ein Encoder ist ausgefallen. Die Aufnahme wurde mit {} fortgesetzt.
+
+The recording stopped early. The part recorded so far was saved.
+Die Aufnahme endete vorzeitig. Der bisher aufgenommene Teil wurde gesichert.
 
 Save changes to “{}” before logging out?
 Änderungen an „{}“ vor dem Abmelden sichern?
@@ -42299,6 +43109,27 @@ Ihre ~/.ssh/config legt den SSH-Schlüsselaustausch ohne Post-Quanten-Verfahren 
 
 “{}” couldn’t be put back: {}.
 „{}“ konnte nicht zurückgelegt werden: {}.
+
+Input/output error
+Ein-/Ausgabefehler
+
+Device or resource busy
+Gerät oder Ressource belegt
+
+Read-only file system
+Dateisystem ist schreibgeschützt
+
+No space left on device
+Kein Speicherplatz mehr auf dem Gerät
+
+The folder isn’t empty
+Der Ordner ist nicht leer
+
+No such file or folder
+Datei oder Ordner nicht gefunden
+
+Operation not permitted
+Vorgang nicht erlaubt
 
 “{}” couldn’t be removed: {}.
 „{}“ konnte nicht entfernt werden: {}.
@@ -46462,9 +47293,6 @@ Schrift wird geprüft …
 Checking {} items…
 {} Einträge werden geprüft …
 
-Checking “{}”…
-„{}“ wird geprüft …
-
 Choose Left
 Links wählen
 
@@ -47326,9 +48154,6 @@ SQLite konnte diese Zeile nicht eindeutig bestimmen.
 SQLite could not read the columns.
 SQLite konnte die Spalten nicht lesen.
 
-Same
-Identisch
-
 Sample text
 Beispieltext
 
@@ -47580,9 +48405,6 @@ Diese Datei ist schreibgeschützt. Speichern Sie mit „Speichern unter“ eine 
 
 This file no longer exists.
 Diese Datei gibt es nicht mehr.
-
-This font can’t be read.
-Diese Schrift lässt sich nicht lesen.
 
 This page has 768 objects. Delete one to add another.
 Diese Seite enthält 768 Objekte. Löschen Sie eines, um ein weiteres hinzuzufügen.
@@ -48024,9 +48846,6 @@ Titel ändern
 
 Changed regions
 Geänderte Bereiche
-
-Changes
-Änderungen
 
 Channel routing
 Kanalzuweisung
@@ -48937,9 +49756,6 @@ Für Excel dürfen Blattnamen höchstens 31 Zeichen enthalten. Vermeiden Sie eck
 Foreign key
 Fremdschlüssel
 
-Format
-Format
-
 Format Cells
 Zellen formatieren
 
@@ -49227,9 +50043,6 @@ Marken
 
 Master volume
 Gesamtlautstärke
-
-Merge
-Zusammenführen
 
 Merge Down
 Nach unten vereinen
@@ -52079,14 +52892,6 @@ Der Anmeldeserver lässt nur aufgeführte Konten zu. Diese Einträge werden zu /
 
 Set Up Account Items {}
 {} einrichten
-
-{n} remembered
-one: {n} Auswahl gemerkt
-other: {n} Auswahlen gemerkt
-
-{n} conflicts
-one: {n} Konflikt
-other: {n} Konflikte
 
 Their sessions will run as {}, with that account’s own files and rights.
 Die Sitzungen laufen unter {} mit den Dateien und Rechten dieses Kontos.

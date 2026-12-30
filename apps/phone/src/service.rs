@@ -175,6 +175,32 @@ fn unstick_backoff(tries: usize) -> u64 {
     UNSTICK_BACKOFF[tries.saturating_sub(1).min(UNSTICK_BACKOFF.len() - 1)]
 }
 
+fn message_note(name: &str, text: Option<&str>, code: bool) -> Note {
+    olo_kit::words::choose();
+    let mut note = Note::new(name).style(NoteStyle::Message).icon("phone").action("read", olo_kit::words::tr("Mark as Read")).reply(olo_kit::words::tr("Reply"));
+    note = note.body(text.unwrap_or_else(|| olo_kit::words::tr("New message")));
+    if code {
+        note = note.action("copy", olo_kit::words::tr("Copy Code"));
+    }
+    note
+}
+
+fn code_question(screen: &str, host: &str, from: &str) -> Note {
+    olo_kit::words::choose();
+    Note::new(olo_kit::tr!("Agent Screen “{}” is waiting for a code", screen))
+        .body(olo_kit::tr!("At {}. Give it the code from {}?", host, from))
+        .icon("phone")
+        .kind(olo_kit_base::notify::NoteKind::Important)
+        .sticky(true)
+        .action("give", olo_kit::words::tr("Give Code"))
+        .action("no", olo_kit::words::tr("Not Now"))
+}
+
+fn failed_reply_note(why: &str) -> Note {
+    olo_kit::words::choose();
+    Note::new(olo_kit::words::tr("Not sent")).body(olo_kit::words::of_said(why)).kind(olo_kit_base::notify::NoteKind::Error)
+}
+
 fn first_party(s: &str) -> &str {
     s.split(';').map(str::trim).find(|p| !p.is_empty()).unwrap_or("")
 }
@@ -2027,7 +2053,7 @@ impl Service {
                     self.keep_for_next_run();
                 }
                 if let (Err(why), Some(note)) = (&done, note) {
-                    self.notes.show(Some(note), Note::new("Not sent").body(why.clone()).kind(olo_kit_base::notify::NoteKind::Error));
+                    self.notes.show(Some(note), failed_reply_note(why));
                 }
                 if let Some(answer) = answer {
                     let _ = answer.send(Reply { ok: done.is_ok(), error: done.err(), ..Default::default() });
@@ -2268,12 +2294,7 @@ impl Service {
             self.next_code
         });
         if self.settings.notify == Notify::Messages {
-            olo_kit::words::choose();
-            let mut note = Note::new(thread.name.clone()).style(NoteStyle::Message).icon("phone").action("read", olo_kit::words::tr("Mark as Read")).reply(olo_kit::words::tr("Reply"));
-            note = note.body(if self.settings.show_text { message.text.clone() } else { olo_kit::words::tr("New message").into() });
-            if id.is_some() {
-                note = note.action("copy", "Copy Code");
-            }
+            let note = message_note(&thread.name, self.settings.show_text.then_some(message.text.as_str()), id.is_some());
             let key = thread.key.clone();
             let note_id = self.notes.show(None, note);
             self.remember(note_id, About::Message(key, id));
@@ -2309,7 +2330,7 @@ impl Service {
             }
             _ => {
                 if let Some(note) = note {
-                    self.notes.show(Some(note), Note::new("Not sent").body("The phone isn’t connected.").kind(olo_kit_base::notify::NoteKind::Error));
+                    self.notes.show(Some(note), failed_reply_note("The phone isn’t connected."));
                 }
                 refuse("The phone isn’t connected.", answer);
             }
@@ -2630,15 +2651,7 @@ impl Service {
             How::Fill => self.send_code(id, browser, &tab, true),
             How::Ask => {
                 let screen = with_screens[i].0.clone().unwrap_or_default();
-                let from = c.from.clone();
-                olo_kit::words::choose();
-                let note = Note::new(olo_kit::tr!("Agent Screen “{}” is waiting for a code", screen))
-                    .body(olo_kit::tr!("At {}. Give it the code from {}?", tab.host, from))
-                    .icon("phone")
-                    .kind(olo_kit_base::notify::NoteKind::Important)
-                    .sticky(true)
-                    .action("give", "Give Code")
-                    .action("no", "Not Now");
+                let note = code_question(&screen, &tab.host, &c.from);
                 let note_id = self.notes.show(None, note);
                 self.remember(note_id, About::Agent(id));
                 if let Some(c) = self.codes.iter_mut().find(|c| c.id == id) {
@@ -2777,7 +2790,7 @@ impl Service {
             self.held = held;
             for h in late {
                 if let Some(note) = h.note {
-                    self.notes.show(Some(note), Note::new("Not sent").body("The phone isn’t connected.").kind(olo_kit_base::notify::NoteKind::Error));
+                    self.notes.show(Some(note), failed_reply_note("The phone isn’t connected."));
                 }
                 if let Some(answer) = h.answer {
                     let _ = answer.send(Reply { ok: false, error: Some(olo_kit::words::en("The phone isn’t connected.").into()), ..Default::default() });
@@ -3048,6 +3061,27 @@ fn serve(tx: mpsc::Sender<Ev>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn phone_banners_keep_names_messages_and_actions_in_german() {
+        crate::test_language::in_locale("de", "UTC", &[("OLO_SOCKET", "/dev/null")], || {
+            let note = super::message_note("O'Neil", Some("Open"), true);
+            assert_eq!(note.summary, "O'Neil");
+            assert_eq!(note.body, "Open");
+            assert_eq!(note.actions, [("read".to_owned(), "Als gelesen markieren".to_owned()), ("copy".to_owned(), "Code kopieren".to_owned())]);
+            let ask = super::code_question("Screen 2", "example.invalid", "O'Neil");
+            assert_eq!(ask.summary, "Agenten-Bildschirm „Screen 2“ wartet auf einen Code");
+            assert_eq!(ask.body, "Bei example.invalid. Ihm den Code von O'Neil geben?");
+            assert_eq!(ask.actions, [("give".to_owned(), "Code weitergeben".to_owned()), ("no".to_owned(), "Nicht jetzt".to_owned())]);
+            let failure = super::failed_reply_note("The phone isn’t connected.");
+            assert_eq!(failure.summary, "Nicht gesendet");
+            assert_eq!(failure.body, "Das Telefon ist nicht verbunden.");
+            assert_eq!(super::failed_reply_note("OBEX 0x53").body, "OBEX 0x53");
+            let busy = super::no_channel_says("O'Neil", "", true, true, 0, false);
+            assert_eq!(busy, "Bluetooth is busy with “O'Neil”. Reconnecting automatically…");
+            assert_eq!(olo_kit::words::of_said(&busy), "Bluetooth ist mit „O'Neil“ beschäftigt. Die Verbindung wird automatisch wiederhergestellt…");
+        });
+    }
+
     #[test]
     #[ignore]
     fn history_fix1_phone_log_child() {

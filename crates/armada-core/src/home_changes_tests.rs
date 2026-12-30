@@ -2957,6 +2957,9 @@ fn emptying_takes_what_an_earlier_removal_left() {
         let said = s.change(3, &FolderAsk::EmptyTrash { id: 3, only: stuck.then(|| vec![receipts[0].trashed()]) });
         drop(watched);
         let FolderSaid::Done { removed, stopped, .. } = said else { panic!("{said:?}") };
+        if stuck {
+            assert_eq!(serde_json::to_value(&stopped).unwrap()["removal"], serde_json::json!({"name":"left", "errno":libc::EIO}));
+        }
         ends.push((removed, stopped.map(|why| (why.code, why.words)), names(&trash)));
     }
     let clear = ["files", "info"].map(str::to_owned).to_vec();
@@ -3931,6 +3934,16 @@ fn emptying_leaves_a_folder_that_cannot_have_its_mode_yet() {
     drop(watched);
     let FolderSaid::Done { removed, stopped, .. } = &said else { panic!("{said:?}") };
     assert_eq!((*removed, stopped.as_ref().map(|why| why.words.as_str())), (1, Some("“locked” couldn’t be removed: Input/output error (os error 5).")));
+    let wire = serde_json::to_value(stopped).unwrap();
+    assert_eq!(wire["removal"], serde_json::json!({"name":"locked", "errno":libc::EIO}));
+    #[derive(serde::Deserialize)]
+    struct PreviousStop {
+        code: String,
+        words: String,
+    }
+    let old: PreviousStop = serde_json::from_value(wire).unwrap();
+    assert_eq!(old.code, "failed");
+    assert_eq!(old.words, "“locked” couldn’t be removed: Input/output error (os error 5).");
     super::upload::recover(&eng);
     assert_eq!((names(&trash.join("files")), std::fs::metadata(&locked).unwrap().mode() & 0o777, names(&trash).len()), (vec!["locked".to_owned()], 0o500, 2));
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();

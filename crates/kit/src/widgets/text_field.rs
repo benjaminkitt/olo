@@ -1434,7 +1434,12 @@ impl TextField {
     fn key_down(&mut self, e: &KeyDownEvent, cx: &mut Cx<Self>) {
         let key = chord(e);
         let area = self.multiline;
+        // A terminal gets the same Ctrl+Shift+Z for Undo and Redo.
+        // The matching compositor event carries the physical modifiers.
+        // Leave shortcuts with an extra Control to the window.
         match key.as_str() {
+            "ctrl-a" | "ctrl-c" | "ctrl-x" | "ctrl-v" | "ctrl-z" | "ctrl-y" if matches!(cx.terminal_command_modifiers(), Some((true, _))) => return,
+            "ctrl-z" if cx.terminal_command_modifiers() == Some((false, true)) => self.redo(cx),
             "backspace" | "shift-backspace" => self.backspace(cx),
             "delete" => self.delete(cx),
             "ctrl-backspace" | "alt-backspace" => self.delete_word_left(cx),
@@ -1862,7 +1867,9 @@ impl TextField {
         // A long line scrolls from the left edge in every alignment.
         let left = match field.align {
             Align::Center if !over => bounds.center().x - line.width * 0.5,
-            Align::Right if !over => bounds.right() - line.width,
+            // The caret after the last character starts where the text
+            // ends. Leave its width inside the field, even on an empty line.
+            Align::Right if !over => bounds.right() - line.width - if focused { caret_w } else { px(0.) },
             _ => bounds.origin.x - scroll_x,
         };
         let left = style::snap_coord(g, left);
@@ -1943,9 +1950,8 @@ impl TextField {
                 }
             }
             if focused && selected.is_empty() && caret_on {
-                let x = style::snap_coord(g, left + line.x_for_index(caret));
-                let w = style::hairline(g);
-                style::fill_rect(g, Bounds { origin: point(x, top), size: size(w, height) }, style::c(palette.navigation_base));
+                let x = style::snap_coord(g, (left + line.x_for_index(caret)).min(bounds.right() - caret_w));
+                style::fill_rect(g, Bounds { origin: point(x, top), size: size(caret_w, height) }, style::c(palette.navigation_base));
             }
             // A tip gives the whole value unless the field holds a secret.
             if tip && !bare {

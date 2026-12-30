@@ -309,6 +309,7 @@ pub(super) struct Rows {
     projects: Vec<Row>,
     shown: usize,
     waiting: bool,
+    checking: bool,
     incomplete: bool,
     totals: [usize; 5],
     unfiltered: usize,
@@ -346,6 +347,7 @@ impl ArmadaApp {
             let host_key = |link| Key { host: id.clone(), tree: String::new(), link };
             let waiting = !older && !failed && (!book.live || book.host.reading);
             rows.waiting |= waiting;
+            rows.checking |= waiting && !self.host_waiting_for_network(id);
             rows.incomplete |= !book.live || book.host.reading;
             if let Some((link, why, detail, action)) = issue {
                 let mut r = Row::new(host_key(link), name.clone());
@@ -784,9 +786,8 @@ impl ArmadaApp {
             total += status.map_or(0, |(book, _)| book.projects.len());
             let (value, dot) = match status {
                 Some((_, true)) => (tr("Update required").to_owned(), olo_theme::Hue::Orange),
-                Some((book, _)) if book.live => {
-                    (olo_kit::words::count(book.projects.len() as u64, "1 project", "{n} projects"), olo_theme::Hue::Green)
-                }
+                Some((book, _)) if book.live => (olo_kit::words::count(book.projects.len() as u64, "1 project", "{n} projects"), olo_theme::Hue::Green),
+                _ if self.host_waiting_for_network(&host.id) => (tr("Waiting").to_owned(), olo_theme::Hue::Gray),
                 Some((book, _)) if book.failed || self.connections.unreachable(&host.id) => (tr("Disconnected").to_owned(), olo_theme::Hue::Red),
                 _ => (tr("Connecting…").to_owned(), olo_theme::Hue::Gray),
             };
@@ -888,6 +889,8 @@ impl ArmadaApp {
         let footer = shell::FOOTER;
         let gap = if short { m::TIGHT } else { m::SPACING };
         let queue = self.helm.view.page == Page::Needs;
+        // A local host can still be reporting while remote hosts wait.
+        let progress = if rows.waiting && !rows.checking { "Waiting for the network" } else { "Checking hosts…" };
         let count = rows.requests.len();
         self.helm.table.has_requests = count != 0;
         let folded = self.helm.view.folded || short;
@@ -898,7 +901,7 @@ impl ArmadaApp {
             let picked = rows.cards.len();
             rows.cards.retain(|c| !c.filtered);
             let empty = if rows.waiting {
-                ("Checking hosts…", "", None)
+                (progress, "", None)
             } else if let Some(k) = rows.problems.iter().find(|k| k.link == Link::Reconnect) {
                 ("Disconnected", "", Some(("Reconnect", Message::Open(k.clone()))))
             } else if total == 0 {
@@ -964,7 +967,7 @@ impl ArmadaApp {
             let empty = if self.config.hosts.is_empty() {
                 "Add a host to see its projects in Helm."
             } else if rows.incomplete {
-                "Checking hosts…"
+                progress
             } else if rows.unfiltered > 0 || self.helm.view.host.is_some() {
                 "No matching requests"
             } else {

@@ -1498,7 +1498,14 @@ impl Terminal {
             if let Some(menus) = self.menus(id) {
                 menu::menus_beginning(w, menus);
             }
-            menu::shortcut_command(w, k)
+            match menu::terminal_shortcut(w, k) {
+                Some(menu::TerminalShortcut::Command(command)) => Some(command),
+                Some(menu::TerminalShortcut::DisabledPair) => {
+                    w.capture_press(e);
+                    return;
+                }
+                None => None,
+            }
         } else {
             None
         };

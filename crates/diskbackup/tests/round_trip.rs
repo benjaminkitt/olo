@@ -48,6 +48,139 @@ fn listing(dir: &Path) -> Vec<(String, String)> {
     out
 }
 
+mod keep_both {
+    use std::{
+        io,
+        sync::{Mutex, atomic::Ordering::Relaxed},
+    };
+
+    use super::*;
+    use olo_diskbackup::{
+        Error, Snapshot,
+        restore::{RestoreMode, restore_beside},
+    };
+
+    // The source and store live in a private directory. A range read
+    // lets a new file appear while its snapshot contents are arriving.
+    type OnRead = Box<dyn FnOnce() -> io::Result<()> + Send>;
+    struct DuringRead {
+        store: LocalStore,
+        once: Mutex<Option<OnRead>>,
+    }
+
+    impl Store for DuringRead {
+        fn put(&self, name: &str, data: &[u8]) -> io::Result<()> {
+            self.store.put(name, data)
+        }
+        fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+            self.store.get(name)
+        }
+        fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+            if let Some(action) = self.once.lock().unwrap().take() {
+                action()?;
+            }
+            self.store.get_range(name, offset, len)
+        }
+        fn list(&self, dir: &str) -> io::Result<Vec<(String, u64)>> {
+            self.store.list(dir)
+        }
+        fn delete(&self, name: &str) -> io::Result<()> {
+            self.store.delete(name)
+        }
+        fn describe(&self) -> String {
+            self.store.describe()
+        }
+    }
+
+    fn fixture() -> (tempfile::TempDir, Arc<DuringRead>, Repo, Snapshot) {
+        let dir = test_dir::new("keep-both-");
+        let base = dir.path();
+        let source = base.join("home");
+        std::fs::create_dir_all(source.join("folder")).unwrap();
+        std::fs::write(source.join("folder/note.txt"), "snapshot").unwrap();
+        std::fs::write(source.join("folder/.note.txt.restoring"), "a real file").unwrap();
+        let locked = source.join("read-only");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("note.txt"), "private").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        std::os::unix::fs::symlink("folder/note.txt", source.join("link")).unwrap();
+        std::fs::create_dir(base.join("out")).unwrap();
+        let store = Arc::new(DuringRead { store: LocalStore::new(base.join("store")), once: Mutex::new(None) });
+        let mut repo = Repo::init(store.clone(), Key::generate(), Some(base.join("cache"))).unwrap();
+        let excludes = Excludes::new(&default_groups(), &[], &source);
+        let opts = Options { sources: sources::home(base, &source), excludes: &excludes, host: "private".into(), one_file_system: true };
+        let (_, snap) = backup(&mut repo, &opts, None, &AtomicBool::new(false), &Progress::default()).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, store, repo, snap)
+    }
+
+    #[test]
+    fn keep_both_preserves_edited_files_folders_and_links() {
+        let (dir, _, repo, snapshot) = fixture();
+        let source = dir.path().join("home");
+        let out = dir.path().join("out");
+        let copy = |from: &str, name: &str| restore_beside(&repo, &snapshot.tree, &source.join(from), &out.join(name), &AtomicBool::new(false), &Progress::default()).unwrap();
+        let file = copy("folder/note.txt", "copy.txt");
+        std::fs::write(&file, "edited").unwrap();
+        std::fs::write(out.join("copy 2.txt"), "another edit").unwrap();
+        let again = copy("folder/note.txt", "copy.txt");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "edited");
+        assert_eq!(std::fs::read_to_string(out.join("copy 2.txt")).unwrap(), "another edit");
+        assert_eq!(again, out.join("copy 3.txt"));
+        assert_eq!(std::fs::read_to_string(again).unwrap(), "snapshot");
+
+        let folder = copy("folder", "project");
+        std::fs::write(folder.join("note.txt"), "my change").unwrap();
+        let again = copy("folder", "project");
+        assert_eq!(std::fs::read_to_string(folder.join("note.txt")).unwrap(), "my change");
+        assert_eq!(again, out.join("project 2"));
+        assert_eq!(std::fs::read_to_string(again.join("note.txt")).unwrap(), "snapshot");
+        assert_eq!(std::fs::read_to_string(again.join(".note.txt.restoring")).unwrap(), "a real file");
+
+        std::os::unix::fs::symlink("absent", out.join("link")).unwrap();
+        let link = copy("link", "link");
+        assert_eq!(std::fs::read_link(out.join("link")).unwrap(), Path::new("absent"));
+        assert_eq!(link, out.join("link 2"));
+        assert_eq!(std::fs::read_link(link).unwrap(), Path::new("folder/note.txt"));
+        std::os::unix::fs::symlink("project", out.join("alias")).unwrap();
+        assert_eq!(copy("folder", "alias"), out.join("alias 2"));
+        assert_eq!(std::fs::read_to_string(folder.join("note.txt")).unwrap(), "my change");
+    }
+
+    #[test]
+    fn keep_both_handles_a_new_destination_mid_restore_and_cleans_up_on_failure() {
+        let (dir, store, repo, snapshot) = fixture();
+        let source = dir.path().join("home/folder/note.txt");
+        let out = dir.path().join("out");
+        let target = out.join("copy.txt");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let copy = || restore_beside(&repo, &snapshot.tree, &source, &target, &cancel, &Progress::default());
+        let new_file = target.clone();
+        *store.once.lock().unwrap() = Some(Box::new(move || std::fs::write(new_file, "arrived")));
+        let mut saved = target.clone();
+        RestoreMode::KeepBoth.restore(&repo, &snapshot.tree, &source, &mut saved, &cancel, &Progress::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "arrived");
+        assert_eq!(saved, out.join("copy 2.txt"));
+        assert_eq!(std::fs::read_to_string(saved).unwrap(), "snapshot");
+        let before = listing(&out);
+        // The complete read-only folder is staged before its name is
+        // refused. Its contents still have to be removed on failure.
+        let failure = restore_beside(&repo, &snapshot.tree, &dir.path().join("home/read-only"), &out.join("x".repeat(512)), &cancel, &Progress::default());
+        assert!(matches!(failure, Err(Error::Io(ref e)) if e.raw_os_error() == Some(libc::ENAMETOOLONG)));
+        assert_eq!(listing(&out), before, "a failed rename left a read-only staging folder");
+        *store.once.lock().unwrap() = Some(Box::new(|| Err(io::Error::other("read failed"))));
+        assert!(matches!(copy(), Err(Error::Io(_))));
+        assert_eq!(listing(&out), before, "an interrupted read left part of a restore behind");
+        let stop = cancel.clone();
+        *store.once.lock().unwrap() = Some(Box::new(move || {
+            stop.store(true, Relaxed);
+            Ok(())
+        }));
+        assert!(matches!(copy(), Err(Error::Cancelled)));
+        assert_eq!(listing(&out), before, "a cancelled restore left a file or staging folder");
+    }
+}
+
 #[test]
 fn back_up_change_back_up_restore_both() {
     let scratch = test_dir::new("main-");

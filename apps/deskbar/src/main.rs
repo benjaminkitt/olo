@@ -8161,6 +8161,10 @@ mod tests {
         for part in ["Sichert ~/Cancel", "1.234 von 4.567 Dateien", "1,60 GB von 8,00 GB", "20\u{a0}%"] {
             assert!(lines.iter().any(|(line, _)| line.contains(part)), "{part}: {lines:?}");
         }
+        olo_kit::words::set("fr");
+        let french = commands(&backup_menu(&Default::default()));
+        assert!(french.iter().any(|(line, _)| line.contains("1,60 Go sur 8,00 Go parcourus")), "{french:?}");
+
         // Where the sentence has the time's particle, the time hasn't one of its own.
         let last = Last { time: now_secs() as i64, error: Some(STOPPED.into()), ..Default::default() };
         State { pid: std::process::id(), last: Some(last), ..Default::default() }.save().unwrap();

@@ -9,7 +9,7 @@ use crate::{AnvilState, focus::PointerFocusTarget};
 #[cfg(feature = "udev")]
 use crate::udev::UdevData;
 #[cfg(feature = "udev")]
-use smithay::{backend::renderer::DebugFlags, input::tablet, reexports::wayland_server::Resource};
+use smithay::{backend::renderer::DebugFlags, input::tablet};
 
 use smithay::{
     backend::input::{
@@ -25,9 +25,12 @@ use smithay::{
         touch::{DownEvent, UpEvent},
     },
     output::Output,
-    reexports::{wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1, wayland_server::protocol::wl_pointer},
+    reexports::{
+        wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1,
+        wayland_server::{Resource, protocol::wl_pointer},
+    },
     utils::{Logical, Point, SERIAL_COUNTER as SCOUNTER, Serial, Transform},
-    wayland::{input_method::InputMethodSeat, keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat, shell::wlr_layer::Layer as WlrLayer},
+    wayland::{input_method::InputMethodSeat, keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat, seat::WaylandFocus, shell::wlr_layer::Layer as WlrLayer},
 };
 
 use smithay::backend::input::AbsolutePositionEvent;
@@ -56,10 +59,7 @@ use smithay::{
     },
     input::pointer::RelativeMotionEvent,
     reexports::wayland_server::DisplayHandle,
-    wayland::{
-        pointer_constraints::{PointerConstraint, with_pointer_constraint},
-        seat::WaylandFocus,
-    },
+    wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint},
 };
 
 impl<BackendData: Backend> AnvilState<BackendData> {

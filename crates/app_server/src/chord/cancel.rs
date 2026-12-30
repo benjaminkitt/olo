@@ -25,14 +25,24 @@ pub(crate) type Listener = std::sync::Mutex<Option<Weak<OloKeyCancelV1>>>;
 struct Cancel;
 
 pub(crate) fn init<B: Backend + 'static>(dh: &DisplayHandle) {
-    dh.create_global::<AnvilState<B>, OloKeyCancelV1, _>(1, Cancel);
+    dh.create_global::<AnvilState<B>, OloKeyCancelV1, _>(2, Cancel);
+}
+
+fn listener(surface: &WlSurface) -> Option<OloKeyCancelV1> {
+    let client = surface.client()?;
+    let state = client.get_data::<ClientState>()?;
+    let listener = state.key_cancel.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    listener?.upgrade().ok()
+}
+
+pub(crate) fn terminal_command(surface: &WlSurface, serial: u32, key: u32, held: olo_protocol::Chord) {
+    if let Some(receiver) = listener(surface).filter(|receiver| receiver.version() >= 2) {
+        receiver.terminal_command(surface, serial, key, held.ctrl.into(), held.shift.into());
+    }
 }
 
 pub(crate) fn send(surface: &WlSurface) {
-    let Some(client) = surface.client() else { return };
-    let Some(state) = client.get_data::<ClientState>() else { return };
-    let listener = state.key_cancel.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(receiver) = listener.and_then(|l| l.upgrade().ok()) {
+    if let Some(receiver) = listener(surface) {
         receiver.cancelled(surface);
     }
 }

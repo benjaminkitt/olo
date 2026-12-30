@@ -12,7 +12,7 @@ use std::{
     },
 };
 
-use olo_diskbackup::{Progress, Repo};
+use olo_diskbackup::{Progress, Repo, restore::RestoreMode};
 use olo_kit::{
     ClickEvent, Cx, Element, ParentElement as _, Styled as _, View, div, metrics as m, px, style, theme,
     widgets::{Button, Column, ColumnListView, ListModel, StringView, open_alert},
@@ -29,7 +29,7 @@ pub enum Done {
     /// A backup finished: its versions are read again.
     Reload,
     /// This version put back as that: the person said which.
-    Run(Version, PathBuf),
+    Run(RestoreMode, Version, PathBuf),
 }
 
 pub struct VersionsWindow {
@@ -71,9 +71,13 @@ fn open() -> Result<(Settings, Repo), String> {
 
 impl VersionsWindow {
     pub fn new(path: PathBuf, cx: &mut Cx<Self>) -> VersionsWindow {
-        let w = VersionsWindow { path, versions: Vec::new(), list: ListModel::new(false), status: ("Looking…".into(), false), restoring: None };
+        let w = Self::opening(path);
         w.reload(cx);
         w
+    }
+
+    fn opening(path: PathBuf) -> Self {
+        VersionsWindow { path, versions: Vec::new(), list: ListModel::new(false), status: (olo_kit::words::tr("Looking…").into(), false), restoring: None }
     }
 
     /// Its versions read again, on a worker.
@@ -96,7 +100,7 @@ impl VersionsWindow {
         }
         let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if self.path.symlink_metadata().is_err() {
-            return self.run(v, self.path.clone(), cx);
+            return self.run(RestoreMode::Replace, v, self.path.clone(), cx);
         }
         let beside = self.path.with_file_name(crate::restore::beside(&name, v.mtime / 1_000_000_000));
         let message =
@@ -104,8 +108,8 @@ impl VersionsWindow {
         let (to, here) = (cx.messenger(), self.path.clone());
         open_alert(cx, "Restore", "warning", &message, &["Cancel", "Keep Both", "Replace"], move |choice, _| {
             match choice {
-                Some(1) => to.send(Done::Run(v.clone(), beside.clone())),
-                Some(2) => to.send(Done::Run(v.clone(), here.clone())),
+                Some(1) => to.send(Done::Run(RestoreMode::KeepBoth, v.clone(), beside.clone())),
+                Some(2) => to.send(Done::Run(RestoreMode::Replace, v.clone(), here.clone())),
                 _ => false,
             };
         });
@@ -113,10 +117,10 @@ impl VersionsWindow {
 
     /// `v` put back as `to`, on a worker (a shared lock held, the index read
     /// again first); its progress every quarter second.
-    fn run(&mut self, v: Version, to: PathBuf, cx: &mut Cx<Self>) {
+    fn run(&mut self, mode: RestoreMode, v: Version, mut to: PathBuf, cx: &mut Cx<Self>) {
         let cancel = Arc::new(AtomicBool::new(false));
         self.restoring = Some(cancel.clone());
-        self.status = ("Restoring…".into(), false);
+        self.status = (olo_kit::words::tr("Restoring…").into(), false);
         cx.invalidate();
         let (proxy, from) = (cx.messenger(), self.path.clone());
         std::thread::spawn(move || {
@@ -135,7 +139,7 @@ impl VersionsWindow {
                     repo.refresh().map_err(|e| e.to_string())?;
                     let snaps = repo.snapshots().map_err(|e| e.to_string())?;
                     let (_, snap) = snaps.iter().find(|(id, _)| id.hex() == v.snapshot).ok_or("that snapshot isn’t kept any more")?;
-                    olo_diskbackup::restore(&repo, &snap.tree, &from, &to, &cancel, &progress).map_err(|e| e.to_string())
+                    mode.restore(&repo, &snap.tree, &from, &mut to, &cancel, &progress).map_err(|e| e.to_string())
                 })();
                 done.store(true, Relaxed);
                 reporter.thread().unpark();
@@ -144,7 +148,7 @@ impl VersionsWindow {
             let shown = to.display().to_string().replace(&target::home().display().to_string(), "~");
             let out = match r {
                 Ok(()) => Ok(olo_kit::tr!("Restored as {}.", shown)),
-                Err(e) if e == olo_diskbackup::Error::Cancelled.to_string() => Err("Stopped.".into()),
+                Err(e) if e == olo_diskbackup::Error::Cancelled.to_string() => Err(olo_kit::words::tr("Stopped.").into()),
                 Err(e) => Err(olo_kit::tr!("Couldn’t restore: {}.", olo_diskbackup_ui::words::service_error(&e.to_string()))),
             };
             proxy.send(Done::Restored(out));
@@ -181,7 +185,7 @@ impl View for VersionsWindow {
                 }
             }
             Done::Reload => return self.reload(cx),
-            Done::Run(v, to) => return self.run(v, to, cx),
+            Done::Run(mode, v, to) => return self.run(mode, v, to, cx),
             Done::Restored(r) => {
                 self.restoring = None;
                 self.status = match r {
@@ -207,7 +211,7 @@ impl View for VersionsWindow {
                 match cell.column {
                     0 => cell.text(g, if v.current { olo_kit::tr!("{} (there now)", when(v.mtime / 1_000_000_000)) } else { when(v.mtime / 1_000_000_000) }),
                     1 => cell.text(g, crate::restore::size(v.size)),
-                    _ => cell.text(g, if v.first == v.time { when(v.time) } else { format!("{} to {}", when(v.first), when(v.time)) }),
+                    _ => cell.text(g, if v.first == v.time { when(v.time) } else { olo_kit::tr!("{} to {}", when(v.first), when(v.time)) }),
                 }
             },
         )
@@ -230,4 +234,14 @@ impl View for VersionsWindow {
 pub fn options(path: &std::path::Path) -> olo_kit::WindowOptions {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     olo_kit::WindowOptions::new(olo_kit::tr!("Versions of {}", name), 600.0, 340.0).min_size(480.0, 240.0).keep_size("versions")
+}
+
+#[test]
+fn the_versions_window_looks_for_copies_in_the_desktop_language() {
+    crate::test_language::in_language("de", || {
+        let path = PathBuf::from("/example/Open");
+        let mut lint = olo_kit::lint::Lint::new();
+        let nodes = lint.tree_after(&options(&path), move |_| VersionsWindow::opening(path.clone()), |_, _| {});
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some("Suche …")));
+    });
 }

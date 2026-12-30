@@ -1237,6 +1237,96 @@ Agent Settings
 Agent Settings on “{}”
 Настройки агентов на «{}»
 
+Merge
+Объединить
+
+Remembered
+Сохранено
+
+Differs
+Различие
+
+Same
+Совпадает
+
+Checking “{}”…
+Проверка «{}»…
+
+Comparing agent settings…
+Сравнение настроек агентов…
+
+Updating “{}”…
+Обновление «{}»…
+
+Applying settings…
+Применение настроек…
+
+Same as this computer
+Как на этом компьютере
+
+{}, {} decided
+{}, решено {}
+
+{} same
+Совпадает {}
+
+Same as this computer.
+Как на этом компьютере.
+
+Merge {}
+Объединить {}
+
+Skip {}
+Пропустить {}
+
+Nothing to review
+Проверять нечего
+
+Settings that exist only on {} are left alone.
+Настройки, которые есть только на {}, не изменятся.
+
+Remember
+Запомнить
+
+Checking differences…
+Проверка различий…
+
+{} selected:
+Выбрано {}:
+
+Remember choice
+Запомнить выбор
+
+Both versions
+Обе версии
+
+Skipped. This setting won’t be copied to {}.
+Пропущено. Настройка не будет скопирована на {}.
+
+Result on {}
+Результат на {}
+
+Not on {} yet.
+На {} пока нет.
+
+No remembered choices for this host.
+Для этого хоста пока нет сохранённых решений.
+
+Forget All
+Забыть все
+
+Remembered choices apply without asking. Forget one to be asked again.
+Сохранённые решения применяются без подтверждения. Забудьте решение, чтобы вопрос появился снова.
+
+Remembered ({})
+Сохранено ({})
+
+Changes
+Изменения
+
+Save Choices
+Сохранить выбор
+
 Agent Settings…
 Настройки агентов…
 
@@ -1608,6 +1698,66 @@ Always Open on Workspace
 
 Always Open on Workspace {}
 Всегда открывать в рабочем пространстве {}
+
+Lock to Slot
+Закрепить в области
+
+Unlock from {}
+Снять закрепление в области «{}»
+
+Always Open as Main
+Всегда открывать как главное окно
+
+Always Open Where It Is
+Всегда открывать на этом месте
+
+Always Open in Left Half
+Всегда открывать в левой половине
+
+Always Open in Right Half
+Всегда открывать в правой половине
+
+Always Open in Top Half
+Всегда открывать в верхней половине
+
+Always Open in Bottom Half
+Всегда открывать в нижней половине
+
+Always Open in Top Left Quarter
+Всегда открывать в верхней левой четверти
+
+Always Open in Top Right Quarter
+Всегда открывать в верхней правой четверти
+
+Always Open in Bottom Left Quarter
+Всегда открывать в нижней левой четверти
+
+Always Open in Bottom Right Quarter
+Всегда открывать в нижней правой четверти
+
+Always Open in Left Third
+Всегда открывать в левой трети
+
+Always Open in Center Third
+Всегда открывать в средней трети
+
+Always Open in Right Third
+Всегда открывать в правой трети
+
+Always Open in Left Two Thirds
+Всегда открывать в левых двух третях
+
+Always Open in Center Two Thirds
+Всегда открывать в средних двух третях
+
+Always Open in Right Two Thirds
+Всегда открывать в правых двух третях
+
+Always Open in Top Two Thirds
+Всегда открывать в верхних двух третях
+
+Always Open in Bottom Two Thirds
+Всегда открывать в нижних двух третях
 
 Always Right
 Всегда справа
@@ -2716,6 +2866,30 @@ Backspace
 Backup
 Резервное копирование
 
+The backup service there answered more than expected.
+Служба резервного копирования на этом хосте прислала слишком длинный ответ.
+
+The backup service there didn’t answer.
+Служба резервного копирования на этом хосте не ответила.
+
+The backup service there answered something unexpected.
+Служба резервного копирования на этом хосте прислала неожиданный ответ.
+
+Olo has no backup service for that host.
+У Olo нет службы резервного копирования для этого хоста.
+
+Olo has no backup service for {}.
+У Olo нет службы резервного копирования для {}.
+
+The backup service couldn’t be put there: {}
+Не удалось установить службу резервного копирования на этом хосте ({}).
+
+The backup service couldn’t be started there: {}
+Не удалось запустить службу резервного копирования на этом хосте ({}).
+
+The backup service couldn’t be started: {}
+Не удалось запустить службу резервного копирования ({}).
+
 Saved “{}”, sealed.
 Файл «{}» сохранён в зашифрованном виде.
 
@@ -2763,6 +2937,36 @@ Backup stopped
 
 Backups
 Копии
+
+Backups on “{}” couldn’t be checked: {}
+Не удалось проверить резервные копии на «{}» ({}).
+
+Backups aren’t set up on “{}”. Click to set them up.
+На «{}» не настроено резервное копирование. Нажмите для настройки.
+
+Backup service on “{}” is stopped. Click to open Backups.
+Служба резервного копирования на «{}» остановлена. Нажмите, чтобы открыть «Копии».
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+На «{}» ещё не настроено резервное копирование. Нажмите, чтобы открыть «Копии».
+
+Backups on “{}” are paused. Click to open Backups.
+Резервное копирование на «{}» приостановлено. Нажмите, чтобы открыть «Копии».
+
+Backing up “{}” ({}). Click to open Backups.
+Создаётся резервная копия «{}» ({}). Нажмите, чтобы открыть «Копии».
+
+Backing up “{}”… Click to open Backups.
+Создаётся резервная копия «{}»… Нажмите, чтобы открыть «Копии».
+
+Backups on “{}” had an error: {}. Click to open Backups.
+Ошибка резервного копирования на «{}» ({}). Нажмите, чтобы открыть «Копии».
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+На «{}» включено резервное копирование. Последняя копия создана {}. Нажмите, чтобы открыть «Копии».
+
+Backups active on “{}” ({}). Click to open Backups.
+На «{}» включено резервное копирование ({}). Нажмите, чтобы открыть «Копии».
 
 Backups Kept
 Хранение копий
@@ -3475,6 +3679,54 @@ Check
 Check Again
 Проверить снова
 
+{n} remembered choices
+one: {n} сохранённое решение
+few: {n} сохранённых решения
+many: {n} сохранённых решений
+other: {n} сохранённого решения
+
+{n} settings checked
+one: Проверена {n} настройка
+few: Проверены {n} настройки
+many: Проверено {n} настроек
+other: Проверено {n} настройки
+
+{n} settings differ from this computer
+one: С этим компьютером не совпадает {n} настройка
+few: С этим компьютером не совпадают {n} настройки
+many: С этим компьютером не совпадают {n} настроек
+other: С этим компьютером не совпадают {n} настройки
+
+{n} conflicts
+one: {n} конфликт
+few: {n} конфликта
+many: {n} конфликтов
+other: {n} конфликта
+
+{n} remembered
+one: Сохранено решений: {n}
+few: Сохранено решений: {n}
+many: Сохранено решений: {n}
+other: Сохранено решений: {n}
+
+Remember {n} choices
+one: Запомнить {n} решение
+few: Запомнить {n} решения
+many: Запомнить {n} решений
+other: Запомнить {n} решения
+
+Remembered {n} new choices
+one: Сохранено {n} новое решение
+few: Сохранены {n} новых решения
+many: Сохранено {n} новых решений
+other: Сохранено {n} нового решения
+
+Updated {n} files
+one: Обновлён {n} файл
+few: Обновлены {n} файла
+many: Обновлено {n} файлов
+other: Обновлено {n} файла
+
 Check Health
 Проверить состояние
 
@@ -4173,6 +4425,30 @@ Command
 
 Command Center: unlock terminal
 Command Center: разблокируйте терминал
+
+Search the web
+Искать в интернете
+
+Ask AI
+Спросить ИИ
+
+Type a web search after {}
+Введите запрос для поиска в интернете после {}
+
+Type a question for AI after {}
+Введите вопрос для ИИ после {}
+
+Search the web for “{}”
+Искать «{}» в интернете
+
+Web browser
+Браузер
+
+Ask “{}”
+Спросить «{}»
+
+Press Return to ask the model in {}
+Нажмите Return, чтобы спросить модель из {}
 
 Command Palette
 Палитра команд
@@ -5332,6 +5608,45 @@ Delete Event
 Delete Item
 Удалить запись
 
+Delete Items
+Удалить записи
+
+Delete {n} Items
+one: Удалить {n} запись
+few: Удалить {n} записи
+many: Удалить {n} записей
+other: Удалить {n} записи
+
+Merge {n} Items…
+one: Объединить {n} элемент…
+few: Объединить {n} элемента…
+many: Объединить {n} элементов…
+other: Объединить {n} элемента…
+
+Delete {n} Items…
+one: Удалить {n} запись…
+few: Удалить {n} записи…
+many: Удалить {n} записей…
+other: Удалить {n} записи…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+one: Удалить {n} запись? До блокировки Passwords удаление можно отменить командой «{}».
+few: Удалить {n} записи? До блокировки Passwords удаление можно отменить командой «{}».
+many: Удалить {n} записей? До блокировки Passwords удаление можно отменить командой «{}».
+other: Удалить {n} записи? До блокировки Passwords удаление можно отменить командой «{}».
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+one: Удалить {n} запись навсегда? Как минимум в одной записи есть файл. Отменить удаление не удастся.
+few: Удалить {n} записи навсегда? Как минимум в одной записи есть файл. Отменить удаление не удастся.
+many: Удалить {n} записей навсегда? Как минимум в одной записи есть файл. Отменить удаление не удастся.
+other: Удалить {n} записи навсегда? Как минимум в одной записи есть файл. Отменить удаление не удастся.
+
+Deleted {n} items.
+one: Удалена {n} запись.
+few: Удалено {n} записи.
+many: Удалено {n} записей.
+other: Удалено {n} записи.
+
 Delete List
 Удалить список
 
@@ -6406,6 +6721,15 @@ Edit Repository
 Edit Video…
 Редактировать видео…
 
+Start or Finish Editing a Video
+Начать или завершить правку видео
+
+Crop Image or Add Mark
+Обрезать изображение или добавить метку
+
+Export Flattened PDF or Video
+Экспортировать PDF без слоёв или видео
+
 Edit the event
 Изменить событие
 
@@ -6463,6 +6787,9 @@ Email:
 Emoji
 Эмодзи
 
+Color emoji aren’t installed, so some can’t be shown.
+Без цветных эмодзи видны не все символы.
+
 Emoji & symbols
 Эмодзи и символы
 
@@ -6480,6 +6807,75 @@ Empty the Collector
 
 Emptying the Trash
 Очистка корзины
+
+Preparing…
+Подготовка…
+
+Saved {} to {}
+Сохранение {} в {} завершено
+
+Saving {} to {}
+Сохранение {} в {}
+
+Copied {} to {}
+Копирование {} в {} завершено
+
+Copying {} to {}
+Копирование {} в {}
+
+Copied {}
+Копирование {} завершено
+
+Copying {}
+Копирование {}
+
+Moved {} to {}
+Перемещение {} в {} завершено
+
+Moving {} to {}
+Перемещение {} в {}
+
+Moved {}
+Перемещение {} завершено
+
+Moving {}
+Перемещение {}
+
+Duplicated {}
+Дублирование {} завершено
+
+Duplicating {}
+Дублирование {}
+
+Moved {} to the Trash
+Перемещение {} в корзину завершено
+
+Restored {}
+Восстановление {} завершено
+
+Restoring {}
+Восстановление {}
+
+Emptied the Trash
+Корзина очищена
+
+Deleted {}
+Удаление {} завершено
+
+Put {} back
+Возврат {} на место завершён
+
+Compressed {} ({})
+Сжатие {} ({}) завершено
+
+Compressing {} ({})
+Сжатие {} ({})
+
+Extracted {}
+Распаковка {} завершена
+
+Extracting {}
+Распаковка {}
 
 Enable Screen Saver
 Включить заставку
@@ -12028,6 +12424,18 @@ Open Token Manager…
 Open Transition Wizard…
 Открыть помощник перехода…
 
+Weak SSH key used: {}
+Использован слабый ключ SSH ({})
+
+Legacy Crypto
+Устаревшая криптография
+
+Transition Wizard
+Помощник перехода
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+Откройте помощник перехода на постквантовую криптографию в Olo Doctor, чтобы создать ключ Ed25519 для замены.
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Управляйте его учётными записями и службой в его окне. «Синхронизировать с рабочего стола…» там переносит ваши.
 
@@ -12591,6 +12999,42 @@ Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {
 
 Moved “{}” to the Archive.
 Запись «{}» перенесена в архив.
+
+Archive {n} Items
+one: Архивировать {n} запись
+few: Архивировать {n} записи
+many: Архивировать {n} записей
+other: Архивировать {n} записи
+
+Unarchive {n} Items
+one: Вернуть {n} запись из архива
+few: Вернуть {n} записи из архива
+many: Вернуть {n} записей из архива
+other: Вернуть {n} записи
+
+Move {n} Items to {}
+one: Переместить {n} запись в «{}»
+few: Переместить {n} записи в «{}»
+many: Переместить {n} записей в «{}»
+other: Переместить {n} записи в «{}»
+
+Moved {n} items to the Archive.
+one: {n} запись перемещена в архив.
+few: {n} записи перемещены в архив.
+many: {n} записей перемещено в архив.
+other: {n} записи перемещено в архив.
+
+Restored {n} items from the Archive.
+one: {n} запись восстановлена из архива.
+few: {n} записи восстановлены из архива.
+many: {n} записей восстановлено из архива.
+other: {n} записи восстановлено из архива.
+
+Moved {n} items to {}.
+one: {n} запись перемещена в «{}».
+few: {n} записи перемещены в «{}».
+many: {n} записей перемещено в «{}».
+other: {n} записи перемещено в «{}».
 
 Move…
 Переместить…
@@ -15067,6 +15511,12 @@ Open Notifications
 Open Olo Doctor
 Открыть Olo Doctor
 
+The laptop’s controller is flooding the system
+Контроллер ноутбука отправляет слишком много событий
+
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
+Клавиши яркости и зарядка аккумулятора могут перестать работать, пока вы полностью не выключите компьютер и не включите его снова. Подробности в Olo Doctor.
+
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor не удалось запустить помощник администратора.
 
@@ -15213,6 +15663,12 @@ Open in Olo Rex Client
 
 Open in Terminal
 Открыть в Terminal
+
+Calculator
+Калькулятор
+
+Web
+Веб
 
 Open in Tracker
 Открыть в Tracker
@@ -17065,6 +17521,18 @@ Remove Token Manager from {}? Its service stops, and Claude Code and Codex ther
 Remove Worktree…
 Удалить рабочее дерево…
 
+Remove the worktree “{}”?
+Удалить рабочее дерево «{}»?
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal удалит папку «{}» и сохранит ветку.
+
+You’ll lose uncommitted changes to {n} items.
+one: Незафиксированные изменения в {n} объекте будут потеряны.
+few: Незафиксированные изменения в {n} объектах будут потеряны.
+many: Незафиксированные изменения в {n} объектах будут потеряны.
+other: Незафиксированные изменения в {n} объектах будут потеряны.
+
 Remove brush
 Удалить brush
 
@@ -17338,6 +17806,15 @@ Reset Pane Sizes
 Reset Passwords
 Сбросить Passwords
 
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+Стереть всё, что Passwords хранит на этом компьютере, и начать заново? Записи, ещё не отправленные в 1Password изменения и выбор аккаунта будут удалены. В 1Password ничего не изменится. Отменить это действие нельзя.
+
+Erase and Start Again
+Стереть и начать заново
+
+Allow {} to restore “{}” from the Archive?
+Разрешить {} восстановить «{}» из архива?
+
 Reset Passwords…
 Сбросить Passwords…
 
@@ -17440,6 +17917,36 @@ Resting: nothing new on it
 Restore
 Восстановить
 
+Restore Files on “{}”
+Восстановить файлы на «{}»
+
+Restore Files
+Восстановить файлы
+
+Restore destination
+Папка для восстановления
+
+“{}” is already on {}. Replace it, or keep both?
+«{}» уже есть на {}. Заменить или оставить оба варианта?
+
+{} of these are already on {}. Replace them, or keep both?
+Некоторые из выбранных объектов ({}) уже есть на {}. Заменить их или оставить обе версии?
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client не запущен. Откройте его, чтобы просмотреть и восстановить резервные копии на этом хосте.
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+Удалить службу резервного копирования и её учётные данные с {}? Существующие резервные копии на Google Drive сохранятся.
+
+Folder path
+Путь к папке
+
+~/restored or /tmp/restore
+~/restored или /tmp/restore
+
+~/projects or /etc
+~/projects или /etc
+
 Restore Copy-on-Write on index.db
 Восстановить copy-on-write для index.db
 
@@ -17448,6 +17955,54 @@ Restore Defaults
 
 Restore Files…
 Восстановить файлы…
+
+Setting up backups on {}…
+Настройка резервного копирования на {}…
+
+Installing backup service on {}…
+Установка службы резервного копирования на {}…
+
+Preparing {}’s Google Drive…
+Подготовка Google Drive для {}…
+
+Connecting {} directly to Google Drive…
+Прямое подключение {} к Google Drive…
+
+Disconnecting Google Drive…
+Отключение Google Drive…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Google Drive отключён. Существующие копии на диске сохранены.
+
+Saving encryption key in Passwords…
+Сохранение ключа шифрования в Passwords…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+Ключ шифрования сохранён в Passwords под именем «DiskBackup Key».
+
+Starting backup service on {}…
+Запуск службы резервного копирования на {}…
+
+Updating backup service on {}…
+Обновление службы резервного копирования на {}…
+
+Backup service on {} is up to date.
+На {} установлена последняя версия службы резервного копирования.
+
+Removing backup service from {}…
+Удаление службы резервного копирования с {}…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+Служба резервного копирования удалена с {}. Существующие копии в Google Drive сохранены.
+
+Opening backups…
+Открытие резервных копий…
+
+No backups have finished yet.
+Пока нет завершённых резервных копий.
+
+Starting restore on host…
+Запуск восстановления на хосте…
 
 Resume Project
 Возобновить проект
@@ -17466,6 +18021,12 @@ Restore systemd lingering to off for {}
 
 Restored as {}.
 Восстановлено как {}.
+
+Restored {} ({}) from {} as {}.
+Из резервной копии «{2}» восстановлено {0} ({1}) под именем {3}.
+
+Restored {} ({}) from {} into {}.
+Из резервной копии «{2}» восстановлено {0} ({1}) в папку {3}.
 
 Restored to off
 Снова выключен
@@ -17559,6 +18120,45 @@ Rex
 
 Rex Server
 Сервер Rex
+
+Weak SSH host key on {}
+Слабый ключ хоста SSH на {}
+
+Legacy Rex helper on {}
+Устаревшая вспомогательная программа Rex на {}
+
+Weak SSH key used for {}
+Для {} использован слабый ключ SSH
+
+Weak SSH encryption on {}
+Слабое шифрование SSH на {}
+
+Classical SSH encryption on {}
+Классическое шифрование SSH на {}
+
+128-bit SSH cipher on {}
+128-битное шифрование SSH на {}
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+Сервер подтверждает свою подлинность устаревшим ключом хоста {}. Подключение не заблокировано.
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+Для входа использован устаревший ключ {}. Подключение не заблокировано.
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+Для входа на {} использован устаревший ключ {}. Подключение не заблокировано.
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+Соединение установлено по классическому протоколу QUIC, поскольку вспомогательная программа на этом хосте ещё не обновлена до ML-KEM-1024 / ML-DSA-87. Подключение не заблокировано.
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+Для подключения использованы классический алгоритм {} и 128-битный шифр {}, поскольку этот хост пока не поддерживает постквантовый алгоритм ML-KEM и 256-битные шифры. Подключение не заблокировано.
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+Для подключения использован {} вместо постквантового алгоритма ML-KEM, для которого на удалённом хосте нужен OpenSSH 9.9 или новее. Подключение не заблокировано.
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+Для подключения использован {}, поскольку этот хост не согласовал 256-битный шифр. Подключение не заблокировано.
 
 Rex Server on {}
 Сервер Rex на {}
@@ -19498,6 +20098,48 @@ Start after
 Start and Stop
 Запуск и остановка
 
+Move to the start of the line
+Перейти в начало строки
+
+Move to the end of the line
+Перейти в конец строки
+
+Select to the start of the line
+Выделить до начала строки
+
+Select to the end of the line
+Выделить до конца строки
+
+Move to the start of the document
+Перейти в начало документа
+
+Move to the end of the document
+Перейти в конец документа
+
+Select to the start of the document
+Выделить до начала документа
+
+Select to the end of the document
+Выделить до конца документа
+
+Move a word back
+Перейти на слово назад
+
+Move a word on
+Перейти на слово вперёд
+
+Select a word back
+Выделить слово назад
+
+Select a word on
+Выделить слово вперёд
+
+Delete to the start of the line
+Удалить до начала строки
+
+Delete the word before
+Удалить предыдущее слово
+
 Start or end of the document
 Начало или конец документа
 
@@ -21375,6 +22017,15 @@ The phone is connected but isn’t answering (it may be asleep). It’s asked ag
 
 The phone isn’t connected.
 Телефон не подключён.
+
+Not sent
+Не отправлено
+
+Give Code
+Передать код
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+Bluetooth занят устройством «{}». Идёт автоматическое переподключение…
 
 The phone service isn’t running.
 Служба телефона не запущена.
@@ -24442,6 +25093,9 @@ Watchdog
 Weak Password
 Слабый пароль
 
+Signed in with a legacy {} key. Your connection was not blocked.
+Для входа использован устаревший ключ {}. Подключение не заблокировано.
+
 Weather
 Weather
 
@@ -25404,6 +26058,12 @@ Zoom to Fill
 
 Zoom to Fit
 Вписать в область
+
+Zoom to 75%
+Масштаб 75 %
+
+Zoom to 50%
+Масштаб 50 %
 
 Zoom vertically
 Развернуть по вертикали
@@ -28996,6 +29656,21 @@ Olo не удалось восстановить прежние настройк
 {} is waiting for you
 {} ждёт вас
 
+In “{}”.
+В «{}».
+
+In “{}”, in {}.
+В «{}», в папке «{}».
+
+Approved without asking
+Одобрено без запроса
+
+sudo said no
+sudo отклонил команду
+
+{} (in “{}”)
+{} (в «{}»)
+
 {} is working: it gets this after its current step.
 {} работает: получит это после текущего шага.
 
@@ -29763,6 +30438,30 @@ other: {n} отчёта за последнюю минуту
 
 {}, all day
 {}, весь день
+
+Add “{}”
+Добавить «{}»
+
+New title
+Новое название
+
+Was
+Было
+
+Where
+Где
+
+Its calendar can’t be changed here.
+Здесь нельзя изменить этот календарь.
+
+Dismissed: nothing was changed.
+Предложение отклонено. Ничего не изменилось.
+
+{} – {}, all day
+С {} по {}, весь день
+
+It couldn’t be written: {}.
+Не удалось сохранить изменение ({}).
 
 {}, all disks
 {}, все диски
@@ -32262,6 +32961,24 @@ To send mail, connect an account in Preferences ▸ Integrations.
 
 Archive “{}”
 Архивировать «{}»
+
+Unarchive “{}”
+Вернуть «{}» из архива
+
+Already in {}.
+Уже в «{}».
+
+Restored “{}” from the Archive.
+Запись «{}» восстановлена из архива.
+
+Moved “{}” to {}.
+Запись «{}» перемещена в «{}».
+
+Undid {}.
+Действие «{}» отменено.
+
+Redid {}.
+Действие «{}» повторено.
 
 Ask about your mail
 Задайте вопрос о своей почте
@@ -35860,6 +36577,30 @@ This account changed. Mail didn’t apply the suggestion.
 Back from snooze
 Напоминание об отложенной цепочке
 
+What needs my attention today?
+Что сегодня требует моего внимания?
+
+Summarize this conversation
+Подведи итог этой переписки
+
+What’s unread, in short?
+Кратко перескажи непрочитанные письма
+
+Who’s waiting for a reply from me?
+Кто ждёт от меня ответа?
+
+Find my flight booking
+Найди мою бронь авиабилета
+
+Draft a reply to this
+Подготовь черновик ответа на это письмо
+
+Archive what’s been dealt with
+Убери в архив письма по решённым вопросам
+
+Snooze the newsletters until the weekend
+Отложи рассылки до выходных
+
 Swiping
 Смахивание
 
@@ -37050,6 +37791,9 @@ Use Privacy Shield
 
 Use Strong Password
 Использовать надёжный пароль
+
+24 characters
+24 символа
 
 Use this field for your username on this site?
 Вводить имя пользователя на этом сайте в это поле?
@@ -40933,6 +41677,108 @@ other: {} из {n} элементов
 Broken Link
 Нерабочая ссылка
 
+It points through links that lead round in a loop.
+Ссылки образуют замкнутый круг.
+
+It’s no longer there.
+Этой ссылки больше нет.
+
+The item it points to can’t be reached.
+Объект, на который ведёт ссылка, недоступен.
+
+The item it points to is missing.
+Объект, на который ведёт ссылка, не найден.
+
+The item it points to is missing: {}.
+Не найден объект, на который ведёт ссылка ({}).
+
+The item it points to, {}, can’t be reached.
+Объект, на который ведёт ссылка ({}), недоступен.
+
+The items they point to are missing or can’t be reached.
+Объекты, на которые ведут ссылки, не найдены или недоступны.
+
+The items they point to are missing.
+Объекты, на которые ведут ссылки, не найдены.
+
+The link it points to points to an item that’s missing.
+Эта ссылка ведёт на другую ссылку, а та указывает на отсутствующий объект.
+
+The link it points to, {}, points to an item that’s missing.
+Эта ссылка ведёт на другую ссылку ({}), а та указывает на отсутствующий объект.
+
+You don’t have permission to open the item it points to, {}.
+У вас нет прав на открытие объекта, на который ведёт ссылка ({}).
+
+You don’t have permission to open the item it points to.
+У вас нет прав на открытие объекта, на который ведёт ссылка.
+
+You don’t have permission to open the items they point to.
+У вас нет прав на открытие объектов, на которые ведут ссылки.
+
+“{}” and {} other links can’t be opened.
+Не удаётся открыть «{}» и другие ссылки (ещё {}).
+
+“{}” and “{}” can’t be opened.
+Не удаётся открыть «{}» и «{}».
+
+“{}” in {}
+«{}» в {}
+
+This file can’t be read.
+Не удаётся прочитать этот файл.
+
+This file is empty.
+Этот файл пуст.
+
+This file is no longer there.
+Этого файла больше нет.
+
+This image file is damaged and can’t be opened.
+Файл изображения повреждён, его не удаётся открыть.
+
+This image is too big to show.
+Изображение слишком большое для просмотра.
+
+This isn’t a file that can be shown.
+Этот объект нельзя показать как файл.
+
+This kind of image can’t be shown.
+Не удаётся показать изображение этого типа.
+
+You don’t have permission to open this file.
+У вас нет прав на открытие этого файла.
+
+This drawing can’t be read.
+Не удаётся прочитать этот рисунок.
+
+This drawing is damaged and can’t be opened.
+Рисунок повреждён, его не удаётся открыть.
+
+This drawing is empty.
+Этот рисунок пуст.
+
+This drawing is too big to show.
+Рисунок слишком большой для просмотра.
+
+This font can’t be read.
+Не удаётся прочитать этот шрифт.
+
+This font is too big to show.
+Шрифт слишком большой для просмотра.
+
+Tracker couldn’t be asked to show “{}”: {}
+Не удалось отправить в Tracker запрос на показ «{}»: {}
+
+Year
+Год
+
+Genre
+Жанр
+
+Format
+Формат
+
 Downloading, {}
 Скачивается, {}
 
@@ -41958,6 +42804,12 @@ Stop recording and save the video before shutting down?
 
 Screenshot can’t find the original file. It may have moved or changed.
 Приложению «Снимок экрана» не удалось найти исходный файл. Возможно, его переместили или изменили.
+
+An encoder failed. Recording continued with {}.
+Произошёл сбой кодировщика. Запись продолжилась с помощью {}.
+
+The recording stopped early. The part recorded so far was saved.
+Запись остановилась раньше времени. Уже записанная часть сохранена.
 
 Save changes to “{}” before logging out?
 Сохранить изменения в «{}» перед выходом из системы?
@@ -43137,6 +43989,27 @@ Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
 
 “{}” couldn’t be put back: {}.
 Не удалось вернуть «{}» на место: {}.
+
+Input/output error
+Ошибка ввода-вывода
+
+Device or resource busy
+Устройство или ресурс занят
+
+Read-only file system
+Файловая система доступна только для чтения
+
+No space left on device
+На устройстве нет свободного места
+
+The folder isn’t empty
+Папка не пуста
+
+No such file or folder
+Нет такого файла или папки
+
+Operation not permitted
+Операция не разрешена
 
 “{}” couldn’t be removed: {}.
 Не удалось удалить «{}»: {}.
@@ -47308,9 +48181,6 @@ Checking font…
 Checking {} items…
 Проверка элементов · {}…
 
-Checking “{}”…
-Проверка «{}»…
-
 Choose Left
 Выбрать слева
 
@@ -48172,9 +49042,6 @@ SQLite не удалось определить эту строку.
 SQLite could not read the columns.
 SQLite не удалось прочитать столбцы.
 
-Same
-Совпадает
-
 Sample text
 Текст образца
 
@@ -48426,9 +49293,6 @@ This file is read-only. Use Save As to save a copy.
 
 This file no longer exists.
 Этот файл больше не существует.
-
-This font can’t be read.
-Не удалось прочитать этот шрифт.
 
 This page has 768 objects. Delete one to add another.
 На странице 768 объектов. Удалите один, чтобы добавить другой.
@@ -48870,9 +49734,6 @@ Change title
 
 Changed regions
 Изменённые области
-
-Changes
-Изменения
 
 Channel routing
 Назначение каналов
@@ -49783,9 +50644,6 @@ For Excel, use sheet names up to 31 characters without brackets, slashes, colons
 Foreign key
 Внешний ключ
 
-Format
-Формат
-
 Format Cells
 Формат ячеек
 
@@ -50073,9 +50931,6 @@ Markers
 
 Master volume
 Общая громкость
-
-Merge
-Слияние
 
 Merge Down
 Объединить с нижним
@@ -52935,18 +53790,6 @@ The login server lets in only the accounts its file lists. Adds these entries to
 
 Set Up Account Items {}
 Настроить {}
-
-{n} remembered
-one: Сохранено решений: {n}
-few: Сохранено решений: {n}
-many: Сохранено решений: {n}
-other: Сохранено решений: {n}
-
-{n} conflicts
-one: {n} конфликт
-few: {n} конфликта
-many: {n} конфликтов
-other: {n} конфликта
 
 Their sessions will run as {}, with that account’s own files and rights.
 Сеансы будут запущены от имени {} с файлами и правами этой учётной записи.

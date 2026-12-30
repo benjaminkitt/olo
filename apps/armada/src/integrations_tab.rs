@@ -696,7 +696,9 @@ impl ArmadaApp {
         })
         .on_select(cx.msg(Msg::Integrations(Action::Select)))
         .on_open(cx.msg_with(|_: &usize| Msg::Integrations(Action::Details)))
-        .empty_text(if pane.at.is_none() {
+        .empty_text(if pane.at.is_none() && self.waiting_for_network() {
+            "Waiting for the network"
+        } else if pane.at.is_none() {
             "Connecting to host…"
         } else if pane.reading {
             "Reading…"

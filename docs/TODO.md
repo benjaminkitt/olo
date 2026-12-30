@@ -19626,9 +19626,7 @@ spaces when another filter changes. Four tests, each failing on main
 
 #### P3
 
-- **Armada host and project boundaries (P3).** Check which projects
-  the cut-off strip describes, what Queued means on an offline
-  start and how File Manager receives `go-to:PATH`. Decide whether
+- **Armada host and project boundaries (P3).** Decide whether
   to read Pi’s project `.pi/mcp.json` and `.pi/extensions` in
   addition to the account settings. Replace and Cut still refuse
   to move a file to Trash on another filesystem. Preserve the
@@ -19655,7 +19653,7 @@ spaces when another filter changes. Four tests, each failing on main
   an idle host. Consider a balloon device with free page reporting
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
-- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#221`/`#241`: avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops. (e) PR `#237`/`#238`: unify `signalfd` stop-handoff across `remote-desktop` upgrades; (f) Armada/Pins/Activity/Host Files/Tracker/Watch: avoid double thread push on instant hook delivery, fix `presence_queue.rs` idle-reselect latency sample and tie alignment, check Activity marks across older database writes and retention after a clock change, review linear `seqs` scans, share `HashSet` in automatic Look/flush, and localize operating system errors in `home_trash::not_removed`.
+- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#221`/`#241`: avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops. (e) PR `#237`/`#238`: unify `signalfd` stop-handoff across `remote-desktop` upgrades; (f) Armada/Pins/Activity/Host Files/Tracker/Watch: review linear `seqs` scans and share `HashSet` in automatic Look/flush.
 - **Jato release checks (P3).** Check stale `.rmeta` timestamps
   when switching `JATO_DISABLE=1` on and off. The test runner
   strips this variable for release checks. If a large diagnostic
@@ -19671,22 +19669,18 @@ spaces when another filter changes. Four tests, each failing on main
     and how Greeter should count security-key touches with several
     users.
 - **P3 · Preferences, Passwords, `olo-op`, Tracker, Deskbar, Notifications, Telegram, AirPlay/Cast, Screenshot, Viewer, Doctor, Supervisor, Portal, and Agent Screens follow-ups:** (a) Preferences: decide whether Screen Saver and Power should offer five-second steps for turning off the display. Both save whole minutes. The lock delay already accepts seconds. (c) Tracker and Deskbar. Decide how to place a group of desktop icons when the whole group cannot move by the same offset. Review the contrast of hovered Deskbar buttons in light mode. (d) AirPods, AirPlay and Cast. Check the wear sensor with two players and Bluetooth AVRCP Pause enabled. Decide whether the desktop should also warn when an older AirPlay receiver gets video without AAC sound. (e) Video design. Decide whether Trim and Export should write a leading empty edit to preserve a delay before the first picture or sound. (f) Doctor, Supervisor, Crash, Portal, Agent Screens: Doctor `pqc.rs` native LUKS header inspection (`cryptsetup`); Supervisor alerts for processes that have exited (for design); check a disconnect during a live Portal share; Agent Screens cleanup. Use `style::warning_text(&p)` for the two compact warning labels in `crates/screen-pane/src/pane.rs`. Both already compute the same color.
-- **Armada Status and Agent Pins (P3).** An ordinary Status draft
-  follows the selection. A reply stays with its original recipient.
-  Confirm that distinction and whether When should use the saved
-  event order when timestamps go backwards. Check account handles
-  and full names, Pin heading baselines, button height in a
-  horizontal third and the four-point Resolved disclosure gap.
-- **Armada files, viewers and conversation identity (P3).** Check
-  activity pruning by file, job and pin ID. Recheck that the
-  connection or job still exists when `agent_viewers` and
-  `job_viewers` attach. Test an empty Antigravity metadata record
-  and distinct non-UTF-8 paths in `same_folder`. Check which
-  callers of `Send` and `PinAction` can supply an expected
-  `agent_id` across a replacement.
+- **Armada Status and Agent Pins (P3).** Decide whether Activity
+  should keep sorting When by event order if the host clock moves
+  back. Check account handles and full names, Pin heading baselines,
+  button height in a horizontal third and the four-point Resolved
+  disclosure gap.
+- **Older Armada history (P3).** Decide which agents may read
+  file, job and pin details when neither the event nor a saved
+  record identifies the original agent. People and the project
+  lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (b) remaining Flat white icons (non-`page()` icons: letters, AirPods, phones, backgrounds, passwords, sensors, slack) rim check and 0.25 px alignment tweak on `presentation` and `header-footer` at 16 px; StyledEdit 1.25x `600x328` cramped ruler digits 1-8; Preferences Shortcuts `uneven-rows` lint; (c) dev tooling: `tools/dev/tsession` checking `olo-app-server` before starting `olo-bus` (leaked bus on failure) and `tsession key` 3.5-5.2 s key-repeat under load; `tools/dev/test-changed --help` traceback and `newuidmap` docstring; `tools/dev/ui-lint --language de` failing when catalog missing; `tools/dev/stay-home` distinguishing `bwrap` startup failure from test exit (`:198-201`) and isolating Smithay Mesa shader cache (`MESA_SHADER_CACHE_DIR`); `tools/dev/deskbar-check` host `olo-supervisor` on `PATH` sensitivity; `tools/dev/share-check:213` waiting on settled non-zero frame; `tools/dev/armada-live:7658` `--carried` hint; `tools/dev/rex-carried-check:35` selecting current-build helper instead of mtime (`tools/carried.rs:139-143` sets the timestamp); `tools/dev/words unasked` split multi-paragraph alerts; `app_server` `--no-default-features` / `--features egl,winit` feature-matrix build; Jato `0.23` `[workspace.metadata.jato] test-threads` measurement and cross-agent env-hash evaluation; (d) test hygiene and newly observed flakes: `crates/todo/src/{store.rs:471,demo.rs:111}` and `crates/video/src/lib.rs` moving scratch off `current_exe()`/`/var/tmp` to `test_dir`; `crates/kit/src/file_panel/tests.rs:782` non-absolute `XDG_RUNTIME_DIR="."`; `crates/armada-core/src/files.rs:1528-1546` mode-`0500` `not_removed` test needing root/`CAP_DAC_OVERRIDE` skip guard; `crates/armada-core` 11 leftover `$TMPDIR` folders; `apps/armada/src/term_sync/window_tests.rs:52` joining listeners; `crates/armada-pty/src/session.rs:2410` `NoNewPrivs != 0` skip; `crates/app_server/src/test_panels.rs:317` `pidfd_open` fallback; `crates/crash/tests/every_program.rs:141` array return / `r#main()`; `crates/rex-link/src/context.rs:572-594` FIFO test deadlock; `apps/armada/src/integrations_tab/dialog.rs:1101` `ask` race; `apps/armada/src/host_setup.rs:8076,8129-8147` `waits_in` dynamic loops and `host_setup.rs:8232` `.replace("/var/tmp/", ...)` doubling the prefix when `TestDir` falls back to `/var/tmp` under long `TMPDIR`; `apps/screenshot/tests/recording_control.rs:383,534,1403` deadline/syscall/reap guards; `apps/passwords/src/panes_test.rs:407` single-button branch; `apps/deskbar/src/sni.rs:835` outgoing signal assertion and `tools/dev/test_dir.rs:33` unused warning; `crates/xdg/src/svg.rs:448` 4-edge check and `telegram/src/bubble.rs:1303` video length sample; `apps/screenshot/tests/to_path.rs:95,150` sibling umask mode; `OLO_ARMADA_RELEASED_DAEMON` live tests creating a project first; and wall-clock/load-sensitive flakes (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `crates/interface/src/elastic.rs:358-370` `a_glide_after_the_fingers_lifted_past_an_end_goes_on_from_there` under high test-thread contention, `armada-core` `holds.rs:196` 10 s, `native_goal.rs:113` 5 s, `follow.rs` `/branch` 2 s, `account_path.rs:167` 1 s, `codex_wait_tests.rs:563`, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, `a_hold_and_a_job_outlive_the_daemons_update` `sleep 4`, Codex handover `confirm_given`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400` / `projects.rs:327`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/notifications/src/store.rs:1424`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`/`waiting_is_interrupted`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `layout.rs:99`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `bundle_input_tests.rs:118`, `crates/kit` `a_program_is_followed_to_its_end`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
+- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Check the dynamic loop bounds in `host_setup.rs::waits_in`. Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. The `tray_place` target warns about the unused `test_dir::new`. The 5 s goal confirmation, 2 s `/branch` interval and 1 s login shell probe are Armada runtime limits. Check tests that depend on those limits under load. Recheck wall-clock/load-sensitive flakes (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `armada-core` `codex_wait_tests.rs:563`, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, Codex handover `confirm_given`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/notifications/src/store.rs:1424`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`/`waiting_is_interrupted`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `layout.rs:99`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `bundle_input_tests.rs:118`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
 
 #### Features and enhancements
 
@@ -20157,16 +20151,12 @@ spaces when another filter changes. Four tests, each failing on main
   worth doing with ARM64 published: an older release and any other
   processor still have no archive.
 - **Menu placement and terminology from the reviews of 2026-12-17 (P3).**
-  - Check which Japanese word to use for a document. The catalogs
-    use ドキュメント, 書類 and 文書.
   - Whether Japanese wants a space between a figure and its counter
     word still needs a native reader (from the number formats review).
-  - Page actions sit two levels down under View ▸ Actions, while
-    Jobs, Files, Agent and Screen each have a menu in the bar. A
-    question for the redesign: one bar menu named for the page.
-  - The Vault's Add Item… and Import, and Status's Dismiss Item, are
-    in other menus, so the Vault's Actions is all dim while the Vault
-    is empty and its default button says Add Item… (P3).
+  - Consider a menu named for each Armada page in place of
+    View ▸ Actions. Decide where to put Add Item…, Import from
+    Passwords… and Dismiss Item. The first two are available in the
+    Vault footer and the Armada menu. Dismiss Item is in Project.
   - Standardize the space before the ellipsis in German menus.
     “Bearbeiten…” and “Prüfen …” still appear together. Check
     “Aufträge” and “Jobs”, “Tastenkürzel” and “Kurzbefehl”, and
@@ -20818,95 +20808,6 @@ spaces when another filter changes. Four tests, each failing on main
     can evict a build's results within the same build**. Met in the
     release's machine; would show on any computer with a cold
     registry. An item of its own in `~/src/jato`, after ARMADA-HOST-9.
-- **ARMADA-HOST-8: jobs, locks and slots that an agent can rely on,
-  said so in the skill, with a Jobs view** (Ben, 2026-12-08: "does the
-  jobs/slots/build stuff make sense to you? is it properly explained
-  in the skill? have you tried it out yet? do you plan on using it?
-  please make sure it works and is useful and properly explained and
-  fix anything that comes up"; and "on the status board tab where we
-  have List|Board|Fleet add to that Jobs ... and then move it out of
-  the list view into its own Jobs view. also rename that "Status
-  Board" tab to just be "Status""). The lead had not used any of it
-  (three builders thrashed the machine beside an unused `build` slot:
-  the skill gives it a sentence and seven commands), then tried all of
-  it as an agent. Works: a slot held round a command, a lock shared by
-  two jobs, a job's log and summary, cancel. Does not:
-  - [x] `oa job wait` returns the job's exit status, 124 on timeout
-    and 125 on cancellation. The private daemon test passed all
-    three and reported the result of a second job after a timeout.
-  - [ ] Nobody is told when a job ends: an event is written that only
-    `oa watch` shows; the skill says it is "delivered to the tree's
-    inbox". The asker is told, by ARMADA-HOST-1 D's road, and `oa
-    wait` returns it.
-  - [ ] The log's path is given only with `--json`; no `oa job log`,
-    no `oa job show`; an agent's `--out` with a path is refused with
-    no word beforehand; a job that cannot start says why only in that
-    log.
-  - [ ] `--retry-on-capacity` reads as "retry when the slot is full"
-    and means "run again when a model provider had no capacity".
-  - [ ] A lock has no foreground twin of `oa slot exec` (`oa lock
-    exec`, `oa lock list`); a lead cannot set a ceiling for its own
-    tree (`oa slot set` is a person's); old job logs never end.
-  - [ ] The skill's section written again: when to use a slot, a lock
-    and a job, each with a worked line, what a person sets up and what
-    an agent may.
-  - [ ] The app: the tab "Status Board" is "Status"; its views are
-    List | Board | Fleet | Jobs, the jobs, slots and locks out of the
-    List view and in a view of their own.
-  - [ ] The Jobs view, as Ben laid it out ("it should be 1/3 left
-    sidebar with the jobs list (with search+filtering+sorting) and 2/3
-    details pane where i see a terminal pane (locked by default but
-    unlockable) with the live output if running or the captured output
-    if not"): the list with search, a filter and a sort; the job
-    chosen with its head (Cancel, Run Again, Copy Log Path) and a
-    terminal pane, the same view and the same lock an agent's terminal
-    has (ARMADA-HOST-4 point 6). So a job runs on a PTY the daemon
-    keeps (today: no stdin, output to a file), its bytes recorded
-    whole and given live; `oa job log` gives the words without the
-    escapes; `--no-tty` for a job that wants the old way; a job that
-    stops to ask is known and shown.
-  The item is `/var/tmp/olo-armada-lead/items/ARMADA-HOST-8.md` on
-  that host; for builder-3 between the parts of ARMADA-HOST-2.
-  **Part A is builder-3's now (2026-12-08 12:01 UTC, after
-  ARMADA-HOST-17)**, its GO of 03:45 standing, coded on `host-2` with
-  no build until it is whole. What changed since, agreed
-  (`ANSWER-PLAN-JATO-OBSERVE-and-GO-8A.md`, `ANSWER-PLAN-DELTA-8A.md`):
-  no job's sandbox to lean on (ARMADA-HOST-15 B); a hold lives on its
-  `oa`'s own connection, its close giving the places back at once
-  (then `/var/tmp/olo-armada-lead/slot-run`, today's work-round, is
-  not needed); **one request takes N places or none** (`--places N`,
-  strictly in the order asked: the release takes the whole slot by
-  nesting four `slot exec`s today, and two such callers can each hold
-  two and wait for good); **an agent's job outlives a daemon's
-  update, as its run does** (the lead's answer: one hunk in 15's
-  `agent-init`, after 15 lands; if it isn't small, A lands saying
-  "ended as the daemon was updated" and the adoption comes with part
-  B); the asker told when its job ends, by D's road, last.
-  **Coded but for the telling (A3), set aside as `894e09860`
-  (12:38) while 17 was rebased; read whole by the lead ahead of its
-  build (3,438 lines, 13:00,
-  `items/FIX-builder-3-8A-ahead-of-READY.md`).** The design holds (a
-  hold is a connection, its close the release, the holder the
-  kernel's word; a job waited for again only as the daemon's own child
-  by number and start). Three musts: `oa`, asking again after the
-  daemon went, **spins** where it has no watch on the socket's folder
-  (no inotify instance, or an agent's run folder gone), and asks a
-  refusal again for good; **"others see a job's command and log
-  blank" isn't true through `oa watch`** (`job_finished` carries the
-  whole record to any agent of the tree); **a slot made smaller under
-  a waiter for more places holds the whole queue** for its timeout.
-  Ten smaller (an unknown flag dropped without a word, so `--place 4`
-  runs with one; "as the daemon was updated" said after a plain stop;
-  the 30 s counted from before the socket answers; holders named
-  without their tree; and others), and four for its rebase (15 B's
-  rule before the two new roads; an agent's job's group, not its one
-  process; the purge never takes a message not yet given). builder-3
-  folds them in when it returns to A, after 2 B's record.
-  Jato's observing (why a test that starts hundreds of programs pays
-  3× when observed; cargo's freshness check run twice) has its plan
-  read and agreed in outline: measured first, with one place of the
-  slot and only when the queue is through, the machine not until the
-  lead says. Ben's items come before it.
 - **ARMADA-HOST-7: the people in the app** (Ben, 2026-12-08: "i should
   also be able to see any other human users that are logged in to the
   agent armada app. in the left sidebar for any row/item where there
@@ -21058,58 +20959,19 @@ spaces when another filter changes. Four tests, each failing on main
     (request 50, 2026-12-08). The status line now clears an old
     connection error after a successful call. Check how soon QUIC
     reconnects on its own and what else stays stale.
-  - [ ] **The Status Board shows the selected item whole** (Ben,
-    2026-12-08, request 51: "in the status board when the item's text
-    doesn't fit in the item container i have no way to see the full
-    text and the popover doesn't show it properly either. there needs
-    to be a split pane thing here so that the bottom part is the full
-    view of the selected item"). A card is two lines of its text and
-    a row one; the hover text is the whole on one line. Wanted, in
-    the List and the Board alike: a split, the list above and the
-    selected item below (its text whole, wrapped, selectable, with its
-    section, who and when), the divider dragged and kept; the hover
-    text mended. With ARMADA-HOST-3 B (the item file has it).
-    Meanwhile the lead keeps its own board lines short, the detail in
-    its pin.
-  - [ ] **`olo-screen` isn't on the `PATH` of an agent started before
-    Agent Screens were set up on the host** (the lead's own session,
-    2026-12-08: the skill says to run `olo-screen`, the shell says
-    "command not found"; it is in `~/.local/share/olo/desktop/bin`,
-    which the daemon adds to an agent's `PATH` at its start only if
-    screens were set up by then, `engine.rs`). Wanted: the folder on
-    every agent's `PATH` whether or not it is there yet, or `oa screen
-    start` saying the full path.
-  - [ ] **"Approval sent." after "No, Exit"** on a folder's trust (the
-    status line, seen in ARMADA-HOST-1 C's pictures): nothing was
-    approved. The answer's own word. With C2's pass.
-  - [ ] **A pin across the full width at the top, and a table whose
-    cells wrap and hold buttons** (Ben, 2026-12-08, requests 59 and 60:
-    "can you add an agent pin for decisions make it a table with
-    code/decision/recommendation/alternatives and buttons i can press
-    to respond so i dont have to type"; "and put that agent pin at the
-    top"; "full width"). The lead made the pin with today's blocks
-    (`decisions`, "Decisions for Ben", first in the tab, a button an
-    answer; pictured by the lead in a headless app) and brings every
-    open decision to Ben through it from now on. What today's app
-    can't do: no pin can be wide or first (one to three columns, in the
-    order the pins were made); a `table`'s cells are one line, cut, and
-    hold no button; a `row` of texts wraps but its cells are equal
-    shares and sit at the bottom; a button longer than the pin runs
-    out of its box; a press leaves no mark. ARMADA-HOST-3 W, pulled
-    forward out of ARMADA-HOST-3 for builder-2 after ARMADA-HOST-4 B
-    (`/var/tmp/olo-armada-lead/items/ARMADA-HOST-3-W.md`).
-  - [ ] **Keep It Going's message, customized in Advanced…** (Ben,
-    2026-12-08, request 64: "also when moving the keep it going to
-    advanced also add a way to customize the message used for it like
-    you can in rex terminal"). Built already in ARMADA-HOST-4 B (the
-    pane's field for an agent's own words, Save, Revert,
-    `oa assist --message`), read by the lead. Added to B at 06:49
-    (`ADD-ARMADA-HOST-4-B-keep-going.md`): the pane gets Keep It
-    Going's own on/off box (it said "turn it on with its box above its
-    terminal"), the head's box staying; and Armada's default words
-    become Rex's and Terminal's ("If you have any remaining work please
-    continue, otherwise stand by for further instructions."), one text
-    for Olo.
+  - [x] List and Board show the whole selected entry in the
+    resizable reader below them. Ordinary Status messages follow
+    the selection. Replies stay with their original recipient.
+  - [x] `oa` help and the Armada skill explain how an agent
+    that predates Agent Screens setup can run `olo-screen` by
+    its full path. Existing runs keep their original PATH.
+  - [x] Armada reports the answer chosen for a folder trust
+    prompt, including No, Exit.
+  - [x] A decision pin can span the top of Agent Pins. Its grid
+    can wrap text and hold a button on each row.
+  - [x] Advanced lets the person change Keep It Going’s message
+    and turn the setting on or off. `oa assist --message` also
+    changes the text.
   - [x] **ARMADA-HOST-4 B3: Keep It Going waits two minutes and speaks
     three times in a row at most, both settings** (Ben, 2026-12-08,
     06:50 UTC, request 65, when told Rex has both and Armada waits a
@@ -21302,13 +21164,9 @@ spaces when another filter changes. Four tests, each failing on main
     tested without the real thing: `kept-prompt-no` with the real
     Claude Code under Full Permissions waits on F1.** Its commit on
     `main`: `bc876daa4`.
-  - [ ] **The approval strip in a short pane shows "…" for its
-    command with the row empty beside it** (`main`'s; seen in
-    ARMADA-HOST-15 C's horizontal-third pictures and B3's narrow
-    ones, 2026-12-08): the title's cut text takes the row and the
-    call is squeezed to nothing, so a person answers a box whose
-    command they can't see. The refused strip beside it shows its
-    call after its title: the same for an approval's.
+  - [x] A short approval row shows the whole command and its
+    choices when they fit. Otherwise Review Request… opens the
+    whole request before the person can answer.
   - [x] The daemon update notice and Update… share a baseline
     beside the menu or below it, including at fractional scales.
   - [x] A request taller than the terminal shows the command
@@ -21317,14 +21175,10 @@ spaces when another filter changes. Four tests, each failing on main
     checks passed with and without Auto Approve.
   - [x] When a held approval box changes width, Armada shows
     the redrawn request immediately and keeps its countdown.
-  - [ ] **Two things about a request held, to settle by a live run**
-    (read by the lead in `auto_answer.rs`, both bounded by the
-    countdown, neither types a key): every box of an agent is quiet
-    while any request of its hook's is held, so a box a person just
-    stopped is raised only when the other's countdown ends; and a box
-    read as no request stands with the held request's countdown line
-    over it. Both need two dialogs at once: does Claude Code ever hold
-    two `PermissionRequest` hooks at a time? Point 8 of B4.
+  - [ ] Check whether Claude Code can hold two permission hooks
+    at once (`two-held`). If so, check whether stopping one
+    suppresses the other prompt or leaves its countdown over a
+    different command.
   - [x] Rex and Armada draw Claude Code’s dashed box lines
     at the same height as solid lines. The renderer checks the
     box-drawing characters at all three scales.
@@ -21337,54 +21191,15 @@ spaces when another filter changes. Four tests, each failing on main
   - [x] An earlier empty field cannot confirm delivery. Armada
     checks for terminal output after the keystroke before it
     counts the field as empty again.
-  - [ ] **Auto Approve with Full Permissions on, for a lead too**
-    (Ben, 2026-12-08, 07:18 UTC, request 66: "also the auto approve
-    should work for the lead agent too even with full permissions on
-    sometimes claude asks me to approve. right now it's greyed out").
-    Read by the lead: only the app holds it off (the head's box,
-    `main.rs:1497`, and Launch Lead's, which also stores it off); the
-    daemon takes both. Claude Code with Full Permissions still asks
-    before some writes (`.git`, `.claude`). Point 10 of
-    ARMADA-HOST-4 B3, builder-2's: both boxes enabled; with Full
-    Permissions on, Auto Approve answers only a request the harness's
-    own hook reported, never a box read off the screen (a lead with
-    Full Permissions was shown approvals that weren't there, which is
-    why the box was held off: answering one would type "1" at its
-    prompt); the Full Permissions warning, a folder's trust, plans and
-    questions stay a person's. **Not switched on for the lead by hand
-    meanwhile** (`oa assist` would take it): the daemon running on
-    this host is from before that fix.
-    **What he was asked, by the host's record (the lead, 08:00 UTC,
-    all 3311 events of the tree):** one real prompt, 07:14 UTC, raised
-    63 times in 62 seconds: Claude Code's own check of a shell command
-    ("Dangerous rm operation on possibly-empty variable path: $W/*.pid",
-    a command of the lead's), which it asks in every mode and blocks
-    itself after two minutes unanswered. The other 299 asks recorded
-    for the lead were the daemon misreading its screen (mended on
-    `main`, not on this host's daemon). builder-2 found the same in
-    Claude Code's documentation (Full Permissions skips `.git` and
-    `.claude` too; a short list is asked in every mode, and a hook's
-    allow doesn't skip it), and a hazard that exists without Full
-    Permissions: a box still standing after the hook allowed it is
-    matched to the hook and answered. Built so: such a box is the
-    harness's to keep for a person, and Auto Approve leaves it, in
-    every mode; one event for one standing box. **Decision A1,
-    answered** (Ben, 2026-12-08, 08:20 UTC, request 68: "A1- default
-    to answer no, but make it an option in advanced to change to
-    answer yes or leave it to claude"): such a box is answered No as
-    it comes, and the agent has a setting of three values in
-    Advanced… (No, Yes, Leave it to Claude Code), point 12 of
-    ARMADA-HOST-4 B3. The lead's additions: the countdown of request
-    67 covers it and says which answer; Yes is a person's alone to
-    switch on (an agent, a lead included, may set No or Leave); what
-    is never answered (a folder's trust, the Full Permissions
-    warning, a plan, a question, a box no hook reported) stays so.
-    **On `main` with B3 (`bc876daa4`, 16:28 UTC), built and tested
-    without the real thing:** both boxes are enabled and the
-    three-valued setting is in Advanced…; what stays open is the live
-    proof with the real Claude Code under Full Permissions
-    (`kept-prompt-no`, not tried), which waits on Ben's F1. Requests
-    66 and 68 stay open until then.
+  - [x] Auto Approve works for a lead with Full Permissions.
+    The recorded `full-permissions-asked` run with Claude Code
+    2.1.340 verified the five-second countdown and hook response
+    on both daemons (`bc876daa4`, `1912923ef`, request 66).
+  - [ ] The default No for a Claude Code prompt that remains
+    after the hook allows the command has a stand-in test.
+    Verify it if a harmless command leaves this prompt open.
+    Keep the Full Permissions warning for a person. Only a
+    person may change the default to Yes (A1, request 68).
   - [x] **Auto Approve waits, and shows its countdown** (Ben,
     2026-12-08, 08:05 UTC, request 67: "also for the auto approve
     there should be a delay with a countdown thing like in rex
@@ -21974,8 +21789,8 @@ spaces when another filter changes. Four tests, each failing on main
     - [ ] Check the short turn with this mock as well. Isolated
       transcript and hook tests already catch a turn that starts
       and finishes between two screen reads.
-    - [ ] An approval's `tool` says "Bash" for Codex's command
-      dialog.
+    - [x] Codex’s command approval names no tool. Armada
+      leaves the tool blank.
 - **ARMADA-HOST-5 follow-ups to `oa wait` and `oa inbox`, 2026-12-07.**
   - [ ] Try `oa inbox TREE ME --id ID` on Haiku and Opus after a
     message arrives beside a tool result. Check that the agent can
@@ -22237,8 +22052,8 @@ spaces when another filter changes. Four tests, each failing on main
     and snoozes against the patches (2, 3, 5). Keep Astra R2 9 to 12,
     the pane’s controls, the Notes and Repeat marks, and the proposal
     to reuse Calendar’s list colors for review.
-  - `terminal.patch` (the process directory given PID reuse: Astra R2 27; one tab repeating the window, the Tabs menu).
-  - `calendar-rest.patch` (watches installed on the UI thread: Astra R2 24; staggered events' styling, the all-day band, the last week cut off, the day list out of sight in some tiles; Go ▸ Back and Forward and the keys for Previous and Next; to-dos due shown in Calendar).
+  - `terminal.patch` (one tab repeating the window, the Tabs menu).
+  - `calendar-rest.patch` (staggered events' styling, the all-day band, the last week cut off, the day list out of sight in some tiles; Go ▸ Back and Forward and the keys for Previous and Next; to-dos due shown in Calendar).
   - `viewer.patch`, `weather.patch` (the forecast off screen in a half and a third, the now marker, hourly icons off their hours), `deskcalc.patch`, `emoji-picker.patch` (with the leaf icon and Flags greyed: Astra R2 31, 32), `styled-edit.patch`, `diskbackup.patch`, `passwords.patch`, `phone.patch`, `disk-usage.patch`.
   - *One wording, "Auto-Approve", everywhere* (**Ben's to say**: the feature's name is his, "Auto Approve" in every menu, in Preferences and in the catalogs today; two looks asked for the hyphen. Not landed in halves, and not at all without his word. If yes: Terminal, Rex, the kit's countdown and marks (`crates/kit/src/agent.rs`, `widgets/banner.rs`, `widgets/agent_marks.rs`), Preferences, and the seven phrases of every catalog in `data/words` renamed with them, in one change; Terminal's half is in `land.patch` as the builder gave it.)
   - *Selected overdue dates.* The current row uses the selection’s
@@ -22367,11 +22182,10 @@ spaces when another filter changes. Four tests, each failing on main
 - **Website User's Guide non-critical follow-ups (Round 3 reviews `astra-d39e272f71`, `opus-shots-manual-r3-curated`, 2026-11-28):**
   - *Screenshot recaptures outside `website/` (`tools/dev/readme-shots`):* (1) Recapture Figure 2-2 (`Viewer`) showing `Poster.jpg` framed whole and centred. (2) Spread the synthetic Home folder sizes in Figure 2-3 (`DiskUsage`, currently `.local` = 408 of 417 MB) so five or six colour wedges show. (3) Recapture the `DiskUsage` and `Tracker` lightbox plates with their yellow window tabs included, and size `Tracker`'s plate window to its contents (~240 pt height). (4) Give Figure 3-3's live view a larger crop so StyledEdit's text is legible.
 - **QA core fixes, out-of-scope follow-ups (Round 1 reviews `astra-715c0e8140`, `agyrev-0d0ce92e6c`, Opus and Gemini looks at `shots-qacore-r1`, 2026-11-28; reviewers' words):**
-  - *Translations for the new and reworded strings (Astra #24, `data/words`):* "The new Broken Link label, target explanations and preview diagnostics have translation calls but are absent from the shipped catalogs. In a German session, opening a missing link produces an English alert. Add the new keys and translations using the project's catalog workflow." Also reworded, so their translations no longer match: "Division by zero" → "Can’t divide by zero" (DeskCalc), and the curly apostrophes in Backup's "Saves Olo’s settings…", "Puts what you choose from a backup in place of what’s here…" and "What’s checked comes back:"; new: the link alerts' sentences (`fs::cannot_open_text`), the preview's plain failures (`load::check_file`, `io_failure`, `image_failure`), "Colour emoji aren’t installed, so some can’t be shown.", "Show in Tracker" on Viewer's card.
-  - *Rex folders' dangling links (Astra #13, `crates/rex-link`):* "Both list and stat conversions hard-code `broken: false`. The host falls back to link metadata when following fails in `crates/rex-link/src/fs_op.rs:123`. A dangling remote `.txt` thus still appears as Text with a byte count, and Open attempts a transfer. Carry target status in the Rex reply and decode it in both places. Make the field optional across upgrades and use a generic unresolved-link message when older metadata only establishes that following failed. A remote diagnostic must use the Rex path, independently of the desktop filesystem."
-  - *Tracker: a link to a folder gone since it was listed (Astra #11):* "Route directory-link activation through that check too." Files and broken links are checked as they are, on the worker, as they're opened now; a link listed as a folder still goes to its window (Tracker's own listing of it), not through that check.
   - *One inline error look (Opus #3):* "Define one inline error style: text in the error colour … after a 12pt version of Olo's warning triangle. Clear it as soon as the input changes." Find, Viewer and DeskCalc now say theirs in the error ink, each its own way; a kit widget with the triangle is to do, and Phone's "Bluetooth isn’t running…" (Opus #13) to move to it.
-  - *DeskCalc's line while typing (Opus #2):* "When it overflows, scroll to the caret and replace the hidden head with a leading "…". Clip on whole glyphs only." Done for the worked-out line; the line being typed is a kit TextField following its caret, which still cuts a glyph at its edge.
+  - *DeskCalc's line while typing (Opus #2).* Consider an ellipsis
+    at the left of a long expression and clipping only between
+    characters. While you type, the field scrolls with the caret.
   - *DeskCalc keypad (Opus #17):* swap C and = as the review asks.
   - *Preferences hub icons (Opus #9):* "Rex with its own non-monitor silhouette; AirPlay as a screen with broadcast rings; Deskbar as the panel itself: the blue-grey bar with the logo row and two app rows."
   - *Terminal Preferences (Opus #7, NEON-01):* "window much bigger than its content, and walls of grey prose".
@@ -22384,7 +22198,8 @@ spaces when another filter changes. Four tests, each failing on main
     - Emoji Picker (Opus #6): "Draw the nine tabs as Olo's own 16 pt category icons and use them in both modes"; "Without the colour font, show Flags disabled (40% opacity) instead of removing it"; "scale every monochrome glyph to a common 20 pt box"; "Leave out characters the monochrome emoji font doesn't have, rather than letting a text font stand in." (Done: plain tab symbols by group, single glyphs only, no swatches.)
     - Terminal Preferences (Opus #8): "Move Keep It Going into its own box at the bottom of the right column"; "Set descriptions at 11 pt on a 15 pt line, in the secondary-text grey"; "Size the window to the taller column, plus 16 pt, plus the button row"; "Indent "Open Olo Doctor…" to 541"; "Use the UI font in both text fields."
     - Viewer, tiny image (Opus #9): "Open images smaller than 64 pt at the largest whole-number zoom that fits in 128 pt, with nearest-neighbour scaling"; "Add a caption 8 pt below: "16 × 16 pixels · 800%"".
-    - Backup's empty Import well (Opus #10): "Make it a designed empty state", "the Hub's Backup icon … 8 pt above it, at 32 pt and 40% opacity". And (Opus #7) one tri-state "All" checkbox in place of Select All / Select None, its box at the list's checkboxes' x (they're flush with the list's right edge now).
+    - Consider putting the Backup icon above the instructions in
+      the empty Import list (Opus #10).
     - Emoji search field and grid (Opus #11, #12): "use the 12 pt system plain size in a 22 pt field"; "Add 6 pt padding inside the well and use 37 pt cells", "the standard 14 pt Olo vertical scroll bar", "Align the header's left edge with the glyphs in column 1", "Make the well's height exactly the header plus whole rows."
     - Date & Time, light (Opus #13): "use the same light selection colour as the Hub and the emoji grid. When the list has focus, use accent blue with white text, as menus do."
     - Preferences Hub icons (Opus #15): "Redraw Keyboard in a ¾ isometric view", "Redraw Phone at an angle", "Fatten Power and AI", "Give Rex its own silhouette and colour."
@@ -22392,22 +22207,18 @@ spaces when another filter changes. Four tests, each failing on main
     - Tracker, small window (Opus #17): "When only one column fits, let it fill the width with its scroll bar flush right"; "Hide the horizontal scroll bar until a second column opens"; "a minimum window height that shows at least 6 rows".
     - Deskbar (Opus #18, #19): menu shortcuts "with no spaces: "⌥⌘Space", "⌘F3", "⌃⌘Q"" and U+2303 for Control, a separator before "Lock Screen"; the tray's four icons "as 16 pt Olo isometric icons".
     - Small items (Opus #20): "Keyboard Shortcuts" needs its "…"; Display's four pop-ups "all four 112 pt"; Date & Time's 28-pt tab inset to 12; a web-document icon for .html; tone hands "16 pt glyphs in 22 pt squares, on a sunken white strip".
-    - Folded Deskbar (Astra #22): "Fitted panels reserve Deskbar space even when it is folded … Use the actual output's usable area once the window is placed and update it on a usable-area change. Keep a conservative estimate for the initial unknown output." (Needs the output's usable area from app_server through `crates/interface`/`crates/protocol`.)
     - Tests (Astra #26): "Reverting FindView to read shared search state at deferred delivery would leave `replace_says_whether_it_replaced` green … Exercise two queued dialog submissions"; the emoji warm-size test "calls only `emoji_size`": both want a window-level harness StyledEdit and the picker don't have.
-    - Backup's Export list scrolls about 39 pt (a row and a half) past its last row (measured, 1× and 2×, 2026-11-28: ten rows of 26 and 4 of padding, 264 pt, in a 134-pt list, scrolled to an offset of 169.3 where its end is 130; held at its height with `flex_shrink_0`, the same). Scrolled there, the row above the list (out of sight, `offscreen` to agents) is recorded by the layout review where it's painted, over Select All / Select None: "error text-over-text: “sealed” and “Select None” overlap" and a near-edge, in that state only. Both look to be how a `ScrollView`'s reach and its clip are measured (`crates/interface` `measure_scroll`, `review::with_parts`), not Backup's.
     - The Emoji Picker with no colour font at all loads its grid in 5.8 s on a dev build (measured: the panel at 0.26 s; with a colour font, COLR or CBDT, everything at 0.26 s): `fallback_check` shapes each single-character emoji through the kit's fallbacks, about 4 ms each. Stream the grid group by group, or ask the fonts' character maps first.
-    - Viewer: a PDF that can't be read shows one grey line ("This PDF can't be read.") in a 720 × 560 window, not the card a picture that can't be shown has (icon, name, why, Show in Tracker).
-    - The card's room over its art (`CARD_HEADROOM`, the picture icon's 9.5 of 96 points) is the one icon's the Viewer shows a card with; the kit could say where any icon's art starts (`icons::bitmap`'s first row with ink, kept), so Quick Look's cards centre as they're seen too.
+    - Consider showing a card for an unreadable PDF in Viewer, as
+      for a damaged picture. It could include the icon, filename,
+      reason and Show in Tracker.
+    - Consider using `icons::headroom` to center Quick Look cards
+      according to the visible art. Viewer reserves 9.5 of 96 points
+      above its picture icon.
     - Tracker's window: "review near-edge: “View” (x 89) and “/var/tmp/…” under it (x 90) almost line up on the left" (the menu bar's View and the path field's text; at 1× and 2×, in Round 2's runs too).
     - Preferences' Themes on a screen under the smallest (1440 × 900 at 2×, 534 pt across): a fixed 824-pt panel, it scrolls across as Display and Backup did; it could lay its list over its preview there the same way (`Panel::least_width`). There the lint has "review off-centre in Themes: an icon sits 5 px high in its 66-px band": the preview's mini window, wide enough for a band only in a window under about 675 pt, its folder stood over its label's bar (an illustration; marking the preview `review::unrecorded`, or the bar as its label, would say so).
     - The tiled lint of every app on a screen under the smallest (1440 × 900 at 2×, 720 × 450 points; 2026-11-28, none of them this change's): tile-fit for every app whose least is over a third's or a quarter's tile there (Activity, Calendar, Disk Usage, Doctor, Kache, Log Viewer, OS Updates, Passwords, Phone, Rex, Telegram, To-Do, Token Pool, Weather, besides Tracker's, StyledEdit's and Viewer's noted above); and at their least sizes there, Token Pool ("overflow", "text-outside": “Remove Host…”, “5 configured ·” and the Activity chart's times; "collapsed"), OS Updates ("overlap: ComboBox “Chosen” and Button “Scroll Right”", “Update” and “Installed” over Button “Update 21”, "collapsed") and Log Viewer ("overlap", "crowded-lines"). On the smallest screen all have 0 errors; its review notes are Calendar's near-levels and cramped month cells, Token Pool's uneven Machines rows, Weather's cramped “Freezing”, Rex's “14 files to copy” near-edge, Disk Usage's and Phone's near-levels.
-  - *StyledEdit at 1.75× (`tsession review`, light and dark; not of this change, whose Ruler edit only leaves out numbers by a marker):* "error seam: a line (36.57,119.43–533.71,120.00) and what it borders (36.57,93.14–534.29,118.86) are 1 device px apart at 1.75× (meant to touch): inset from a rect on device pixels (style::inset)" (the Ruler's band and the line under it).
-    - The same seam shows at 1.25×. Group two documents in a 520 × 415
-      pt window at (73, 43) and switch from 1×. The ruler ends at
-      119.2 pt and the rule starts at 120 pt. The first eight numbers
-      have only 2.4 pt below them. At 1.75× only the seam remains.
   - *Tiling on 1440 × 900 at 2× (720 × 450 points, under the smallest screen; `ui-lint --tiles --screens 1440x900@2`, least sizes as before this change):* "error tile-fit in Home: its least size, 250 × 191, is more than a vertical third's tile, 235 × 434 (2×)" and a horizontal third's (704 × 145); StyledEdit's 290 × 211 the same two; Viewer's 370 × 251 more than a vertical half's (352 × 434), a horizontal half's (704 × 217), a quarter's (352 × 217) and both thirds'. On the smallest screen (2560 × 1600 at 2×) all fit: 0 errors.
-  - *Tracker's List View (`tsession review`, every look and scale, before this change too):* "error window-edge: Button "Scroll Up" is 2.0 pt from the window's right edge: inset it" (and "Scroll Down"); and to look at: "“View” (x 89) and “/var/tmp/…” under it (x 90) almost line up on the left".
 - **Screenshot files opened by another program (P3).** An external
   Open handler or an app receiving a URI through paste or drag can
   read a replacement at the same path. Decide how a recipient can
@@ -22429,12 +22240,12 @@ spaces when another filter changes. Four tests, each failing on main
     binary after restoring a source file.
 - **Preferences controls and text in small windows** (November 28
   Rex review, `opus-look` and `agy-look`).
-  - Review the 1× light-mode contrast of disabled checkboxes,
-    the two reset controls in Keep It Going and Notifications, and
-    the extra space on the right of a narrow General page. Decide
-    whether an idle text field should shorten a long value with
-    an ellipsis. While someone edits it, the field scrolls with
-    the caret.
+  - Review the reset controls. Use Default restores the Keep It
+    Going message. Reset restores all settings in a box, such as
+    Notifications.
+  - Decide whether an idle text field should shorten a long value
+    with an ellipsis. While someone edits it, the field scrolls
+    with the caret.
 - **Left by the Clear All button's code review** (Astra 6.2,
   `/var/tmp/olo-reviews/astra-caa7a86644/astra-review.md`: its 27 were
   each answered with a test in the change; not confirmed by a further
@@ -24602,43 +24413,25 @@ spaces when another filter changes. Four tests, each failing on main
   - Consider a fixed-width font for paths and quieter text for
     instructions on undoing a change. That would need support
     for styled spans in `StringView`.
-- **The kit, from the looks at Doctor's greyed mark and its tip**
-  (2026-11-21, both reviewers). Review how easily a tip can be
-  distinguished from the text behind it. The suggestions were a
-  stronger frame or shadow, words one point smaller, a lighter night
-  fill and placement near the pointer. Review the disabled mark on a
-  white card at 1×. The dark look has a separate disabled ring and
-  a flat well.
+- **How tips look over a Doctor card** (November 21 kit review).
+  Consider a stronger frame or shadow, words one point smaller,
+  a lighter night fill and placement near the pointer. The tip
+  currently opens below the control or above it if space is tight.
 
-- **Terminal's tabs, from the reviewers' looks at them** (2026-11-21,
-  of the pictures taken for the titles' change; all of it as it was
-  before that change). Astra: the chosen tab's slanted outline ran a
-  device pixel below the line along the strip's foot (**done**:
-  `strip::folder` ends with its bounds); at 1× the working mark's
-  open side runs into the icon's bright edge. Opus: the working mark
-  reads as a letter in a still picture (a three-quarter arc with no
-  track: a full ring at a third of its strength with a shorter arc on
-  it would read as busy at any moment), is stroked over the icon and
-  past its box (a round badge inside the icon's corner, in the tab's
-  own fill, outlined as the icons are) and is soft at 1× and 1.5×
-  (**done**, in five rounds of their looks: a ring on whole device
-  pixels, faint all round with a strong head and a fading tail, its
-  rim, and the other marks', the tab's own fill). The marks now fit
-  inside the icon. Review the softness of the Terminal icon beside
-  its mark at 1× and 1.5×, and the contrast between the second step
-  of the tail and the ring in light mode at 1×. Also review how
-  Terminal shows a working agent in the background. Currently,
-  nothing says an agent is working once its window is behind another
-  or on another workspace (a still mark on Deskbar's Terminal row,
-  drawn when the state changes, not ten times a second); a tab's ×
-  sits 13 pt from its title where its icon sits 9, and a tab behind
-  keeps the ×'s room empty (the × on every tab in the lesser ink, or
-  tabs behind narrower); a window with one tab says its title twice
-  in the same weight, the window's tab and the strip's; in Classic a
-  tab behind's slanted side is an outline and a shadow line beside
-  it, which run together into a soft band three pixels wide at 1× and
-  1.25× (one line there, or the shadow a step off the fill). (Its
-  " | olo" is the agent's own title, not Terminal's.)
+- **Terminal tab design** (November 21 review).
+  - Decide whether to show a still working mark in Deskbar when
+    Terminal is behind another window or on another workspace.
+    It could update when the agent's state changes.
+  - Consider the space around the title. The close box sits
+    13 points from the title and the icon 9. Unselected tabs
+    reserve the close box's space even when it is hidden. Consider
+    showing a dimmer × on every tab or narrowing unselected tabs.
+    A single tab repeats the window title in the same weight.
+  - Review the small Terminal artwork beside the working ring
+    at 1× and 1.5× and the contrast of the ring's last fade at
+    1×. Classic's slanted edge includes an outline and a bevel.
+    Consider a lighter shadow or a single line on tabs behind
+    the chosen one at 1× and 1.25×.
 
 - **Fresh VM E2E test of installing Olo on Fedora 44 and Fedora 45 + Olo/GNOME switching (low priority)**
   (Ben, 2026-11-27): spin up fresh Fedora 44 and Fedora 45 VMs, run the
@@ -24716,12 +24509,13 @@ spaces when another filter changes. Four tests, each failing on main
     column … ≈32pt tall"; the three columns' headings alike; in a third
     "a 2-column grid … of 48pt tiles"; in a horizontal half the tiles
     beside the forecast.
-  - *DiskBackup* (Opus #13): "centre the content vertically … or pin the
-    footnote"; "use the app's own icon, without the tick … a plain cloud
-    for the Google Drive option"; "every hour" said once.
-  - *Disk Usage* (Opus #14): the stray "~" by Up; deeper rings "a lighter
-    version of its parent's colour", not greyer; no segment under ≈3°;
-    the Collector's hint centred in its box.
+  - *DiskBackup* (Opus #13). Consider centering the content
+    vertically or pinning the footnote. Say “every hour” once.
+    The choices already have separate disk and cloud icons.
+  - *Disk Usage* (Opus #14). Consider lighter versions of the
+    parent’s color for deeper rings, merging segments below
+    about 3° and centering the Collector hint. The `~` beside
+    Up represents the home folder.
   - *To-Do* (Opus #15): the list tags at one place: "a fixed,
     right-aligned date column 50pt wide … even when it's empty" (the
     branch has a narrow row's tag hug its own due instead).
@@ -24730,20 +24524,11 @@ spaces when another filter changes. Four tests, each failing on main
   `--review --tiles` on 2560×1600 and 2208×1600 at 2×, 2026-11-28: "to
   look at", none errors, all there before `qa-fix-tiling-tools`' last
   pass):
-  - *Calendar:* "“https://meet.example.org/j/8” and “Work” beside it are
-    almost level, 1 px apart" (Agenda; a vertical half, a quarter), and
-    the same of "Room 2", "Sam’s birthday", "Call with New York" and
-    "Swimming lesson" by their calendars (a vertical half, 2208×1600);
-    Month's all-day bars, "“Weekend o…” has 2.2 pt of its band after
-    it: give its words room (3.5 pt at least either side)" (a vertical
-    half), and the title row's "“Week…” has 1.5 pt" (a vertical third).
-    In a horizontal third, with the small month given way (it no longer
-    gives way there since 2026-11-29: the compact month shows, and the
-    calendars are reached by scrolling the column), the
-    calendars' rows fall 1–3 px from the day's lines beside them, in
-    another well ("“Holidays” and “Wednesday, November 18” beside it are
-    almost level, 3 px apart"): the check might leave words in two wells
-    be.
+  - *Calendar.* In a horizontal third, the compact month stays
+    visible and the calendar list scrolls. The review found a
+    three-pixel difference between “Holidays” and “Wednesday,
+    November 18” in separate lists. Decide whether the review
+    should compare text across those lists.
   - ~~*Token Pool:* Machines' "rows at x 56 are 80 px apart, but “build”
     to “dev-box” is 82: space them evenly" (zoomed, a vertical half, a
     vertical third), and "rows at x 40 are 24 px apart, but “Gateway” to
@@ -24800,21 +24585,19 @@ spaces when another filter changes. Four tests, each failing on main
     Sunday beside "Sun 29".
   - *Disk Usage* (Opus #15): the `Home ▾` path, and the rings' slivers
     merged.
-  - *DiskBackup* (Opus #16): "the option reuses the app icon (disk +
-    cloud + check), so the header seems to promise cloud backup": Google
-    Drive's own picture.
+  - *DiskBackup* (Opus #16). Decide whether to use Google
+    Drive’s own icon in place of the cloud.
   - *Calendar* (Opus #18): "in dark mode the 45-minute 'Run' event is a
     766 × 35pt slab of saturated light green, the brightest thing on
     screen": the calendar's colour at about 35% with a 3-point bar of
     the full colour; at 48 points an hour, a horizontal third shows
-    about 2 hours. The branch's own review's notes: the Agenda's rows 1
-    pixel from their calendars' names, and the Month view's all-day
-    bars "cramped" (`month.rs`).
+    about 2 hours.
   - *Small icons* (Opus #19): Token Pool's flat server and tower glyphs
     ("build", "This Computer") and To-Do's outline note, clip and bell:
     Olo's 16-point isometric icons, or words.
-  - *Token Pool*: "3d 16h" and "1 failed" near the row's edge, and
-    uneven rows on Machines (the layout review's notes).
+  - *Token Manager*. Review the spacing beside the quota reset
+    time and failure count. Both fit in a vertical third. Service
+    replaced the old Machines tab.
 
 ## Done, waiting for Ben to try or confirm
 
@@ -32336,6 +32119,255 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Building app_server with and without a display backend.**~~
+  The shared display and capture code gets the graphics types it
+  needs in both builds. The library passed its checks with no
+  default features and with only `egl,winit`. Both runnable
+  backends keep the same Smithay features.
+- ~~**StyledEdit's ruler.**~~ The first eight numbers clear both
+  edges at 1.25×. The rule meets the ruler in single windows and
+  in groups at all five scales.
+- ~~**Missing links and preview messages.**~~ Tracker explains
+  why a link won't open, including a folder link whose target
+  disappeared after the window opened. Tracker also checks links
+  on a Rex host. The link and preview messages have translations
+  in all 13 catalogs. The catalog scanner includes the shared
+  Preview code.
+- ~~**Audio details in Viewer.**~~ Viewer translates Year, Genre
+  and Format and leaves the titles, names and tags in the file
+  as supplied. The three labels use the panel text color. If the
+  sound server is missing, Viewer shows the reason in the desktop
+  language and uses the error color.
+- ~~**Checking the spacing in Keyboard Shortcuts.**~~ Scrolling part
+  of a row past the fixed heading no longer produces a warning about
+  uneven rows. The review still catches an uneven gap inside the list.
+- ~~**Touchpad delays over a full minute.**~~ Activity used to drop
+  the earliest reports after 15,000. At 300 reports per second a
+  96 ms delay vanished ten seconds early. The test now shows all
+  18,000 reports and the peak. Above 2,048 reports in one second,
+  Activity counts the rest by millisecond at the slowest time in
+  each group. This can raise percentiles for a burst. The original
+  delay on the laptop still needs a trace.
+- ~~**Command Palette search.**~~ The desktop language applies to
+  the command names, categories, Web row and hints for `/ws` and
+  `/ask`. English searches still find translated shortcuts. Recent
+  choices and typed queries retain their original values.
+- ~~**Mail and Calendar suggestions.**~~ Mail’s eight suggestions
+  and Calendar’s event changes follow the desktop language. A
+  proposed meeting named “Open” in a room named “Save” keeps both
+  names.
+- ~~**Rex host settings and backup progress.**~~ Preferences shows
+  the saved choices for a host in the desktop language. The backup
+  indicator and Restore use local counts and sizes. The host name
+  and service errors stay as supplied.
+- ~~**Warnings in Rex and Passwords.**~~ The connection notices
+  translate the explanation, badge and action. SSH key names,
+  hosts and algorithm names stay as supplied.
+- ~~**Deleting and moving items in Passwords.**~~ The confirmation
+  explains when Edit ▸ Undo can restore the selection and when a
+  file makes the deletion permanent. The reset warning says which
+  copy will be erased. Archive, Move, Undo and Redo follow the
+  desktop language and keep the vault name.
+
+- ~~**Terminal folders after a shell exits.**~~ New Tab and Undo
+  no longer take a folder from another process that reused the
+  old shell’s process ID.
+- ~~**Calendar opens while a file watch is busy.**~~ Calendar sets
+  up the account watch on the worker before reading the first list.
+  A slow folder no longer holds up the first frame.
+
+- ~~**Armada at an offline start.**~~ While a remote host is
+  waiting for the network, Armada no longer says it is asking for
+  projects or runs a progress indicator. A live connection and a
+  local host keep their own status. The cut-off warning counts all
+  agents on the connected daemon, across its projects.
+- ~~**File Manager addresses in Armada.**~~ `files:go-to:PATH`
+  uses the Navigator’s address field on the selected host. A file
+  address selects the file in its folder. An address outside the
+  home folder or on another host stays in the field for correction.
+- ~~**A replacement agent in Armada.**~~ If the list changes
+  before Send runs, the previous agent’s draft stays in the bar.
+  When saving a pin press, the daemon keeps the same agent ID for
+  checking the files and writing to the inbox. A replacement with
+  the same handle cannot receive the press during that save.
+- ~~**Armada jobs, locks and slots (HOST-8).**~~ Status ▸ Jobs
+  shows live terminal output and saved logs. Agents can take several
+  places together, hold a lock for a command and limit a project’s
+  use of a host slot. `oa job wait` reports how a job ended.
+  The daemon tells the agent that requested a job unless it asked
+  for a quiet run. The Armada skill covers the commands and their
+  limits (`7c4937ca0`, `475c2636b`, `dc9899985`).
+- ~~**Reading and answering in Armada.**~~ Status shows the full
+  selected entry below the list or board. A reply keeps its
+  recipient when the selection changes. Agent Pins supports wide
+  grids with buttons. When an approval cannot fit, Review Request…
+  shows the command before the person answers. A refusal no longer
+  says “Approval sent.” Codex command dialogs no longer get Claude
+  Code’s Bash label (`20df945fb`, `4bb1276dc`, `628fed9a7`,
+  `c3023afcf`).
+- ~~**Messages and pin presses to an earlier agent.**~~ Armada
+  checks the ID of the agent the window showed. A pin press also
+  checks when the pin was created. `oa` includes the same checks
+  when it has already looked up the recipient for an upload.
+  Older hosts still use the handle or pin name. A refusal never
+  triggers another send without the ID.
+- ~~**Agent Screens installed during an Armada run.**~~ The
+  Armada skill and `oa` help give the standard full path to
+  `olo-screen` for a run whose PATH predates setup. The skill
+  also covers a custom desktop folder.
+- ~~**Armada Activity after an agent is replaced.**~~ A new agent
+  and its parent cannot inherit the previous agent’s files, jobs
+  or pins through a reused handle when Activity knows the original
+  agent ID. Search counts and copied references use the same check.
+  A person and the project lead can still read the history. The
+  person’s read marks stay on the original entries.
+- ~~**Job details in Watch.**~~ When a job asks for input or
+  stops asking, other agents see its status. The command, folder
+  and log follow the same rules as when the job starts or ends.
+- ~~**Armada receipts, terminal updates and Activity history.**~~ A
+  comment that reaches a waiting hook immediately sends one thread
+  update. Later delivery still updates its receipt. Reselecting a
+  quiet terminal no longer delays the next gap notice. Older viewers
+  can display replies even when each one arrives with a gap notice.
+  Activity recovers files and pin changes from older hosts after a
+  rollback. It preserves each reader’s marks and counts only the
+  changes left after retention, even when the clock moves back.
+- ~~**Calendar events that continue into a new week.**~~ The
+  event bar reaches the edge of the grid while the title starts
+  under the date. Calendar measures from that starting point so
+  the last letters and ellipsis stay clear of the right edge.
+- ~~**Agenda titles and calendar names.**~~ The meeting link
+  and calendar name stayed 30 to 35 display pixels apart at 2×.
+  The room and calendar name lined up in all 12 checks of a
+  vertical half and a quarter at 2560 × 1600 and 2208 × 1600.
+- ~~**Preferences on a short display.**~~ Display and Terminal
+  Preferences showed their controls on two 1280 × 800 displays.
+  With one display at 960 × 540, the wheel over the content and
+  the scrollbar both reached the last controls. Whether to pin
+  the footer is still open.
+- ~~**A quick answer in Add MCP Server.**~~ The test checks which
+  programs the server was added to even when the dialog closes
+  before it can draw another frame.
+
+- ~~**The catalog report for a two-paragraph alert.**~~
+  `tools/dev/words unasked` recognizes both parts of Rex's translated
+  last-terminal alert after the layout separates them. The German
+  check kept the session and host names and still reported a
+  separate untranslated paragraph.
+- ~~**The cursor after a number.**~~ A right-aligned field
+  leaves room for the cursor after the last digit. The cursor also
+  stays inside an empty field and after a space. DeskCalc showed
+  it at all five display scales from 1× to 2×.
+- ~~**Small page icons.**~~ The blue header and footer and the
+  orange presentation band stay inside the page at 16 pixels.
+  The larger drawings retain their original dimensions.
+- ~~**Unreadable PDFs.**~~ Viewer uses the panel’s error color for
+  the reason the PDF cannot open. The explanation stays readable
+  at all five display scales in light, dark and Night Light.
+- ~~**Backup sizes.**~~ Deskbar and Backup use the desktop language
+  for units as well as numbers. The French menu says “1,60 Go”.
+- ~~**Keyboard shortcuts in a short window.**~~ Scrolling down
+  once brought the partially visible row fully into view. The
+  remaining proposals cover layout choices.
+
+- ~~**Disabled checkboxes on light backgrounds.**~~ A disabled box
+  now has a complete frame on a white Doctor card and on the
+  Preferences panel. Its label stays as dim as before. On the
+  narrow General page of Olo Rex Client Preferences, each side
+  of the Notifications box has 16 points of space.
+- ~~**Terminal's working ring at 1×.**~~ The ring and its rim now
+  share a center. A line in the tab's color separates the ring
+  from the icon, even where the icon is brightest.
+- ~~**Japanese document labels and counts.**~~ StyledEdit now uses
+  ドキュメント for the open document in Print and Save All. The Word
+  export menu uses Word書類 like the file type. All nine messages
+  that count documents use the same spacing around 件. The Documents
+  color description in Preferences matches its heading.
+- ~~**Host Files removal errors.**~~ When Empty Trash stops, Armada
+  translates common operating system errors and keeps the host’s
+  filename and error number. Unknown diagnostics keep their original
+  text. Older clients still receive the same English message.
+- ~~**Viewer’s video shortcuts.**~~ The movie player and editor
+  follow the active keyboard profile, including shortcuts with
+  two steps. A disabled command stays disabled on the second
+  press. Older profiles keep their assigned keys. In the Windows
+  editor, Ctrl+Y and Ctrl+Shift+Z both redo an edit until you
+  change Redo or assign Ctrl+Shift+Z to another command.
+- ~~**Armada and desktop test folders.**~~ To-Do, Video and the file
+  panel use their own folders. Armada closes the listener and releases
+  the last engine before it checks for leftovers. Its PTY tests compare
+  the new process with the caller's own NoNewPrivs setting. The host
+  upgrade tests create a project on versions that require one.
+- ~~**Choosing the carried build.**~~ `armada-live` explains when
+  `--carried` needs a release build and how to select another folder.
+  The Rex check follows the build's embedded helper.
+- ~~**Checking a shared window.**~~ `share-check` waits for Terminal
+  to finish resizing before it checks the picture. All 44 checks
+  passed, including moving the window and reloading during capture.
+- ~~**Desktop test processes.**~~ Tests keep their original deadline
+  when Linux refuses a process descriptor. The caller still owns a
+  child that times out. The crash check scans raw main identifiers
+  and array return types and checks Armada's argument validation.
+- ~~**Pasted files and replacement folders.**~~ Armada tests a failed
+  removal even when the test account can write to the read-only
+  folder. Rex replaces the folder while publishing the skill and
+  verifies that removal keeps the new folder.
+- ~~**Scrolling past the end.**~~ The spring test compares positions
+  at the moment the glide begins, both immediately and after a
+  30 ms gap. The two positions must agree exactly.
+- ~~**Delayed Rex actions.**~~ Switching the Account window to
+  another host keeps a late Stop on the original host from
+  interrupting the new one. When two destination checks overlap
+  in Restore, only the latest choice of files can proceed. Closing
+  the page retires the check even if the page reopens on the
+  same host and snapshot.
+- ~~**A selection after an upgrade.**~~ To-Do restores the last
+  selected file and the draft. It no longer opens the task from
+  the original launch command again. Both files with the same ID
+  kept their own notes through edits, moves, Undo and two upgrades.
+- ~~**Background alerts and compact labels.**~~ Mail, OS Updates
+  and Screenshot translate notices before the first window opens.
+  The labels in Palette’s placement menus follow the language,
+  including all 18 pin positions. DeskCalc shows which operator
+  triggered the error at its smallest width in German.
+
+- ~~**Checking destinations before a Rex restore.**~~ A failed
+  check used to let a restore start. DiskBackup now reports errors
+  looking up a path. Rex stops if the host fails to answer or
+  returns an invalid list. A dangling link counts as an existing
+  destination. An empty list must come from a successful check.
+- ~~**Resuming an Antigravity conversation in Armada.**~~ Two
+  folder names that look alike can contain different bytes.
+  Armada checks the original names and recognizes a link to the
+  right folder. An existing database with no recorded folder
+  stops the launch and keeps the conversation ID.
+- ~~**A late terminal attachment in Armada.**~~ A viewer that
+  disconnected during a request could still resize the agent’s
+  terminal. A finished job could regain a viewer. Armada checks
+  the connection and the job before attaching the viewer.
+- ~~**Phone and Telegram notifications.**~~ Phone translates reply
+  failures, reconnection messages and buttons. Telegram translates
+  Show and Saved. The original message, contact and filename stay
+  as supplied.
+- ~~**Terminal alerts.**~~ The worktree warning says which folder
+  will be deleted and what changes could be lost. It and the
+  notifications now follow the chosen language. Terminal keeps
+  command text as supplied and writes its log in English.
+- ~~**Tracker progress and completion notices.**~~ Tracker uses
+  the current language for each operation. The name of a folder
+  called Home stays as typed. Only the actual home folder uses
+  the translated label.
+- ~~**Repeated keys in private desktops.**~~ `tsession key` sends
+  the press and release together. With a 1.5 second delay, one
+  press in StyledEdit used to type 44 digits. It now types one.
+  Right Arrow moves the cursor one place.
+- ~~**Development checks.**~~ `test-changed --help` works outside
+  a checkout. `stay-home` distinguishes an executable that never
+  started from one that exited with status 1. Both PAM test
+  programs ran in private homes. Smithay’s graphics tests disable
+  the Mesa shader cache. The desktop launcher checks for the
+  server before starting its private bus.
+
 - ~~**Error text on panels and selected rows.**~~ Apps now choose
   the error text color for the background behind the words. That
   includes selected rows in Armada and Rex and the row under the
@@ -32393,9 +32425,14 @@ people.
   refuses an ambiguous ID. Changing a due date keeps the note you
   were typing. Editing the note keeps a title changed elsewhere.
   To-Do rejects a date that would erase an imported series’ start.
-  A second task with the same ID no longer replays an old reminder
-  or loses a snooze. Undo leaves a replacement task alone, and
-  moving or restoring a task preserves its file permissions and
+  Moving a task keeps its snooze and avoids a repeat reminder when
+  To-Do can identify the file. A task with the same ID in another
+  list gets its own reminder. Show, Deskbar and Palette open the
+  task from the list that supplied it, even after a list rename.
+  If two files in one list share an ID, edits and Delete affect
+  the chosen file. An upgrade restores that selection. To-Do refuses
+  to move a shared attachment folder. Undo leaves replacement tasks
+  alone. Moving or restoring a task keeps its file permissions and
   access list. Pipes in a list no longer stall the app or reminders.
 - ~~**To-Do boards and details.**~~ Add a Section stays in reach in
   a horizontal third. When the instructions don’t fit, Start shows

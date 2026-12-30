@@ -1421,7 +1421,7 @@ fn mark_well(g: &mut Painter, r: Bounds<Pixels>, p: &olo_theme::Palette, pressed
         style::c(p.panel_background)
     };
     style::fill_rect(g, r, fill);
-    let ring = (!enabled && p.is_dark()).then(|| style::disabled_text(p));
+    let ring = (!enabled).then(|| style::disabled_text(p));
     style::well(g, r, p.check_well(), ring);
 }
 
@@ -1522,6 +1522,20 @@ impl CheckBox {
     }
 }
 
+// The mark has its own disabled frame. Keep the label at the same
+// opacity as a disabled button on light backgrounds.
+fn check_label(p: &olo_theme::Palette, enabled: bool) -> olo_interface::Hsla {
+    if enabled {
+        style::c(p.panel_text)
+    } else if p.is_dark() {
+        style::disabled_text(p)
+    } else {
+        let mut ink = style::c(p.panel_text);
+        ink.a *= olo_interface::DISABLED_OPACITY;
+        ink
+    }
+}
+
 /// A check box's mark, its well's left at `left`, beside a label whose
 /// capitals' middle is `caps`, as it stands in `s`: its well's bounds.
 fn check_mark_at(g: &mut Painter, left: Pixels, caps: Pixels, p: &olo_theme::Palette, s: ControlState, checked: bool, mixed: bool) -> Bounds<Pixels> {
@@ -1552,17 +1566,7 @@ impl CheckBox {
         // (One line as tall as the box unwrapped, its words where they'd be.)
         let pad = ((self.height - line) / 2.0).max(0.0);
         let (checked, mixed, enabled) = (self.checked, self.mixed, self.enabled);
-        // (As the control's own label is drawn: faded with it, or, in a dark
-        // look that dims what can't be used itself, the disabled words' grey.)
-        let ink = match (enabled, dims_itself()) {
-            (true, _) => style::c(p.panel_text),
-            (false, true) => style::disabled_text(&p),
-            (false, false) => {
-                let mut ink = style::c(p.panel_text);
-                ink.a *= olo_interface::DISABLED_OPACITY;
-                ink
-            }
-        };
+        let ink = check_label(&p, enabled);
         let words = super::StringView::new(self.label.clone()).wrap(true).unlabelled().color(ink);
         let mut c = control(self.id.clone(), m::MARK_SIZE, self.height, move |g, r, s| {
             let p = theme::palette();
@@ -1578,7 +1582,7 @@ impl CheckBox {
         .enabled(enabled)
         .focusable()
         .agent("CheckBox", self.label.clone(), Some(checked && !mixed));
-        if !enabled && dims_itself() {
+        if !enabled {
             c = c.unfaded();
         }
         if let Some(f) = self.on_toggle {
@@ -1617,7 +1621,7 @@ impl IntoElement for CheckBox {
                 }
                 return;
             }
-            let color = if s.enabled { style::c(p.panel_text) } else { style::disabled_text(&p) };
+            let color = check_label(&p, s.enabled);
             let text = style::label(g, well.right() + px(gap), r.center().y, style::Align::Left, label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color);
             if s.focused {
                 focus_underline(g, text, &p);
@@ -1627,13 +1631,9 @@ impl IntoElement for CheckBox {
         .enabled(self.enabled)
         .focusable()
         .agent("CheckBox", self.label.clone(), Some(checked && !mixed));
-        // (Not enabled in a dark look, it draws its own dimness, its
-        // frame, mark and label in the disabled words' grey, a step under
-        // the secondary text's as a dimmed button's label is: faded whole,
-        // its label stood level with the secondary notes beside it, "Match
-        // the disabled checkbox text contrast to the window's disabled
-        // button text", Gemini 4 Neon's look at Preferences, 2026-11-28.)
-        if !self.enabled && dims_itself() {
+        // Fading the whole box on white paper lost the bottom and
+        // right edges of the frame on Doctor's cards.
+        if !self.enabled {
             c = c.unfaded();
         }
         if let Some(f) = self.on_toggle {
@@ -1997,6 +1997,42 @@ mod ring_tests {
         assert_eq!(captions, ["Export Video…"]);
         let clipped: Vec<_> = parts.cut_texts.iter().map(|text| text.label.as_str()).collect();
         assert_eq!(clipped, ["Export Audio…"]);
+    }
+
+    #[test]
+    fn a_disabled_check_box_keeps_its_frame_on_paper() {
+        use super::CheckBox;
+        use crate::{style, theme};
+
+        struct Card;
+        impl View for Card {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let paper = style::c(theme::palette().document_background);
+                div().size_full().bg(paper).p(px(8.)).child(CheckBox::new("Update", false).mark_only().enabled(false))
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let original = theme::palette();
+        theme::set_palette(lint::looks()[0].1.clone());
+        let window = crate::open_window(WindowOptions::new("Card", 96., 48.), |_| Card);
+        let fills = lint::drawn(&window, crate::review::drawn_fills);
+        let nodes = lint::nodes(&window);
+        window.close();
+        let ink = style::disabled_text(&theme::palette());
+        theme::set_palette(original);
+
+        // The bottom and right edges faded into Doctor's white cards.
+        let mark = nodes.iter().find(|n| n.role == "CheckBox").unwrap();
+        let x = mark.x + mark.width / 2.;
+        let y = mark.y + mark.height / 2.;
+        let ring = fills.iter().filter(|f| f.color == [ink.h, ink.s, ink.l, ink.a]).map(|f| f.rect);
+        let mut horizontal = ring.clone().filter(|r| r.left() < x && x < r.right());
+        let mut vertical = ring.filter(|r| r.top() < y && y < r.bottom());
+        assert!(horizontal.clone().any(|r| r.bottom() < y) && horizontal.any(|r| r.top() > y), "top and bottom of the disabled frame");
+        assert!(vertical.clone().any(|r| r.right() < x) && vertical.any(|r| r.left() > x), "left and right of the disabled frame");
     }
 
     #[test]

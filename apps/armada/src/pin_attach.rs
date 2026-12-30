@@ -1060,7 +1060,10 @@ mod tests {
         until_nodes(&window, "the refusal said on the block", |nodes| says(nodes, &format!("Nothing was sent: {}", REFUSED_WORDS)));
         assert_eq!(put.try_iter().collect::<Vec<_>>(), ["put b-x/shot.png"]);
         match presses(&asked).as_slice() {
-            [Request::PinAction { attached: Some(attached), .. }, Request::PastedRemove { handle, agent_id, names, .. }] => {
+            [press @ Request::PinAction { attached: Some(attached), .. }, Request::PastedRemove { handle, agent_id, names, .. }] => {
+                let params = &serde_json::to_value(press).unwrap()["params"];
+                assert_eq!(params["owner_id"], "b-x");
+                assert_eq!(params["expected_created_at"], 1);
                 assert_eq!((attached.owner.as_str(), attached.files.get("shot").map(Vec::as_slice)), ("b-x", Some(&["shot.png".to_owned()][..])));
                 assert_eq!((handle.as_str(), agent_id.as_deref(), names.as_slice()), ("b-x", Some("b-x"), &["shot.png".to_owned()][..]), "what was put, taken away");
             }

@@ -639,8 +639,8 @@ mod tests {
         test_language::in_language("de", || {
             let mut lint = olo_kit::lint::Lint::new();
             let (w, h) = Keypad::Basic.size();
-            let window = WindowOptions::new("DeskCalc", w, h);
-            for (sum, reason) in [("1/0", "Division durch null"), ("3%0", "Division durch null"), ("(1 2)", "„)“ fehlt"), ("1+^", "Unerwartetes Zeichen „^“")] {
+            let window = WindowOptions::new("DeskCalc", w - 50.0, h);
+            for (sum, reason) in [("1/0", "Division durch null"), ("3%0", "Division durch null"), ("(1 2)", "„)“ fehlt"), ("1+^", "„^“ nicht erwartet")] {
                 let nodes = lint.tree_after(
                     &window,
                     |cx| DeskCalc::new(cx, (Settings::default(), None)),
@@ -649,9 +649,10 @@ mod tests {
                         calc.evaluate(cx);
                     },
                 );
-                for line in [sum, reason] {
-                    assert!(nodes.iter().any(|n| n.name.as_deref() == Some(line)), "missing {line:?} for {sum}");
-                }
+                assert!(nodes.iter().any(|n| n.name.as_deref() == Some(sum)), "missing {sum}");
+                let label = nodes.iter().find(|n| n.name.as_deref() == Some(reason)).unwrap_or_else(|| panic!("missing {reason:?} for {sum}"));
+                let full = f32::from(style::text_width(reason.to_owned(), ERROR_SIZE, style::ui_font(FontWeight::NORMAL)));
+                assert!(label.width + 0.5 >= full, "{reason:?} is cut short for {sum}");
             }
         });
     }

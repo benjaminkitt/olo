@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use olo_rex_panels::{
-    account_panel::AccountDo,
+    account_panel::{AccountAction, AccountDo},
     carry::CarryAsk,
     move_panel::MoveDo,
     repos_panel::ReposAsk,
@@ -98,37 +98,42 @@ pub fn open_account(hub: &Arc<RexHub>, key: &str) -> bool {
 
 /// What a button of the account's page asks, done.
 pub fn account_do(hub: &Arc<RexHub>, what: AccountDo) -> Went {
-    let key = || crate::account::current().map(|shown| shown.key);
     match what {
-        AccountDo::Run(_) => return Err(account_changed()),
         AccountDo::RunOn { host, items } => return run_on(hub, &host, &items),
-        AccountDo::RemoveSkill => crate::account::remove_skill(hub),
-        AccountDo::Stop => crate::account::stop(hub),
-        AccountDo::Check => crate::account::check(hub),
         AccountDo::Window(window) => hub.set_sessions_window(window),
-        AccountDo::Connect => {
-            if let Some(key) = key() {
-                hub.connect_host(&key);
-            }
-        }
-        // (Other windows of Preferences': its own to open where it is
-        // the one asking; asked by anybody else, opened there.)
         AccountDo::Repos => crate::alternate::open_settings("rex/repos"),
-        AccountDo::Carry => {
-            if let Some(key) = key() {
-                open_carry(hub, &key);
+        AccountDo::OnHost { host, action } => {
+            let accepted = match action {
+                AccountAction::RemoveSkill => crate::account::remove_skill(hub, &host),
+                AccountAction::Stop => crate::account::stop_for(hub, &host),
+                AccountAction::Check => crate::account::check_for(hub, &host),
+                // These commands take the key directly. Never look up a
+                // new target after checking the account.
+                _ if !crate::account::selected(&host) => false,
+                AccountAction::Connect => {
+                    hub.connect_host(&host);
+                    true
+                }
+                AccountAction::Carry => {
+                    open_carry(hub, &host);
+                    true
+                }
+                AccountAction::Host => {
+                    crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(&host, None)));
+                    true
+                }
+            };
+            if !accepted {
+                return Err(account_changed());
             }
         }
-        AccountDo::Host => {
-            if let Some(key) = key() {
-                crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(&key, None)));
-            }
-        }
+        // An older client did not identify a single account.
+        AccountDo::Run(_) | AccountDo::RemoveSkill | AccountDo::Stop | AccountDo::Check | AccountDo::Connect | AccountDo::Carry | AccountDo::Host => return Err(account_changed()),
     }
     Ok(())
 }
 
-fn account_changed() -> (String, Option<String>) {
+pub(crate) fn account_changed() -> (String, Option<String>) {
     (olo_kit::words::tr("The host or its connection changed. Choose the host again.").into(), None)
 }
 
@@ -172,16 +177,20 @@ pub fn open_carry(hub: &Arc<RexHub>, key: &str) {
 }
 
 /// What the page asks, done.
-pub fn carry_ask(hub: &Arc<RexHub>, what: CarryAsk) {
-    match what {
-        CarryAsk::Tab(tab) => crate::carry::set_tab(tab),
-        CarryAsk::Check => crate::carry::check(hub),
-        CarryAsk::SetChoice { ids, choice } => crate::carry::set_choices_for(&ids, choice),
-        CarryAsk::SetRemember { ids, remember } => crate::carry::set_remember_for(&ids, remember),
-        CarryAsk::SetPreviewResult(result) => crate::carry::set_preview_result(result),
-        CarryAsk::Apply => crate::carry::apply(hub),
-        CarryAsk::Forget { items } => crate::carry::forget(hub, None, items.as_deref()),
+pub fn carry_ask(hub: &Arc<RexHub>, host: &str, what: CarryAsk) -> Went {
+    if host.is_empty() {
+        return Err(account_changed());
     }
+    let accepted = match what {
+        CarryAsk::Tab(tab) => crate::carry::edit(host, |shown| shown.tab = tab.min(1)),
+        CarryAsk::Check => crate::carry::check(hub, host),
+        CarryAsk::SetChoice { ids, choice } => crate::carry::edit(host, |shown| shown.set_choices_for(&ids, choice)),
+        CarryAsk::SetRemember { ids, remember } => crate::carry::edit(host, |shown| shown.set_remember_for(&ids, remember)),
+        CarryAsk::SetPreviewResult(result) => crate::carry::edit(host, |shown| shown.preview_result = result),
+        CarryAsk::Apply => crate::carry::apply(hub, host),
+        CarryAsk::Forget { items } => crate::carry::forget_from_page(hub, host, items.as_deref()),
+    };
+    accepted.then_some(()).ok_or_else(account_changed)
 }
 
 // ---- The person's repositories

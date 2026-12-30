@@ -1216,6 +1216,96 @@ Agent Settings
 Agent Settings on “{}”
 “{}”上的智能体设置
 
+Merge
+合并
+
+Remembered
+已记住
+
+Differs
+不同
+
+Same
+相同
+
+Checking “{}”…
+正在检查“{}”…
+
+Comparing agent settings…
+正在比较智能体设置…
+
+Updating “{}”…
+正在更新“{}”…
+
+Applying settings…
+正在应用设置…
+
+Same as this computer
+与这台电脑相同
+
+{}, {} decided
+{}，已决定 {} 项
+
+{} same
+{} 项相同
+
+Same as this computer.
+与这台电脑相同。
+
+Merge {}
+合并 {} 项
+
+Skip {}
+跳过 {} 项
+
+Nothing to review
+没有需要检查的内容
+
+Settings that exist only on {} are left alone.
+仅在 {} 上存在的设置不会更改。
+
+Remember
+记住
+
+Checking differences…
+正在检查差异…
+
+{} selected:
+已选择 {} 项：
+
+Remember choice
+记住选择
+
+Both versions
+两个版本
+
+Skipped. This setting won’t be copied to {}.
+已跳过。此设置不会复制到 {}。
+
+Result on {}
+{} 上的结果
+
+Not on {} yet.
+{} 上还没有。
+
+No remembered choices for this host.
+尚未记住此主机的任何选择。
+
+Forget All
+全部忘记
+
+Remembered choices apply without asking. Forget one to be asked again.
+系统会直接应用已记住的选择。忘记某项选择后，系统会再次询问。
+
+Remembered ({})
+已记住（{}）
+
+Changes
+更改
+
+Save Choices
+保存选择
+
 Agent Settings…
 智能体设置…
 
@@ -1587,6 +1677,66 @@ Always Open on Workspace
 
 Always Open on Workspace {}
 始终在工作区 {} 打开
+
+Lock to Slot
+锁定在指定区域
+
+Unlock from {}
+取消锁定在“{}”
+
+Always Open as Main
+始终作为主窗口打开
+
+Always Open Where It Is
+始终在当前位置打开
+
+Always Open in Left Half
+始终在左半部分打开
+
+Always Open in Right Half
+始终在右半部分打开
+
+Always Open in Top Half
+始终在上半部分打开
+
+Always Open in Bottom Half
+始终在下半部分打开
+
+Always Open in Top Left Quarter
+始终在左上四分之一区域打开
+
+Always Open in Top Right Quarter
+始终在右上四分之一区域打开
+
+Always Open in Bottom Left Quarter
+始终在左下四分之一区域打开
+
+Always Open in Bottom Right Quarter
+始终在右下四分之一区域打开
+
+Always Open in Left Third
+始终在左侧三分之一区域打开
+
+Always Open in Center Third
+始终在中间三分之一区域打开
+
+Always Open in Right Third
+始终在右侧三分之一区域打开
+
+Always Open in Left Two Thirds
+始终在左侧三分之二区域打开
+
+Always Open in Center Two Thirds
+始终在中间三分之二区域打开
+
+Always Open in Right Two Thirds
+始终在右侧三分之二区域打开
+
+Always Open in Top Two Thirds
+始终在顶部三分之二区域打开
+
+Always Open in Bottom Two Thirds
+始终在底部三分之二区域打开
 
 Always Right
 始终靠右
@@ -2674,6 +2824,30 @@ Backspace
 Backup
 备份
 
+The backup service there answered more than expected.
+该主机上的备份服务返回的内容过长。
+
+The backup service there didn’t answer.
+该主机上的备份服务未响应。
+
+The backup service there answered something unexpected.
+该主机上的备份服务返回了意外的内容。
+
+Olo has no backup service for that host.
+Olo 没有适用于该主机的备份服务。
+
+Olo has no backup service for {}.
+Olo 没有适用于 {} 的备份服务。
+
+The backup service couldn’t be put there: {}
+无法在该主机上安装备份服务（{}）。
+
+The backup service couldn’t be started there: {}
+无法在该主机上启动备份服务（{}）。
+
+The backup service couldn’t be started: {}
+无法启动备份服务（{}）。
+
 Saved “{}”, sealed.
 已加密保存“{}”。
 
@@ -2715,6 +2889,36 @@ Backup stopped
 
 Backups
 备份
+
+Backups on “{}” couldn’t be checked: {}
+无法检查“{}”上的备份（{}）。
+
+Backups aren’t set up on “{}”. Click to set them up.
+“{}”尚未设置备份。点击进行设置。
+
+Backup service on “{}” is stopped. Click to open Backups.
+“{}”上的备份服务已停止。点击打开“备份”。
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+“{}”尚未设置备份。点击打开“备份”。
+
+Backups on “{}” are paused. Click to open Backups.
+“{}”上的备份已暂停。点击打开“备份”。
+
+Backing up “{}” ({}). Click to open Backups.
+正在备份“{}”（{}）。点击打开“备份”。
+
+Backing up “{}”… Click to open Backups.
+正在备份“{}”… 点击打开“备份”。
+
+Backups on “{}” had an error: {}. Click to open Backups.
+“{}”上的备份出现错误（{}）。点击打开“备份”。
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+“{}”已启用备份。上次备份于{}。点击打开“备份”。
+
+Backups active on “{}” ({}). Click to open Backups.
+“{}”已启用备份（{}）。点击打开“备份”。
 
 Backups Kept
 保留的备份
@@ -3418,6 +3622,30 @@ Check
 Check Again
 重新检查
 
+{n} remembered choices
+other: 已记住 {n} 项选择
+
+{n} settings checked
+other: 已检查 {n} 项设置
+
+{n} settings differ from this computer
+other: 有 {n} 项设置与这台电脑不同
+
+{n} conflicts
+other: {n} 处冲突
+
+{n} remembered
+other: 已记住 {n} 项选择
+
+Remember {n} choices
+other: 记住 {n} 项选择
+
+Remembered {n} new choices
+other: 已记住 {n} 项新选择
+
+Updated {n} files
+other: 已更新 {n} 个文件
+
 Check Health
 检查健康状况
 
@@ -4089,6 +4317,30 @@ Command
 
 Command Center: unlock terminal
 Command Center：解锁终端
+
+Search the web
+搜索网页
+
+Ask AI
+询问 AI
+
+Type a web search after {}
+在 {} 后输入网页搜索词
+
+Type a question for AI after {}
+在 {} 后输入要问 AI 的问题
+
+Search the web for “{}”
+在网页中搜索“{}”
+
+Web browser
+浏览器
+
+Ask “{}”
+询问“{}”
+
+Press Return to ask the model in {}
+按 Return 键询问在“{}”中选择的模型
 
 Command Palette
 命令面板
@@ -5230,6 +5482,27 @@ Delete Event
 Delete Item
 删除项目
 
+Delete Items
+删除项目
+
+Delete {n} Items
+other: 删除 {n} 个项目
+
+Merge {n} Items…
+other: 合并 {n} 个项目…
+
+Delete {n} Items…
+other: 删除 {n} 个项目…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+other: 要删除 {n} 个项目吗？在 Passwords 锁定前，可以通过“{}”恢复。
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+other: 要永久删除 {n} 个项目吗？至少有一个项目包含文件。此删除操作无法撤销。
+
+Deleted {n} items.
+other: 已删除 {n} 个项目。
+
 Delete List
 删除列表
 
@@ -6274,6 +6547,15 @@ Edit Repository
 Edit Video…
 编辑视频…
 
+Start or Finish Editing a Video
+开始或结束编辑视频
+
+Crop Image or Add Mark
+裁剪图像或添加标记
+
+Export Flattened PDF or Video
+导出扁平化 PDF 或视频
+
 Edit the event
 编辑日程
 
@@ -6331,6 +6613,9 @@ Email:
 Emoji
 表情符号
 
+Color emoji aren’t installed, so some can’t be shown.
+未安装彩色表情符号，部分表情无法显示。
+
 Emoji & symbols
 表情与符号
 
@@ -6348,6 +6633,75 @@ Empty the Collector
 
 Emptying the Trash
 正在清倒废纸篓
+
+Preparing…
+正在准备…
+
+Saved {} to {}
+已将 {} 保存到 {}
+
+Saving {} to {}
+正在将 {} 保存到 {}
+
+Copied {} to {}
+已将 {} 复制到 {}
+
+Copying {} to {}
+正在将 {} 复制到 {}
+
+Copied {}
+已复制 {}
+
+Copying {}
+正在复制 {}
+
+Moved {} to {}
+已将 {} 移到 {}
+
+Moving {} to {}
+正在将 {} 移到 {}
+
+Moved {}
+已移动 {}
+
+Moving {}
+正在移动 {}
+
+Duplicated {}
+已创建 {} 的副本
+
+Duplicating {}
+正在创建 {} 的副本
+
+Moved {} to the Trash
+已将 {} 移到废纸篓
+
+Restored {}
+已恢复 {}
+
+Restoring {}
+正在恢复 {}
+
+Emptied the Trash
+已清倒废纸篓
+
+Deleted {}
+已删除 {}
+
+Put {} back
+已将 {} 放回原处
+
+Compressed {} ({})
+已压缩 {}（{}）
+
+Compressing {} ({})
+正在压缩 {}（{}）
+
+Extracted {}
+已解压缩 {}
+
+Extracting {}
+正在解压缩 {}
 
 Enable Screen Saver
 启用屏幕保护程序
@@ -11767,6 +12121,18 @@ Open Token Manager…
 Open Transition Wizard…
 打开迁移助手…
 
+Weak SSH key used: {}
+使用了弱 SSH 密钥（{}）
+
+Legacy Crypto
+旧式加密
+
+Transition Wizard
+迁移助手
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+请打开 Olo Doctor 的后量子密码迁移助手，生成替代用的 Ed25519 密钥。
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 在它的窗口中管理账户和服务。那里的“从桌面同步…”可把您的账户移过去。
 
@@ -12330,6 +12696,24 @@ Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {
 
 Moved “{}” to the Archive.
 已将“{}”移至归档。
+
+Archive {n} Items
+other: 归档 {n} 个项目
+
+Unarchive {n} Items
+other: 取消归档 {n} 个项目
+
+Move {n} Items to {}
+other: 将 {n} 个项目移到“{}”
+
+Moved {n} items to the Archive.
+other: 已将 {n} 个项目移至归档。
+
+Restored {n} items from the Archive.
+other: 已从归档中恢复 {n} 个项目。
+
+Moved {n} items to {}.
+other: 已将 {n} 个项目移至“{}”。
 
 Move…
 迁移…
@@ -14779,6 +15163,12 @@ Open Notifications
 Open Olo Doctor
 打开 Olo Doctor
 
+The laptop’s controller is flooding the system
+笔记本电脑的控制器发送了过多事件
+
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
+在完全关机并重新开机之前，亮度调节键可能无法使用，电池也可能无法充电。请在 Olo Doctor 中查看详情。
+
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor 无法启动管理员辅助程序。
 
@@ -14916,6 +15306,12 @@ Open in Olo Rex Client
 
 Open in Terminal
 在 Terminal 中打开
+
+Calculator
+计算器
+
+Web
+网页
 
 Open in Tracker
 在 Tracker 中打开
@@ -16759,6 +17155,15 @@ Remove Token Manager from {}? Its service stops, and Claude Code and Codex ther
 Remove Worktree…
 移除工作树…
 
+Remove the worktree “{}”?
+移除工作树“{}”吗？
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal 会删除文件夹“{}”并保留分支。
+
+You’ll lose uncommitted changes to {n} items.
+other: {n} 个项目中未提交的更改将丢失。
+
 Remove brush
 移除 brush
 
@@ -17029,6 +17434,15 @@ Reset Pane Sizes
 Reset Passwords
 重置 Passwords
 
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+要抹掉 Passwords 在这台电脑上保存的所有数据并重新开始吗？这会删除所有项目、尚未发送到 1Password 的更改以及账户选择。1Password 中的内容不会改变。此操作无法撤销。
+
+Erase and Start Again
+抹掉并重新开始
+
+Allow {} to restore “{}” from the Archive?
+允许 {} 从归档中恢复“{}”吗？
+
 Reset Passwords…
 重置 Passwords…
 
@@ -17131,6 +17545,36 @@ Resting: nothing new on it
 Restore
 恢复
 
+Restore Files on “{}”
+在“{}”上恢复文件
+
+Restore Files
+恢复文件
+
+Restore destination
+恢复位置
+
+“{}” is already on {}. Replace it, or keep both?
+“{}”已在 {} 上存在。要替换还是同时保留？
+
+{} of these are already on {}. Replace them, or keep both?
+其中有 {} 项已在 {} 上存在。要替换还是保留两个版本？
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client 未运行。请打开它以浏览和恢复此主机上的备份。
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+要从 {} 移除备份服务及其凭据吗？不会删除 Google Drive 中已有的备份。
+
+Folder path
+文件夹路径
+
+~/restored or /tmp/restore
+~/restored 或 /tmp/restore
+
+~/projects or /etc
+~/projects 或 /etc
+
 Restore Copy-on-Write on index.db
 恢复 index.db 的写时复制
 
@@ -17139,6 +17583,54 @@ Restore Defaults
 
 Restore Files…
 恢复文件…
+
+Setting up backups on {}…
+正在 {} 上设置备份…
+
+Installing backup service on {}…
+正在 {} 上安装备份服务…
+
+Preparing {}’s Google Drive…
+正在为 {} 准备 Google Drive…
+
+Connecting {} directly to Google Drive…
+正在将 {} 直接连接到 Google Drive…
+
+Disconnecting Google Drive…
+正在断开与 Google Drive 的连接…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+已断开与 Google Drive 的连接。Drive 中已有的备份保持不变。
+
+Saving encryption key in Passwords…
+正在将加密密钥保存到 Passwords…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+加密密钥已在 Passwords 中保存为“DiskBackup Key”。
+
+Starting backup service on {}…
+正在 {} 上启动备份服务…
+
+Updating backup service on {}…
+正在更新 {} 上的备份服务…
+
+Backup service on {} is up to date.
+{} 上的备份服务已是最新版本。
+
+Removing backup service from {}…
+正在从 {} 移除备份服务…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+已从 {} 移除备份服务。Google Drive 中已有的备份保持不变。
+
+Opening backups…
+正在打开备份…
+
+No backups have finished yet.
+尚无已完成的备份。
+
+Starting restore on host…
+正在主机上开始恢复…
 
 Resume Project
 继续项目
@@ -17157,6 +17649,12 @@ Restore systemd lingering to off for {}
 
 Restored as {}.
 已恢复为 {}。
+
+Restored {} ({}) from {} as {}.
+已从 {2} 的备份中恢复 {0}（{1}），并存储为“{3}”。
+
+Restored {} ({}) from {} into {}.
+已从 {2} 的备份中将 {0}（{1}）恢复到“{3}”。
 
 Restored to off
 已恢复为关闭
@@ -17250,6 +17748,45 @@ Rex
 
 Rex Server
 Rex 服务器
+
+Weak SSH host key on {}
+{} 的 SSH 主机密钥较弱
+
+Legacy Rex helper on {}
+{} 上的 Rex 辅助程序版本较旧
+
+Weak SSH key used for {}
+连接 {} 时使用了弱 SSH 密钥
+
+Weak SSH encryption on {}
+{} 的 SSH 加密强度较低
+
+Classical SSH encryption on {}
+{} 使用传统 SSH 加密
+
+128-bit SSH cipher on {}
+{} 使用 128 位 SSH 加密
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+此服务器使用旧式 {} 主机密钥表明身份。连接未被阻止。
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+已使用旧式 {} 密钥登录。连接未被阻止。
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+已使用旧式 {1} 密钥登录 {0}。连接未被阻止。
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+此主机上的辅助程序尚未升级到 ML-KEM-1024 / ML-DSA-87，因此使用传统 QUIC 建立连接。连接未被阻止。
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+此主机尚不支持后量子 ML-KEM 或 256 位加密算法，因此连接使用传统的 {} 和 128 位 {}。连接未被阻止。
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+连接使用 {} 而非后量子 ML-KEM。要使用 ML-KEM，远程主机需要安装 OpenSSH 9.9 或更高版本。连接未被阻止。
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+此主机未协商使用 256 位加密算法，因此连接使用 {}。连接未被阻止。
 
 Rex Server on {}
 {} 上的 Rex 服务器
@@ -19174,6 +19711,48 @@ Start after
 Start and Stop
 启动和停止
 
+Move to the start of the line
+移到行首
+
+Move to the end of the line
+移到行尾
+
+Select to the start of the line
+选择至行首
+
+Select to the end of the line
+选择至行尾
+
+Move to the start of the document
+移到文档开头
+
+Move to the end of the document
+移到文档末尾
+
+Select to the start of the document
+选择至文档开头
+
+Select to the end of the document
+选择至文档末尾
+
+Move a word back
+移到上一个词
+
+Move a word on
+移到下一个词
+
+Select a word back
+向左选择一个词
+
+Select a word on
+向右选择一个词
+
+Delete to the start of the line
+删除至行首
+
+Delete the word before
+删除上一个词
+
 Start or end of the document
 文档开头或末尾
 
@@ -21018,6 +21597,15 @@ The phone is connected but isn’t answering (it may be asleep). It’s asked ag
 
 The phone isn’t connected.
 手机未连接。
+
+Not sent
+未发送
+
+Give Code
+提供验证码
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+蓝牙正忙于处理“{}”的连接。正在自动重新连接…
 
 The phone service isn’t running.
 电话服务未运行。
@@ -24049,6 +24637,9 @@ Watchdog
 Weak Password
 弱密码
 
+Signed in with a legacy {} key. Your connection was not blocked.
+已使用旧式 {} 密钥登录。连接未被阻止。
+
 Weather
 Weather
 
@@ -25008,6 +25599,12 @@ Zoom to Fill
 
 Zoom to Fit
 缩放以适应大小
+
+Zoom to 75%
+缩放至 75%
+
+Zoom to 50%
+缩放至 50%
 
 Zoom vertically
 垂直缩放
@@ -28084,6 +28681,21 @@ Olo 无法恢复 {} 之前的设置。请检查显示器设置。
 {} is waiting for you
 {} 正在等您回复
 
+In “{}”.
+在“{}”中。
+
+In “{}”, in {}.
+在“{}”的“{}”文件夹中。
+
+Approved without asking
+未经询问就已批准
+
+sudo said no
+sudo 拒绝了命令
+
+{} (in “{}”)
+{}（在“{}”中）
+
 {} is working: it gets this after its current step.
 {} 正在工作：会在当前步骤之后收到。
 
@@ -28833,6 +29445,30 @@ other: 过去一分钟收到 {n} 份报告
 
 {}, all day
 {}，全天
+
+Add “{}”
+添加“{}”
+
+New title
+新标题
+
+Was
+更改前
+
+Where
+位置
+
+Its calendar can’t be changed here.
+无法在此更改这个日历。
+
+Dismissed: nothing was changed.
+已忽略建议。没有进行任何更改。
+
+{} – {}, all day
+{}至{}，全天
+
+It couldn’t be written: {}.
+无法保存更改（{}）。
 
 {}, all disks
 {}，所有磁盘
@@ -31263,6 +31899,24 @@ To send mail, connect an account in Preferences ▸ Integrations.
 
 Archive “{}”
 归档“{}”
+
+Unarchive “{}”
+取消归档“{}”
+
+Already in {}.
+已在“{}”中。
+
+Restored “{}” from the Archive.
+已从归档中恢复“{}”。
+
+Moved “{}” to {}.
+已将“{}”移至“{}”。
+
+Undid {}.
+已撤销“{}”操作。
+
+Redid {}.
+已重做“{}”操作。
 
 Ask about your mail
 询问有关邮件的问题
@@ -34774,6 +35428,30 @@ This account changed. Mail didn’t apply the suggestion.
 Back from snooze
 稍后提醒的对话
 
+What needs my attention today?
+今天有哪些邮件需要我处理？
+
+Summarize this conversation
+总结这段对话
+
+What’s unread, in short?
+简要概括未读邮件
+
+Who’s waiting for a reply from me?
+谁在等我回复？
+
+Find my flight booking
+查找我的航班预订
+
+Draft a reply to this
+为这封邮件起草回复
+
+Archive what’s been dealt with
+归档已处理的邮件
+
+Snooze the newsletters until the weekend
+将邮件简报推迟到周末再提醒我
+
 Swiping
 轻扫
 
@@ -35958,6 +36636,9 @@ Use Privacy Shield
 
 Use Strong Password
 使用强密码
+
+24 characters
+24 个字符
 
 Use this field for your username on this site?
 在此网站上用此栏填写用户名吗？
@@ -39787,6 +40468,108 @@ other: {} / {n} 项
 Broken Link
 失效链接
 
+It points through links that lead round in a loop.
+这些链接相互指向，形成了循环。
+
+It’s no longer there.
+此链接已不存在。
+
+The item it points to can’t be reached.
+无法访问链接目标。
+
+The item it points to is missing.
+找不到链接目标。
+
+The item it points to is missing: {}.
+找不到链接指向的{}。
+
+The item it points to, {}, can’t be reached.
+无法访问链接指向的{}。
+
+The items they point to are missing or can’t be reached.
+找不到链接目标或无法访问。
+
+The items they point to are missing.
+找不到这些链接的目标。
+
+The link it points to points to an item that’s missing.
+此链接指向另一个链接，但找不到后者的目标。
+
+The link it points to, {}, points to an item that’s missing.
+此链接指向另一个链接{}，但找不到后者的目标。
+
+You don’t have permission to open the item it points to, {}.
+您没有权限打开链接指向的{}。
+
+You don’t have permission to open the item it points to.
+您没有权限打开链接目标。
+
+You don’t have permission to open the items they point to.
+您没有权限打开这些链接的目标。
+
+“{}” and {} other links can’t be opened.
+无法打开“{}”和另外 {} 个链接。
+
+“{}” and “{}” can’t be opened.
+无法打开“{}”和“{}”。
+
+“{}” in {}
+“{}”（位于 {}）
+
+This file can’t be read.
+无法读取此文件。
+
+This file is empty.
+此文件为空。
+
+This file is no longer there.
+此文件已不存在。
+
+This image file is damaged and can’t be opened.
+图像文件已损坏，无法打开。
+
+This image is too big to show.
+图像过大，无法显示。
+
+This isn’t a file that can be shown.
+此项目不是可显示的文件。
+
+This kind of image can’t be shown.
+无法显示此类型的图像。
+
+You don’t have permission to open this file.
+您没有权限打开此文件。
+
+This drawing can’t be read.
+无法读取此绘图。
+
+This drawing is damaged and can’t be opened.
+绘图已损坏，无法打开。
+
+This drawing is empty.
+此绘图为空。
+
+This drawing is too big to show.
+绘图过大，无法显示。
+
+This font can’t be read.
+无法读取此字体。
+
+This font is too big to show.
+字体过大，无法显示。
+
+Tracker couldn’t be asked to show “{}”: {}
+无法请求 Tracker 显示“{}”：{}
+
+Year
+年份
+
+Genre
+流派
+
+Format
+格式
+
 Downloading, {}
 正在下载，{}
 
@@ -40809,6 +41592,12 @@ Stop recording and save the video before shutting down?
 
 Screenshot can’t find the original file. It may have moved or changed.
 截图找不到原始文件。文件可能已被移走或更改。
+
+An encoder failed. Recording continued with {}.
+编码器出现故障，已改用 {} 继续录制。
+
+The recording stopped early. The part recorded so far was saved.
+录制提前停止。已录制的部分已保存。
 
 Save changes to “{}” before logging out?
 退出登录前要保存对“{}”的更改吗？
@@ -41880,6 +42669,27 @@ Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
 
 “{}” couldn’t be put back: {}.
 无法放回“{}”：{}。
+
+Input/output error
+输入/输出错误
+
+Device or resource busy
+设备或资源正忙
+
+Read-only file system
+文件系统为只读
+
+No space left on device
+设备上没有剩余空间
+
+The folder isn’t empty
+文件夹不为空
+
+No such file or folder
+找不到该文件或文件夹
+
+Operation not permitted
+不允许此操作
 
 “{}” couldn’t be removed: {}.
 无法移除“{}”：{}。
@@ -46039,9 +46849,6 @@ Checking font…
 Checking {} items…
 正在检查 {} 项…
 
-Checking “{}”…
-正在检查“{}”…
-
 Choose Left
 选择左侧项
 
@@ -46903,9 +47710,6 @@ SQLite 无法识别此行。
 SQLite could not read the columns.
 SQLite 无法读取列。
 
-Same
-相同
-
 Sample text
 示例文本
 
@@ -47157,9 +47961,6 @@ This file is read-only. Use Save As to save a copy.
 
 This file no longer exists.
 此文件已不存在。
-
-This font can’t be read.
-无法读取此字体。
 
 This page has 768 objects. Delete one to add another.
 此页已有 768 个对象。请先删除一个，再添加新对象。
@@ -47601,9 +48402,6 @@ Change title
 
 Changed regions
 更改区域
-
-Changes
-更改
 
 Channel routing
 通道分配
@@ -48514,9 +49312,6 @@ Excel 工作表名称不能超过 31 个字符，且不能包含方括号、斜�
 Foreign key
 外键
 
-Format
-格式
-
 Format Cells
 设置单元格格式
 
@@ -48804,9 +49599,6 @@ Markers
 
 Master volume
 主音量
-
-Merge
-合并
 
 Merge Down
 向下合并
@@ -51651,12 +52443,6 @@ The login server lets in only the accounts its file lists. Adds these entries to
 
 Set Up Account Items {}
 设置 {} 项
-
-{n} remembered
-other: 已记住 {n} 项选择
-
-{n} conflicts
-other: {n} 处冲突
 
 Their sessions will run as {}, with that account’s own files and rights.
 会话将以 {} 账户运行，使用该账户的文件和权限。

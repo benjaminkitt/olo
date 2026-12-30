@@ -78,17 +78,7 @@ pub fn run() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let notes = Notifier::with_events("OS Updates", "olo-updates", |_| {});
-    let mut note = Note::new(olo_kit::words::count(what.len() as u64, "1 update is waiting", "{n} updates are waiting"))
-        .body(if security > 0 {
-            olo_kit::words::count(security as u64, "1 of them fixes a security problem. Open OS Updates to review them.", "{n} of them fix security problems. Open OS Updates to review them.")
-        } else {
-            olo_kit::words::tr("Open OS Updates to review them.").to_owned()
-        })
-        .shows(["--show", "updates"]);
-    if security > 0 {
-        note = note.kind(olo_kit::notify::NoteKind::Important);
-    }
-    notes.show(None, note);
+    notes.show(None, update_note(what.len(), security));
     // (Not delivered, with no notification server yet: looked at again
     // the next hour.)
     if !notes.sync(Duration::from_secs(5)) {
@@ -101,6 +91,21 @@ pub fn run() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn update_note(count: usize, security: usize) -> Note {
+    olo_kit::words::choose();
+    let mut note = Note::new(olo_kit::words::count(count as u64, "1 update is waiting", "{n} updates are waiting"))
+        .body(if security > 0 {
+            olo_kit::words::count(security as u64, "1 of them fixes a security problem. Open OS Updates to review them.", "{n} of them fix security problems. Open OS Updates to review them.")
+        } else {
+            olo_kit::words::tr("Open OS Updates to review them.").to_owned()
+        })
+        .shows(["--show", "updates"]);
+    if security > 0 {
+        note = note.kind(olo_kit::notify::NoteKind::Important);
+    }
+    note
+}
+
 /// What's kept, written before the check exits. The store writes on a
 /// thread of its own, and only an app that quits through the kit waits
 /// for it: `--check` returned from `main` first, so nothing was written,
@@ -108,4 +113,18 @@ pub fn run() -> ExitCode {
 fn keep(path: &std::path::Path, kept: &Kept) {
     olo_kit::store::save(path, kept);
     olo_kit::store::flush();
+}
+
+#[test]
+fn the_update_checker_translates_the_counts_without_an_open_window() {
+    crate::test_language::in_locale("de", "UTC", &[("OLO_SOCKET", "/dev/null")], || {
+        olo_kit::words::set("en");
+        let note = update_note(2, 1);
+        assert_eq!(note.summary, "2 Updates warten");
+        assert_eq!(note.body, "1 davon behebt ein Sicherheitsproblem. Öffnen Sie Betriebssystem-Updates, um sie zu prüfen.");
+        assert_eq!(note.shows, ["--show", "updates"]);
+        let ordinary = update_note(1, 0);
+        assert_eq!(ordinary.summary, "1 Update wartet");
+        assert_eq!(ordinary.body, "Öffnen Sie Betriebssystem-Updates, um sie zu prüfen.");
+    });
 }

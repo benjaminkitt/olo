@@ -1548,6 +1548,22 @@ fn ui_lint_rex_host() {
     assert_clean("a host’s Rex server", &lint.window(&options, |cx| crate::rex_server::ServerWindow::of("dev-box", cx)));
 }
 
+#[test]
+fn the_host_settings_window_translates_remembered_choices() {
+    use crate::{rex_live, rex_windows as windows};
+    use olo_rex_manage::Page;
+
+    crate::test_language::in_language("de", || {
+        let mut lint = Lint::new();
+        fresh();
+        rex_live::made_up_state(Page::Carry, "remembered");
+        let nodes = lint.tree_after(&windows::carry_options(), |cx| windows::CarryWindow::of("dev-box", cx), |_, _| {});
+        for label in ["Änderungen", "Gemerkt (3)", "Alle vergessen"] {
+            assert!(nodes.iter().any(|n| n.name.as_deref() == Some(label)), "missing {label:?}");
+        }
+    });
+}
+
 /// Olo Rex Client's other windows of a host, which are the pane's own: a
 /// host's account, its agent settings against this computer's, the
 /// repositories and their form, Add Host and a host being set up, and an

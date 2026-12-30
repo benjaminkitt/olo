@@ -803,7 +803,12 @@ impl Stage {
         let id = self.id;
         // (This thread heard the keys: as they are now is as they were
         // when this was made.)
-        let command = crate::platform::right_control_now();
+        // Command may already have been held when the window received
+        // keyboard focus. Use the compositor's matching press in that
+        // case. A repeat still follows the current modifier state.
+        let command = crate::platform::right_control_now()
+            || (matches!(detail, Some(crate::platform::InputDetail::Key(key)) if key.terminal_command.is_some())
+                && matches!(&input, PlatformInput::KeyDown(event) if !event.is_held && event.keystroke.modifiers.control));
         match input {
             PlatformInput::MouseMove(ref event) => {
                 // A move with no button held where none matters: kept

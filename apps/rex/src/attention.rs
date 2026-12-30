@@ -205,7 +205,16 @@ impl Attention {
         if !self.weak_crypto_seen.insert(dedup_key.clone()) {
             return;
         }
-        let mut note = Note::new(title).body(body).icon("rex").badge("Legacy Crypto").apart(dedup_key).action("pqc-wizard", "Transition Wizard");
+        let body = match body.strip_suffix(" — open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.") {
+            Some(signed_in) => {
+                let signed_in = olo_kit::words::of_said(&format!("{signed_in}."));
+                let advice = olo_kit::words::tr("Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.");
+                format!("{signed_in} {advice}")
+            }
+            None => olo_kit::words::of_said(&body),
+        };
+        let mut note =
+            Note::new(olo_kit::words::of_said(&title)).body(body).icon("rex").badge(olo_kit::words::tr("Legacy Crypto")).apart(dedup_key).action("pqc-wizard", olo_kit::words::tr("Transition Wizard"));
         note.silent = true;
         self.notifier.show(None, note);
     }
@@ -357,8 +366,45 @@ impl Attention {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rex_warning_translates_the_notice_and_keeps_the_host_and_key_names() {
+        test_language::in_language("de", || {
+            let mut attention = Attention::offline();
+            attention.weak_crypto(
+                "ssh-file-key:/example/Open".into(),
+                "Weak SSH key used: Open".into(),
+                "Authenticated to Save with a legacy RSA (2048-bit) key. Your connection was not blocked — open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.".into(),
+            );
+            attention.weak_crypto("ssh-file-key:/example/Open".into(), "duplicate".into(), String::new());
+            let sent = attention.take_sent();
+            let [record::Sent::Show(_, note)] = sent.as_slice() else { panic!("expected one warning") };
+            assert_eq!(note.summary, "Schwacher SSH-Schlüssel verwendet (Open)");
+            assert!(note.body.contains("Save") && note.body.contains("RSA (2048-bit)") && note.body.contains("Die Verbindung wurde nicht blockiert."), "{}", note.body);
+            assert!(note.body.contains("Umstiegsassistent") && note.body.contains("Ed25519"), "{}", note.body);
+            assert_eq!(note.look.badge.as_deref(), Some("Veraltete Kryptografie"));
+            assert_eq!(note.look.apart.as_deref(), Some("ssh-file-key:/example/Open"));
+            assert_eq!(note.actions, [("pqc-wizard".to_owned(), "Umstiegsassistent".to_owned())]);
+            assert!(note.silent);
+            attention.weak_crypto(
+                "ssh-host-key:Open:22".into(),
+                "Weak SSH host key on Open".into(),
+                "This server identifies itself with a legacy RSA (2048-bit) host key. Your connection was not blocked.".into(),
+            );
+            attention.quiet("Open".into(), "Save".into());
+            let sent = attention.take_sent();
+            let [record::Sent::Show(_, host), record::Sent::Show(_, app)] = sent.as_slice() else { panic!("expected both notifications") };
+            assert_eq!((app.summary.as_str(), app.body.as_str()), ("Open", "Save"));
+            assert_eq!(host.summary, "Schwacher SSH-Hostschlüssel auf Open");
+            assert!(host.body.contains("veralteten Hostschlüssel") && host.body.contains("RSA (2048-bit)"), "{}", host.body);
+        });
+    }
 
     #[test]
     fn a_moved_approval_expires_on_answer_but_a_terminal_notice_does_not() {

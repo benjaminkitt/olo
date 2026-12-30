@@ -33731,14 +33731,20 @@ list of other terminals says (app_server's `Focus::of`): their keys are
 built on the command key's chords arriving with Shift, ⌘⌫ as the
 shell's Ctrl+U, ⌘↑ and ⌘↓ as Shift+Home and Shift+End, and their menu
 bars are the kit's terminal-style ones (`MenuBar::raw`,
-`MenuBar::said(…, true)`). **A terminal's window can't tell ⌘X from
-⇧⌘X**: the Shift the command key brings and the person's own are one
-to it, and of two items with those keys the first that is on answers to
-both (Terminal: Bigger, ⌘Z, ⇧⌘Z, ⇧⌘Z, ⌘Z, ⌘Z takes the text's size
-through 13, 12, 13, 12, 13, 12; the second ⇧⌘Z undoes). Rex's keys have
-no such pair (a test in app_keys.rs holds them to it and names
-Terminal's two); telling the chords apart is in TODO ("The command
-key's Shift in a terminal"), with what a first attempt at it got wrong.
+`MenuBar::asked(…, true)` and `MenuBar::said(…, true)`).
+
+**Undo and Redo in Terminal.** A Terminal or Rex client that binds
+version 2 of `olo_key_cancel_v1` gets the physical Control and Shift
+state for a forwarded command press. The event belongs to the
+focused surface, the key and its Wayland serial. The keyboard event
+still arrives as before, so Copy keeps working if either program has
+yet to upgrade. Only a raw menu with the matching event uses it.
+The menu checks the active profile. It can distinguish Undo from
+Redo and Find Again from Find Previous. If the requested half of a
+pair is disabled, the terminal consumes that key. An unpaired key
+keeps its usual behavior, including ⌘C with no selection. The
+terminal’s text fields use the same event for Undo and Redo. With
+an older server, ⌘Y still redoes the edit.
 With Windows' keys Ctrl is the command key itself: Terminal's are
 Ctrl+Shift ones (Ctrl+Shift+C copies), as in Windows Terminal.
 A physical Ctrl+Shift chord isn't `command`, so it is always the
@@ -41012,6 +41018,14 @@ Idle connections and `watch` streams never hold up shutdown. Both
 `ctl` and `status` fail if the service disconnects before the newline
 that ends its reply.
 
+Rex checks the destinations on the host before restoring files. A
+failed check stops the restore. A later choice of files supersedes
+an earlier check, even within the same snapshot. A reply to Replace
+or Keep Both applies only to the question Rex sent for that host.
+Keep Both sends `restore_beside`. An older service rejects that
+command. Rex explains that the service needs an update. It never
+retries the request as `restore`, which can replace a file.
+
 **The service** (apps/diskbackup, `olo-diskbackup --service`; olo-session
 runs it in the logged-in session): every thread at the priority chosen
 (`Settings::priority`, This Computer ▸ Back up): Idle (SCHED_IDLE and
@@ -41369,6 +41383,16 @@ the index again first; browsing reads it again if a folder can't be read
 Checked headless: a file changed between two snapshots, the older one's
 version restored with Keep Both beside the current one, both as they
 should be.
+
+Restore, Older Versions and the Rex host service use the same Keep
+Both rule. DiskBackup writes the whole file, link or folder in a
+private folder beside its destination. It moves the finished copy
+into place with `rename_new_from`. If another copy already has the
+dated name, even if it appeared during the restore, DiskBackup
+numbers its copy as Tracker does. For example, it adds " 2" before
+the extension, then " 3" if the second name is taken too.
+It reports the name it used for a single item. It never merges a
+restored folder into an existing one when you choose Keep Both.
 
 Measured (release, one thread, this machine, 2026-11-07;
 `tests/round_trip.rs`'s `throughput`, `OLO_DB_SRC` the folder): data/
@@ -42178,10 +42202,14 @@ inset from its edge where nothing follows them (`words_end_gap`).
   and without a window: `olo-todo --print [today|upcoming|all|done|LIST]`
   (JSON: uid, title, list, section, done, due, reminder, notes,
   attachments, file), `--add "WHAT [WHEN]" [--list NAME]` (as typed in
-  the window; prints its uid and file), `--done UID`, `--show UID`
-  (opens it in the window, the running one's if there is one). The
-  palette offers "todo …" (or "to-do …") to add one, and finds to-dos by
-  their titles (`apps/palette/src/sources.rs`).
+  the window, printing its UID and filename). `--done UID` marks a
+  task complete and `--show UID` opens it in the current window.
+  Both require an unambiguous UID. Reminders, Deskbar and Palette
+  use `--show UID --list FOLDER` to name the list that supplied the
+  task. FOLDER is the list’s directory name, which stays the same
+  when its display name changes. Palette finds tasks by title and
+  accepts "todo …" and "to-do …" to add one
+  (`apps/palette/src/sources.rs`).
 - **Reminders** (`service.rs`, `olo-todo --service`, started with the
   session): one `olo_kit::clock::Alarm` for the next reminder, the store
   watched; a notification with Done, In an Hour and Show (its title the
@@ -42190,7 +42218,13 @@ inset from its edge where nothing follows them (`words_end_gap`).
   a reminder isn't shown twice across a restart, and one whose time
   passed while the computer slept shows on waking (unless long past:
   `STALE`); a to-do done or gone meanwhile takes its notification with
-  it. When an upgrade comes, the service first sends the reminders it is
+  it. A reminder follows a moved file only when the service can
+  match its device, inode and creation time. When a move rewrites
+  the file, `user.olo.todo-move` can carry the old and new file
+  identities until the service reads them. The marker contains
+  eight integers and is optional. A move still succeeds without
+  it. A copied marker cannot give a different file the snooze.
+  When an upgrade comes, the service first sends the reminders it is
   showing and does what was pressed on them, then becomes the new version
   (`restore::Upgrade`). At rest: 0 wakeups.
 - **Deskbar widgets** (`glance.rs`, `olo-todo --glance`; the `todo`
@@ -55109,7 +55143,11 @@ first, and from its screen where it says nothing:
   first. Found under another project alone, it is that one's.
   When Armada can resume by ID without a local record, it tells the
   project that it couldn't verify the folder. A managed account
-  requires a verified record.
+  requires a verified record. If an Antigravity record exists but
+  names no folder, Armada keeps the conversation ID and refuses
+  to resume until it can verify the record. It compares the paths
+  as filesystem names. Two different byte sequences can look the
+  same when displayed as text.
 
 ### Messages by the harness's own roads (ARMADA-HOST-1 D, 2026-12-08)
 
@@ -62060,6 +62098,17 @@ in it is a fixture, a demo or a painted stand-in):
   person's own terminal, takes no messages and has none. Every road says
   who sent it: from the bar, the daemon's line below; typed in the
   terminal, the harness's prompt hook (ARMADA-HOST-1's, being built).
+  Armada’s message bar includes the displayed agent’s ID with the
+  handle (`Request::Send`, `selector.agent_id`). A pin button, grid row or tick
+  sends the pin’s creation time and the agent ID of its owner when
+  known (`PinAction.expected_created_at` and `owner_id`). When `oa`
+  uploads files first, it passes along the IDs it learned during the
+  upload. The daemon refuses a changed recipient or a replacement pin.
+  It also checks the recipient again when it writes the inbox entry.
+  Older daemons ignore the extra fields. Older clients and plain
+  `oa send` and `oa pin press` without files still address an agent by
+  handle or a pin by name. Neither client retries a refusal by dropping
+  the ID.
   The bar has two jobs. **It tells the agent who sent it and from
   where**: the daemon writes the line from the connection's own identity
   and the place the app names (`Request::Send`'s `place`, kept in the

@@ -12,6 +12,7 @@
 
 use calloop::generic::Generic;
 use calloop::{EventSource, Interest, Mode, PostAction};
+#[cfg(feature = "backend_drm")]
 use olo_sync::Mutex;
 use rustix::ioctl::Setter;
 
@@ -23,7 +24,6 @@ use crate::utils::{Buffer as BufferCoords, Size};
 use crate::wayland::compositor::{Blocker, BlockerState};
 use std::hash::{Hash, Hasher};
 use std::os::unix::io::{AsFd, BorrowedFd, OwnedFd};
-#[cfg(feature = "backend_drm")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::{error, fmt};

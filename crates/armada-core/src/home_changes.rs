@@ -47,11 +47,12 @@ use crate::engine::ArmadaEngine;
 pub(crate) struct Refused {
     pub(crate) code: &'static str,
     pub(crate) words: String,
+    pub(crate) removal: Option<fo::RemovalError>,
 }
 
 impl Refused {
     pub(crate) fn new(code: &'static str, words: impl Into<String>) -> Self {
-        Self { code, words: words.into() }
+        Self { code, words: words.into(), removal: None }
     }
 
     /// Item `name` isn't the one it was when it was seen, or found.
@@ -108,7 +109,7 @@ impl Refused {
     }
 
     fn stopped_as(self) -> Stopped {
-        Stopped { code: self.code.into(), words: self.words }
+        Stopped { code: self.code.into(), words: self.words, removal: self.removal }
     }
 }
 

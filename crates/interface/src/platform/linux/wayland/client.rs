@@ -186,7 +186,7 @@ impl Globals {
             window_style: globals.bind(&qh, 1..=1, ()).ok(),
             close_group: globals.bind(&qh, 1..=1, ()).ok(),
             raise_group: globals.bind(&qh, 1..=1, ()).ok(),
-            _key_cancel: globals.bind(&qh, 1..=1, ()).ok(),
+            _key_cancel: globals.bind(&qh, 1..=2, ()).ok(),
             _pointer_entry: globals.bind(&qh, 1..=1, ()).ok(),
             session_end: globals.bind(&qh, 1..=1, ()).ok(),
             registry: Rc::new(globals),
@@ -467,6 +467,8 @@ pub(crate) struct WaylandClientState {
     mouse_focused_window: Option<WaylandWindowStatePtr>,
     keyboard_focused_window: Option<WaylandWindowStatePtr>,
     alt_keys: crate::platform::AltKeys,
+    /// Serial, key and the Control and Shift states before translation.
+    terminal_command: Option<(u32, u32, bool, bool)>,
     loop_handle: LoopHandle<'static, WaylandClientStatePtr>,
     cursor_style: Option<CursorStyle>,
     clipboard: Clipboard,
@@ -1438,6 +1440,7 @@ impl WaylandClient {
             mouse_focused_window: None,
             keyboard_focused_window: None,
             alt_keys: Default::default(),
+            terminal_command: None,
             loop_handle: handle.clone(),
             enter_token: None,
             cursor_style: None,
@@ -2571,10 +2574,16 @@ mod key_cancel {
 
 impl Dispatch<key_cancel::OloKeyCancelV1, ()> for WaylandClientStatePtr {
     fn event(this: &mut Self, _: &key_cancel::OloKeyCancelV1, event: key_cancel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        let key_cancel::Event::Cancelled { surface } = event;
         let window = this.get_client().borrow().keyboard_focused_window.clone();
-        if let Some(window) = window.filter(|w| w.surface() == surface) {
-            window.handle_input(crate::PlatformInput::CancelPendingKey);
+        match event {
+            key_cancel::Event::Cancelled { surface } => {
+                if let Some(window) = window.filter(|w| w.surface() == surface) {
+                    window.handle_input(crate::PlatformInput::CancelPendingKey);
+                }
+            }
+            key_cancel::Event::TerminalCommand { surface, serial, key, control, shift } => {
+                this.get_client().borrow_mut().terminal_command = window.filter(|w| w.surface() == surface).map(|_| (serial, key, control != 0, shift != 0));
+            }
         }
     }
 }
@@ -2609,6 +2618,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 this.handle_keyboard_layout_change();
             }
             wl_keyboard::Event::Enter { surface, keys, .. } => {
+                state.terminal_command = None;
                 state.alt_keys = crate::platform::AltKeys::from_enter(&keys);
                 // (Olo: a key held before this window had the keyboard
                 // doesn't repeat into it.)
@@ -2626,6 +2636,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
             wl_keyboard::Event::Leave { surface, .. } => {
                 let keyboard_focused_window = get_window(&mut state, &surface.id());
                 state.keyboard_focused_window = None;
+                state.terminal_command = None;
                 state.alt_keys = Default::default();
                 state.enter_token.take();
                 crate::platform::RIGHT_CONTROL.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -2667,6 +2678,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
             }
             wl_keyboard::Event::Key { serial, key, state: WEnum::Value(key_state), .. } => {
                 state.serial_tracker.key(key_state, serial);
+                let command = state.terminal_command.take().filter(|&(s, k, _, _)| s == serial && k == key);
 
                 let focused_window = state.keyboard_focused_window.clone();
                 let Some(focused_window) = focused_window else {
@@ -2694,7 +2706,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         // French keyboard, and the next letter is its own.)
                         let mods = keystroke.modifiers;
                         let compose_alt = if mods.alt { focused_window.alt_composition() } else { Default::default() };
-                        let physical = state.alt_keys.key(key, mods, compose_alt);
+                        let mut physical = state.alt_keys.key(key, mods, compose_alt);
+                        physical.terminal_command = command.map(|(_, _, control, shift)| (control, shift));
                         let chord = mods.control || mods.platform || mods.alt && !physical.alt_as_text;
                         if !chord && let Some(mut compose) = state.compose_state.take() {
                             compose.feed(keysym);
@@ -2794,7 +2807,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                             state.repeat.current_keystroke = None;
                             press
                         } else {
-                            crate::platform::PhysicalKey { code: key, alt_as_text: false }
+                            crate::platform::PhysicalKey { code: key, alt_as_text: false, terminal_command: None }
                         };
 
                         drop(state);

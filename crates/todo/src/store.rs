@@ -197,9 +197,9 @@ impl Book {
                     }
                     self.items.retain(|i| i.file != *path);
                     if let Some(item) = read_item(id, path) {
-                        // (One to-do, one file: a UID seen in another
-                        // file of the list is the same to-do, moved.)
-                        self.items.retain(|i| !(i.list == item.list && i.todo.uid == item.todo.uid));
+                        // A rename can arrive before its old name goes.
+                        // An import can also leave both names on disk.
+                        self.items.retain(|i| i.list != item.list || i.todo.uid != item.todo.uid || i.file.try_exists().unwrap_or(true));
                         self.items.push(item);
                     }
                 }
@@ -387,9 +387,68 @@ fn same_file(path: &Path, file: &std::fs::File) -> bool {
     matches!((std::fs::symlink_metadata(path).map(id), file.metadata().map(id)), (Ok(a), Ok(b)) if a == b)
 }
 
+/// A reminder follows an actual rename, never a matching title or UID
+/// alone. Require a birth time too, since an inode can be reused.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct ReminderFile(u64, u64, u64, u32);
+
+impl ReminderFile {
+    const MOVED: &str = "user.olo.todo-move";
+
+    fn of(file: &std::fs::File) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata().ok()?;
+        let born = meta.created().ok()?.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+        (meta.nlink() == 1).then(|| Self(meta.dev(), meta.ino(), born.as_secs(), born.subsec_nanos()))
+    }
+
+    fn from_move(self, file: &std::fs::File) -> Option<Self> {
+        // Two fixed tuples of four numbers each. Copying this attribute
+        // to another file can't make the copy inherit a reminder.
+        let mut bytes = [0; 192];
+        let n = rustix::fs::fgetxattr(file, Self::MOVED, &mut bytes[..]).ok()?;
+        let [old, new]: [Self; 2] = serde_json::from_slice(&bytes[..n]).ok()?;
+        (new == self).then_some(old)
+    }
+
+    /// A change of board position or attachment addresses replaces
+    /// the file during a move. Bridge that rewrite until the service
+    /// sees it, even if the task moves twice in quick succession.
+    fn carry(original: &std::fs::File, task: &ToDo, moving: bool) -> Option<Self> {
+        if !task.open() || task.remind.is_none() {
+            return None;
+        }
+        let old = Self::of(original)?;
+        old.from_move(original).or(moving.then_some(old))
+    }
+
+    fn leave(self, draft: &std::fs::File) {
+        use rustix::fs::{XattrFlags, fsetxattr};
+        let Some(new) = Self::of(draft) else { return };
+        if let Ok(bytes) = serde_json::to_vec(&[self, new]) {
+            let _ = fsetxattr(draft, Self::MOVED, &bytes, XattrFlags::empty());
+        }
+    }
+
+    /// The reminder service takes the current and pre-move identities.
+    /// If either check fails, let the new list alert normally.
+    pub fn take(item: &Item) -> Option<(Self, Self)> {
+        let file = open_task_file(&item.file).ok()?;
+        if item.changed? != file.metadata().ok()?.modified().ok()? || !same_file(&item.file, &file) {
+            return None;
+        }
+        let current = Self::of(&file)?;
+        let old = current.from_move(&file);
+        if old.is_some() {
+            let _ = rustix::fs::fremovexattr(&file, Self::MOVED);
+        }
+        Some((current, old.unwrap_or(current)))
+    }
+}
+
 /// Publish a rewrite of the same file we read, under the same access
 /// rules. Leave an unrelated replacement and its permissions alone.
-fn replace_task(path: &Path, original: &std::fs::File, text: &str) -> io::Result<()> {
+fn replace_task(path: &Path, original: &std::fs::File, text: &str, moved_alarm: Option<ReminderFile>) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
 
@@ -400,6 +459,9 @@ fn replace_task(path: &Path, original: &std::fs::File, text: &str) -> io::Result
         draft.write_all(text.as_bytes())?;
         let access = TaskAccess::read(original)?;
         access.apply(&draft)?;
+        if let Some(origin) = moved_alarm {
+            origin.leave(&draft);
+        }
         let unchanged = || TaskAccess::read(original).is_ok_and(|live| live == access) && same_file(&scratch, &draft) && same_file(path, original);
         if !unchanged() {
             return Err(io::Error::other(Conflict::Changed));
@@ -509,7 +571,7 @@ fn save_edit(item: &Item, todo: &ToDo) -> io::Result<(String, String)> {
     }
     changed.write_into(Some(&now), task, Timestamp::now());
     let new = calendars.iter().map(|c| c.write()).collect::<String>();
-    replace_task(&item.file, &source, &new)?;
+    replace_task(&item.file, &source, &new, ReminderFile::carry(&source, &changed, false))?;
     Ok((text, new))
 }
 
@@ -617,8 +679,11 @@ impl TaskChange {
             (Some(current), before.is_none().then_some(access))
         } else {
             let old = before.as_deref().ok_or_else(|| io::Error::other(Conflict::Changed))?;
-            let (task, _) = item::read_file(old).ok_or_else(|| io::Error::other(Conflict::Changed))?;
-            vacant(dir, list, &path, &task.uid)?;
+            // Undo Delete puts back this exact name with a no-replace
+            // save. An imported copy under another name can stay.
+            if path.try_exists()? {
+                return Err(io::Error::new(io::ErrorKind::AlreadyExists, Conflict::Occupied));
+            }
             let access = removed_access.ok_or_else(|| io::Error::other(Conflict::Changed))?;
             apply(&path, None, Some(old), &access)?;
             (None, None)
@@ -627,11 +692,16 @@ impl TaskChange {
     }
 }
 
-/// A vdir from another program may name a task independently of its UID.
-fn vacant(dir: &Path, list: &str, to: &Path, uid: &str) -> io::Result<()> {
+/// Check both lists before moving a shared folder of attachments.
+/// A vdir can keep the same UID under two distinct file names.
+fn check_move(dir: &Path, list: &str, name: &Path, uid: &str, source: bool) -> io::Result<()> {
+    let key = file_name(uid);
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
-        if path == to || read_item(list, &path).is_some_and(|i| i.todo.uid == uid) {
+        if source && path == name {
+            continue;
+        }
+        if path == name || read_item(list, &path).is_some_and(|i| file_name(&i.todo.uid).trim_end_matches(".ics") == key.trim_end_matches(".ics")) {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, Conflict::Occupied));
         }
     }
@@ -655,7 +725,7 @@ fn move_task(root: &Path, item: &Item, list: &str, position: Option<(Option<Stri
         std::fs::create_dir_all(&dir)?;
     }
     let to = dir.join(item.file.file_name().unwrap_or_default());
-    vacant(&dir, list, &to, &item.todo.uid)?;
+    check_move(&dir, list, &to, &item.todo.uid, false)?;
 
     let (text, now, mut calendars, source) = current(item)?;
     let mut changed = now.clone();
@@ -670,6 +740,7 @@ fn move_task(root: &Path, item: &Item, list: &str, position: Option<(Option<Stri
         calendars.iter_mut().flat_map(|c| &mut c.children).find(|c| c.name == "VTODO" && c.text("UID").as_deref() == Some(now.uid.as_str())).ok_or_else(|| io::Error::other("the to-do changed"))?;
     let mut rewrite = changed != now;
     if attached {
+        check_move(&root.join(&item.list), &item.list, &item.file, &now.uid, true)?;
         // Keep the order and parameters of ATTACH lines. Only addresses
         // inside this task's own folder follow the move.
         let old = format!("{}/", item::file_uri(&files));
@@ -704,7 +775,7 @@ fn move_task(root: &Path, item: &Item, list: &str, position: Option<(Option<Stri
                 return Err(io::Error::other(Conflict::Changed));
             }
             if let Some(updated) = updated {
-                replace_task(&to, &source, &updated)?;
+                replace_task(&to, &source, &updated, ReminderFile::carry(&source, &now, true))?;
             }
             Ok(())
         };
@@ -981,6 +1052,31 @@ mod tests {
         assert!(path.exists());
         assert_eq!(std::fs::read(file.path().unwrap()).unwrap(), b"A4");
         assert_eq!(std::fs::read(other.path().unwrap()).unwrap(), b"A3");
+    }
+
+    #[test]
+    fn a_move_cannot_take_a_second_tasks_attachments_in_the_same_list() {
+        let folder = crate::test_dir::new("olo-todo-shared-files-");
+        let root = folder.path();
+        let mut first = ToDo::new("order", "Order prints");
+        first.attachments.push(attach_bytes(root, "Home", "order", "prints.txt", b"prints", None).unwrap());
+        let path = create(root, "Home", &first).unwrap();
+        let task = Book::load(root).items.remove(0);
+        let mut other = ToDo::new("order", "Order cards");
+        other.attachments.push(attach_bytes(root, "Home", "order", "cards.txt", b"cards", None).unwrap());
+        let sibling = root.join("Home/imported.ics");
+        std::fs::write(&sibling, item::new_file(&other, Timestamp::now())).unwrap();
+        assert!(move_to(root, &task, "Work").is_err());
+        assert!(path.is_file() && sibling.is_file() && !root.join("Work/order.ics").exists());
+        let files = files_dir(root, "Home", "order");
+        assert_eq!(std::fs::read(files.join("prints.txt")).unwrap(), b"prints");
+        assert_eq!(std::fs::read(files.join("cards.txt")).unwrap(), b"cards");
+        remove(&task).unwrap();
+        let remaining = Book::load(root);
+        sweep(root, &remaining);
+        assert_eq!(remaining.items.len(), 1);
+        assert_eq!(remaining.items[0].file, sibling);
+        assert_eq!(std::fs::read(files.join("cards.txt")).unwrap(), b"cards");
     }
 
     #[test]

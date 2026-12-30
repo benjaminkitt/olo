@@ -35,6 +35,8 @@ pub enum AccountDo {
     Run(Vec<Item>),
     /// Set Up applies to the account shown when the button was drawn.
     RunOn { host: String, items: Vec<Item> },
+    /// The host shown when the person pressed a button.
+    OnHost { host: String, action: AccountAction },
     /// The skill taken off.
     RemoveSkill,
     /// What is being done stopped, and what waits let go.
@@ -51,6 +53,35 @@ pub enum AccountDo {
     Window(olo_rex_client::sessions::Window),
     /// The Host window: what is the whole host's.
     Host,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountAction {
+    RemoveSkill,
+    Stop,
+    Check,
+    Carry,
+    Connect,
+    Host,
+}
+
+impl AccountDo {
+    /// Bind a button to its page. Older versions sent these actions
+    /// without a key, so Rex also uses this for a known account.
+    pub fn on_host(self, host: &str) -> Self {
+        let action = match self {
+            Self::Run(items) => return Self::RunOn { host: host.to_owned(), items },
+            Self::RemoveSkill => AccountAction::RemoveSkill,
+            Self::Stop => AccountAction::Stop,
+            Self::Check => AccountAction::Check,
+            Self::Carry => AccountAction::Carry,
+            Self::Connect => AccountAction::Connect,
+            Self::Host => AccountAction::Host,
+            Self::Window(_) | Self::Repos | Self::RunOn { .. } | Self::OnHost { .. } => return self,
+        };
+        Self::OnHost { host: host.to_owned(), action }
+    }
 }
 
 /// What stands where a row's light does.
@@ -418,6 +449,7 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, problem: Option<St
     let run = |items| AccountDo::RunOn { host: shown.key.clone(), items };
     let button = |label: String, id: String, what: AccountDo, enabled: bool| {
         let on_do = on_do.clone();
+        let what = what.on_host(&shown.key);
         Button::new(label).id(id).min_width(wide).enabled(enabled).on_click(move |_, cx| on_do(&what, cx))
     };
     let reached = host.conn == HostConnState::Connected && host.ssh;
@@ -471,7 +503,8 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, problem: Option<St
         olo_kit::words::en("Installed in your home folder there, as you; nothing runs as root.")
     };
     let on_host = on_do.clone();
-    let head = head.child(Button::new("Manage Host…").id("account-host").on_click(move |_, cx| on_host(&AccountDo::Host, cx)));
+    let manage = AccountDo::Host.on_host(&shown.key);
+    let head = head.child(Button::new("Manage Host…").id("account-host").on_click(move |_, cx| on_host(&manage, cx)));
     let promise = StringView::new(olo_kit::words::tr(promise)).small(true).dim(true).wrap(true);
 
     let under = parts::LIGHT + m::TIGHT;

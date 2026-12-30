@@ -24,6 +24,15 @@ class TestRunners(unittest.TestCase):
         (self.root / "Cargo.toml").write_text('[package]\nname = "demo"\n')
         (self.root / "target").mkdir()
 
+    def test_changed_help_needs_no_checkout_or_build_tools(self):
+        tool = self.tools / "test-changed"
+        for args in (["--help"], ["--populated-home", "--help"]):
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, tool, *args], cwd=self.root,
+                                        env={"PATH": str(self.root)}, text=True, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("test-changed [BASE]", result.stdout)
+
     def budget(self, tool, args, env):
         # Keep the driver's normally shared log parent in the test folder.
         fixture = """

@@ -1216,6 +1216,96 @@ Agent Settings
 Agent Settings on “{}”
 「{}」のエージェント設定
 
+Merge
+統合
+
+Remembered
+記憶済み
+
+Differs
+相違
+
+Same
+一致
+
+Checking “{}”…
+「{}」を確認中…
+
+Comparing agent settings…
+エージェント設定を比較中…
+
+Updating “{}”…
+「{}」を更新中…
+
+Applying settings…
+設定を適用中…
+
+Same as this computer
+このコンピュータと同じ
+
+{}, {} decided
+{}、{}件決定済み
+
+{} same
+{}件が同じ
+
+Same as this computer.
+このコンピュータと同じです。
+
+Merge {}
+{}件を統合
+
+Skip {}
+{}件をスキップ
+
+Nothing to review
+確認する項目はありません
+
+Settings that exist only on {} are left alone.
+{} にのみ存在する設定は変更しません。
+
+Remember
+記憶
+
+Checking differences…
+差分を確認中…
+
+{} selected:
+{}件を選択中：
+
+Remember choice
+選択を記憶
+
+Both versions
+両方のバージョン
+
+Skipped. This setting won’t be copied to {}.
+スキップします。この設定は {} にコピーされません。
+
+Result on {}
+{} での結果
+
+Not on {} yet.
+{} にはまだありません。
+
+No remembered choices for this host.
+このホストで記憶した選択はありません。
+
+Forget All
+すべて忘れる
+
+Remembered choices apply without asking. Forget one to be asked again.
+記憶した選択は確認せずに適用されます。もう一度確認するには、選択を忘れてください。
+
+Remembered ({})
+記憶済み（{}）
+
+Changes
+変更
+
+Save Choices
+選択を保存
+
 Agent Settings…
 エージェント設定…
 
@@ -1587,6 +1677,66 @@ Always Open on Workspace
 
 Always Open on Workspace {}
 常にワークスペース{}で開く
+
+Lock to Slot
+表示位置を固定
+
+Unlock from {}
+「{}」への固定を解除
+
+Always Open as Main
+常にメインウィンドウとして開く
+
+Always Open Where It Is
+常にこの位置で開く
+
+Always Open in Left Half
+常に左半分で開く
+
+Always Open in Right Half
+常に右半分で開く
+
+Always Open in Top Half
+常に上半分で開く
+
+Always Open in Bottom Half
+常に下半分で開く
+
+Always Open in Top Left Quarter
+常に左上4分の1で開く
+
+Always Open in Top Right Quarter
+常に右上4分の1で開く
+
+Always Open in Bottom Left Quarter
+常に左下4分の1で開く
+
+Always Open in Bottom Right Quarter
+常に右下4分の1で開く
+
+Always Open in Left Third
+常に左3分の1で開く
+
+Always Open in Center Third
+常に中央3分の1で開く
+
+Always Open in Right Third
+常に右3分の1で開く
+
+Always Open in Left Two Thirds
+常に左3分の2で開く
+
+Always Open in Center Two Thirds
+常に中央3分の2で開く
+
+Always Open in Right Two Thirds
+常に右3分の2で開く
+
+Always Open in Top Two Thirds
+常に上部3分の2で開く
+
+Always Open in Bottom Two Thirds
+常に下部3分の2で開く
 
 Always Right
 常に右
@@ -2674,6 +2824,30 @@ Backspace
 Backup
 バックアップ
 
+The backup service there answered more than expected.
+ホストのバックアップサービスからの応答が長すぎます。
+
+The backup service there didn’t answer.
+ホストのバックアップサービスから応答がありませんでした。
+
+The backup service there answered something unexpected.
+ホストのバックアップサービスから予期しない応答がありました。
+
+Olo has no backup service for that host.
+Olo にはこのホスト用のバックアップサービスがありません。
+
+Olo has no backup service for {}.
+Olo には {} 用のバックアップサービスがありません。
+
+The backup service couldn’t be put there: {}
+ホストにバックアップサービスをインストールできませんでした（{}）。
+
+The backup service couldn’t be started there: {}
+ホストでバックアップサービスを開始できませんでした（{}）。
+
+The backup service couldn’t be started: {}
+バックアップサービスを開始できませんでした（{}）。
+
 Saved “{}”, sealed.
 「{}」を暗号化して保存しました。
 
@@ -2715,6 +2889,36 @@ Backup stopped
 
 Backups
 バックアップ
+
+Backups on “{}” couldn’t be checked: {}
+「{}」のバックアップを確認できませんでした（{}）。
+
+Backups aren’t set up on “{}”. Click to set them up.
+「{}」ではバックアップが未設定です。クリックして設定します。
+
+Backup service on “{}” is stopped. Click to open Backups.
+「{}」でバックアップサービスが停止しています。クリックして「バックアップ」を開きます。
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+「{}」ではバックアップがまだ設定されていません。クリックして「バックアップ」を開きます。
+
+Backups on “{}” are paused. Click to open Backups.
+「{}」のバックアップは一時停止中です。クリックして「バックアップ」を開きます。
+
+Backing up “{}” ({}). Click to open Backups.
+「{}」をバックアップ中です（{}）。クリックして「バックアップ」を開きます。
+
+Backing up “{}”… Click to open Backups.
+「{}」をバックアップ中… クリックして「バックアップ」を開きます。
+
+Backups on “{}” had an error: {}. Click to open Backups.
+「{}」のバックアップ中にエラーが発生しました（{}）。クリックして「バックアップ」を開きます。
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+「{}」のバックアップは有効です。前回は{}です。クリックして「バックアップ」を開きます。
+
+Backups active on “{}” ({}). Click to open Backups.
+「{}」のバックアップは有効です（{}）。クリックして「バックアップ」を開きます。
 
 Backups Kept
 保存するバックアップ
@@ -3418,6 +3622,30 @@ Check
 Check Again
 再確認
 
+{n} remembered choices
+other: 記憶した選択は{n}件
+
+{n} settings checked
+other: {n}件の設定を確認しました
+
+{n} settings differ from this computer
+other: このコンピュータと異なる設定が{n}件あります
+
+{n} conflicts
+other: {n}件の競合
+
+{n} remembered
+other: {n}件の選択を保存済み
+
+Remember {n} choices
+other: {n}件の選択を記憶
+
+Remembered {n} new choices
+other: 新たに{n}件の選択を記憶しました
+
+Updated {n} files
+other: {n}個のファイルを更新しました
+
 Check Health
 整合性を確認
 
@@ -4089,6 +4317,30 @@ Command
 
 Command Center: unlock terminal
 Command Center：ターミナルのロックを解除
+
+Search the web
+ウェブを検索
+
+Ask AI
+AIに質問
+
+Type a web search after {}
+{} の後にウェブの検索語を入力
+
+Type a question for AI after {}
+{} の後にAIへの質問を入力
+
+Search the web for “{}”
+「{}」をウェブで検索
+
+Web browser
+ウェブブラウザー
+
+Ask “{}”
+「{}」と質問
+
+Press Return to ask the model in {}
+Returnで{}のモデルに質問
 
 Command Palette
 コマンドパレット
@@ -5230,6 +5482,27 @@ Delete Event
 Delete Item
 項目を削除
 
+Delete Items
+項目を削除
+
+Delete {n} Items
+other: {n}件の項目を削除
+
+Merge {n} Items…
+other: {n}件を統合…
+
+Delete {n} Items…
+other: {n}件の項目を削除…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+other: {n}件の項目を削除しますか？ Passwords がロックされるまでは「{}」で復元できます。
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+other: {n}件の項目を完全に削除しますか？ ファイルを含む項目があるため、この削除は取り消せません。
+
+Deleted {n} items.
+other: {n}件の項目を削除しました。
+
 Delete List
 リストを削除
 
@@ -6274,6 +6547,15 @@ Edit Repository
 Edit Video…
 動画を編集…
 
+Start or Finish Editing a Video
+動画の編集を開始または完了
+
+Crop Image or Add Mark
+画像を切り抜くかマークを追加
+
+Export Flattened PDF or Video
+レイヤーを統合したPDFまたは動画を書き出す
+
 Edit the event
 イベントを編集
 
@@ -6331,6 +6613,9 @@ Email:
 Emoji
 絵文字
 
+Color emoji aren’t installed, so some can’t be shown.
+カラー絵文字がないため、一部を表示できません。
+
 Emoji & symbols
 絵文字と記号
 
@@ -6348,6 +6633,75 @@ Empty the Collector
 
 Emptying the Trash
 ゴミ箱を空にしています
+
+Preparing…
+準備中…
+
+Saved {} to {}
+{}を{}に保存しました
+
+Saving {} to {}
+{}を{}に保存中
+
+Copied {} to {}
+{}を{}にコピーしました
+
+Copying {} to {}
+{}を{}にコピー中
+
+Copied {}
+{}をコピーしました
+
+Copying {}
+{}をコピー中
+
+Moved {} to {}
+{}を{}に移動しました
+
+Moving {} to {}
+{}を{}に移動中
+
+Moved {}
+{}を移動しました
+
+Moving {}
+{}を移動中
+
+Duplicated {}
+{}を複製しました
+
+Duplicating {}
+{}を複製中
+
+Moved {} to the Trash
+{}をゴミ箱に移動しました
+
+Restored {}
+{}を復元しました
+
+Restoring {}
+{}を復元中
+
+Emptied the Trash
+ゴミ箱を空にしました
+
+Deleted {}
+{}を削除しました
+
+Put {} back
+{}を元に戻しました
+
+Compressed {} ({})
+{}を圧縮しました（{}）
+
+Compressing {} ({})
+{}を圧縮中（{}）
+
+Extracted {}
+{}を展開しました
+
+Extracting {}
+{}を展開中
 
 Enable Screen Saver
 スクリーンセーバーを有効にする
@@ -11767,6 +12121,18 @@ Token Manager を開く…
 Open Transition Wizard…
 移行アシスタントを開く…
 
+Weak SSH key used: {}
+弱い SSH 鍵が使われました（{}）
+
+Legacy Crypto
+従来の暗号
+
+Transition Wizard
+移行アシスタント
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+Olo Doctor の耐量子暗号への移行アシスタントを開き、代わりの Ed25519 鍵を生成してください。
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 アカウントとサービスはそのウィンドウで管理します。そこの「デスクトップから同期…」であなたのアカウントを移せます。
 
@@ -12330,6 +12696,24 @@ Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {
 
 Moved “{}” to the Archive.
 「{}」をアーカイブに移動しました。
+
+Archive {n} Items
+other: {n}件の項目をアーカイブ
+
+Unarchive {n} Items
+other: {n}件の項目のアーカイブを解除
+
+Move {n} Items to {}
+other: {n}件の項目を「{}」に移動
+
+Moved {n} items to the Archive.
+other: {n}件の項目をアーカイブに移動しました。
+
+Restored {n} items from the Archive.
+other: {n}件の項目をアーカイブから復元しました。
+
+Moved {n} items to {}.
+other: {n}件の項目を「{}」に移動しました。
 
 Move…
 移動…
@@ -14779,6 +15163,12 @@ Open Notifications
 Open Olo Doctor
 Olo Doctorを開く
 
+The laptop’s controller is flooding the system
+ノートパソコンのコントローラが大量のイベントを送信しています
+
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
+コンピュータの電源を完全に切ってから入れ直すまで、明るさ調整キーが効かなくなったり、充電できなくなったりする場合があります。詳しくは Olo Doctor をご覧ください。
+
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor は管理者用ヘルパーを起動できませんでした。
 
@@ -14916,6 +15306,12 @@ Olo Rex Clientで開く
 
 Open in Terminal
 Terminalで開く
+
+Calculator
+電卓
+
+Web
+ウェブ
 
 Open in Tracker
 Trackerで開く
@@ -16759,6 +17155,15 @@ Remove Token Manager from {}? Its service stops, and Claude Code and Codex ther
 Remove Worktree…
 ワークツリーを削除…
 
+Remove the worktree “{}”?
+ワークツリー「{}」を削除しますか？
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal はフォルダ「{}」を削除します。ブランチは残ります。
+
+You’ll lose uncommitted changes to {n} items.
+other: {n}個の項目の未コミットの変更が失われます。
+
 Remove brush
 brush を削除
 
@@ -17029,6 +17434,15 @@ Reset Pane Sizes
 Reset Passwords
 Passwordsをリセット
 
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+このコンピュータに Passwords が保存しているデータをすべて消去し、最初からやり直しますか？ 項目、1Password にまだ送信していない変更、アカウントの選択がすべて削除されます。1Password の内容は変わりません。この操作は取り消せません。
+
+Erase and Start Again
+消去してやり直す
+
+Allow {} to restore “{}” from the Archive?
+{} がアーカイブから「{}」を復元することを許可しますか？
+
 Reset Passwords…
 Passwordsをリセット…
 
@@ -17131,6 +17545,36 @@ Resting: nothing new on it
 Restore
 復元
 
+Restore Files on “{}”
+「{}」でファイルを復元
+
+Restore Files
+ファイルを復元
+
+Restore destination
+復元先
+
+“{}” is already on {}. Replace it, or keep both?
+「{}」は {} にすでにあります。置き換えますか？ 両方とも残しますか？
+
+{} of these are already on {}. Replace them, or keep both?
+{1} にすでに{0}件あります。置き換えますか？ 両方のバージョンを残しますか？
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client が起動していません。このホストのバックアップを参照、復元するには Olo Rex Client を開いてください。
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+{} からバックアップサービスとその認証情報を削除しますか？ Google Drive 内の既存のバックアップは削除されません。
+
+Folder path
+フォルダのパス
+
+~/restored or /tmp/restore
+~/restored または /tmp/restore
+
+~/projects or /etc
+~/projects または /etc
+
 Restore Copy-on-Write on index.db
 index.db のコピーオンライトを元に戻す
 
@@ -17139,6 +17583,54 @@ Restore Defaults
 
 Restore Files…
 ファイルを復元…
+
+Setting up backups on {}…
+{} でバックアップを設定中…
+
+Installing backup service on {}…
+{} にバックアップサービスをインストール中…
+
+Preparing {}’s Google Drive…
+{} の Google Drive を準備中…
+
+Connecting {} directly to Google Drive…
+{} を Google Drive に直接接続中…
+
+Disconnecting Google Drive…
+Google Drive との接続を解除中…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Google Drive との接続を解除しました。Drive 内の既存のバックアップはそのまま残ります。
+
+Saving encryption key in Passwords…
+暗号鍵を Passwords に保存中…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+暗号鍵を「DiskBackup Key」として Passwords に保存しました。
+
+Starting backup service on {}…
+{} でバックアップサービスを開始中…
+
+Updating backup service on {}…
+{} でバックアップサービスを更新中…
+
+Backup service on {} is up to date.
+{} のバックアップサービスは最新です。
+
+Removing backup service from {}…
+{} からバックアップサービスを削除中…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+{} からバックアップサービスを削除しました。Google Drive 内の既存のバックアップはそのまま残ります。
+
+Opening backups…
+バックアップを開いています…
+
+No backups have finished yet.
+完了したバックアップはまだありません。
+
+Starting restore on host…
+ホストで復元を開始中…
 
 Resume Project
 プロジェクトを再開
@@ -17157,6 +17649,12 @@ Restore systemd lingering to off for {}
 
 Restored as {}.
 {}として復元しました。
+
+Restored {} ({}) from {} as {}.
+{2} のバックアップから{0}（{1}）を「{3}」として復元しました。
+
+Restored {} ({}) from {} into {}.
+{2} のバックアップから{0}（{1}）を「{3}」に復元しました。
 
 Restored to off
 オフに戻しました
@@ -17250,6 +17748,45 @@ Rex
 
 Rex Server
 Rexサーバー
+
+Weak SSH host key on {}
+{} の SSH ホスト鍵が弱くなっています
+
+Legacy Rex helper on {}
+{} の Rex ヘルパーは旧版です
+
+Weak SSH key used for {}
+{} に弱い SSH 鍵が使われました
+
+Weak SSH encryption on {}
+{} の SSH 暗号化は強度が低くなっています
+
+Classical SSH encryption on {}
+{} の SSH 接続は従来の暗号方式を使用しています
+
+128-bit SSH cipher on {}
+{} の SSH 接続は 128 ビット暗号を使用しています
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+このサーバーは従来の {} ホスト鍵で自身を識別します。接続はブロックされませんでした。
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+従来の {} 鍵でサインインしました。接続はブロックされませんでした。
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+{} に従来の {} 鍵でサインインしました。接続はブロックされませんでした。
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+このホストのヘルパーがまだ ML-KEM-1024 / ML-DSA-87 に更新されていないため、従来の QUIC で接続しました。接続はブロックされませんでした。
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+このホストは耐量子方式の ML-KEM と 256 ビット暗号にまだ対応していないため、従来の {} と 128 ビットの {} で接続しました。接続はブロックされませんでした。
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+耐量子方式の ML-KEM ではなく {} で接続しました。ML-KEM にはリモートホストで OpenSSH 9.9 以降が必要です。接続はブロックされませんでした。
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+このホストと 256 ビット暗号の使用に合意できなかったため、{} で接続しました。接続はブロックされませんでした。
 
 Rex Server on {}
 {}のRexサーバー
@@ -19174,6 +19711,48 @@ Start after
 Start and Stop
 開始と停止
 
+Move to the start of the line
+行の先頭に移動
+
+Move to the end of the line
+行の末尾に移動
+
+Select to the start of the line
+行の先頭まで選択
+
+Select to the end of the line
+行の末尾まで選択
+
+Move to the start of the document
+書類の先頭に移動
+
+Move to the end of the document
+書類の末尾に移動
+
+Select to the start of the document
+書類の先頭まで選択
+
+Select to the end of the document
+書類の末尾まで選択
+
+Move a word back
+1単語前に移動
+
+Move a word on
+1単語後に移動
+
+Select a word back
+1単語前まで選択
+
+Select a word on
+1単語後まで選択
+
+Delete to the start of the line
+行の先頭まで削除
+
+Delete the word before
+前の単語を削除
+
 Start or end of the document
 書類の先頭または末尾
 
@@ -21018,6 +21597,15 @@ The phone is connected but isn’t answering (it may be asleep). It’s asked ag
 
 The phone isn’t connected.
 電話が接続されていません。
+
+Not sent
+送信できませんでした
+
+Give Code
+コードを渡す
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+Bluetooth は「{}」で使用中です。自動的に再接続しています…
 
 The phone service isn’t running.
 電話サービスは停止中です。
@@ -24049,6 +24637,9 @@ Watchdog
 Weak Password
 弱いパスワード
 
+Signed in with a legacy {} key. Your connection was not blocked.
+従来の {} 鍵でサインインしました。接続はブロックされませんでした。
+
 Weather
 Weather
 
@@ -24539,7 +25130,7 @@ Without sudo, Set Up can’t raise this host’s limits on open files and file w
 sudo がないため、設定はこのホストのオープンファイル数とファイル監視の上限を引き上げられません。ここのエージェントはオープンファイル {} 個で起動し、このホストが許す数だけファイルを監視できます。
 
 Word Document…
-Word文書…
+Word書類…
 
 Working
 作業中
@@ -25008,6 +25599,12 @@ Zoom to Fill
 
 Zoom to Fit
 画面に合わせる
+
+Zoom to 75%
+75%にズーム
+
+Zoom to 50%
+50%にズーム
 
 Zoom vertically
 縦方向にズーム
@@ -28084,6 +28681,21 @@ Olo は {} の設定を元に戻せませんでした。ディスプレイの設
 {} is waiting for you
 {}が応答を待っています
 
+In “{}”.
+「{}」で待機中です。
+
+In “{}”, in {}.
+「{}」のフォルダ「{}」で待機中です。
+
+Approved without asking
+確認せずに承認しました
+
+sudo said no
+sudo がコマンドを拒否しました
+
+{} (in “{}”)
+{}（「{}」内）
+
 {} is working: it gets this after its current step.
 {} は作業中です。現在のステップの後に受け取ります。
 
@@ -28833,6 +29445,30 @@ RAMの{}%
 
 {}, all day
 {}、終日
+
+Add “{}”
+「{}」を追加
+
+New title
+新しいタイトル
+
+Was
+変更前
+
+Where
+場所
+
+Its calendar can’t be changed here.
+このカレンダーはここでは変更できません。
+
+Dismissed: nothing was changed.
+提案を却下しました。変更はありません。
+
+{} – {}, all day
+{}から{}まで、終日
+
+It couldn’t be written: {}.
+変更を保存できませんでした（{}）。
 
 {}, all disks
 {}、すべてのディスク
@@ -31263,6 +31899,24 @@ To send mail, connect an account in Preferences ▸ Integrations.
 
 Archive “{}”
 「{}」をアーカイブ
+
+Unarchive “{}”
+「{}」のアーカイブを解除
+
+Already in {}.
+すでに「{}」にあります。
+
+Restored “{}” from the Archive.
+「{}」をアーカイブから復元しました。
+
+Moved “{}” to {}.
+「{}」を「{}」に移動しました。
+
+Undid {}.
+「{}」を元に戻しました。
+
+Redid {}.
+「{}」をやり直しました。
 
 Ask about your mail
 メールについて質問
@@ -34774,6 +35428,30 @@ This account changed. Mail didn’t apply the suggestion.
 Back from snooze
 スヌーズが終了しました
 
+What needs my attention today?
+今日対応が必要なメールは？
+
+Summarize this conversation
+この会話を要約して
+
+What’s unread, in short?
+未読メールを短くまとめて
+
+Who’s waiting for a reply from me?
+私の返信を待っている人は？
+
+Find my flight booking
+航空券の予約を探して
+
+Draft a reply to this
+このメールへの返信の下書きを作って
+
+Archive what’s been dealt with
+対応済みのメールをアーカイブして
+
+Snooze the newsletters until the weekend
+ニュースレターを週末までスヌーズして
+
 Swiping
 スワイプ
 
@@ -35958,6 +36636,9 @@ Use Privacy Shield
 
 Use Strong Password
 強力なパスワードを使用
+
+24 characters
+24文字
 
 Use this field for your username on this site?
 このサイトでこの欄をユーザー名に使いますか？
@@ -37772,7 +38453,7 @@ Text throughout the desktop.
 デスクトップ全体の文字。
 
 Backgrounds in documents, lists and Terminal.
-書類、リスト、Terminal の背景。
+ドキュメント、リスト、Terminal の背景。
 
 Button and field backgrounds.
 ボタンと入力欄の背景。
@@ -39787,6 +40468,108 @@ other: {} / {n}件
 Broken Link
 リンク切れ
 
+It points through links that lead round in a loop.
+リンク先が循環しています。
+
+It’s no longer there.
+このリンクはすでに存在しません。
+
+The item it points to can’t be reached.
+リンク先にアクセスできません。
+
+The item it points to is missing.
+リンク先が見つかりません。
+
+The item it points to is missing: {}.
+リンク先の {} が見つかりません。
+
+The item it points to, {}, can’t be reached.
+リンク先の {} にアクセスできません。
+
+The items they point to are missing or can’t be reached.
+リンク先が見つからないか、アクセスできません。
+
+The items they point to are missing.
+リンク先が見つかりません。
+
+The link it points to points to an item that’s missing.
+このリンクは別のリンクを指していますが、その先が見つかりません。
+
+The link it points to, {}, points to an item that’s missing.
+このリンクは別のリンク {} を指していますが、その先が見つかりません。
+
+You don’t have permission to open the item it points to, {}.
+リンク先の {} を開く権限がありません。
+
+You don’t have permission to open the item it points to.
+リンク先を開く権限がありません。
+
+You don’t have permission to open the items they point to.
+これらのリンク先を開く権限がありません。
+
+“{}” and {} other links can’t be opened.
+「{}」とほか {} 件のリンクを開けません。
+
+“{}” and “{}” can’t be opened.
+「{}」と「{}」を開けません。
+
+“{}” in {}
+「{}」（{} 内）
+
+This file can’t be read.
+このファイルを読み込めません。
+
+This file is empty.
+このファイルは空です。
+
+This file is no longer there.
+このファイルはすでに存在しません。
+
+This image file is damaged and can’t be opened.
+画像ファイルが破損しているため、開けません。
+
+This image is too big to show.
+画像が大きすぎて表示できません。
+
+This isn’t a file that can be shown.
+表示できるファイルではありません。
+
+This kind of image can’t be shown.
+この形式の画像は表示できません。
+
+You don’t have permission to open this file.
+このファイルを開く権限がありません。
+
+This drawing can’t be read.
+この図面を読み込めません。
+
+This drawing is damaged and can’t be opened.
+図面が破損しているため、開けません。
+
+This drawing is empty.
+この図面は空です。
+
+This drawing is too big to show.
+図面が大きすぎて表示できません。
+
+This font can’t be read.
+このフォントを読み込めません。
+
+This font is too big to show.
+フォントが大きすぎて表示できません。
+
+Tracker couldn’t be asked to show “{}”: {}
+Tracker に「{}」の表示を依頼できませんでした：{}
+
+Year
+年
+
+Genre
+ジャンル
+
+Format
+形式
+
 Downloading, {}
 ダウンロード中、{}
 
@@ -40748,13 +41531,13 @@ Footer Right
 「{}」を印刷できませんでした。
 
 StyledEdit is still reading this document. Wait for it to finish, then print again.
-StyledEditはこの書類を読み込んでいます。読み込みが終わってからもう一度プリントしてください。
+StyledEditはこのドキュメントを読み込んでいます。読み込みが終わってからもう一度プリントしてください。
 
 The document changed while the Print panel was open. Check the document and print again.
-プリントパネルを開いている間に書類が変更されました。書類を確認してからもう一度プリントしてください。
+プリントパネルを開いている間にドキュメントが変更されました。ドキュメントを確認してからもう一度プリントしてください。
 
 The document closed before it could be printed.
-プリントする前に書類が閉じられました。
+プリントする前にドキュメントが閉じられました。
 
 The picture couldn’t be pasted.
 画像を貼り付けられませんでした。
@@ -40809,6 +41592,12 @@ Stop recording and save the video before shutting down?
 
 Screenshot can’t find the original file. It may have moved or changed.
 スクリーンショットが元のファイルを見つけられません。ファイルが移動または変更された可能性があります。
+
+An encoder failed. Recording continued with {}.
+エンコーダでエラーが発生したため、{} で録画を続けました。
+
+The recording stopped early. The part recorded so far was saved.
+録画が途中で停止しました。それまでの録画は保存されました。
 
 Save changes to “{}” before logging out?
 ログアウトする前に「{}」の変更を保存しますか？
@@ -41207,7 +41996,7 @@ Save couldn’t find out whether “{}” already exists in this folder, so noth
 「{}」がこのフォルダーにすでに存在するかどうかを確認できなかったため、何も保存されませんでした。別の名前か別のフォルダーを選択してください。
 
 StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
-other: StyledEditは{n}件のドキュメントを元のファイルに保存できないため、元のファイルの横に、表示された名前で保存します。
+other: StyledEditは {n} 件のドキュメントを元のファイルに保存できないため、元のファイルの横に、表示された名前で保存します。
 
 StyledEdit can’t tell whether “{}” changed outside this window.
 StyledEditは、「{}」がこのウィンドウの外で変更されたかどうかを判断できません。
@@ -41880,6 +42669,27 @@ Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
 
 “{}” couldn’t be put back: {}.
 「{}」を元に戻せませんでした：{}。
+
+Input/output error
+入出力エラー
+
+Device or resource busy
+デバイスまたはリソースが使用中です
+
+Read-only file system
+読み取り専用のファイルシステムです
+
+No space left on device
+デバイスに空き容量がありません
+
+The folder isn’t empty
+フォルダーが空ではありません
+
+No such file or folder
+ファイルまたはフォルダーが見つかりません
+
+Operation not permitted
+操作が許可されていません
 
 “{}” couldn’t be removed: {}.
 「{}」を削除できませんでした：{}。
@@ -46039,9 +46849,6 @@ Checking font…
 Checking {} items…
 {} 項目を確認中…
 
-Checking “{}”…
-「{}」を確認中…
-
 Choose Left
 左側を選択
 
@@ -46903,9 +47710,6 @@ SQLite がこの行を特定できませんでした。
 SQLite could not read the columns.
 SQLite が列を読み取れませんでした。
 
-Same
-一致
-
 Sample text
 サンプルテキスト
 
@@ -47157,9 +47961,6 @@ This file is read-only. Use Save As to save a copy.
 
 This file no longer exists.
 このファイルはもう存在しません。
-
-This font can’t be read.
-このフォントを読み取れません。
 
 This page has 768 objects. Delete one to add another.
 このページには 768 個のオブジェクトがあります。追加するには一つ削除してください。
@@ -47601,9 +48402,6 @@ Change title
 
 Changed regions
 変更領域
-
-Changes
-変更
 
 Channel routing
 チャンネル設定
@@ -48514,9 +49312,6 @@ Excel 用のシート名は31文字以内とし、角括弧、スラッシュ、
 Foreign key
 外部キー
 
-Format
-形式
-
 Format Cells
 セルの書式設定
 
@@ -48804,9 +49599,6 @@ Markers
 
 Master volume
 マスター音量
-
-Merge
-マージ
 
 Merge Down
 下のレイヤーと結合
@@ -51651,12 +52443,6 @@ The login server lets in only the accounts its file lists. Adds these entries to
 
 Set Up Account Items {}
 {}件を設定
-
-{n} remembered
-other: {n}件の選択を保存済み
-
-{n} conflicts
-other: {n}件の競合
 
 Their sessions will run as {}, with that account’s own files and rights.
 セッションは {} として実行され、このアカウントのファイルと権限を使います。

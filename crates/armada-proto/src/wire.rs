@@ -90,6 +90,10 @@ pub struct TargetSelector {
     pub tree_id: String,
     #[serde(default)]
     pub handles: Vec<String>,
+    /// A single recipient of [`Request::Send`], as the sender saw it.
+    /// Older clients select by handle alone. Older hosts ignore this ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     #[serde(default)]
     pub tag: Option<String>,
     #[serde(default)]
@@ -2338,6 +2342,11 @@ pub enum Request {
     PinAction {
         tree_id: String,
         name: String,
+        /// The owner and pin the sender saw. An older host ignores both.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_created_at: Option<i64>,
         action: String,
         #[serde(default)]
         values: serde_json::Value,

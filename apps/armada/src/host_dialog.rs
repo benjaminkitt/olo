@@ -25,6 +25,7 @@ pub enum Change {
 pub enum HostState {
     Connected,
     Connecting,
+    WaitingForNetwork,
     Unreachable(String),
     Disconnected,
 }
@@ -42,7 +43,7 @@ fn connection_error(reason: &str) -> String {
 pub type OnHostsUpdated = Arc<dyn Fn(Vec<HostEntry>, Option<String>, LocalUserConfig, Change) + Send + Sync>;
 
 fn state_widths() -> (f32, f32) {
-    let status = divider_for(&["Status", "Connecting…", "Connected", "Unreachable", "Disconnected"]) + m::SPACING;
+    let status = divider_for(&["Status", "Connecting…", "Waiting", "Connected", "Unreachable", "Disconnected"]) + m::SPACING;
     let containers = divider_for(&["Containers", "Unavailable", "Ready", "Unknown"]) + m::SPACING;
     (status, containers)
 }
@@ -342,7 +343,8 @@ impl ManageHostsDialog {
         let sel_host = self.selected_host();
         let idle = self.pending_remove.is_none();
         let active = sel_host.is_some_and(|h| self.active_host_id.as_deref() == Some(h.id.as_str()));
-        let can_disconnect = idle && sel_host.is_some_and(|h| matches!(self.states.get(&h.id), Some(HostState::Connected | HostState::Connecting | HostState::Unreachable(_))));
+        let can_disconnect =
+            idle && sel_host.is_some_and(|h| matches!(self.states.get(&h.id), Some(HostState::Connected | HostState::Connecting | HostState::WaitingForNetwork | HostState::Unreachable(_))));
         let width = self.width - 4.0 * m::WINDOW_INSET - olo_kit::widgets::SCROLL_BAR - 4.0;
         let (status, containers) = state_widths();
         let room = (width - status - containers) / 2.0;
@@ -366,6 +368,10 @@ impl ManageHostsDialog {
                     let (tag, ink) = match this.states.get(&host.id) {
                         Some(HostState::Connected) => ("Connected", cell.text_color),
                         Some(HostState::Connecting) => ("Connecting…", quiet),
+                        Some(HostState::WaitingForNetwork) => {
+                            cell.say(olo_kit::words::tr("Waiting for the network"));
+                            ("Waiting", quiet)
+                        }
                         Some(HostState::Unreachable(_)) => ("Unreachable", style::failure_ink(&p, cell.ground)),
                         _ => ("Disconnected", quiet),
                     };

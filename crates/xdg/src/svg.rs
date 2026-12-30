@@ -445,6 +445,15 @@ mod tests {
             let bytes = std::fs::read(folder.join(format!("{name}.svg"))).unwrap();
             for px in [16, 24, 32] {
                 let img = render(&bytes, px, true).unwrap();
+                // At 16 pixels the page ends on whole pixels. The colored
+                // bands must stay within the solid paper's width and height.
+                if px == 16 && matches!(name, "presentation" | "header-footer") {
+                    let alpha = |x, y| pixel(&img, x, y)[3];
+                    let outside = |x, y| alpha(x, px / 2) < 255 || alpha(px / 2, y) < 255;
+                    if (0..px).any(|y| (0..px).any(|x| alpha(x, y) > 0 && outside(x, y))) {
+                        faults.push(format!("{name} at {px}: a colored band extends past the page"));
+                    }
+                }
                 let firsts: Vec<_> = (0..px).filter_map(|y| (0..px).map(|x| pixel(&img, x, y)).find(|p| p[3] > 0)).collect();
                 // (Its pixels are premultiplied.)
                 let on_white = |[r, g, b, a]: [u8; 4]| [r, g, b, a].map(|v| v.saturating_add(255 - a));

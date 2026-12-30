@@ -6,6 +6,166 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Viewer explains why a PDF cannot open
+
+*02:28*
+
+The error stands out against the dark background. The rest of the window stays in place.
+
+![Viewer explains why a PDF cannot open](2026-12-30/022832-viewer-explains-why-a-pdf-cannot-open.png)
+
+### An unreadable PDF in dark mode
+
+*02:28*
+
+Viewer used the same dim text for the error as it did for a disabled control.
+
+![An unreadable PDF in dark mode](2026-12-30/022832-an-unreadable-pdf-in-dark-mode.png)
+
+### Calendar measures from the title
+
+*02:28*
+
+The title starts under the date. Its last letters stay clear of the right edge, even on the second row.
+
+![Calendar measures from the title](2026-12-30/022831-calendar-measures-from-the-title.png)
+
+### A title crossing into a new week
+
+*02:28*
+
+The second part of an event starts at the edge of the grid. The old fit calculation gave its title too much room.
+
+![A title crossing into a new week](2026-12-30/022831-a-title-crossing-into-a-new-week.png)
+
+### A visible cursor after the last digit
+
+*02:28*
+
+DeskCalc leaves space for the cursor inside the right edge of the number field.
+
+![A visible cursor after the last digit](2026-12-30/022831-a-visible-cursor-after-the-last-digit.png)
+
+### Before the cursor fix in DeskCalc
+
+*02:28*
+
+The field has focus, but the cursor after 41 falls outside the clip.
+
+![Before the cursor fix in DeskCalc](2026-12-30/022831-before-the-cursor-fix-in-deskcalc.png)
+
+### Armada waits for the network
+
+*02:28*
+
+Helm shows which host is waiting and leaves the progress indicator off until it can connect.
+
+![Armada waits for the network](2026-12-30/022831-armada-waits-for-the-network.png)
+
+### Viewer shows the assigned editing shortcuts
+
+*02:28*
+
+The movie editor lists the current keyboard profile’s shortcuts beside Add Mark, Delete Mark, Export and Done Editing.
+
+![Viewer shows the assigned editing shortcuts](2026-12-30/022831-viewer-shows-the-assigned-editing-shortcuts.png)
+
+### Keyboard keeps the checkbox outline
+
+*02:28*
+
+The disabled option keeps a continuous border and its label stays dim.
+
+![Keyboard keeps the checkbox outline](2026-12-30/022831-keyboard-keeps-the-checkbox-outline.png)
+
+### A faint disabled checkbox in Keyboard
+
+*02:28*
+
+With the Mac profile selected, the disabled Hyper key option nearly loses its border.
+
+![A faint disabled checkbox in Keyboard](2026-12-30/022830-a-faint-disabled-checkbox-in-keyboard.png)
+
+### To-Do reopens Invoice
+
+*02:28*
+
+The upgrade restores the selected file, its draft and its notes. Print keeps its own notes.
+
+![To-Do reopens Invoice](2026-12-30/022830-to-do-reopens-invoice.png)
+
+### Before upgrading To-Do
+
+*02:28*
+
+Invoice is selected in Home. It shares a task ID with Print, but each task has its own file.
+
+![Before upgrading To-Do](2026-12-30/022830-before-upgrading-to-do.png)
+
+### Reading Log Viewer on white
+
+*01:47*
+
+The highlighted type names in these sample messages reach a contrast ratio of 4.86 to 1. Warnings and errors keep their own colors.
+
+![Reading Log Viewer on white](2026-12-30/014710-reading-log-viewer-on-white.png)
+
+### A Telegram save error
+
+*01:47*
+
+The notice stays opaque while the conversation scrolls behind it. The example shows a test chat in Night Light.
+
+![A Telegram save error](2026-12-30/014710-a-telegram-save-error.png)
+
+### Correcting a repository folder
+
+*01:47*
+
+Rex refused the folder because another repository already uses it. Preferences keeps the address, folder and setup command ready to edit.
+
+![Correcting a repository folder](2026-12-30/014710-correcting-a-repository-folder.png)
+
+### Checking two recording previews
+
+*01:47*
+
+These test recordings have distinct green and blue frames. If a file changes while its preview is waiting, Recordings drops the old result.
+
+![Checking two recording previews](2026-12-30/014710-checking-two-recording-previews.png)
+
+### Olo Doctor in German
+
+*01:47*
+
+In a narrow tile, the recommendation and its buttons fit the card. The example uses simulated system findings.
+
+![Olo Doctor in German](2026-12-30/014709-olo-doctor-in-german.png)
+
+### Sorting a numeric column
+
+*01:47*
+
+In this Kit example, the CPU heading stays above the right-aligned percentages. The arrow moves to the left of the heading.
+
+![Sorting a numeric column](2026-12-30/014709-sorting-a-numeric-column.png)
+
+### A recurring task in French
+
+*01:47*
+
+To-Do explains why the due date can’t precede the start of this imported series. The date and note stay in the window.
+
+![A recurring task in French](2026-12-30/014709-a-recurring-task-in-french.png)
+
+### To-Do in a horizontal third
+
+*01:47*
+
+A board without sections keeps both ways to start in reach. Add a section or start with To Do and Doing.
+
+![To-Do in a horizontal third](2026-12-30/014709-to-do-in-a-horizontal-third.png)
+
 ### An existing recording has that name
 
 *00:41*

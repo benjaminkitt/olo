@@ -1498,6 +1498,46 @@ fn reused_id_does_not_receive_an_edit_waiting_for_sync() {
 }
 
 #[test]
+fn deleting_several_items_explains_which_selection_can_be_undone_in_german() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    let one = new_login(&main, "Open", "one");
+    let two = new_login(&main, "Save", "two");
+    olo_kit::words::set("de");
+    let menu = app().item_menu(&[one.clone(), two.clone()]).unwrap();
+    for (command, label) in [("merge", "2 Objekte zusammenführen …"), ("delete", "2 Objekte löschen …")] {
+        assert!(menu.items.iter().any(|item| matches!(item, MenuItem::Action(a) if a.command == command && a.label == label)), "{label}");
+    }
+    for attached in [false, true] {
+        {
+            let mut a = app();
+            a.select_many(vec![one.clone(), two.clone()], None);
+            a.index.entry(two.clone()).or_default().files = attached;
+            a.confirm_delete();
+        }
+        let text = everywhere(|_| true).into_iter().flat_map(|n| [n.name, n.value]).flatten().collect::<Vec<_>>().join(" ").replace('\u{a0}', " ");
+        if attached {
+            assert!(text.contains("2 Objekte endgültig löschen?") && text.contains("Sie können diesen Löschvorgang nicht widerrufen."), "{text}");
+        } else {
+            assert!(text.contains("2 Objekte löschen?") && text.contains("Bearbeiten ▸ Widerrufen"), "{text}");
+        }
+        click_everywhere(named("Button", "Abbrechen"));
+        assert_eq!(app().items.len(), 2);
+    }
+}
+
+#[test]
+fn the_reset_warning_explains_what_stays_in_the_account_in_german() {
+    let Some(_main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    olo_kit::words::set("de");
+    app().confirm_reset();
+    let nodes = everywhere(|_| true);
+    let text = nodes.iter().flat_map(|n| [&n.name, &n.value]).flatten().map(String::as_str).collect::<Vec<_>>().join(" ");
+    assert!(text.contains("In 1Password ändert sich nichts.") && text.contains("Das lässt sich nicht widerrufen."), "{text}");
+    assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Löschen und neu beginnen")));
+    click_everywhere(named("Button", "Abbrechen"));
+}
+
+#[test]
 fn reused_id_is_not_deleted_by_an_earlier_confirmation() {
     let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
     let old = new_login(&main, "travel", "one");
@@ -1538,6 +1578,41 @@ fn reused_id_keeps_an_open_draft_with_its_first_upload_after_the_server_sets_cre
     assert_eq!(app().overview(&old).unwrap().title, "Unrelated");
     assert_eq!(app().overview("synced-travel").unwrap().title, "Tickets");
     assert!(app().editor.is_none());
+}
+
+#[test]
+fn archiving_moving_and_undoing_translate_the_selection_and_keep_the_vault_name() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    new_login(&main, "Save", "one");
+    new_login(&main, "Edit", "two");
+    app().store.send(Job::CreateVault { title: "Open".into(), description: String::new() });
+    until(&main, "the destination vault", |a| matches!(&a.source, Source::Vault(id) if a.vault_title(id) == "Open"));
+    let dest = app().vaults.iter().find(|v| v.title == "Open").unwrap().id.clone();
+    olo_kit::words::set("de");
+    let select = |source| {
+        let mut a = app();
+        a.set_source(source);
+        let ids = a.visible().iter().map(|i| i.id.clone()).collect();
+        a.select_many(ids, None);
+        a.status.clear();
+    };
+    select(Source::All);
+    app().archive_selected();
+    until(&main, "the archive notice", |a| !status(a).is_empty());
+    assert_eq!(status(&app()), "2 Objekte ins Archiv verschoben.");
+    assert_eq!(app().history.undo_label(), "2 Objekte archivieren widerrufen");
+    select(Source::Archive);
+    app().unarchive_selected();
+    until(&main, "the restore notice", |a| !status(a).is_empty());
+    assert_eq!(status(&app()), "2 Objekte aus dem Archiv wiederhergestellt.");
+    select(Source::All);
+    app().move_selected_to(&dest);
+    until(&main, "the move notice", |a| !status(a).is_empty());
+    assert_eq!(status(&app()), "2 Objekte nach „Open“ verschoben.");
+    app().command("undo");
+    until(&main, "the move undone", |a| a.history.can_redo());
+    assert_eq!(status(&app()), "»2 Objekte nach „Open“ verschieben« wurde widerrufen.");
+    assert_eq!(app().history.redo_label(), "2 Objekte nach „Open“ verschieben wiederholen");
 }
 
 #[test]

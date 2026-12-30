@@ -45,13 +45,22 @@ fn shared_calendars_keep_the_occurrence_selected_in_the_assistant() {
 // The window starts with an empty private account list. Tests supply
 // calendars in memory and hold all writes before any server is asked.
 pub(crate) fn own_home() -> bool {
+    home_in_language("en")
+}
+
+fn home_in_language(language: &str) -> bool {
     let mut home = None;
     lint::own_program_with(std::thread::current().name().unwrap(), |child| {
         let home = home.insert(tempfile::tempdir().unwrap()).path();
-        child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).env("OLO_CALENDAR_ACCOUNTS", home.join("empty.json")).env("OLO_LANGUAGE", "en").env("LC_ALL", "en_US.UTF-8").env("TZ", "UTC");
-        if let Some(data) = std::env::var_os("OLO_DATA") {
-            child.env("OLO_DATA", data);
-        }
+        child
+            .env_clear()
+            .env("HOME", home)
+            .env("XDG_RUNTIME_DIR", home)
+            .env("OLO_CALENDAR_ACCOUNTS", home.join("empty.json"))
+            .env("OLO_LANGUAGE", language)
+            .env("LC_ALL", "en_US.UTF-8")
+            .env("TZ", "UTC");
+        child.env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
     })
     .is_none()
 }
@@ -64,6 +73,34 @@ fn window_at(width: f32, height: f32, state: Option<String>) -> WindowHandle<Cal
     let window = olo_kit::open_window(WindowOptions::new("Calendar", width, height), move |cx| Calendar::with_state(cx, state));
     lint::until_drawn(&window, "the private calendar list", |v, _| !v.loading);
     window
+}
+
+#[test]
+fn the_window_draws_while_the_account_watch_waits() {
+    if !own_home() {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let account = olo_calendar::account::watched().remove(0);
+    let other = olo_kit::watch::watch([], |_| {}).unwrap();
+    let mut initial = None;
+    // Keep another watch busy looking up a path. The account watch
+    // cannot register until the iterator returns its last entry.
+    other.unwatched(std::iter::once_with(|| {
+        let view = olo_kit::open_window(WindowOptions::new("Calendar", 1080.0, 720.0), |cx| Calendar::with_state(cx, None));
+        let (paint, drawn) = std::sync::mpsc::channel();
+        view.with(move |cx| {
+            cx.flush_then(move |_| {
+                let _ = paint.send(());
+            })
+        });
+        initial = Some((view, drawn.recv_timeout(lint::DRAWN_GUARD)));
+        &account
+    }));
+    let (view, drawn) = initial.unwrap();
+    lint::until_drawn(&view, "the private account list after registration", |v, _| !v.loading);
+    view.close();
+    drawn.expect("the first frame waited for another file watch");
 }
 
 // Even a mistaken write cannot reach a server without a secret.
@@ -142,6 +179,31 @@ fn shared_calendars_keep_the_editor_destination_after_reordering() {
     });
     view.close();
     assert_eq!(account.as_deref(), Some("google:bea@example.org"));
+}
+
+#[test]
+fn calendar_proposals_translate_the_card_and_keep_the_event_data() {
+    if !home_in_language("de") {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let view = window(None);
+    on(&view, |v, cx| {
+        v.message(Msg::Loaded(vec![ada()], v.book.cals.clone()), cx);
+        let create = json!({"kind":"create", "start":"2026-11-18", "end":"2026-11-20", "all_day":true, "title":"Open", "location":"Save"});
+        let (_, _, mut proposals) = assistant::read(&json!({"changes":[create]}), &[], &[], &[], true);
+        let proposal = proposals.first_mut().unwrap();
+        proposal.id = 101;
+        proposal.state = assistant::State::Cancelled;
+        v.settings.assistant = true;
+        v.turns.push(assistant::Turn { question: "Review".into(), answer: "Draft".into(), proposals, ..Default::default() });
+        cx.invalidate();
+    });
+    let nodes = lint::drawn(&view, |cx| cx.agent_nodes());
+    for label in ["„Open“ hinzufügen", "Wo: Save", "Verworfen. Es wurde nichts geändert."] {
+        assert!(nodes.iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == label)), "missing {label:?}");
+    }
+    assert!(nodes.iter().any(|n| n.name.as_ref().is_some_and(|s| s.starts_with("Wann: ") && s.contains("ganztägig"))));
 }
 
 #[test]
@@ -331,6 +393,35 @@ fn sync_follows_the_wall_clock_after_sleep_and_a_backward_change() {
         started
     });
     assert_eq!(refreshed, [false, true, true]);
+}
+
+#[test]
+fn a_month_event_keeps_its_right_margin_after_a_week_break() {
+    if !own_home() {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let view = window_at(407.0, 753.0, Some(json!({"cursor":"2026-11-18","mode":"month"}).to_string()));
+    on(&view, |v, cx| {
+        v.sources.push(ada());
+        v.settings.week_start = Some(6);
+        let mut cal = v.book.cals[0].kept.clone();
+        cal.items.values_mut().next().unwrap().ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:weekend\nDTSTART;VALUE=DATE:20261121\nDTEND;VALUE=DATE:20261123\nSUMMARY:Weekend on Texel\nEND:VEVENT\nEND:VCALENDAR\n".into();
+        v.book = Arc::new(Book::new(vec![Arc::new(Cal::read(cal))], &[]));
+        v.changed(cx);
+    });
+    lint::until_drawn(&view, "the weekend event", |v, _| v.shown.len() == 1);
+    let (bars, lines) = lint::drawn(&view, |cx| {
+        let bars = cx.agent_nodes().into_iter().filter(|n| n.role == "ListItem" && n.name.as_ref().is_some_and(|s| s.starts_with("Weekend on Texel,"))).map(|n| n.bounds).collect::<Vec<_>>();
+        (bars, olo_kit::review::drawn_text(cx))
+    });
+    view.close();
+    assert_eq!(bars.len(), 2, "one segment on Saturday and one on Sunday");
+    for bar in bars {
+        let title = lines.iter().find(|t| t.label.starts_with('W') && (t.middle - f32::from(bar.center().y)).abs() < 1.0).expect("visible event title");
+        let gap = f32::from(bar.right()) - title.rect.right();
+        assert!(gap >= 3.5, "only {gap} points after {}", title.label);
+    }
 }
 
 #[test]

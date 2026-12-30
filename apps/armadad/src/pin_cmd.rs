@@ -510,7 +510,7 @@ pub fn press_attached(args: &[String]) -> Result<Option<PinAttached>, String> {
 /// that can't be put: those put before it taken away again, and any left said. With the owner's id
 /// (`file_cmd::agent_id_of`). A person's alone: an agent's `oa` puts nothing in another's
 /// folder.
-pub fn put_for_press(sock: &Path, user: Option<&olo_armada_proto::UserIdentity>, tree_id: &str, name: &str, asked: PinAttached) -> Result<(PinAttached, Option<String>), String> {
+pub fn put_for_press(sock: &Path, user: Option<&olo_armada_proto::UserIdentity>, tree_id: &str, name: &str, asked: PinAttached) -> Result<(PinAttached, Option<String>, i64), String> {
     if std::env::var(olo_armada_proto::ENV_AGENT).is_ok_and(|a| !a.is_empty()) {
         return Err("a pin is pressed by a person, in the app or their own `oa`: an agent presses none".into());
     }
@@ -552,7 +552,7 @@ pub fn put_for_press(sock: &Path, user: Option<&olo_armada_proto::UserIdentity>,
             }
         }
     }
-    Ok((put, agent_id))
+    Ok((put, agent_id, pin.created_at))
 }
 
 /// The words of `args` left, and its `--picture KEY=PATH`s (each KEY and PATH).

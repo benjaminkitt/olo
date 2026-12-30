@@ -1223,6 +1223,96 @@ Agent Settings
 Agent Settings on “{}”
 “{}” पर एजेंट सेटिंग्स
 
+Merge
+मिलाएँ
+
+Remembered
+याद रखे गए
+
+Differs
+अलग
+
+Same
+समान
+
+Checking “{}”…
+“{}” की जाँच जारी है…
+
+Comparing agent settings…
+एजेंट सेटिंग की तुलना हो रही है…
+
+Updating “{}”…
+“{}” अपडेट हो रहा है…
+
+Applying settings…
+सेटिंग लागू हो रही हैं…
+
+Same as this computer
+इस कंप्यूटर जैसा
+
+{}, {} decided
+{}, जिनमें से {} तय
+
+{} same
+{} समान
+
+Same as this computer.
+इस कंप्यूटर जैसा।
+
+Merge {}
+{} मिलाएँ
+
+Skip {}
+{} छोड़ें
+
+Nothing to review
+जाँचने के लिए कुछ नहीं
+
+Settings that exist only on {} are left alone.
+जो सेटिंग सिर्फ़ {} पर हैं, वे नहीं बदलेंगी।
+
+Remember
+याद रखें
+
+Checking differences…
+अंतर की जाँच हो रही है…
+
+{} selected:
+चयन ({}):
+
+Remember choice
+चुनाव याद रखें
+
+Both versions
+दोनों संस्करण
+
+Skipped. This setting won’t be copied to {}.
+छोड़ दिया गया। यह सेटिंग {} पर कॉपी नहीं होगी।
+
+Result on {}
+{} पर नतीजा
+
+Not on {} yet.
+अभी {} पर नहीं है।
+
+No remembered choices for this host.
+इस होस्ट के लिए कोई चुनाव याद नहीं रखा गया है।
+
+Forget All
+सब भूलें
+
+Remembered choices apply without asking. Forget one to be asked again.
+याद रखे गए चुनाव बिना पूछे लागू होते हैं। दोबारा पूछे जाने के लिए चुनाव हटा दें।
+
+Remembered ({})
+याद रखे गए ({})
+
+Changes
+बदलाव
+
+Save Choices
+चुनाव सहेजें
+
 Agent Settings…
 एजेंट सेटिंग्स…
 
@@ -1594,6 +1684,66 @@ Always Open on Workspace
 
 Always Open on Workspace {}
 हमेशा कार्यक्षेत्र {} में खोलें
+
+Lock to Slot
+स्थान तय करें
+
+Unlock from {}
+“{}” से हटाएँ
+
+Always Open as Main
+हमेशा मुख्य विंडो के रूप में खोलें
+
+Always Open Where It Is
+हमेशा इसी जगह खोलें
+
+Always Open in Left Half
+हमेशा बाएँ आधे हिस्से में खोलें
+
+Always Open in Right Half
+हमेशा दाएँ आधे हिस्से में खोलें
+
+Always Open in Top Half
+हमेशा ऊपरी आधे हिस्से में खोलें
+
+Always Open in Bottom Half
+हमेशा निचले आधे हिस्से में खोलें
+
+Always Open in Top Left Quarter
+हमेशा ऊपर बाएँ चौथाई हिस्से में खोलें
+
+Always Open in Top Right Quarter
+हमेशा ऊपर दाएँ चौथाई हिस्से में खोलें
+
+Always Open in Bottom Left Quarter
+हमेशा नीचे बाएँ चौथाई हिस्से में खोलें
+
+Always Open in Bottom Right Quarter
+हमेशा नीचे दाएँ चौथाई हिस्से में खोलें
+
+Always Open in Left Third
+हमेशा बाएँ तिहाई हिस्से में खोलें
+
+Always Open in Center Third
+हमेशा बीच के तिहाई हिस्से में खोलें
+
+Always Open in Right Third
+हमेशा दाएँ तिहाई हिस्से में खोलें
+
+Always Open in Left Two Thirds
+हमेशा बाएँ दो तिहाई हिस्से में खोलें
+
+Always Open in Center Two Thirds
+हमेशा बीच के दो तिहाई हिस्से में खोलें
+
+Always Open in Right Two Thirds
+हमेशा दाएँ दो तिहाई हिस्से में खोलें
+
+Always Open in Top Two Thirds
+हमेशा ऊपर के दो तिहाई हिस्से में खोलें
+
+Always Open in Bottom Two Thirds
+हमेशा नीचे के दो तिहाई हिस्से में खोलें
 
 Always Right
 हमेशा दाएँ
@@ -2688,6 +2838,30 @@ Backspace
 Backup
 बैकअप
 
+The backup service there answered more than expected.
+उस होस्ट की बैकअप सेवा का जवाब बहुत लंबा था।
+
+The backup service there didn’t answer.
+उस होस्ट की बैकअप सेवा ने जवाब नहीं दिया।
+
+The backup service there answered something unexpected.
+उस होस्ट की बैकअप सेवा ने अनपेक्षित जवाब दिया।
+
+Olo has no backup service for that host.
+Olo में उस होस्ट के लिए बैकअप सेवा नहीं है।
+
+Olo has no backup service for {}.
+Olo में {} के लिए बैकअप सेवा नहीं है।
+
+The backup service couldn’t be put there: {}
+उस होस्ट पर बैकअप सेवा इंस्टॉल नहीं हो सकी ({})।
+
+The backup service couldn’t be started there: {}
+उस होस्ट पर बैकअप सेवा शुरू नहीं हो सकी ({})।
+
+The backup service couldn’t be started: {}
+बैकअप सेवा शुरू नहीं हो सकी ({})।
+
 Saved “{}”, sealed.
 “{}” को एन्क्रिप्ट करके सहेजा गया।
 
@@ -2731,6 +2905,36 @@ Backup stopped
 
 Backups
 बैकअप
+
+Backups on “{}” couldn’t be checked: {}
+“{}” के बैकअप जाँचे नहीं जा सके ({})।
+
+Backups aren’t set up on “{}”. Click to set them up.
+“{}” पर बैकअप सेट नहीं हैं। सेट करने के लिए क्लिक करें।
+
+Backup service on “{}” is stopped. Click to open Backups.
+“{}” पर बैकअप सेवा बंद है। बैकअप खोलने के लिए क्लिक करें।
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+“{}” पर अभी बैकअप सेट नहीं हैं। बैकअप खोलने के लिए क्लिक करें।
+
+Backups on “{}” are paused. Click to open Backups.
+“{}” पर बैकअप रुके हुए हैं। बैकअप खोलने के लिए क्लिक करें।
+
+Backing up “{}” ({}). Click to open Backups.
+“{}” का बैकअप लिया जा रहा है ({})। बैकअप खोलने के लिए क्लिक करें।
+
+Backing up “{}”… Click to open Backups.
+“{}” का बैकअप लिया जा रहा है… बैकअप खोलने के लिए क्लिक करें।
+
+Backups on “{}” had an error: {}. Click to open Backups.
+“{}” के बैकअप में गड़बड़ी हुई ({})। बैकअप खोलने के लिए क्लिक करें।
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+“{}” पर बैकअप चालू हैं। आखिरी बैकअप {} था। बैकअप खोलने के लिए क्लिक करें।
+
+Backups active on “{}” ({}). Click to open Backups.
+“{}” पर बैकअप चालू हैं ({})। बैकअप खोलने के लिए क्लिक करें।
 
 Backups Kept
 रखे गए बैकअप
@@ -3437,6 +3641,38 @@ Check
 Check Again
 फिर जाँचें
 
+{n} remembered choices
+one: {n} चुनाव याद रखा गया
+other: {n} चुनाव याद रखे गए
+
+{n} settings checked
+one: {n} सेटिंग जाँची गई
+other: {n} सेटिंग जाँची गईं
+
+{n} settings differ from this computer
+one: {n} सेटिंग इस कंप्यूटर से अलग है
+other: {n} सेटिंग इस कंप्यूटर से अलग हैं
+
+{n} conflicts
+one: {n} टकराव
+other: {n} टकराव
+
+{n} remembered
+one: {n} विकल्प याद रखा
+other: {n} विकल्प याद रखे
+
+Remember {n} choices
+one: {n} चुनाव याद रखें
+other: {n} चुनाव याद रखें
+
+Remembered {n} new choices
+one: {n} नया चुनाव याद रखा गया
+other: {n} नए चुनाव याद रखे गए
+
+Updated {n} files
+one: {n} फ़ाइल अपडेट हुई
+other: {n} फ़ाइलें अपडेट हुईं
+
 Check Health
 स्थिति जाँचें
 
@@ -4117,6 +4353,30 @@ Command
 
 Command Center: unlock terminal
 Command Center: टर्मिनल अनलॉक करें
+
+Search the web
+वेब पर खोजें
+
+Ask AI
+AI से पूछें
+
+Type a web search after {}
+{} के बाद वेब पर खोजने के लिए शब्द लिखें
+
+Type a question for AI after {}
+{} के बाद AI के लिए सवाल लिखें
+
+Search the web for “{}”
+वेब पर “{}” खोजें
+
+Web browser
+वेब ब्राउज़र
+
+Ask “{}”
+“{}” पूछें
+
+Press Return to ask the model in {}
+{} में चुने गए मॉडल से पूछने के लिए Return दबाएँ
 
 Command Palette
 कमांड पैलेट
@@ -5264,6 +5524,33 @@ Delete Event
 Delete Item
 आइटम मिटाएँ
 
+Delete Items
+आइटम मिटाएँ
+
+Delete {n} Items
+one: {n} आइटम मिटाएँ
+other: {n} आइटम मिटाएँ
+
+Merge {n} Items…
+one: {n} आइटम मिलाएँ…
+other: {n} आइटम मिलाएँ…
+
+Delete {n} Items…
+one: {n} आइटम मिटाएँ…
+other: {n} आइटम मिटाएँ…
+
+Delete {n} items? You can restore them with {} until Passwords locks.
+one: {n} आइटम मिटाएँ? Passwords लॉक होने तक आप {} से इसे वापस ला सकते हैं।
+other: {n} आइटम मिटाएँ? Passwords लॉक होने तक आप {} से इन्हें वापस ला सकते हैं।
+
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+one: {n} आइटम हमेशा के लिए मिटाएँ? कम से कम एक आइटम में फ़ाइल है। इस कार्रवाई को पूर्ववत नहीं किया जा सकता।
+other: {n} आइटम हमेशा के लिए मिटाएँ? कम से कम एक आइटम में फ़ाइल है। इस कार्रवाई को पूर्ववत नहीं किया जा सकता।
+
+Deleted {n} items.
+one: {n} आइटम मिटाया गया।
+other: {n} आइटम मिटाए गए।
+
 Delete List
 सूची मिटाएँ
 
@@ -6318,6 +6605,15 @@ Edit Repository
 Edit Video…
 वीडियो बदलें…
 
+Start or Finish Editing a Video
+वीडियो का संपादन शुरू या पूरा करें
+
+Crop Image or Add Mark
+चित्र काटें या निशान जोड़ें
+
+Export Flattened PDF or Video
+परतें मिलाकर PDF या वीडियो निर्यात करें
+
 Edit the event
 इवेंट संपादित करें
 
@@ -6375,6 +6671,9 @@ Email:
 Emoji
 इमोजी
 
+Color emoji aren’t installed, so some can’t be shown.
+रंगीन इमोजी इंस्टॉल नहीं हैं। कुछ इमोजी दिखाई नहीं देंगे।
+
 Emoji & symbols
 इमोजी और प्रतीक
 
@@ -6392,6 +6691,75 @@ Empty the Collector
 
 Emptying the Trash
 रद्दी खाली हो रही है
+
+Preparing…
+तैयारी हो रही है…
+
+Saved {} to {}
+{} को {} में सहेजा गया
+
+Saving {} to {}
+{} को {} में सहेजा जा रहा है
+
+Copied {} to {}
+{} को {} में कॉपी किया गया
+
+Copying {} to {}
+{} को {} में कॉपी किया जा रहा है
+
+Copied {}
+{} को कॉपी किया गया
+
+Copying {}
+{} को कॉपी किया जा रहा है
+
+Moved {} to {}
+{} को {} में ले जाया गया
+
+Moving {} to {}
+{} को {} में ले जाया जा रहा है
+
+Moved {}
+{} को ले जाया गया
+
+Moving {}
+{} को ले जाया जा रहा है
+
+Duplicated {}
+{} की प्रतिलिपि बनाई गई
+
+Duplicating {}
+{} की प्रतिलिपि बनाई जा रही है
+
+Moved {} to the Trash
+{} को रद्दी में डाला गया
+
+Restored {}
+{} को बहाल किया गया
+
+Restoring {}
+{} को बहाल किया जा रहा है
+
+Emptied the Trash
+रद्दी खाली की गई
+
+Deleted {}
+{} को मिटाया गया
+
+Put {} back
+{} को मूल स्थान पर वापस रखा गया
+
+Compressed {} ({})
+{} को संपीड़ित किया गया ({})
+
+Compressing {} ({})
+{} को संपीड़ित किया जा रहा है ({})
+
+Extracted {}
+{} की फ़ाइलें निकाली गईं
+
+Extracting {}
+{} की फ़ाइलें निकाली जा रही हैं
 
 Enable Screen Saver
 स्क्रीनसेवर चालू करें
@@ -11854,6 +12222,18 @@ Token Manager खोलें…
 Open Transition Wizard…
 बदलाव सहायक खोलें…
 
+Weak SSH key used: {}
+कमज़ोर SSH कुंजी इस्तेमाल हुई ({})
+
+Legacy Crypto
+पुरानी क्रिप्टोग्राफ़ी
+
+Transition Wizard
+बदलाव सहायक
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+इसकी जगह नई Ed25519 कुंजी बनाने के लिए Olo Doctor में पोस्ट-क्वांटम क्रिप्टोग्राफ़ी का बदलाव सहायक खोलें।
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 उसके खाते और सेवा उसकी विंडो में प्रबंधित करें। वहाँ डेस्कटॉप से सिंक करें… आपके खाते ले जाता है।
 
@@ -12417,6 +12797,30 @@ Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {
 
 Moved “{}” to the Archive.
 “{}” संग्रह में भेज दिया गया।
+
+Archive {n} Items
+one: {n} आइटम संग्रह में रखें
+other: {n} आइटम संग्रह में रखें
+
+Unarchive {n} Items
+one: {n} आइटम संग्रह से निकालें
+other: {n} आइटम संग्रह से निकालें
+
+Move {n} Items to {}
+one: {n} आइटम “{}” में ले जाएँ
+other: {n} आइटम “{}” में ले जाएँ
+
+Moved {n} items to the Archive.
+one: {n} आइटम संग्रह में भेज दिया गया।
+other: {n} आइटम संग्रह में भेज दिए गए।
+
+Restored {n} items from the Archive.
+one: {n} आइटम संग्रह से वापस लाया गया।
+other: {n} आइटम संग्रह से वापस लाए गए।
+
+Moved {n} items to {}.
+one: {n} आइटम “{}” में ले जाया गया।
+other: {n} आइटम “{}” में ले जाए गए।
 
 Move…
 स्थानांतरित करें…
@@ -14875,6 +15279,12 @@ Open Notifications
 Open Olo Doctor
 Olo Doctor खोलें
 
+The laptop’s controller is flooding the system
+लैपटॉप का कंट्रोलर बहुत ज़्यादा इवेंट भेज रहा है
+
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
+जब तक आप कंप्यूटर पूरी तरह बंद करके फिर से चालू नहीं करते, तब तक चमक बदलने वाली कुंजियाँ और बैटरी चार्ज करने की सुविधा काम करना बंद कर सकती हैं। ज़्यादा जानकारी के लिए Olo Doctor देखें।
+
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor व्यवस्थापक सहायक शुरू नहीं कर सका।
 
@@ -15015,6 +15425,12 @@ Olo Rex Client में खोलें
 
 Open in Terminal
 Terminal में खोलें
+
+Calculator
+कैलकुलेटर
+
+Web
+वेब
 
 Open in Tracker
 Tracker में खोलें
@@ -16861,6 +17277,16 @@ Remove Token Manager from {}? Its service stops, and Claude Code and Codex ther
 Remove Worktree…
 वर्कट्री हटाएँ…
 
+Remove the worktree “{}”?
+क्या “{}” वर्कट्री हटाएँ?
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal “{}” फ़ोल्डर हटा देगा और ब्रांच रखेगा।
+
+You’ll lose uncommitted changes to {n} items.
+one: {n} आइटम में किए गए वे बदलाव खो जाएँगे जिन्हें कमिट नहीं किया गया है।
+other: {n} आइटम में किए गए वे बदलाव खो जाएँगे जिन्हें कमिट नहीं किया गया है।
+
 Remove brush
 brush हटाएँ
 
@@ -17132,6 +17558,15 @@ Reset Pane Sizes
 Reset Passwords
 Passwords रीसेट करें
 
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+क्या इस कंप्यूटर पर Passwords का सारा डेटा मिटाकर फिर से शुरू करें? सभी आइटम, 1Password को अब तक न भेजे गए बदलाव और खाते का चयन मिट जाएँगे। 1Password में कुछ नहीं बदलेगा। इस कार्रवाई को पूर्ववत नहीं किया जा सकता।
+
+Erase and Start Again
+मिटाकर फिर से शुरू करें
+
+Allow {} to restore “{}” from the Archive?
+क्या {} को आर्काइव से “{}” वापस लाने दें?
+
 Reset Passwords…
 Passwords रीसेट करें…
 
@@ -17234,6 +17669,36 @@ Resting: nothing new on it
 Restore
 बहाल करें
 
+Restore Files on “{}”
+“{}” पर फ़ाइलें बहाल करें
+
+Restore Files
+फ़ाइलें बहाल करें
+
+Restore destination
+बहाली का स्थान
+
+“{}” is already on {}. Replace it, or keep both?
+“{}” पहले से {} पर है। इसे बदलें या दोनों रखें?
+
+{} of these are already on {}. Replace them, or keep both?
+इनमें से {} पहले से {} पर हैं। इन्हें बदलें या दोनों संस्करण रखें?
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client नहीं चल रहा है। इस होस्ट के बैकअप देखने और बहाल करने के लिए इसे खोलें।
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+क्या {} से बैकअप सेवा और उसके क्रेडेंशियल हटाएँ? Google Drive में मौजूद बैकअप नहीं मिटेंगे।
+
+Folder path
+फ़ोल्डर का पाथ
+
+~/restored or /tmp/restore
+~/restored या /tmp/restore
+
+~/projects or /etc
+~/projects या /etc
+
 Restore Copy-on-Write on index.db
 index.db पर कॉपी-ऑन-राइट वापस चालू करें
 
@@ -17242,6 +17707,54 @@ Restore Defaults
 
 Restore Files…
 फ़ाइलें बहाल करें…
+
+Setting up backups on {}…
+{} पर बैकअप सेट हो रहे हैं…
+
+Installing backup service on {}…
+{} पर बैकअप सेवा इंस्टॉल हो रही है…
+
+Preparing {}’s Google Drive…
+{} के लिए Google Drive तैयार हो रहा है…
+
+Connecting {} directly to Google Drive…
+{} को सीधे Google Drive से कनेक्ट किया जा रहा है…
+
+Disconnecting Google Drive…
+Google Drive से कनेक्शन हटाया जा रहा है…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Google Drive से कनेक्शन हट गया है। Drive में मौजूद बैकअप वैसे ही रहेंगे।
+
+Saving encryption key in Passwords…
+एन्क्रिप्शन कुंजी Passwords में सहेजी जा रही है…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+एन्क्रिप्शन कुंजी Passwords में “DiskBackup Key” नाम से सहेजी गई।
+
+Starting backup service on {}…
+{} पर बैकअप सेवा शुरू हो रही है…
+
+Updating backup service on {}…
+{} पर बैकअप सेवा अपडेट हो रही है…
+
+Backup service on {} is up to date.
+{} पर बैकअप सेवा का नया संस्करण है।
+
+Removing backup service from {}…
+{} से बैकअप सेवा हटाई जा रही है…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+{} से बैकअप सेवा हटा दी गई है। Google Drive में मौजूद बैकअप वैसे ही रहेंगे।
+
+Opening backups…
+बैकअप खुल रहे हैं…
+
+No backups have finished yet.
+अभी तक कोई बैकअप पूरा नहीं हुआ है।
+
+Starting restore on host…
+होस्ट पर बहाली शुरू हो रही है…
 
 Resume Project
 प्रोजेक्ट फिर से चलाएँ
@@ -17260,6 +17773,12 @@ Restore systemd lingering to off for {}
 
 Restored as {}.
 {} के नाम से बहाल किया गया।
+
+Restored {} ({}) from {} as {}.
+{} ({}) को {} के बैकअप से {} के नाम से बहाल किया गया।
+
+Restored {} ({}) from {} into {}.
+{} ({}) को {} के बैकअप से {} में बहाल किया गया।
 
 Restored to off
 फिर बंद की गई
@@ -17353,6 +17872,45 @@ Rex
 
 Rex Server
 Rex सर्वर
+
+Weak SSH host key on {}
+{} पर कमज़ोर SSH होस्ट कुंजी
+
+Legacy Rex helper on {}
+{} पर पुराना Rex सहायक
+
+Weak SSH key used for {}
+{} के लिए कमज़ोर SSH कुंजी इस्तेमाल हुई
+
+Weak SSH encryption on {}
+{} पर कमज़ोर SSH एन्क्रिप्शन
+
+Classical SSH encryption on {}
+{} पर पारंपरिक SSH एन्क्रिप्शन
+
+128-bit SSH cipher on {}
+{} पर 128-बिट SSH सिफ़र
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+यह सर्वर पहचान के लिए पुरानी {} होस्ट कुंजी का इस्तेमाल करता है। कनेक्शन ब्लॉक नहीं किया गया।
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+आपने पुरानी {} कुंजी से साइन इन किया। कनेक्शन ब्लॉक नहीं किया गया।
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+आपने {} पर पुरानी {} कुंजी से साइन इन किया। कनेक्शन ब्लॉक नहीं किया गया।
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+इस होस्ट का सहायक अभी ML-KEM-1024 / ML-DSA-87 के लिए अपडेट नहीं हुआ है, इसलिए कनेक्शन पारंपरिक QUIC का इस्तेमाल करता है। कनेक्शन ब्लॉक नहीं किया गया।
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+यह होस्ट अभी पोस्ट-क्वांटम ML-KEM या 256-बिट सिफ़र का समर्थन नहीं करता, इसलिए कनेक्शन में पारंपरिक {} और 128-बिट {} का इस्तेमाल हुआ। कनेक्शन ब्लॉक नहीं किया गया।
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+कनेक्शन में पोस्ट-क्वांटम ML-KEM की जगह {} का इस्तेमाल हुआ। ML-KEM के लिए रिमोट होस्ट पर OpenSSH 9.9 या बाद का संस्करण चाहिए। कनेक्शन ब्लॉक नहीं किया गया।
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+इस होस्ट के साथ 256-बिट सिफ़र पर सहमति नहीं बनी, इसलिए कनेक्शन में {} का इस्तेमाल हुआ। कनेक्शन ब्लॉक नहीं किया गया।
 
 Rex Server on {}
 {} पर Rex सर्वर
@@ -19282,6 +19840,48 @@ Start after
 Start and Stop
 शुरू और बंद
 
+Move to the start of the line
+पंक्ति की शुरुआत में जाएँ
+
+Move to the end of the line
+पंक्ति के अंत में जाएँ
+
+Select to the start of the line
+पंक्ति की शुरुआत तक चुनें
+
+Select to the end of the line
+पंक्ति के अंत तक चुनें
+
+Move to the start of the document
+दस्तावेज़ की शुरुआत में जाएँ
+
+Move to the end of the document
+दस्तावेज़ के अंत में जाएँ
+
+Select to the start of the document
+दस्तावेज़ की शुरुआत तक चुनें
+
+Select to the end of the document
+दस्तावेज़ के अंत तक चुनें
+
+Move a word back
+एक शब्द पीछे जाएँ
+
+Move a word on
+एक शब्द आगे जाएँ
+
+Select a word back
+एक शब्द पीछे तक चुनें
+
+Select a word on
+एक शब्द आगे तक चुनें
+
+Delete to the start of the line
+पंक्ति की शुरुआत तक मिटाएँ
+
+Delete the word before
+पिछला शब्द मिटाएँ
+
 Start or end of the document
 दस्तावेज़ की शुरुआत या अंत
 
@@ -21137,6 +21737,15 @@ The phone is connected but isn’t answering (it may be asleep). It’s asked ag
 
 The phone isn’t connected.
 फ़ोन जुड़ा नहीं है।
+
+Not sent
+नहीं भेजा गया
+
+Give Code
+कोड दें
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+ब्लूटूथ “{}” के साथ व्यस्त है। अपने आप फिर से कनेक्ट हो रहा है…
 
 The phone service isn’t running.
 फ़ोन सेवा नहीं चल रही।
@@ -24180,6 +24789,9 @@ Watchdog
 Weak Password
 कमज़ोर पासवर्ड
 
+Signed in with a legacy {} key. Your connection was not blocked.
+आपने पुरानी {} कुंजी से साइन इन किया। कनेक्शन ब्लॉक नहीं किया गया।
+
 Weather
 Weather
 
@@ -25140,6 +25752,12 @@ Zoom to Fill
 
 Zoom to Fit
 फ़िट होने तक ज़ूम करें
+
+Zoom to 75%
+75% पर ज़ूम करें
+
+Zoom to 50%
+50% पर ज़ूम करें
 
 Zoom vertically
 लंबवत ज़ूम करें
@@ -28388,6 +29006,21 @@ Olo, {} की पिछली सेटिंग्स बहाल नही�
 {} is waiting for you
 {} आपके जवाब की प्रतीक्षा में है
 
+In “{}”.
+“{}” में।
+
+In “{}”, in {}.
+“{}” में, “{}” फ़ोल्डर में।
+
+Approved without asking
+बिना पूछे अनुमति दी गई
+
+sudo said no
+sudo ने कमांड अस्वीकार की
+
+{} (in “{}”)
+{} (“{}” में)
+
 {} is working: it gets this after its current step.
 {} काम कर रहा है: उसे यह अपने मौजूदा कदम के बाद मिलेगा।
 
@@ -29143,6 +29776,30 @@ RAM का {}%
 
 {}, all day
 {}, पूरे दिन
+
+Add “{}”
+“{}” जोड़ें
+
+New title
+नया शीर्षक
+
+Was
+पहले
+
+Where
+स्थान
+
+Its calendar can’t be changed here.
+इस कैलेंडर को यहाँ नहीं बदल सकते।
+
+Dismissed: nothing was changed.
+सुझाव खारिज कर दिया गया। कोई बदलाव नहीं किया गया।
+
+{} – {}, all day
+{} से {} तक, पूरे दिन
+
+It couldn’t be written: {}.
+बदलाव नहीं सहेजा जा सका ({})।
 
 {}, all disks
 {}, सभी डिस्क
@@ -31596,6 +32253,24 @@ To send mail, connect an account in Preferences ▸ Integrations.
 
 Archive “{}”
 “{}” को संग्रह में रखें
+
+Unarchive “{}”
+“{}” को संग्रह से निकालें
+
+Already in {}.
+पहले से “{}” में।
+
+Restored “{}” from the Archive.
+“{}” को संग्रह से वापस लाया गया।
+
+Moved “{}” to {}.
+“{}” को “{}” में ले जाया गया।
+
+Undid {}.
+“{}” को पूर्ववत किया गया।
+
+Redid {}.
+“{}” को फिर से किया गया।
 
 Ask about your mail
 अपने मेल के बारे में पूछें
@@ -35136,6 +35811,30 @@ This account changed. Mail didn’t apply the suggestion.
 Back from snooze
 बाद के लिए टाली गई बातचीत का रिमाइंडर
 
+What needs my attention today?
+आज मुझे किन बातों पर ध्यान देना चाहिए?
+
+Summarize this conversation
+इस बातचीत का सार बताओ
+
+What’s unread, in short?
+जो मेल नहीं पढ़े हैं, उनका सार बताओ
+
+Who’s waiting for a reply from me?
+किसे मेरे जवाब का इंतज़ार है?
+
+Find my flight booking
+मेरी उड़ान की बुकिंग ढूँढो
+
+Draft a reply to this
+इसके जवाब का ड्राफ़्ट बनाओ
+
+Archive what’s been dealt with
+जिन संदेशों पर काम हो गया है, उन्हें आर्काइव करो
+
+Snooze the newsletters until the weekend
+न्यूज़लेटर को सप्ताहांत तक के लिए टाल दो
+
 Swiping
 स्वाइप करना
 
@@ -36322,6 +37021,9 @@ Use Privacy Shield
 
 Use Strong Password
 मज़बूत पासवर्ड इस्तेमाल करें
+
+24 characters
+24 वर्ण
 
 Use this field for your username on this site?
 इस साइट पर आपके उपयोगकर्ता नाम के लिए यह फ़ील्ड इस्तेमाल करें?
@@ -40169,6 +40871,108 @@ other: {n} आइटम में से {}
 Broken Link
 टूटा हुआ लिंक
 
+It points through links that lead round in a loop.
+ये लिंक एक दूसरे पर वापस ले जाते हैं।
+
+It’s no longer there.
+यह लिंक अब मौजूद नहीं है।
+
+The item it points to can’t be reached.
+लिंक के लक्ष्य तक नहीं पहुँचा जा सकता।
+
+The item it points to is missing.
+लिंक का लक्ष्य नहीं मिला।
+
+The item it points to is missing: {}.
+लिंक का लक्ष्य {} नहीं मिला।
+
+The item it points to, {}, can’t be reached.
+लिंक के लक्ष्य {} तक नहीं पहुँचा जा सकता।
+
+The items they point to are missing or can’t be reached.
+लिंक के लक्ष्य नहीं मिले या उन तक नहीं पहुँचा जा सकता।
+
+The items they point to are missing.
+लिंक के लक्ष्य नहीं मिले।
+
+The link it points to points to an item that’s missing.
+यह लिंक एक और लिंक पर ले जाता है जिसका लक्ष्य नहीं मिला।
+
+The link it points to, {}, points to an item that’s missing.
+यह लिंक दूसरे लिंक {} पर ले जाता है जिसका लक्ष्य नहीं मिला।
+
+You don’t have permission to open the item it points to, {}.
+आपको लिंक का लक्ष्य {} खोलने की अनुमति नहीं है।
+
+You don’t have permission to open the item it points to.
+आपको लिंक का लक्ष्य खोलने की अनुमति नहीं है।
+
+You don’t have permission to open the items they point to.
+आपको इन लिंक के लक्ष्य खोलने की अनुमति नहीं है।
+
+“{}” and {} other links can’t be opened.
+“{}” और {} अन्य लिंक नहीं खोले जा सकते।
+
+“{}” and “{}” can’t be opened.
+“{}” और “{}” नहीं खोले जा सकते।
+
+“{}” in {}
+“{}” (फ़ोल्डर {})
+
+This file can’t be read.
+यह फ़ाइल पढ़ी नहीं जा सकती।
+
+This file is empty.
+यह फ़ाइल खाली है।
+
+This file is no longer there.
+यह फ़ाइल अब मौजूद नहीं है।
+
+This image file is damaged and can’t be opened.
+इस चित्र की फ़ाइल खराब है और खोली नहीं जा सकती।
+
+This image is too big to show.
+यह चित्र इतना बड़ा है कि इसे दिखाया नहीं जा सकता।
+
+This isn’t a file that can be shown.
+यह ऐसी फ़ाइल नहीं है जिसे दिखाया जा सके।
+
+This kind of image can’t be shown.
+इस तरह का चित्र नहीं दिखाया जा सकता।
+
+You don’t have permission to open this file.
+आपको यह फ़ाइल खोलने की अनुमति नहीं है.
+
+This drawing can’t be read.
+यह आरेख पढ़ा नहीं जा सकता।
+
+This drawing is damaged and can’t be opened.
+यह आरेख खराब है और खोला नहीं जा सकता।
+
+This drawing is empty.
+यह आरेख खाली है।
+
+This drawing is too big to show.
+यह आरेख इतना बड़ा है कि इसे दिखाया नहीं जा सकता।
+
+This font can’t be read.
+यह फ़ॉन्ट पढ़ा नहीं जा सकता।
+
+This font is too big to show.
+यह फ़ॉन्ट इतना बड़ा है कि इसे दिखाया नहीं जा सकता।
+
+Tracker couldn’t be asked to show “{}”: {}
+Tracker को “{}” दिखाने का अनुरोध नहीं भेजा जा सका: {}
+
+Year
+वर्ष
+
+Genre
+शैली
+
+Format
+फ़ॉर्मैट
+
 Downloading, {}
 डाउनलोड हो रहा है, {}
 
@@ -41192,6 +41996,12 @@ Stop recording and save the video before shutting down?
 
 Screenshot can’t find the original file. It may have moved or changed.
 स्क्रीनशॉट को मूल फ़ाइल नहीं मिली। हो सकता है कि इसे कहीं और ले जाया गया हो या इसमें बदलाव हुआ हो।
+
+An encoder failed. Recording continued with {}.
+एक एन्कोडर ने काम करना बंद कर दिया। {} के साथ रिकॉर्डिंग जारी रही।
+
+The recording stopped early. The part recorded so far was saved.
+रिकॉर्डिंग समय से पहले रुक गई। अब तक रिकॉर्ड किया गया हिस्सा सहेज लिया गया है।
 
 Save changes to “{}” before logging out?
 लॉगआउट करने से पहले “{}” में किए बदलाव सहेजें?
@@ -42299,6 +43109,27 @@ Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
 
 “{}” couldn’t be put back: {}.
 “{}” को वापस नहीं रखा जा सका: {}।
+
+Input/output error
+इनपुट/आउटपुट में गड़बड़ी
+
+Device or resource busy
+डिवाइस या संसाधन इस्तेमाल में है
+
+Read-only file system
+फ़ाइल सिस्टम केवल पढ़ने के लिए है
+
+No space left on device
+डिवाइस में जगह नहीं बची
+
+The folder isn’t empty
+फ़ोल्डर खाली नहीं है
+
+No such file or folder
+फ़ाइल या फ़ोल्डर नहीं मिला
+
+Operation not permitted
+कार्रवाई की अनुमति नहीं है
 
 “{}” couldn’t be removed: {}.
 “{}” को हटाया नहीं जा सका: {}।
@@ -46462,9 +47293,6 @@ Checking font…
 Checking {} items…
 {} आइटम की जाँच जारी है…
 
-Checking “{}”…
-“{}” की जाँच जारी है…
-
 Choose Left
 बाईं ओर चुनें
 
@@ -47326,9 +48154,6 @@ SQLite इस पंक्ति की पहचान नहीं कर स�
 SQLite could not read the columns.
 SQLite कॉलम नहीं पढ़ सका।
 
-Same
-समान
-
 Sample text
 नमूना पाठ
 
@@ -47580,9 +48405,6 @@ This file is read-only. Use Save As to save a copy.
 
 This file no longer exists.
 यह फ़ाइल अब मौजूद नहीं है।
-
-This font can’t be read.
-यह फ़ॉन्ट पढ़ा नहीं जा सका।
 
 This page has 768 objects. Delete one to add another.
 इस पेज पर 768 ऑब्जेक्ट हैं। एक और जोड़ने के लिए पहले एक हटाएँ।
@@ -48024,9 +48846,6 @@ Change title
 
 Changed regions
 बदले हुए क्षेत्र
-
-Changes
-बदलाव
 
 Channel routing
 चैनल आवंटन
@@ -48937,9 +49756,6 @@ Excel के लिए शीट का नाम 31 वर्ण तक रख�
 Foreign key
 बाहरी कुंजी
 
-Format
-प्रारूप
-
 Format Cells
 सेल फ़ॉर्मैट करें
 
@@ -49227,9 +50043,6 @@ Markers
 
 Master volume
 मुख्य वॉल्यूम
-
-Merge
-मिलाएँ
 
 Merge Down
 नीचे की परत में मिलाएँ
@@ -52079,14 +52892,6 @@ The login server lets in only the accounts its file lists. Adds these entries to
 
 Set Up Account Items {}
 {} सेट अप करें
-
-{n} remembered
-one: {n} विकल्प याद रखा
-other: {n} विकल्प याद रखे
-
-{n} conflicts
-one: {n} टकराव
-other: {n} टकराव
 
 Their sessions will run as {}, with that account’s own files and rights.
 सत्र {} खाते से चलेंगे और उसी खाते की फ़ाइलों और अनुमतियों का इस्तेमाल करेंगे।

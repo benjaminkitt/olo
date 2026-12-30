@@ -1256,9 +1256,10 @@ SHIFTED = {'!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7',
            '_': '-', '+': '=', '{': '[', '}': ']', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/', '~': '`', '|': '\\'}
 
 def press(name, codes):
-    synth(name, [{"type": "key", "key": c, "pressed": True} for c in codes])
-    time.sleep(0.02)
-    synth(name, [{"type": "key", "key": c, "pressed": False} for c in reversed(codes)])
+    # A slow reply must not leave the key repeating in the focused app.
+    events = [{"type": "key", "key": c, "pressed": True} for c in codes]
+    events.extend({"type": "key", "key": c, "pressed": False} for c in reversed(codes))
+    synth(name, events)
     time.sleep(0.02)
 
 def move(name, x, y):

@@ -171,7 +171,12 @@ impl Terminal {
         let (asked, fell) = behind.told.map_or((self.asked, behind.since), |(_, last)| (last, last));
         let soonest = fell + HOLD_LEAST;
         Some(match &self.late {
-            Some(late) => (asked + (late.takes + late.takes / 4).min(HOLD_MOST)).min(soonest + 4 * late.by).max(soonest),
+            Some(late) => {
+                // A gap and an answer can arrive together. Repeating a zero
+                // delay then makes an older viewer discard every answer.
+                let room = if late.by.is_zero() && asked + late.takes == soonest { Duration::from_millis(1) } else { 4 * late.by };
+                (asked + (late.takes + late.takes / 4).min(HOLD_MOST)).min(soonest + room).max(soonest)
+            }
             None => soonest,
         })
     }
@@ -200,12 +205,18 @@ impl Terminal {
             self.forget_old_measure(now);
             return;
         };
-        if let Some((told, _)) = behind.told {
+        // Reselecting the terminal long after the last gap tells us nothing
+        // about how long the screen took to arrive.
+        if let Some((told, recent)) = behind.told
+            && !long_past(recent, now)
+        {
             let (by, takes) = (now.saturating_duration_since(told), now.saturating_duration_since(last));
             match &mut self.late {
                 Some(late) if by < late.by && late.asks < HELD_ASKS => (late.asks, late.at) = (late.asks + 1, now),
                 late => *late = Some(Late { by, takes, asks: 1, at: now }),
             }
+        } else {
+            self.forget_old_measure(now);
         }
         self.queued.clear();
         self.first = behind.newest.or(self.first.take());
@@ -709,7 +720,9 @@ mod tests {
         const TIMES: [u64; 8] = [0, 2000, 4000, 5900, 7900, 9500, 9750, 11_000];
         let flood = [0, 500, 1500, 3300, 9000, 11_000, 20_000, 35_000].map(|answer| (answer, vec![]));
         let bursts = TIMES.iter().flat_map(|a| TIMES.iter().map(|b| (10_000, vec![*a, *b])));
-        let more = [(10_000, vec![7000, 0, 2000]), (35_000, vec![20_000, 0]), (35_000, vec![27_000])];
+        // At 9800 the first gap and the reply arrive together. Repeating
+        // that exact delay leaves the old viewer with no usable screen.
+        let more = [(10_000, vec![9800]), (10_000, vec![7000, 0, 2000]), (35_000, vec![20_000, 0]), (35_000, vec![27_000])];
         for (answer, bursts) in flood.into_iter().chain(bursts).chain(more) {
             let asks = follow(|_| answer, &bursts);
             let shown = asks[LEARNT..].iter().filter(|(shown, _)| *shown).count();
@@ -761,6 +774,21 @@ mod tests {
                 queue.asked("t", "a", run, later);
             }
             assert!(flood(run, 8, later), "run {run}, {quiet} s in step, asked again {asks}: the app still waits to be told that it fell behind");
+        }
+    }
+
+    #[test]
+    fn reselecting_a_quiet_terminal_does_not_make_the_next_gap_wait() {
+        let queue = Queue::new(WIRE_LEVEL, true);
+        let start = Instant::now();
+        // The app already had the newest output in its screen. It had no reason
+        // to ask again until the person returned to this terminal.
+        for (now, first) in [(start, 1), (start + Duration::from_secs(300), 7)] {
+            queue.asked("t", "a", "p", now);
+            for seq in first..first + 6 {
+                queue.push(&wrote("a", "p", seq, 1 << 20), now).unwrap();
+            }
+            assert_eq!(numbers(&queue, now + HOLD_LEAST).last(), Some(&(first + 5)));
         }
     }
 

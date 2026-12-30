@@ -206,6 +206,13 @@ pub enum Ask {
         snapshot: String,
         pairs: Vec<(String, String)>,
     },
+    /// Keep Both. The service chooses a free name for every pair.
+    /// A distinct command makes older hosts reject this request. A
+    /// field on Restore would be ignored and allow replacement.
+    RestoreBeside {
+        snapshot: String,
+        pairs: Vec<(String, String)>,
+    },
     /// Cancel an active restore.
     StopRestore,
     /// Gracefully stop any active backup (saving unfinished progress & resume

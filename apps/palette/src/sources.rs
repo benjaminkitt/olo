@@ -189,6 +189,20 @@ impl Item {
         self.keywords = s.as_ref().to_lowercase();
         self
     }
+
+    /// Shortcut groups already have English search terms. Keep the
+    /// command's English name searchable alongside its translated label.
+    fn shortcut_words(mut self) -> Item {
+        if let Some(title) = olo_kit::words::lookup(&self.title) {
+            self.keywords.push(' ');
+            self.keywords.push_str(&self.title.to_lowercase());
+            self.title = title.to_owned();
+        }
+        if let Some(group) = olo_kit::words::lookup(&self.subtitle) {
+            self.subtitle = group.to_owned();
+        }
+        self
+    }
 }
 
 /// What a worker found, for the UI thread.
@@ -512,7 +526,7 @@ pub fn context() -> (Option<WindowInfo>, Vec<Item>) {
         // Swap Main needs a known target or it could change another display.
         let needs_window = info.acts_on_window() || (info.action == olo_protocol::Shortcut::SwapMain && output.is_none());
         item.enabled = fold_enabled && (front.is_some() || !needs_window);
-        items.push(item);
+        items.push(item.shortcut_words());
     }
     items.extend(text_items(profile.platform, front.is_some()));
     let entries = desktop_entry::all_cached();
@@ -930,7 +944,7 @@ pub fn todo_items(book: &olo_todo::Book, query: &str, now: &jiff::Zoned, h24: bo
             };
             let said: Vec<&str> = [when.as_str(), list.as_str()].into_iter().filter(|w| !w.is_empty()).collect();
             // (Found by its notes too: it answers to what was typed.)
-            Item::new(Kind::ToDo, i.todo.title.clone(), Action::Spawn(vec!["olo-todo".into(), "--show".into(), i.todo.uid.clone()]))
+            Item::new(Kind::ToDo, i.todo.title.clone(), Action::Spawn(vec!["olo-todo".into(), "--show".into(), i.todo.uid.clone(), "--list".into(), i.list.clone()]))
                 .subtitle(said.join(" · "))
                 .icon("todo")
                 .keywords(format!("{list} {query}"))
@@ -949,7 +963,7 @@ pub fn text_items(platform: olo_protocol::Platform, front: bool) -> Vec<Item> {
         let mut item = Item::new(Kind::Shortcut, title, Action::Keys(chord.physical())).subtitle("Text").icon("text").keywords("text editing cursor caret");
         item.keys = Some(chord.label(platform));
         item.enabled = front;
-        items.push(item);
+        items.push(item.shortcut_words());
     };
     for (_, keys) in crate::sheet::text_keys(platform) {
         for &(title, keys) in keys.iter() {
@@ -1298,6 +1312,24 @@ mod test_child;
 mod test_language;
 
 #[test]
+fn tasks_in_different_lists_open_the_matching_palette_result() {
+    let now = jiff::civil::date(2026, 11, 18).at(10, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+    let mut book = olo_todo::Book::default();
+    let lists = [("home", "Family"), ("work", "Studio")];
+    let hue = olo_todo::store::hue_of("#007AFF").unwrap();
+    for (id, name) in lists {
+        book.lists.push(olo_todo::List { id: id.into(), name: name.into(), hue, sections: vec![] });
+        book.items.push(olo_todo::Item { list: id.into(), file: format!("{id}/call.ics").into(), changed: None, todo: olo_todo::ToDo::new("call", "Call Alex") });
+    }
+    let hits = todo_items(&book, "Alex", &now, true);
+    assert_eq!(hits.len(), 2);
+    for (id, name) in lists {
+        let hit = hits.iter().find(|hit| hit.subtitle == name).unwrap();
+        assert_eq!(hit.action, Action::Spawn(["olo-todo", "--show", "call", "--list", id].map(str::to_owned).to_vec()));
+    }
+}
+
+#[test]
 fn localized_palette_shows_the_due_time_before_adding_a_task() {
     test_language::in_language("ja", || {
         let now = jiff::civil::date(2026, 12, 12).at(10, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
@@ -1544,6 +1576,30 @@ mod tests {
         });
     }
 
+    #[test]
+    fn japanese_palette_commands_keep_the_query_and_the_slash_tokens() {
+        super::test_language::in_language("ja", || {
+            let list = crate::slash("/").unwrap();
+            let menu: Vec<_> = list.iter().map(|i| (i.title.as_str(), i.subtitle.as_str())).collect();
+            assert_eq!(menu, [("/ws", "ウェブを検索"), ("/ask", "AIに質問")]);
+            let item = |query: &str| crate::slash(query).unwrap().remove(0);
+            for (cmd, hint) in [("/ws", "/ws の後にウェブの検索語を入力"), ("/ask", "/ask の後にAIへの質問を入力")] {
+                let prompt = item(cmd);
+                assert_eq!(prompt.action, Action::Fill(format!("{cmd} ")));
+                assert_eq!(prompt.subtitle, hint);
+            }
+            let query = "Ana's {file} / “青”";
+            let search = item(&format!("/ws {query}"));
+            assert_eq!(search.title, format!("「{query}」をウェブで検索"));
+            assert_eq!(search.subtitle, "ウェブブラウザー");
+            assert_eq!(search.action, Action::Search(query.to_owned()));
+            let question = item(&format!("/ask {query}"));
+            assert_eq!(question.title, format!("「{query}」と質問"));
+            assert_eq!(question.subtitle, format!("Returnで{}のモデルに質問", olo_kit::words::menu_path(&["Preferences", "AI"])));
+            assert_eq!(question.action, Action::Ask(query.to_owned()));
+        });
+    }
+
     /// In German, Olo's apps are listed by their German names and still
     /// found by their English ones. GNOME's Calendar, also "Kalender" in
     /// German, says where it comes from, and both start their own
@@ -1591,6 +1647,26 @@ mod tests {
         let mut scored = vec![(1, &b, 0), (5, &a, 1)];
         best_first(&mut scored);
         assert_eq!(scored[0].1.title, "z");
+    }
+
+    #[test]
+    fn japanese_text_shortcuts_keep_their_english_searches_and_recent_keys() {
+        super::test_language::in_language("ja", || {
+            let items = text_items(olo_protocol::Platform::Mac, true);
+            let hits = |query: &str| ranked(&crate::rank::words(query), items.iter(), |_| 0);
+            for (title, english, key) in [
+                ("書類の末尾に移動", "Move to the end of the document", "keys:125+108"),
+                ("書類の末尾まで選択", "Select to the end of the document", "keys:125+42+108"),
+                ("前の単語を削除", "Delete the word before", "keys:56+14"),
+            ] {
+                let (_, item) = hits(title).into_iter().next().unwrap_or_else(|| panic!("no match for {title}"));
+                assert_eq!((item.title.as_str(), item.subtitle.as_str()), (title, "テキスト"));
+                assert_eq!(item.action.key().as_deref(), Some(key));
+                for query in [english, "text editing cursor caret"] {
+                    assert!(hits(query).iter().any(|(_, hit)| hit.action == item.action), "{query} no longer finds {title}");
+                }
+            }
+        });
     }
 
     /// Text editing's keys are in it, each pressed as the person would,

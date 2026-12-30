@@ -4,7 +4,6 @@
 // So silence this useless warning for the CI.
 #![cfg_attr(not(any(feature = "winit", feature = "udev")), allow(dead_code, unused_imports))]
 
-#[cfg(feature = "udev")]
 pub mod capture;
 pub mod chord;
 pub mod close_group;

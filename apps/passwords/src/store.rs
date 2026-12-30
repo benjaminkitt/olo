@@ -1209,7 +1209,10 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     let message = match moved.as_slice() {
                         [] => olo_kit::tr!("Already in {}.", to_title),
                         [one] => olo_kit::tr!("Moved “{}” to {}.", one.item.title, to_title),
-                        many => olo_kit::tr!("Moved {} items to {}.", many.len(), to_title),
+                        many => {
+                            let notice = olo_kit::words::count(many.len() as u64, "Moved 1 item to {}.", "Moved {n} items to {}.");
+                            olo_kit::words::fill(&notice, &[&to_title])
+                        }
                     };
                     let select = moved.iter().map(|m| m.item.id.clone()).collect();
                     let inverse = (!moved.is_empty())

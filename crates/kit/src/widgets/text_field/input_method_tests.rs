@@ -177,6 +177,34 @@ fn an_idle_password_field_stops_after_the_last_whole_dot() {
 }
 
 #[test]
+fn the_caret_fits_after_the_last_right_aligned_digit() {
+    use crate::{lint, style};
+
+    let _lint = lint::Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Expression", 168., 28.), |cx| Form {
+        field: text_field(cx, |f| f.name("Expression").font_size(20.).align(super::Align::Right)),
+        changes: 0,
+    });
+    let deadline = Instant::now() + lint::DRAWN_GUARD;
+    on(&window, deadline, |form, cx| form.field.focus(cx));
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the expression's scale", move |_, cx| cx.scale_factor() == scale);
+        for text in ["", "41", "41 ", "402891234567890+3129"] {
+            on(&window, deadline, move |form, cx| form.field.update(cx, |f, cx| f.set_text(text.to_owned(), cx)));
+            let ink = style::c(crate::theme::palette().navigation_base);
+            let fills = lint::drawn(&window, crate::review::drawn_fills);
+            let field = lint::nodes(&window).into_iter().find(|n| n.role == "TextInput").unwrap();
+            let right = ((field.x + field.width) * scale).round();
+            let caret = fills.iter().find(|f| f.color == [ink.h, ink.s, ink.l, ink.a]).unwrap_or_else(|| panic!("missing caret after {text:?} at {scale}×"));
+            let columns = [caret.rect.left(), caret.rect.right()].map(|x| (x * scale).round());
+            assert_eq!(columns, [right - style::line_pixels(scale), right], "caret after {text:?} at {scale}×");
+        }
+    }
+    window.close();
+}
+
+#[test]
 fn centered_digits_place_the_caret_under_the_pointer() {
     use olo_interface::{MouseButton, point, px};
 

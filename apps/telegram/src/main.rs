@@ -43,6 +43,24 @@ const APP_ID: &str = "olo.telegram";
 /// Telegram's blue, for notifications.
 const ACCENT: [u8; 3] = [0x2A, 0xAB, 0xEE];
 
+fn chat_note(chat: &Chat, from: String, lines: &[String]) -> Note {
+    let mut note = Note::new(if chat.kind.many() { chat.title.clone() } else { from.clone() })
+        .body(lines.join("\n"))
+        .accent(ACCENT)
+        .style(olo_protocol::NoteStyle::Message)
+        .kind(NoteKind::Important)
+        .action("default", olo_kit::words::tr("Show"))
+        .reply(olo_kit::tr!("Reply to {}", chat.title));
+    if chat.kind.many() {
+        note = note.subtitle(from);
+    }
+    note
+}
+
+fn saved_note(to: &std::path::Path) -> Note {
+    Note::new(olo_kit::words::tr("Saved")).body(to.display().to_string()).accent(ACCENT)
+}
+
 /// What's kept over a reload or between runs.
 #[derive(Serialize, Deserialize, Default)]
 struct Saved {
@@ -591,16 +609,7 @@ impl Tg {
         lines.push(m.summary());
         let keep = lines.len().saturating_sub(4);
         lines.drain(..keep);
-        let mut note = Note::new(if chat.kind.many() { chat.title.clone() } else { from.clone() })
-            .body(lines.join("\n"))
-            .accent(ACCENT)
-            .style(olo_protocol::NoteStyle::Message)
-            .kind(NoteKind::Important)
-            .action("default", "Show")
-            .reply(olo_kit::tr!("Reply to {}", chat.title));
-        if chat.kind.many() {
-            note = note.subtitle(from);
-        }
+        let note = chat_note(chat, from, lines);
         let shown = self.notes.show(*id, note);
         *id = Some(shown);
         self.note_chats.insert(shown, (m.chat, m.id));
@@ -780,7 +789,7 @@ impl Tg {
                 }
             }
             Event::Saved { to } => {
-                self.notes.show(None, Note::new("Saved").body(to.display().to_string()).accent(ACCENT));
+                self.notes.show(None, saved_note(&to));
             }
             Event::Results { query, chats, msgs } => self.found = list::Found { query, chats, msgs },
             Event::Contacts(list) => {
@@ -2143,6 +2152,25 @@ mod test_dir;
 #[cfg(test)]
 #[path = "../../../tools/dev/test_invocation.rs"]
 mod test_invocation;
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[test]
+fn telegram_banners_translate_actions_and_keep_the_chat_text_and_path() {
+    test_language::in_language("de", || {
+        let chat = Chat { title: "Open".into(), kind: ChatKind::Group, ..Chat::default() };
+        let note = chat_note(&chat, "O'Neil".into(), &["Saved".into(), "Friday".into()]);
+        assert_eq!(note.summary, "Open");
+        assert_eq!(note.body, "Saved\nFriday");
+        assert_eq!(note.reply.as_deref(), Some("Antwort an Open"));
+        assert_eq!(note.actions, [("default".to_owned(), "Zeigen".to_owned())]);
+        let saved = saved_note(std::path::Path::new("/Saved/O'Neil.txt"));
+        assert_eq!(saved.summary, "Gesichert");
+        assert_eq!(saved.body, "/Saved/O'Neil.txt");
+    });
+}
 
 #[test]
 fn a_late_jump_respects_the_last_chosen_message_and_chat() {

@@ -403,6 +403,36 @@ Agent Screens will update automatically once {} stops. Running screens were not 
 Agent Screens:
 Agent Settings
 Agent Settings on “{}”
+Merge
+Remembered
+Differs
+Same
+Checking “{}”…
+Comparing agent settings…
+Updating “{}”…
+Applying settings…
+Same as this computer
+{}, {} decided
+{} same
+Same as this computer.
+Merge {}
+Skip {}
+Nothing to review
+Settings that exist only on {} are left alone.
+Remember
+Checking differences…
+{} selected:
+Remember choice
+Both versions
+Skipped. This setting won’t be copied to {}.
+Result on {}
+Not on {} yet.
+No remembered choices for this host.
+Forget All
+Remembered choices apply without asking. Forget one to be asked again.
+Remembered ({})
+Changes
+Save Choices
 Agent Settings…
 Agent Tab Titles
 Agent sessions
@@ -527,6 +557,26 @@ Always Main
 Always Open With
 Always Open on Workspace
 Always Open on Workspace {}
+Lock to Slot
+Unlock from {}
+Always Open as Main
+Always Open Where It Is
+Always Open in Left Half
+Always Open in Right Half
+Always Open in Top Half
+Always Open in Bottom Half
+Always Open in Top Left Quarter
+Always Open in Top Right Quarter
+Always Open in Bottom Left Quarter
+Always Open in Bottom Right Quarter
+Always Open in Left Third
+Always Open in Center Third
+Always Open in Right Third
+Always Open in Left Two Thirds
+Always Open in Center Two Thirds
+Always Open in Right Two Thirds
+Always Open in Top Two Thirds
+Always Open in Bottom Two Thirds
 Always Right
 Always Right Half
 Always Right Third
@@ -889,6 +939,14 @@ Backlight
 Backs up this computer’s disk when one is due.
 Backspace
 Backup
+The backup service there answered more than expected.
+The backup service there didn’t answer.
+The backup service there answered something unexpected.
+Olo has no backup service for that host.
+Olo has no backup service for {}.
+The backup service couldn’t be put there: {}
+The backup service couldn’t be started there: {}
+The backup service couldn’t be started: {}
 Saved “{}”, sealed.
 Export Settings
 Import Settings
@@ -903,6 +961,16 @@ Backup Service Update Required
 Backup didn’t finish
 Backup stopped
 Backups
+Backups on “{}” couldn’t be checked: {}
+Backups aren’t set up on “{}”. Click to set them up.
+Backup service on “{}” is stopped. Click to open Backups.
+Backups on “{}” aren’t set up yet. Click to open Backups.
+Backups on “{}” are paused. Click to open Backups.
+Backing up “{}” ({}). Click to open Backups.
+Backing up “{}”… Click to open Backups.
+Backups on “{}” had an error: {}. Click to open Backups.
+Backups active on “{}” (last backed up {}). Click to open Backups.
+Backups active on “{}” ({}). Click to open Backups.
 Backups Kept
 Balanced
 Bandwidth:
@@ -1137,6 +1205,14 @@ Chat
 Chat Info
 Check
 Check Again
+{n} remembered choices
+{n} settings checked
+{n} settings differ from this computer
+{n} conflicts
+{n} remembered
+Remember {n} choices
+Remembered {n} new choices
+Updated {n} files
 Check Health
 Check Now
 Check Spelling While Typing
@@ -1361,6 +1437,14 @@ Column View
 Columns
 Command
 Command Center: unlock terminal
+Search the web
+Ask AI
+Type a web search after {}
+Type a question for AI after {}
+Search the web for “{}”
+Web browser
+Ask “{}”
+Press Return to ask the model in {}
 Command Palette
 Command Suggestions
 Command execution failed.
@@ -1741,6 +1825,13 @@ Delete All…
 Delete Column
 Delete Event
 Delete Item
+Delete Items
+Delete {n} Items
+Merge {n} Items…
+Delete {n} Items…
+Delete {n} items? You can restore them with {} until Passwords locks.
+Delete {n} items permanently? At least one contains a file. You can’t undo this deletion.
+Deleted {n} items.
 Delete List
 Delete Mark
 Delete Row
@@ -2089,6 +2180,9 @@ Edit Reminder
 Edit Reminder…
 Edit Repository
 Edit Video…
+Start or Finish Editing a Video
+Crop Image or Add Mark
+Export Flattened PDF or Video
 Edit the event
 Editors’ swap and backup files
 Edit…
@@ -2108,12 +2202,36 @@ Email Accounts
 Email addresses separated by commas
 Email:
 Emoji
+Color emoji aren’t installed, so some can’t be shown.
 Emoji & symbols
 Empty
 Empty Trash
 Empty file.
 Empty the Collector
 Emptying the Trash
+Preparing…
+Saved {} to {}
+Saving {} to {}
+Copied {} to {}
+Copying {} to {}
+Copied {}
+Copying {}
+Moved {} to {}
+Moving {} to {}
+Moved {}
+Moving {}
+Duplicated {}
+Duplicating {}
+Moved {} to the Trash
+Restored {}
+Restoring {}
+Emptied the Trash
+Deleted {}
+Put {} back
+Compressed {} ({})
+Compressing {} ({})
+Extracted {}
+Extracting {}
 Enable Screen Saver
 Enable opportunistic DNS-over-TLS in systemd-resolved (optional).
 Enable systemd lingering for {}
@@ -3920,6 +4038,10 @@ Manage Host…
 Manage Rex Server…
 Open Token Manager…
 Open Transition Wizard…
+Weak SSH key used: {}
+Legacy Crypto
+Transition Wizard
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Managed policy keeps PostQuantumKeyAgreementEnabled on for Chrome/Chromium.
 Manage…
@@ -4108,6 +4230,12 @@ Moved to {}
 Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.
 Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
 Moved “{}” to the Archive.
+Archive {n} Items
+Unarchive {n} Items
+Move {n} Items to {}
+Moved {n} items to the Archive.
+Restored {n} items from the Archive.
+Moved {n} items to {}.
 Move…
 Moving Rex over
 Moving {} to the Trash
@@ -4924,6 +5052,8 @@ Open Location
 Open Log File…
 Open Notifications
 Open Olo Doctor
+The laptop’s controller is flooding the system
+The brightness keys and charging may stop working until the computer is shut down fully and started again. Olo Doctor says more.
 Olo Doctor couldn’t start the administrator helper.
 Olo Doctor found a critical problem
 Olo Doctor found {n} problems
@@ -4970,6 +5100,8 @@ Open in Google Drive
 Open in New Window
 Open in Olo Rex Client
 Open in Terminal
+Calculator
+Web
 Open in Tracker
 Open in another app: press R
 Open it to see what it and this computer’s Rex server are.
@@ -5584,6 +5716,9 @@ Remove Tab
 Remove Tab from Group
 Remove Token Manager from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
 Remove Worktree…
+Remove the worktree “{}”?
+Terminal will delete the folder “{}” and keep the branch.
+You’ll lose uncommitted changes to {n} items.
 Remove brush
 Remove files unused for {} days from ~/tmp
 Remove from Group
@@ -5674,6 +5809,9 @@ Reset Display Settings
 Reset Display Settings…
 Reset Pane Sizes
 Reset Passwords
+Erase everything Passwords keeps on this computer and start again? Its items, changes not yet sent to 1Password, and the choice of account all go. Nothing in 1Password is changed. This can’t be undone.
+Erase and Start Again
+Allow {} to restore “{}” from the Archive?
 Reset Passwords…
 Reset Terminal
 Reset Thresholds
@@ -5708,15 +5846,43 @@ Restarting…
 Restart…
 Resting: nothing new on it
 Restore
+Restore Files on “{}”
+Restore Files
+Restore destination
+“{}” is already on {}. Replace it, or keep both?
+{} of these are already on {}. Replace them, or keep both?
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+Folder path
+~/restored or /tmp/restore
+~/projects or /etc
 Restore Copy-on-Write on index.db
 Restore Defaults
 Restore Files…
+Setting up backups on {}…
+Installing backup service on {}…
+Preparing {}’s Google Drive…
+Connecting {} directly to Google Drive…
+Disconnecting Google Drive…
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Saving encryption key in Passwords…
+Encryption key saved in Passwords (“DiskBackup Key”).
+Starting backup service on {}…
+Updating backup service on {}…
+Backup service on {} is up to date.
+Removing backup service from {}…
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+Opening backups…
+No backups have finished yet.
+Starting restore on host…
 Resume Project
 Restore To…
 Restore copy-on-write
 Restore systemd lingering to off for olo-agent-armada
 Restore systemd lingering to off for {}
 Restored as {}.
+Restored {} ({}) from {} as {}.
+Restored {} ({}) from {} into {}.
 Restored to off
 Restore…
 Restoring
@@ -5748,6 +5914,19 @@ Reward Program
 Rewriting index.db…
 Rex
 Rex Server
+Weak SSH host key on {}
+Legacy Rex helper on {}
+Weak SSH key used for {}
+Weak SSH encryption on {}
+Classical SSH encryption on {}
+128-bit SSH cipher on {}
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+Authenticated with a legacy {} key. Your connection was not blocked.
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
 Rex Server on {}
 Rex Server…
 Rex and Olo on this host.
@@ -6389,6 +6568,20 @@ Start Terminal Here
 Start Test
 Start after
 Start and Stop
+Move to the start of the line
+Move to the end of the line
+Select to the start of the line
+Select to the end of the line
+Move to the start of the document
+Move to the end of the document
+Select to the start of the document
+Select to the end of the document
+Move a word back
+Move a word on
+Select a word back
+Select a word on
+Delete to the start of the line
+Delete the word before
 Start or end of the document
 Start or end of the line
 Start the Agent
@@ -7004,6 +7197,9 @@ The phone didn’t connect. Is it unlocked, with Bluetooth on?
 The phone didn’t take it.
 The phone is connected but isn’t answering (it may be asleep). It’s asked again from time to time, and at once when it wakes.
 The phone isn’t connected.
+Not sent
+Give Code
+Bluetooth is busy with “{}”. Reconnecting automatically…
 The phone service isn’t running.
 The phone service wouldn’t say.
 The phone went.
@@ -8014,6 +8210,7 @@ Watch for stuck processes, leaks and memory hogs
 Watch this project’s agents here. Name a screen below to start your own.
 Watchdog
 Weak Password
+Signed in with a legacy {} key. Your connection was not blocked.
 Weather
 Weather: Next Days
 Weather: Next Hours
@@ -8334,6 +8531,8 @@ Zoom or unzoom
 Zoom or unzoom all windows on the display
 Zoom to Fill
 Zoom to Fit
+Zoom to 75%
+Zoom to 50%
 Zoom vertically
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 a PIN set
@@ -9359,6 +9558,11 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} is waiting for a login.
 {} is waiting for a passkey.
 {} is waiting for you
+In “{}”.
+In “{}”, in {}.
+Approved without asking
+sudo said no
+{} (in “{}”)
 {} is working: it gets this after its current step.
 {} is working: it gets this after its current turn.
 {} is {}, {} is {}: programs built for one don’t run on the other.
@@ -9609,6 +9813,14 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {}'s quota
 {}'s {} quota
 {}, all day
+Add “{}”
+New title
+Was
+Where
+Its calendar can’t be changed here.
+Dismissed: nothing was changed.
+{} – {}, all day
+It couldn’t be written: {}.
 {}, all disks
 {}, and {} is stopped
 {}, in place of its code
@@ -10419,6 +10631,12 @@ The servers couldn’t all be searched: {}
 This conversation can’t be snoozed: its messages have no Message-ID to find them by again.
 To send mail, connect an account in Preferences ▸ Integrations.
 Archive “{}”
+Unarchive “{}”
+Already in {}.
+Restored “{}” from the Archive.
+Moved “{}” to {}.
+Undid {}.
+Redid {}.
 Ask about your mail
 Ask about your mail here: the assistant is given what's kept of your accounts and the conversation open. It can draft replies and propose changes; nothing is sent or changed until you press the button on its card.
 Dismissed: nothing was done.
@@ -11589,6 +11807,14 @@ the account was saved again since this was suggested: nothing was sent
 Nothing was deleted: the account was saved again while you were asked.
 This account changed. Mail didn’t apply the suggestion.
 Back from snooze
+What needs my attention today?
+Summarize this conversation
+What’s unread, in short?
+Who’s waiting for a reply from me?
+Find my flight booking
+Draft a reply to this
+Archive what’s been dealt with
+Snooze the newsletters until the weekend
 Swiping
 Three fingers:
 Go back and forward
@@ -11984,6 +12210,7 @@ Use Code from Mail
 Use Code from Messages
 Use Privacy Shield
 Use Strong Password
+24 characters
 Use this field for your username on this site?
 Using location
 Video (Private)
@@ -13260,6 +13487,40 @@ Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 
 Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
 {} of {n} items
 Broken Link
+It points through links that lead round in a loop.
+It’s no longer there.
+The item it points to can’t be reached.
+The item it points to is missing.
+The item it points to is missing: {}.
+The item it points to, {}, can’t be reached.
+The items they point to are missing or can’t be reached.
+The items they point to are missing.
+The link it points to points to an item that’s missing.
+The link it points to, {}, points to an item that’s missing.
+You don’t have permission to open the item it points to, {}.
+You don’t have permission to open the item it points to.
+You don’t have permission to open the items they point to.
+“{}” and {} other links can’t be opened.
+“{}” and “{}” can’t be opened.
+“{}” in {}
+This file can’t be read.
+This file is empty.
+This file is no longer there.
+This image file is damaged and can’t be opened.
+This image is too big to show.
+This isn’t a file that can be shown.
+This kind of image can’t be shown.
+You don’t have permission to open this file.
+This drawing can’t be read.
+This drawing is damaged and can’t be opened.
+This drawing is empty.
+This drawing is too big to show.
+This font can’t be read.
+This font is too big to show.
+Tracker couldn’t be asked to show “{}”: {}
+Year
+Genre
+Format
 Downloading, {}
 Executable
 File Archive
@@ -13601,6 +13862,8 @@ Stop recording and save the video before logging out?
 Stop recording and save the video before restarting?
 Stop recording and save the video before shutting down?
 Screenshot can’t find the original file. It may have moved or changed.
+An encoder failed. Recording continued with {}.
+The recording stopped early. The part recorded so far was saved.
 Save changes to “{}” before logging out?
 Save changes to “{}” before restarting?
 Save changes to “{}” before shutting down?
@@ -13958,6 +14221,13 @@ Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
 “{}” couldn’t be moved to the Trash: {}.
 “{}” couldn’t be moved: {}.
 “{}” couldn’t be put back: {}.
+Input/output error
+Device or resource busy
+Read-only file system
+No space left on device
+The folder isn’t empty
+No such file or folder
+Operation not permitted
 “{}” couldn’t be removed: {}.
 “{}” couldn’t be renamed: {}.
 “{}” holds another disk’s folder, so it isn’t removed from here.
@@ -15344,7 +15614,6 @@ Check the files in this folder. A copy remains under “{}”.
 Check the value in “{}”.
 Checking font…
 Checking {} items…
-Checking “{}”…
 Choose Left
 Choose Left…
 Choose Right
@@ -15632,7 +15901,6 @@ SQL view
 SQLite computes this value.
 SQLite could not identify this row.
 SQLite could not read the columns.
-Same
 Sample text
 Save Drawing
 Save Recording As
@@ -15717,7 +15985,6 @@ This file is incomplete or uses a format Paint can’t read.
 This file is read-only. Use Save As to choose another file.
 This file is read-only. Use Save As to save a copy.
 This file no longer exists.
-This font can’t be read.
 This page has 768 objects. Delete one to add another.
 This table has more than 256 columns.
 This table has no rows.
@@ -15865,7 +16132,6 @@ Change Size
 Change Weight
 Change title
 Changed regions
-Changes
 Channel routing
 Channels
 Chart
@@ -16169,7 +16435,6 @@ Font size
 For AAC, use a standard sample rate between 8 and 48 kHz.
 For Excel, use sheet names up to 31 characters without brackets, slashes, colons, question marks or asterisks.
 Foreign key
-Format
 Format Cells
 Format Cells…
 Format SQL
@@ -16266,7 +16531,6 @@ Marker name
 Marker {}
 Markers
 Master volume
-Merge
 Merge Down
 Merge from Git Base
 Merge result
@@ -17215,8 +17479,6 @@ Shared server mode
 Login server mode
 The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
 Set Up Account Items {}
-{n} remembered
-{n} conflicts
 Their sessions will run as {}, with that account’s own files and rights.
 "{}" is taken out of "accounts" and "defaults"
 Rex Sidebar

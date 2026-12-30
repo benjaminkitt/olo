@@ -492,6 +492,7 @@ pub(super) fn arrivals(id: &str, reach: Option<&str>, new: &[(String, olo_mail::
     if new.is_empty() || !olo_mail::servers::still_reaches(id, reach) {
         return Vec::new();
     }
+    olo_kit::words::choose();
     new.iter().take(5).map(|(key, m)| arrival(id, reach, key, m)).collect()
 }
 
@@ -506,6 +507,7 @@ fn wake_note(reaches: &HashMap<String, Option<String>>, s: &Snooze, key: String)
     if reaches.get(&s.account) != Some(&s.reach) || !olo_mail::servers::still_reaches(&s.account, s.reach.as_deref()) {
         return None;
     }
+    olo_kit::words::choose();
     if !key.is_empty() {
         return Some(reminder(s, key));
     }
@@ -599,6 +601,11 @@ fn wake(store: &Store, accounts: &[Account], workers: &HashMap<String, Worker>, 
 }
 
 #[cfg(test)]
+#[expect(dead_code, reason = "The service tests use in_locale to set a private desktop socket.")]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -606,19 +613,47 @@ mod tests {
     const HANG_GUARD: Duration = Duration::from_secs(75);
 
     #[test]
-    fn a_late_wake_cannot_announce_mail_from_a_removed_account() {
-        let accounts = ["gmail:kim@example.invalid", "fastmail:kim@example.invalid"];
-        let mut reaches = HashMap::from(accounts.map(|id| (id.to_owned(), None)));
-        for id in accounts {
-            let snooze = Snooze { account: id.to_owned(), subject: "Dinner".into(), ..Snooze::default() };
+    fn the_mail_service_uses_the_current_language_for_arrivals_and_snoozes() {
+        test_language::in_locale("de", "UTC", &[("OLO_SOCKET", "/dev/null")], || {
+            let id = "gmail:kim@example.invalid";
+            let reaches = HashMap::from([(id.to_owned(), None)]);
+            let snooze = Snooze { account: id.into(), subject: "Open".into(), ..Snooze::default() };
+            let letter = olo_mail::Summary { subject: "Saved".into(), ..Default::default() };
+            olo_kit::words::set("en");
+            assert_eq!(reminder(&snooze, "message".into()).summary, "Back from snooze");
+            let new = arrivals(id, None, &[("message".into(), letter)]);
+            assert_eq!(new[0].body, "Saved");
+            assert_eq!(new[0].actions, [("show:message".to_owned(), "Zeigen".to_owned())]);
             for key in ["message", ""] {
-                assert!(wake_note(&reaches, &snooze, key.into()).is_some());
-                // Accounts changed while the worker was marking the message unread.
-                reaches.remove(id);
-                assert!(wake_note(&reaches, &snooze, key.into()).is_none(), "late wake for {id} with key {key:?}");
-                reaches.insert(id.to_owned(), None);
+                olo_kit::words::set("en");
+                let note = wake_note(&reaches, &snooze, key.into()).unwrap();
+                assert_eq!(note.summary, "Erinnerung an die zurückgestellte Unterhaltung");
+                assert_eq!(note.body, "Open");
+                if key.is_empty() {
+                    assert!(note.shows.is_empty());
+                } else {
+                    assert_eq!(note.shows, ["--show", "message"]);
+                }
             }
-        }
+        });
+    }
+
+    #[test]
+    fn a_late_wake_cannot_announce_mail_from_a_removed_account() {
+        test_language::in_locale("en", "UTC", &[("OLO_SOCKET", "/dev/null")], || {
+            let accounts = ["gmail:kim@example.invalid", "fastmail:kim@example.invalid"];
+            let mut reaches = HashMap::from(accounts.map(|id| (id.to_owned(), None)));
+            for id in accounts {
+                let snooze = Snooze { account: id.to_owned(), subject: "Dinner".into(), ..Snooze::default() };
+                for key in ["message", ""] {
+                    assert!(wake_note(&reaches, &snooze, key.into()).is_some());
+                    // Accounts changed while the worker was marking the message unread.
+                    reaches.remove(id);
+                    assert!(wake_note(&reaches, &snooze, key.into()).is_none(), "late wake for {id} with key {key:?}");
+                    reaches.insert(id.to_owned(), None);
+                }
+            }
+        });
     }
 
     /// A snooze due as the service starts, its account's mail not read

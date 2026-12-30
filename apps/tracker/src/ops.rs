@@ -78,10 +78,9 @@ impl From<olo_folder_view::JobKind> for Kind {
 pub struct Job {
     pub id: u64,
     pub kind: Kind,
-    /// "Copying 3 items to “Documents”".
-    pub title: String,
-    /// "Finished copying 3 items to “Documents”", for a notification.
-    pub finished: String,
+    pub folder: Option<Destination>,
+    /// The preview name of a file pasted onto a remote host.
+    pub saving: Option<String>,
     /// Where the items went, if anywhere.
     pub dest: Option<PathBuf>,
     /// What it was started on (to run it again with a password).
@@ -135,32 +134,126 @@ pub struct Outcome {
 
 pub use olo_folder_view::Leftovers;
 
-fn title(kind: Kind, sources: &[PathBuf], dest: Option<&Path>) -> String {
-    let what = match sources {
-        [one] => format!("“{}”", fs::leaf_name(one)),
-        many => format!("{} items", many.len()),
-    };
-    let to = dest.map(|d| format!(" to “{}”", fs::display_name(d))).unwrap_or_default();
-    match kind {
-        Kind::Copy => format!("Copying {what}{to}"),
-        Kind::Move => format!("Moving {what}{to}"),
-        Kind::Duplicate => format!("Duplicating {what}"),
-        Kind::Trash | Kind::RequestedTrash => olo_kit::tr!("Moving {} to the Trash", what),
-        Kind::Restore => format!("Restoring {what}"),
-        Kind::EmptyTrash => olo_kit::words::tr("Emptying the Trash").into(),
-        Kind::Delete => olo_kit::tr!("Deleting {}", what),
-        Kind::PutBack => olo_kit::tr!("Putting {} back", what),
-        Kind::Compress(f) => format!("Compressing {what} ({})", f.label()),
-        Kind::Extract => format!("Extracting {what}"),
+/// A destination's name stays as supplied unless Tracker itself names the folder.
+pub enum Destination {
+    Home,
+    Trash,
+    Named(String),
+}
+
+impl Destination {
+    pub fn new(dir: &Path) -> Self {
+        if dir == fs::home() {
+            Self::Home
+        } else if dir == fs::trash_files() {
+            Self::Trash
+        } else {
+            Self::Named(fs::display_name(dir))
+        }
+    }
+
+    fn quoted(&self) -> String {
+        let name = match self {
+            Self::Home => olo_kit::words::tr("Home"),
+            Self::Trash => olo_kit::words::tr("Trash"),
+            Self::Named(name) => name.as_str(),
+        };
+        olo_kit::tr!("“{}”", name)
     }
 }
 
-/// The job's title once it is done: "Finished copying …".
-fn finished(kind: Kind, sources: &[PathBuf], dest: Option<&Path>) -> String {
-    let t = title(kind, sources, dest);
-    let mut lower = t.chars();
-    let first = lower.next().map(|c| c.to_lowercase().collect::<String>()).unwrap_or_default();
-    format!("Finished {first}{}", lower.as_str())
+impl Job {
+    pub fn title(&self) -> String {
+        self.description(false)
+    }
+
+    pub fn notification(&self) -> olo_kit::notify::Note {
+        let note = olo_kit::notify::Note::new(self.description(true));
+        if self.dest.is_some() { note.action("default", olo_kit::words::tr("Show")) } else { note }
+    }
+
+    fn description(&self, done: bool) -> String {
+        use olo_kit::{tr, words};
+        let to = self.folder.as_ref().map(Destination::quoted);
+        if let (Some(name), Some(to)) = (&self.saving, &to) {
+            let what = tr!("“{}”", name);
+            return if done { tr!("Saved {} to {}", what, to) } else { tr!("Saving {} to {}", what, to) };
+        }
+        let what = match self.sources.as_slice() {
+            [one] => tr!("“{}”", fs::leaf_name(one)),
+            many => words::grouped_count(many.len() as u64, "1 item", "{n} items"),
+        };
+        match self.kind {
+            Kind::Copy => match to {
+                Some(to) if done => tr!("Copied {} to {}", what, to),
+                Some(to) => tr!("Copying {} to {}", what, to),
+                None if done => tr!("Copied {}", what),
+                None => tr!("Copying {}", what),
+            },
+            Kind::Move => match to {
+                Some(to) if done => tr!("Moved {} to {}", what, to),
+                Some(to) => tr!("Moving {} to {}", what, to),
+                None if done => tr!("Moved {}", what),
+                None => tr!("Moving {}", what),
+            },
+            Kind::Duplicate => {
+                if done {
+                    tr!("Duplicated {}", what)
+                } else {
+                    tr!("Duplicating {}", what)
+                }
+            }
+            Kind::Trash | Kind::RequestedTrash => {
+                if done {
+                    tr!("Moved {} to the Trash", what)
+                } else {
+                    tr!("Moving {} to the Trash", what)
+                }
+            }
+            Kind::Restore => {
+                if done {
+                    tr!("Restored {}", what)
+                } else {
+                    tr!("Restoring {}", what)
+                }
+            }
+            Kind::EmptyTrash => {
+                if done {
+                    words::tr("Emptied the Trash").into()
+                } else {
+                    words::tr("Emptying the Trash").into()
+                }
+            }
+            Kind::Delete => {
+                if done {
+                    tr!("Deleted {}", what)
+                } else {
+                    tr!("Deleting {}", what)
+                }
+            }
+            Kind::PutBack => {
+                if done {
+                    tr!("Put {} back", what)
+                } else {
+                    tr!("Putting {} back", what)
+                }
+            }
+            Kind::Compress(f) => {
+                if done {
+                    tr!("Compressed {} ({})", what, f.label())
+                } else {
+                    tr!("Compressing {} ({})", what, f.label())
+                }
+            }
+            Kind::Extract => {
+                if done {
+                    tr!("Extracted {}", what)
+                } else {
+                    tr!("Extracting {}", what)
+                }
+            }
+        }
+    }
 }
 
 /// Start a job on a worker thread. Targets hold paths for Put Back or
@@ -176,8 +269,8 @@ pub fn start_with(id: u64, kind: Kind, sources: Vec<PathBuf>, dest: Option<PathB
     let job = Job {
         id,
         kind,
-        title: title(kind, &sources, dest.as_deref()),
-        finished: finished(kind, &sources, dest.as_deref()),
+        folder: dest.as_deref().map(Destination::new),
+        saving: None,
         dest: dest.clone(),
         sources: sources.clone(),
         progress: Arc::new(Progress { counting: AtomicBool::new(true), ..Default::default() }),
@@ -3413,7 +3506,7 @@ pub fn amount(job: &Job) -> String {
     let (tb, db) = (p.total_bytes.load(Ordering::Relaxed), p.done_bytes.load(Ordering::Relaxed));
     let (ti, di) = (p.total_items.load(Ordering::Relaxed), p.done_items.load(Ordering::Relaxed));
     if p.counting.load(Ordering::Relaxed) {
-        "Preparing…".into()
+        olo_kit::words::tr("Preparing…").into()
     } else if tb > 0 {
         olo_kit::tr!("{} of {}", fs::format_size(db.min(tb)), fs::format_size(tb))
     } else {
@@ -5028,13 +5121,36 @@ mod tests {
     }
 
     #[test]
+    fn transfer_titles_and_completion_notices_keep_the_filenames() {
+        crate::test_language::in_language("de", || {
+            let scratch = crate::test_dir::new("tracker-words-");
+            let from = scratch.path().join("Open");
+            let to = scratch.path().join("Home");
+            std::fs::write(&from, b"message").unwrap();
+            std::fs::create_dir(&to).unwrap();
+            let (tx, rx) = mpsc::channel();
+            let job = start(1, Kind::Copy, vec![from], Some(to.clone()), Vec::new(), move |out| tx.send(out).unwrap());
+            let outcome = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            assert!(outcome.error.is_none(), "{:?}", outcome.error);
+            assert_eq!(std::fs::read(to.join("Open")).unwrap(), b"message");
+            assert_eq!(job.title(), "„Open“ nach „Home“ kopieren");
+            let note = job.notification();
+            assert_eq!(note.summary, "„Open“ nach „Home“ kopiert");
+            assert_eq!(note.actions, [("default".to_owned(), "Zeigen".to_owned())]);
+            olo_kit::words::set("en");
+            assert_eq!(job.title(), "Copying “Open” to “Home”");
+            assert_eq!(job.notification().summary, "Copied “Open” to “Home”");
+        });
+    }
+
+    #[test]
     fn locale_figures_for_a_transfer() {
         crate::test_language::in_language("de", || {
             let job = Job {
                 id: 1,
                 kind: Kind::Copy,
-                title: String::new(),
-                finished: String::new(),
+                folder: None,
+                saving: None,
                 dest: None,
                 sources: vec![],
                 progress: Arc::default(),
@@ -5043,6 +5159,9 @@ mod tests {
                 started: Instant::now(),
             };
             let p = &job.progress;
+            p.counting.store(true, Ordering::Relaxed);
+            assert_eq!(amount(&job), "Wird vorbereitet…");
+            p.counting.store(false, Ordering::Relaxed);
             p.total_items.store(2345, Ordering::Relaxed);
             p.done_items.store(1206, Ordering::Relaxed);
             assert_eq!(amount(&job), "1.206 von 2.345 Objekten");

@@ -739,6 +739,7 @@ impl Captures {
 
     /// Only frames submitted to the GPU have a fence to watch. A request
     /// waiting for damage can stay pending indefinitely.
+    #[cfg(feature = "udev")]
     pub(crate) fn gpu_frames(&self) -> impl Iterator<Item = (&FrameRef, &SyncPoint)> {
         self.drawn.iter().map(|d| (&*d.frame, &d.sync))
     }

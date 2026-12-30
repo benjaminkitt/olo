@@ -358,7 +358,16 @@ pub fn question_height(text: &str, width: f32) -> f32 {
 /// alert's: a paragraph's text elsewhere, an answer in the palette, has
 /// paragraphs of its own.)
 pub fn message(text: impl Into<SharedString>) -> Element {
-    message_body(&crate::words::of(text), paragraph)
+    let text = crate::words::of(text);
+    // The report saw the whole translated alert. Mark the two parts
+    // here so protected messages never enter the report.
+    if crate::words::was_said(&text)
+        && let Some((asked, rest)) = text.split_once("\n\n")
+    {
+        crate::words::said(asked);
+        crate::words::said(rest);
+    }
+    message_body(&text, paragraph)
 }
 
 fn message_body(text: &str, paragraph: fn(String) -> Element) -> Element {
@@ -1379,6 +1388,47 @@ mod tests {
             ),
             &["Allow Once", "Always Allow", "Cancel"],
         );
+    }
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn the_word_report_keeps_translated_alert_paragraphs_together() {
+        use super::{AlertFrame, Cx, Element, IntoElement as _, ParentElement as _, View, message};
+        use crate::{WindowOptions, lint, open_window};
+
+        let dir = crate::test_dir::new("alert-words-");
+        let report = dir.path().join("unasked");
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).env("OLO_WORDS_UNSEEN", &report);
+        })
+        .is_some()
+        {
+            let log = std::fs::read_to_string(report).unwrap();
+            assert!(log.lines().any(|line| line.ends_with("\tA separate runtime paragraph.")), "{log}");
+            assert!(!log.contains("Das letzte Terminal") && !log.contains("Dabei werden auch"), "{log}");
+            return;
+        }
+        struct Notice(String);
+        impl View for Notice {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                AlertFrame::new("warning").child(message(self.0.clone())).child(message(String::from("A separate runtime question?\n\nA separate runtime paragraph."))).into_element()
+            }
+        }
+        let _lint = lint::Lint::new();
+        crate::words::set("de");
+        let text = crate::tr!(
+            "The last terminal in “{}” on “{}” exited. Close the empty session?\n\nClosing a session stops any programs another client starts there before the server receives the request.",
+            "Garden",
+            "Cedar"
+        );
+        assert!(text.contains("„Garden“") && text.contains("„Cedar“"), "{text}");
+        let window = open_window(WindowOptions::alert("Rex", 740., 260.), move |_| Notice(text));
+        let lines = lint::drawn(&window, |cx| crate::agent::tree(cx).nodes).into_iter().filter(|n| !n.offscreen).flat_map(|n| [n.name, n.value]).flatten().collect::<Vec<_>>();
+        for beginning in ["Das letzte Terminal", "Dabei werden auch", "A separate runtime"] {
+            assert!(lines.iter().any(|line| line.starts_with(beginning)), "{beginning}: {lines:?}");
+        }
+        window.close();
     }
 
     #[cfg(feature = "lint")]

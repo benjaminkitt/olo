@@ -2461,6 +2461,16 @@ mod tests {
         let ok = |e: &str, a: &[&str]| crate::relaunch_allowed(Some(e), &v(a));
         assert!(ok("olo-terminal", &["--show-shell", "17"]) && ok("olo-terminal.desktop", &["--show-shell", "17"]));
         assert!(ok("olo-calendar", &["--show", "https://x/work/0.ics", "2026-11-18T14:00:00"]) && ok("olo-todo", &["--show", "uid-1"]));
+        let show = ["--show", "uid-1", "--list", "Home office"];
+        assert!(ok("olo-todo.desktop", &show));
+        assert!(!ok("olo-calendar", &show));
+        for other in ["", "--done", "line\0break"] {
+            assert!(!ok("olo-todo", &["--show", other, "--list", "Work"]));
+            assert!(!ok("olo-todo", &["--show", "uid-1", "--list", other]));
+        }
+        assert!(!ok("olo-todo", &["--show", "uid-1", "--done", "Work"]));
+        assert!(!ok("olo-todo", &["--show", "uid-1", "--list", "../Work"]));
+        assert!(!ok("olo-todo", &["--show", "uid-1", "--list", "Work", "more"]));
         assert!(ok("olo-rex", &["--focus-block", "h", "s", "block:1"]) && ok("olo-rex", &["--session", "first", "work"]) && ok("olo-rex", &["--focus-host", "h"]));
         assert!(ok("olo-screenshot", &["--saved", "delete", "/home/a/s.png", "1-2-3"]));
         assert!(!ok("olo-screenshot", &["--toggle-record"]), "another mode");

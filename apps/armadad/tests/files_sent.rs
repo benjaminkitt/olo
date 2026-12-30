@@ -114,7 +114,21 @@ fn serve(sock: &std::path::Path, host: Host, stop: Arc<AtomicBool>) -> (std::thr
                     }
                 }
                 Request::Send { .. } | Request::PinAction { .. } => {
-                    told.send("sent".into()).unwrap();
+                    let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    let params = &frame["request"]["params"];
+                    let recipient = if let Some(selector) = params.get("selector") {
+                        selector.get("agent_id")
+                    } else {
+                        if host.replies && params["expected_created_at"] != 0 {
+                            told.send("pin creation time changed".into()).unwrap();
+                        }
+                        params.get("owner_id")
+                    };
+                    told.send(match recipient {
+                        Some(id) => format!("sent for {}", id.as_str().unwrap()),
+                        None => "sent".into(),
+                    })
+                    .unwrap();
                     RpcReply::err(id, "io", "the disk is full")
                 }
                 _ => RpcReply::ok(id, ResponseData::Ok),
@@ -194,7 +208,7 @@ fn files_are_put_for_a_known_agent_and_what_stays_is_named() {
         assert_eq!(asked, ["put plan.txt for b-1", "sent"], "oa {verb}: taken away by the name alone");
 
         for (removal, stay) in [(Removal::Done, false), (Removal::Refused, true), (Removal::SaidDone, true)] {
-            for (args, sent) in [(&both[..], None), (args, Some("sent"))] {
+            for (args, sent) in [(&both[..], None), (args, Some("sent for id-b-1"))] {
                 let (code, said, asked) = oa(Host { removal, ..TODAYS }, args);
                 assert!(code == Some(1) && said.contains(stays) == stay, "oa {verb}, its file there still: {stay}: {code:?} {said}");
                 assert_eq!(asked, [Some("put plan.txt for id-b-1"), sent, Some("remove plan.txt")].into_iter().flatten().collect::<Vec<_>>());

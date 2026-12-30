@@ -92,6 +92,133 @@ fn a_saved_snooze_does_not_follow_a_new_due_or_reminder_time() {
     assert_eq!(results, ["Bread", "Bread"]);
 }
 
+fn move_metadata(path: &std::path::Path) -> bool {
+    use std::os::fd::AsRawFd;
+    let file = std::fs::File::open(path).unwrap();
+    let name = c"user.olo.todo-probe";
+    // SAFETY: the private fixture owns this file and both C strings.
+    unsafe {
+        if libc::fsetxattr(file.as_raw_fd(), name.as_ptr(), c"1".as_ptr().cast(), 1, 0) != 0 {
+            let e = std::io::Error::last_os_error();
+            assert_eq!(e.raw_os_error(), Some(libc::EOPNOTSUPP), "{e}");
+            return false;
+        }
+        assert_eq!(libc::fremovexattr(file.as_raw_fd(), name.as_ptr()), 0);
+    }
+    true
+}
+
+#[test]
+fn moving_a_task_keeps_its_fired_reminder_and_snooze() {
+    for (rewrite, snooze) in [(false, false), (true, false), (true, true)] {
+        let mut service = Service::new(env!("CARGO_BIN_EXE_olo-todo"));
+        let call = service.write("lists/home/call.ics", &due("Call", 20));
+        if std::fs::metadata(&call).unwrap().created().is_err() || (rewrite && !move_metadata(&call)) {
+            continue;
+        }
+        service.write("lists/work/displayname", "Work");
+        if snooze {
+            service.presses("later");
+        }
+        start(&mut service);
+        assert_eq!(service.shows(), "Call");
+        service.upgrade();
+        service.becomes_new();
+
+        let root = service.at("lists");
+        let task = olo_todo::Book::load(&root).items.remove(0);
+        if rewrite {
+            olo_todo::store::move_into(&root, &task, "work", Some("Later".into()), 1024).unwrap();
+        } else {
+            olo_todo::store::move_to(&root, &task, "work").unwrap();
+        }
+        if snooze {
+            // Edit the moved task before the service sees either change.
+            let moved = olo_todo::Book::load(&root).items.remove(0);
+            let mut edited = moved.todo.clone();
+            edited.title = "Call Alex".into();
+            olo_todo::store::change(&moved, &edited).unwrap();
+            let mut state: serde_json::Value = serde_json::from_str(&kept(&service)).unwrap();
+            assert!(state["snoozed"]["Call"].is_number());
+            state["snoozed"]["Call"] = olo_todo::item::moment("20261118T095500Z").unwrap().as_second().into();
+            service.write("state/olo/todo-reminders.json", &state.to_string());
+        }
+        service.write("lists/home/bread.ics", &due("Bread", 10));
+        service.write("lists/home/rent.ics", &due("Rent", 1));
+        service.goes_on();
+        // The original at 9:40 has already been delivered. Only the
+        // 9:55 snooze belongs between Bread at 9:50 and Rent at 9:59.
+        assert_eq!(service.shows(), "Bread");
+        assert_eq!(service.shows(), if snooze { "Call Alex" } else { "Rent" });
+    }
+}
+
+#[test]
+fn two_lists_can_remind_at_the_same_time_for_the_same_uid() {
+    let mut service = Service::new(env!("CARGO_BIN_EXE_olo-todo"));
+    service.write("lists/home/call.ics", &due("Call", 20));
+    start(&mut service);
+    assert_eq!(service.shows(), "Call");
+    service.upgrade();
+    service.becomes_new();
+    service.write("lists/work/call.ics", &due("Call", 20).replace("SUMMARY:Call", "SUMMARY:Call Alex"));
+    service.write("lists/home/bread.ics", &due("Bread", 10));
+    service.goes_on();
+    assert_eq!(service.shows(), "Call Alex");
+    assert_eq!(service.shows(), "Bread");
+}
+
+#[test]
+fn a_missing_or_copied_move_marker_cannot_silence_a_new_alarm() {
+    use std::os::fd::AsRawFd;
+
+    for change in ["missing", "copy", "new time"] {
+        let mut service = Service::new(env!("CARGO_BIN_EXE_olo-todo"));
+        let call = service.write("lists/home/call.ics", &due("Call", 20));
+        let has_marker = std::fs::metadata(&call).unwrap().created().is_ok() && move_metadata(&call);
+        service.write("lists/work/displayname", "Work");
+        start(&mut service);
+        assert_eq!(service.shows(), "Call");
+        service.upgrade();
+        service.becomes_new();
+
+        let root = service.at("lists");
+        let task = olo_todo::Book::load(&root).items.remove(0);
+        let path = olo_todo::store::move_into(&root, &task, "work", Some("Later".into()), 1024).unwrap().path;
+        let key = c"user.olo.todo-move";
+        let file = std::fs::File::open(&path).unwrap();
+        if change == "new time" {
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, text.replace("T094000Z", "T095500Z")).unwrap();
+        } else if change == "copy" {
+            // A backup tool can copy both the bytes and the optional
+            // attribute. The original is no longer in either list.
+            let copy = path.with_file_name("another.ics");
+            std::fs::copy(&path, &copy).unwrap();
+            if has_marker {
+                let other = std::fs::File::open(copy).unwrap();
+                let mut bytes = [0u8; 256];
+                // SAFETY: both descriptors, the attribute name and the
+                // buffer live through these calls.
+                unsafe {
+                    let n = libc::fgetxattr(file.as_raw_fd(), key.as_ptr(), bytes.as_mut_ptr().cast(), bytes.len());
+                    assert!(n > 0);
+                    assert_eq!(libc::fsetxattr(other.as_raw_fd(), key.as_ptr(), bytes.as_ptr().cast(), n as usize, 0), 0);
+                }
+            }
+            std::fs::remove_file(&path).unwrap();
+        } else if has_marker {
+            // SAFETY: the descriptor and attribute name remain valid.
+            assert_eq!(unsafe { libc::fremovexattr(file.as_raw_fd(), key.as_ptr()) }, 0);
+        }
+        service.write("lists/home/bread.ics", &due("Bread", 10));
+        service.goes_on();
+        let (first, second) = if change == "new time" { ("Bread", "Call") } else { ("Call", "Bread") };
+        assert_eq!(service.shows(), first, "{change}");
+        assert_eq!(service.shows(), second, "{change}");
+    }
+}
+
 #[test]
 fn a_snooze_survives_a_matching_uid_arriving_or_leaving() {
     let mut orders = Vec::new();
@@ -126,6 +253,59 @@ fn a_snooze_survives_a_matching_uid_arriving_or_leaving() {
         orders.push((service.shows(), service.shows()));
     }
     assert_eq!(orders, [("Bread".to_owned(), "Call".to_owned()), ("Bread".to_owned(), "Call".to_owned())]);
+}
+
+#[test]
+fn a_repeated_snooze_follows_a_move_after_the_first_alarm_expires() {
+    let at = |text| olo_todo::item::moment(text).unwrap().as_second();
+    for then in ["20261117T094000Z", "20261110T094000Z"] {
+        let mut service = Service::new(env!("CARGO_BIN_EXE_olo-todo"));
+        let original = at(then);
+        let first = at("20261118T094500Z");
+        let state = serde_json::json!({"fired":{format!("Call@{original}"):original},"snoozed":{"Call":first}});
+        service.write("state/olo/todo-reminders.json", &state.to_string());
+        let file = service.write("lists/home/call.ics", &due("Call", 20).replace("20261118T094000Z", then));
+        if std::fs::metadata(file).unwrap().created().is_err() {
+            continue;
+        }
+        service.write("lists/work/displayname", "Work");
+        service.presses("later");
+        start(&mut service);
+        assert_eq!(service.shows(), "Call");
+        service.upgrade();
+        service.becomes_new();
+
+        // The original alarm is too old to show by itself. The user
+        // asked to hear it again. Move it before that next alert.
+        let root = service.at("lists");
+        let task = olo_todo::Book::load(&root).items.remove(0);
+        olo_todo::store::move_to(&root, &task, "work").unwrap();
+        let mut state: serde_json::Value = serde_json::from_str(&kept(&service)).unwrap();
+        assert_eq!(state["snoozed"]["Call"], at("20261118T110000Z"));
+        state["snoozed"]["Call"] = at("20261118T095500Z").into();
+        service.write("state/olo/todo-reminders.json", &state.to_string());
+        service.write("lists/home/bread.ics", &due("Bread", 10));
+        service.write("lists/home/rent.ics", &due("Rent", 1));
+        service.goes_on();
+        assert_eq!(service.shows(), "Bread");
+        assert_eq!(service.shows(), "Call", "{then}");
+    }
+}
+
+#[test]
+fn reminder_done_refuses_two_files_with_the_same_uid_and_alarm_in_one_list() {
+    let mut service = Service::new(env!("CARGO_BIN_EXE_olo-todo"));
+    let first = due("Call", 20);
+    let second = first.replace("SUMMARY:Call", "SUMMARY:Call Alex");
+    let a = service.write("lists/home/call.ics", &first);
+    let b = service.write("lists/home/imported.ics", &second);
+    service.presses("done");
+    start(&mut service);
+    assert!(matches!(service.shows().as_str(), "Call" | "Call Alex"));
+    service.upgrade();
+    service.becomes_new();
+    assert_eq!(std::fs::read_to_string(a).unwrap(), first);
+    assert_eq!(std::fs::read_to_string(b).unwrap(), second);
 }
 
 #[test]

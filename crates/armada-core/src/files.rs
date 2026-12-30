@@ -1132,6 +1132,10 @@ pub(super) fn unlink(folder: &HeldDir, name: &str) {
 
 /// `name` taken out of `folder`: a file or a link, or with `AT_REMOVEDIR` an empty folder.
 pub(super) fn remove_at(folder: &HeldDir, name: &str, flags: libc::c_int) -> std::io::Result<()> {
+    #[cfg(test)]
+    if tests::DENY_UNLINK.get() {
+        return Err(std::io::Error::from_raw_os_error(libc::EACCES));
+    }
     let name = HeldDir::name(name)?;
     // SAFETY: a descriptor we hold, a name of ours.
     let done = unsafe { libc::unlinkat(folder.0.as_raw_fd(), name.as_ptr(), flags) };
@@ -1627,6 +1631,10 @@ pub(super) mod tests {
         assert!(replies.iter().all(|r| !r.ok && r.error_code.as_deref() == Some("files_folder")), "{replies:?}");
     }
 
+    thread_local! {
+        pub(super) static DENY_UNLINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
     /// A pasted file that can't be removed is said to be there still, and what couldn't be asked
     /// is never said to be an agent that isn't there: whoever is told that has the file as gone.
     /// (Fault: files left on the host, the person told that nothing of theirs is.)
@@ -1642,13 +1650,32 @@ pub(super) mod tests {
             let request = Request::PastedRemove { tree_id: "t".into(), handle: "b".into(), agent_id: Some(id.clone()), names: names.iter().map(|n| n.to_string()).collect(), all: names.is_empty() };
             eng.handle(RpcEnvelope { id: 5, caller: CallerContext::operator(), request })
         };
-        let mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
-        mode(0o500);
-        for (asked, said) in [(&["a.txt"][..], "“a.txt” from b’s"), (&[], " and 1 more from b’s")] {
-            let reply = remove(asked);
-            assert!(!reply.ok && reply.error_code.as_deref() == Some("not_removed") && reply.error.as_deref().is_some_and(|why| why.contains(said)), "{reply:?}");
+        {
+            struct Restore<'a>(&'a std::path::Path);
+            impl Drop for Restore<'_> {
+                fn drop(&mut self) {
+                    DENY_UNLINK.set(false);
+                    let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o700));
+                }
+            }
+            let _restore = Restore(&folder);
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+            // Some test runners can write even here. Only then supply the
+            // refusal at the same boundary where unlinkat normally fails.
+            let probe = folder.join(".write-probe");
+            match std::fs::File::create_new(&probe) {
+                Ok(_) => {
+                    std::fs::remove_file(probe).unwrap();
+                    DENY_UNLINK.set(true);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {}
+                Err(e) => panic!("checking write access: {e}"),
+            }
+            for (asked, said) in [(&["a.txt"][..], "“a.txt” from b’s"), (&[], " and 1 more from b’s")] {
+                let reply = remove(asked);
+                assert!(!reply.ok && reply.error_code.as_deref() == Some("not_removed") && reply.error.as_deref().is_some_and(|why| why.contains(said)), "{reply:?}");
+            }
         }
-        mode(0o700);
         assert_eq!(names(&folder), ["a.txt", "b.txt"]);
         crate::db::AGENT_READS_FAIL.set(1);
         let reply = remove(&["a.txt"]);

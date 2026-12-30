@@ -158,11 +158,11 @@ pub fn view(cx: &mut Cx<Calendar>) -> Element {
                 // (Being dragged to other days: where it was, faint.)
                 let moving = v.day_drag.as_ref().is_some_and(|d| d.to.is_some() && d.key == s.key());
                 let mid = r.center().y;
-                let room = r.size.width - px(2.0 * PAD);
-                // (Its words start where the day's do, whether or not its
-                // ground runs on from the week before.)
+                // Measure from the date's inset. When the bar continues
+                // from the previous week, it starts at the grid line.
                 let words_at = xs[piece.from] + px(INSET);
                 if s.bar() || chosen {
+                    let room = (r.right() - words_at - px(PAD)).max(px(0.0));
                     // On its calendar's colour (lighter, taking no time).
                     let (ground, lined) = crate::view::ground(&p, s, chosen);
                     let fill = if moving { olo_theme::mix(hue, p.document_background, 0.7) } else { ground };
@@ -177,7 +177,7 @@ pub fn view(cx: &mut Cx<Calendar>) -> Element {
                     // its title, cut short, never its time.)
                     let both = format!("{} {}", words::time(s.start.time(), v.h24), s.title);
                     let said = if s.all_day || style::text_width(both.clone(), style::DETAIL_SIZE, regular.clone()) > room { s.title.to_string() } else { both };
-                    let t = style::label_fit(g, words_at, mid, style::Align::Left, said, style::DETAIL_SIZE, regular.clone(), ink, room.max(px(0.0)));
+                    let t = style::label_fit(g, words_at, mid, style::Align::Left, said, style::DETAIL_SIZE, regular.clone(), ink, room);
                     crate::view::struck(g, s, t, ink);
                 } else {
                     // A mark in its calendar's colour, its time, its title.
@@ -260,17 +260,8 @@ pub fn view(cx: &mut Cx<Calendar>) -> Element {
                 style::frame_rect(g, r, text);
                 // (Its words where it starts: once.)
                 if let Some(said) = said.take() {
-                    style::label_fit(
-                        g,
-                        xs[ca] + px(INSET),
-                        r.center().y,
-                        style::Align::Left,
-                        said,
-                        style::DETAIL_SIZE,
-                        regular.clone(),
-                        style::c(p.ink_on(fill)),
-                        (r.size.width - px(2.0 * PAD)).max(px(0.0)),
-                    );
+                    let words_at = xs[ca] + px(INSET);
+                    style::label_fit(g, words_at, r.center().y, style::Align::Left, said, style::DETAIL_SIZE, regular.clone(), style::c(p.ink_on(fill)), (r.right() - words_at - px(PAD)).max(px(0.0)));
                 }
             }
         }

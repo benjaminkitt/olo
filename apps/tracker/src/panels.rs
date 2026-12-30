@@ -52,7 +52,7 @@ impl View for StatusWin {
     type Message = ();
 
     fn body(&mut self, _cx: &mut Cx<Self>) -> Element {
-        let jobs: Vec<(u64, String, String, (String, String), f32)> = crate::jobs().iter().map(|j| (j.id, j.title.clone(), ops::amount(j), ops::detail(j), j.progress.fraction())).collect();
+        let jobs: Vec<(u64, String, String, (String, String), f32)> = crate::jobs().iter().map(|j| (j.id, j.title(), ops::amount(j), ops::detail(j), j.progress.fraction())).collect();
         // (As tall as its rows: `status_options`.)
         let mut col = div().w_full().p(px(m::WINDOW_INSET)).flex().flex_col();
         for (k, (id, title, amount, (item, counts), fraction)) in jobs.into_iter().enumerate() {

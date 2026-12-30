@@ -248,9 +248,9 @@ def in_code(installer=False):
     asked = set() if installer else producer_keys()
     found = asked.copy()
     # Include the windows shared by Tracker and Armada, Rex and Preferences,
-    # and the backup pages shared by DiskBackup and Rex.
+    # the backup pages in DiskBackup and Rex, and the previews in Tracker and Viewer.
     apps = "apps/installer/src/**/*.rs" if installer else "apps/*/src/**/*.rs"
-    shown = () if installer else ("crates/kit/src/**/*.rs", "crates/folder-view/src/**/*.rs", "crates/rex-panels/src/**/*.rs", "crates/diskbackup-ui/src/**/*.rs")
+    shown = () if installer else ("crates/kit/src/**/*.rs", "crates/folder-view/src/**/*.rs", "crates/preview/src/**/*.rs", "crates/rex-panels/src/**/*.rs", "crates/diskbackup-ui/src/**/*.rs")
     for path in sorted(glob.glob(os.path.join(ROOT, apps), recursive=True) + [p for g in shown for p in glob.glob(os.path.join(ROOT, g), recursive=True)]):
         rel = os.path.relpath(path, ROOT)
         if rel.startswith(SERVICES) or rel.endswith("lint.rs"):
@@ -335,6 +335,10 @@ def self_test():
         os.makedirs(backup)
         with open(os.path.join(backup, "ui.rs"), "w") as f:
             f.write('fn backup() { BBox::new("Backup Service").child(Button::new("Start Service")); }\n')
+        preview = os.path.join(d, "crates/preview/src")
+        os.makedirs(preview)
+        with open(os.path.join(preview, "load.rs"), "w") as f:
+            f.write('fn io_failure() { use olo_kit_base::words::tr; tr("This file is no longer there."); }\n')
         refusal = "Its provider refused the sign-in."
         running = "`{}` is running: stop it first (oa stop {} {})"
         sources = {
@@ -390,7 +394,7 @@ def self_test():
                 sys.exit("words self-test: FAIL: wrong missing counts for Russian or Japanese")
         finally:
             WORDS = words
-    want = {"Undo Move", "Try Again", "Disk space", "Mail Archive", "Start…", "Olo Passwords has no SSH keys to offer", "Backup Service", "Start Service"} | marked
+    want = {"Undo Move", "Try Again", "Disk space", "Mail Archive", "Start…", "Olo Passwords has no SSH keys to offer", "Backup Service", "Start Service", "This file is no longer there."} | marked
     never = {"not shown", "Archive", "internal", "not a producer", "example", "quoted", "fixture", "Lint Fixture"}
     missed, wrong = want - found, never & found
     if missed or wrong:

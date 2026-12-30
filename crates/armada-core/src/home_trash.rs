@@ -2361,7 +2361,10 @@ fn io_failed(e: io::Error) -> Refused {
 }
 
 fn not_removed(name: &OsStr, e: &io::Error) -> Refused {
-    Refused::new("failed", format!(/* words */ "“{}” couldn’t be removed: {e}.", name.to_string_lossy()))
+    let name = name.to_string_lossy();
+    let mut why = Refused::new("failed", format!(/* words */ "“{name}” couldn’t be removed: {e}."));
+    why.removal = e.raw_os_error().map(|errno| fo::RemovalError { name: name.into_owned(), errno });
+    why
 }
 
 fn removal_failed(name: &OsStr, e: &io::Error) -> Refused {

@@ -1026,6 +1026,10 @@ impl ArmadaApp {
         self.pin_here(of).filter(|pin| pin.updating.is_none() && self.pins_confirmed()).cloned()
     }
 
+    fn pin_owner_id(&self, pin: &PinInfo) -> Option<String> {
+        self.agents.iter().find(|a| a.tree_id == pin.tree_id && a.handle == pin.owner).map(|a| a.agent_id.clone())
+    }
+
     pub(crate) fn pins_message(&mut self, msg: PinsMsg, cx: &mut Cx<Self>) {
         match msg {
             PinsMsg::Typed(pin, id) => {
@@ -1104,7 +1108,7 @@ impl ArmadaApp {
                     }
                 }
                 let owner = info.owner.clone();
-                let owner_id = self.agents.iter().find(|a| a.tree_id == tree_id && a.handle == owner).and_then(|a| self.id_for_files(&a.agent_id));
+                let owner_id = self.pin_owner_id(&info);
                 let Some(conn) = self.conn.clone() else {
                     self.say(olo_kit::tr!("Not connected to olo-armadad.").to_owned(), true, cx);
                     cx.invalidate();
@@ -1123,14 +1127,25 @@ impl ArmadaApp {
                     let serial = self.pins_pane.local_press(&info, &action, None, button, None, empties);
                     let files = self.files_pressed(serial, held);
                     let told = cx.messenger();
-                    let request = Request::PinAction { tree_id: tree_id.clone(), name: pin.clone(), action, values: Value::Object(values), attached: None, grid: None, ticked: None };
+                    let file_id = owner_id.as_deref().and_then(|id| self.id_for_files(id));
+                    let request = Request::PinAction {
+                        tree_id: tree_id.clone(),
+                        name: pin.clone(),
+                        owner_id,
+                        expected_created_at: Some(info.created_at),
+                        action,
+                        values: Value::Object(values),
+                        attached: None,
+                        grid: None,
+                        ticked: None,
+                    };
                     cx.work(
                         move || {
                             let mut request = request;
                             let mut left = pin_attach::FilesByBlock::new();
                             // (Its files put in the owner's folder first, by block: one that can't
                             // be sends none of the press.)
-                            let put = match pin_attach::put_press_files(&conn, &tree_id, &owner, owner_id.as_deref(), files, &told) {
+                            let put = match pin_attach::put_press_files(&conn, &tree_id, &owner, file_id.as_deref(), files, &told) {
                                 Ok(put) => put,
                                 Err((why, left)) => return (Err(Some((pin_attach::FILES_NOT_PUT.to_owned(), why))), left),
                             };
@@ -1141,7 +1156,7 @@ impl ArmadaApp {
                                 Ok(reply) if reply.ok => Ok(receipt_of(reply)),
                                 Ok(reply) => {
                                     // (Refused: its files, put for it alone, taken away again.)
-                                    left = pin_attach::take_press_files(&conn, &tree_id, owner_id.as_deref(), put);
+                                    left = pin_attach::take_press_files(&conn, &tree_id, file_id.as_deref(), put);
                                     Err(Some((reply.error_code.unwrap_or_default(), reply.error.unwrap_or_else(|| "daemon error".into()))))
                                 }
                                 Err(trouble) => {
@@ -1165,7 +1180,17 @@ impl ArmadaApp {
                 values.insert("row".into(), Value::String(row.clone()));
                 let serial = self.pins_pane.local_press(&info, &action, Some((grid, row)), button, None, Vec::new());
                 // (A row's press carries no files: they go with the pin's own buttons.)
-                let request = Request::PinAction { tree_id, name: pin, action, values: Value::Object(values), attached: None, grid: u32::try_from(grid).ok(), ticked: None };
+                let request = Request::PinAction {
+                    tree_id,
+                    name: pin,
+                    owner_id,
+                    expected_created_at: Some(info.created_at),
+                    action,
+                    values: Value::Object(values),
+                    attached: None,
+                    grid: u32::try_from(grid).ok(),
+                    ticked: None,
+                };
                 cx.work(move || send_press(&conn, request, &messenger, from), move |sent| Msg::Pins(PinsMsg::Sent { serial, sent, left: Default::default() }));
                 cx.invalidate();
             }
@@ -1190,7 +1215,17 @@ impl ArmadaApp {
                 let values = serde_json::json!({ id: on });
                 let (messenger, from) = (cx.messenger(), Arc::downgrade(&conn));
                 // (Nor any file attached to the pin: those go with its own buttons.)
-                let request = Request::PinAction { tree_id, name: pin, action, values, attached: None, grid: None, ticked: Some(on) };
+                let request = Request::PinAction {
+                    tree_id,
+                    name: pin,
+                    owner_id: self.pin_owner_id(&info),
+                    expected_created_at: Some(info.created_at),
+                    action,
+                    values,
+                    attached: None,
+                    grid: None,
+                    ticked: Some(on),
+                };
                 cx.work(move || send_press(&conn, request, &messenger, from), move |sent| Msg::Pins(PinsMsg::Sent { serial, sent, left: Default::default() }));
                 cx.invalidate();
             }

@@ -45,10 +45,11 @@ with tempfile.TemporaryDirectory(prefix="keys-", dir=base) as root:
                 assert result.returncode and "evdev" in result.stderr and "Traceback" not in result.stderr, result.stderr
             result = key("29", "42", "30")
             assert result.returncode == 0, result.stderr
-            assert requests == [
-                {"type": "synthetic", "events": [{"type": "key", "key": code, "pressed": down} for code in codes]}
-                for down, codes in [(True, [29, 42, 30]), (False, [30, 42, 29])]
-            ]
+            # The receiver may take seconds to answer the first request.
+            # It must already have every release, in reverse order.
+            held = [{"type": "key", "key": code, "pressed": True} for code in (29, 42, 30)]
+            released = [{"type": "key", "key": code, "pressed": False} for code in (30, 42, 29)]
+            assert requests == [{"type": "synthetic", "events": held + released}], requests
         finally:
             server.shutdown()
             thread.join(timeout=5)

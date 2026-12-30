@@ -2628,13 +2628,19 @@ impl ArmadaApp {
     /// What the window says while the project shown, or the host, is read and it has
     /// nothing of it: a title and a line under it. None once it has.
     fn reading_said(&self) -> Option<(&'static str, &'static str)> {
-        if self.connecting {
+        if self.waiting_for_network() {
+            Some(("Waiting for the network", ""))
+        } else if self.connecting {
             Some(("Connecting to Host…", "Asking the host for its projects."))
         } else if self.reading_project && self.conn.is_some() {
             Some(("Reading Project…", "Asking the host for this project’s agents."))
         } else {
             None
         }
+    }
+
+    fn reading_ring(&self) -> Vec<Element> {
+        if self.waiting_for_network() { Vec::new() } else { vec![olo_kit::widgets::turning_of(READING_RING)] }
     }
 
     /// The project shown read from the host, its own parts alone: its agents, board, jobs,
@@ -5212,7 +5218,9 @@ impl ArmadaApp {
         .bare()
         .tab_stop(banded || !full)
         .row_height(sidebar::TWO_LINE_ROW)
-        .empty_text(if self.connecting {
+        .empty_text(if self.waiting_for_network() {
+            "Waiting for the network"
+        } else if self.connecting {
             "Connecting to host…"
         } else if self.is_disconnected() {
             "Not connected"
@@ -5269,7 +5277,7 @@ impl ArmadaApp {
         } else if let Some((title, _)) = self.reading_said().filter(|_| self.side_rows.is_empty()) {
             // (The project chosen, or the host, while it is read: its title and ring alone,
             // with no icon. The Agent page beside it says it whole.)
-            Some(side_empty("agent-armada", title, "", true, 300.0, vec![olo_kit::widgets::turning_of(READING_RING)]))
+            Some(side_empty("agent-armada", title, "", true, 300.0, self.reading_ring()))
         } else if self.project_unread.is_some() && self.side_rows.is_empty() {
             Some(side_empty("agent-armada", "Couldn’t Read Project", "", true, 300.0, Vec::new()))
         } else if self.side_rows.is_empty() && query_active {
@@ -5600,10 +5608,8 @@ impl ArmadaApp {
             // last project's agent, nor "No Projects Yet" before the host has said its
             // projects. A lead isn't launched where it isn't known whether one is there.)
             if let Some((title, detail)) = self.reading_said() {
-                let empty_well = armada_empty_well_with("agent-armada", title, detail, compact, 300.0, vec![olo_kit::widgets::turning_of(READING_RING)]);
-                let footer = footer
-                    .child(Button::new("New Terminal").enabled(!self.connecting).on_click(cx.msg(Msg::NewTerminal(None))))
-                    .child(Button::new("Launch Lead Agent…").enabled(false));
+                let empty_well = armada_empty_well_with("agent-armada", title, detail, compact, 300.0, self.reading_ring());
+                let footer = footer.child(Button::new("New Terminal").enabled(!self.connecting).on_click(cx.msg(Msg::NewTerminal(None)))).child(Button::new("Launch Lead Agent…").enabled(false));
                 return div().flex().flex_col().gap(px(m::STACK)).size_full().child(empty_well).child(footer).into_element();
             }
             if let Some(why) = self.project_unread.as_deref() {
@@ -7036,10 +7042,18 @@ impl ArmadaApp {
     }
 
     fn connection_said(&self) -> crate::host_dialog::HostsConnection {
+        let mut states = self.connections.states();
+        if !self.online {
+            for (id, state) in &mut states {
+                if self.host_waiting_for_network(id) {
+                    *state = crate::host_dialog::HostState::WaitingForNetwork;
+                }
+            }
+        }
         crate::host_dialog::HostsConnection {
             active_host_id: self.config.active_host_id.clone(),
             connected_host_id: if self.conn.is_some() { self.connected_host_id.clone() } else { None },
-            states: self.connections.states(),
+            states,
             // (Agents there can't run containers: the account's podman service isn't on, as
             // its daemon says; a daemon from before says nothing.)
             containers: self.status.as_ref().and_then(|st| st.containers.as_ref()).map(|c| c.on),
@@ -9629,7 +9643,9 @@ impl ArmadaApp {
         let p = theme::palette();
         // (Connecting first: while it connects again the line said the last count and
         // version, as if all were well, for as long as the tries took.)
-        let left_text = if self.connecting {
+        let left_text = if self.waiting_for_network() {
+            olo_kit::words::tr("Waiting for the network").to_owned()
+        } else if self.connecting {
             match (self.connection_name(), self.reconnect_try > 0) {
                 (HostName::Here, true) => olo_kit::tr!("Reconnecting on this computer…").to_owned(),
                 (HostName::Here, false) => olo_kit::tr!("Connecting on this computer…").to_owned(),
@@ -16731,10 +16747,12 @@ mod tree_rows {
         // (A link out of home: said as one, never as what its own mode makes it, a program.)
         assert!(comes(&window, "System Settings", |said| said.starts_with("System Settings  ") && said.ends_with("Link to /etc")), "a link out wasn't said as one");
 
-        let (src, notes) = (armada_path(host, "~/src"), armada_path(host, "~/src/notes.txt"));
+        let notes = armada_path(host, "~/src/notes.txt");
         ask(&window, move |app, cx| {
+            assert!(app.command("files:go-to:src/notes.txt", cx));
             let fm = app.shown_file_manager().expect("the new file manager shown");
-            fm.view.update(cx, move |v, cx| v.go_to(src, None, cx));
+            let v = fm.view.read(cx);
+            assert!(v.editing_location() || v.location() == armada_path(host, "~/src"), "the Files command ignored the address");
         });
         assert!(comes_listed(&window, "notes.txt"), "~/src was never shown");
         let picked = notes.clone();
@@ -16742,7 +16760,7 @@ mod tree_rows {
             assert!(app.command("files:view-mini", cx), "the Files menu's command wasn't taken");
             let fm = app.shown_file_manager().expect("the file manager shown");
             fm.view.update(cx, move |v, cx| {
-                v.select_paths(&[picked]);
+                assert_eq!(v.selected_paths(), [picked], "a relative file address should select the file");
                 cx.invalidate();
             });
         });
@@ -16775,6 +16793,13 @@ mod tree_rows {
         });
         assert_eq!(view, olo_folder_view::ViewMode::MiniIcons, "its view wasn't kept");
         assert_eq!(selected, [notes], "what was selected wasn't kept");
+        ask(&window, move |app, cx| {
+            assert!(app.command("files:go-to:armada://elsewhere/~/src", cx));
+            let v = app.shown_file_manager().unwrap().view.read(cx);
+            assert!(v.editing_location(), "a refused address should stay editable");
+            assert_eq!(v.location(), armada_path(host, "~/src"));
+        });
+        assert!(comes_named(&window, "Only your home on this host can be shown here."));
         window.close();
     }
 
@@ -22170,6 +22195,40 @@ mod heard_while_listed {
         };
         assert!(!failed(false), "a probe that failed with the network away lost the host");
         assert!(failed(true), "a probe that failed with the network there kept the host");
+        window.close();
+    }
+
+    #[test]
+    fn a_queued_host_waits_for_the_network_before_asking_for_projects() {
+        let _lint = olo_kit::lint::Lint::new();
+        // No test road is registered. Any dial would fail before reaching the network.
+        let far: HostEntry = serde_json::from_value(serde_json::json!({ "id": "far", "label": "Build", "address": "dana@build.invalid" })).unwrap();
+        let mut config = ClientConfig { active_host_id: Some("far".into()), hosts: vec![far], ..Default::default() };
+        config.user.handle = "dana".into();
+        let settings = crate::config::Settings { config, unread: None };
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::begun(None, settings, crate::config::AppFiles::of_a_test(), false, cx));
+        let dialog = ask(&window, |app, cx| {
+            app.message(Msg::OpenManageHosts, cx);
+            app.message(Msg::NetworkKnown(false), cx);
+            assert_eq!(app.connections.dials(), 0);
+            app.hosts_dialog.clone().unwrap()
+        });
+        olo_kit::lint::settle(&window);
+        let waiting = olo_kit::words::tr("Waiting for the network");
+        assert!(crate::projects::test_host::shows(&window, waiting), "the host has no network");
+        assert!(!crate::projects::test_host::shows(&window, olo_kit::words::tr("Asking the host for its projects.")));
+        olo_kit::lint::settle(&dialog);
+        let nodes = olo_kit::lint::nodes(&dialog);
+        let row = nodes.iter().filter_map(|n| n.name.as_deref()).find(|name| name.contains("dana@build.invalid")).expect("the Build row");
+        assert!(row.contains(waiting), "{row}");
+        dialog.close();
+        ask(&window, |app, cx| app.command("helm", cx));
+        for tiles in [false, true] {
+            ask(&window, move |app, cx| app.message(Msg::Helm(helm::Message::Tiles(tiles)), cx));
+            olo_kit::lint::settle(&window);
+            assert!(!crate::projects::test_host::shows(&window, olo_kit::words::tr("Checking hosts…")), "Helm is idle while offline");
+            assert!(crate::projects::test_host::shows(&window, waiting));
+        }
         window.close();
     }
 
