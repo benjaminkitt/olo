@@ -324,7 +324,10 @@ mod tests {
         Some(u32::from_le_bytes(number))
     }
 
-    // A copy of Browser that opens its first page.
+    // Each handoff test runs alone. When another test spawns a child,
+    // that child can hold the previous copy's lock between fork and exec,
+    // even with close-on-exec set. Dropping our file must release the last
+    // handle before we check the value shown in Preferences.
     fn copy(path: &Path, mib: u32) -> Reading {
         let reading = Reading { path: path.into(), mib, held: Mutex::default() };
         reading.publish();
@@ -333,6 +336,9 @@ mod tests {
 
     #[test]
     fn the_next_engine_recovers_a_page_limit_handoff_missed_while_watches_were_refused() {
+        if olo_kit::lint::own_program("memory::tests::the_next_engine_recovers_a_page_limit_handoff_missed_while_watches_were_refused").is_some() {
+            return;
+        }
         use std::os::unix::fs::PermissionsExt;
         if rustix::process::geteuid().is_root() {
             // Root can watch a folder with mode 000.
@@ -356,7 +362,12 @@ mod tests {
         // without another engine startup.
         let older = write(&path, 2048).unwrap();
         assert_eq!(shown(&path), Some(2048));
+        // An inherited handle keeps the reading live until the child
+        // starts its program. The last close must wake this Browser.
+        let inherited = older.try_clone().unwrap();
         drop(older);
+        assert_eq!(shown(&path), Some(2048));
+        drop(inherited);
         let deadline = std::time::Instant::now() + olo_kit::lint::HANG_GUARD;
         while shown(&path) != Some(1024) {
             assert!(std::time::Instant::now() < deadline, "Preferences did not get the page limit after the older Browser quit");
@@ -367,6 +378,9 @@ mod tests {
     /// Two copies of Browser run on one display. The preference changed between their launches.
     #[test]
     fn a_second_copy_of_browser_leaves_the_first_copys_limit_for_preferences() {
+        if olo_kit::lint::own_program("memory::tests::a_second_copy_of_browser_leaves_the_first_copys_limit_for_preferences").is_some() {
+            return;
+        }
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("browser.limit");
         let first = copy(&path, 512);
