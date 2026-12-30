@@ -321,6 +321,7 @@ fn names(cli: CliKind, store: &Store, record: &Path, id: &str) -> Names {
             Err(_) => return Names::Refused("its record couldn’t be read".into()),
         },
         CliKind::Antigravity => match agy_folders(record, &store.scratch) {
+            Ok(folders) if folders.is_empty() => return Names::Refused("its record names no folder".into()),
             Ok(folders) => folders,
             Err(why) => return Names::Refused(format!("its database couldn’t be read ({why})")),
         },
@@ -398,8 +399,7 @@ pub(crate) fn pi_line(header: &[u8]) -> Option<(String, PathBuf)> {
 
 /// The same folder: as written, or once links are followed where both are there.
 pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
-    let trim = |p: &Path| PathBuf::from(p.to_string_lossy().trim_end_matches('/'));
-    trim(a) == trim(b) || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+    a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// When process `pid` began, on the wall clock: its start in `/proc/PID/stat` (ticks since
@@ -1149,8 +1149,7 @@ fn uri_path(uri: &str) -> Option<PathBuf> {
         out.push(bytes[i]);
         i += 1;
     }
-    let path = PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(out));
-    Some(PathBuf::from(path.to_string_lossy().trim_end_matches('/')))
+    Some(PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(out)))
 }
 
 impl Store {
@@ -1757,6 +1756,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn antigravity_workspace_names_do_not_merge_at_a_non_utf8_byte() {
+        use std::os::unix::fs::symlink;
+
+        let base = scratch_dir();
+        let original = base.join(OsStr::from_bytes(b"site-\xff"));
+        let other = base.join("site-\u{fffd}");
+        let alias = base.join("alias");
+        fs::create_dir(&original).unwrap();
+        fs::create_dir(&other).unwrap();
+        symlink(&original, &alias).unwrap();
+        let store = Store::of(&base.join("home"), other.to_str().unwrap(), &BTreeMap::new(), &base.join("reads"));
+        // The database stores this path as a percent-encoded file URI.
+        agy_conversation(&store.agy(), "c-1", &[&base.join("site-%FF/")], &base.join("stage"));
+        let check = |path: &Path| owner(CliKind::Antigravity, &store, path.to_str().unwrap(), "c-1");
+        assert_eq!(check(&other), Owner::Another { record: store.agy_db("c-1"), folders: vec![original] });
+        assert_eq!(check(&alias), Owner::Its);
+    }
+
+    #[test]
     fn an_antigravity_import_keeps_the_workspace_recorded_in_the_database() {
         let base = scratch_dir();
         let (home, work) = (base.join("source"), base.join("work"));
@@ -1790,6 +1808,19 @@ pub(crate) mod tests {
         let first = samples.remove(0);
         samples.sort();
         println!("agy db={} first={first:?} warm_p50={:?} warm_p95={:?}", fs::metadata(&db).unwrap().len(), samples[9], samples[18]);
+    }
+
+    #[test]
+    fn an_empty_antigravity_record_cannot_use_the_missing_record_fallback() {
+        let base = scratch_dir();
+        let work = base.join("site");
+        let cwd = work.to_str().unwrap();
+        let store = Store::of(&base.join("home"), cwd, &BTreeMap::new(), &base.join("reads"));
+        let check = || owner(CliKind::Antigravity, &store, cwd, "c-1");
+        assert!(matches!(check(), Owner::Unknown { record: None, refused: false, .. }));
+        agy_conversation(&store.agy(), "c-1", &[], &base.join("stage"));
+        assert!(matches!(check(), Owner::Unknown { record: Some(_), refused: true, .. }));
+        assert!(store.agy_db("c-1").is_file());
     }
 
     #[test]

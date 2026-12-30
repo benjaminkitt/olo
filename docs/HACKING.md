@@ -54687,7 +54687,11 @@ first, and from its screen where it says nothing:
   first. Found under another project alone, it is that one's.
   When Armada can resume by ID without a local record, it tells the
   project that it couldn't verify the folder. A managed account
-  requires a verified record.
+  requires a verified record. If an Antigravity record exists but
+  names no folder, Armada keeps the conversation ID and refuses
+  to resume until it can verify the record. It compares the paths
+  as filesystem names. Two different byte sequences can look the
+  same when displayed as text.
 
 ### Messages by the harness's own roads (ARMADA-HOST-1 D, 2026-12-08)
 

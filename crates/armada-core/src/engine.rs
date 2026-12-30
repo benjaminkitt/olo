@@ -31065,6 +31065,13 @@ exec cat > "$PWD/keys""#;
             assert_eq!(saved.lineage.conversation_id.or(saved.manifest.conversation_id).as_deref(), Some(id));
             std::fs::rename(&original, file).unwrap();
         }
+        // A valid database with no workspace is still an existing record.
+        crate::conversations::tests::agy_conversation(&store.agy(), id, &[], &dir.join("stage"));
+        let answer = start();
+        assert_eq!(answer.error_code.as_deref(), Some("not_its_conversation"), "{:?}", answer.error);
+        assert!(!argv.exists());
+        let saved = eng.db.get_agent("site", "lead").unwrap();
+        assert_eq!(saved.lineage.conversation_id.or(saved.manifest.conversation_id).as_deref(), Some(id));
         // A genuinely absent record keeps the existing resume policy.
         std::fs::remove_file(wal).unwrap();
         std::fs::remove_file(db).unwrap();
