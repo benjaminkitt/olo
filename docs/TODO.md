@@ -19665,7 +19665,25 @@ spaces when another filter changes. Four tests, each failing on main
   - Decide how Lock should start when PAM asks for a code first,
     and how Greeter should count security-key touches with several
     users.
-- **P3 · Preferences, Passwords, `olo-op`, Tracker, Deskbar, Notifications, Telegram, AirPlay/Cast, Screenshot, Viewer, Doctor, Supervisor, and Agent Screens follow-ups:** (a) Preferences: decide whether Screen Saver and Power should offer five-second steps for turning off the display. Both save whole minutes. The lock delay already accepts seconds. (c) Tracker. Decide how to place a group of desktop icons when the whole group cannot move by the same offset. (d) AirPods, AirPlay and Cast. Check the wear sensor with two players and Bluetooth AVRCP Pause enabled. Decide whether the desktop should also warn when an older AirPlay receiver gets video without AAC sound. (e) Video design. Decide whether Trim and Export should write a leading empty edit to preserve a delay before the first picture or sound. (f) Doctor, Supervisor, Crash, Agent Screens: Doctor `pqc.rs` native LUKS header inspection (`cryptsetup`); Supervisor alerts for processes that have exited (for design); Agent Screens cleanup. Use `style::warning_text(&p)` for the two compact warning labels in `crates/screen-pane/src/pane.rs`. Both already compute the same color.
+- **P3 · Remaining desktop checks and decisions**
+  - **Preferences.** Decide whether Screen Saver and Power should
+    offer five-second steps for turning off the display. They save
+    whole minutes. The lock delay already accepts seconds.
+  - **Tracker.** Decide how to place a group of desktop icons when
+    the whole group cannot move by the same offset.
+  - **AirPods.** Check the wear sensor with two media players and
+    Bluetooth AVRCP Pause enabled.
+  - **AirPlay.** Decide whether the desktop should warn when an
+    older receiver plays video without AAC sound.
+  - **Video.** Decide whether Trim and Export should write a leading
+    empty edit to preserve a delay before the first picture or sound.
+  - **Doctor.** Read LUKS headers natively in `apps/doctor/src/pqc.rs`.
+    The live check still runs `cryptsetup status`.
+  - **Supervisor.** Decide what an alert should show if the process
+    has already exited.
+  - **Agent Screens.** Use `style::warning_text(&p)` for the two compact
+    warnings in `crates/screen-pane/src/pane.rs`. They already use the
+    same color.
 - **Armada Activity (P3).** Decide whether When should keep
   sorting by event order if the host clock moves back.
 - **Older Armada history (P3).** Decide which agents may read
@@ -19767,6 +19785,11 @@ spaces when another filter changes. Four tests, each failing on main
     separate decision. The current service checks the sender.
   - Review the older `move-inhibit.patch` with the account move
     proposal and `words.patch` with the Auto Approve naming choice.
+
+- **Rex tab and status bar spacing.** The Kit leaves ten points
+  before the first tab and centers a two-line groove in a six-point
+  separator. Decide whether Rex should align the first tab with
+  its pane and join the sidebar edge to the groove.
 
 - **Rex Host, Account and Server design choices** (November 24 to 27).
   - Consider “Set Up 5 Items”, one position for Check Again and a
@@ -20352,42 +20375,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **Seven ignored-live Chrome tests in
   `apps/screen/tests/screens_state_isolation.rs` run in no lane** (they
   need `OLO_TEST_SCREEN_BUNDLE` and `OLO_TEST_CHROME`).
-- **Finish checking private test folders (2026-12-12 survey).** The
-  original scan at `f9d4ee1e5` counted 441 sites in 69 packages and 98
-  files in `tools/dev`. The counts below describe that scan. Two
-  agents can have the same PID. A test must never reuse or remove
-  another test's folder. Give each test a folder on disk under
-  `TMPDIR`, falling back to `/var/tmp`. Keep `OLO_ARMADAD_TEST_TMPDIR`,
-  `OLO_REX_TEST_DIR` and `OLO_TEST_ROOT`, the second filesystem where
-  needed, and tests of sparse files, hard links and extended attributes.
-  Leave room for Unix sockets (107 bytes, including the 59 or 81
-  bytes Armada can add). Preserve guest paths and simulated paths
-  that are part of the test data. Run `tools/dev/stay-home` for each
-  group before and after its changes. Include the populated-home
-  check and confirm the programs actually ran.
-  1. Armada: `olo-armada`, `olo-armadad`, `olo-armada-core`,
-     `olo-armada-proto`, `olo-armada-pty` (27 places).
-  2. The Token Pool and secrets: `olo-token-pool`, `olo-pool`,
-     `olo-passwords`, `olo-secrets`, `olo-pam-keyring` (46).
-  3. Rex's link: `olo-rex-link` (63).
-  4. The rest of Rex: `olo-rex`, `olo-rex-client`, `olo-rex-sync` (64).
-  5. Screens: `olo-screen-pane`, `olo-screen`, `olo-screen-codec`,
-     `olo-screenshot`, `olo-agent-context` (52).
-  6. Files: `olo-tracker`, `olo-files`, `olo-folder-view`,
-     `olo-archive`, `olo-diskbackup`, `olo-diskbackup-app`,
-     `olo-disk-usage`, `olo-release`, `olo-kache` (49).
-  7. The kits and the session: `olo-kit`, `olo-kit-base`, `olo-xdg`,
-     `olo-protocol`, `app_server`, `olo-session`, `olo-crash`,
-     `olo-greet`, `olo-login` (28).
-  8. Doctor and the small system tools: `olo-doctor`, `olo-logs`,
-     `olo-deskbar`, `olo-supervisor`, `olo-kmod`, `olo-bbr3`,
-     `olo-ec-storm`, `olo-fans`, `olo-gpu-memory`, `olo-gpu-pages`,
-     `olo-wifi-heal`, `olo-chime`, `olo-chime-player` (40).
-  9. Apps and media: `olo-video`, `olo-airplay`, `olo-notifications`,
-     `olo-chrome`, `olo-phone`, `olo-mail`, `olo-mail-app`,
-     `olo-calendar`, `olo-fastmail`, `olo-terminal`, `olo-preferences`,
-     `olo-viewer`, `olo-images`, `olo-fakesound`, `olo-todo`,
-     `olo-palm`, `olo-watch`, `olo-appimage` (66).
 - **Vault and face unlock installation decisions from December 11
   and 12.** Include the Vault service in the host update so the
   Vault tab doesn’t offer a second update. Decide how the face unlock installer
@@ -22109,57 +22096,63 @@ spaces when another filter changes. Four tests, each failing on main
     cleanup, stale settings on resume and rules that accepted more
     shell arguments than intended. Those findings concerned the
     retired launcher.
-- **Kit and chrome polish (Wave 1A), non-critical follow-ups (Round 3 reviews `astra-21f7015ac2` and Opus's `kit-chrome-polish/shots/round3/opus-look.md`, 2026-11-29; the lead set these aside for after landing; reviewers' words):**
-  - *Found by the builder's final pass, not changed (its report, 2026-11-29):*
-    - Review the proposed text buttons in Backup, Doctor, Calendar
-      and Weather.
-  - *Vertical rhythm round text-only rows (Opus #9, `crates/kit/examples/polish.rs` and the kit's spacing for text rows):* "Pick one section gap, ≈15pt from ink to ink, and use it above and below Reset, the legend and each progress group. That trims ≈1–8pt from the current gaps. Bring the bottom inset down to 17pt to match the sides."
-  - *Kache's window count (Opus #10).* The menu note now uses the
-    smaller secondary text. Decide whether to put “2 windows” beside
-    Kache or give it a shorter caption row underneath.
-  - *One grid for the glyph buttons' marks (Opus #12, `crates/kit/src/style.rs` `plus_mark`, `close_mark`, `split_mark`):* "Draw all three on one grid with a 1pt stroke: + at 9pt, × at 8pt (diagonals read larger), panel glyph at 10×8pt."
+- **Kit and window controls, design choices from November 29**
+  (Wave 1A, `astra-21f7015ac2`, Opus Round 3).
+  - Consider text buttons for actions in Doctor, Calendar and Weather.
+    Backup now has one Select all checkbox for each list.
+  - In `crates/kit/examples/polish.rs`, review a 15-point gap between
+    the text groups around Reset, the legend and progress bars, with
+    17 points below the last group.
+  - In the Kit’s menu example, decide whether to put “2 windows”
+    beside Kache or on a shorter row below it.
+  - Consider a common one-point stroke for the plus, close and split
+    marks, at 9, 8 and 10 × 8 points respectively.
 - **Website on phones, left by its fix (`website-mobile-qa`, 2026-11-29; the builder's and the Round 2 looks' words):**
   - *320 points:* "DeskCalc can't have blue beside it at its own size": the window is 288 points with its frames and DeskCalc 276 at its own size, so a point a side is all there is without resampling it.
   - *Opus Round 2, outside that pass:* #4 "the hero's Install button as the default", #9 "light guide bars", #10 "p-23's accent outline, p-7's callout style", #11 "the figure viewer's black", #12 "320 Look swatches", #13 "Apps label rows", #14b "About's mono note", #15 "About's last button at 1280", #16 "568 × 320 Deskbar width", #21 "swatch strips, keycap parentheses, well captions".
   - *From a later look at the final Looks sheet (Opus 5.5 xhigh, a trial of the look, 2026-11-29), to check:* "Under the icon grid, 'Classic. After BeOS: glossy, bright and / friendly.' leaves 'friendly.' alone on the second line"; "The intro says 'in light, dark and night' but the closing paragraph says 'light, dark, and night'. Pick one"; "'Preferences' label almost touches the icon card's left border".
 - **Website User's Guide non-critical follow-ups (Round 3 reviews `astra-d39e272f71`, `opus-shots-manual-r3-curated`, 2026-11-28):**
   - *Screenshot recaptures outside `website/` (`tools/dev/readme-shots`):* (1) Recapture Figure 2-2 (`Viewer`) showing `Poster.jpg` framed whole and centred. (2) Spread the synthetic Home folder sizes in Figure 2-3 (`DiskUsage`, currently `.local` = 408 of 417 MB) so five or six colour wedges show. (3) Recapture the `DiskUsage` and `Tracker` lightbox plates with their yellow window tabs included, and size `Tracker`'s plate window to its contents (~240 pt height). (4) Give Figure 3-3's live view a larger crop so StyledEdit's text is legible.
-- **QA core fixes, out-of-scope follow-ups (Round 1 reviews `astra-715c0e8140`, `agyrev-0d0ce92e6c`, Opus and Gemini looks at `shots-qacore-r1`, 2026-11-28; reviewers' words):**
-  - *One inline error look (Opus #3):* "Define one inline error style: text in the error colour … after a 12pt version of Olo's warning triangle. Clear it as soon as the input changes." Find, Viewer and DeskCalc now say theirs in the error ink, each its own way; a kit widget with the triangle is to do, and Phone's "Bluetooth isn’t running…" (Opus #13) to move to it.
-  - *DeskCalc's line while typing (Opus #2).* Consider an ellipsis
-    at the left of a long expression and clipping only between
-    characters. While you type, the field scrolls with the caret.
-  - *DeskCalc keypad (Opus #17):* swap C and = as the review asks.
-  - *Preferences hub icons (Opus #9):* "Rex with its own non-monitor silhouette; AirPlay as a screen with broadcast rings; Deskbar as the panel itself: the blue-grey bar with the logo row and two app rows."
-  - *Terminal Preferences (Opus #7, NEON-01):* "window much bigger than its content, and walls of grey prose".
-  - *Display at 2× (Opus #13, besides the room beside Deskbar):* "ragged pop-ups, a dead end, and copy".
-  - *Backup (Opus #10):* "web links in a desktop panel, and Import in the wrong order".
-  - *Broken-link alert (Opus #12):* "only one way out": a way to the link in Tracker, or to remove it, beside OK.
-  - *Deskbar tray (Opus #14):* "mixed icon styles".
-  - *StyledEdit toolbar (Opus #18):* the B, I and U buttons' icons.
-  - *Round 2 looks, broader or not of this change (Opus `opus-shots-qacore-r2` and Astra `astra-9f8d15708b`, 2026-11-28; their words):*
-    - Emoji Picker (Opus #6): "Draw the nine tabs as Olo's own 16 pt category icons and use them in both modes"; "Without the colour font, show Flags disabled (40% opacity) instead of removing it"; "scale every monochrome glyph to a common 20 pt box"; "Leave out characters the monochrome emoji font doesn't have, rather than letting a text font stand in." (Done: plain tab symbols by group, single glyphs only, no swatches.)
-    - Terminal Preferences (Opus #8): "Move Keep It Going into its own box at the bottom of the right column"; "Set descriptions at 11 pt on a 15 pt line, in the secondary-text grey"; "Size the window to the taller column, plus 16 pt, plus the button row"; "Indent "Open Olo Doctor…" to 541"; "Use the UI font in both text fields."
-    - Viewer, tiny image (Opus #9): "Open images smaller than 64 pt at the largest whole-number zoom that fits in 128 pt, with nearest-neighbour scaling"; "Add a caption 8 pt below: "16 × 16 pixels · 800%"".
-    - Consider putting the Backup icon above the instructions in
-      the empty Import list (Opus #10).
-    - Emoji search field and grid (Opus #11, #12): "use the 12 pt system plain size in a 22 pt field"; "Add 6 pt padding inside the well and use 37 pt cells", "the standard 14 pt Olo vertical scroll bar", "Align the header's left edge with the glyphs in column 1", "Make the well's height exactly the header plus whole rows."
-    - Date & Time, light (Opus #13): "use the same light selection colour as the Hub and the emoji grid. When the list has focus, use accent blue with white text, as menus do."
-    - Preferences Hub icons (Opus #15): "Redraw Keyboard in a ¾ isometric view", "Redraw Phone at an angle", "Fatten Power and AI", "Give Rex its own silhouette and colour."
-    - DeskCalc (Opus #16): "At rest, show "0" right-aligned on the result line"; "Draw the operator glyphs about 1.3× the digit size."
-    - Tracker, small window (Opus #17): "When only one column fits, let it fill the width with its scroll bar flush right"; "Hide the horizontal scroll bar until a second column opens"; "a minimum window height that shows at least 6 rows".
-    - Deskbar (Opus #18, #19): menu shortcuts "with no spaces: "⌥⌘Space", "⌘F3", "⌃⌘Q"" and U+2303 for Control, a separator before "Lock Screen"; the tray's four icons "as 16 pt Olo isometric icons".
-    - Small items (Opus #20): "Keyboard Shortcuts" needs its "…"; Display's four pop-ups "all four 112 pt"; Date & Time's 28-pt tab inset to 12; a web-document icon for .html; tone hands "16 pt glyphs in 22 pt squares, on a sunken white strip".
-    - Consider showing a card for an unreadable PDF in Viewer, as
-      for a damaged picture. It could include the icon, filename,
-      reason and Show in Tracker.
-    - Consider using `icons::headroom` to center Quick Look cards
-      according to the visible art. Viewer reserves 9.5 of 96 points
-      above its picture icon.
-    - Tracker's window: "review near-edge: “View” (x 89) and “/var/tmp/…” under it (x 90) almost line up on the left" (the menu bar's View and the path field's text; at 1× and 2×, in Round 2's runs too).
-    - Preferences' Themes on a screen under the smallest (1440 × 900 at 2×, 534 pt across): a fixed 824-pt panel, it scrolls across as Display and Backup did; it could lay its list over its preview there the same way (`Panel::least_width`). There the lint has "review off-centre in Themes: an icon sits 5 px high in its 66-px band": the preview's mini window, wide enough for a band only in a window under about 675 pt, its folder stood over its label's bar (an illustration; marking the preview `review::unrecorded`, or the bar as its label, would say so).
-    - The tiled lint of every app on a screen under the smallest (1440 × 900 at 2×, 720 × 450 points; 2026-11-28, none of them this change's): tile-fit for every app whose least is over a third's or a quarter's tile there (Activity, Calendar, Disk Usage, Doctor, Kache, Log Viewer, OS Updates, Passwords, Phone, Rex, Telegram, To-Do, Token Pool, Weather, besides Tracker's, StyledEdit's and Viewer's noted above); and at their least sizes there, Token Pool ("overflow", "text-outside": “Remove Host…”, “5 configured ·” and the Activity chart's times; "collapsed"), OS Updates ("overlap: ComboBox “Chosen” and Button “Scroll Right”", “Update” and “Installed” over Button “Update 21”, "collapsed") and Log Viewer ("overlap", "crowded-lines"). On the smallest screen all have 0 errors; its review notes are Calendar's near-levels and cramped month cells, Token Pool's uneven Machines rows, Weather's cramped “Freezing”, Rex's “14 files to copy” near-edge, Disk Usage's and Phone's near-levels.
-  - *Tiling on 1440 × 900 at 2× (720 × 450 points, under the smallest screen; `ui-lint --tiles --screens 1440x900@2`, least sizes as before this change):* "error tile-fit in Home: its least size, 250 × 191, is more than a vertical third's tile, 235 × 434 (2×)" and a horizontal third's (704 × 145); StyledEdit's 290 × 211 the same two; Viewer's 370 × 251 more than a vertical half's (352 × 434), a horizontal half's (704 × 217), a quarter's (352 × 217) and both thirds'. On the smallest screen (2560 × 1600 at 2×) all fit: 0 errors.
+- **Core app review from November 28** (`astra-715c0e8140`,
+  `agyrev-0d0ce92e6c`, `opus-shots-qacore-r2`, `astra-9f8d15708b`).
+  - **Token Manager windows overlap in horizontal thirds at
+    1280 × 800.** With grouping off, three demo windows placed
+    individually were each 261 points tall. The bottom one
+    overlapped the middle one by three points in both orders.
+    A joint arrangement refused to fit all three. Check the
+    default eight-point gaps and both placement orders.
+  - **Smaller screens.** The old tile failures were at 1440 × 900
+    pixels at 2×, or 720 × 450 points. Supporting that size would
+    go below Olo’s 1280 × 800-point minimum. That run also found
+    layout errors in Token Pool, OS Updates and Log Viewer.
+    Themes now puts its list above the preview at narrow widths.
+  - **Controls and messages.** Consider a shared inline error with
+    a 12-point warning triangle that clears when the input changes.
+    Include Phone’s Bluetooth warning. Consider adding Show in Tracker
+    or Remove to the broken-link alert, and a card with the filename,
+    reason and Show in Tracker for an unreadable PDF.
+  - **Preferences.** Review Display’s wording, Date & Time’s focused
+    selection colors and tab inset, and Terminal’s common page height.
+    Consider a separate box for Keep It Going and the Backup icon
+    above the empty Import instructions. The AI icon proposal remains
+    in the Preferences review.
+  - **DeskCalc.** Consider a leading ellipsis and clipping between
+    characters while typing, swapping C and =, showing 0 at rest and
+    enlarging the operators.
+  - **Viewer.** For images under 64 points, consider the largest
+    whole-number zoom that fits in 128 points, nearest-neighbor
+    scaling and a size and zoom caption.
+  - **Emoji Picker.** Review 16-point category icons, disabling Flags
+    when there is no color font and limiting the grid to available
+    monochrome glyphs. Consider 20-point glyphs, 37-point cells,
+    whole rows, a 22-point search field and a strip of tone buttons.
+  - **Tracker and Quick Look.** Review letting one column fill the
+    window, hiding horizontal scrolling until the next column, a
+    six-row minimum and the alignment of View with the path. Consider
+    using `icons::headroom` to center Quick Look’s artwork.
+  - **Other details.** Review Deskbar’s 16-point tray icons, shortcut spacing
+    and separator before Lock Screen, StyledEdit’s bold, italic and
+    underline marks and a web-page icon for HTML files.
 - **Screenshot files opened by another program (P3).** An external
   Open handler or an app receiving a URI through paste or drag can
   read a replacement at the same path. Decide how a recipient can
@@ -23338,13 +23331,6 @@ spaces when another filter changes. Four tests, each failing on main
     agent settings whose hooks or status lines name a program
     missing on the destination. Check Token Manager during install,
     after a failed install and with an older version on the host.
-  - **Other window checks.** Compare alert spacing and icon tops,
-    faint dividers, the bottom of a list and empty status bars in
-    light and dark. Check the selected tab when a menu is open,
-    the first tab's alignment with its pane, path shortening and
-    keyboard focus on lists.
-    Check the divider above the status bar and the shift in the
-    connection indicator from 9 to 10 seconds.
   - **Upstream Rex client selection.** Rex 1.0.1 (API 31) listed
     one connected app and two lost apps in a private session.
     `rex do` counted all three and reported an ambiguous target.
@@ -32012,6 +31998,43 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Rex alert spacing, list focus and progress bars.**~~ The two
+  Add Host alerts align their titles and explanations. Their icons
+  start within two device pixels of each other. In Ports, Down
+  selects the next row. Clicking the Port field moves focus
+  there and keeps the row selected. The list keeps its bottom
+  edge and disables both scroll arrows when all rows fit. Move
+  Account shows the full progress frame at 0% of a known total.
+- ~~**Rex tab menus.**~~ Rex outlines the tab whose menu is open
+  and leaves the current tab selected. On both the top and side
+  strips, the menu enables the move that applies to that tab.
+  Escape closes the menu and clears the outline.
+- ~~**Rex pane titles and status bar.**~~ Rex shortens a long path
+  in the middle. A program title that looks like a path still
+  shortens at the end. In a German demo at 410 points, the folder
+  `rex` and terminal size fit in either order. Home and root stayed
+  `~` and `/`. At 380 points the status bar kept `49 × 16` when
+  the two fields could not fit. Agents could read the full text.
+  The connection light held its position at 9 and 10 seconds
+  in English and German. Checked light, dark and night
+  at five scales from 1× to 2×.
+- ~~**Private test folders in the December 12 survey.**~~ All
+  68 remaining Rust packages passed the populated-home checks
+  in `tools/dev/stay-home`. Preview was already checked. The
+  runs included Disk Backup’s host service and Rex Link’s optional
+  features. The earlier review covered the 98 paths in `tools/dev`.
+  Ignored tests and programs with no active cases are excluded
+  from the passing test counts.
+  - Phone publishes conversation updates in a private runtime
+    folder. Supervisor leaves the session folder alone when it
+    has no power budget to manage.
+  - Agent Screen tests listen in the screen registry’s folder.
+    The screen scratch check works whether the system or the
+    test user owns the parent directory.
+  - Deskbar’s startup check waits on the worker that reads a
+    regular settings file. AirPlay’s stop test answers a poll
+    while shutdown is in progress and checks the stop reply.
 
 - ~~**Viewer’s File menu at rest.**~~ On a headless desktop rendered
   in software, app_server still checks for callbacks and timed
