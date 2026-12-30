@@ -22,6 +22,9 @@ use std::{
 
 use olo_images::{av1, hevc, vp9};
 
+#[cfg(feature = "kit")]
+mod drivers;
+
 use crate::{
     Bitmap, audio,
     input::{Input, ReadSeek},
@@ -380,6 +383,10 @@ impl Video {
         #[cfg(not(feature = "gpu"))]
         let yuv = None;
         let shared = Arc::new((Mutex::new(Shared { eof: !opts.picture, bgra: opts.bgra, yuv, device: opts.device, ..Default::default() }), Condvar::new()));
+        #[cfg(feature = "kit")]
+        if opts.picture && yuv.is_some() {
+            drivers::prepare(&shared);
+        }
         let (i, s) = (input.clone(), shared.clone());
         let playing = opts.playing;
         let worker = opts
@@ -1048,7 +1055,7 @@ impl Decoder {
             let (intel, nvidia) = match device {
                 Device::Nvidia => (false, true),
                 Device::Intel => (true, false),
-                Device::Automatic => (va.is_some(), va.is_none() && olo_video::nvdec::available() && (video.nvidia_on_battery || !olo_video::on_battery())),
+                Device::Automatic => (va.is_some(), planes && va.is_none() && olo_video::nvdec::available() && (video.nvidia_on_battery || !olo_video::on_battery())),
                 Device::Processor | Device::Default => (false, false),
             };
             if intel && let Some(c) = va {
@@ -1124,8 +1131,19 @@ fn next_time(times: &mut Pending, pts: Option<i64>) -> Option<(i64, i64)> {
     (!hidden).then_some((t, d))
 }
 
-fn decode(input: &Input, shared: &(Mutex<Shared>, Condvar)) -> Result<(), String> {
-    decode_stream(open(input)?, shared, &input.name, None)
+fn decode(input: &Input, shared: &Arc<(Mutex<Shared>, Condvar)>) -> Result<(), String> {
+    if shared.0.lock().unwrap().stop {
+        return Ok(());
+    }
+    let demux = open(input)?;
+    #[cfg(feature = "kit")]
+    let _driver = if shared.0.lock().unwrap().yuv.is_some() {
+        let Some(worker) = drivers::Playing::begin(shared) else { return Ok(()) };
+        Some(worker)
+    } else {
+        None
+    };
+    decode_stream(demux, shared, &input.name, None)
 }
 
 fn decode_stream(mut demux: Box<dyn Demux>, shared: &(Mutex<Shared>, Condvar), _name: &str, one: Option<&AtomicBool>) -> Result<(), String> {
@@ -1133,13 +1151,22 @@ fn decode_stream(mut demux: Box<dyn Demux>, shared: &(Mutex<Shared>, Condvar), _
     let codec = demux.codec();
     let (device, planes) = {
         let sh = m.lock().unwrap();
+        if sh.stop || one.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
+            return Ok(());
+        }
         (sh.device, sh.yuv.is_some())
     };
     let (mut dec, decoding) = Decoder::on(device, planes, codec, demux.as_ref())?;
+    // Probing the other drivers can also take time. Keep the lock free
+    // for the window to stop playback or take its next picture.
+    if m.lock().unwrap().stop {
+        return Ok(());
+    }
+    let decoders = Decoders::of(planes, codec);
     {
         let mut sh = m.lock().unwrap();
         sh.decoding = decoding;
-        sh.decoders = Decoders::of(planes, codec);
+        sh.decoders = decoders;
     }
     #[cfg(feature = "gpu")]
     let mut nv_out: Vec<olo_video::nvdec::Picture> = Vec::new();
@@ -2246,6 +2273,51 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(15), "waiting for the short clip");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[cfg(feature = "kit")]
+    #[test]
+    fn quit_releases_a_paused_video_before_driver_teardown() {
+        if !olo_kit::lint::own_program_in_own_state(std::thread::current().name().unwrap(), |_| {}) {
+            return;
+        }
+        let ended = olo_kit::lint::program_that_ends(|_| olo_kit::stay_resident());
+        check_paused_video_release(|| {
+            olo_kit::quit();
+            ended.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        });
+    }
+
+    #[cfg(feature = "kit")]
+    #[test]
+    fn resident_window_tests_release_their_players_and_can_start_another() {
+        for _ in 0..2 {
+            let lint = olo_kit::lint::Lint::new();
+            check_paused_video_release(|| drop(lint));
+        }
+    }
+
+    #[cfg(feature = "kit")]
+    fn check_paused_video_release(end: impl FnOnce()) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paused.mp4");
+        edit_fragment_pairs(&path, 500, 0);
+        let readers = Arc::new(Mutex::new(Vec::new()));
+        let opened = readers.clone();
+        let input = Input::new("mp4", "paused.mp4", move || {
+            let bytes = Arc::<[u8]>::from(std::fs::read(&path)?);
+            let size = bytes.len() as u64;
+            opened.lock().unwrap().push(Arc::downgrade(&bytes));
+            Ok((Box::new(std::io::Cursor::new(bytes)), size))
+        });
+        let in_use = || readers.lock().unwrap().iter().any(|reader| reader.strong_count() != 0);
+        let video = Video::start_with(&input, 0.5, Options { playing: false, picture: true, sound: false, bgra: true, yuv: true, device: Device::Automatic });
+        wait_for_eof(&video);
+        assert!(in_use(), "the paused player must still be able to seek");
+        // Quit can reach the app before the window drops its player.
+        end();
+        assert!(!in_use(), "the application returned with the decoder still running");
+        drop(video);
     }
 
     #[test]

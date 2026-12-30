@@ -374,8 +374,10 @@ impl FileWatch {
         self.files.put(&self.worker, files, |worker, files| {
             let mut paths = files.clone();
             paths.extend(files.iter().filter_map(|p| p.parent().map(Path::to_path_buf)));
+            // Watch tests pause on the folder. Leave a pause on the file
+            // for the worker that checks which recording it opened.
             #[cfg(test)]
-            for path in &paths {
+            for path in paths.difference(&files) {
                 key_tests::answers(path);
             }
             if let Some(watch) = worker.state::<olo_kit::watch::Watch>() {

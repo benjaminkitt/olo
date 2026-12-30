@@ -10537,3 +10537,18 @@ On a second build of the same Ladybird pin in a different directory,
 a cached Rust helper looked for the IPC generator in the first checkout.
 The helper now reads `LADYBIRD_SOURCE_DIR` when it runs. Test a pin
 change with a second source directory and the same build cache.
+
+## When a Viewer test reports success and crashes on exit (2026-12-30)
+
+Check the child process's exit status. In one core dump, the main
+thread was freeing the Intel driver in `_dl_fini` while a video worker
+was in `vaInitialize`. In a second, `vaInitialize` crashed while an
+`atexit` handler was already waiting for the worker. Stop playback
+at the end of the program's looper and at the end of each resident
+lint. Keep driver setup and probing outside the playback lock so the
+window can close while the driver starts.
+
+When repeating an exported Viewer test away from its build folder,
+point `OLO_DATA` to the checkout's `data` directory. Otherwise an older
+installed catalog can leave the playback controls translated and the
+new trim controls in English.

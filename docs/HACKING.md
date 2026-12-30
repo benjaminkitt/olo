@@ -12871,6 +12871,16 @@ without that, for a test of what an app does as its last window closes.
 `proxy()`. In the lint's own program such a message is dropped. A
 program runs once in a process, so such a test runs itself again as a
 child process.
+
+When a window starts a worker that uses a native driver, register its
+shutdown with `olo_kit::on_looper_exit` before starting the worker. The
+resident lint never reaches that hook. Register the worker there too
+with `olo_kit::on_lint_end(stop, wait)`. Dropping the `Lint` guard calls
+all the stops first. Each wait gets the same start time so the workers
+share one deadline. If a window is still closing after the guard has
+gone, registration stops that work immediately. Outside the resident
+lint this hook does nothing. See `crates/preview/src/video/drivers.rs`.
+
 `crates/kit/tests/lint.rs` lints the kit's own form (and checks that
 every look and scale was drawn), Terminal's tab strip, and that `Due`
 wakes its view once. Each

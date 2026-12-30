@@ -48,6 +48,11 @@ pub mod keys;
 pub mod links;
 #[cfg(feature = "lint")]
 pub mod lint;
+#[cfg(feature = "lint")]
+pub use lint::on_lint_end;
+#[cfg(not(feature = "lint"))]
+#[doc(hidden)]
+pub fn on_lint_end(_stop: impl FnOnce() + Send + 'static, _wait: impl FnOnce(std::time::Instant) + Send + 'static) {}
 mod lock;
 pub mod look;
 pub mod menu;

@@ -86,7 +86,7 @@ fn screenshot_edit_checks_the_movie_it_opens_after_the_lookup() {
     let second = launch(&movie);
     asked();
     std::fs::rename(&replacement, &movie).unwrap();
-    drop(answer);
+    answer.send(()).expect("the lookup stopped waiting before the replacement");
     // Read the result in the same frame. The folder watch can start
     // another load as soon as this one finishes.
     let (send, received) = mpsc::channel();
