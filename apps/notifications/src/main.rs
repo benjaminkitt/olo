@@ -55,7 +55,7 @@ mod test_language;
 
 use olo_sync::Mutex;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -89,6 +89,8 @@ enum Msg {
     },
     /// Deskbar moved (`follow_deskbar`): the banners leave its corner.
     Deskbar(olo_protocol::deskbar::Spot),
+    Outputs(Vec<olo_protocol::OutputInfo>),
+    DisplaysChanged,
     Attention(Vec<olo_protocol::notifications::Attention>),
     WaitingResult {
         id: u32,
@@ -131,6 +133,8 @@ type Captures = HashMap<String, (String, Instant)>;
 
 pub struct Card {
     pub note: Note,
+    /// The local layer showing this card. None is the main display.
+    output: Option<String>,
     /// A transient replacement can share an id with an older history entry.
     saved: bool,
     /// When it goes (None: when dismissed).
@@ -154,7 +158,7 @@ impl Card {
     }
 
     fn new(note: Note, saved: bool) -> Self {
-        Self { note, saved, until: None, picture: None, replying: false, drag: None }
+        Self { note, output: None, saved, until: None, picture: None, replying: false, drag: None }
     }
 }
 
@@ -183,8 +187,9 @@ pub struct Notifications {
     /// Something the windows show changed: they're told once whoever
     /// holds the lock is done ([`with`]).
     dirty: bool,
-    /// The banners' layer surface.
-    win: Option<WindowHandle<banners::Banners>>,
+    /// A layer per display in use. The main one also takes unknown outputs.
+    banners: HashMap<Option<String>, WindowHandle<banners::Banners>>,
+    secondary: HashSet<String>,
     /// Where Deskbar is: the banners take the bottom right, or the top
     /// right while Deskbar is in the bottom right corner.
     deskbar: olo_protocol::deskbar::Spot,
@@ -194,7 +199,7 @@ pub struct Notifications {
     /// every card that leaves: until its going is on the screen, a
     /// put-away waits too. The surface, its last card gone, closes once
     /// none is. One timer for them all (`away_timer`, `away_late`).
-    away: HashMap<u64, (Instant, Option<server::Done>)>,
+    away: HashMap<u64, (Instant, usize, Option<server::Done>)>,
     next_away: u64,
     away_timer: bool,
     /// Apps whose new banners wait until then (`HOLD`, after a put-away),
@@ -204,8 +209,8 @@ pub struct Notifications {
     held: Vec<Card>,
     /// Oldest first.
     pub cards: Vec<Card>,
-    /// How many of them are on screen: up to SHOWN, as many as fit.
-    pub fits: usize,
+    /// How many cards fit on each display, up to SHOWN.
+    fits: HashMap<Option<String>, usize>,
     /// The card under the pointer: it stays while it is.
     pub hovered: Option<u32>,
     /// When the cards are next looked at for one whose time is up.
@@ -352,7 +357,8 @@ impl Notifications {
             bus,
             me: Default::default(),
             dirty: false,
-            win: None,
+            banners: HashMap::new(),
+            secondary: HashSet::new(),
             away: HashMap::new(),
             next_away: 0,
             away_timer: false,
@@ -360,7 +366,7 @@ impl Notifications {
             captures: Captures::new(),
             held: Vec::new(),
             cards: Vec::new(),
-            fits: SHOWN,
+            fits: HashMap::from([(None, SHOWN)]),
             hovered: None,
             expiry: None,
             pending: HashMap::new(),
@@ -804,7 +810,7 @@ impl Notifications {
         if !std::mem::take(&mut self.dirty) {
             return;
         }
-        if let Some(w) = &self.win {
+        for w in self.banners.values() {
             w.messenger().send(banners::Told::Changed);
         }
         if let Some(w) = &self.history_win {
@@ -812,27 +818,40 @@ impl Notifications {
         }
     }
 
-    /// The banners' surface (its first frame reads the cards).
+    /// Use only connectors app_server and this Wayland connection both
+    /// know. A new stack leaves existing reply fields and drags alone.
     fn open_banners(&mut self) {
-        if self.win.as_ref().is_some_and(|w| w.is_open()) {
-            return;
-        }
         let Some(shared) = self.me.upgrade() else { return };
-        // (The bottom right, out of Deskbar's way: the top right while
-        // Deskbar is in the bottom right corner.)
-        let up = self.deskbar == olo_protocol::deskbar::Spot::BottomRight;
-        let anchor = if up { (true, false, false, true) } else { (false, true, false, true) };
-        let options = WindowOptions::new("Notifications", WIDTH, 1.0).layer("notifications", LayerShellLayer::Top, anchor).layer_options(move |l| {
-            l.margin = if up { (GAP as i32, GAP as i32, 0, 0) } else { (0, GAP as i32, GAP as i32, 0) };
-            l.keyboard = LayerKeyboard::None;
-        });
-        self.win = Some(olo_kit::open_window(options.no_panel(), move |cx| banners::Banners::new(shared, cx)));
-    }
-
-    fn close_banners(&mut self) {
-        if let Some(w) = self.win.take() {
-            w.close();
+        let names = olo_kit::display_names();
+        let mut needed = HashSet::new();
+        for card in &mut self.cards {
+            let output = card.note.output.as_ref().filter(|name| self.secondary.contains(*name) && names.iter().flatten().any(|n| n == *name));
+            if card.output.as_ref() != output {
+                card.output = output.cloned();
+                // The old surface may disappear before the drag ends.
+                card.drag = None;
+                if self.hovered == Some(card.note.id) {
+                    self.hovered = None;
+                }
+            }
+            needed.insert(card.output.clone());
         }
+        for output in needed {
+            if self.banners.get(&output).is_some_and(|w| w.is_open()) {
+                continue;
+            }
+            let up = self.deskbar == olo_protocol::deskbar::Spot::BottomRight;
+            let options = WindowOptions::new("Notifications", WIDTH, 1.0).layer("notifications", LayerShellLayer::Top, banners::anchor(up)).layer_options(|l| {
+                l.margin = banners::margin(up);
+                l.output = output.clone();
+                l.keyboard = LayerKeyboard::None;
+            });
+            let shared = shared.clone();
+            self.fits.insert(output.clone(), SHOWN);
+            self.banners.insert(output.clone(), olo_kit::open_window(options.no_panel(), move |cx| banners::Banners::new(shared, cx).on_output(output)));
+        }
+        self.close_if_empty();
+        self.changed();
     }
 
     /// Check again after `after` (a card's time, a snooze, a token).
@@ -1021,7 +1040,9 @@ impl Notifications {
         if self.hovered == Some(id) {
             self.hovered = None;
         }
-        self.wake(0..self.fits);
+        if let Some(card) = &card {
+            self.wake(&card.output, 0..self.fits.get(&card.output).copied().unwrap_or_default());
+        }
         // (Gone from the model, it may still be on the screen until the
         // banners are drawn without it and that drawing is shown: waited
         // for, so that a put-away asked meanwhile waits too; and the
@@ -1041,27 +1062,36 @@ impl Notifications {
     /// longer come, the display asleep, keep nobody waiting for good: one
     /// timer for all the waits, `away_late`.)
     fn wait_for_screen(&mut self, done: Option<server::Done>) {
-        let Some(win) = self.win.clone().filter(|w| w.is_open()) else {
+        let windows = self.banners.values().filter(|w| w.is_open());
+        let count = windows.clone().count();
+        if count == 0 {
             if let Some(d) = done {
                 let _ = d.send(());
             }
             return;
-        };
+        }
         let tag = self.next_away;
         self.next_away += 1;
-        self.away.insert(tag, (Instant::now(), done));
+        self.away.insert(tag, (Instant::now(), count, done));
         if !self.away_timer {
             self.away_timer = true;
             later(&self.proxy, AWAY_MOST, Msg::AwayLate);
         }
-        win.messenger().send(banners::Told::Shown(tag));
+        for win in windows {
+            win.messenger().send(banners::Told::Shown(tag));
+        }
     }
 
     /// The screen has shown the banners as they were when `tag`'s wait
     /// began (two frames): its asker is told; and the surface, if
     /// nothing is on it and nothing else waits, closes.
     pub fn shown(&mut self, tag: u64) {
-        if let Some((_, Some(done))) = self.away.remove(&tag) {
+        let Some((_, left, _)) = self.away.get_mut(&tag) else { return };
+        *left -= 1;
+        if *left != 0 {
+            return;
+        }
+        if let Some((_, _, Some(done))) = self.away.remove(&tag) {
             let _ = done.send(());
         }
         self.close_if_empty();
@@ -1085,15 +1115,24 @@ impl Notifications {
 
     /// The ones waiting have their time from when they appear (a little,
     /// if theirs ran out while they waited).
-    pub fn wake(&mut self, cards: std::ops::Range<usize>) {
+    pub fn wake(&mut self, output: &Option<String>, cards: std::ops::Range<usize>) {
         let now = Instant::now();
-        for c in self.cards.iter_mut().take(cards.end).skip(cards.start) {
+        let mut next = None;
+        for c in self.cards.iter_mut().filter(|c| &c.output == output).take(cards.end).skip(cards.start) {
             if let (Some(t), Some(until)) = (c.note.timeout, c.until)
                 && until < now + Duration::from_secs(1)
             {
                 c.until = Some(now + t.min(Duration::from_secs(3)).max(Duration::from_secs(1)));
             }
+            next = next.into_iter().chain(c.until).min();
         }
+        if let Some(at) = next {
+            self.expire_at(at);
+        }
+    }
+
+    fn on_screen(&self) -> impl Iterator<Item = &Card> {
+        self.fits.iter().flat_map(|(output, count)| self.cards.iter().filter(move |c| &c.output == output).take(*count))
     }
 
     /// A card stays up while the pointer is over it, while it has a
@@ -1105,12 +1144,13 @@ impl Notifications {
     /// Cards whose time is up go (not one being used).
     fn expire(&mut self) {
         let now = Instant::now();
-        let gone: Vec<u32> = self.cards.iter().take(self.fits).filter(|c| c.until.is_some_and(|u| u <= now) && !self.held(c)).map(|c| c.note.id).collect();
+        let gone: Vec<u32> = self.on_screen().filter(|c| c.until.is_some_and(|u| u <= now) && !self.held(c)).map(|c| c.note.id).collect();
         self.expire_banners(&gone);
         // The next to go, checked for then. (Not one being used: its time
         // past, it was looked for again every 20 ms while the pointer
         // rested on it.)
-        if let Some(next) = self.cards.iter().take(self.fits).filter(|c| !self.held(c)).filter_map(|c| c.until).min() {
+        let next = self.on_screen().filter(|c| !self.held(c)).filter_map(|c| c.until).min();
+        if let Some(next) = next {
             self.expire_at(next);
         }
     }
@@ -1287,8 +1327,15 @@ impl Notifications {
     /// The banners' surface closed if nothing is on it and nothing waits
     /// for the screen to show it as it is (`shown`).
     pub fn close_if_empty(&mut self) {
-        if self.cards.is_empty() && self.away.is_empty() {
-            self.close_banners();
+        if self.away.is_empty() {
+            self.banners.retain(|output, w| {
+                if self.cards.iter().any(|c| &c.output == output) {
+                    return true;
+                }
+                w.close();
+                self.fits.remove(output);
+                false
+            });
         }
     }
 
@@ -1817,13 +1864,16 @@ impl Notifications {
             Msg::Deskbar(spot) => {
                 if spot != self.deskbar {
                     self.deskbar = spot;
-                    // (Opened again in their new corner, if showing.)
-                    if self.win.as_ref().is_some_and(|w| w.is_open()) {
-                        self.close_banners();
-                        self.open_banners();
+                    for w in self.banners.values() {
+                        w.messenger().send(banners::Told::Corner(spot == olo_protocol::deskbar::Spot::BottomRight));
                     }
                 }
             }
+            Msg::Outputs(outputs) => {
+                self.secondary = outputs.into_iter().filter(|o| o.in_desktop() && !o.main).map(|o| o.name).collect();
+                self.open_banners();
+            }
+            Msg::DisplaysChanged => self.open_banners(),
             Msg::Visited(app_id) => {
                 self.in_front = Some(app_id.clone());
                 let read = self.history.visited_app(&app_id);
@@ -2179,14 +2229,14 @@ pub fn run_what(desktop_entry: Option<&str>, show: &[String]) -> bool {
 /// `AWAY_MOST` at `now`, given up on (their askers' answers dropped: told
 /// they weren't seen): how many askers there were, and when the next of
 /// those left is due (one timer for them all).
-fn give_up_late<T>(away: &mut HashMap<u64, (Instant, Option<T>)>, now: Instant) -> (usize, Option<Duration>) {
+fn give_up_late<T>(away: &mut HashMap<u64, (Instant, usize, Option<T>)>, now: Instant) -> (usize, Option<Duration>) {
     let mut askers = 0;
-    away.retain(|_, (at, done)| {
+    away.retain(|_, (at, _, done)| {
         let late = now.duration_since(*at) >= AWAY_MOST;
         askers += usize::from(late && done.is_some());
         !late
     });
-    (askers, away.values().map(|(at, _)| AWAY_MOST.saturating_sub(now.duration_since(*at))).min())
+    (askers, away.values().map(|(at, _, _)| AWAY_MOST.saturating_sub(now.duration_since(*at))).min())
 }
 
 /// How an action chosen on a note is done (`Notifications::invoke`).
@@ -2497,23 +2547,29 @@ const VISIT_DWELL: Duration = Duration::from_millis(900);
 fn follow_visits(proxy: olo_kit::Proxy) {
     use olo_protocol::{Client, Event, EventKind};
     let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
+    let outputs = proxy.clone();
     let _ = std::thread::Builder::new().name("notes-focus".into()).spawn(move || {
         loop {
-            // Where the person is as this starts (or app_server did
-            // again): events only say where they go from here, and one
-            // who stays in an app is there all the same.
-            if let Ok(mut client) = Client::connect()
-                && let Ok(olo_protocol::Reply::Windows { windows }) = client.request(&olo_protocol::Request::ListWindows)
-                && tx.send(windows.iter().find(|w| w.focused).map(|w| w.app_id.clone())).is_err()
-            {
-                return;
-            }
             if let Ok(client) = Client::connect()
-                && let Ok(events) = client.into_events_of(&[EventKind::Focus])
+                && let Ok(events) = client.into_events_of(&[EventKind::Focus, EventKind::Outputs])
             {
+                // Subscribe before the snapshot so a display unplugged
+                // during startup cannot leave a banner on a vanished layer.
+                if let Ok(mut current) = Client::connect() {
+                    if let Ok(olo_protocol::Reply::Outputs { outputs: seen }) = current.request(&olo_protocol::Request::Outputs) {
+                        outputs.send(Msg::Outputs(seen));
+                    }
+                    if let Ok(olo_protocol::Reply::Windows { windows }) = current.request(&olo_protocol::Request::ListWindows)
+                        && tx.send(windows.iter().find(|w| w.focused).map(|w| w.app_id.clone())).is_err()
+                    {
+                        return;
+                    }
+                }
                 for e in events {
                     let Ok(e) = e else { break };
-                    if let Event::WindowsChanged { windows } = e
+                    if let Event::OutputsChanged { outputs: seen } = e {
+                        outputs.send(Msg::Outputs(seen));
+                    } else if let Event::WindowsChanged { windows } = e
                         && tx.send(windows.iter().find(|w| w.focused).map(|w| w.app_id.clone())).is_err()
                     {
                         return;
@@ -2782,6 +2838,8 @@ fn main() -> std::process::ExitCode {
         n.watches.extend(olo_kit_base::watch::watch([path], move |_| attention()));
         initial();
         follow_visits(proxy.clone());
+        let displays = proxy.clone();
+        olo_kit::on_displays_changed(move || displays.send(Msg::DisplaysChanged));
         follow_deskbar(proxy.clone());
         let ticker = proxy.clone();
         n.watches.extend(olo_kit_base::notify::settings::follow(move |result| ticker.send(Msg::Settings { saved: false, result })));
@@ -3387,7 +3445,7 @@ mod tests {
             n.show(Note { reply: Some("Reply".into()), ..unread(1, 1).to_note(None) });
             n.typed(1, false);
             n.show(Note { replaces: true, ..unread(1, 2).to_note(Some(Duration::ZERO)) });
-            n.fits = 1;
+            n.fits.insert(None, 1);
             n.expire();
             assert!(n.cards.is_empty(), "the previous reply kept the new card on screen");
         });
@@ -3447,7 +3505,7 @@ mod tests {
         assert!(!card.saved && card.until.is_some());
         assert_eq!(card.note.generation, 2);
         card.until = Some(Instant::now());
-        n.fits = 1;
+        n.fits.insert(None, 1);
         n.expire();
         assert_eq!(n.pending_closes, [(1, Some(2), Reason::Expired)]);
         n.pending_closes.clear();
@@ -3847,7 +3905,7 @@ mod tests {
         assert!(!waits_out_recording(false, Some("olo-screenshot")) && !waits_out_recording(true, Some("olo-mail")) && !waits_out_recording(true, None));
 
         let ms = Duration::from_millis;
-        let mut away: HashMap<u64, (Instant, Option<()>)> = HashMap::from([(1, (now, Some(()))), (2, (now, None)), (3, (now + ms(300), Some(())))]);
+        let mut away = HashMap::from([(1, (now, 1, Some(()))), (2, (now, 2, None)), (3, (now + ms(300), 1, Some(())))]);
         assert_eq!(give_up_late(&mut away, now + ms(500)), (0, Some(AWAY_MOST - ms(500))));
         assert_eq!(give_up_late(&mut away, now + AWAY_MOST), (1, Some(ms(300))), "one asker told, the card's own wait gone too");
         assert_eq!(away.keys().copied().collect::<Vec<_>>(), [3]);

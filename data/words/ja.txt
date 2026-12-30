@@ -50520,3 +50520,30 @@ Rex paused access after a restore. Open Host Sync to review it.
 
 This removes the selected entries from this app’s vault. Original items stay in Passwords.
 このアプリの保管庫から選択した項目を削除します。元の項目は Passwords に残ります。
+
+This account has an unanswered reset request. Confirm before discarding it.
+このアカウントのリセット申請にはまだ回答がありません。破棄する前に確認してください。
+
+The reset request or account changed. Review the account and try again.
+リセット申請またはアカウントが変更されました。アカウントを確認してから、もう一度お試しください。
+
+Sync one account at a time when several have unanswered reset requests.
+未回答のリセット申請があるアカウントが複数ある場合は、1 つずつ同期してください。
+
+Remove “{}” and discard its unanswered reset request?
+「{}」を削除し、未回答のリセット申請を破棄しますか？
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+「{}」のサインイン情報を置き換え、未回答のリセット申請を破棄しますか？
+
+Token Manager can no longer check whether the provider used a reset credit.
+今後、プロバイダーがリセット用クレジットを使ったかどうかを Token Manager で確認できなくなります。
+
+Update Token Manager on the host before changing accounts.
+アカウントを変更する前に、ホストの Token Manager を更新してください。
+
+This transfer has ended or changed.
+この転送は終了したか、内容が変更されました。
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager でこの同期を元に戻せませんでした。どのコンピューターにアカウントがあるかを確認してから、もう一度お試しください。

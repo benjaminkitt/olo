@@ -14,11 +14,11 @@
 //!   files the only key;
 //! - a sign-in made for the host's pool alone (Sign In Again on a row, Sign In
 //!   Separately…) is made here, in the person's browser ([`browser`]: the page comes back
-//!   to this computer), and given to the host's pool ([`Ask::Take`], the row it is for
+//!   to this computer), and given to the host's pool ([`AccountChange::Take`], the row it is for
 //!   named);
 //! - **Sync from Desktop…** lists this computer's pool's accounts ([`sync`]), and moves
 //!   those the person ticks: this computer's pool gives them (over its own socket,
-//!   [`Ask::Give`]) and the host's takes them ([`Ask::Take`]). A sign-in sent is never
+//!   [`Ask::GiveForSync`]) and the host's takes them ([`AccountChange::Take`]). A sign-in sent is never
 //!   written to a command line or a file on the way: it goes down the connection's own
 //!   stream to the host's program.
 //!
@@ -35,8 +35,8 @@ use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc, time::Durat
 
 use olo_kit::WindowHandle;
 use olo_token_pool::{
-    gateway::{Shared, Synced, Taken, Took, same_account},
-    host::{self, Ask, View},
+    gateway::{ResetConfirmation, Shared, Synced, Taken, Took, same_account},
+    host::{self, AccountChange, Ask, View},
     import::Found,
     model::{Provider, next_login},
     signin,
@@ -283,37 +283,119 @@ impl Failed {
     }
 }
 
-/// What a pool answered, read: its answer, or its refusal in its words
-/// (`there`: a host's, not this computer's).
+/// Keep a complete refusal together with any request for confirmation.
 fn answered(line: &str, there: bool) -> Result<Value, Failed> {
     let other = if there { olo_kit::words::tr("Token Manager there answered something else.") } else { olo_kit::words::tr("Token Manager answered something else.") };
-    let answer: Value = serde_json::from_str(line).map_err(|_| Failed::Unsure(other.to_string()))?;
+    serde_json::from_str(line).map_err(|_| Failed::Unsure(other.to_string()))
+}
+
+fn checked(answer: Value) -> Result<Value, Failed> {
     match answer["error"].as_str() {
+        Some(why) if matches!(why.strip_prefix("not understood: unknown variant `").and_then(|s| s.split_once('`')), Some(("change_account" | "give_for_sync" | "return_sync", _))) => {
+            Err(Failed::Refused("Update Token Manager on the host before changing accounts.".to_owned()))
+        }
         Some(why) => Err(Failed::Refused(why.to_owned())),
         None => Ok(answer),
     }
 }
 
-/// One thing asked of the host's pool, and its answer; or how it failed.
-async fn ask_surely<R: Reach>(reach: &R, ask: &Ask) -> Result<Value, Failed> {
+// Rex combines the command's output with notices from the login shell.
+fn reply_line(output: &str) -> &str {
+    output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default()
+}
+
+/// Only a refusal before any account changed can release the giver.
+/// Older hosts reject the whole ChangeAccount request while decoding it.
+/// Their other errors can also mean a save failed after taking the batch.
+fn take_response(output: &str, ok: bool, guarded: bool, count: usize) -> Result<Value, Failed> {
+    let unclear = || Failed::Unsure(olo_kit::words::tr("Token Manager there answered something else.").to_string());
+    let reply = answered(if ok { reply_line(output) } else { output }, true)?;
+    let fields = reply.as_object().ok_or_else(unclear)?;
+    if reply["transfer_uncertain"] == true {
+        return Err(Failed::Unsure(olo_kit::words::tr("Saving Token Manager’s accounts is taking longer than it should.").to_string()));
+    }
+    if ok && reply["ok"] == true && reply["taken"].as_array().is_some_and(|rows| rows.len() == count) && fields.len() == 2 {
+        return Ok(reply);
+    }
+    if !ok && let Some(error) = reply["error"].as_str() {
+        let refused = reply["not_taken"] == true && fields.keys().all(|k| matches!(k.as_str(), "error" | "not_taken" | "confirm_reset"));
+        let unsupported = guarded
+            && fields.keys().all(|k| matches!(k.as_str(), "error" | "version"))
+            && error.strip_prefix("not understood: unknown variant `change_account`").is_some_and(|rest| rest.is_empty() || rest.starts_with(", expected "));
+        if refused || unsupported {
+            return Ok(reply);
+        }
+    }
+    Err(unclear())
+}
+
+/// A complete reply may include both a refusal and an account-specific
+/// confirmation. Never offer to retry an incomplete transfer.
+async fn response<R: Reach>(reach: &R, ask: &Ask) -> Result<Value, Failed> {
     let unsure = |why: String| Failed::Unsure(why);
+    let taking = match ask {
+        Ask::ChangeAccount { change: AccountChange::Take { accounts, .. }, .. } => Some((true, accounts.len())),
+        Ask::Take { accounts, .. } => Some((false, accounts.len())),
+        _ => None,
+    };
+    let private = taking.is_some() || matches!(ask, Ask::GiveForSync { .. } | Ask::ReturnSync { .. });
     let line = serde_json::to_string(ask).map_err(|e| unsure(e.to_string()))?;
-    let (ok, output) = reach.command(&format!("\"$HOME\"/{DIR}/olo-pool-host ctl"), Some(line.as_bytes())).await.map_err(unsure)?;
+    let (ok, output) = reach
+        .command(&format!("\"$HOME\"/{DIR}/olo-pool-host ctl"), Some(line.as_bytes()))
+        .await
+        .map_err(|why| unsure(if private { olo_kit::words::tr("Token Manager there didn’t answer.").to_string() } else { why }))?;
     if output.len() > 2 * host::MOST_SAID {
         return Err(unsure(olo_kit::words::tr("Token Manager there answered more than an answer is.").to_string()));
     }
+    if let Some((guarded, count)) = taking {
+        return take_response(&output, ok, guarded, count);
+    }
     if !ok {
-        // ctl returns nonzero for a refusal too. Only a complete refusal
-        // proves that a Take left the sign-in with the giver.
+        // ctl returns nonzero for a refusal too.
         if let Ok(reply) = serde_json::from_str::<Value>(&output)
-            && let Some(why) = reply["error"].as_str()
+            && reply["error"].is_string()
         {
-            return Err(Failed::Refused(why.to_owned()));
+            return Ok(reply);
+        }
+        if private || output.contains("\"confirm_reset\"") || output.contains("\"receipt\"") {
+            return Err(unsure(olo_kit::words::tr("Token Manager there answered something else.").to_string()));
         }
         return Err(unsure(if output.trim().is_empty() { olo_kit::words::tr("Token Manager there didn’t answer.").to_string() } else { last(&output) }));
     }
-    // (Its answer is the last line it wrote, of both its outputs as one.)
-    answered(output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default(), true)
+    answered(reply_line(&output), true)
+}
+
+async fn ask_surely<R: Reach>(reach: &R, ask: &Ask) -> Result<Value, Failed> {
+    checked(response(reach, ask).await?)
+}
+
+fn change_account(change: AccountChange) -> Ask {
+    Ask::ChangeAccount { change, confirmation: None }
+}
+
+/// None means the person canceled. An unattended move has no window
+/// and returns the host's refusal without consenting on anyone's behalf.
+async fn ask_in_window<R: Reach, V: olo_kit::View>(reach: &R, ask: &mut Ask, window: Option<(&WindowHandle<V>, &Shared)>) -> Result<Option<Value>, Failed> {
+    let reply = response(reach, ask).await?;
+    if reply["error"].is_string()
+        && let Ask::ChangeAccount { change, confirmation } = ask
+        && confirmation.is_none()
+        && let Some((window, shared)) = window
+        && let Ok(needed) = serde_json::from_value::<ResetConfirmation>(reply["confirm_reset"].clone())
+        && !needed.token.is_empty()
+        && !matches!(change, AccountChange::Remove { id } | AccountChange::SignIn { id } if *id != needed.account)
+    {
+        let (tx, choice) = tokio::sync::oneshot::channel();
+        crate::ui::ask_about_reset(window, shared, &needed.account, matches!(change, AccountChange::Remove { .. }), move |yes| {
+            let _ = tx.send(yes);
+        });
+        if !choice.await.unwrap_or(false) {
+            return Ok(None);
+        }
+        *confirmation = Some(needed);
+        return ask_surely(reach, ask).await.map(Some);
+    }
+    checked(reply).map(Some)
 }
 
 /// One thing asked of the host's pool, and its answer.
@@ -571,7 +653,7 @@ fn ask_desktop(ask: &Ask) -> Result<Value, Failed> {
     if said.trim().is_empty() {
         return Err(not_running());
     }
-    answered(&said, false)
+    checked(answered(&said, false)?)
 }
 
 /// The pool that gives in a sync: this computer's, or a host's.
@@ -594,33 +676,43 @@ impl<R: Reach> Giver<'_, R> {
 /// the giver's `from_name`: for what is said). Given, then taken: what the
 /// taker made of each.
 ///
-/// A sign-in must never be two pools' at once (each would renew it, and
-/// the first to do so signs the other out), nor nobody's. So: the giver
-/// marks its accounts given before it hands them out. A taker that
-/// refuses them, in words, has none of them: the giver takes its own
-/// back, and nothing has moved. A taker whose answer never came may have
-/// them: they stay marked given, and the same sync made again sends them
-/// again, which a taker that has them answers "already here".
-async fn hand_over<R: Reach>(giver: Giver<'_, R>, from_name: &str, ids: Vec<String>, to: &R, to_key: &str, to_name: &str) -> Result<Vec<Taken>, String> {
-    let given = giver.ask(Ask::Give { ids, to: to_key.to_owned() }).await.map_err(Failed::for_window)?;
-    let accounts: Vec<Synced> = serde_json::from_value(given["accounts"].clone()).map_err(|_| olo_kit::words::tr("Token Manager gave nothing to sync.").to_string())?;
+/// Only one pool may renew a sign-in. The sender marks the accounts as
+/// given before sending them. Cancel or a definite refusal releases only
+/// the marks made by this transfer. If the reply went missing, the other
+/// pool might have the sign-in, so the marks stay until another sync.
+async fn hand_over<R: Reach>(
+    giver: Giver<'_, R>,
+    from_name: &str,
+    ids: Vec<String>,
+    to: &R,
+    to_key: &str,
+    to_name: &str,
+    window: Option<(&WindowHandle<SyncSheet>, &Shared)>,
+) -> Result<Vec<Taken>, String> {
+    let mut given = giver.ask(Ask::GiveForSync { ids, to: to_key.to_owned() }).await.map_err(Failed::for_window)?;
+    let invalid = || olo_kit::words::tr("Token Manager gave nothing to sync.").to_string();
+    let accounts: Vec<Synced> = serde_json::from_value(given.get_mut("accounts").ok_or_else(invalid)?.take()).map_err(|_| invalid())?;
     if accounts.is_empty() {
         return Ok(Vec::new());
     }
-    match ask_surely(to, &Ask::Take { accounts: accounts.clone(), from: from_name.to_owned() }).await {
-        Ok(took) => serde_json::from_value(took["taken"].clone()).map_err(|_| olo_kit::words::tr("Token Manager there answered something else.").to_string()),
-        Err(Failed::Refused(why)) => {
-            let why = olo_kit::words::of_said(&why);
-            let why = why.trim_end_matches(['.', '。', '।']);
-            Err(match giver.ask(Ask::Take { accounts, from: from_name.to_owned() }).await {
-                Ok(_) => olo_kit::tr!("{} couldn’t take the accounts ({}). Nothing was moved.", to_name, why).to_string(),
-                Err(_) => olo_kit::tr!("{} couldn’t take the accounts ({}). They’re still marked as given: sync them again.", to_name, why).to_string(),
-            })
-        }
+    let receipt = given["receipt"].as_str().filter(|s| !s.is_empty()).ok_or_else(invalid)?.to_owned();
+    let mut take = change_account(AccountChange::Take { accounts, from: from_name.to_owned() });
+    let refusal = match ask_in_window(to, &mut take, window).await {
+        Ok(Some(took)) => return serde_json::from_value(took["taken"].clone()).map_err(|_| olo_kit::words::tr("Token Manager there answered something else.").to_string()),
+        Ok(None) => None,
+        Err(Failed::Refused(why)) => Some(why),
         Err(Failed::Unsure(why)) => {
-            Err(olo_kit::tr!("The accounts were sent, but {} didn’t confirm it has them ({}). Sync them again: nothing is lost.", to_name, why.trim_end_matches('.')).to_string())
+            return Err(olo_kit::tr!("The accounts were sent, but {} didn’t confirm it has them ({}). Sync them again: nothing is lost.", to_name, why.trim_end_matches('.')).to_string());
         }
+    };
+    // Replaying Take here could replace a newer sign-in or recreate a
+    // removed account while the person was answering the question.
+    if !giver.ask(Ask::ReturnSync { receipt }).await.is_ok_and(|reply| reply["ok"] == true) {
+        return Err(olo_kit::words::tr("Token Manager couldn’t undo this sync. Check which computer has the account before trying again.").to_string());
     }
+    let Some(why) = refusal else { return Ok(Vec::new()) };
+    let why = olo_kit::words::of_said(&why);
+    Err(olo_kit::tr!("{} couldn’t take the accounts ({}). Nothing was moved.", to_name, why.trim_end_matches(['.', '。', '।'])).to_string())
 }
 
 /// This computer's name, as a host's pool notes where an account came
@@ -658,7 +750,7 @@ pub async fn move_accounts<R: Reach>(from: &R, from_name: &str, to: &R, to_key: 
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(hand_over(Giver::Host(from), from_name, ids, to, to_key, to_name).await?.into_iter().map(|t| t.id).collect())
+    Ok(hand_over(Giver::Host(from), from_name, ids, to, to_key, to_name, None).await?.into_iter().map(|t| t.id).collect())
 }
 
 // ---- The window --------------------------------------------------------
@@ -723,6 +815,7 @@ enum Came {
     Watched(u64, Option<String>),
     /// An asking answered: what to say of it.
     Answered(Act, Result<Value, Failed>),
+    ChangeCanceled,
     /// The program put there or taken away, or its service started (what
     /// to say if it couldn't be): then asked again.
     Changed(String, Result<(), String>),
@@ -834,7 +927,11 @@ impl<R: Reach> Task<R> {
                     Some(Tell::Sync(ids)) => {
                         let (reach, key, tx) = (self.reach.clone(), self.key.clone(), came_tx.clone());
                         let name = self.name.clone();
-                        tokio::spawn(async move { drop(tx.send(Came::Synced(hand_over(Giver::<R>::Desktop, &this_computer(), ids, &reach, &key, &name).await))) });
+                        let (sheet, shared) = (self.sheet.clone(), self.shared.clone());
+                        tokio::spawn(async move {
+                            let window = sheet.as_ref().map(|s| (s, shared.as_ref()));
+                            drop(tx.send(Came::Synced(hand_over(Giver::<R>::Desktop, &this_computer(), ids, &reach, &key, &name, window).await)));
+                        });
                     }
                     Some(Tell::Act(act)) => self.act(act, &came_tx),
                 },
@@ -870,6 +967,11 @@ impl<R: Reach> Task<R> {
                         quick_ends = if watch_began.elapsed() < Duration::from_secs(10) { quick_ends + 1 } else { 0 };
                         let wait = if quick_ends <= 1 { Duration::from_millis(500) } else { Duration::from_secs(1 << quick_ends.min(6)) };
                         probe_after(&self.reach, &came_tx, wait);
+                    }
+                    Came::ChangeCanceled => {
+                        self.told.importing = None;
+                        self.told.note = None;
+                        self.tell();
                     }
                     Came::Answered(act, answer) => {
                         // (Handed over to a copy of itself: the one that
@@ -1039,16 +1141,19 @@ impl<R: Reach> Task<R> {
         // (Said while it goes: its pole in the footer.)
         let said = olo_kit::tr!("Giving the sign-in to {}…", self.name).to_string();
         self.told.note = Some(Note { quiet_from: Some(said.len()), ..Note::from((said, false)) });
-        let (reach, tx) = (self.reach.clone(), came.clone());
+        let (reach, tx, win, shared) = (self.reach.clone(), came.clone(), self.win.clone(), self.shared.clone());
         tokio::spawn(async move {
+            let mut ask = change_account(AccountChange::Take { accounts: vec![synced], from: this_computer() });
             let mut tries = 0;
             let took = loop {
-                match ask_surely(&reach, &Ask::Take { accounts: vec![synced.clone()], from: this_computer() }).await {
+                match ask_in_window(&reach, &mut ask, Some((&win, &shared))).await {
                     Err(Failed::Unsure(_)) if tries < 2 => {
                         tries += 1;
                         tokio::time::sleep(Duration::from_secs(2)).await;
                     }
-                    took => break took,
+                    Ok(None) => return drop(tx.send(Came::ChangeCanceled)),
+                    Ok(Some(v)) => break Ok(v),
+                    Err(e) => break Err(e),
                 }
             };
             drop(tx.send(Came::Given(instead_of, email, took)));
@@ -1141,10 +1246,10 @@ impl<R: Reach> Task<R> {
     /// One of the window's askings, begun: answered in `came`.
     fn act(&mut self, act: Act, came: &mpsc::UnboundedSender<Came>) {
         let asked = match &act {
-            Act::Add(provider) => Ask::Add { provider: *provider },
-            Act::SignIn(id) => Ask::SignIn { id: id.clone() },
+            Act::Add(provider) => change_account(AccountChange::Add { provider: *provider }),
+            Act::SignIn(id) => change_account(AccountChange::SignIn { id: id.clone() }),
             Act::Rename(id, name) => Ask::Rename { id: id.clone(), name: name.clone() },
-            Act::Remove(id) => Ask::Remove { id: id.clone() },
+            Act::Remove(id) => change_account(AccountChange::Remove { id: id.clone() }),
             Act::Enable(id, on) => Ask::Enable { id: id.clone(), on: *on },
             Act::Redeem(id) => Ask::Redeem { id: id.clone(), credit: None },
             Act::Refresh(_) => Ask::Refresh,
@@ -1243,8 +1348,15 @@ impl<R: Reach> Task<R> {
             }
             self.tell();
         }
-        let (reach, tx) = (self.reach.clone(), came.clone());
-        tokio::spawn(async move { drop(tx.send(Came::Answered(act, ask_surely(&reach, &asked).await))) });
+        let (reach, tx, win, shared) = (self.reach.clone(), came.clone(), self.win.clone(), self.shared.clone());
+        tokio::spawn(async move {
+            let mut ask = asked;
+            let message = match ask_in_window(&reach, &mut ask, Some((&win, &shared))).await.transpose() {
+                Some(result) => Came::Answered(act, result),
+                None => Came::ChangeCanceled,
+            };
+            drop(tx.send(message));
+        });
     }
 
     /// What the host's pool answered to `act`, said in the window.
@@ -1675,21 +1787,34 @@ esac"#,
             Arc,
             atomic::{AtomicBool, Ordering},
         };
-        #[derive(Clone)]
+        #[derive(Clone, Default)]
         struct Peer {
-            refusal: Option<&'static str>,
+            reply: Option<&'static str>,
+            old: bool,
+            given: Arc<AtomicBool>,
             returned: Arc<AtomicBool>,
         }
         impl Reach for Peer {
             async fn command(&self, _: &str, input: Option<&[u8]>) -> Result<(bool, String), String> {
-                let request: Ask = serde_json::from_slice(input.unwrap()).unwrap();
-                match (request, self.refusal) {
-                    (Ask::Give { .. }, None) => Ok((true, r#"{"ok":true,"accounts":[{"name":"Sam","provider":"claude","credential":{"access":"fake"}}]}"#.into())),
-                    (Ask::Take { .. }, Some(answer)) => Ok((false, answer.into())),
-                    (Ask::Take { accounts, .. }, None) => {
-                        assert_eq!(accounts[0].name, "Sam");
+                let wire: Value = serde_json::from_slice(input.unwrap()).unwrap();
+                if self.old && wire["do"] != "give" {
+                    return Ok((false, r#"{"error":"not understood: unknown variant `give_for_sync`"}"#.into()));
+                }
+                if self.reply.is_none() && matches!(wire["do"].as_str(), Some("give" | "give_for_sync")) {
+                    self.given.store(true, Ordering::Relaxed);
+                    return Ok((true, r#"{"ok":true,"receipt":"transfer-1","accounts":[{"name":"Sam","provider":"claude","credential":{"access":"fake"}}]}"#.into()));
+                }
+                let request: Ask = serde_json::from_value(wire).unwrap();
+                match (request, self.reply) {
+                    (Ask::ChangeAccount { change: AccountChange::Take { .. }, confirmation: None }, Some(answer)) => {
+                        let line = answer.lines().last().unwrap_or_default();
+                        let success = serde_json::from_str::<Value>(line).is_ok_and(|reply| reply["error"].is_null());
+                        Ok((success, answer.into()))
+                    }
+                    (Ask::ReturnSync { receipt }, None) => {
+                        assert_eq!(receipt, "transfer-1");
                         self.returned.store(true, Ordering::Relaxed);
-                        Ok((true, r#"{"ok":true,"taken":[]}"#.into()))
+                        Ok((true, r#"{"ok":true}"#.into()))
                     }
                     _ => panic!("unexpected request"),
                 }
@@ -1698,12 +1823,55 @@ esac"#,
                 unreachable!()
             }
         }
-        for (answer, returned) in [(r#"{"error":"vault full"}"#, true), ("", false), (r#"{"error":"vault full""#, false)] {
-            let from = Peer { refusal: None, returned: Default::default() };
-            let to = Peer { refusal: Some(answer), returned: Default::default() };
-            hand_over(Giver::Host(&from), "sam", vec!["a".into()], &to, "kim", "kim").await.unwrap_err();
+        let unsupported = r#"{"error":"not understood: unknown variant `change_account`"}"#;
+        for (answer, returned) in [
+            (r#"{"not_taken":true,"error":"account missing"}"#, true),
+            (unsupported, true),
+            (r#"{"error":"not understood: unknown variant `change_account`, expected one of `take`, `view` at line 1 column 23","version":3}"#, true),
+            (r#"{"error":"not understood: unknown variant `change_account`","taken":[]}"#, false),
+            (r#"{"transfer_uncertain":true}"#, false),
+            (r#"{"ok":true,"taken":[{"id":"a","name":"Sam","provider":"claude","took":"added"}],"not_taken":true}"#, false),
+            (r#"{"ok":true,"taken":[{"id":"a","name":"Sam","provider":"claude","took":"added"}],"transfer_uncertain":true}"#, false),
+            (r#"{"error":"private vault path"}"#, false),
+            (r#"{"error":"private vault path","not_taken":true,"transfer_uncertain":true}"#, false),
+            (r#"{"error":"private vault path","not_taken":true,"taken":[]}"#, false),
+            ("", false),
+            (r#"{"error":"private vault path""#, false),
+        ] {
+            let from = Peer::default();
+            let to = Peer { reply: Some(answer), ..Default::default() };
+            let why = hand_over(Giver::Host(&from), "sam", vec!["a".into()], &to, "kim", "kim", None).await.unwrap_err();
+            assert!(from.given.load(Ordering::Relaxed));
             assert_eq!(from.returned.load(Ordering::Relaxed), returned, "{answer}");
+            assert!(!why.contains("private vault path"), "a sync error displayed a host diagnostic");
         }
+        let from = Peer::default();
+        let accepted = r#"Welcome to the build host.
+{"ok":true,"taken":[{"id":"a","name":"Sam","provider":"claude","took":"added"}]}"#;
+        let to = Peer { reply: Some(accepted), ..Default::default() };
+        let took = hand_over(Giver::Host(&from), "sam", vec!["a".into()], &to, "kim", "kim", None).await.unwrap();
+        assert_eq!(took[0].id, "a");
+        assert!(!from.returned.load(Ordering::Relaxed));
+
+        // A giver too old to accept a guarded return must keep the sign-in.
+        let from = Peer { old: true, ..Default::default() };
+        let to = Peer { reply: Some(unsupported), ..Default::default() };
+        let why = hand_over(Giver::Host(&from), "sam", vec!["a".into()], &to, "kim", "kim", None).await.unwrap_err();
+        assert!(!from.given.load(Ordering::Relaxed), "an older giver lost ownership");
+        assert_eq!(why, olo_kit::words::tr("Update Token Manager on the host before changing accounts."));
+
+        // Closing Sync while the host answers must return ownership, too.
+        let _lint = olo_kit::lint::Lint::new();
+        let sheet = SyncSheet::open("kim".into(), Arc::new(|_| {}));
+        let mut saved = olo_token_pool::store::Saved::default();
+        saved.accounts.push(olo_token_pool::model::Account::new("host-work".into(), "Work".into(), Provider::Claude));
+        let shared = Shared::new(saved, None, olo_token_pool::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
+        let from = Peer::default();
+        let to = Peer { reply: Some(r#"{"not_taken":true,"error":"confirm","confirm_reset":{"account":"host-work","token":"one"}}"#), ..Default::default() };
+        sheet.close();
+        let sync = hand_over(Giver::Host(&from), "sam", vec!["a".into()], &to, "kim", "kim", Some((&sheet, &shared)));
+        assert!(tokio::time::timeout(olo_kit::lint::DRAWN_GUARD, sync).await.unwrap().unwrap().is_empty());
+        assert!(from.returned.load(Ordering::Relaxed));
     }
 
     /// What a host answers the probe, read: no pool; one from before this

@@ -96,6 +96,8 @@ pub struct Note {
     pub cue: Option<(String, u8)>,
     /// How it looks, beyond its kind.
     pub look: NoteLook,
+    /// Where a capture's banner belongs while that display is connected.
+    pub output: Option<String>,
     /// What shows the thing it's about ([`Note::shows`]).
     pub shows: Vec<String>,
     /// What its actions do once it's no longer open at this app
@@ -106,6 +108,12 @@ pub struct Note {
 impl Note {
     pub fn new(summary: impl Into<String>) -> Note {
         Note { summary: summary.into(), ..Default::default() }
+    }
+
+    /// Show a saved capture's banner on the display it came from.
+    pub fn on_output(mut self, output: String) -> Self {
+        self.output = Some(output);
+        self
     }
 
     /// A job under way, `fraction` done.
@@ -924,6 +932,9 @@ fn args(note: &Note, entry: &str) -> (String, Vec<String>, HashMap<&'static str,
     use zbus::zvariant::Value;
     let mut hints: HashMap<&'static str, Value<'static>> = HashMap::new();
     hints.insert("desktop-entry", Value::from(entry.to_owned()));
+    if let Some(output) = &note.output {
+        hints.insert(hint::OUTPUT, Value::from(output.clone()));
+    }
     let (kind, urgency) = match note.kind {
         NoteKind::Information => ("information", 1u8),
         NoteKind::Important => ("important", 1),

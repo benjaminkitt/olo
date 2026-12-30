@@ -50938,3 +50938,30 @@ Rex paused access after a restore. Open Host Sync to review it.
 
 This removes the selected entries from this app’s vault. Original items stay in Passwords.
 चुनी हुई प्रविष्टियाँ इस ऐप की तिजोरी से हटा दी जाएँगी। मूल आइटम Passwords में रहेंगे।
+
+This account has an unanswered reset request. Confirm before discarding it.
+इस खाते के रीसेट अनुरोध का जवाब नहीं आया है। इसे हटाने से पहले पुष्टि करें।
+
+The reset request or account changed. Review the account and try again.
+रीसेट अनुरोध या खाता बदल गया है। खाते की जाँच करें और फिर कोशिश करें।
+
+Sync one account at a time when several have unanswered reset requests.
+अगर कई खातों के रीसेट अनुरोधों का जवाब नहीं आया है, तो एक बार में एक ही खाता सिंक करें।
+
+Remove “{}” and discard its unanswered reset request?
+“{}” को हटाएँ और इसका अनुत्तरित रीसेट अनुरोध भी हटा दें?
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+“{}” का साइन-इन बदलें और इसका अनुत्तरित रीसेट अनुरोध हटा दें?
+
+Token Manager can no longer check whether the provider used a reset credit.
+इसके बाद Token Manager यह नहीं जाँच पाएगा कि प्रदाता ने रीसेट क्रेडिट इस्तेमाल किया है या नहीं।
+
+Update Token Manager on the host before changing accounts.
+खातों में बदलाव करने से पहले होस्ट पर Token Manager को अपडेट करें।
+
+This transfer has ended or changed.
+यह ट्रांसफ़र पूरा हो गया है या बदल गया है।
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager इस सिंक को पहले जैसा नहीं कर पाया। फिर से कोशिश करने से पहले जाँचें कि खाता किस कंप्यूटर पर है।

@@ -795,7 +795,7 @@ pub(crate) fn tweak_state(tuning: &olo_rex_client::tune::Tuning, tune: olo_rex_c
         return (Light::Off, olo_kit::words::tr("can’t apply here").into());
     }
     if tune == Tune::RexLimits && tuning.rex_limits.stale {
-        return (Light::Waiting, olo_kit::words::tr("no longer applied").into());
+        return (Light::Waiting, olo_kit::words::tr("out of date").into());
     }
     if tune == Tune::RexLimits
         && let Some((running, configured)) = tuning.rex_limits_pending_restart()
@@ -1041,6 +1041,15 @@ fn tweaks_page<V: crate::Holds>(
     .on_select(move |_, _| wake.invalidate());
     let suggested = tweaks_suggested(tuning);
     let all = button("Apply Suggested…", "host-tweaks-all", ask(ServerDo::Ask(Action::Tune(suggested.clone()))), !suggested.is_empty());
+    let mut actions = div().w_full().flex().flex_row().child(all);
+    // An update to the packaged command leaves Olo's limits loaded.
+    // Keep Put Back available while the selected row offers to refresh them.
+    if selected == Tune::RexLimits && tuning.rex_limits.stale && tuning.rex_limits.blocked.is_none() && tuning.of(selected).kept {
+        let undo = button("Put Back…", "host-tweak-rex-undo", ask(ServerDo::Ask(Action::Untune(selected))), true);
+        let needed = wide.max(button_width("Apply Suggested…", false)) + m::SPACING + wide;
+        actions = if available >= needed { actions.justify_between() } else { actions.flex_col().items_start() };
+        actions = actions.gap(px(m::SPACING)).child(undo);
+    }
     (
         div()
             .w_full()
@@ -1049,7 +1058,7 @@ fn tweaks_page<V: crate::Holds>(
             .gap(px(m::SPACING))
             .child(div().w_full().h(px(olo_kit::widgets::list_height(choices.len(), m::LIST_ROW, true))).child(list))
             .child(row(selected))
-            .child(div().flex().flex_row().child(all))
+            .child(actions)
             .into_element(),
         false,
     )
@@ -2356,7 +2365,7 @@ mod tests {
              rex.v1.unit.system=/usr/bin/rex server run --log-format text\nrex.v1.loaded.system={wanted_cmd}\n\
              rex.v1.pkg.system=/usr/bin/rex server run --old\nrex.v1.stale.system=1\n"
         ));
-        assert_eq!(tweak_state(&stale, Tune::RexLimits), (Light::Waiting, "no longer applied".into()));
+        assert_eq!(tweak_state(&stale, Tune::RexLimits), (Light::Waiting, "out of date".into()));
         // Apply Suggested excludes the sign-in shell.
         let all_met = "ram 65536000\nMaxSessions 1024\nopen files 1048576\nopen files at start 1048576\nDefaultLimitNOFILE 1048576\nDefaultLimitNOFILESoft 1048576\nDefaultTasksMax infinity\nfs.file-max 9223372036854775807\nfs.inotify.max_user_watches 2147483647\n\
             fs.inotify.max_user_instances 2147483647\nfs.inotify.max_queued_events 1048576\nfs.aio-max-nr 1048576\nkernel.pid_max 4194304\nvm.max_map_count 1048576\nvm.dirty_background_bytes 8589934592\n\

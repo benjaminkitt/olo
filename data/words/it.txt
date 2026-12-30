@@ -50938,3 +50938,30 @@ Rex ha sospeso l’accesso dopo un ripristino. Verificalo in “Sincronizzazione
 
 This removes the selected entries from this app’s vault. Original items stay in Passwords.
 Le voci selezionate verranno rimosse dalla cassaforte di questa app. Gli originali restano in Passwords.
+
+This account has an unanswered reset request. Confirm before discarding it.
+Una richiesta di rinnovo per questo account è ancora senza risposta. Conferma prima di eliminarla.
+
+The reset request or account changed. Review the account and try again.
+La richiesta di rinnovo o l’account è cambiato. Controlla l’account e riprova.
+
+Sync one account at a time when several have unanswered reset requests.
+Se più account hanno richieste di rinnovo senza risposta, sincronizza un account alla volta.
+
+Remove “{}” and discard its unanswered reset request?
+Rimuovere “{}” ed eliminare la sua richiesta di rinnovo senza risposta?
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+Sostituire l’accesso di “{}” ed eliminare la sua richiesta di rinnovo senza risposta?
+
+Token Manager can no longer check whether the provider used a reset credit.
+Token Manager non potrà più verificare se il fornitore ha usato un credito di rinnovo.
+
+Update Token Manager on the host before changing accounts.
+Aggiorna Token Manager sull’host prima di modificare gli account.
+
+This transfer has ended or changed.
+Questo trasferimento è terminato o è cambiato.
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager non ha potuto annullare la sincronizzazione. Prima di riprovare, verifica su quale computer si trova l’account.

@@ -257,6 +257,7 @@ impl Entry {
             replaces: false,
             app_name: self.app.clone(),
             desktop_entry: self.desktop_entry.clone(),
+            output: None,
             icon: self.icon.clone(),
             picture: None,
             summary: self.summary.clone(),

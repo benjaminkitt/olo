@@ -50938,3 +50938,30 @@ Rex puso el acceso en pausa tras una restauración. Revísalo en «Sincronizaci�
 
 This removes the selected entries from this app’s vault. Original items stay in Passwords.
 Se quitarán las entradas seleccionadas de la bóveda de esta app. Los originales se mantendrán en Passwords.
+
+This account has an unanswered reset request. Confirm before discarding it.
+Esta cuenta tiene una solicitud de restablecimiento sin respuesta. Confirma que quieres descartarla.
+
+The reset request or account changed. Review the account and try again.
+La solicitud de restablecimiento o la cuenta ha cambiado. Revisa la cuenta e inténtalo de nuevo.
+
+Sync one account at a time when several have unanswered reset requests.
+Si varias cuentas tienen solicitudes de restablecimiento sin respuesta, sincronízalas de una en una.
+
+Remove “{}” and discard its unanswered reset request?
+¿Quitar “{}” y descartar su solicitud de restablecimiento sin respuesta?
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+¿Reemplazar el inicio de sesión de “{}” y descartar su solicitud de restablecimiento sin respuesta?
+
+Token Manager can no longer check whether the provider used a reset credit.
+Token Manager ya no podrá comprobar si el proveedor usó un crédito de restablecimiento.
+
+Update Token Manager on the host before changing accounts.
+Actualiza Token Manager en el equipo remoto antes de cambiar las cuentas.
+
+This transfer has ended or changed.
+Esta transferencia terminó o cambió.
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager no pudo deshacer la sincronización. Comprueba en qué equipo está la cuenta antes de volver a intentarlo.

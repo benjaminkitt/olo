@@ -8320,7 +8320,17 @@ impl ArmadaEngine {
 
             Request::PoolAccountRemove { account_id } => {
                 self.require_lead_or_operator(None, caller, "pool_account_remove")?;
-                self.edit_pool(serde_json::json!({ "do": "remove", "id": account_id }))?;
+                let change = serde_json::json!({"do":"change_account","change":{"do":"remove","id":account_id}});
+                self.edit_pool(change).map_err(|(code, why)| {
+                    let message = if why == "This account has an unanswered reset request. Confirm before discarding it." {
+                        "This account has an unanswered reset request. Open Token Manager to review it before removing the account.".to_string()
+                    } else if why.starts_with("not understood: unknown variant") && why.contains("change_account") {
+                        "Update Token Manager on the host before removing an account.".to_string()
+                    } else {
+                        why
+                    };
+                    (code, message)
+                })?;
                 let _ = self.db.record_audit(caller.user.as_ref(), "pool_account_remove", &account_id, serde_json::Value::Null);
                 let st = self.pool_status();
                 self.broadcast(ServerPush::PoolUpdated(st.clone()));

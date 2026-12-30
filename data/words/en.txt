@@ -16838,3 +16838,12 @@ Paused after restore
 The host had a different copy. Review the grants before you resume access.
 Rex paused access after a restore. Open Host Sync to review it.
 This removes the selected entries from this app’s vault. Original items stay in Passwords.
+This account has an unanswered reset request. Confirm before discarding it.
+The reset request or account changed. Review the account and try again.
+Sync one account at a time when several have unanswered reset requests.
+Remove “{}” and discard its unanswered reset request?
+Replace the sign-in for “{}” and discard its unanswered reset request?
+Token Manager can no longer check whether the provider used a reset credit.
+Update Token Manager on the host before changing accounts.
+This transfer has ended or changed.
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.

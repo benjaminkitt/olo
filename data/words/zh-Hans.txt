@@ -50520,3 +50520,30 @@ Rex paused access after a restore. Open Host Sync to review it.
 
 This removes the selected entries from this app’s vault. Original items stay in Passwords.
 将从此应用的保险库中移除所选条目。原始条目仍保留在 Passwords 中。
+
+This account has an unanswered reset request. Confirm before discarding it.
+此账户有一个尚未收到答复的重置请求。请先确认是否要丢弃该请求。
+
+The reset request or account changed. Review the account and try again.
+重置请求或账户已更改。请检查账户后重试。
+
+Sync one account at a time when several have unanswered reset requests.
+如果多个账户的重置请求尚未收到答复，请逐个同步这些账户。
+
+Remove “{}” and discard its unanswered reset request?
+移除“{}”并丢弃尚未收到答复的重置请求吗？
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+替换“{}”的登录信息并丢弃该账户尚未收到答复的重置请求吗？
+
+Token Manager can no longer check whether the provider used a reset credit.
+之后，Token Manager 将无法再检查提供商是否使用了重置点数。
+
+Update Token Manager on the host before changing accounts.
+请先更新主机上的 Token Manager，再更改账户。
+
+This transfer has ended or changed.
+此传输已结束或已更改。
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager 无法撤销此次同步。请检查账户在哪台电脑上，然后重试。

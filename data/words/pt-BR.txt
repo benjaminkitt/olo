@@ -50938,3 +50938,30 @@ O Rex pausou o acesso após uma restauração. Abra “Sincronização de hosts�
 
 This removes the selected entries from this app’s vault. Original items stay in Passwords.
 Isso remove as entradas selecionadas do cofre deste app. Os itens originais permanecem no Passwords.
+
+This account has an unanswered reset request. Confirm before discarding it.
+Esta conta tem uma solicitação de renovação sem resposta. Confirme antes de descartá-la.
+
+The reset request or account changed. Review the account and try again.
+A solicitação de renovação ou a conta mudou. Confira a conta e tente novamente.
+
+Sync one account at a time when several have unanswered reset requests.
+Se várias contas tiverem solicitações de renovação sem resposta, sincronize uma conta por vez.
+
+Remove “{}” and discard its unanswered reset request?
+Remover “{}” e descartar a solicitação de renovação sem resposta?
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+Substituir o login de “{}” e descartar a solicitação de renovação sem resposta?
+
+Token Manager can no longer check whether the provider used a reset credit.
+O Token Manager não poderá mais verificar se o provedor usou um crédito de renovação.
+
+Update Token Manager on the host before changing accounts.
+Atualize o Token Manager no host antes de alterar as contas.
+
+This transfer has ended or changed.
+Esta transferência terminou ou foi alterada.
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+O Token Manager não conseguiu desfazer a sincronização. Confira em qual computador está a conta antes de tentar de novo.

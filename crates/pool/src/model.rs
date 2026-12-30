@@ -651,6 +651,10 @@ pub struct PendingRemoteClaim {
 pub(crate) struct PendingGrant {
     pub request: String,
     pub id: String,
+    /// A later sign-in may need a profile read to identify the
+    /// organization. Only its own grant list can settle this request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org: Option<String>,
     pub asked_ms: i64,
     pub clears: Vec<String>,
     pub gives_back_weekly: bool,
@@ -788,12 +792,35 @@ impl Account {
             self.pending_grant = Some(PendingGrant {
                 request: request.into(),
                 id: credit.id.clone(),
+                org: self.org.clone(),
                 asked_ms: now_ms(),
                 clears: credit.clears.clone(),
                 gives_back_weekly: credit.gives_back_weekly,
             });
         }
         self.redeeming = Some((credit.id.clone(), request.into()));
+    }
+
+    pub(crate) fn claim_org(&self) -> Option<&str> {
+        let (id, request) = self.redeeming.as_ref()?;
+        self.pending_grant.as_ref().filter(|grant| &grant.id == id && &grant.request == request)?.org.as_deref()
+    }
+
+    /// Until the original organization answers, keep its last credit list
+    /// for reconciliation. Another login cannot display or spend it.
+    pub(crate) fn credits_match_login(&self) -> bool {
+        self.claim_org().is_none_or(|org| self.org.as_deref() == Some(org))
+    }
+
+    pub(crate) fn login_credits(&self) -> &[ResetCredit] {
+        if self.credits_match_login() { &self.credits } else { &[] }
+    }
+
+    pub(crate) fn hide_pending_grant(&mut self) {
+        if !self.credits_match_login() {
+            self.credits.clear();
+        }
+        self.pending_grant = None;
     }
 
     pub(crate) fn end_claim(&mut self) {
@@ -812,7 +839,7 @@ impl Account {
     /// giving back most now, then narrowest, then soonest to expire. Shared by
     /// the UI menu/confirmation and `redeem_locked(Why::Asked)`.
     pub fn manual_credit(&self, now: i64) -> Option<&ResetCredit> {
-        self.credits
+        self.login_credits()
             .iter()
             .filter(|c| self.credit_claimable_now(c, now))
             .map(|c| (c, self.claim_worth(c, now, now)))
@@ -897,7 +924,7 @@ impl Account {
         // (One that clears every limit that's out for it: one that leaves
         // another standing lets the request through no more than before.)
         let mut all: Vec<(&ResetCredit, f64)> = self
-            .credits
+            .login_credits()
             .iter()
             .filter(|c| c.usable_at_limit(now) && out.iter().all(|w| c.clears(self.provider, w)) && self.grant_lifts_holds(c, family, now))
             .map(|c| (c, out.iter().filter(|w| c.clears(self.provider, w)).map(|w| w.reset_worth(self.provider, now, now)).fold(0.0, f64::max)))
@@ -917,7 +944,7 @@ impl Account {
         // (Each about to expire weighed: one worth nothing never hides
         // another worth claiming; of those due now, the one that gives back
         // most, the soonest to expire of those as good.)
-        self.credits
+        self.login_credits()
             .iter()
             .filter(|c| c.expires_at.is_some_and(|e| e - now <= EXPIRY_LOOKAHEAD))
             .filter_map(|c| {

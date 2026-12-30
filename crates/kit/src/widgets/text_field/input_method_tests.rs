@@ -140,6 +140,43 @@ fn bidi_field_inserts_at_the_clicked_end_of_the_text() {
 }
 
 #[test]
+fn an_idle_password_field_stops_after_the_last_whole_dot() {
+    use crate::{FontWeight, lint, style};
+
+    let _lint = lint::Lint::new();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let window = crate::open_window(crate::WindowOptions::new("Field", 256., 48.), |cx| Form {
+        field: text_field(cx, |f| f.name("Sample").password(true).secret(true).font(style::mono_font(FontWeight::NORMAL)).with_text("x".repeat(100))),
+        changes: 0,
+    });
+    on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.select_all_text(cx)));
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the masked field's scale", move |_, cx| cx.scale_factor() == scale);
+        let field = lint::nodes(&window).into_iter().find(|n| n.role == "PasswordInput").unwrap();
+        assert!(field.value.is_none() && !field.focused);
+        let (selection, dot, cuts) = lint::drawn(&window, |cx| {
+            let width = style::text_width("•", style::PLAIN_SIZE, style::mono_font(FontWeight::NORMAL));
+            let fills = crate::review::drawn_fills(cx);
+            let ink = style::selection_behind(&crate::theme::palette(), false);
+            let selection = fills.into_iter().find(|fill| fill.color == [ink.h, ink.s, ink.l, ink.a]).unwrap();
+            (selection.rect, f32::from(width), cx.cut_texts())
+        });
+        let whole = (field.width / dot).floor() * dot;
+        assert!((selection.width() - whole).abs() <= 1. / scale, "{scale}× selected {} pt, whole dots take {whole} pt", selection.width());
+        assert!(cuts.is_empty());
+    }
+    on(&window, deadline, |form, cx| {
+        form.field.focus(cx);
+        form.field.update(cx, |f, cx| f.set_selection(100..100, cx));
+    });
+    on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert("末".into())));
+    let edited = on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned());
+    assert_eq!(edited, format!("{}末", "x".repeat(100)));
+    window.close();
+}
+
+#[test]
 fn centered_digits_place_the_caret_under_the_pointer() {
     use olo_interface::{MouseButton, point, px};
 
