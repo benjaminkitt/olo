@@ -9458,6 +9458,117 @@ Instalado, mas o serviço dele não está rodando.
 Installing
 Instalando
 
+The host needs newer system libraries ({}). Update its operating system.
+O host precisa de bibliotecas do sistema mais recentes ({}). Atualize o sistema operacional do host.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+Faltam bibliotecas no host ({}). Instale-as como root e clique em “{}”.
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+O host não tem renderizador por software. Instale a biblioteca EGL e os drivers do Mesa como root e clique em “{}”.
+
+{n} screens are running ({}).
+one: Há {n} tela em execução ({}).
+other: Há {n} telas em execução ({}).
+
+Preparing Chrome
+Preparando o Chrome
+
+Downloading an emoji font
+Baixando uma fonte de emojis
+
+Downloading Chrome
+Baixando o Chrome
+
+Unpacking Chrome
+Descompactando o Chrome
+
+A screen is still running. Stop it below, then try again.
+Uma tela ainda está em execução. Pare-a abaixo e tente de novo.
+
+Screens are still running. Stop them below, then try again.
+Ainda há telas em execução. Pare-as abaixo e tente de novo.
+
+Couldn’t stop {}
+Não foi possível parar {}
+
+it’s no longer running.
+a tela não está mais em execução.
+
+the host didn’t give a reason.
+o host não informou o motivo.
+
+Installing the typing helper
+Instalando o auxiliar de digitação
+
+Checking for Olo releases
+Procurando versões do Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Atualize o auxiliar de digitação na aba Rex antes de instalar Telas de agente.
+
+Stop the running screens ({}) before updating.
+Pare as telas em execução ({}) antes de atualizar.
+
+You set up this forward.
+Você configurou este encaminhamento.
+
+The olo forward command set this up.
+O comando olo forward configurou este encaminhamento.
+
+Opening a link set up this forward.
+Este encaminhamento foi configurado ao abrir um link.
+
+Rex restores it after a restart. Stop removes it.
+O Rex o restaura ao reiniciar. “Parar” remove o encaminhamento.
+
+It ends when its session closes.
+Ele termina quando a sessão é encerrada.
+
+It ends when you stop it or close Rex.
+Ele termina quando você o interrompe ou fecha o Rex.
+
+This port is on this computer. Click Open to view it in your browser.
+Esta porta está neste computador. Clique em “Abrir” para vê-la no navegador.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Esta porta está em {}. Clique em “Abrir” para encaminhá-la para cá e vê-la no navegador.
+
+This forward ends when you stop it or its session closes.
+Este encaminhamento termina quando você o interrompe ou a sessão é encerrada.
+
+Forward expired
+O encaminhamento expirou
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+O tráfego local parou. Verifique o host. O Rex não conseguiu confirmar o fechamento da porta de escuta.
+
+Sync conflict on {}
+Conflito de sincronização em {}
+
+Rex saved a copy of the conflicting file as “{}”.
+O Rex salvou uma cópia do arquivo em conflito como “{}”.
+
+Rex saved {n} conflict copies in “{}”.
+one: O Rex salvou {n} cópia em conflito em “{}”.
+other: O Rex salvou {n} cópias em conflito em “{}”.
+
+This forward closes after {n} minutes, even with active connections.
+one: Este encaminhamento termina após {n} minuto, mesmo com conexões ativas.
+other: Este encaminhamento termina após {n} minutos, mesmo com conexões ativas.
+
+This forward closes after {n} minutes without connections.
+one: Este encaminhamento termina após {n} minuto sem conexões.
+other: Este encaminhamento termina após {n} minutos sem conexões.
+
+This forward closes after {n} seconds, even with active connections.
+one: Este encaminhamento termina após {n} segundo, mesmo com conexões ativas.
+other: Este encaminhamento termina após {n} segundos, mesmo com conexões ativas.
+
+This forward closes after {n} seconds without connections.
+one: Este encaminhamento termina após {n} segundo sem conexões.
+other: Este encaminhamento termina após {n} segundos sem conexões.
+
 Installing Olo
 Instalando o Olo
 

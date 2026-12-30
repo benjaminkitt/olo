@@ -9458,6 +9458,117 @@ Geïnstalleerd, maar de dienst draait niet.
 Installing
 Installeren
 
+The host needs newer system libraries ({}). Update its operating system.
+De host heeft nieuwere systeembibliotheken nodig ({}). Werk het besturingssysteem van de host bij.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+Op de host ontbreken bibliotheken ({}). Installeer ze als root en klik op ‘{}’.
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+De host heeft geen softwarerenderer. Installeer de EGL-bibliotheek en stuurprogramma’s van Mesa als root en klik op ‘{}’.
+
+{n} screens are running ({}).
+one: Er is {n} scherm actief ({}).
+other: Er zijn {n} schermen actief ({}).
+
+Preparing Chrome
+Chrome voorbereiden
+
+Downloading an emoji font
+Een emojilettertype downloaden
+
+Downloading Chrome
+Chrome downloaden
+
+Unpacking Chrome
+Chrome uitpakken
+
+A screen is still running. Stop it below, then try again.
+Er is nog een scherm actief. Stop het hieronder en probeer het opnieuw.
+
+Screens are still running. Stop them below, then try again.
+Er zijn nog schermen actief. Stop ze hieronder en probeer het opnieuw.
+
+Couldn’t stop {}
+Kan {} niet stoppen
+
+it’s no longer running.
+het scherm is niet meer actief.
+
+the host didn’t give a reason.
+de host heeft geen reden opgegeven.
+
+Installing the typing helper
+Typhulp installeren
+
+Checking for Olo releases
+Zoeken naar versies van Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Werk de typhulp op het tabblad Rex bij voordat u Agentschermen installeert.
+
+Stop the running screens ({}) before updating.
+Stop de actieve schermen ({}) voordat u de update uitvoert.
+
+You set up this forward.
+U hebt deze doorsturing ingesteld.
+
+The olo forward command set this up.
+De opdracht olo forward heeft deze doorsturing ingesteld.
+
+Opening a link set up this forward.
+Deze doorsturing is ingesteld bij het openen van een link.
+
+Rex restores it after a restart. Stop removes it.
+Rex herstelt de doorsturing na een herstart. Met ‘Stoppen’ verwijdert u deze.
+
+It ends when its session closes.
+De doorsturing eindigt als de sessie sluit.
+
+It ends when you stop it or close Rex.
+De doorsturing eindigt als u deze stopt of Rex sluit.
+
+This port is on this computer. Click Open to view it in your browser.
+Deze poort staat op deze computer. Klik op ‘Openen’ om de poort in uw browser te bekijken.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Deze poort staat op {}. Klik op ‘Openen’ om de poort hierheen door te sturen en in uw browser te bekijken.
+
+This forward ends when you stop it or its session closes.
+De doorsturing eindigt als u deze stopt of de sessie sluit.
+
+Forward expired
+Doorsturing verlopen
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Het lokale verkeer is gestopt. Controleer de host. Rex kon niet bevestigen dat de luisterpoort is gesloten.
+
+Sync conflict on {}
+Synchronisatieconflict op {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex heeft een kopie van het conflicterende bestand opgeslagen als ‘{}’.
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex heeft {n} conflictkopie opgeslagen in ‘{}’.
+other: Rex heeft {n} conflictkopieën opgeslagen in ‘{}’.
+
+This forward closes after {n} minutes, even with active connections.
+one: Deze doorsturing stopt na {n} minuut, ook bij actieve verbindingen.
+other: Deze doorsturing stopt na {n} minuten, ook bij actieve verbindingen.
+
+This forward closes after {n} minutes without connections.
+one: Deze doorsturing stopt na {n} minuut zonder verbindingen.
+other: Deze doorsturing stopt na {n} minuten zonder verbindingen.
+
+This forward closes after {n} seconds, even with active connections.
+one: Deze doorsturing stopt na {n} seconde, ook bij actieve verbindingen.
+other: Deze doorsturing stopt na {n} seconden, ook bij actieve verbindingen.
+
+This forward closes after {n} seconds without connections.
+one: Deze doorsturing stopt na {n} seconde zonder verbindingen.
+other: Deze doorsturing stopt na {n} seconden zonder verbindingen.
+
 Installing Olo
 Olo installeren
 

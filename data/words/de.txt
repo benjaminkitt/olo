@@ -9458,6 +9458,117 @@ Installiert, aber sein Dienst läuft nicht.
 Installing
 Installieren
 
+The host needs newer system libraries ({}). Update its operating system.
+Der Host benötigt neuere Systembibliotheken ({}). Aktualisieren Sie sein Betriebssystem.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+Auf dem Host fehlen Bibliotheken ({}). Installieren Sie sie als root und klicken Sie auf „{}“.
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+Auf dem Host fehlt ein Software-Renderer. Installieren Sie die EGL-Bibliothek und die Treiber von Mesa als root und klicken Sie auf „{}“.
+
+{n} screens are running ({}).
+one: {n} Bildschirm läuft ({}).
+other: {n} Bildschirme laufen ({}).
+
+Preparing Chrome
+Chrome wird vorbereitet
+
+Downloading an emoji font
+Emoji-Schrift wird heruntergeladen
+
+Downloading Chrome
+Chrome wird heruntergeladen
+
+Unpacking Chrome
+Chrome wird entpackt
+
+A screen is still running. Stop it below, then try again.
+Ein Bildschirm läuft noch. Stoppen Sie ihn unten und versuchen Sie es erneut.
+
+Screens are still running. Stop them below, then try again.
+Es laufen noch Bildschirme. Stoppen Sie sie unten und versuchen Sie es erneut.
+
+Couldn’t stop {}
+{} konnte nicht gestoppt werden
+
+it’s no longer running.
+er läuft nicht mehr.
+
+the host didn’t give a reason.
+der Host hat keinen Grund angegeben.
+
+Installing the typing helper
+Tipphilfe wird installiert
+
+Checking for Olo releases
+Olo-Versionen werden gesucht
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Aktualisieren Sie die Tipphilfe im Tab „Rex“, bevor Sie Agenten-Bildschirme installieren.
+
+Stop the running screens ({}) before updating.
+Stoppen Sie vor der Aktualisierung die laufenden Bildschirme ({}).
+
+You set up this forward.
+Sie haben diese Weiterleitung eingerichtet.
+
+The olo forward command set this up.
+Der Befehl olo forward hat diese Weiterleitung eingerichtet.
+
+Opening a link set up this forward.
+Beim Öffnen eines Links wurde diese Weiterleitung eingerichtet.
+
+Rex restores it after a restart. Stop removes it.
+Rex stellt sie beim Neustart wieder her. „Stoppen“ entfernt sie.
+
+It ends when its session closes.
+Sie endet mit der Sitzung.
+
+It ends when you stop it or close Rex.
+Sie endet, wenn Sie sie stoppen oder Rex schließen.
+
+This port is on this computer. Click Open to view it in your browser.
+Dieser Port ist auf diesem Computer. Klicken Sie auf „Öffnen“, um ihn im Browser aufzurufen.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Dieser Port ist auf {}. Mit „Öffnen“ leiten Sie ihn hierher weiter und rufen ihn im Browser auf.
+
+This forward ends when you stop it or its session closes.
+Die Weiterleitung endet, wenn Sie sie stoppen oder die Sitzung endet.
+
+Forward expired
+Weiterleitung abgelaufen
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Der lokale Datenverkehr wurde gestoppt. Prüfen Sie den Host. Rex konnte nicht bestätigen, dass der Listener geschlossen wurde.
+
+Sync conflict on {}
+Synchronisierungskonflikt auf {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex hat eine Kopie der betroffenen Datei als „{}“ gespeichert.
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex hat {n} Konfliktkopie in „{}“ gespeichert.
+other: Rex hat {n} Konfliktkopien in „{}“ gespeichert.
+
+This forward closes after {n} minutes, even with active connections.
+one: Diese Weiterleitung endet nach {n} Minute, auch bei aktiven Verbindungen.
+other: Diese Weiterleitung endet nach {n} Minuten, auch bei aktiven Verbindungen.
+
+This forward closes after {n} minutes without connections.
+one: Diese Weiterleitung endet nach {n} Minute ohne Verbindungen.
+other: Diese Weiterleitung endet nach {n} Minuten ohne Verbindungen.
+
+This forward closes after {n} seconds, even with active connections.
+one: Diese Weiterleitung endet nach {n} Sekunde, auch bei aktiven Verbindungen.
+other: Diese Weiterleitung endet nach {n} Sekunden, auch bei aktiven Verbindungen.
+
+This forward closes after {n} seconds without connections.
+one: Diese Weiterleitung endet nach {n} Sekunde ohne Verbindungen.
+other: Diese Weiterleitung endet nach {n} Sekunden ohne Verbindungen.
+
 Installing Olo
 Olo wird installiert
 

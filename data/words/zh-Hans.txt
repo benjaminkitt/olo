@@ -9385,6 +9385,111 @@ Installed, but its service isn’t running.
 Installing
 正在安装
 
+The host needs newer system libraries ({}). Update its operating system.
+主机需要更新版本的系统库（{}）。请更新主机的操作系统。
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+主机缺少库（{}）。请以 root 身份安装，然后点按“{}”。
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+主机没有软件渲染器。请以 root 身份安装 Mesa 的 EGL 库和驱动程序，然后点按“{}”。
+
+{n} screens are running ({}).
+other: 有 {n} 个屏幕正在运行（{}）。
+
+Preparing Chrome
+正在准备 Chrome
+
+Downloading an emoji font
+正在下载表情符号字体
+
+Downloading Chrome
+正在下载 Chrome
+
+Unpacking Chrome
+正在解压 Chrome
+
+A screen is still running. Stop it below, then try again.
+仍有一个屏幕正在运行。请在下方将其停止，然后重试。
+
+Screens are still running. Stop them below, then try again.
+仍有屏幕正在运行。请在下方全部停止，然后重试。
+
+Couldn’t stop {}
+无法停止 {}
+
+it’s no longer running.
+该屏幕已停止运行。
+
+the host didn’t give a reason.
+主机未说明原因。
+
+Installing the typing helper
+正在安装输入助手
+
+Checking for Olo releases
+正在检查 Olo 版本
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+请先在 Rex 标签页更新输入助手，再安装智能体屏幕。
+
+Stop the running screens ({}) before updating.
+更新前请停止正在运行的屏幕（{}）。
+
+You set up this forward.
+你设置了此端口转发。
+
+The olo forward command set this up.
+此端口转发是用 olo forward 命令设置的。
+
+Opening a link set up this forward.
+打开链接时设置了此端口转发。
+
+Rex restores it after a restart. Stop removes it.
+Rex 重启后会恢复转发。点按“停止”可将其移除。
+
+It ends when its session closes.
+会话关闭时，转发即会结束。
+
+It ends when you stop it or close Rex.
+停止转发或关闭 Rex 时，转发即会结束。
+
+This port is on this computer. Click Open to view it in your browser.
+此端口位于这台电脑上。点按“打开”即可在浏览器中查看。
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+此端口位于 {} 上。点按“打开”即可将其转发到本机并在浏览器中查看。
+
+This forward ends when you stop it or its session closes.
+停止转发或关闭会话时，此端口转发即会结束。
+
+Forward expired
+端口转发已过期
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+本地流量已停止。请检查主机。Rex 无法确认监听端口是否已关闭。
+
+Sync conflict on {}
+{} 上的同步冲突
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex 已将冲突文件的副本保存为“{}”。
+
+Rex saved {n} conflict copies in “{}”.
+other: Rex 已在“{}”中保存 {n} 个冲突副本。
+
+This forward closes after {n} minutes, even with active connections.
+other: 即使仍有活动连接，此转发也会在 {n} 分钟后关闭。
+
+This forward closes after {n} minutes without connections.
+other: 如果连续 {n} 分钟没有连接，此转发就会关闭。
+
+This forward closes after {n} seconds, even with active connections.
+other: 即使仍有活动连接，此转发也会在 {n} 秒后关闭。
+
+This forward closes after {n} seconds without connections.
+other: 如果连续 {n} 秒没有连接，此转发就会关闭。
+
 Installing Olo
 正在安装 Olo
 

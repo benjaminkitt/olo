@@ -233,13 +233,13 @@ pub struct PortRow {
 /// The demo's forwards, which it has no hosts to make
 /// (`OLO_REX_DEMO_HOSTS=states`, for the window's pictures): a kept forward
 /// made by the person, a kept forward made by an agent, and one opened by a link.
-fn demo_forwards() -> &'static [(&'static str, &'static str, u16, &'static str, &'static str, bool, Light, &'static str, &'static str)] {
+fn demo_forwards() -> &'static [(&'static str, &'static str, u16, &'static str, crate::forwards::Made, bool, Light, &'static str)] {
     static DEMO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *DEMO.get_or_init(|| std::env::var("OLO_REX_DEMO_HOSTS").ok().as_deref() == Some("states")) {
         &[
-            ("demo-1", "5432", 49152, "dev-box", "You", true, Light::On, "Forwarded", "Forwarded by you. Rex sets it up again when it restarts; Stop removes it."),
-            ("demo-2", "8080", 8080, "build", "Agent", true, Light::Waiting, "Waiting for host", "Made with olo forward. Rex sets it up again when it restarts; Stop removes it."),
-            ("demo-3", "9090", 49154, "nas", "Link", false, Light::Off, "Waiting for host", "Opened from a link. Ends when you stop it or Rex closes."),
+            ("demo-1", "5432", 49152, "dev-box", crate::forwards::Made::Person, true, Light::On, "Forwarded"),
+            ("demo-2", "8080", 8080, "build", crate::forwards::Made::Agent, true, Light::Waiting, "Waiting for host"),
+            ("demo-3", "9090", 49154, "nas", crate::forwards::Made::Link, false, Light::Off, "Waiting for host"),
         ]
     } else {
         &[]
@@ -247,14 +247,20 @@ fn demo_forwards() -> &'static [(&'static str, &'static str, u16, &'static str, 
 }
 
 fn forward_help_line(made: crate::forwards::Made, kept: bool) -> String {
-    match (made, kept) {
-        (crate::forwards::Made::Person, true) => olo_kit::words::tr("Forwarded by you. Rex sets it up again when it restarts; Stop removes it.").into(),
-        (crate::forwards::Made::Person, false) => olo_kit::words::tr("Forwarded by you. Ends when you stop it or Rex closes.").into(),
-        (crate::forwards::Made::Agent, true) => olo_kit::words::tr("Made with olo forward. Rex sets it up again when it restarts; Stop removes it.").into(),
-        (crate::forwards::Made::Agent, false) => olo_kit::words::tr("Made with olo forward. Ends when its session closes.").into(),
-        (crate::forwards::Made::Link, true) => olo_kit::words::tr("Opened from a link. Rex sets it up again when it restarts; Stop removes it.").into(),
-        (crate::forwards::Made::Link, false) => olo_kit::words::tr("Opened from a link. Ends when you stop it or Rex closes.").into(),
-    }
+    use crate::forwards::Made;
+    let origin = olo_kit::words::tr(match made {
+        Made::Person => "You set up this forward.",
+        Made::Agent => "The olo forward command set this up.",
+        Made::Link => "Opening a link set up this forward.",
+    });
+    let lifetime = if kept {
+        olo_kit::words::tr("Rex restores it after a restart. Stop removes it.")
+    } else if made == Made::Agent {
+        olo_kit::words::tr("It ends when its session closes.")
+    } else {
+        olo_kit::words::tr("It ends when you stop it or close Rex.")
+    };
+    format!("{origin} {lifetime}")
 }
 
 pub fn port_rows(hub: &RexHub) -> Vec<PortRow> {
@@ -332,9 +338,9 @@ pub fn port_rows(hub: &RexHub) -> Vec<PortRow> {
         let here = st.hosts.get(&bk.host_key).is_some_and(|h| h.is_local);
         let host_name = label(&bk.host_key);
         let line = if here {
-            olo_kit::words::tr("Listening on this computer. Open reaches it in your browser.").into()
+            olo_kit::words::tr("This port is on this computer. Click Open to view it in your browser.").into()
         } else {
-            olo_kit::tr!("Listening on {}. Open forwards it here and opens it.", host_name).to_string()
+            olo_kit::tr!("This port is on {}. Click Open to forward it here and view it in your browser.", host_name).to_string()
         };
         for pe in &g.ports.ports {
             rows.push((
@@ -356,7 +362,7 @@ pub fn port_rows(hub: &RexHub) -> Vec<PortRow> {
             ));
         }
     }
-    for &(id, port, local_port, host, made, kept, light, state, line) in demo_forwards() {
+    for &(id, port, local_port, host, made, kept, light, state) in demo_forwards() {
         rows.push((
             (place(host), port.parse().unwrap_or(0), 0),
             PortRow {
@@ -365,11 +371,11 @@ pub fn port_rows(hub: &RexHub) -> Vec<PortRow> {
                 here: local_port.to_string(),
                 program: String::new(),
                 host: host.to_owned(),
-                made: olo_kit::words::tr(made).into(),
+                made: olo_kit::words::tr(made.short()).into(),
                 kept,
                 light,
                 state: olo_kit::words::tr(state).into(),
-                line: olo_kit::words::tr(line).into(),
+                line: forward_help_line(made, kept),
                 trouble: None,
             },
         ));

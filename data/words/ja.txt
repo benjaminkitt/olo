@@ -9385,6 +9385,111 @@ Installed, but its service isn’t running.
 Installing
 インストール中
 
+The host needs newer system libraries ({}). Update its operating system.
+ホストには新しいバージョンのシステムライブラリ（{}）が必要です。ホストの OS を更新してください。
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+ホストにライブラリ（{}）がありません。root でインストールしてから「{}」をクリックしてください。
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+ホストにソフトウェアレンダラーがありません。Mesa の EGL ライブラリとドライバーを root でインストールしてから「{}」をクリックしてください。
+
+{n} screens are running ({}).
+other: 画面 {n}個が実行中です（{}）。
+
+Preparing Chrome
+Chrome を準備中
+
+Downloading an emoji font
+絵文字フォントをダウンロード中
+
+Downloading Chrome
+Chrome をダウンロード中
+
+Unpacking Chrome
+Chrome を展開中
+
+A screen is still running. Stop it below, then try again.
+実行中の画面があります。下の一覧で停止してから、もう一度お試しください。
+
+Screens are still running. Stop them below, then try again.
+実行中の画面があります。下の一覧ですべて停止してから、もう一度お試しください。
+
+Couldn’t stop {}
+{} を停止できませんでした
+
+it’s no longer running.
+すでに停止しています。
+
+the host didn’t give a reason.
+ホストから理由が返されませんでした。
+
+Installing the typing helper
+入力ヘルパーをインストール中
+
+Checking for Olo releases
+Olo のリリースを確認中
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+エージェント画面をインストールする前に、「Rex」タブで入力ヘルパーを更新してください。
+
+Stop the running screens ({}) before updating.
+更新する前に実行中の画面（{}）を停止してください。
+
+You set up this forward.
+この転送はご自身で設定しました。
+
+The olo forward command set this up.
+この転送は olo forward コマンドで設定されました。
+
+Opening a link set up this forward.
+リンクを開いたときにこの転送が設定されました。
+
+Rex restores it after a restart. Stop removes it.
+Rex を再起動すると復元されます。「停止」で削除できます。
+
+It ends when its session closes.
+セッションを閉じると終了します。
+
+It ends when you stop it or close Rex.
+転送を停止するか Rex を閉じると終了します。
+
+This port is on this computer. Click Open to view it in your browser.
+このポートはこのコンピュータにあります。「開く」をクリックするとブラウザで表示できます。
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+このポートは {} にあります。「開く」をクリックすると、このコンピュータに転送してブラウザで表示できます。
+
+This forward ends when you stop it or its session closes.
+この転送は停止するかセッションを閉じると終了します。
+
+Forward expired
+転送の有効期限が切れました
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+ローカル通信が停止しました。Rex はリスナーが閉じたことを確認できませんでした。ホストを確認してください。
+
+Sync conflict on {}
+{} で同期が競合しました
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex は競合したファイルのコピーを「{}」として保存しました。
+
+Rex saved {n} conflict copies in “{}”.
+other: Rex は競合したファイルのコピーを {n}件「{}」に保存しました。
+
+This forward closes after {n} minutes, even with active connections.
+other: 接続中でも {n}分後にこの転送が終了します。
+
+This forward closes after {n} minutes without connections.
+other: 接続がない状態が {n}分続くとこの転送が終了します。
+
+This forward closes after {n} seconds, even with active connections.
+other: 接続中でも {n}秒後にこの転送が終了します。
+
+This forward closes after {n} seconds without connections.
+other: 接続がない状態が {n}秒続くとこの転送が終了します。
+
 Installing Olo
 Olo をインストール中
 

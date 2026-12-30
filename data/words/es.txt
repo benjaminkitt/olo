@@ -9458,6 +9458,117 @@ Instalado, pero su servicio no está en marcha.
 Installing
 Instalando
 
+The host needs newer system libraries ({}). Update its operating system.
+El host necesita bibliotecas del sistema más recientes ({}). Actualiza su sistema operativo.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+Faltan bibliotecas en el host ({}). Instálalas como root y haz clic en «{}».
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+El host no tiene un renderizador por software. Instala la biblioteca EGL y los controladores de Mesa como root y haz clic en «{}».
+
+{n} screens are running ({}).
+one: Hay {n} pantalla en ejecución ({}).
+other: Hay {n} pantallas en ejecución ({}).
+
+Preparing Chrome
+Preparando Chrome
+
+Downloading an emoji font
+Descargando una fuente de emojis
+
+Downloading Chrome
+Descargando Chrome
+
+Unpacking Chrome
+Descomprimiendo Chrome
+
+A screen is still running. Stop it below, then try again.
+Una pantalla sigue en ejecución. Detenla abajo y vuelve a intentarlo.
+
+Screens are still running. Stop them below, then try again.
+Hay pantallas en ejecución. Detenlas abajo y vuelve a intentarlo.
+
+Couldn’t stop {}
+No se pudo detener {}
+
+it’s no longer running.
+ya no está en ejecución.
+
+the host didn’t give a reason.
+el host no indicó el motivo.
+
+Installing the typing helper
+Instalando el asistente de escritura
+
+Checking for Olo releases
+Buscando versiones de Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Actualiza el asistente de escritura en la pestaña Rex antes de instalar Pantallas de agentes.
+
+Stop the running screens ({}) before updating.
+Antes de actualizar, detén las pantallas en ejecución ({}).
+
+You set up this forward.
+Has configurado este reenvío.
+
+The olo forward command set this up.
+El comando olo forward configuró este reenvío.
+
+Opening a link set up this forward.
+Este reenvío se configuró al abrir un enlace.
+
+Rex restores it after a restart. Stop removes it.
+Rex lo restaura al reiniciarse. «Detener» lo elimina.
+
+It ends when its session closes.
+Termina cuando se cierra su sesión.
+
+It ends when you stop it or close Rex.
+Termina cuando lo detienes o cierras Rex.
+
+This port is on this computer. Click Open to view it in your browser.
+Este puerto está en este equipo. Haz clic en «Abrir» para verlo en el navegador.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Este puerto está en {}. Haz clic en «Abrir» para reenviarlo aquí y verlo en el navegador.
+
+This forward ends when you stop it or its session closes.
+Este reenvío termina cuando lo detienes o se cierra su sesión.
+
+Forward expired
+El reenvío ha caducado
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+El tráfico local se ha detenido. Comprueba el host. Rex no pudo confirmar que se cerrara el puerto de escucha.
+
+Sync conflict on {}
+Conflicto de sincronización en {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex guardó una copia del archivo en conflicto como «{}».
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex guardó {n} copia en conflicto en «{}».
+other: Rex guardó {n} copias en conflicto en «{}».
+
+This forward closes after {n} minutes, even with active connections.
+one: Este reenvío se cierra al cabo de {n} minuto, incluso con conexiones activas.
+other: Este reenvío se cierra al cabo de {n} minutos, incluso con conexiones activas.
+
+This forward closes after {n} minutes without connections.
+one: Este reenvío se cierra tras {n} minuto sin conexiones.
+other: Este reenvío se cierra tras {n} minutos sin conexiones.
+
+This forward closes after {n} seconds, even with active connections.
+one: Este reenvío se cierra al cabo de {n} segundo, incluso con conexiones activas.
+other: Este reenvío se cierra al cabo de {n} segundos, incluso con conexiones activas.
+
+This forward closes after {n} seconds without connections.
+one: Este reenvío se cierra tras {n} segundo sin conexiones.
+other: Este reenvío se cierra tras {n} segundos sin conexiones.
+
 Installing Olo
 Instalando Olo
 

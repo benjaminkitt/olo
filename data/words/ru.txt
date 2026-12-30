@@ -9604,6 +9604,129 @@ Installed, but its service isn’t running.
 Installing
 Установка
 
+The host needs newer system libraries ({}). Update its operating system.
+Узлу нужны более новые системные библиотеки ({}). Обновите его операционную систему.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+На узле нет нужных библиотек ({}). Установите их от имени root и нажмите «{}».
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+На узле нет программного рендерера. Установите библиотеку EGL и драйверы Mesa от имени root и нажмите «{}».
+
+{n} screens are running ({}).
+one: Запущен {n} экран ({}).
+few: Запущено {n} экрана ({}).
+many: Запущено {n} экранов ({}).
+other: Запущено {n} экрана ({}).
+
+Preparing Chrome
+Подготовка Chrome
+
+Downloading an emoji font
+Загрузка шрифта с эмодзи
+
+Downloading Chrome
+Загрузка Chrome
+
+Unpacking Chrome
+Распаковка Chrome
+
+A screen is still running. Stop it below, then try again.
+Один экран ещё работает. Остановите его ниже и повторите попытку.
+
+Screens are still running. Stop them below, then try again.
+Некоторые экраны ещё работают. Остановите их ниже и повторите попытку.
+
+Couldn’t stop {}
+Не удалось остановить {}
+
+it’s no longer running.
+этот экран уже остановлен.
+
+the host didn’t give a reason.
+узел не указал причину.
+
+Installing the typing helper
+Установка помощника ввода
+
+Checking for Olo releases
+Поиск выпусков Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Перед установкой экранов агентов обновите помощник ввода на вкладке Rex.
+
+Stop the running screens ({}) before updating.
+Перед обновлением остановите работающие экраны ({}).
+
+You set up this forward.
+Вы настроили этот проброс порта.
+
+The olo forward command set this up.
+Команда olo forward настроила этот проброс порта.
+
+Opening a link set up this forward.
+Проброс порта настроен при открытии ссылки.
+
+Rex restores it after a restart. Stop removes it.
+Rex восстанавливает его после перезапуска. Чтобы удалить его, нажмите «Остановить».
+
+It ends when its session closes.
+Он прекращается при закрытии сеанса.
+
+It ends when you stop it or close Rex.
+Он прекращается, когда вы его останавливаете или закрываете Rex.
+
+This port is on this computer. Click Open to view it in your browser.
+Порт находится на этом компьютере. Нажмите «Открыть», чтобы открыть его в браузере.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Порт находится на узле {}. Нажмите «Открыть», чтобы пробросить его сюда и открыть в браузере.
+
+This forward ends when you stop it or its session closes.
+Проброс прекращается, когда вы его останавливаете или сеанс закрывается.
+
+Forward expired
+Срок действия проброса порта истёк
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Локальный трафик остановлен. Проверьте узел. Rex не удалось подтвердить, что порт прослушивания закрыт.
+
+Sync conflict on {}
+Конфликт синхронизации на узле {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex сохранил копию конфликтующего файла под именем «{}».
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex сохранил {n} конфликтную копию в «{}».
+few: Rex сохранил {n} конфликтные копии в «{}».
+many: Rex сохранил {n} конфликтных копий в «{}».
+other: Rex сохранил {n} конфликтной копии в «{}».
+
+This forward closes after {n} minutes, even with active connections.
+one: Проброс прекратится через {n} минуту, даже если есть активные соединения.
+few: Проброс прекратится через {n} минуты, даже если есть активные соединения.
+many: Проброс прекратится через {n} минут, даже если есть активные соединения.
+other: Проброс прекратится через {n} минуты, даже если есть активные соединения.
+
+This forward closes after {n} minutes without connections.
+one: Если в течение {n} минуты нет соединений, проброс прекратится.
+few: Если в течение {n} минут нет соединений, проброс прекратится.
+many: Если в течение {n} минут нет соединений, проброс прекратится.
+other: Если в течение {n} минут нет соединений, проброс прекратится.
+
+This forward closes after {n} seconds, even with active connections.
+one: Проброс прекратится через {n} секунду, даже если есть активные соединения.
+few: Проброс прекратится через {n} секунды, даже если есть активные соединения.
+many: Проброс прекратится через {n} секунд, даже если есть активные соединения.
+other: Проброс прекратится через {n} секунды, даже если есть активные соединения.
+
+This forward closes after {n} seconds without connections.
+one: Если в течение {n} секунды нет соединений, проброс прекратится.
+few: Если в течение {n} секунд нет соединений, проброс прекратится.
+many: Если в течение {n} секунд нет соединений, проброс прекратится.
+other: Если в течение {n} секунд нет соединений, проброс прекратится.
+
 Installing Olo
 Установка Olo
 

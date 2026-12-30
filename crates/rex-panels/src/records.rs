@@ -752,11 +752,11 @@ impl ScreensThere {
     pub fn lacking(&self) -> Option<String> {
         use olo_kit::tr;
         if !self.older.is_empty() {
-            Some(tr!("The host’s system is older than Olo’s programs need ({}). Only a newer system there cures it.", self.older.join(", ")).to_string())
+            Some(tr!("The host needs newer system libraries ({}). Update its operating system.", self.older.join(", ")).to_string())
         } else if !self.missing.is_empty() {
-            Some(tr!("Missing on the host: {}. Install them there (needs root), then Check Again.", self.missing.join(", ")).to_string())
+            Some(tr!("The host is missing libraries ({}). Install them as root, then click “{}”.", self.missing.join(", "), tr!("Check Again")))
         } else if !self.software {
-            Some(olo_kit::words::tr("The host has no software renderer (Mesa’s EGL and its drivers). Install them there (needs root), then Check Again.").to_string())
+            Some(tr!("The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.", tr!("Check Again")))
         } else {
             None
         }
@@ -764,11 +764,11 @@ impl ScreensThere {
 
     /// The screens that run there now, in a sentence; none: none do.
     pub fn running_said(&self) -> Option<String> {
-        match self.running.as_slice() {
-            [] => None,
-            [one] => Some(olo_kit::tr!("1 screen running: {}.", one).to_string()),
-            many => Some(olo_kit::tr!("{} screens running: {}.", many.len(), many.join(", ")).to_string()),
+        if self.running.is_empty() {
+            return None;
         }
+        let text = olo_kit::words::count(self.running.len() as u64, "1 screen is running ({}).", "{n} screens are running ({}).");
+        Some(olo_kit::words::fill(&text, &[&self.running.join(", ")]))
     }
 
     /// The version there and this Olo's, where this one is the later

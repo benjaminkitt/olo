@@ -3126,6 +3126,41 @@ Installed in your home folder there, as you; git alone needs root.
 Installed in your home folder there, as you; nothing runs as root.
 Installed, but its service isn’t running.
 Installing
+The host needs newer system libraries ({}). Update its operating system.
+The host is missing libraries ({}). Install them as root, then click “{}”.
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+{n} screens are running ({}).
+Preparing Chrome
+Downloading an emoji font
+Downloading Chrome
+Unpacking Chrome
+A screen is still running. Stop it below, then try again.
+Screens are still running. Stop them below, then try again.
+Couldn’t stop {}
+it’s no longer running.
+the host didn’t give a reason.
+Installing the typing helper
+Checking for Olo releases
+Update the typing helper on the Rex tab before installing Agent Screens.
+Stop the running screens ({}) before updating.
+You set up this forward.
+The olo forward command set this up.
+Opening a link set up this forward.
+Rex restores it after a restart. Stop removes it.
+It ends when its session closes.
+It ends when you stop it or close Rex.
+This port is on this computer. Click Open to view it in your browser.
+This port is on {}. Click Open to forward it here and view it in your browser.
+This forward ends when you stop it or its session closes.
+Forward expired
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Sync conflict on {}
+Rex saved a copy of the conflicting file as “{}”.
+Rex saved {n} conflict copies in “{}”.
+This forward closes after {n} minutes, even with active connections.
+This forward closes after {n} minutes without connections.
+This forward closes after {n} seconds, even with active connections.
+This forward closes after {n} seconds without connections.
 Installing Olo
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 Installing {} ({}, {}%). Click to open Software Update.

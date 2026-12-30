@@ -9385,6 +9385,111 @@ Installed, but its service isn’t running.
 Installing
 正在安裝
 
+The host needs newer system libraries ({}). Update its operating system.
+主機需要較新版本的系統程式庫（{}）。請更新主機的作業系統。
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+主機缺少程式庫（{}）。請以 root 身分安裝，然後按一下「{}」。
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+主機沒有軟體算繪器。請以 root 身分安裝 Mesa 的 EGL 程式庫和驅動程式，然後按一下「{}」。
+
+{n} screens are running ({}).
+other: 有 {n} 個螢幕正在執行（{}）。
+
+Preparing Chrome
+正在準備 Chrome
+
+Downloading an emoji font
+正在下載表情符號字型
+
+Downloading Chrome
+正在下載 Chrome
+
+Unpacking Chrome
+正在解壓縮 Chrome
+
+A screen is still running. Stop it below, then try again.
+仍有一個螢幕正在執行。請在下方將其停止，然後再試一次。
+
+Screens are still running. Stop them below, then try again.
+仍有螢幕正在執行。請在下方全部停止，然後再試一次。
+
+Couldn’t stop {}
+無法停止 {}
+
+it’s no longer running.
+這個螢幕已停止執行。
+
+the host didn’t give a reason.
+主機未說明原因。
+
+Installing the typing helper
+正在安裝輸入輔助程式
+
+Checking for Olo releases
+正在檢查 Olo 版本
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+請先在 Rex 分頁更新輸入輔助程式，再安裝代理螢幕。
+
+Stop the running screens ({}) before updating.
+更新前請停止正在執行的螢幕（{}）。
+
+You set up this forward.
+你設定了這個連接埠轉送。
+
+The olo forward command set this up.
+這個連接埠轉送是使用 olo forward 指令設定的。
+
+Opening a link set up this forward.
+開啟連結時設定了這個連接埠轉送。
+
+Rex restores it after a restart. Stop removes it.
+Rex 重新啟動後會還原轉送。按一下「停止」即可移除。
+
+It ends when its session closes.
+工作階段關閉時，轉送就會結束。
+
+It ends when you stop it or close Rex.
+停止轉送或關閉 Rex 時，轉送就會結束。
+
+This port is on this computer. Click Open to view it in your browser.
+這個連接埠位於這台電腦。按一下「開啟」即可在瀏覽器中查看。
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+這個連接埠位於 {}。按一下「開啟」即可將其轉送到本機並在瀏覽器中查看。
+
+This forward ends when you stop it or its session closes.
+停止轉送或關閉工作階段時，這個連接埠轉送就會結束。
+
+Forward expired
+連接埠轉送已到期
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+本機流量已停止。請檢查主機。Rex 無法確認監聽連接埠是否已關閉。
+
+Sync conflict on {}
+{} 上的同步衝突
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex 已將衝突檔案的副本儲存為「{}」。
+
+Rex saved {n} conflict copies in “{}”.
+other: Rex 已在「{}」中儲存 {n} 個衝突副本。
+
+This forward closes after {n} minutes, even with active connections.
+other: 即使仍有連線，這個轉送也會在 {n} 分鐘後關閉。
+
+This forward closes after {n} minutes without connections.
+other: 若連續 {n} 分鐘沒有連線，這個轉送就會關閉。
+
+This forward closes after {n} seconds, even with active connections.
+other: 即使仍有連線，這個轉送也會在 {n} 秒後關閉。
+
+This forward closes after {n} seconds without connections.
+other: 若連續 {n} 秒沒有連線，這個轉送就會關閉。
+
 Installing Olo
 正在安裝 Olo
 

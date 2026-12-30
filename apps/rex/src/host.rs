@@ -71,7 +71,7 @@ pub fn open_with_tab(key: &str, name: &str, host_instance_id: u64, tab: Option<u
                     // (And of one of its screens: being stopped; one
                     // that couldn't be.)
                     Some("stopping") => shown.screen_doing.push(("review".into(), ScreenDo::Stop)),
-                    Some("stopfailed") => shown.screen_failed = Some(("agent-2".into(), "Couldn’t stop agent-2".into(), "the host didn’t answer in time.".into())),
+                    Some("stopfailed") => shown.screen_failed = Some(("agent-2".into(), olo_kit::tr!("Couldn’t stop {}", "agent-2"), "the host didn’t answer in time.".into())),
                     _ => {}
                 }
             }

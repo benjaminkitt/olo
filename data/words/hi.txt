@@ -9458,6 +9458,117 @@ Installed, but its service isn’t running.
 Installing
 इंस्टॉल हो रहा है
 
+The host needs newer system libraries ({}). Update its operating system.
+होस्ट को नई सिस्टम लाइब्रेरी चाहिए ({}). उसका ऑपरेटिंग सिस्टम अपडेट करें।
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+होस्ट पर कुछ लाइब्रेरी नहीं हैं ({})। उन्हें root के रूप में इंस्टॉल करें, फिर “{}” पर क्लिक करें।
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+होस्ट पर सॉफ़्टवेयर रेंडरर नहीं है। Mesa की EGL लाइब्रेरी और ड्राइवर root के रूप में इंस्टॉल करें, फिर “{}” पर क्लिक करें।
+
+{n} screens are running ({}).
+one: {n} स्क्रीन चल रही है ({})।
+other: {n} स्क्रीन चल रही हैं ({})।
+
+Preparing Chrome
+Chrome तैयार किया जा रहा है
+
+Downloading an emoji font
+इमोजी फ़ॉन्ट डाउनलोड हो रहा है
+
+Downloading Chrome
+Chrome डाउनलोड हो रहा है
+
+Unpacking Chrome
+Chrome निकाला जा रहा है
+
+A screen is still running. Stop it below, then try again.
+एक स्क्रीन अब भी चल रही है। उसे नीचे रोकें और फिर कोशिश करें।
+
+Screens are still running. Stop them below, then try again.
+कुछ स्क्रीन अब भी चल रही हैं। उन्हें नीचे रोकें और फिर कोशिश करें।
+
+Couldn’t stop {}
+{} को रोका नहीं जा सका
+
+it’s no longer running.
+यह अब नहीं चल रही है।
+
+the host didn’t give a reason.
+होस्ट ने वजह नहीं बताई।
+
+Installing the typing helper
+टाइपिंग सहायक इंस्टॉल हो रहा है
+
+Checking for Olo releases
+Olo के रिलीज़ खोजे जा रहे हैं
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+एजेंट स्क्रीन इंस्टॉल करने से पहले Rex टैब में टाइपिंग सहायक अपडेट करें।
+
+Stop the running screens ({}) before updating.
+अपडेट करने से पहले चल रही स्क्रीन ({}) रोकें।
+
+You set up this forward.
+आपने यह पोर्ट फ़ॉरवर्डिंग सेट की थी।
+
+The olo forward command set this up.
+olo forward कमांड ने यह पोर्ट फ़ॉरवर्डिंग सेट की थी।
+
+Opening a link set up this forward.
+लिंक खोलने पर यह पोर्ट फ़ॉरवर्डिंग सेट हुई थी।
+
+Rex restores it after a restart. Stop removes it.
+Rex दोबारा शुरू होने पर इसे बहाल करता है। “रोकें” इसे हटा देता है।
+
+It ends when its session closes.
+सत्र बंद होने पर यह खत्म हो जाती है।
+
+It ends when you stop it or close Rex.
+इसे रोकने या Rex बंद करने पर यह खत्म हो जाती है।
+
+This port is on this computer. Click Open to view it in your browser.
+यह पोर्ट इसी कंप्यूटर पर है। इसे ब्राउज़र में देखने के लिए “खोलें” पर क्लिक करें।
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+यह पोर्ट {} पर है। इसे यहाँ फ़ॉरवर्ड करने और ब्राउज़र में देखने के लिए “खोलें” पर क्लिक करें।
+
+This forward ends when you stop it or its session closes.
+यह फ़ॉरवर्डिंग आपके रोकने या सत्र बंद होने पर खत्म हो जाती है।
+
+Forward expired
+फ़ॉरवर्डिंग का समय पूरा हुआ
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+स्थानीय ट्रैफ़िक रुक गया है। होस्ट की जाँच करें। Rex पुष्टि नहीं कर सका कि लिसनर बंद हो गया है।
+
+Sync conflict on {}
+{} पर सिंक में टकराव
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex ने टकराव वाली फ़ाइल की एक कॉपी “{}” नाम से सहेजी है।
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex ने “{0}” में टकराव वाली {n} कॉपी सहेजी है।
+other: Rex ने “{0}” में टकराव वाली {n} कॉपियाँ सहेजी हैं।
+
+This forward closes after {n} minutes, even with active connections.
+one: कनेक्शन चालू होने पर भी यह फ़ॉरवर्डिंग {n} मिनट बाद बंद हो जाती है।
+other: कनेक्शन चालू होने पर भी यह फ़ॉरवर्डिंग {n} मिनट बाद बंद हो जाती है।
+
+This forward closes after {n} minutes without connections.
+one: {n} मिनट तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+other: {n} मिनट तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+
+This forward closes after {n} seconds, even with active connections.
+one: कनेक्शन चालू होने पर भी यह फ़ॉरवर्डिंग {n} सेकंड बाद बंद हो जाती है।
+other: कनेक्शन चालू होने पर भी यह फ़ॉरवर्डिंग {n} सेकंड बाद बंद हो जाती है।
+
+This forward closes after {n} seconds without connections.
+one: {n} सेकंड तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+other: {n} सेकंड तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+
 Installing Olo
 Olo इंस्टॉल हो रहा है
 

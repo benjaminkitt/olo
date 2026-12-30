@@ -9292,12 +9292,12 @@ impl RexHub {
                     // reviewer's.)
                     let helper_there = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(&host_key).and_then(|h| h.screens.as_ref().map(|s| s.helper));
                     if helper_there == Some(false) && crate::link::carried() {
-                        doing(Some((olo_kit::words::tr("Putting the typing helper there").to_string(), 0.0)));
+                        doing(Some((olo_kit::words::tr("Installing the typing helper").to_string(), 0.0)));
                         inner.helper_kept_off(&host_key, false);
                         let stands = olo_rex_client::helper::ensure(&pool, &target, askpass.clone(), crate::link::ID, &crate::link::BUILDS).await;
                         inner.helper_stands(&host_key, inst_id, stands, false);
                     }
-                    doing(Some((olo_kit::words::tr("Asking Olo’s releases").to_string(), 0.0)));
+                    doing(Some((olo_kit::words::tr("Checking for Olo releases").to_string(), 0.0)));
                     let ran = pool
                         // (Ended with its channel, where this is stopped: Cancel.)
                         .exec(&target, askpass.clone(), &script(&olo_rex_client::ready::cancellable(&helper_script("install"))), &mut |line| match heard.hear(line) {
@@ -9310,10 +9310,8 @@ impl RexHub {
                     doing(None);
                     match (ran, error, held) {
                         (Err(e), ..) => Err(e.to_string()),
-                        (Ok(ran), ..) if ran.status == Some(69) => {
-                            Err(olo_kit::words::tr("This host’s typing helper is from before it had screens: update it (the Rex tab), then install.").to_string())
-                        }
-                        (Ok(_), _, Some(names)) => Err(olo_kit::tr!("Still running: {}. Update once they are stopped.", names.join(", ")).to_string()),
+                        (Ok(ran), ..) if ran.status == Some(69) => Err(olo_kit::words::tr("Update the typing helper on the Rex tab before installing Agent Screens.").to_string()),
+                        (Ok(_), _, Some(names)) => Err(olo_kit::tr!("Stop the running screens ({}) before updating.", names.join(", ")).to_string()),
                         (Ok(_), Some(said), None) => Err(crate::host_screens::why_not_installed(&said)),
                         // (3: Olo is there, and the host lacks something
                         // its screens need: said on its line, as it stands.)
@@ -12310,9 +12308,11 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 if !report.conflicts.is_empty() {
                     let count = report.conflicts.len();
                     let body = if count == 1 {
-                        format!("Kept conflict copy {}.", report.conflicts[0].copy)
+                        olo_kit::tr!("Rex saved a copy of the conflicting file as “{}”.", report.conflicts[0].copy)
                     } else {
-                        format!("Kept {count} conflict copies in {}.", spec.there.rsplit('/').next().unwrap_or(&spec.there))
+                        let words = olo_kit::words::count(count as u64, "Rex saved 1 conflict copy in “{}”.", "Rex saved {n} conflict copies in “{}”.");
+                        let folder = spec.there.rsplit('/').next().unwrap_or(&spec.there);
+                        olo_kit::words::fill(&words, &[&folder])
                     };
                     (self.notify)(HubNotice::Attention {
                         owner: None,

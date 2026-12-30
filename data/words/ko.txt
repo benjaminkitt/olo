@@ -9385,6 +9385,111 @@ Installed, but its service isn’t running.
 Installing
 설치 중
 
+The host needs newer system libraries ({}). Update its operating system.
+호스트에 더 최신 버전의 시스템 라이브러리({})가 필요합니다. 호스트의 운영 체제를 업데이트하세요.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+호스트에 라이브러리({})가 없습니다. root로 설치한 다음 “{}”을 클릭하세요.
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+호스트에 소프트웨어 렌더러가 없습니다. Mesa의 EGL 라이브러리와 드라이버를 root로 설치한 다음 “{}”을 클릭하세요.
+
+{n} screens are running ({}).
+other: 화면 {n}개가 실행 중입니다({}).
+
+Preparing Chrome
+Chrome 준비 중
+
+Downloading an emoji font
+이모지 글꼴 다운로드 중
+
+Downloading Chrome
+Chrome 다운로드 중
+
+Unpacking Chrome
+Chrome 압축 해제 중
+
+A screen is still running. Stop it below, then try again.
+화면 하나가 아직 실행 중입니다. 아래에서 중지한 후 다시 시도하세요.
+
+Screens are still running. Stop them below, then try again.
+아직 실행 중인 화면이 있습니다. 아래에서 모두 중지한 후 다시 시도하세요.
+
+Couldn’t stop {}
+{}을(를) 중지할 수 없습니다
+
+it’s no longer running.
+이미 중지되었습니다.
+
+the host didn’t give a reason.
+호스트에서 이유를 알려 주지 않았습니다.
+
+Installing the typing helper
+입력 도우미 설치 중
+
+Checking for Olo releases
+Olo 릴리스 확인 중
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+에이전트 화면을 설치하기 전에 Rex 탭에서 입력 도우미를 업데이트하세요.
+
+Stop the running screens ({}) before updating.
+업데이트하기 전에 실행 중인 화면({})을 중지하세요.
+
+You set up this forward.
+이 전달은 직접 설정했습니다.
+
+The olo forward command set this up.
+olo forward 명령으로 이 전달을 설정했습니다.
+
+Opening a link set up this forward.
+링크를 열 때 이 전달이 설정되었습니다.
+
+Rex restores it after a restart. Stop removes it.
+Rex를 다시 시작하면 복원됩니다. “중지”를 누르면 삭제됩니다.
+
+It ends when its session closes.
+세션이 닫히면 종료됩니다.
+
+It ends when you stop it or close Rex.
+전달을 중지하거나 Rex를 닫으면 종료됩니다.
+
+This port is on this computer. Click Open to view it in your browser.
+이 포트는 이 컴퓨터에 있습니다. 브라우저에서 보려면 “열기”를 클릭하세요.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+이 포트는 {}에 있습니다. “열기”를 클릭하면 여기로 전달하여 브라우저에서 볼 수 있습니다.
+
+This forward ends when you stop it or its session closes.
+전달을 중지하거나 세션이 닫히면 이 전달이 종료됩니다.
+
+Forward expired
+포트 전달 만료
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+로컬 트래픽이 중지되었습니다. Rex가 리스너 종료를 확인하지 못했습니다. 호스트를 확인하세요.
+
+Sync conflict on {}
+{}에서 동기화 충돌 발생
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex가 충돌한 파일의 사본을 “{}” 이름으로 저장했습니다.
+
+Rex saved {n} conflict copies in “{}”.
+other: Rex가 충돌한 파일의 사본 {n}개를 “{}”에 저장했습니다.
+
+This forward closes after {n} minutes, even with active connections.
+other: 활성 연결이 있어도 {n}분 후에 이 전달이 종료됩니다.
+
+This forward closes after {n} minutes without connections.
+other: {n}분 동안 연결이 없으면 이 전달이 종료됩니다.
+
+This forward closes after {n} seconds, even with active connections.
+other: 활성 연결이 있어도 {n}초 후에 이 전달이 종료됩니다.
+
+This forward closes after {n} seconds without connections.
+other: {n}초 동안 연결이 없으면 이 전달이 종료됩니다.
+
 Installing Olo
 Olo 설치 중
 

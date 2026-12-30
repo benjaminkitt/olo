@@ -9458,6 +9458,117 @@ Installato, ma il suo servizio non è in esecuzione.
 Installing
 Installazione
 
+The host needs newer system libraries ({}). Update its operating system.
+L’host richiede librerie di sistema più recenti ({}). Aggiorna il suo sistema operativo.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+Sull’host mancano alcune librerie ({}). Installale come root e fai clic su «{}».
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+L’host non ha un motore di rendering software. Installa la libreria EGL e i driver di Mesa come root, poi fai clic su «{}».
+
+{n} screens are running ({}).
+one: È attivo {n} schermo ({}).
+other: Sono attivi {n} schermi ({}).
+
+Preparing Chrome
+Preparazione di Chrome
+
+Downloading an emoji font
+Download di un font per emoji
+
+Downloading Chrome
+Download di Chrome
+
+Unpacking Chrome
+Estrazione di Chrome
+
+A screen is still running. Stop it below, then try again.
+Uno schermo è ancora attivo. Arrestalo qui sotto e riprova.
+
+Screens are still running. Stop them below, then try again.
+Alcuni schermi sono ancora attivi. Arrestali qui sotto e riprova.
+
+Couldn’t stop {}
+Impossibile arrestare {}
+
+it’s no longer running.
+non è più attivo.
+
+the host didn’t give a reason.
+l’host non ha indicato il motivo.
+
+Installing the typing helper
+Installazione dell’assistente di digitazione
+
+Checking for Olo releases
+Ricerca di versioni di Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Aggiorna l’assistente di digitazione nella scheda Rex prima di installare Schermi agente.
+
+Stop the running screens ({}) before updating.
+Arresta gli schermi attivi ({}) prima di aggiornare.
+
+You set up this forward.
+Hai configurato questo inoltro.
+
+The olo forward command set this up.
+Il comando olo forward ha configurato questo inoltro.
+
+Opening a link set up this forward.
+L’apertura di un link ha configurato questo inoltro.
+
+Rex restores it after a restart. Stop removes it.
+Rex lo ripristina al riavvio. «Interrompi» lo rimuove.
+
+It ends when its session closes.
+Termina alla chiusura della sessione.
+
+It ends when you stop it or close Rex.
+Termina quando lo interrompi o chiudi Rex.
+
+This port is on this computer. Click Open to view it in your browser.
+Questa porta si trova su questo computer. Fai clic su «Apri» per visualizzarla nel browser.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Questa porta si trova su {}. Fai clic su «Apri» per inoltrarla qui e visualizzarla nel browser.
+
+This forward ends when you stop it or its session closes.
+Questo inoltro termina quando lo interrompi o si chiude la sessione.
+
+Forward expired
+Inoltro scaduto
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Il traffico locale si è interrotto. Verifica l’host. Rex non ha potuto confermare la chiusura della porta in ascolto.
+
+Sync conflict on {}
+Conflitto di sincronizzazione su {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex ha salvato una copia del file in conflitto con il nome «{}».
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex ha salvato {n} copia in conflitto in «{}».
+other: Rex ha salvato {n} copie in conflitto in «{}».
+
+This forward closes after {n} minutes, even with active connections.
+one: Questo inoltro si chiude dopo {n} minuto, anche con connessioni attive.
+other: Questo inoltro si chiude dopo {n} minuti, anche con connessioni attive.
+
+This forward closes after {n} minutes without connections.
+one: Questo inoltro si chiude dopo {n} minuto senza connessioni.
+other: Questo inoltro si chiude dopo {n} minuti senza connessioni.
+
+This forward closes after {n} seconds, even with active connections.
+one: Questo inoltro si chiude dopo {n} secondo, anche con connessioni attive.
+other: Questo inoltro si chiude dopo {n} secondi, anche con connessioni attive.
+
+This forward closes after {n} seconds without connections.
+one: Questo inoltro si chiude dopo {n} secondo senza connessioni.
+other: Questo inoltro si chiude dopo {n} secondi senza connessioni.
+
 Installing Olo
 Installazione di Olo
 

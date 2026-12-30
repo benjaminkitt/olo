@@ -9458,6 +9458,117 @@ Installé, mais son service ne tourne pas.
 Installing
 Installation
 
+The host needs newer system libraries ({}). Update its operating system.
+L’hôte a besoin de bibliothèques système plus récentes ({}). Mettez à jour son système d’exploitation.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+Des bibliothèques manquent sur l’hôte ({}). Installez-les en tant que root, puis cliquez sur « {} ».
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+L’hôte ne dispose pas de moteur de rendu logiciel. Installez la bibliothèque EGL et les pilotes de Mesa en tant que root, puis cliquez sur « {} ».
+
+{n} screens are running ({}).
+one: {n} écran est actif ({}).
+other: {n} écrans sont actifs ({}).
+
+Preparing Chrome
+Préparation de Chrome
+
+Downloading an emoji font
+Téléchargement d’une police d’émojis
+
+Downloading Chrome
+Téléchargement de Chrome
+
+Unpacking Chrome
+Décompression de Chrome
+
+A screen is still running. Stop it below, then try again.
+Un écran est encore actif. Arrêtez-le ci-dessous, puis réessayez.
+
+Screens are still running. Stop them below, then try again.
+Des écrans sont encore actifs. Arrêtez-les ci-dessous, puis réessayez.
+
+Couldn’t stop {}
+Impossible d’arrêter {}
+
+it’s no longer running.
+cet écran n’est plus actif.
+
+the host didn’t give a reason.
+l’hôte n’a pas précisé la raison.
+
+Installing the typing helper
+Installation de l’assistant de frappe
+
+Checking for Olo releases
+Recherche de versions d’Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Mettez à jour l’assistant de frappe dans l’onglet Rex avant d’installer Écrans d’agents.
+
+Stop the running screens ({}) before updating.
+Arrêtez les écrans actifs ({}) avant la mise à jour.
+
+You set up this forward.
+Vous avez configuré cette redirection.
+
+The olo forward command set this up.
+La commande olo forward a configuré cette redirection.
+
+Opening a link set up this forward.
+L’ouverture d’un lien a configuré cette redirection.
+
+Rex restores it after a restart. Stop removes it.
+Rex la rétablit au redémarrage. « Arrêter » la supprime.
+
+It ends when its session closes.
+Elle prend fin à la fermeture de sa session.
+
+It ends when you stop it or close Rex.
+Elle prend fin quand vous l’arrêtez ou quittez Rex.
+
+This port is on this computer. Click Open to view it in your browser.
+Ce port est sur cet ordinateur. Cliquez sur « Ouvrir » pour y accéder dans le navigateur.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Ce port est sur {}. Cliquez sur « Ouvrir » pour le rediriger ici et y accéder dans le navigateur.
+
+This forward ends when you stop it or its session closes.
+Cette redirection prend fin quand vous l’arrêtez ou que sa session se ferme.
+
+Forward expired
+La redirection a expiré
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Le trafic local s’est arrêté. Vérifiez l’hôte. Rex n’a pas pu confirmer la fermeture du port d’écoute.
+
+Sync conflict on {}
+Conflit de synchronisation sur {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex a enregistré une copie du fichier en conflit sous le nom « {} ».
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex a enregistré {n} copie en conflit dans « {} ».
+other: Rex a enregistré {n} copies en conflit dans « {} ».
+
+This forward closes after {n} minutes, even with active connections.
+one: La redirection prend fin après {n} minute, même si des connexions sont actives.
+other: La redirection prend fin après {n} minutes, même si des connexions sont actives.
+
+This forward closes after {n} minutes without connections.
+one: La redirection prend fin après {n} minute sans connexion.
+other: La redirection prend fin après {n} minutes sans connexion.
+
+This forward closes after {n} seconds, even with active connections.
+one: La redirection prend fin après {n} seconde, même si des connexions sont actives.
+other: La redirection prend fin après {n} secondes, même si des connexions sont actives.
+
+This forward closes after {n} seconds without connections.
+one: La redirection prend fin après {n} seconde sans connexion.
+other: La redirection prend fin après {n} secondes sans connexion.
+
 Installing Olo
 Installation d’Olo
 
