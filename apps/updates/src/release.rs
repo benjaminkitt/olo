@@ -147,6 +147,7 @@ pub fn body(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
         None => olo_kit::words::tr("Which Fedora this computer runs can’t be told (/etc/os-release says nothing).").to_owned(),
     };
     col = col.child(StringView::new(runs).bold(true).size(style::TITLE_SIZE).wrap(true));
+    let p = theme::palette();
     match (app.rel.next, &app.rel.error, app.rel.checking) {
         (_, _, true) => col = col.child(StringView::new("Looking for a newer release…").dim(true)),
         (Some(n), _, _) => {
@@ -159,7 +160,7 @@ pub fn body(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
                 .children((!app.updates.updates.is_empty()).then(|| {
                     StringView::new(olo_kit::words::fill(&olo_kit::words::count(app.updates.updates.len() as u64, "1 of Fedora {} update is waiting: install it first, in Updates.", "{n} of Fedora {} updates are waiting: install them first, in Updates."), &[&app.rel.current.unwrap_or(0)]))
                         .wrap(true)
-                        .color(style::c(theme::palette().failure))
+                        .color(style::failure_ink(&p, p.panel_background))
                 }))
                 .child(
                     button_row().justify_start().child(
@@ -170,7 +171,7 @@ pub fn body(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
                 col = col.child(StringView::new(olo_kit::tr!("Fedora {} is out too: after this upgrade, the next.", app.rel.newest.unwrap_or(n))).dim(true));
             }
         }
-        (None, Some(e), _) => col = col.child(StringView::new(olo_kit::tr!("Whether a newer release is out can’t be told: {}", e)).wrap(true).color(style::c(theme::palette().failure))),
+        (None, Some(e), _) => col = col.child(StringView::new(olo_kit::tr!("Whether a newer release is out can’t be told: {}", e)).wrap(true).color(style::failure_ink(&p, p.panel_background))),
         (None, None, _) => col = col.child(StringView::new("It’s the newest release: there’s nothing to upgrade to.").dim(true)),
     }
     col.child(div().flex_1()).child(app.status(cx)).into_element()

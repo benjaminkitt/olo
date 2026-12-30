@@ -567,7 +567,7 @@ impl View for Editor {
             ),
         )));
         if let Some(wrong) = &self.wrong {
-            col = col.child(div().pl(px(divider)).child(StringView::new(wrong.clone()).wrap(true).color(style::c(p.failure))));
+            col = col.child(div().pl(px(divider)).child(StringView::new(wrong.clone()).wrap(true).color(style::failure_ink(&p, p.panel_background))));
         }
         let wide = button_width("Cancel", false).max(button_width("Save", false)).max(button_width("Delete", false));
         let mut buttons = div().w_full().mt(px(m::TIGHT)).flex().flex_row().items_center();
