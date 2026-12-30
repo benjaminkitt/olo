@@ -156,6 +156,22 @@ fn a_selection_without_the_keyboard_stands_out_less_but_is_seen() {
     }
 }
 
+#[test]
+fn a_custom_dark_look_keeps_dark_text_readable_on_a_pale_selection() {
+    use olo_theme::{ThemeMode, contrast, looks};
+
+    let mut custom = looks::Custom::default();
+    for (role, color) in [("ink", "#102030"), ("panel", "#efefef"), ("document", "#ffffff"), ("highlight", "#b6d2f0")] {
+        custom.dark.insert(role.into(), color.into());
+    }
+    let p = looks::customized("classic", &custom, ThemeMode::Dark);
+    let ink = selection_text(&p, p.list_item_text, true);
+    for ground in [p.list_selected_background, selection_ground(&p, p.list_background, true), selection_ground(&p, p.panel_background, true)] {
+        let ratio = contrast(ink, ground);
+        assert!(ratio >= 4.5, "{ink:?} on {ground:?} reads at {ratio:.2} to 1");
+    }
+}
+
 /// A card's quiet words (a caption under a figure, a label beside its
 /// value) read at 4.5 to 1 on the card, on the card under the pointer
 /// and in the gutter, and are quieter than its text, in every look,

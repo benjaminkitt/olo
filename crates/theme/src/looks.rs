@@ -753,6 +753,11 @@ fn one_customized(t: &Theme, custom: &Custom, mode: ThemeMode) -> Palette {
     let was = build(&base, mode, seed_terminal(&base, mode, "", ""));
     let now = build(&mine, mode, seed_terminal(&mine, mode, "", ""));
     let mut p = merge(p, &was, &now);
+    // A custom dark look can have dark ink on a pale list. Mixing the
+    // ink with white can then hide a selected row's text.
+    if mode == ThemeMode::Dark && crate::contrast(p.list_selected_item_text, p.list_selected_background) < 4.5 {
+        p.list_selected_item_text = readable(p.list_item_text, p.list_selected_background, 4.5);
+    }
     // The terminal reads on its ground, whatever that is now.
     let bg = p.terminal.background;
     let grounds = if mode == ThemeMode::Light { [7, 15] } else { [0, 8] };
