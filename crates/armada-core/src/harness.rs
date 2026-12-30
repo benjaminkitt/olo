@@ -3336,9 +3336,48 @@ pub(crate) fn classify_screen_with_clock(cli: CliKind, screen_text: &str, prev_s
     }
 }
 
+/// Limit a screen fallback to what the program printed above its editor.
+pub(crate) fn screen_output(cli: CliKind, screen: &str) -> &str {
+    if cli == CliKind::Pi {
+        return pi_output(screen);
+    }
+    if cli != CliKind::Antigravity {
+        return screen;
+    }
+    let Some((top, _)) = olo_agent_screen::field_span(olo_agent_screen::Agent::Antigravity, screen) else { return screen };
+    let end = screen.split_inclusive('\n').take(top).map(str::len).sum::<usize>();
+    let mut output = screen[..end].trim_end();
+    // Antigravity 1.5.26 shows this notice between the answer and the editor.
+    if let Some((before, notice)) = output.rsplit_once("┃ Auto is now the default agent mode")
+        && notice.ends_with("┃ esc to dismiss")
+        && notice.lines().skip(1).all(|line| line.trim_start().starts_with('┃'))
+    {
+        output = before.trim_end();
+    }
+    // A submitted message follows a rule. The first blank line after
+    // that message separates it from the reply. Keep quotes in the reply.
+    let mut answer = output;
+    let mut after_rule = true;
+    let mut message = false;
+    let mut offset = 0;
+    for row in output.split_inclusive('\n') {
+        offset += row.len();
+        let row = row.trim_end();
+        if after_rule && row.starts_with("> ") {
+            message = true;
+            answer = "";
+        } else if message && row.is_empty() {
+            message = false;
+            answer = &output[offset..];
+        }
+        after_rule = row.starts_with('─') && row.chars().all(|c| c == '─');
+    }
+    answer
+}
+
 /// Stop before Pi's input field. If only the bottom rule of a
 /// multiline draft is visible, none of the preceding text is safe.
-pub(crate) fn pi_output(screen: &str) -> &str {
+fn pi_output(screen: &str) -> &str {
     let mut end = 0;
     let rule = |line: &str| line.trim().chars().count() >= 12 && line.trim().chars().all(|c| c == '─');
     for line in screen.split_inclusive('\n') {

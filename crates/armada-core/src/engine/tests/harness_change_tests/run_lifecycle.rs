@@ -626,6 +626,72 @@ fn a_codex_correction_survives_a_refused_save() {
 }
 
 #[test]
+fn an_antigravity_first_answer_excludes_the_account_prompt_and_mode_notice() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let work = with_fake_claude(&eng, &dir, SHOWS, Default::default(), vec![]);
+    eng.agy_auth.override_cli(CliKind::Antigravity, dir.join("fake-claude"));
+    eng.db.update_agent("site", BUILDER, |agent| agent.manifest.cli = CliKind::Antigravity).unwrap();
+    show(&work, 0, AGY_AT_REST);
+    let started = start(&eng, BUILDER);
+    assert!(started.ok, "{started:?}");
+    until("Antigravity prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+    show(&work, 1, AGY_WORKING);
+    until("first turn", 60, &|| state_of(&eng) == AgentState::Working);
+    let answered = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-screen/tests/fixtures/agy-1.5.26-auto-notice-at-prompt.txt")).unwrap();
+    show(&work, 2, &answered);
+    until("first idle event with an answer", 60, &|| !words_told(&eng).is_empty());
+    assert_eq!(words_told(&eng), ["ok"]);
+    let Some(ResponseData::Last(last)) = operator(&eng, Request::Last { tree_id: "site".into(), handle: BUILDER.into() }).data else { panic!("oa last did not answer") };
+    assert_eq!((last.words_from.as_deref(), last.words.as_deref()), (Some("screen"), Some("ok")));
+
+    show(&work, 3, AGY_WORKING);
+    until("next turn", 60, &|| state_of(&eng) == AgentState::Working);
+    let prompt = AGY_AT_REST.replace("\n>\n", "\n> An unsent draft\n");
+    show(&work, 4, &format!("● First line.\n> A quoted line.\n\nLast line.\n{prompt}"));
+    until("next answer", 60, &|| words_told(&eng).len() > 1);
+    assert_eq!(words_told(&eng), ["ok", "● First line.\n> A quoted line.\nLast line."]);
+}
+
+#[test]
+fn antigravitys_first_short_turn_can_begin_after_the_startup_checks() {
+    for later in [false, true] {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = with_fake_claude(&eng, &dir, &draws_and_holds(), Default::default(), vec![]);
+        eng.agy_auth.override_cli(CliKind::Antigravity, dir.join("fake-claude"));
+        let agent = eng.db.update_agent("site", BUILDER, |a| a.manifest.cli = CliKind::Antigravity).unwrap();
+        let store = eng.store_of(&agent.manifest);
+        show(&work, 0, AGY_AT_REST);
+        let started = start(&eng, BUILDER);
+        assert!(started.ok, "{started:?}");
+        until("first prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+        let key = ("site".to_owned(), BUILDER.to_owned());
+        eng.look_hold.hold(key.clone());
+        let held = Release(&eng.look_hold);
+        assert!(eng.look_hold.reached(60));
+        if later {
+            eng.with_run(&key, |marks| marks.since = marks.since.checked_sub(CONVERSATION_LOOKED_FOR_AT_START).unwrap());
+        }
+        let terminal = eng.ptys.get("site", BUILDER).unwrap();
+        terminal.write_human_input(b"Go\r".to_vec()).unwrap();
+        until("first prompt received", 60, &|| std::fs::read(work.join("keys")).is_ok_and(|keys| keys.ends_with(b"Go\r")));
+        agy_record(&eng, &dir, &work, REPORTED, false);
+        let log = store.agy_log(REPORTED);
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(&log, "").unwrap();
+        append_answer(&log);
+        holds(&work, &store.agy().join("presence").join(format!("{REPORTED}.lock")));
+        show(&work, 1, &format!("> Go\n\n  Done.\n\n{AGY_AT_REST}"));
+        until("reply at the prompt", 60, &|| visible(&eng, "Done."));
+        looked(&eng, held);
+        looked_at(&eng);
+        let read = eng.db.get_agent("site", BUILDER).unwrap();
+        assert_eq!((read.lineage.conversation_id.as_deref(), words_told(&eng)), (Some(REPORTED), vec!["Done.".to_owned()]), "after startup: {later}");
+    }
+}
+
+#[test]
 fn an_antigravity_turn_between_idle_looks_survives_a_refused_save() {
     let (eng, dir) = test_engine();
     let _stop = StopFixture(&eng);

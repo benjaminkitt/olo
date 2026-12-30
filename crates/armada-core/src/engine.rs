@@ -1245,7 +1245,7 @@ impl TurnWait {
             }
             let record = record_named(stored);
             let claude = stored.manifest.cli == CliKind::Claude;
-            let screen = if claude { "" } else { fallback };
+            let screen = if claude { "" } else { crate::harness::screen_output(stored.manifest.cli, fallback) };
             let detail = crate::harness::extract_last_assistant_message_detail(record.as_ref(), screen).filter(|d| d.is_final_turn)?;
             if claude {
                 read.record = record;
@@ -3549,7 +3549,7 @@ impl ArmadaEngine {
                             continue;
                         }
                         // A full look supersedes the old memo. Only a completed look can replace it.
-                        watch_memo.remove(&key);
+                        let redrawn = watch_memo.remove(&key).is_some_and(|m| m.pty_id == sess.pty_id && m.seq != pre_seq);
                         if eng.runs.lock().unwrap_or_else(|e| e.into_inner()).get(&key).is_some_and(|m| m.launching == Some(sess.run)) {
                             // A program can exit before its start saves. Record when it ended,
                             // but leave its exit unclaimed until start_saved wakes the watch.
@@ -3643,7 +3643,7 @@ impl ArmadaEngine {
                                             crate::harness::extract_last_assistant_message_detail(record_named(&stored).as_ref(), "")
                                         }
                                     } else {
-                                        let fallback = if stored.manifest.cli == CliKind::Pi { crate::harness::pi_output(&screen_tail) } else { &screen_tail };
+                                        let fallback = crate::harness::screen_output(stored.manifest.cli, &screen_tail);
                                         crate::harness::extract_last_assistant_message_detail(record_named(&stored).as_ref(), fallback)
                                     };
                                     if let Some(detail) = detail {
@@ -3948,7 +3948,12 @@ impl ArmadaEngine {
                         if let Some(run) = &looked_for
                             && stored.manifest.cli != CliKind::Pi
                             && (eng.conversation_looked_for_at_start(&stored)
-                                || (stored.manifest.cli == CliKind::Codex && matches!(prev_state, AgentState::Working) && matches!(next_state, AgentState::Idle)))
+                                || (stored.manifest.cli == CliKind::Codex && matches!(prev_state, AgentState::Working) && matches!(next_state, AgentState::Idle))
+                                // Antigravity can create its first record and finish the
+                                // turn between two looks, long after startup.
+                                || (redrawn && stored.manifest.cli == CliKind::Antigravity
+                                    && matches!(prev_state, AgentState::Idle) && matches!(next_state, AgentState::Idle)
+                                    && olo_agent_screen::field_empty(olo_agent_screen::Agent::Antigravity, &bottom)))
                         {
                             let descendants = descendant_pids_cache.get_or_insert_with(|| {
                                 let table = procs.get_or_init(ProcTable::read_light);
@@ -5208,7 +5213,7 @@ impl ArmadaEngine {
                             } else if codex_reader.is_none() {
                                 // (Codex's from the file found above, whatever is at its path now.)
                                 let record = record.or_else(|| record_named(&stored).filter(|_| stored.manifest.cli != CliKind::Codex));
-                                let fallback = if cli == CliKind::Pi { crate::harness::pi_output(&bottom) } else { &bottom };
+                                let fallback = crate::harness::screen_output(cli, &bottom);
                                 let detail = crate::harness::extract_last_assistant_message_detail(record.as_ref(), fallback);
                                 hold_turn_end = stored.lineage.transcript_path.is_some() && !detail.as_ref().is_some_and(|d| d.from_record && d.is_final_turn);
                                 if let Some(detail) = detail {
