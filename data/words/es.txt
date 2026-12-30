@@ -2838,6 +2838,30 @@ Retroceso
 Backup
 Copia de seguridad
 
+The backup service there answered more than expected.
+La respuesta del servicio de copias de ese host era demasiado larga.
+
+The backup service there didn’t answer.
+El servicio de copias de ese host no respondió.
+
+The backup service there answered something unexpected.
+El servicio de copias de ese host dio una respuesta inesperada.
+
+Olo has no backup service for that host.
+Olo no tiene un servicio de copias para ese host.
+
+Olo has no backup service for {}.
+Olo no tiene un servicio de copias para {}.
+
+The backup service couldn’t be put there: {}
+No se pudo instalar el servicio de copias en ese host ({}).
+
+The backup service couldn’t be started there: {}
+No se pudo iniciar el servicio de copias en ese host ({}).
+
+The backup service couldn’t be started: {}
+No se pudo iniciar el servicio de copias ({}).
+
 Saved “{}”, sealed.
 «{}» se guardó con cifrado.
 
@@ -2881,6 +2905,36 @@ Copia detenida
 
 Backups
 Copias
+
+Backups on “{}” couldn’t be checked: {}
+No se pudieron comprobar las copias de «{}» ({}).
+
+Backups aren’t set up on “{}”. Click to set them up.
+No hay copias configuradas en «{}». Haz clic para configurarlas.
+
+Backup service on “{}” is stopped. Click to open Backups.
+El servicio de copias de «{}» está detenido. Haz clic para abrir Copias.
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+Aún no hay copias configuradas en «{}». Haz clic para abrir Copias.
+
+Backups on “{}” are paused. Click to open Backups.
+Las copias de «{}» están en pausa. Haz clic para abrir Copias.
+
+Backing up “{}” ({}). Click to open Backups.
+Copiando «{}» ({}). Haz clic para abrir Copias.
+
+Backing up “{}”… Click to open Backups.
+Copiando «{}»… Haz clic para abrir Copias.
+
+Backups on “{}” had an error: {}. Click to open Backups.
+Error en las copias de «{}» ({}). Haz clic para abrir Copias.
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+Copias activas en «{}». Última copia {}. Haz clic para abrir Copias.
+
+Backups active on “{}” ({}). Click to open Backups.
+Copias activas en «{}» ({}). Haz clic para abrir Copias.
 
 Backups Kept
 Copias guardadas
@@ -17543,6 +17597,36 @@ En reposo: nada nuevo
 Restore
 Restaurar
 
+Restore Files on “{}”
+Restaurar archivos en «{}»
+
+Restore Files
+Restaurar archivos
+
+Restore destination
+Destino de la restauración
+
+“{}” is already on {}. Replace it, or keep both?
+«{}» ya está en {}. ¿Reemplazarlo o conservar ambos?
+
+{} of these are already on {}. Replace them, or keep both?
+Ya hay {} de estos elementos en {}. ¿Reemplazarlos o conservar ambas versiones?
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client no está en ejecución. Ábrelo para explorar y restaurar las copias de este host.
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+¿Quitar de {} el servicio de copias y sus credenciales? Se conservarán las copias que ya están en Google Drive.
+
+Folder path
+Ruta de la carpeta
+
+~/restored or /tmp/restore
+~/restored o /tmp/restore
+
+~/projects or /etc
+~/projects o /etc
+
 Restore Copy-on-Write on index.db
 Restaurar copy-on-write en index.db
 
@@ -17551,6 +17635,54 @@ Restaurar valores
 
 Restore Files…
 Restaurar archivos…
+
+Setting up backups on {}…
+Configurando copias en {}…
+
+Installing backup service on {}…
+Instalando el servicio de copias en {}…
+
+Preparing {}’s Google Drive…
+Preparando Google Drive para {}…
+
+Connecting {} directly to Google Drive…
+Conectando {} directamente a Google Drive…
+
+Disconnecting Google Drive…
+Desconectando Google Drive…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Se desconectó Google Drive. Las copias existentes en Drive se conservan.
+
+Saving encryption key in Passwords…
+Guardando la clave de cifrado en Passwords…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+La clave de cifrado se guardó en Passwords como «DiskBackup Key».
+
+Starting backup service on {}…
+Iniciando el servicio de copias en {}…
+
+Updating backup service on {}…
+Actualizando el servicio de copias en {}…
+
+Backup service on {} is up to date.
+El servicio de copias de {} está actualizado.
+
+Removing backup service from {}…
+Eliminando el servicio de copias de {}…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+Se eliminó el servicio de copias de {}. Las copias existentes en Google Drive se conservan.
+
+Opening backups…
+Abriendo las copias…
+
+No backups have finished yet.
+Aún no se ha completado ninguna copia.
+
+Starting restore on host…
+Iniciando la restauración en el host…
 
 Resume Project
 Reanudar proyecto

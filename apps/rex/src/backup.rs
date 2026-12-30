@@ -519,13 +519,15 @@ fn format_restore_progress(rp: &RestoreProgress) -> (String, bool) {
         };
     }
     if rp.files > 0 {
-        let files = if rp.files == 1 { "1 file".to_owned() } else { format!("{} files", rp.files) };
-        let size = olo_protocol::diskbackup::words::size(rp.bytes);
-        if rp.current.is_empty() { (format!("Restoring {files} ({size})…"), false) } else { (format!("Restoring {files} ({size}) — {}…", rp.current), false) }
+        let files = olo_kit::diskbackup::files(rp.files);
+        let size = olo_kit::diskbackup::size(rp.bytes);
+        let message =
+            if rp.current.is_empty() { olo_kit::tr!("Restoring: {} so far…", olo_kit::tr!("{} ({})", files, size)) } else { olo_kit::tr!("Restoring: {}, {} so far. {}", files, size, rp.current) };
+        (message, false)
     } else if !rp.current.is_empty() {
         (rp.current.clone(), false)
     } else {
-        ("Restoring…".into(), false)
+        (olo_kit::words::tr("Restoring…").into(), false)
     }
 }
 
@@ -1234,7 +1236,7 @@ pub fn indicator_has(name: &str, stands: &Result<BackupStands, String>) -> crate
             Some(s) => {
                 let said = if matches!(s.doing, Doing::BackingUp) {
                     match s.progress_pct {
-                        Some(pct) => olo_kit::tr!("Backing up “{}” ({}%). Click to open Backups.", name, pct),
+                        Some(pct) => olo_kit::tr!("Backing up “{}” ({}). Click to open Backups.", name, olo_kit::style::percent(f64::from(pct), 0)),
                         None => olo_kit::tr!("Backing up “{}”… Click to open Backups.", name),
                     }
                 } else if let Some(err) = &s.last_error {
@@ -1249,6 +1251,10 @@ pub fn indicator_has(name: &str, stands: &Result<BackupStands, String>) -> crate
         },
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
 
 #[cfg(test)]
 mod tests {
@@ -1431,6 +1437,26 @@ mod tests {
             assert!(checked_destinations(&state, choice, Ok(json!({"existing":[]}))).is_none());
             assert_eq!(state.into_inner().unwrap().restore, Some(old));
         }
+    }
+
+    #[test]
+    fn the_backup_indicator_translates_progress_and_keeps_the_host_and_reason() {
+        test_language::in_language("de", || {
+            let status = ProbeStatus {
+                enabled: true,
+                target: Target::GoogleDrive { account: "test@example.invalid".into(), folder: "Open".into() },
+                doing: Doing::BackingUp,
+                progress_pct: Some(64),
+                ..Default::default()
+            };
+            let active = BackupStands { installed: true, running: true, current: true, speaks: true, status: Some(status) };
+            let progress = indicator_has("Open", &Ok(active));
+            assert!(progress.on);
+            assert_eq!(progress.said, "„Open“ wird gesichert (64\u{a0}%). Klicken Sie hier, um Backups zu öffnen.");
+            let error = indicator_has("Save", &Err("Connection refused".into()));
+            assert!(!error.on);
+            assert_eq!(error.said, "Backups auf „Save“ konnten nicht geprüft werden (Connection refused).");
+        });
     }
 
     #[test]

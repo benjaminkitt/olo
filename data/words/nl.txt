@@ -2838,6 +2838,30 @@ Backspace
 Backup
 Back-up
 
+The backup service there answered more than expected.
+Het antwoord van de back-updienst op die host was te lang.
+
+The backup service there didn’t answer.
+De back-updienst op die host gaf geen antwoord.
+
+The backup service there answered something unexpected.
+De back-updienst op die host gaf een onverwacht antwoord.
+
+Olo has no backup service for that host.
+Olo heeft geen back-updienst voor die host.
+
+Olo has no backup service for {}.
+Olo heeft geen back-updienst voor {}.
+
+The backup service couldn’t be put there: {}
+De back-updienst kon niet op die host worden geïnstalleerd ({}).
+
+The backup service couldn’t be started there: {}
+De back-updienst kon niet op die host worden gestart ({}).
+
+The backup service couldn’t be started: {}
+De back-updienst kon niet worden gestart ({}).
+
 Saved “{}”, sealed.
 ‘{}’ is versleuteld opgeslagen.
 
@@ -2881,6 +2905,36 @@ Back-up gestopt
 
 Backups
 Back-ups
+
+Backups on “{}” couldn’t be checked: {}
+De back-ups op ‘{}’ konden niet worden gecontroleerd ({}).
+
+Backups aren’t set up on “{}”. Click to set them up.
+Op ‘{}’ zijn geen back-ups ingesteld. Klik om ze in te stellen.
+
+Backup service on “{}” is stopped. Click to open Backups.
+De back-updienst op ‘{}’ is gestopt. Klik om Back-ups te openen.
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+Op ‘{}’ zijn nog geen back-ups ingesteld. Klik om Back-ups te openen.
+
+Backups on “{}” are paused. Click to open Backups.
+Back-ups op ‘{}’ zijn gepauzeerd. Klik om Back-ups te openen.
+
+Backing up “{}” ({}). Click to open Backups.
+Er wordt een back-up van ‘{}’ gemaakt ({}). Klik om Back-ups te openen.
+
+Backing up “{}”… Click to open Backups.
+Er wordt een back-up van ‘{}’ gemaakt… Klik om Back-ups te openen.
+
+Backups on “{}” had an error: {}. Click to open Backups.
+Fout bij de back-up op ‘{}’ ({}). Klik om Back-ups te openen.
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+Back-ups op ‘{}’ zijn actief. Laatste back-up {}. Klik om Back-ups te openen.
+
+Backups active on “{}” ({}). Click to open Backups.
+Back-ups op ‘{}’ zijn actief ({}). Klik om Back-ups te openen.
 
 Backups Kept
 Bewaarde back-ups
@@ -17543,6 +17597,36 @@ In rust: niets nieuws te tonen
 Restore
 Herstellen
 
+Restore Files on “{}”
+Bestanden op ‘{}’ herstellen
+
+Restore Files
+Bestanden herstellen
+
+Restore destination
+Herstelbestemming
+
+“{}” is already on {}. Replace it, or keep both?
+‘{}’ staat al op {}. Vervangen of beide bewaren?
+
+{} of these are already on {}. Replace them, or keep both?
+Hiervan staan er al {} op {}. Vervangen of beide versies bewaren?
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client is niet actief. Open de app om back-ups op deze host te bekijken en te herstellen.
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+De back-updienst en de bijbehorende inloggegevens van {} verwijderen? Bestaande back-ups in Google Drive blijven behouden.
+
+Folder path
+Maplocatie
+
+~/restored or /tmp/restore
+~/restored of /tmp/restore
+
+~/projects or /etc
+~/projects of /etc
+
 Restore Copy-on-Write on index.db
 Copy-on-write voor index.db herstellen
 
@@ -17551,6 +17635,54 @@ Standaard herstellen
 
 Restore Files…
 Bestanden herstellen…
+
+Setting up backups on {}…
+Back-ups instellen op {}…
+
+Installing backup service on {}…
+Back-updienst installeren op {}…
+
+Preparing {}’s Google Drive…
+Google Drive voorbereiden voor {}…
+
+Connecting {} directly to Google Drive…
+{} rechtstreeks met Google Drive verbinden…
+
+Disconnecting Google Drive…
+Google Drive loskoppelen…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Google Drive is losgekoppeld. Bestaande back-ups in Drive blijven behouden.
+
+Saving encryption key in Passwords…
+Versleutelingssleutel bewaren in Passwords…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+De versleutelingssleutel is in Passwords bewaard als ‘DiskBackup Key’.
+
+Starting backup service on {}…
+Back-updienst starten op {}…
+
+Updating backup service on {}…
+Back-updienst bijwerken op {}…
+
+Backup service on {} is up to date.
+De back-updienst op {} is bijgewerkt.
+
+Removing backup service from {}…
+Back-updienst verwijderen van {}…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+De back-updienst is verwijderd van {}. Bestaande back-ups in Google Drive blijven behouden.
+
+Opening backups…
+Back-ups openen…
+
+No backups have finished yet.
+Er is nog geen back-up voltooid.
+
+Starting restore on host…
+Herstel op de host starten…
 
 Resume Project
 Project hervatten

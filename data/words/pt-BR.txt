@@ -2838,6 +2838,30 @@ Backspace
 Backup
 Backup
 
+The backup service there answered more than expected.
+A resposta do serviço de backup nesse host foi longa demais.
+
+The backup service there didn’t answer.
+O serviço de backup nesse host não respondeu.
+
+The backup service there answered something unexpected.
+O serviço de backup nesse host enviou uma resposta inesperada.
+
+Olo has no backup service for that host.
+O Olo não tem um serviço de backup para esse host.
+
+Olo has no backup service for {}.
+O Olo não tem um serviço de backup para {}.
+
+The backup service couldn’t be put there: {}
+Não foi possível instalar o serviço de backup nesse host ({}).
+
+The backup service couldn’t be started there: {}
+Não foi possível iniciar o serviço de backup nesse host ({}).
+
+The backup service couldn’t be started: {}
+Não foi possível iniciar o serviço de backup ({}).
+
 Saved “{}”, sealed.
 “{}” foi salvo com criptografia.
 
@@ -2881,6 +2905,36 @@ Backup interrompido
 
 Backups
 Backups
+
+Backups on “{}” couldn’t be checked: {}
+Não foi possível verificar os backups em “{}” ({}).
+
+Backups aren’t set up on “{}”. Click to set them up.
+Não há backups configurados em “{}”. Clique para configurá-los.
+
+Backup service on “{}” is stopped. Click to open Backups.
+O serviço de backup em “{}” está parado. Clique para abrir Backups.
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+Os backups ainda não foram configurados em “{}”. Clique para abrir Backups.
+
+Backups on “{}” are paused. Click to open Backups.
+Os backups em “{}” estão pausados. Clique para abrir Backups.
+
+Backing up “{}” ({}). Click to open Backups.
+Fazendo backup de “{}” ({}). Clique para abrir Backups.
+
+Backing up “{}”… Click to open Backups.
+Fazendo backup de “{}”… Clique para abrir Backups.
+
+Backups on “{}” had an error: {}. Click to open Backups.
+Houve um erro no backup em “{}” ({}). Clique para abrir Backups.
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+Backups ativos em “{}”. Último backup {}. Clique para abrir Backups.
+
+Backups active on “{}” ({}). Click to open Backups.
+Backups ativos em “{}” ({}). Clique para abrir Backups.
 
 Backups Kept
 Backups mantidos
@@ -17543,6 +17597,36 @@ Em repouso: nada novo para exibir
 Restore
 Restaurar
 
+Restore Files on “{}”
+Restaurar arquivos em “{}”
+
+Restore Files
+Restaurar arquivos
+
+Restore destination
+Destino da restauração
+
+“{}” is already on {}. Replace it, or keep both?
+“{}” já existe em {}. Substituir ou manter ambos?
+
+{} of these are already on {}. Replace them, or keep both?
+{} desses itens já existem em {}. Substituir ou manter as duas versões?
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+O Olo Rex Client não está em execução. Abra o aplicativo para consultar e restaurar os backups deste host.
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+Remover o serviço de backup e suas credenciais de {}? Os backups existentes no Google Drive serão mantidos.
+
+Folder path
+Caminho da pasta
+
+~/restored or /tmp/restore
+~/restored ou /tmp/restore
+
+~/projects or /etc
+~/projects ou /etc
+
 Restore Copy-on-Write on index.db
 Restaurar copy-on-write em index.db
 
@@ -17551,6 +17635,54 @@ Restaurar padrões
 
 Restore Files…
 Restaurar arquivos…
+
+Setting up backups on {}…
+Configurando backups em {}…
+
+Installing backup service on {}…
+Instalando o serviço de backup em {}…
+
+Preparing {}’s Google Drive…
+Preparando o Google Drive de {}…
+
+Connecting {} directly to Google Drive…
+Conectando {} diretamente ao Google Drive…
+
+Disconnecting Google Drive…
+Desconectando o Google Drive…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+O Google Drive foi desconectado. Os backups existentes no Drive foram mantidos.
+
+Saving encryption key in Passwords…
+Salvando a chave de criptografia no Passwords…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+Chave de criptografia salva no Passwords como “DiskBackup Key”.
+
+Starting backup service on {}…
+Iniciando o serviço de backup em {}…
+
+Updating backup service on {}…
+Atualizando o serviço de backup em {}…
+
+Backup service on {} is up to date.
+O serviço de backup em {} está atualizado.
+
+Removing backup service from {}…
+Removendo o serviço de backup de {}…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+O serviço de backup foi removido de {}. Os backups existentes no Google Drive foram mantidos.
+
+Opening backups…
+Abrindo backups…
+
+No backups have finished yet.
+Nenhum backup foi concluído até agora.
+
+Starting restore on host…
+Iniciando a restauração no host…
 
 Resume Project
 Retomar projeto

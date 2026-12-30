@@ -2824,6 +2824,30 @@ Backspace
 Backup
 备份
 
+The backup service there answered more than expected.
+该主机上的备份服务返回的内容过长。
+
+The backup service there didn’t answer.
+该主机上的备份服务未响应。
+
+The backup service there answered something unexpected.
+该主机上的备份服务返回了意外的内容。
+
+Olo has no backup service for that host.
+Olo 没有适用于该主机的备份服务。
+
+Olo has no backup service for {}.
+Olo 没有适用于 {} 的备份服务。
+
+The backup service couldn’t be put there: {}
+无法在该主机上安装备份服务（{}）。
+
+The backup service couldn’t be started there: {}
+无法在该主机上启动备份服务（{}）。
+
+The backup service couldn’t be started: {}
+无法启动备份服务（{}）。
+
 Saved “{}”, sealed.
 已加密保存“{}”。
 
@@ -2865,6 +2889,36 @@ Backup stopped
 
 Backups
 备份
+
+Backups on “{}” couldn’t be checked: {}
+无法检查“{}”上的备份（{}）。
+
+Backups aren’t set up on “{}”. Click to set them up.
+“{}”尚未设置备份。点击进行设置。
+
+Backup service on “{}” is stopped. Click to open Backups.
+“{}”上的备份服务已停止。点击打开“备份”。
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+“{}”尚未设置备份。点击打开“备份”。
+
+Backups on “{}” are paused. Click to open Backups.
+“{}”上的备份已暂停。点击打开“备份”。
+
+Backing up “{}” ({}). Click to open Backups.
+正在备份“{}”（{}）。点击打开“备份”。
+
+Backing up “{}”… Click to open Backups.
+正在备份“{}”… 点击打开“备份”。
+
+Backups on “{}” had an error: {}. Click to open Backups.
+“{}”上的备份出现错误（{}）。点击打开“备份”。
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+“{}”已启用备份。上次备份于{}。点击打开“备份”。
+
+Backups active on “{}” ({}). Click to open Backups.
+“{}”已启用备份（{}）。点击打开“备份”。
 
 Backups Kept
 保留的备份
@@ -17431,6 +17485,36 @@ Resting: nothing new on it
 Restore
 恢复
 
+Restore Files on “{}”
+在“{}”上恢复文件
+
+Restore Files
+恢复文件
+
+Restore destination
+恢复位置
+
+“{}” is already on {}. Replace it, or keep both?
+“{}”已在 {} 上存在。要替换还是同时保留？
+
+{} of these are already on {}. Replace them, or keep both?
+其中有 {} 项已在 {} 上存在。要替换还是保留两个版本？
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client 未运行。请打开它以浏览和恢复此主机上的备份。
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+要从 {} 移除备份服务及其凭据吗？不会删除 Google Drive 中已有的备份。
+
+Folder path
+文件夹路径
+
+~/restored or /tmp/restore
+~/restored 或 /tmp/restore
+
+~/projects or /etc
+~/projects 或 /etc
+
 Restore Copy-on-Write on index.db
 恢复 index.db 的写时复制
 
@@ -17439,6 +17523,54 @@ Restore Defaults
 
 Restore Files…
 恢复文件…
+
+Setting up backups on {}…
+正在 {} 上设置备份…
+
+Installing backup service on {}…
+正在 {} 上安装备份服务…
+
+Preparing {}’s Google Drive…
+正在为 {} 准备 Google Drive…
+
+Connecting {} directly to Google Drive…
+正在将 {} 直接连接到 Google Drive…
+
+Disconnecting Google Drive…
+正在断开与 Google Drive 的连接…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+已断开与 Google Drive 的连接。Drive 中已有的备份保持不变。
+
+Saving encryption key in Passwords…
+正在将加密密钥保存到 Passwords…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+加密密钥已在 Passwords 中保存为“DiskBackup Key”。
+
+Starting backup service on {}…
+正在 {} 上启动备份服务…
+
+Updating backup service on {}…
+正在更新 {} 上的备份服务…
+
+Backup service on {} is up to date.
+{} 上的备份服务已是最新版本。
+
+Removing backup service from {}…
+正在从 {} 移除备份服务…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+已从 {} 移除备份服务。Google Drive 中已有的备份保持不变。
+
+Opening backups…
+正在打开备份…
+
+No backups have finished yet.
+尚无已完成的备份。
+
+Starting restore on host…
+正在主机上开始恢复…
 
 Resume Project
 继续项目

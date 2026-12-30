@@ -939,6 +939,14 @@ Backlight
 Backs up this computer’s disk when one is due.
 Backspace
 Backup
+The backup service there answered more than expected.
+The backup service there didn’t answer.
+The backup service there answered something unexpected.
+Olo has no backup service for that host.
+Olo has no backup service for {}.
+The backup service couldn’t be put there: {}
+The backup service couldn’t be started there: {}
+The backup service couldn’t be started: {}
 Saved “{}”, sealed.
 Export Settings
 Import Settings
@@ -953,6 +961,16 @@ Backup Service Update Required
 Backup didn’t finish
 Backup stopped
 Backups
+Backups on “{}” couldn’t be checked: {}
+Backups aren’t set up on “{}”. Click to set them up.
+Backup service on “{}” is stopped. Click to open Backups.
+Backups on “{}” aren’t set up yet. Click to open Backups.
+Backups on “{}” are paused. Click to open Backups.
+Backing up “{}” ({}). Click to open Backups.
+Backing up “{}”… Click to open Backups.
+Backups on “{}” had an error: {}. Click to open Backups.
+Backups active on “{}” (last backed up {}). Click to open Backups.
+Backups active on “{}” ({}). Click to open Backups.
 Backups Kept
 Balanced
 Bandwidth:
@@ -5808,9 +5826,35 @@ Restarting…
 Restart…
 Resting: nothing new on it
 Restore
+Restore Files on “{}”
+Restore Files
+Restore destination
+“{}” is already on {}. Replace it, or keep both?
+{} of these are already on {}. Replace them, or keep both?
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+Folder path
+~/restored or /tmp/restore
+~/projects or /etc
 Restore Copy-on-Write on index.db
 Restore Defaults
 Restore Files…
+Setting up backups on {}…
+Installing backup service on {}…
+Preparing {}’s Google Drive…
+Connecting {} directly to Google Drive…
+Disconnecting Google Drive…
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Saving encryption key in Passwords…
+Encryption key saved in Passwords (“DiskBackup Key”).
+Starting backup service on {}…
+Updating backup service on {}…
+Backup service on {} is up to date.
+Removing backup service from {}…
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+Opening backups…
+No backups have finished yet.
+Starting restore on host…
 Resume Project
 Restore To…
 Restore copy-on-write

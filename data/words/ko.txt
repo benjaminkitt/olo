@@ -2824,6 +2824,30 @@ Backspace
 Backup
 백업
 
+The backup service there answered more than expected.
+호스트의 백업 서비스 응답이 너무 깁니다.
+
+The backup service there didn’t answer.
+호스트의 백업 서비스가 응답하지 않았습니다.
+
+The backup service there answered something unexpected.
+호스트의 백업 서비스에서 예기치 않은 응답을 보냈습니다.
+
+Olo has no backup service for that host.
+Olo에 이 호스트용 백업 서비스가 없습니다.
+
+Olo has no backup service for {}.
+Olo에 {}용 백업 서비스가 없습니다.
+
+The backup service couldn’t be put there: {}
+호스트에 백업 서비스를 설치할 수 없습니다({}).
+
+The backup service couldn’t be started there: {}
+호스트에서 백업 서비스를 시작할 수 없습니다({}).
+
+The backup service couldn’t be started: {}
+백업 서비스를 시작할 수 없습니다({}).
+
 Saved “{}”, sealed.
 ‘{}’을(를) 암호화하여 저장했습니다.
 
@@ -2865,6 +2889,36 @@ Backup stopped
 
 Backups
 백업
+
+Backups on “{}” couldn’t be checked: {}
+‘{}’의 백업을 확인할 수 없습니다({}).
+
+Backups aren’t set up on “{}”. Click to set them up.
+‘{}’에 백업이 설정되지 않았습니다. 클릭하여 설정하세요.
+
+Backup service on “{}” is stopped. Click to open Backups.
+‘{}’에서 백업 서비스가 중지되었습니다. 클릭하여 백업을 여세요.
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+‘{}’에 아직 백업이 설정되지 않았습니다. 클릭하여 백업을 여세요.
+
+Backups on “{}” are paused. Click to open Backups.
+‘{}’의 백업이 일시 정지되었습니다. 클릭하여 백업을 여세요.
+
+Backing up “{}” ({}). Click to open Backups.
+‘{}’ 백업 중({}). 클릭하여 백업을 여세요.
+
+Backing up “{}”… Click to open Backups.
+‘{}’ 백업 중… 클릭하여 백업을 여세요.
+
+Backups on “{}” had an error: {}. Click to open Backups.
+‘{}’의 백업 중 오류가 발생했습니다({}). 클릭하여 백업을 여세요.
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+‘{}’의 백업이 활성화되어 있습니다. 마지막 백업은 {}입니다. 클릭하여 백업을 여세요.
+
+Backups active on “{}” ({}). Click to open Backups.
+‘{}’의 백업이 활성화되어 있습니다({}). 클릭하여 백업을 여세요.
 
 Backups Kept
 보관 중인 백업
@@ -17431,6 +17485,36 @@ Resting: nothing new on it
 Restore
 복원
 
+Restore Files on “{}”
+‘{}’에서 파일 복원
+
+Restore Files
+파일 복원
+
+Restore destination
+복원 대상
+
+“{}” is already on {}. Replace it, or keep both?
+‘{}’이(가) {}에 이미 있습니다. 대치할까요, 아니면 둘 다 유지할까요?
+
+{} of these are already on {}. Replace them, or keep both?
+{1}에 이미 {0}개가 있습니다. 대치할까요, 아니면 두 버전을 모두 유지할까요?
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client가 실행 중이 아닙니다. 이 호스트의 백업을 찾아보고 복원하려면 앱을 여세요.
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+{}에서 백업 서비스와 해당 인증 정보를 제거할까요? Google Drive에 있는 기존 백업은 삭제되지 않습니다.
+
+Folder path
+폴더 경로
+
+~/restored or /tmp/restore
+~/restored 또는 /tmp/restore
+
+~/projects or /etc
+~/projects 또는 /etc
+
 Restore Copy-on-Write on index.db
 index.db의 쓰기 시 복사 복원
 
@@ -17439,6 +17523,54 @@ Restore Defaults
 
 Restore Files…
 파일 복원…
+
+Setting up backups on {}…
+{}에서 백업 설정 중…
+
+Installing backup service on {}…
+{}에 백업 서비스 설치 중…
+
+Preparing {}’s Google Drive…
+{}의 Google Drive 준비 중…
+
+Connecting {} directly to Google Drive…
+{}을(를) Google Drive에 직접 연결하는 중…
+
+Disconnecting Google Drive…
+Google Drive 연결 해제 중…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Google Drive 연결을 해제했습니다. Drive에 있던 백업은 그대로 유지됩니다.
+
+Saving encryption key in Passwords…
+암호화 키를 Passwords에 저장하는 중…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+암호화 키를 Passwords에 ‘DiskBackup Key’로 저장했습니다.
+
+Starting backup service on {}…
+{}에서 백업 서비스 시작 중…
+
+Updating backup service on {}…
+{}의 백업 서비스 업데이트 중…
+
+Backup service on {} is up to date.
+{}의 백업 서비스가 최신 버전입니다.
+
+Removing backup service from {}…
+{}에서 백업 서비스 제거 중…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+{}에서 백업 서비스를 제거했습니다. Google Drive에 있던 백업은 그대로 유지됩니다.
+
+Opening backups…
+백업 여는 중…
+
+No backups have finished yet.
+아직 완료된 백업이 없습니다.
+
+Starting restore on host…
+호스트에서 복원 시작 중…
 
 Resume Project
 프로젝트 재개

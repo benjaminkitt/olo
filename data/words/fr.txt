@@ -2838,6 +2838,30 @@ Retour arrière
 Backup
 Sauvegarde
 
+The backup service there answered more than expected.
+La réponse du service de sauvegarde de cet hôte était trop longue.
+
+The backup service there didn’t answer.
+Le service de sauvegarde de cet hôte n’a pas répondu.
+
+The backup service there answered something unexpected.
+Le service de sauvegarde de cet hôte a envoyé une réponse inattendue.
+
+Olo has no backup service for that host.
+Olo ne dispose pas de service de sauvegarde pour cet hôte.
+
+Olo has no backup service for {}.
+Olo ne dispose pas de service de sauvegarde pour {}.
+
+The backup service couldn’t be put there: {}
+Impossible d’installer le service de sauvegarde sur cet hôte ({}).
+
+The backup service couldn’t be started there: {}
+Impossible de démarrer le service de sauvegarde sur cet hôte ({}).
+
+The backup service couldn’t be started: {}
+Impossible de démarrer le service de sauvegarde ({}).
+
 Saved “{}”, sealed.
 « {} » a été enregistré et chiffré.
 
@@ -2881,6 +2905,36 @@ Sauvegarde arrêtée
 
 Backups
 Sauvegardes
+
+Backups on “{}” couldn’t be checked: {}
+Impossible de vérifier les sauvegardes sur « {} » ({}).
+
+Backups aren’t set up on “{}”. Click to set them up.
+Les sauvegardes ne sont pas configurées sur « {} ». Cliquez pour les configurer.
+
+Backup service on “{}” is stopped. Click to open Backups.
+Le service de sauvegarde est arrêté sur « {} ». Cliquez pour ouvrir Sauvegardes.
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+Les sauvegardes ne sont pas encore configurées sur « {} ». Cliquez pour ouvrir Sauvegardes.
+
+Backups on “{}” are paused. Click to open Backups.
+Les sauvegardes sont en pause sur « {} ». Cliquez pour ouvrir Sauvegardes.
+
+Backing up “{}” ({}). Click to open Backups.
+Sauvegarde de « {} » en cours ({}). Cliquez pour ouvrir Sauvegardes.
+
+Backing up “{}”… Click to open Backups.
+Sauvegarde de « {} » en cours… Cliquez pour ouvrir Sauvegardes.
+
+Backups on “{}” had an error: {}. Click to open Backups.
+Erreur de sauvegarde sur « {} » ({}). Cliquez pour ouvrir Sauvegardes.
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+Sauvegardes actives sur « {} ». Dernière sauvegarde {}. Cliquez pour ouvrir Sauvegardes.
+
+Backups active on “{}” ({}). Click to open Backups.
+Sauvegardes actives sur « {} » ({}). Cliquez pour ouvrir Sauvegardes.
 
 Backups Kept
 Sauvegardes conservées
@@ -17543,6 +17597,36 @@ Au repos : rien de nouveau
 Restore
 Restaurer
 
+Restore Files on “{}”
+Restaurer des fichiers sur « {} »
+
+Restore Files
+Restaurer des fichiers
+
+Restore destination
+Destination de la restauration
+
+“{}” is already on {}. Replace it, or keep both?
+« {} » existe déjà sur {}. Le remplacer ou garder les deux versions ?
+
+{} of these are already on {}. Replace them, or keep both?
+{} de ces éléments existent déjà sur {}. Les remplacer ou garder les deux versions ?
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client n’est pas ouvert. Ouvrez-le pour parcourir et restaurer les sauvegardes de cet hôte.
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+Retirer de {} le service de sauvegarde et ses identifiants ? Les sauvegardes déjà présentes dans Google Drive seront conservées.
+
+Folder path
+Chemin du dossier
+
+~/restored or /tmp/restore
+~/restored ou /tmp/restore
+
+~/projects or /etc
+~/projects ou /etc
+
 Restore Copy-on-Write on index.db
 Rétablir la copie sur écriture sur index.db
 
@@ -17551,6 +17635,54 @@ Rétablir les réglages
 
 Restore Files…
 Restaurer des fichiers…
+
+Setting up backups on {}…
+Configuration des sauvegardes sur {}…
+
+Installing backup service on {}…
+Installation du service de sauvegarde sur {}…
+
+Preparing {}’s Google Drive…
+Préparation de Google Drive pour {}…
+
+Connecting {} directly to Google Drive…
+Connexion directe de {} à Google Drive…
+
+Disconnecting Google Drive…
+Déconnexion de Google Drive…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Google Drive est déconnecté. Les sauvegardes déjà présentes dans Drive restent intactes.
+
+Saving encryption key in Passwords…
+Enregistrement de la clé de chiffrement dans Passwords…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+La clé de chiffrement est enregistrée dans Passwords sous le nom « DiskBackup Key ».
+
+Starting backup service on {}…
+Démarrage du service de sauvegarde sur {}…
+
+Updating backup service on {}…
+Mise à jour du service de sauvegarde sur {}…
+
+Backup service on {} is up to date.
+Le service de sauvegarde sur {} est à jour.
+
+Removing backup service from {}…
+Suppression du service de sauvegarde sur {}…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+Le service de sauvegarde a été retiré de {}. Les sauvegardes déjà présentes dans Google Drive restent intactes.
+
+Opening backups…
+Ouverture des sauvegardes…
+
+No backups have finished yet.
+Aucune sauvegarde n’est encore terminée.
+
+Starting restore on host…
+Démarrage de la restauration sur l’hôte…
 
 Resume Project
 Reprendre le projet

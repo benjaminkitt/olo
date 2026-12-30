@@ -2838,6 +2838,30 @@ Backspace
 Backup
 बैकअप
 
+The backup service there answered more than expected.
+उस होस्ट की बैकअप सेवा का जवाब बहुत लंबा था।
+
+The backup service there didn’t answer.
+उस होस्ट की बैकअप सेवा ने जवाब नहीं दिया।
+
+The backup service there answered something unexpected.
+उस होस्ट की बैकअप सेवा ने अनपेक्षित जवाब दिया।
+
+Olo has no backup service for that host.
+Olo में उस होस्ट के लिए बैकअप सेवा नहीं है।
+
+Olo has no backup service for {}.
+Olo में {} के लिए बैकअप सेवा नहीं है।
+
+The backup service couldn’t be put there: {}
+उस होस्ट पर बैकअप सेवा इंस्टॉल नहीं हो सकी ({})।
+
+The backup service couldn’t be started there: {}
+उस होस्ट पर बैकअप सेवा शुरू नहीं हो सकी ({})।
+
+The backup service couldn’t be started: {}
+बैकअप सेवा शुरू नहीं हो सकी ({})।
+
 Saved “{}”, sealed.
 “{}” को एन्क्रिप्ट करके सहेजा गया।
 
@@ -2881,6 +2905,36 @@ Backup stopped
 
 Backups
 बैकअप
+
+Backups on “{}” couldn’t be checked: {}
+“{}” के बैकअप जाँचे नहीं जा सके ({})।
+
+Backups aren’t set up on “{}”. Click to set them up.
+“{}” पर बैकअप सेट नहीं हैं। सेट करने के लिए क्लिक करें।
+
+Backup service on “{}” is stopped. Click to open Backups.
+“{}” पर बैकअप सेवा बंद है। बैकअप खोलने के लिए क्लिक करें।
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+“{}” पर अभी बैकअप सेट नहीं हैं। बैकअप खोलने के लिए क्लिक करें।
+
+Backups on “{}” are paused. Click to open Backups.
+“{}” पर बैकअप रुके हुए हैं। बैकअप खोलने के लिए क्लिक करें।
+
+Backing up “{}” ({}). Click to open Backups.
+“{}” का बैकअप लिया जा रहा है ({})। बैकअप खोलने के लिए क्लिक करें।
+
+Backing up “{}”… Click to open Backups.
+“{}” का बैकअप लिया जा रहा है… बैकअप खोलने के लिए क्लिक करें।
+
+Backups on “{}” had an error: {}. Click to open Backups.
+“{}” के बैकअप में गड़बड़ी हुई ({})। बैकअप खोलने के लिए क्लिक करें।
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+“{}” पर बैकअप चालू हैं। आखिरी बैकअप {} था। बैकअप खोलने के लिए क्लिक करें।
+
+Backups active on “{}” ({}). Click to open Backups.
+“{}” पर बैकअप चालू हैं ({})। बैकअप खोलने के लिए क्लिक करें।
 
 Backups Kept
 रखे गए बैकअप
@@ -17543,6 +17597,36 @@ Resting: nothing new on it
 Restore
 बहाल करें
 
+Restore Files on “{}”
+“{}” पर फ़ाइलें बहाल करें
+
+Restore Files
+फ़ाइलें बहाल करें
+
+Restore destination
+बहाली का स्थान
+
+“{}” is already on {}. Replace it, or keep both?
+“{}” पहले से {} पर है। इसे बदलें या दोनों रखें?
+
+{} of these are already on {}. Replace them, or keep both?
+इनमें से {} पहले से {} पर हैं। इन्हें बदलें या दोनों संस्करण रखें?
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client नहीं चल रहा है। इस होस्ट के बैकअप देखने और बहाल करने के लिए इसे खोलें।
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+क्या {} से बैकअप सेवा और उसके क्रेडेंशियल हटाएँ? Google Drive में मौजूद बैकअप नहीं मिटेंगे।
+
+Folder path
+फ़ोल्डर का पाथ
+
+~/restored or /tmp/restore
+~/restored या /tmp/restore
+
+~/projects or /etc
+~/projects या /etc
+
 Restore Copy-on-Write on index.db
 index.db पर कॉपी-ऑन-राइट वापस चालू करें
 
@@ -17551,6 +17635,54 @@ Restore Defaults
 
 Restore Files…
 फ़ाइलें बहाल करें…
+
+Setting up backups on {}…
+{} पर बैकअप सेट हो रहे हैं…
+
+Installing backup service on {}…
+{} पर बैकअप सेवा इंस्टॉल हो रही है…
+
+Preparing {}’s Google Drive…
+{} के लिए Google Drive तैयार हो रहा है…
+
+Connecting {} directly to Google Drive…
+{} को सीधे Google Drive से कनेक्ट किया जा रहा है…
+
+Disconnecting Google Drive…
+Google Drive से कनेक्शन हटाया जा रहा है…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Google Drive से कनेक्शन हट गया है। Drive में मौजूद बैकअप वैसे ही रहेंगे।
+
+Saving encryption key in Passwords…
+एन्क्रिप्शन कुंजी Passwords में सहेजी जा रही है…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+एन्क्रिप्शन कुंजी Passwords में “DiskBackup Key” नाम से सहेजी गई।
+
+Starting backup service on {}…
+{} पर बैकअप सेवा शुरू हो रही है…
+
+Updating backup service on {}…
+{} पर बैकअप सेवा अपडेट हो रही है…
+
+Backup service on {} is up to date.
+{} पर बैकअप सेवा का नया संस्करण है।
+
+Removing backup service from {}…
+{} से बैकअप सेवा हटाई जा रही है…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+{} से बैकअप सेवा हटा दी गई है। Google Drive में मौजूद बैकअप वैसे ही रहेंगे।
+
+Opening backups…
+बैकअप खुल रहे हैं…
+
+No backups have finished yet.
+अभी तक कोई बैकअप पूरा नहीं हुआ है।
+
+Starting restore on host…
+होस्ट पर बहाली शुरू हो रही है…
 
 Resume Project
 प्रोजेक्ट फिर से चलाएँ

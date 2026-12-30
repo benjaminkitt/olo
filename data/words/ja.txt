@@ -2824,6 +2824,30 @@ Backspace
 Backup
 バックアップ
 
+The backup service there answered more than expected.
+ホストのバックアップサービスからの応答が長すぎます。
+
+The backup service there didn’t answer.
+ホストのバックアップサービスから応答がありませんでした。
+
+The backup service there answered something unexpected.
+ホストのバックアップサービスから予期しない応答がありました。
+
+Olo has no backup service for that host.
+Olo にはこのホスト用のバックアップサービスがありません。
+
+Olo has no backup service for {}.
+Olo には {} 用のバックアップサービスがありません。
+
+The backup service couldn’t be put there: {}
+ホストにバックアップサービスをインストールできませんでした（{}）。
+
+The backup service couldn’t be started there: {}
+ホストでバックアップサービスを開始できませんでした（{}）。
+
+The backup service couldn’t be started: {}
+バックアップサービスを開始できませんでした（{}）。
+
 Saved “{}”, sealed.
 「{}」を暗号化して保存しました。
 
@@ -2865,6 +2889,36 @@ Backup stopped
 
 Backups
 バックアップ
+
+Backups on “{}” couldn’t be checked: {}
+「{}」のバックアップを確認できませんでした（{}）。
+
+Backups aren’t set up on “{}”. Click to set them up.
+「{}」ではバックアップが未設定です。クリックして設定します。
+
+Backup service on “{}” is stopped. Click to open Backups.
+「{}」でバックアップサービスが停止しています。クリックして「バックアップ」を開きます。
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+「{}」ではバックアップがまだ設定されていません。クリックして「バックアップ」を開きます。
+
+Backups on “{}” are paused. Click to open Backups.
+「{}」のバックアップは一時停止中です。クリックして「バックアップ」を開きます。
+
+Backing up “{}” ({}). Click to open Backups.
+「{}」をバックアップ中です（{}）。クリックして「バックアップ」を開きます。
+
+Backing up “{}”… Click to open Backups.
+「{}」をバックアップ中… クリックして「バックアップ」を開きます。
+
+Backups on “{}” had an error: {}. Click to open Backups.
+「{}」のバックアップ中にエラーが発生しました（{}）。クリックして「バックアップ」を開きます。
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+「{}」のバックアップは有効です。前回は{}です。クリックして「バックアップ」を開きます。
+
+Backups active on “{}” ({}). Click to open Backups.
+「{}」のバックアップは有効です（{}）。クリックして「バックアップ」を開きます。
 
 Backups Kept
 保存するバックアップ
@@ -17431,6 +17485,36 @@ Resting: nothing new on it
 Restore
 復元
 
+Restore Files on “{}”
+「{}」でファイルを復元
+
+Restore Files
+ファイルを復元
+
+Restore destination
+復元先
+
+“{}” is already on {}. Replace it, or keep both?
+「{}」は {} にすでにあります。置き換えますか？ 両方とも残しますか？
+
+{} of these are already on {}. Replace them, or keep both?
+{1} にすでに{0}件あります。置き換えますか？ 両方のバージョンを残しますか？
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client が起動していません。このホストのバックアップを参照、復元するには Olo Rex Client を開いてください。
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+{} からバックアップサービスとその認証情報を削除しますか？ Google Drive 内の既存のバックアップは削除されません。
+
+Folder path
+フォルダのパス
+
+~/restored or /tmp/restore
+~/restored または /tmp/restore
+
+~/projects or /etc
+~/projects または /etc
+
 Restore Copy-on-Write on index.db
 index.db のコピーオンライトを元に戻す
 
@@ -17439,6 +17523,54 @@ Restore Defaults
 
 Restore Files…
 ファイルを復元…
+
+Setting up backups on {}…
+{} でバックアップを設定中…
+
+Installing backup service on {}…
+{} にバックアップサービスをインストール中…
+
+Preparing {}’s Google Drive…
+{} の Google Drive を準備中…
+
+Connecting {} directly to Google Drive…
+{} を Google Drive に直接接続中…
+
+Disconnecting Google Drive…
+Google Drive との接続を解除中…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Google Drive との接続を解除しました。Drive 内の既存のバックアップはそのまま残ります。
+
+Saving encryption key in Passwords…
+暗号鍵を Passwords に保存中…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+暗号鍵を「DiskBackup Key」として Passwords に保存しました。
+
+Starting backup service on {}…
+{} でバックアップサービスを開始中…
+
+Updating backup service on {}…
+{} でバックアップサービスを更新中…
+
+Backup service on {} is up to date.
+{} のバックアップサービスは最新です。
+
+Removing backup service from {}…
+{} からバックアップサービスを削除中…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+{} からバックアップサービスを削除しました。Google Drive 内の既存のバックアップはそのまま残ります。
+
+Opening backups…
+バックアップを開いています…
+
+No backups have finished yet.
+完了したバックアップはまだありません。
+
+Starting restore on host…
+ホストで復元を開始中…
 
 Resume Project
 プロジェクトを再開

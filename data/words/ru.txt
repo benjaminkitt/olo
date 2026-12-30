@@ -2866,6 +2866,30 @@ Backspace
 Backup
 Резервное копирование
 
+The backup service there answered more than expected.
+Служба резервного копирования на этом хосте прислала слишком длинный ответ.
+
+The backup service there didn’t answer.
+Служба резервного копирования на этом хосте не ответила.
+
+The backup service there answered something unexpected.
+Служба резервного копирования на этом хосте прислала неожиданный ответ.
+
+Olo has no backup service for that host.
+У Olo нет службы резервного копирования для этого хоста.
+
+Olo has no backup service for {}.
+У Olo нет службы резервного копирования для {}.
+
+The backup service couldn’t be put there: {}
+Не удалось установить службу резервного копирования на этом хосте ({}).
+
+The backup service couldn’t be started there: {}
+Не удалось запустить службу резервного копирования на этом хосте ({}).
+
+The backup service couldn’t be started: {}
+Не удалось запустить службу резервного копирования ({}).
+
 Saved “{}”, sealed.
 Файл «{}» сохранён в зашифрованном виде.
 
@@ -2913,6 +2937,36 @@ Backup stopped
 
 Backups
 Копии
+
+Backups on “{}” couldn’t be checked: {}
+Не удалось проверить резервные копии на «{}» ({}).
+
+Backups aren’t set up on “{}”. Click to set them up.
+На «{}» не настроено резервное копирование. Нажмите для настройки.
+
+Backup service on “{}” is stopped. Click to open Backups.
+Служба резервного копирования на «{}» остановлена. Нажмите, чтобы открыть «Копии».
+
+Backups on “{}” aren’t set up yet. Click to open Backups.
+На «{}» ещё не настроено резервное копирование. Нажмите, чтобы открыть «Копии».
+
+Backups on “{}” are paused. Click to open Backups.
+Резервное копирование на «{}» приостановлено. Нажмите, чтобы открыть «Копии».
+
+Backing up “{}” ({}). Click to open Backups.
+Создаётся резервная копия «{}» ({}). Нажмите, чтобы открыть «Копии».
+
+Backing up “{}”… Click to open Backups.
+Создаётся резервная копия «{}»… Нажмите, чтобы открыть «Копии».
+
+Backups on “{}” had an error: {}. Click to open Backups.
+Ошибка резервного копирования на «{}» ({}). Нажмите, чтобы открыть «Копии».
+
+Backups active on “{}” (last backed up {}). Click to open Backups.
+На «{}» включено резервное копирование. Последняя копия создана {}. Нажмите, чтобы открыть «Копии».
+
+Backups active on “{}” ({}). Click to open Backups.
+На «{}» включено резервное копирование ({}). Нажмите, чтобы открыть «Копии».
 
 Backups Kept
 Хранение копий
@@ -17767,6 +17821,36 @@ Resting: nothing new on it
 Restore
 Восстановить
 
+Restore Files on “{}”
+Восстановить файлы на «{}»
+
+Restore Files
+Восстановить файлы
+
+Restore destination
+Папка для восстановления
+
+“{}” is already on {}. Replace it, or keep both?
+«{}» уже есть на {}. Заменить или оставить оба варианта?
+
+{} of these are already on {}. Replace them, or keep both?
+Некоторые из выбранных объектов ({}) уже есть на {}. Заменить их или оставить обе версии?
+
+Olo Rex Client isn’t running. Open it to browse and restore backups on this host.
+Olo Rex Client не запущен. Откройте его, чтобы просмотреть и восстановить резервные копии на этом хосте.
+
+Remove the backup service and its credentials from {}? Backups already in Google Drive will not be deleted.
+Удалить службу резервного копирования и её учётные данные с {}? Существующие резервные копии на Google Drive сохранятся.
+
+Folder path
+Путь к папке
+
+~/restored or /tmp/restore
+~/restored или /tmp/restore
+
+~/projects or /etc
+~/projects или /etc
+
 Restore Copy-on-Write on index.db
 Восстановить copy-on-write для index.db
 
@@ -17775,6 +17859,54 @@ Restore Defaults
 
 Restore Files…
 Восстановить файлы…
+
+Setting up backups on {}…
+Настройка резервного копирования на {}…
+
+Installing backup service on {}…
+Установка службы резервного копирования на {}…
+
+Preparing {}’s Google Drive…
+Подготовка Google Drive для {}…
+
+Connecting {} directly to Google Drive…
+Прямое подключение {} к Google Drive…
+
+Disconnecting Google Drive…
+Отключение Google Drive…
+
+Disconnected from Google Drive. Existing backups in Drive stay as they are.
+Google Drive отключён. Существующие копии на диске сохранены.
+
+Saving encryption key in Passwords…
+Сохранение ключа шифрования в Passwords…
+
+Encryption key saved in Passwords (“DiskBackup Key”).
+Ключ шифрования сохранён в Passwords под именем «DiskBackup Key».
+
+Starting backup service on {}…
+Запуск службы резервного копирования на {}…
+
+Updating backup service on {}…
+Обновление службы резервного копирования на {}…
+
+Backup service on {} is up to date.
+На {} установлена последняя версия службы резервного копирования.
+
+Removing backup service from {}…
+Удаление службы резервного копирования с {}…
+
+Backup service removed from {}. Backups already in Google Drive stay as they are.
+Служба резервного копирования удалена с {}. Существующие копии в Google Drive сохранены.
+
+Opening backups…
+Открытие резервных копий…
+
+No backups have finished yet.
+Пока нет завершённых резервных копий.
+
+Starting restore on host…
+Запуск восстановления на хосте…
 
 Resume Project
 Возобновить проект
