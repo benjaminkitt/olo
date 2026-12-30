@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### A right-click at the edge of an Activity row
+
+*11:59*
+
+The entire highlighted row opens the menu for Checkout QA, including the space at the right edge.
+
+![A right-click at the edge of an Activity row](2026-12-30/115923-a-right-click-at-the-edge-of-an-activity-row.png)
+
+### Rex Activity keeps space beside the status
+
+*11:59*
+
+The selection extends past “Waiting” on the right. The icons, names and status stay aligned with the rows around them.
+
+![Rex Activity keeps space beside the status](2026-12-30/115923-rex-activity-keeps-space-beside-the-status.png)
+
+### Rex Activity before the spacing fix
+
+*11:59*
+
+The last letter of “Waiting” sat against the right edge of the selection.
+
+![Rex Activity before the spacing fix](2026-12-30/115923-rex-activity-before-the-spacing-fix.png)
+
 ### Checking Agent Screens in a German window
 
 *11:40*
