@@ -10,6 +10,7 @@ mod trust;
 
 use composition::Layout;
 pub use composition::valid_composition;
+pub use controls::SignInLayout;
 pub use olo_rdp_client::{Frame, Input};
 pub use surface::RemoteSurface;
 
@@ -64,7 +65,7 @@ impl RemoteDisplay {
     pub fn with_access(cx: &mut Cx<Self>, remembered: RememberedAccess, title: String) -> Self {
         // The form prints the complete value under a shortened field
         // before it accepts a password.
-        let computer = cx.new_view(|_| TextField::new().name("Computer").may_shorten().no_controls().hint("Host name or IP address").max_len(320).keeps_enter());
+        let computer = cx.new_view(|_| TextField::new().name("Computer").may_shorten().no_controls().hint(SignInLayout::HINT).max_len(320).keeps_enter());
         let username = cx.new_view(|_| TextField::new().name("Username").may_shorten().no_controls().max_len(512).keeps_enter());
         let password = cx.new_view(|_| TextField::new().name("Password").password(true).secret(true).max_len(4096).keeps_enter());
         for (i, field) in [&computer, &username, &password].into_iter().enumerate() {

@@ -511,16 +511,15 @@ fn stepped(rows: &[Row], from: Option<usize>, step: i32) -> Option<usize> {
     }
 }
 
+impl SidebarState {
+    fn new() -> Self {
+        Self { focus: FocusHandle::new(), scroll: ScrollHandle::new(), revealed: Cell::new(None), press: Cell::new(None), drop_at: Cell::new(None), top: Cell::new(px(0.0)) }
+    }
+}
+
 /// What the sidebar `id` keeps with its window.
 fn kept(cx: &mut WindowCx, id: &str) -> Rc<SidebarState> {
-    cx.keyed_state(SharedString::from(format!("olo-sidebar-{id}")), |_| SidebarState {
-        focus: FocusHandle::new(),
-        scroll: ScrollHandle::new(),
-        revealed: Cell::new(None),
-        press: Cell::new(None),
-        drop_at: Cell::new(None),
-        top: Cell::new(px(0.0)),
-    })
+    cx.keyed_state(SharedString::from(format!("olo-sidebar-{id}")), |_| SidebarState::new())
 }
 
 /// Gives the sidebar `id` of this window the keyboard: for the app that
@@ -535,6 +534,17 @@ impl Sidebar {
     /// its keyboard, by its id).
     pub fn build(self, cx: &mut WindowCx) -> Element {
         let state = kept(cx, &self.id);
+        self.with_state(state, cx)
+    }
+
+    /// Keep the keyboard and scroll position with the owning view.
+    /// Two comparison panes can use the same sidebar ID independently.
+    pub fn build_in_view<V: olo_interface::View>(self, cx: &mut olo_interface::Cx<V>) -> Element {
+        let state = cx.keyed_view_state(self.id.clone(), |_| SidebarState::new());
+        self.with_state(state, cx)
+    }
+
+    fn with_state(self, state: Rc<SidebarState>, cx: &mut WindowCx) -> Element {
         let focused = state.focus.contains_focused(cx);
         let Sidebar { id, rows, chosen, also, on_choose, on_past_end, on_press, symbols, on_pick, on_menu, on_select_all, on_reorder, bare, passed, checked, sections, optional_values } = self;
         let scroll = ScrollView::new(&state.scroll).border(false).auto_hide(true);

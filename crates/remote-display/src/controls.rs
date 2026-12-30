@@ -12,6 +12,45 @@ use super::{
     composition::{Session, SignIn},
 };
 
+/// Sizes and captions for the live sign-in form and its empty preview.
+pub struct SignInLayout {
+    pub divider: f32,
+    pub fields: bool,
+    pub gap: f32,
+    pub connect: &'static str,
+    pub button_width: f32,
+    width: f32,
+    height: f32,
+    minimum: f32,
+}
+
+impl SignInLayout {
+    pub const WIDTH: f32 = 460.;
+    pub const SHORT: f32 = 260.;
+    pub const LABELS: [&str; 3] = ["Computer:", "Username:", "Password:"];
+    pub const HINT: &str = "Host name or IP address";
+    pub const TIPS: &str = "Use the account and Remote Desktop password on the other computer.";
+    pub const ENLARGE: &str = "Make the window larger to see the computer and account.";
+
+    pub fn new(width: f32, height: f32, view_only: bool) -> Self {
+        let divider = divider_for(&Self::LABELS);
+        let fields = width >= divider + m::BUTTON_MIN_WIDTH && height >= 2. * m::CONTROL_HEIGHT + 2. * m::TIGHT + 3. * m::LABEL_ROW;
+        let gap = if height < Self::SHORT { m::TIGHT } else { m::SPACING };
+        let connect = if view_only { "Connect to View" } else { "Connect" };
+        let button_width = olo_kit::widgets::button_width(connect, false);
+        let minimum = 4. * m::CONTROL_HEIGHT + 3. * gap + if height < Self::SHORT { 2. * m::TIGHT } else { m::TIGHT };
+        Self { width, height, divider, fields, gap, connect, button_width, minimum }
+    }
+
+    pub fn password_fits(&self, extra: f32) -> bool {
+        self.fields && self.height >= self.minimum + extra && self.width >= self.button_width + m::TIGHT
+    }
+
+    pub fn intro_fits(&self, extra: f32, problem: bool) -> bool {
+        self.password_fits(extra) && self.height >= extra + if problem { 330. } else { 298. }
+    }
+}
+
 impl RemoteDisplay {
     pub(super) fn editing(&self, cx: &WindowCx) -> Option<&Child<TextField>> {
         if self.layout.is_none() || !matches!(self.state, State::Form(_)) {
@@ -64,16 +103,14 @@ impl RemoteDisplay {
         };
         let width = f32::from(self.available.width);
         let height = f32::from(self.available.height);
-        let small = height < 260.;
-        let mut column = div().w_full().max_w(px(460.)).flex().flex_col().gap(px(if small { m::TIGHT } else { m::SPACING }));
+        let small = height < SignInLayout::SHORT;
+        let mut column = div().w_full().max_w(px(SignInLayout::WIDTH)).flex().flex_col().gap(px(if small { m::TIGHT } else { m::SPACING }));
         let cancel = || Button::new("Cancel").on_click(cx.listener(|v, _, cx| v.disconnect(None, cx)));
         match &self.state {
             State::Form(problem) => {
-                let divider = divider_for(&["Computer:", "Username:", "Password:"]);
-                let fields = width >= divider + m::BUTTON_MIN_WIDTH && height >= 2. * m::CONTROL_HEIGHT + 2. * m::TIGHT + 3. * m::LABEL_ROW;
-                let gap = if small { m::TIGHT } else { m::SPACING };
-                let label = if self.view_only { "Connect to View" } else { "Connect" };
-                let field_width = width.min(460.) - divider - 2. * m::TEXT_INSET - 3.;
+                let form = SignInLayout::new(width, height, self.view_only);
+                let SignInLayout { divider, fields, gap, connect: label, minimum, .. } = form;
+                let field_width = width.min(SignInLayout::WIDTH) - divider - 2. * m::TEXT_INSET - 3.;
                 let mut details = [None, None];
                 let mut extra = 0.;
                 // A long computer name can differ only at its end.
@@ -89,9 +126,8 @@ impl RemoteDisplay {
                         }
                     }
                 }
-                let minimum = 4. * m::CONTROL_HEIGHT + 3. * gap + if small { 2. * m::TIGHT } else { m::TIGHT };
-                let password = fields && height >= minimum + extra && width >= Button::new(label).natural_width() + m::TIGHT;
-                let enlarge = || StringView::new("Make the window larger to see the computer and account.").lines(3);
+                let password = form.password_fits(extra);
+                let enlarge = || StringView::new(SignInLayout::ENLARGE).lines(3);
                 if width > 0. || height > 0. {
                     for (field, enabled) in [(&self.computer, fields), (&self.username, fields), (&self.password, password)] {
                         if field.read(cx).enabled() != enabled {
@@ -107,7 +143,7 @@ impl RemoteDisplay {
                 if !fields {
                     return column.child(enlarge());
                 }
-                let roomy = password && height >= extra + if problem.is_some() { 330. } else { 298. };
+                let roomy = form.intro_fits(extra, problem.is_some());
                 // Leave room for the default button's outline in a short tile.
                 let mut buttons = if small { button_row().mt(px(m::TIGHT)) } else { button_row() };
                 for field in &layout.login {
@@ -130,11 +166,11 @@ impl RemoteDisplay {
                             );
                         }
                         SignIn::Guidance if roomy => {
-                            column = column.child(StringView::new("Use the account and Remote Desktop password on the other computer.").lines(3).centred(true).dim(true));
+                            column = column.child(StringView::new(SignInLayout::TIPS).lines(3).centred(true).dim(true));
                         }
                         SignIn::Computer | SignIn::Account => {
-                            let (input, caption, index) = if *field == SignIn::Computer { (&self.computer, "Computer:", 0) } else { (&self.username, "Username:", 1) };
-                            column = column.child(TextControl::new(cx, input).label(caption).divider(divider));
+                            let (input, index) = if *field == SignIn::Computer { (&self.computer, 0) } else { (&self.username, 1) };
+                            column = column.child(TextControl::new(cx, input).label(SignInLayout::LABELS[index]).divider(divider));
                             if password && let Some(detail) = details[index].take() {
                                 column = column.child(div().w_full().pl(px(divider)).child(detail));
                             }
@@ -143,7 +179,7 @@ impl RemoteDisplay {
                             if !password {
                                 return column.child(enlarge());
                             }
-                            column = column.child(TextControl::new(cx, &self.password).label("Password:").divider(divider));
+                            column = column.child(TextControl::new(cx, &self.password).label(SignInLayout::LABELS[2]).divider(divider));
                         }
                         SignIn::Issue => {
                             if let Some(problem) = problem {

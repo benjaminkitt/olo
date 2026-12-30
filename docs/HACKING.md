@@ -8318,6 +8318,11 @@ it.
   names and give the full name in a tip. The sidebar supplies
   `ground` and `edge` colors for controls on it. The arrow keys
   skip headings and scroll the chosen row into view.
+  Use `Sidebar::build_in_view(cx)` when two child views can show
+  the same sidebar ID in one window. Each view keeps its own keyboard
+  focus and scroll position. OTalk uses this for the two Activity
+  previews in App Update. The usual `build(cx)` shares that state
+  across the window, including with `sidebar::focus`.
   For live readings such as Activity's network rate, use
   `Sidebar::optional_values()`. The sidebar draws each name first.
   A visible scrollbar leaves `metrics::TIGHT` beside the readings.

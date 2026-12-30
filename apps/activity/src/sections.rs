@@ -303,7 +303,7 @@ fn wall(app: &Activity, t: f64) -> f64 {
     now - (app.t() - t)
 }
 
-fn pressure(values: [f64; 3]) -> String {
+pub(super) fn pressure(values: [f64; 3]) -> String {
     values.map(|v| Unit::Percent.format(v)).join(", ")
 }
 
@@ -428,7 +428,7 @@ pub(super) fn alongside_processes(app: &Activity, parts: &[&Part], width: f32, s
 
 // ---- Overview --------------------------------------------------------
 
-fn battery_status(status: &str) -> &str {
+pub(super) fn battery_status(status: &str) -> &str {
     match status {
         "Charging" => tr("Charging"),
         "Discharging" => tr("Discharging"),
@@ -473,7 +473,7 @@ fn overview(app: &Activity, me: &Me, area: f32, selection: Selection, shares_hei
     if cards.is_empty() {
         return Vec::new();
     }
-    let widths = columns(area, cards.len(), 250., max_columns);
+    let widths = columns(area, cards.len(), crate::OVERVIEW_MIN_WIDTH, max_columns);
     // A short tile fits a sparkline below the CPU caption. Give the plot
     // the space saved when the section chooser or example label is absent.
     let viewport = cx.viewport_size();
@@ -1449,12 +1449,12 @@ fn displays(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>, selection: S
 // ---- AI -------------------------------------------------------------
 
 /// Keep one decimal place between the two ends of the scale.
-fn percent(v: f64) -> String {
+pub(super) fn percent(v: f64) -> String {
     let p = v * 100.0;
     style::percent(p, usize::from((0.05..99.95).contains(&p)))
 }
 
-fn us_text(us: u32) -> String {
+pub(super) fn us_text(us: u32) -> String {
     match us {
         0 => tr("under 1 µs").into(),
         1..1000 => olo_kit::tr!("{} µs", us),

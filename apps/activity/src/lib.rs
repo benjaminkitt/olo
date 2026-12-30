@@ -22,7 +22,7 @@
 mod actions;
 mod details;
 mod example;
-pub use example::{EXAMPLE_PROCESSES, ExampleSeries, example_series};
+pub use example::{EXAMPLE_PROCESSES, ExampleDetail, ExampleSeries, example_caption, example_detail, example_series};
 // (Its GPUs, shared with Deskbar's widgets.)
 use olo_system::gpu_load as gpus;
 mod helper;
@@ -74,7 +74,9 @@ const APP_ID: &str = "olo.activity";
 const KEEP_SECONDS: f64 = 31.0 * 60.0;
 const INTERVALS: [(u64, &str); 5] = [(250, "¼ Second"), (500, "½ Second"), (1000, "1 Second"), (2000, "2 Seconds"), (5000, "5 Seconds")];
 const SPANS: [(u32, &str); 4] = [(60, "1 Minute"), (300, "5 Minutes"), (900, "15 Minutes"), (1800, "30 Minutes")];
-const SIDEBAR_WIDTH: f32 = 176.0;
+/// Overview uses the same widths in the monitor and the fixed preview.
+pub const SIDEBAR_WIDTH: f32 = 176.0;
+pub const OVERVIEW_MIN_WIDTH: f32 = 250.0;
 /// The space a section keeps beside the sidebar before it gives way to a menu.
 const CONTENT_LEAST: f32 = 360.0;
 /// The least window width fits a vertical third of the smallest screen
@@ -86,7 +88,7 @@ const PROCESS_HINT: &str = "Search: name, command, user:, state:, kind:";
 const CONNECTION_HINT: &str = "Address, port, program or state";
 
 /// The sidebar draws its own divider. The section fills the remaining width.
-fn section_layout(window_width: f32, sidebar_width: f32) -> (bool, f32) {
+pub fn section_layout(window_width: f32, sidebar_width: f32) -> (bool, f32) {
     let beside = window_width - sidebar_width;
     if beside >= CONTENT_LEAST { (true, beside) } else { (false, window_width) }
 }

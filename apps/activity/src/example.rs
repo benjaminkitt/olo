@@ -3,6 +3,9 @@
 use olo_kit::{Cx, View, WindowOptions, metrics as m};
 use olo_theme::Hue;
 
+mod facts;
+pub use facts::{ExampleDetail, example_detail};
+
 use crate::{
     Activity, Msg, Route, Shared,
     details::{Details, Limit, OpenFile, Region, Thread},
@@ -137,6 +140,42 @@ fn system() -> System {
     }
 }
 
+static NOTEBOOK: std::sync::LazyLock<System> = std::sync::LazyLock::new(system);
+
+fn connections() -> Vec<Connection> {
+    vec![Connection { proto: "TCP".into(), local: "192.0.2.12:57432".into(), remote: "198.51.100.40:443".into(), state: "ESTABLISHED".into(), pid: Some(103), process: "Atlas".into() }]
+}
+
+fn pointer() -> olo_protocol::PointerHealth {
+    olo_protocol::PointerHealth { reports_second: 998, gaps_minute: 3, longest_gap_us: 31_000, interval_us: 1_000 }
+}
+
+fn inputs() -> olo_protocol::InputActivity {
+    olo_protocol::InputActivity { clicks_minute: 42, scrolls_minute: 1280, gestures_minute: 7, keys_minute: 310 }
+}
+
+/// The same notebook supplies the captions and readings. Translate each
+/// caption when drawing a comparison so it follows the window's language.
+pub fn example_caption(section: crate::Section) -> String {
+    use crate::Section;
+    use olo_kit::{files::format_size, words::grouped_count};
+
+    let sys = &*NOTEBOOK;
+    match section {
+        Section::Cpu => olo_kit::tr!("{}{} · load {}", grouped_count(sys.cores as u64, "1 core", "{n} cores"), "", Unit::Load.format(sys.load[0])),
+        Section::Memory => {
+            let total = sys.memory.iter().find(|(key, _)| key == "MemTotal").map_or(0, |(_, bytes)| *bytes);
+            let swap = example_series("swap").map(|s| s.format(s.values[60])).unwrap_or_default();
+            olo_kit::tr!("of {} · {} swap used", format_size(total), swap)
+        }
+        Section::Gpu => sys.gpus.first().map(|gpu| format!("{} · {}", gpu.name, gpu.driver)).unwrap_or_default(),
+        Section::Network => sys.interfaces.iter().filter(|i| i.up).map(|i| i.name.as_str()).collect::<Vec<_>>().join(", "),
+        Section::Disks => sys.volumes.first().and_then(|v| Some(olo_kit::tr!("{} free on {}", format_size(v.free?), v.mount.as_str()))).unwrap_or_default(),
+        Section::Sensors => sys.battery.as_ref().map(|b| format!("{} · {}", crate::sections::battery_status(&b.status), Unit::Watts.format(b.watts.abs()))).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
 type ExampleSource = (&'static str, &'static str, Unit, Hue, Group, f64);
 
 fn sources() -> &'static [ExampleSource] {
@@ -258,9 +297,7 @@ pub(super) fn populate(app: &mut Activity, cx: &mut Cx<Activity>) {
     let sources = series.iter().map(|&(key, name, unit, color, group, _)| Source { key: key.into(), name: name.into(), unit, color, group, max: (unit == Unit::Percent).then_some(100.) });
     app.take_sources(sources.collect(), false);
     app.supervisor.running = true;
-    let connections =
-        vec![Connection { proto: "TCP".into(), local: "192.0.2.12:57432".into(), remote: "198.51.100.40:443".into(), state: "ESTABLISHED".into(), pid: Some(103), process: "Atlas".into() }];
-    app.take_sample(Sample { at: 0., values: series.iter().map(|s| s.5).collect(), system: Box::new(system()), processes: Some(processes()), connections: Some(connections) }, false, cx);
+    app.take_sample(Sample { at: 0., values: series.iter().map(|s| s.5).collect(), system: Box::new(system()), processes: Some(processes()), connections: Some(connections()) }, false, cx);
     // Fix the clock at the latest reading. The example never ticks.
     app.settings.smooth = false;
     let now = app.t();
@@ -272,15 +309,6 @@ pub(super) fn populate(app: &mut Activity, cx: &mut Cx<Activity>) {
             history.push_front((now - ago as f64, value));
         }
     }
-    app.message(
-        Msg::Frames(
-            crate::demo_frames(),
-            false,
-            olo_protocol::PointerHealth { reports_second: 998, gaps_minute: 3, longest_gap_us: 31_000, interval_us: 1_000 },
-            crate::demo_touch(),
-            olo_protocol::InputActivity { clicks_minute: 42, scrolls_minute: 1280, gestures_minute: 7, keys_minute: 310 },
-        ),
-        cx,
-    );
+    app.message(Msg::Frames(crate::demo_frames(), false, pointer(), crate::demo_touch(), inputs()), cx);
     app.message(Msg::Model(true, Some(Box::new(olo_complete::protocol::demo_stats()))), cx);
 }
