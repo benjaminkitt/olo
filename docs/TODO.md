@@ -19678,7 +19678,7 @@ spaces when another filter changes. Four tests, each failing on main
   lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. The 5 s goal confirmation, 2 s `/branch` interval and 1 s login shell probe are Armada runtime limits. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on those limits and revisit the remaining load reports (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `armada-core` `codex_wait_tests.rs` effort picker FIFO, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
+- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. The 5 s goal confirmation, 2 s `/branch` interval and 1 s login shell probe are Armada runtime limits. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on those limits and revisit the remaining load reports (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `armada-core` `codex_wait_tests.rs` effort picker FIFO, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
 
 #### Features and enhancements
 
@@ -22135,8 +22135,6 @@ spaces when another filter changes. Four tests, each failing on main
   - Check whether adding a checkout or extra read directories to a
     session leaves them permanently trusted in the account's Claude
     settings after the session ends.
-  - Check `quiet_secs` with a stalled command that redraws a clock or
-    spinner. The last terminal byte can mask a lack of progress.
   - Earlier reviews (`astra-a0ede25a9a`, `agyrev-622eb523a1`,
     `astra-13e0f545e3`) also found races in the former launcher's
     cleanup, stale settings on resume and rules that accepted more
@@ -32048,6 +32046,26 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Rex status while a command redraws a spinner.**~~ In a private
+  Rex session, a command waited on an empty pipe. Its spinner kept
+  `quiet_secs` at zero while `state_age_secs` rose. When the spinner
+  stopped, both clocks advanced. The first measures time since terminal
+  output and the second measures time in the current state (`7c6f5bce5`).
+  A one-second watch timed out through eight redraws.
+- ~~**Armada checks after a reconnect or program update.**~~
+  Open honors the local copy a person clicked. If it disappears,
+  reconnecting does not download or open a replacement. Show Preview
+  can read the remote copy without saving it. The setup checks now
+  exercise the conditional cleanup command and the account marker.
+  The handoff tests check for a complete screen list with a newer
+  revision after recovery.
+- ~~**Desktop and upgrade tests under load.**~~ Keyboard layout,
+  tile restore and pointer frame checks passed. Calendar and Mail
+  each finished a sync before switching to the new version.
+  The StyledEdit checks passed for a queued export and for Quit while
+  a panel is open. Tracker’s recovery check preserved the other
+  file’s Trash record.
 
 - ~~**Test folders and logs in `tools/dev`.**~~ Checked all 98 paths
   from the December survey. Default benchmark runs use
