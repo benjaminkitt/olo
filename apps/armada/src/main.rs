@@ -816,9 +816,6 @@ struct ConnectedPayload {
     /// The host's daemon is another build than the one this app carries for it.
     daemon_behind: bool,
     profile: UserProfile,
-    /// Hello drained these for this user. Show them once when this host
-    /// comes to the front, after restoring its project and selected agent.
-    queued_notifications: Vec<olo_armada_proto::QueuedNotification>,
     snapshot: FullSnapshot,
     pending: Option<vault_signing::Initial>,
     /// Its pushes, heard from before `snapshot` was asked: applied after it.
@@ -14274,7 +14271,6 @@ mod tree_rows {
                 status: ordered_status(),
                 daemon_behind: false,
                 profile: Default::default(),
-                queued_notifications: Vec::new(),
                 snapshot,
                 pending: None,
                 hearing: transport::Hearing::none(),

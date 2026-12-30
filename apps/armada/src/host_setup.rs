@@ -3599,7 +3599,7 @@ pub fn execute_setup(
     };
 
     // Final end-to-end connection verification (Local socket, CNSA 2.0 QUIC, or SSH Tunnel fallback).
-    let (conn, hello) = ArmadaConn::connect(&host_entry, &req.user).map_err(|e| SetupFailure {
+    let (conn, status) = ArmadaConn::verify_setup(&host_entry, &req.user).map_err(|e| SetupFailure {
         title: olo_kit::words::tr("Daemon Started, but Connecting Failed").into(),
         detail: olo_kit::words::tr("Olo Agent Armada installed and started olo-armadad, but the client could not complete the final handshake.").into(),
         output: olo_kit::words::of_said(&e),
@@ -3608,10 +3608,7 @@ pub fn execute_setup(
         sudo_rejected: false,
         completed_steps: completed,
     })?;
-    let daemon_version = match hello {
-        olo_armada_proto::ResponseData::Hello { status, .. } => status.version,
-        _ => env!("CARGO_PKG_VERSION").to_owned(),
-    };
+    let daemon_version = status.version;
 
     // (Said where the step ran, and where it was due but Set Up couldn't act as root here.)
     let limits = if steps.iter().any(|s| matches!(s.action, StepAction::RaiseLimits { .. })) {

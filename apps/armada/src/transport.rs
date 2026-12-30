@@ -389,7 +389,25 @@ impl ArmadaConn {
         }
     }
 
-    /// Connect to either `"local"` Unix socket or a remote SSH -> CNSA 2.0 QUIC (or SSH fallback) host.
+    /// Verify the host for Set Up without collecting the user's notices.
+    pub(super) fn verify_setup(host: &HostEntry, local_user: &LocalUserConfig) -> Result<(Self, olo_armada_proto::DaemonStatus), String> {
+        let sign_in = SignIn::default();
+        let deadline = Instant::now() + CONNECT_WAIT;
+        let conn = Self::connect_until(host, local_user, &sign_in, deadline)?;
+        let status = conn.status_until(&sign_in, deadline)?;
+        conn.set_daemon_wire(status.wire);
+        Ok((conn, status))
+    }
+
+    pub(super) fn status_until(&self, sign_in: &SignIn, deadline: Instant) -> Result<olo_armada_proto::DaemonStatus, String> {
+        let ResponseData::DaemonStatus(status) = self.read_until(Request::DaemonStatus, sign_in, deadline)? else { return Err("expected daemon status".into()) };
+        if status.protocol_version != PROTOCOL_VERSION {
+            return Err(format!("expected protocol {}, got {}", PROTOCOL_VERSION, status.protocol_version));
+        }
+        Ok(status)
+    }
+
+    #[cfg(test)]
     pub fn connect(host: &HostEntry, local_user: &LocalUserConfig) -> Result<(Self, ResponseData), String> {
         let sign_in = SignIn::default();
         let deadline = Instant::now() + CONNECT_WAIT;
