@@ -3651,7 +3651,7 @@ impl ScreenPane {
         // have zero dead empty void inside the tab frame.
         // (Tab and ⇧Tab on a screen being controlled go to it, as every
         // key: `key` stops them before the window moves the keyboard on.)
-        let picture = div()
+        let mut picture = div()
             .id("live-picture")
             .track_focus(&self.live_focus)
             .flex_1()
@@ -3668,6 +3668,22 @@ impl ScreenPane {
             .child(&self.live)
             .children(well_overlay)
             .child(input);
+        if controlling && self.state.source().is_some_and(|source| source.takes_text()) {
+            let binding = self.source_binding_gen;
+            // The screen may be asking for a password. Ordinary keys
+            // stop in key(), but a canceled dead key commits its accent
+            // separately, before the next key arrives.
+            picture = picture.text_purpose(olo_kit::TextPurpose::Password).on_text_input(cx.listener(move |p: &mut ScreenPane, event: &olo_kit::TextInputEvent, _| {
+                if let olo_kit::TextInputEvent::Insert(text) = event
+                    && !text.is_empty()
+                    && p.state.controlling()
+                    && p.source_binding_gen == binding
+                    && let Some(source) = p.state.source()
+                {
+                    source.send_text(text.clone());
+                }
+            }));
+        }
 
         // Short horizontal tile (`tile-h-third`, `hide_footer_caption`):
         // Take Control lives on the title/tab row and the well takes the full tab panel height.
@@ -5502,6 +5518,46 @@ mod tests {
         // (Another computer's screen takes no text.)
         assert_eq!(pressed(&remote), [30, 26, 30, 38, 29, 26]);
         assert!(remote.log.lock().unwrap().texts.is_empty());
+    }
+
+    #[test]
+    fn a_canceled_dead_key_reaches_the_screen_before_the_next_key() {
+        let test = concat!(module_path!(), "::a_canceled_dead_key_reaches_the_screen_before_the_next_key");
+        if crate::private_test_process(test, "pane-compose-") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let source = MockSource::local_running("work");
+        let log = source.log.clone();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Control", 800.0, 540.0), |cx| ScreenPane::new(Tab::Live, cx));
+        change_pane(&window, move |pane, cx| {
+            pane.set_source(Some(source), cx);
+            pane.live.update(cx, |live, cx| live.set_shot(Arc::new(Shot { size: [1, 1], rgba: vec![255; 4] }), cx));
+            pane.take_control(cx);
+        });
+        // A German keyboard cannot combine ^ with Q. Wayland commits
+        // the accent on its own before delivering the Q key.
+        let queued = olo_kit::lint::drawn(&window, |cx| {
+            cx.headless_text_input(olo_kit::TextInputEvent::Mark("^".into()));
+            cx.headless_text_input(olo_kit::TextInputEvent::Insert("^".into()));
+            cx.headless_key("q")
+        });
+        queued.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        let purpose = olo_kit::lint::drawn(&window, |cx| cx.input_method_told());
+        change_pane(&window, |pane, cx| pane.stop_controlling(cx));
+        let after = olo_kit::lint::drawn(&window, |cx| {
+            cx.headless_text_input(olo_kit::TextInputEvent::Insert("late".into()));
+            cx.input_method_told()
+        });
+        window.close();
+        let (keys, texts) = {
+            let log = log.lock().unwrap();
+            (log.inputs.iter().flatten().cloned().collect::<Vec<_>>(), log.texts.clone())
+        };
+        assert_eq!(keys, [SyntheticEvent::Key { key: 16, pressed: true }, SyntheticEvent::Key { key: 16, pressed: false }]);
+        assert_eq!(texts, [(0, "^".into())]);
+        assert_eq!(purpose, (Some(olo_kit::TextPurpose::Password), None));
+        assert_eq!(after, (None, None));
     }
 
     /// ^ and E on a German keyboard make ê, and ^ and Space make ^. The
