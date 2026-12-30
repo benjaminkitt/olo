@@ -8125,7 +8125,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
                         quoted.push(c);
                     }
                     let one = quoted.chars().all(|c| c.is_ascii_alphanumeric() || "$._".contains(c));
-                    word.push_str(if one { &quoted } else { "_" });
+                    word.push_str(if one || quoted.contains("$@") || quoted.contains("${@}") { &quoted } else { "_" });
                     continue;
                 }
                 '\\' => {
@@ -8209,11 +8209,18 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
                 }
                 "if" if command => open.push((Block::If { asked: 0.0, longest: 0.0 }, 0.0)),
                 turns @ ("for" | "while" | "until") if command => {
-                    let head: Vec<&str> = words[i + 1..].iter().map(String::as_str).take_while(|w| *w != "do").filter(|w| *w != ";").collect();
-                    let times = match (turns, head.get(2)) {
-                        ("for", Some(&"seq")) => head.last().unwrap().parse().ok(),
-                        ("for", _) => Some(head.len() as f64 - 2.0),
-                        _ => head.iter().skip_while(|w| **w != "-lt").nth(1).and_then(|n| n.parse().ok()),
+                    // Keep command boundaries inside the list. An expansion
+                    // or glob can produce any number of words, including none.
+                    let mut head: Vec<_> = words[i + 1..].iter().map(String::as_str).take_while(|w| *w != "do").collect();
+                    while head.last() == Some(&";") {
+                        head.pop();
+                    }
+                    let times = match (turns, head.as_slice()) {
+                        ("for", [_, "in", ";", "seq", last]) => last.parse::<u32>().ok().map(f64::from),
+                        ("for", [_, "in", ";", "seq", first, last]) => first.parse::<u32>().ok().zip(last.parse::<u32>().ok()).map(|(first, last)| (f64::from(last) - f64::from(first) + 1.0).max(0.0)),
+                        ("for", [_, "in", items @ ..]) if items.iter().all(|w| w.chars().all(|c| c.is_ascii_alphanumeric() || "._/+-".contains(c))) => Some(items.len() as f64),
+                        ("while", ["[", _, "-lt", n, "]"]) => n.parse::<u32>().ok().map(f64::from),
+                        _ => None,
                     };
                     open.push((Block::Loop { times, from: i, overrun: 0.0 }, 0.0));
                 }
@@ -8224,7 +8231,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
                         Block::If { asked, longest } => ("fi", asked + longest.max(waits)),
                         Block::Loop { times: Some(times), .. } => ("done", times * waits),
                         Block::Loop { from, overrun, .. } => {
-                            assert!(waits == 0.0 || words[from..i].iter().any(|w| w == "$left" || w == "$end"), "a loop of how many turns?\n{script}");
+                            assert!(waits == 0.0 || (word(from) != "for" && words[from..i].iter().any(|w| w == "$left" || w == "$end")), "a loop of how many turns?\n{script}");
                             ("done", overrun)
                         }
                         Block::Plain => ("}", waits),
@@ -8258,6 +8265,23 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         assert!(short.is_empty(), "ended by its limit before its own waits are over (step, waits, limit): {short:#?}");
         let waits = |kind: &str| read.iter().filter(|(name, ..)| name.starts_with(kind)).map(|(_, waits, _)| *waits).fold(0.0, f64::max);
         assert_eq!((waits("RaiseLimits"), waits("UpdateTokenPool")), (60.0, 375.0), "docs/HACKING.md has these");
+    }
+
+    #[test]
+    fn both_socket_checks_must_finish_before_the_container_steps_limit() {
+        let step = StepAction::LetRunContainers { user: "sam".into(), manager: "dnf".into(), lacks: vec![], subids: false, as_root: false };
+        let script = render_step_script(&step, false, false);
+        let limit = step_limit(&step).as_secs();
+        assert_eq!(waits_in(&script), 20.0);
+        // Each check sleeps half a second. Leave the last twenty for Podman.
+        let last = 2 * limit - 21;
+        let at_limit = script.replacen("$(seq 1 20)", &format!("$(seq 0 {last})"), 1);
+        assert_eq!(waits_in(&at_limit), limit as f64);
+
+        for list in ["in $items", "in trial-*", "in $(printf 'a b c d')", r#"in "$@""#, ""] {
+            let unknown = script.replacen("in $(seq 1 20)", list, 1);
+            assert!(std::panic::catch_unwind(|| waits_in(&unknown)).is_err(), "accepted {list:?}");
+        }
     }
 
     /// Token Manager's step run whole, in both kinds of account, where the new one answers and
