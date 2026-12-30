@@ -20266,6 +20266,21 @@ Stop Minder & Its Subagents…
 Stop Minder…
 माइंडर रोकें…
 
+Stop Minder
+माइंडर रोकें
+
+Stop Minder and Its Subagents
+माइंडर और उसके सब-एजेंट रोकें
+
+Stop Minder & Its Subagents
+माइंडर और उसके सब-एजेंट रोकें
+
+Rex interrupts each subagent before stopping the minder.
+माइंडर को रोकने से पहले Rex हर सब-एजेंट का काम रोकता है।
+
+Any subagents it minds continue under their parent tab.
+उसकी देखरेख में चल रहे सब-एजेंट अपने पैरेंट टैब के तहत काम करते रहेंगे।
+
 Stop Process
 प्रक्रिया रोकें
 

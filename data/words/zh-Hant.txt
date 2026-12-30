@@ -20134,6 +20134,21 @@ Stop Minder & Its Subagents…
 Stop Minder…
 停止監管器…
 
+Stop Minder
+停止監管器
+
+Stop Minder and Its Subagents
+停止監管器及其子代理
+
+Stop Minder & Its Subagents
+停止監管器及其子代理
+
+Rex interrupts each subagent before stopping the minder.
+Rex 會先中斷監管器管理的每個子代理，再停止監管器。
+
+Any subagents it minds continue under their parent tab.
+該監管器管理的子代理會繼續在各自的上層分頁下執行。
+
 Stop Process
 停止行程
 

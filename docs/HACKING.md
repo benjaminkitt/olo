@@ -6205,10 +6205,15 @@ it.
   for a file name or path. It keeps both ends visible, including a
   short extension. Clicking the visible suffix edits that part of
   the full name. Hovering shows the full value.
-- `widgets::open_alert(cx, title, icon, message, buttons, on_choose)`:
-  a whole BAlert (sized from its message and buttons before it opens;
-  Return the last, Escape the first of several; `on_choose(None)` when
-  closed from its tab).
+- `widgets::open_alert(cx, title, icon, message, buttons, on_choose)`
+  opens a BAlert. The kit sizes it from the message and buttons before it opens.
+  Return chooses the last button. Escape chooses Cancel if present,
+  otherwise the first of several. Closing the tab calls `on_choose(None)`.
+  To translate an open question when the language changes, call
+  `alert.follow_language(title, buttons, message)` on the returned
+  window's view. Keep the original title and button keys. The closure
+  formats the message from the names and counts the person was asked
+  about. Rex keeps the same tab IDs even if the list changes.
   `widgets::open_timed_alert(cx, title, icon, message, buttons,
   Timeout { at, choice, says }, on_choose)`: one that answers itself
   with `choice` at `at` (an `Rc<Cell<Instant>>`: set it later for more

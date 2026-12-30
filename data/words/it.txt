@@ -20266,6 +20266,21 @@ Ferma minder e relativi sotto-agenti…
 Stop Minder…
 Ferma minder…
 
+Stop Minder
+Ferma minder
+
+Stop Minder and Its Subagents
+Minder e sotto-agenti
+
+Stop Minder & Its Subagents
+Ferma minder e relativi sotto-agenti
+
+Rex interrupts each subagent before stopping the minder.
+Rex interrompe ogni sotto-agente prima di fermare il minder.
+
+Any subagents it minds continue under their parent tab.
+I sotto-agenti che gestisce continuano a funzionare nella scheda principale.
+
 Stop Process
 Ferma processo
 

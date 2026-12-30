@@ -20266,6 +20266,21 @@ Detener minder y sus subagentes…
 Stop Minder…
 Detener minder…
 
+Stop Minder
+Detener minder
+
+Stop Minder and Its Subagents
+Detener minder y sus subagentes
+
+Stop Minder & Its Subagents
+Detener minder y sus subagentes
+
+Rex interrupts each subagent before stopping the minder.
+Rex interrumpe cada subagente antes de detener el minder.
+
+Any subagents it minds continue under their parent tab.
+Los subagentes a su cargo siguen en ejecución en su pestaña principal.
+
 Stop Process
 Detener proceso
 

@@ -20266,6 +20266,21 @@ Parar minder e seus subagentes…
 Stop Minder…
 Parar minder…
 
+Stop Minder
+Parar minder
+
+Stop Minder and Its Subagents
+Parar minder e seus subagentes
+
+Stop Minder & Its Subagents
+Parar minder e seus subagentes
+
+Rex interrupts each subagent before stopping the minder.
+O Rex interrompe cada subagente antes de parar o minder.
+
+Any subagents it minds continue under their parent tab.
+Os subagentes sob sua supervisão continuam em execução na aba principal.
+
 Stop Process
 Parar processo
 

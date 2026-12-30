@@ -525,6 +525,7 @@ pub struct Alert {
     icon: SharedString,
     message: SharedString,
     message_changed: bool,
+    wording: Option<Box<AlertWording>>,
     buttons: Vec<SharedString>,
     on_choose: Chosen,
     /// The alert has the keyboard (its keys: Escape, and Return for its
@@ -544,6 +545,13 @@ pub struct Alert {
     /// The button that answers and leaves the alert open
     /// ([`open_alert_keeping`]: Copy Link beside OK).
     keeps: Option<usize>,
+}
+
+struct AlertWording {
+    language: &'static str,
+    title: &'static str,
+    buttons: Vec<&'static str>,
+    message: Box<dyn Fn() -> String>,
 }
 
 impl Drop for Alert {
@@ -570,6 +578,14 @@ pub enum AlertMessage {
 }
 
 impl Alert {
+    /// Keep the text of this question in the desktop language. Use the
+    /// original title and button keys, in order. Capture the names and
+    /// counts being reviewed when opening the alert, so a change of
+    /// language cannot substitute a different selection.
+    pub fn follow_language(&mut self, title: &'static str, buttons: &[&'static str], message: impl Fn() -> String + 'static) {
+        self.wording = Some(Box::new(AlertWording { language: crate::words::current().code, title, buttons: buttons.to_vec(), message: Box::new(message) }));
+    }
+
     /// Replace this alert's text while leaving its buttons and keyboard focus in place.
     pub fn set_message(&mut self, message: String, cx: &mut Cx<Self>) {
         if self.message.as_ref() != message.as_str() {
@@ -663,6 +679,15 @@ impl View for Alert {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        if let Some(mut wording) = self.wording.take_if(|w| w.language != crate::words::current().code) {
+            wording.language = crate::words::current().code;
+            self.refresh_labels(wording.title, &wording.buttons, cx);
+            self.set_message((wording.message)(), cx);
+            self.wording = Some(wording);
+            let labels: Vec<_> = self.buttons.iter().map(SharedString::as_str).collect();
+            let each = alert_button_width(&labels);
+            crate::set_fitted_width(cx, row_width(labels.iter().map(|_| each)), None);
+        }
         let n = self.buttons.len();
         let labels: Vec<&str> = self.buttons.iter().map(|b| b.as_ref()).collect();
         let each = alert_button_width(&labels);
@@ -728,6 +753,7 @@ fn alert(title: &str, icon: &str, message: &str, buttons: &[&str], timeout: Opti
         icon: SharedString::from(icon.to_owned()),
         message: SharedString::from(message.to_owned()),
         message_changed: false,
+        wording: None,
         buttons: buttons.iter().map(|b| SharedString::from(b.to_string())).collect(),
         on_choose,
         focus: FocusHandle::new(),

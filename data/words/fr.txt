@@ -20266,6 +20266,21 @@ Arrêter le minder et ses sous-agents…
 Stop Minder…
 Arrêter le minder…
 
+Stop Minder
+Arrêter le minder
+
+Stop Minder and Its Subagents
+Minder et sous-agents
+
+Stop Minder & Its Subagents
+Arrêter le minder et ses sous-agents
+
+Rex interrupts each subagent before stopping the minder.
+Rex interrompt chaque sous-agent avant d’arrêter le minder.
+
+Any subagents it minds continue under their parent tab.
+Les sous-agents dont il s’occupe continuent de fonctionner dans leur onglet parent.
+
 Stop Process
 Arrêter le processus
 
@@ -20350,7 +20365,7 @@ Stop Subagents
 Arrêter les sous-agents
 
 Stop Subagents and Commands
-Arrêter les sous-agents et les commandes
+Sous-agents et commandes
 
 Stop Subagent
 Arrêter le sous-agent

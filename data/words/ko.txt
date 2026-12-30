@@ -20134,6 +20134,21 @@ Stop Minder & Its Subagents…
 Stop Minder…
 마인더 중지…
 
+Stop Minder
+마인더 중지
+
+Stop Minder and Its Subagents
+마인더와 하위 에이전트 중지
+
+Stop Minder & Its Subagents
+마인더와 하위 에이전트 중지
+
+Rex interrupts each subagent before stopping the minder.
+Rex는 각 하위 에이전트의 작업을 중단한 다음 마인더를 중지합니다.
+
+Any subagents it minds continue under their parent tab.
+마인더가 관리하던 하위 에이전트는 상위 탭에서 계속 실행됩니다.
+
 Stop Process
 프로세스 중지
 

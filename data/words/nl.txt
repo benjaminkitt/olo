@@ -20266,6 +20266,21 @@ Minder en bijbehorende subagenten stoppen…
 Stop Minder…
 Minder stoppen…
 
+Stop Minder
+Minder stoppen
+
+Stop Minder and Its Subagents
+Minder en subagenten
+
+Stop Minder & Its Subagents
+Minder en bijbehorende subagenten stoppen
+
+Rex interrupts each subagent before stopping the minder.
+Rex onderbreekt eerst elke subagent en stopt daarna de minder.
+
+Any subagents it minds continue under their parent tab.
+De subagenten die de minder beheert, blijven onder hun bovenliggende tabblad actief.
+
 Stop Process
 Proces stoppen
 
@@ -20350,7 +20365,7 @@ Stop Subagents
 Subagenten stoppen
 
 Stop Subagents and Commands
-Subagenten en opdrachten stoppen
+Subagenten en opdrachten
 
 Stop Subagent
 Subagent stoppen

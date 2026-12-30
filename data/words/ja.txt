@@ -20134,6 +20134,21 @@ Stop Minder & Its Subagents…
 Stop Minder…
 マインダーを停止…
 
+Stop Minder
+マインダーを停止
+
+Stop Minder and Its Subagents
+マインダーとサブエージェント
+
+Stop Minder & Its Subagents
+マインダーと配下のサブエージェントを停止
+
+Rex interrupts each subagent before stopping the minder.
+Rex は配下の各サブエージェントを中断してから、マインダーを停止します。
+
+Any subagents it minds continue under their parent tab.
+配下のサブエージェントは親タブの下で引き続き動作します。
+
 Stop Process
 プロセスを停止
 

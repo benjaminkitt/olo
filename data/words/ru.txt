@@ -20530,6 +20530,21 @@ Stop Minder & Its Subagents…
 Stop Minder…
 Остановить миндера…
 
+Stop Minder
+Остановить миндера
+
+Stop Minder and Its Subagents
+Миндер и субагенты
+
+Stop Minder & Its Subagents
+Остановить миндера и его субагентов
+
+Rex interrupts each subagent before stopping the minder.
+Rex прервёт работу каждого субагента, а затем остановит миндера.
+
+Any subagents it minds continue under their parent tab.
+Его субагенты продолжат работу на родительской вкладке.
+
 Stop Process
 Остановить процесс
 
@@ -20618,7 +20633,7 @@ Stop Subagents
 Остановить субагентов
 
 Stop Subagents and Commands
-Остановить субагентов и команды
+Субагенты и команды
 
 Stop Subagent
 Остановить субагента

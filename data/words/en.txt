@@ -6709,6 +6709,11 @@ Stop Deleting
 Stop Ignoring
 Stop Minder & Its Subagents…
 Stop Minder…
+Stop Minder
+Stop Minder and Its Subagents
+Stop Minder & Its Subagents
+Rex interrupts each subagent before stopping the minder.
+Any subagents it minds continue under their parent tab.
 Stop Process
 Stop Recording
 Sharing your screen

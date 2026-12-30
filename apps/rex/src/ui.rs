@@ -7521,29 +7521,19 @@ impl View for RexWindow {
                     return;
                 };
                 let targets = if with_agents { hub.minder_and_its_agents(&host_key, &session_id, &window_id) } else { vec![window_id.clone()] };
-                let agents_n = targets.len().saturating_sub(1);
-                let (alert_title, msg, btn) = if with_agents && agents_n > 0 {
-                    (
-                        "Stop Minder and Its Subagents",
-                        format!(
-                            "Stop “{title}” and its {}?\n\nThis interrupts the minded subagents first, then stops the minder. Their tabs will close.",
-                            olo_kit::words::count(agents_n as u64, "1 subagent", "{n} subagents")
-                        ),
-                        "Stop Minder & Its Subagents",
-                    )
-                } else {
-                    ("Stop Minder", format!("Stop “{title}”?\n\nThis interrupts the minder and closes its tab. Any subagents it minds continue under their parent tab."), "Stop Minder")
-                };
+                let count = targets.len().saturating_sub(1);
                 let window = self.id;
-                olo_kit::widgets::open_alert(cx, alert_title, "warning", &msg, &[btn, "Cancel"], move |choice, _| {
-                    if *choice == Some(0) {
+                confirm_stop(
+                    cx,
+                    move || stop_minder_prompt(&title, count),
+                    move || {
                         if with_agents {
                             hub.stop_subagents_in_order_pinned(&host_key, pin.clone(), &session_id, targets.clone(), Feedback::start(window));
                         } else {
                             hub.stop_subagent_pinned(&host_key, pin.clone(), &session_id, &window_id, false, false, Feedback::start(window));
                         }
-                    }
-                });
+                    },
+                );
             }
             WinMsg::TreeMenuClosed => {
                 if self.open_tree_tab.take().is_some() {
@@ -7568,16 +7558,15 @@ impl View for RexWindow {
                     return;
                 };
                 let running_wids = stop_order(&children);
-                let (named, msg, btn) = stop_children_prompt(&children);
                 let hub = the_hub().clone();
-                // Destructive action on the left (plain); Cancel on the right as the safe BeOS default (Return & Esc).
                 let window = self.id;
-                olo_kit::widgets::open_alert(cx, named, "warning", &msg, &[btn, "Cancel"], move |choice, _| {
-                    if *choice == Some(0) {
-                        // (One after the other, minders last: `stop_order`.)
+                confirm_stop(
+                    cx,
+                    move || stop_children_prompt(&children),
+                    move || {
                         hub.stop_subagents_in_order_pinned(&host_key, pin.clone(), &session_id, running_wids.clone(), Feedback::start(window));
-                    }
-                });
+                    },
+                );
             }
             WinMsg::OpenPaneTranscript(bk, title) => {
                 let hub = the_hub().clone();
@@ -11446,6 +11435,35 @@ fn stop_children_count(agents: usize, commands: usize, menu: bool) -> String {
     }
 }
 
+// Both Return and Escape cancel the request. Only the first button
+// stops the tabs that this question named when it opened.
+fn confirm_stop(cx: &mut olo_kit::WindowCx, describe: impl Fn() -> (&'static str, String, &'static str) + 'static, stop: impl Fn() + 'static) {
+    let (title, message, action) = describe();
+    let buttons = [action, "Cancel"];
+    if let Some(window) = olo_kit::widgets::open_alert(cx, title, "warning", &message, &buttons, move |choice, _| {
+        if *choice == Some(0) {
+            stop();
+        }
+    }) {
+        window.update(cx, |alert, _| alert.follow_language(title, &buttons, move || describe().1));
+    }
+}
+
+fn stop_minder_prompt(title: &str, agents: usize) -> (&'static str, String, &'static str) {
+    let name = olo_kit::tr!("“{}”", title);
+    if agents == 0 {
+        let heading = olo_kit::tr!("Stop {}?", name);
+        let body = olo_kit::tr!("This interrupts {}. Its tab will close.", name);
+        let rest = olo_kit::tr!("Any subagents it minds continue under their parent tab.");
+        return ("Stop Minder", format!("{heading}\n\n{body}\n{rest}"), "Stop Minder");
+    }
+    let targets = olo_kit::tr!("{} and {}", name, stop_children_count(agents, 0, false));
+    let heading = olo_kit::tr!("Stop {}?", targets);
+    let order = olo_kit::tr!("Rex interrupts each subagent before stopping the minder.");
+    let close = olo_kit::tr!("Their tabs will close.");
+    ("Stop Minder and Its Subagents", format!("{heading}\n\n{order}\n{close}"), "Stop Minder & Its Subagents")
+}
+
 fn stop_children_prompt(children: &[RunningChild]) -> (&'static str, String, &'static str) {
     let names: Vec<_> = children.iter().map(|c| olo_kit::tr!("“{}”", c.name)).collect();
     let list = match names.as_slice() {
@@ -12246,20 +12264,56 @@ mod child_words_tests {
         let _lint = olo_kit::lint::Lint::new();
         let group = [kid("Open", false), kid("Γ", false), kid("tail -f log", true)];
         olo_kit::words::set("de");
-        let (title, message, action) = stop_children_prompt(&group);
-        let window = olo_kit::widgets::open_app_alert(title, "warning", &message, &[action, "Cancel"], |_| {});
-        olo_kit::lint::settle(&window);
-        let nodes = olo_kit::lint::nodes(&window);
-        window.close();
-        let labels = nodes.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join(" ");
-        let buttons = nodes.iter().filter(|n| n.role == "Button").filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
+        let shown = |(title, message, action): (&str, String, &str)| {
+            let window = olo_kit::widgets::open_app_alert(title, "warning", &message, &[action, "Cancel"], |_| {});
+            olo_kit::lint::settle(&window);
+            let title = olo_kit::lint::drawn(&window, |cx| cx.window_title().to_string());
+            let nodes = olo_kit::lint::nodes(&window);
+            window.close();
+            let labels = nodes.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join(" ");
+            let buttons = nodes.iter().filter(|n| n.role == "Button").filter_map(|n| n.name.clone()).collect::<Vec<_>>();
+            (title, labels, buttons)
+        };
+        let (_, labels, buttons) = shown(stop_children_prompt(&group));
         assert_eq!(stop_children_label(&group), "2 Unteragenten und 1 Befehl stoppen …");
         assert!(labels.contains("2 Unteragenten und 1 Befehl stoppen?") && labels.contains("„Open“, „Γ“ und „tail -f log“"), "{labels}");
         assert!(labels.contains("Die zugehörigen Tabs werden geschlossen."), "{labels}");
         assert_eq!(buttons, ["Alle stoppen", "Abbrechen"]);
+
+        let (title, labels, buttons) = shown(stop_minder_prompt("Open", 2));
+        assert_eq!(title, olo_kit::words::tr("Stop Minder and Its Subagents"));
+        assert!(labels.contains("„Open“ und 2 Unteragenten stoppen?") && labels.contains("Die zugehörigen Tabs werden geschlossen."), "{labels}");
+        assert_eq!(buttons, [olo_kit::words::tr("Stop Minder & Its Subagents"), "Abbrechen"]);
+        let (title, labels, buttons) = shown(stop_minder_prompt("Open", 0));
+        assert_eq!(title, olo_kit::words::tr("Stop Minder"));
+        assert!(labels.contains("„Open“ stoppen?") && labels.contains(olo_kit::words::tr("Any subagents it minds continue under their parent tab.")), "{labels}");
+        assert_eq!(buttons, [olo_kit::words::tr("Stop Minder"), "Abbrechen"]);
+
+        // The tab is called Open. Changing languages must leave the
+        // name, the subagent count and the Cancel action intact.
+        let (title, message, action) = stop_minder_prompt("Open", 2);
+        let (answer, result) = std::sync::mpsc::channel();
+        let review = olo_kit::widgets::open_app_alert(title, "warning", &message, &[action, "Cancel"], move |choice| {
+            answer.send(choice).unwrap();
+        });
+        review.update(move |alert, _| alert.follow_language(title, &[action, "Cancel"], || stop_minder_prompt("Open", 2).1));
+        olo_kit::lint::settle(&review);
+        olo_kit::words::set("en");
+        review.update(|_, cx| cx.invalidate());
+        olo_kit::lint::settle(&review);
+        let after = olo_kit::lint::nodes(&review);
+        assert!(after.iter().any(|node| node.name.as_deref() == Some("Stop “Open” and 2 subagents?")), "{after:?}");
+        let escaped = olo_kit::lint::drawn(&review, |cx| {
+            assert_eq!(cx.window_title(), "Stop Minder and Its Subagents");
+            cx.headless_key("escape")
+        });
+        escaped.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        assert_eq!(result.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap(), Some(1));
+
         olo_kit::words::set("ru");
         assert_eq!(stop_children_label(&[kid("Open", false), kid("Γ", false)]), "Остановить 2 субагентов…");
         olo_kit::words::set("en");
+        assert!(shown(stop_minder_prompt("Open", 1)).1.contains("Stop “Open” and 1 subagent?"));
         assert_eq!(stop_children_prompt(&group).1, "Stop 2 subagents and 1 command?\n\nThis interrupts “Open”, “Γ”, and “tail -f log”.\nTheir tabs will close.");
         assert_eq!(stop_children_prompt(&group[2..]).1, "Stop “tail -f log”?\n\nThis interrupts “tail -f log”. Its tab will close.");
     }
