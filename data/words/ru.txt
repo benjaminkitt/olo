@@ -51250,7 +51250,7 @@ The reply is no longer available.
 Apply canceled.
 Применение отменено.
 
-Stop Preview
+Close Preview
 Закрыть предпросмотр
 
 Opening the preview windows…

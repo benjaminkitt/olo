@@ -50014,8 +50014,8 @@ The reply is no longer available.
 Apply canceled.
 適用をキャンセルしました。
 
-Stop Preview
-プレビューを終了
+Close Preview
+プレビューを閉じる
 
 Opening the preview windows…
 プレビューウインドウを開いています…

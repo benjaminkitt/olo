@@ -50014,8 +50014,8 @@ The reply is no longer available.
 Apply canceled.
 적용을 취소했습니다.
 
-Stop Preview
-미리보기 종료
+Close Preview
+미리보기 닫기
 
 Opening the preview windows…
 미리보기 창 여는 중…

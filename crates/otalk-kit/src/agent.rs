@@ -108,6 +108,13 @@ impl Workspace {
         Self { session, layout, companion }
     }
 
+    pub(crate) fn idle_picker<V: View>(&self, cx: &Cx<V>) -> bool {
+        // A pane owns the connection from Start or Attach, before Rex
+        // reports its target. Keep an edited prompt even when hidden.
+        let session = self.session.read(cx);
+        session.pane.is_none() && !session.editing && !session.placing && !session.opening && session.prompt.read(cx).text() == session.request.prompt.as_str()
+    }
+
     pub fn companion_visible<V: View>(&self, cx: &Cx<V>) -> bool {
         f32::from(cx.viewport_size().width) >= BOTH || self.layout.detail.get()
     }

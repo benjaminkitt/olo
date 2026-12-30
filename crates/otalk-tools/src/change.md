@@ -58,6 +58,41 @@ If the previous body reaches another source's private state, even
 through a helper, a new layer cannot call it. Pass plain values to
 the extension or make a focused edit in the source that owns the state.
 
+## Change a field hint
+
+Use an existing pure hint target if the app has one. For an inline
+field without a target, leave private state and callbacks in the
+owning module. In one `batch`, use focused `replace` edits to add a
+pure helper there and `write` a layer that replaces only the helper.
+
+For example, in Convert 2 add this function before `// @id units`
+in `app.otalk`. Its defaults preserve the original hint.
+
+    // @id amount-hint
+    fn amountHint(compact: Bool) -> Text for line convert.amount {
+        if compact { "" } else { "Amount" }
+    }
+    // @end
+
+In the Amount field replace only `hint: "Amount"` with
+`hint: amountHint(false), compact_hint: amountHint(true)`. After the
+new layer’s header, replace the function and keep its signature.
+
+    // @replace amount-hint
+    fn amountHint(compact: Bool) -> Text for lines convert.amount, convert.amount_example {
+        if compact { "12.5" } else { "Enter a number, for example 12.5" }
+    }
+
+Use the layer format below with `"app":"convert"` and `"base":[2,2]`.
+Add a spec and check for `convert.amount_example`. Check that clearing
+Amount still shows the number error and that Swap keeps a typed value.
+Both versions should pass, so omit `batch.expect`.
+
+In a preview use `{"op":"fill","key":"amount","text":""}` in `steps`.
+Compare `props.hint` and `props.compact_hint` on the field. The old
+field has no `compact_hint`. Use the same step in the reply’s `example`.
+See `guide layers` to check the original behavior with the layer off.
+
 ## Write a personal layer
 
 This example adds a named color preset to Rex versions 3 through 5.
@@ -108,7 +143,8 @@ remembered choice with two lines. Give `@add` a new ID and put
     keep trafficFirst = false "Show network traffic first"
 
 Encode the complete layer as one JSON string in place of `$source`.
-Begin every new check with an assertion that fails on the old app.
+For a new behavior, begin the check with an assertion that fails
+on the old app. List only those expected failures in `batch.expect`.
 When two checks use a new button, assert its presence in both before
 clicking it. A missing click target makes the result inconclusive.
 Copy the rule, check name and exact assertion without the word `expect`.
@@ -121,6 +157,8 @@ To check a disabled button, assert its presence and then use
 
 If `result.valid` is false, read the first diagnostic and both sides'
 evidence. Use the returned draft ID and write the corrected layer.
+Omitting `expect` in `repair` keeps the old list. Send `"expect":[]` to
+clear it when all checks should pass on both versions.
 
     {"version":1,"id":"fix","op":"repair","app":"rex","base":"$base","draft":"$draft","edits":[{"edit":"write","path":"layers/lagoon.otalk","text":"$corrected"}],"expect":[{"rule":"rex.lagoon","name":"Use Lagoon in one session.","assertion":"screen.has(\"Lagoon\")"}]}
 

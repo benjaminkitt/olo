@@ -50014,8 +50014,8 @@ The reply is no longer available.
 Apply canceled.
 已取消应用更改。
 
-Stop Preview
-结束预览
+Close Preview
+关闭预览
 
 Opening the preview windows…
 正在打开预览窗口…

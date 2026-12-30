@@ -101,8 +101,13 @@ Use `guide VectorLayers` for Draw's layer list.
 ## Check the app with a new layer turned off
 
 To verify that the earlier features still work, send a second `batch`
-against the same installed base. Write the layer and disable it in the
-same request. Use the full text above for `$layer`. Leave out the new
+against the same installed base. Repeat the original edits, including
+any edits in the owning module, then disable the layer in that batch.
+For Convert’s hint in `guide change`, confirm the old hint returns.
+Tell the person the helper stays in the source. A publisher update
+that changes the same lines can still cause a conflict.
+
+For Activity, use the full text above for `$layer`. Leave out the new
 layer's expected failures since its checks are off too.
 
     {"version":1,"id":"try-off","op":"batch","app":"activity","base":"$base","edits":[{"edit":"write","path":"layers/traffic-first.otalk","text":"$layer"},{"edit":"toggle","layer":"traffic-first","enabled":false}]}

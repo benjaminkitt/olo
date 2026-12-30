@@ -23,6 +23,13 @@ then `click("New Entry")`. Use both `expect screen.has("Previous")` and
 `expect !screen.enabled("previous-week")` to check that Previous stays
 visible but disabled while you draft the entry.
 
+For an empty field, check its presence and value separately. In
+Convert, use `fill("Amount", with: "")`, then `expect screen.has("amount")`
+and `expect screen.text("amount") == ""`. A missing field also returns
+empty text. A field’s hint can serve as its name when it has no other
+label. Neither assertion tells you which hint the kit drew. Compare
+`props.hint` and `props.compact_hint` in the preview for the wording.
+
 Use `set_time` and `wait` to control the clock in an isolated check.
 
 ## Check operations

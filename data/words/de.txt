@@ -50426,8 +50426,8 @@ Die Antwort ist nicht mehr verfügbar.
 Apply canceled.
 Übernahme abgebrochen.
 
-Stop Preview
-Vorschau beenden
+Close Preview
+Vorschau schließen
 
 Opening the preview windows…
 Vorschaufenster werden geöffnet …

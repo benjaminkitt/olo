@@ -919,7 +919,7 @@ fn preview_nodes(view: &otalk_runtime::View) -> impl Iterator<Item = (&otalk_run
     std::iter::from_fn(move || {
         loop {
             let n = stack.pop()?;
-            if n.flag("away") || n.flag("hidden") || n.flag("secret") {
+            if n.flag("away") || n.flag("hidden") || n.flag("secret") || n.flag("private") {
                 continue;
             }
             if matches!(n.kind.as_str(), "VaultModel" | "RexVault") {
@@ -991,6 +991,7 @@ fn preview_nodes(view: &otalk_runtime::View) -> impl Iterator<Item = (&otalk_run
 struct PreviewPage {
     lines: Vec<String>,
     heading: Option<usize>,
+    hints: BTreeMap<usize, [String; 2]>,
     choices: Vec<(&'static str, Vec<String>)>,
 }
 
@@ -1013,6 +1014,23 @@ fn preview_lines(result: &Value) -> PreviewLines {
             } else {
                 format!("{name}    {words}")
             };
+            // A field chooses its hint at paint time. Remember both
+            // alternatives on the same line as the public, empty field.
+            if node.kind == "Field" && !node.multiline() && node.string("text").is_empty() {
+                let hint = node.string("hint");
+                let compact = node.string("compact_hint");
+                if !hint.is_empty() && !compact.is_empty() && compact != hint {
+                    let full = changes::short(&words);
+                    let brief = changes::short(compact);
+                    let context = if name.is_empty() || name == compact || name.contains(['\n', '\r']) || name.chars().take(40).count() + 4 + brief.chars().count() > 40 {
+                        brief.clone()
+                    } else {
+                        format!("{name}    {brief}")
+                    };
+                    page.hints.insert(page.lines.len(), [full, context]);
+                    line.push_str(&format!("    {}    {brief}", tr!("Short")));
+                }
+            }
             // A trail of matching rings needs one line in the review.
             // The live tree still gives each sprite its own position.
             if node.kind == "Sprite" {

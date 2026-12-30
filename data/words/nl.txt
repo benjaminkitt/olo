@@ -50426,7 +50426,7 @@ Het antwoord is niet meer beschikbaar.
 Apply canceled.
 Toepassen geannuleerd.
 
-Stop Preview
+Close Preview
 Voorbeeld sluiten
 
 Opening the preview windows…

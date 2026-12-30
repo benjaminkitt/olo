@@ -179,6 +179,13 @@ To remember a toggle, put `// @add traffic-choice` on its own line
 above `keep trafficFirst = false "Show network traffic first"`.
 Put `for line` on the button or view that uses the choice.
 
+If the person wants to turn a field hint on and off, look for a pure
+function the layer can replace. If none exists, see Convert in
+`guide change`. In one batch, add a pure function with its own `@id`
+in the field’s module, call it from the field and replace only that
+function in the layer. Explain that disabling the layer restores
+the original hints and leaves the helper in the source.
+
 In Rex, `session-swatches` sets the presets and `session-window-style`
 chooses the color roles. For menu and border only, set
 `WindowStyle(menu_highlight: chosen, active_border: chosen)`.
@@ -261,6 +268,10 @@ visibility and enabled state there.
 Give a single-line `Field` a stable `name`. If the hint contains an
 example, supply a `compact_hint` that still shows a complete example
 in a narrow tile, such as `"A or U+0041"` for a character search.
+Test typing and resizing in a saved check. A named field can match
+`screen.has` whichever hint it shows. For the wording, clear the
+field in a synthetic preview and compare `props.hint` and
+`props.compact_hint`. The kit chooses which fits when it draws.
 
 Write layout, navigation, presets, workflow and rules in OTalk.
 Combine individual document controls in `DocumentModel`. Use

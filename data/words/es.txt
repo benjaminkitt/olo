@@ -50426,7 +50426,7 @@ La respuesta ya no está disponible.
 Apply canceled.
 Se canceló la aplicación de los cambios.
 
-Stop Preview
+Close Preview
 Cerrar vista previa
 
 Opening the preview windows…

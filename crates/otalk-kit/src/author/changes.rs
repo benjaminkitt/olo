@@ -190,7 +190,7 @@ impl Changes {
 
 // Keep the comparison above the detailed report even when a sample
 // window has dozens of controls or the request spans several pages.
-fn short(s: &str) -> String {
+pub(super) fn short(s: &str) -> String {
     let first = s.lines().next().unwrap_or_default();
     let end = first.char_indices().nth(40).map_or(first.len(), |(i, _)| i);
     if end < s.len() { format!("{}…", &first[..end]) } else { first.to_owned() }
@@ -201,14 +201,15 @@ fn changed_choices(lines: &super::PreviewLines) -> impl Iterator<Item = (&'stati
     before.iter().zip(after).filter_map(|((name, old), (other, new))| (name == other && old != new).then_some((*name, [old.as_slice(), new.as_slice()])))
 }
 
-fn sample(draft: &serde_json::Value, lines: &super::PreviewLines) -> [String; 2] {
+fn sample<'a>(draft: &serde_json::Value, lines: &'a super::PreviewLines, alternatives: &mut [Option<(&'a str, &'a str)>; 2]) -> [String; 2] {
     let plan = &draft["summary"]["layers_plan"];
     let layers = |k: &str| {
         let names = super::items(&plan[k]).filter_map(serde_json::Value::as_str).collect::<Vec<_>>();
         if names.is_empty() { tr!("Base app").to_owned() } else { short(&names.join(", ")) }
     };
     let mut pair = lines.each_ref().map(|side| side.as_ref().map_or(&[][..], |page| page.lines.as_slice()));
-    if pair[0] == pair[1] {
+    let same = pair[0] == pair[1];
+    if same {
         let Some((_, choices)) = changed_choices(lines).next() else {
             return if plan["before"] != plan["after"] { [layers("before"), layers("after")] } else { Default::default() };
         };
@@ -244,7 +245,16 @@ fn sample(draft: &serde_json::Value, lines: &super::PreviewLines) -> [String; 2]
             }
         }
     }
-    changes.map(|part| part.first().map_or_else(|| tr!("Not shown").to_owned(), |s| short(s)))
+    std::array::from_fn(|i| {
+        let Some(first) = changes[i].first() else { return tr!("Not shown").to_owned() };
+        // The field name belongs with the short alternative. It must
+        // not use up the space for the end of the regular hint.
+        if !same && let Some([full, compact]) = lines[i].as_ref().and_then(|page| page.hints.get(&start)) {
+            alternatives[i] = Some((first, compact));
+            return full.clone();
+        }
+        short(first)
+    })
 }
 
 // Put new and missing text in reach even if both windows start with a
@@ -291,21 +301,35 @@ fn changed_text(text: &mut String, lines: &super::PreviewLines, sample: [&str; 2
 
 fn comparison(question: &str, draft: &serde_json::Value, lines: &super::PreviewLines, files: &str, reply: Option<&CheckedReply>) -> (String, std::ops::Range<usize>, [String; 2]) {
     let example = reply.is_some_and(|r| r.example.is_some());
-    let mut pair = sample(draft, lines);
+    let mut alternatives = [None, None];
+    let mut pair = sample(draft, lines, &mut alternatives);
     if example && let [Some(before), Some(after)] = lines {
         // A click can take the two apps to different screens. Prefer
         // their distinct headings over the first navigation button.
-        for ((page, other), label) in [(before, after), (after, before)].into_iter().zip(&mut pair) {
+        for (((page, other), label), alternative) in [(before, after), (after, before)].into_iter().zip(&mut pair).zip(&mut alternatives) {
             if let Some(title) = page.heading.and_then(|i| page.lines.get(i))
                 && !other.lines.contains(title)
             {
                 *label = short(title);
+                *alternative = None;
             }
         }
     }
     let [old, new] = pair;
     let mut text = if old.is_empty() && new.is_empty() { String::new() } else { format!("{}    {old}\n{}    {new}\n\n", tr!("Installed"), tr!("Proposed")) };
     let start = text.len();
+    // These lines also appear below the pinned samples in the split view.
+    let mut shown = [old.as_str(), new.as_str()];
+    for (i, side) in [tr!("Installed"), tr!("Proposed")].into_iter().enumerate() {
+        if let Some((line, label)) = alternatives[i] {
+            // The changed-items list must skip the whole field already shown.
+            shown[i] = line;
+            text.push_str(&format!("{side} · {}    {label}\n", tr!("Short")));
+        }
+    }
+    if text.len() > start {
+        text.push('\n');
+    }
     let summary = &draft["summary"];
     let unchecked = super::items(&summary["unchecked_layers"]).filter_map(serde_json::Value::as_str).collect::<Vec<_>>();
     if draft["valid"] == true {
@@ -349,7 +373,7 @@ fn comparison(question: &str, draft: &serde_json::Value, lines: &super::PreviewL
     // An action can hide a whole page without removing any of its tools.
     // Show the complete states, in order, under Show Details.
     if !example {
-        changed_text(&mut text, lines, [&old, &new]);
+        changed_text(&mut text, lines, shown);
     }
     text.push_str(&format!("{}\n{question}", tr!("Your request")));
     let overview = start..text.len();
@@ -419,7 +443,7 @@ impl Author {
                 .separator()
                 .item("Compare Windows", "compare-windows")
                 .enabled(!screen && self.request.is_none() && self.compare_target().is_some())
-                .item("Stop Preview", "stop-preview")
+                .item("Close Preview", "stop-preview")
                 .enabled(screen && self.request.is_none())
                 .separator()
                 .item("Review Access…", "review-access"),
@@ -865,6 +889,9 @@ impl Author {
             }
             Ok(Answer::Reply { .. }) | Err(_) if cancelled && self.changes.mode == Mode::Waiting => self.status = tr!("Check canceled.").into(),
             Ok(Answer::Reply { review, description }) => {
+                if self.changes.workspace.as_ref().is_some_and(|workspace| workspace.idle_picker(cx)) {
+                    self.changes.detach();
+                }
                 self.changes.mode = Mode::Reply;
                 self.changes.answer = review;
                 self.results = description;
@@ -959,6 +986,12 @@ impl Author {
         }))
     }
 
+    fn review_actions(&self, footer: Element, min_width: f32, cx: &mut Cx<Self>) -> Element {
+        let (label, command) = if self.changes.screen.is_some() { ("Close Preview", "stop-preview") } else { ("Compare", "compare-windows") };
+        let compare = Button::new(label).height(m::CONTROL_HEIGHT + 4.).min_width(min_width).on_click(cx.msg_with(move |_| Msg::Command(command)));
+        footer.child(compare).child(self.accept_button(cx))
+    }
+
     pub(super) fn agent_view(&self, cx: &mut Cx<Self>) -> Element {
         let workspace = self.changes.workspace.as_ref().unwrap();
         self.note_visible_review(cx);
@@ -1033,8 +1066,7 @@ impl Author {
         footer = if !ready {
             footer.child(button("Cancel", "cancel"))
         } else if self.changes.current().is_some() {
-            let compare = if self.changes.screen.is_some() { button("Close Preview", "stop-preview") } else { button("Compare", "compare-windows") };
-            footer.child(compare).child(self.accept_button(cx))
+            self.review_actions(footer, 0., cx)
         } else if self.changes.mode == Mode::Reply {
             footer.child(button("Refresh Review", "check-reply"))
         } else {
@@ -1102,17 +1134,14 @@ impl Author {
         if !self.status.is_empty() {
             body = body.child(StringView::new(self.status.clone()).wrap(true));
         }
-        let button = |name: &'static str, command: &'static str| {
-            Button::new(name).min_width(if compact { 0. } else { m::BUTTON_MIN_WIDTH }).height(m::CONTROL_HEIGHT + 4.).on_click(cx.msg_with(move |_| Msg::Command(command)))
-        };
+        let min_width = if compact { 0. } else { m::BUTTON_MIN_WIDTH };
+        let button = |name: &'static str, command: &'static str| Button::new(name).min_width(min_width).height(m::CONTROL_HEIGHT + 4.).on_click(cx.msg_with(move |_| Msg::Command(command)));
         let mut footer = div().flex().flex_shrink_0().items_center().justify_end().gap(gap);
         if self.request.is_some() {
             footer = footer.child(button("Cancel", "cancel"));
         } else {
             if self.changes.editing() {
                 footer = footer.child(button("Cancel", "cancel-change"));
-            } else if self.changes.current().is_some() {
-                footer = if self.changes.screen.is_some() { footer.child(button("Stop Preview", "stop-preview")) } else { footer.child(button("Compare", "compare-windows")) };
             }
             footer = footer.child(button("Defer", "defer-change"));
             footer = match self.changes.mode {
@@ -1121,7 +1150,7 @@ impl Author {
                     let action = if local { button("Ask", "send-request") } else { button("Choose Agent…", "choose-agent") };
                     footer.child(action.enabled(valid))
                 }
-                Mode::Reply if self.changes.current().is_some() => footer.child(self.accept_button(cx)),
+                Mode::Reply if self.changes.current().is_some() => self.review_actions(footer, min_width, cx),
                 Mode::Reply => footer.child(button("Refresh Review", "check-reply")),
                 _ => footer.child(button("Check for Reply", "check-reply")),
             };
@@ -1239,6 +1268,41 @@ mod tests {
             assert_eq!(output.matches("Marked").count(), 2, "{kind} {output}");
             assert_eq!(output.matches("Paid").count(), 2, "{kind} {output}");
         }
+    }
+
+    #[test]
+    fn empty_fields_compare_both_hints_without_guessing_which_one_fits() {
+        use otalk_runtime::{Node, View};
+        let field = |props| Node { kind: "Field".into(), props: serde_json::from_value(props).unwrap(), ..Default::default() };
+        let side = |name: &str, hint: &str, compact: &str| {
+            let mut nodes = vec![
+                field(json!({"name":name, "text":"", "hint":hint, "compact_hint":compact})),
+                field(json!({"name":"Filled", "text":"12", "hint":"unused full", "compact_hint":"unused short"})),
+                field(json!({"name":"Empty", "hint":"", "compact_hint":"unused"})),
+                field(json!({"many_lines":true, "hint":"Notes", "compact_hint":"unused"})),
+                field(json!({"secret":true, "hint":"private", "compact_hint":"unused"})),
+                field(json!({"private":true, "hint":"private", "compact_hint":"unused"})),
+            ];
+            nodes.extend(vec![field(json!({"text":"sample"})); 4]);
+            json!({"view": View { nodes, ..Default::default() }})
+        };
+        for (name, hint, compact) in [("Amount", "Enter a number, for example 12.5", "12.5"), ("Find theme", "Find a terminal theme by name", "Find theme")] {
+            let rendered = json!({"before":side(name, name, ""), "after":side(name, hint, compact)});
+            let (text, overview, pair) = comparison("Revise the hint.", &json!({}), &preview_lines(&rendered), "app.otalk", None);
+            assert_eq!(pair, [name, hint]);
+            assert!(text[overview.clone()].contains("Proposed · Short") && text[overview.clone()].contains(compact), "{text}");
+            assert!(text[overview.end..].contains(&format!("{hint}    Short    {compact}")));
+            assert!(!text.contains("private") && !text.contains("unused") && !text[overview].contains("Added items"));
+        }
+        let rendered = json!({"before":side("Amount", "Enter an amount", "10"), "after":side("Amount", "Enter an amount", "12.5")});
+        let (text, overview, _) = comparison("Change the short example.", &json!({}), &preview_lines(&rendered), "app.otalk", None);
+        assert!(text[overview].contains("Installed · Short    Amount    10\nProposed · Short    Amount    12.5"), "{text}");
+
+        let long = "例".repeat(200);
+        let rendered = json!({"before":side("Amount", "Amount", ""), "after":side(&long, &long, &format!("12.5{long}"))});
+        let (text, overview, pair) = comparison("Keep the summary short.", &json!({}), &preview_lines(&rendered), "app.otalk", None);
+        assert_eq!(pair[1].chars().count(), 41);
+        assert!(text[overview.clone()].contains("12.5") && !text[..overview.end].contains(&long));
     }
 
     #[test]
@@ -1607,8 +1671,16 @@ mod tests {
 
     #[test]
     fn a_watched_question_checks_the_reply_and_rejects_a_later_edit() -> Result<()> {
-        let _lint = Lint::new();
         let root = tempfile::tempdir()?;
+        // The picker can only look for agents in this empty profile.
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("HOME", root.path()).env("PATH", root.path()).env("OLO_LANGUAGE", "en").env("REX_SERVER_SOCKET", root.path().join("absent.sock"));
+        })
+        .is_some()
+        {
+            return Ok(());
+        }
+        let _lint = Lint::new();
         let registry = Registry::new(root.path());
         let receipt = otalk_tools::activate(&registry, &registry.propose(Package::create("counter", "Counter", "local")?)?, "install")?;
         let (send, observe) = mpsc::channel();
@@ -1621,6 +1693,17 @@ mod tests {
         lint::drawn(&editor, |cx| cx.update_main_view(|a: &mut Author, cx| assert!(a.command("send-request", cx))).unwrap());
         lint::until_drawn(&editor, "the saved question", |a, _| a.request.is_none());
         lint::until_drawn(&editor, "the unanswered request", |a, _| a.changes.watching.is_some() && a.request.is_none());
+        let profile = root.path().to_owned();
+        lint::drawn(&editor, move |cx| {
+            cx.update_main_view(|a: &mut Author, cx| {
+                let id = a.work.question.as_ref().unwrap().request.id.clone();
+                let handoff = olo_rex_manage::Otalk { title: "Counter".into(), prompt: "Name the number.".into(), folder: profile.clone() };
+                a.attach(agent::Request { id, profile, handoff, launch: Arc::new(|| anyhow::bail!("No agent should start.")) }, cx);
+                a.refresh(cx);
+            })
+            .unwrap();
+        });
+        lint::until_drawn(&editor, "the empty picker", |_, cx| cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == "Copy Prompt")));
         let item = &requests::pending(&registry, "counter")?["requests"][0];
         let agent = Client::new(root.path());
         let batch = agent.request(serde_json::from_value(json!({
@@ -1634,6 +1717,9 @@ mod tests {
         }))?);
         ensure!(reply.ok);
         lint::until_drawn(&editor, "the checked reply", |a, cx| a.can_accept(cx));
+        let buttons = lint::nodes(&editor);
+        assert!(!buttons.iter().any(|n| n.name.as_deref() == Some("Copy Prompt")));
+        assert!(buttons.iter().any(|n| n.name.as_deref() == Some("Choose Agent…") && n.enabled && !n.offscreen));
         let review = lint::drawn(&editor, |cx| {
             cx.update_main_view(|a: &mut Author, _| {
                 assert!(!a.change_description().contains("app.otalk"));
@@ -1792,6 +1878,9 @@ mod tests {
         assert!(command(&editor, "compare-windows"));
         wait(&editor);
         assert_eq!(observe.try_recv()?, format!("reply:{draft}"));
+        let buttons = lint::nodes(&editor);
+        let x = |name: &str| buttons.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name) && !n.offscreen).unwrap().x;
+        assert!(x(tr!("Defer")) < x(tr!("Close Preview")) && x(tr!("Close Preview")) < x(tr!("Accept")));
         assert!(command(&editor, "stop-preview"));
         wait(&editor);
         assert_eq!(observe.try_recv()?, "preview-one");

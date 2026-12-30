@@ -50426,7 +50426,7 @@ The reply is no longer available.
 Apply canceled.
 बदलाव लागू करना रद्द किया गया।
 
-Stop Preview
+Close Preview
 पूर्वावलोकन बंद करें
 
 Opening the preview windows…

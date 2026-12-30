@@ -126,8 +126,12 @@ Checks and screen readers still get the full text.
 A short hint can keep an example legible in a narrow tile. For example,
 `Field(query, name: "Find character", hint: "Name, character or U+0041",
 compact_hint: "A or U+0041", change: text => query = text)` shows the
-full hint when it fits and the short one otherwise. If neither fits, the field stays blank. The
-field keeps its name as the window changes size.
+full hint in the empty field when it fits. Otherwise the kit tries
+the short one. If neither fits, the field stays blank. Its name
+stays the same.
+Preview the empty field in a wide window and a narrow tile. Both
+`props.hint` and `props.compact_hint` appear at either size. The kit
+chooses which one to draw from the space inside the field.
 
 A `DatePicker` accepts a typed date or a day from the calendar. If the
 window has one date field and enough room, Olo can show the month
