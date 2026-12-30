@@ -110,9 +110,10 @@ class PilotTest(unittest.TestCase):
             invalid = dict(date, value="2023-02-29")
             warning = dict(base, role="Error", name=text("A job already has this name."))
             duplicate = dict(field, value="Dryer vent")
-            draft = dict(field, value="SMOKE   alarms")
+            draft = dict(field, value="  SMOKE   alarms ")
             self.assertFalse(errors("duplicate", draft, date, disabled, warning))
-            self.assertTrue(errors("duplicate", dict(draft, value="SMOKE alarms"), date, disabled, warning))
+            for changed in ("SMOKE   alarms", "  SMOKE alarms "):
+                self.assertTrue(errors("duplicate", dict(draft, value=changed), date, disabled, warning))
             self.assertTrue(errors("duplicate", draft, date, save, warning))
             self.assertFalse(errors("valid", field, date, save))
             self.assertTrue(errors("valid", field, invalid, save))
