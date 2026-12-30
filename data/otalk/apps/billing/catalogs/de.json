@@ -24,6 +24,7 @@
   "projects-button.label": "Projekte",
   "rate-error.content": "Geben Sie einen Satz von 0 bis 1.000.000 Cent ein.",
   "rate-label.label": "Satz (¢/h)",
+  "spec.billing.charges": "In breiten, niedrigen Fenstern bleiben „Zurück“ und „Weiter“ oben. Pro Seite sehen Sie bis zu 100 Einträge. Ein Entwurf sperrt den Wochenwechsel.",
   "unbilled.label": "Offen",
   "void.label": "Rechnung stornieren",
   "voided.content": "Storniert"

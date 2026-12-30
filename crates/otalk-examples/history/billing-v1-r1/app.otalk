@@ -1,0 +1,200 @@
+app Billing {
+    title "Billing"
+    icon "calculator"
+    width 660
+    height 510
+
+    needs Project(name) read because "List the projects you can bill."
+    needs Charge read because "Preview unbilled time for each project."
+    needs Charge(begins, minutes) change because "Adjust the start time or duration of an entry."
+    needs Hours.openEntry because "Open the original entry in Hours."
+
+    state job: Id<Project>? = none
+    state marked: List<Id<Charge>> = []
+    state rate = "9000"
+    state monday = today().plus(days: 1 - today().weekday)
+    state page = 0
+    keep invoices: List<Invoice> = [] "Final invoices with their original rates and charges"
+    state selected: Id<Charge>? = none
+    state choosing = false
+    state archive = false
+    state message = ""
+
+    on open for line billing.charges {
+        if job == none { job = Project.all().first?.id }
+        if let id = marked.first && let charge = Charge.get(id) {
+            let day = charge.begins.date
+            monday = day.plus(days: 1 - day.weekday)
+        }
+    }
+
+    view for lines billing.charges, billing.preview {
+        Column(grow: 1, pad: 12, gap: 8) {
+            Row(gap: 8, align: .center) {
+                if choosing {
+                    Button("Back", id: "back", press: () => choosing = false)
+                } else {
+                    Button("Projects", id: "projects-button", press: () => { choosing = true; archive = false })
+                }
+                if job == none {
+                    Text("Choose a project", id: "choose-project", weight: 650, grow: 1)
+                } else {
+                    Text(projectName(), name: "Project", weight: 650, grow: 1)
+                }
+                if archive {
+                    Button("Unbilled", id: "unbilled", press: () => archive = false)
+                } else {
+                    Button("Invoices", id: "invoices", press: () => { archive = true; choosing = false })
+                }
+            }
+            if choosing {
+                projects()
+            } else if archive {
+                history()
+            } else {
+                let rows = unbilled()
+                charges(rows)
+                preview(rows.filter(c => marked.contains(c.id)))
+            }
+            if message != "" { Text(message, name: "Message") }
+        }
+    }
+}
+
+kind Charge {
+    job: Id<Project>
+    begins: Time
+    minutes: Int
+}
+
+lens Charge from Entry {
+    job = project
+    begins = start
+    minutes = minutes(from: start, to: end) writes end
+    where deleted == false
+    hide note
+}
+
+fn projectName() -> Text for line billing.charges {
+    let id = job else { return "Choose a project" }
+    Project.get(id)?.name ?? "Unavailable project"
+}
+
+fn unbilled() -> List<Charge> for line billing.charges {
+    let id = job else { return [] }
+    if Project.get(id) == none { return [] }
+    let billed = invoices.filter(i => !i.void).flat_map(i => i.lines.map(l => l.entry))
+    let from = monday.start
+    let to = monday.plus(days: 7).start
+    Charge.where(c => c.job == id && c.begins >= from && c.begins < to)
+        .filter(c => !billed.contains(c.id)).sorted(by: c => c.begins)
+}
+
+view projects() for line billing.charges {
+    Column(grow: 1, gap: 4, scroll: true, id: "projects") {
+        let all = Project.all().sorted(by: p => p.name)
+        if all.is_empty { Text("Log time in Hours to start an invoice.", id: "empty-help") }
+        for p in all {
+            Row(id: "project-{p.id}", name: "Choose {p.name}", selected: job == p.id, press: () => {
+                if job != p.id && !marked.is_empty {
+                    message = "Finish or clear the current draft before switching projects."
+                } else {
+                    job = p.id
+                    page = 0
+                    selected = none
+                    choosing = false
+                    message = ""
+                }
+            }) { Text(p.name, grow: 1) }
+        }
+    }
+}
+
+action mark(id: Id<Charge>, include: Bool) for line billing.preview {
+    marked.remove_all(where: other => other == id)
+    if include { marked.add(id) }
+    selected = id
+    message = ""
+}
+
+// @id duration
+action addTime(id: Id<Charge>) for line billing.edit {
+    if let c = Charge.get(id) && c.job == job { change c { minutes = c.minutes + 15 } }
+}
+// @end
+
+// @id start
+action moveStart(id: Id<Charge>) for line billing.edit {
+    if let c = Charge.get(id) && c.job == job { change c { begins = c.begins + 15min } }
+}
+// @end
+
+action browse(delta: Int, current: Int, last: Int) for line billing.charges {
+    let next = current + delta
+    if next >= 0 && next <= last {
+        page = next
+    } else {
+        if !marked.is_empty { return }
+        monday = monday.plus(days: 7 * delta)
+        page = 0
+    }
+    selected = none
+    message = ""
+}
+
+view period(current: Int, last: Int) for line billing.charges {
+    Row(gap: 8, align: .center) {
+        Button("Previous", id: "previous", disabled: current == 0 && !marked.is_empty,
+            press: () => browse(-1, current, last))
+        let title = monday.show("%d %b %Y")
+        Text(if last == 0 { title } else { "{title} · {current + 1}/{last + 1}" },
+            grow: 1, align: .center, weight: 650, name: "Week of")
+        Button("Next", id: "next", disabled: current == last && !marked.is_empty,
+            press: () => browse(1, current, last))
+    }
+}
+
+view charges(rows: List<Charge>) for lines billing.charges, billing.edit, billing.open {
+    let last = max(0, (rows.count - 1) / 100)
+    let current = min(page, last)
+    let short = window.height < 195 && selected != none
+    if window.height >= 245 { period(current, last) }
+    Column(grow: 1, scroll: true, gap: 8, pad: 6, pad_y: if short { 1 } else { 6 },
+        id: "charges", name: "Unbilled entries") {
+        if rows.is_empty {
+            let roomy = window.height >= 320
+            Column(gap: 8, pad_top: if roomy { 20 } else { 0 }, align: .center) {
+                if roomy { Icon("calculator", size: 48) }
+                if job == none {
+                    Text("No projects yet", id: "no-projects", align: .center, weight: 650)
+                    Text("Log time in Hours to start an invoice.", id: "empty-help", align: .center)
+                } else {
+                    Text("No unbilled entries for this project.", id: "no-charges", align: .center, weight: 650)
+                }
+            }
+        }
+        for c in rows.drop(current * 100).take(100) {
+            let when = c.begins.show("%d %b %Y %H:%M")
+            Row(id: "charge-{c.id}", name: "Select {when}", align: .center, gap: 8,
+                selected: selected == c.id, press: () => selected = c.id) {
+                Check(marked.contains(c.id), label: when, id: "mark-{c.id}", name: "Bill {when}",
+                    change: yes => mark(c.id, yes))
+                Space()
+                Text("{c.minutes} min", digits: true, name: "Minutes {when}", id: "minutes-{c.id}")
+            }
+        }
+        if window.height < 245 { period(current, last) }
+    }
+    if let c = rows.find(r => r.id == selected) && (!short || validRate() != none) {
+        Row(gap: 8, wrap: true) {
+            if window.width < 420 {
+                Button("+15 min", id: "add-short", tip: "Add 15 minutes to the end.", press: () => addTime(c.id))
+                Button("Start +15", id: "move-short", tip: "Move both times 15 minutes later.", press: () => moveStart(c.id))
+            } else {
+                Button("Add 15 min", id: "add-time", press: () => addTime(c.id))
+                Button("Start 15 min Later", id: "move-start", press: () => moveStart(c.id))
+            }
+            Button("Open in Hours", id: "original", press: () => Hours.openEntry("{c.id}"))
+        }
+    }
+}

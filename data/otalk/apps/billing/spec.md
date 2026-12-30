@@ -2,7 +2,7 @@
 Turn time logged in Hours into invoices. Only Billing keeps the hourly rate and invoice details.
 
 ## What you see
-- Previous and Next page through unbilled entries by start week, 100 at a time. Clear or finish the draft to switch weeks. {billing.charges}
+- In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks. {billing.charges}
 - Mark entries for this window’s draft. The preview follows changes in Hours. {billing.preview}
 - Enter the hourly rate in US cents. Billing rounds the total to the nearest cent, with half cents rounded up. {billing.rate}
 

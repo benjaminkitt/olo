@@ -25,13 +25,8 @@ pub(crate) fn release(registry: &Registry, app: &str, base: &str, target: u32) -
     ensure!(current.installed && current.enabled && current.revision == base && current.version < target, "This app or its update changed. Reopen App Update.");
     let original = registry.base(app)?;
     ensure!(original.expected.as_deref() == Some(base), "The installed revision changed.");
-    let incoming = if otalk_examples::DEMOS.contains(&app) {
-        ensure!(otalk_examples::matches_demo_base(app, &original.base)?, "This app did not start from a known release.");
-        otalk_examples::demo(app)?
-    } else {
-        ensure!(app == "hours" && (1..=4).contains(&current.version) && original.base == otalk_examples::hours_release(current.version)?, "This app did not start from a known release.");
-        otalk_examples::embedded()?.into_iter().find(|p| p.manifest.id == app).context("This app has no bundled release.")?
-    };
+    ensure!(otalk_examples::matches_bundled_base(app, &original.base)?, "This app did not start from a known release.");
+    let incoming = otalk_examples::bundled_release(app)?.context("This app has no bundled release.")?;
     ensure!(
         incoming.manifest.version == target && incoming.manifest.publisher == current.publisher && original.base.manifest.version == current.version,
         "This request belongs to another bundled release. Reopen App Update."

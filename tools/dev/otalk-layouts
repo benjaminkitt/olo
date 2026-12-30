@@ -1094,6 +1094,17 @@ def check_controls(app, nodes, content, text, *, opening=False):
     elif app == "billing":
         yield from labels("Project", "Rate (¢/h)", "Draft minutes", "Draft total")
         yield from require("TextInput", "Hourly rate")
+        if content["width"] >= 720 and content["height"] - 26 < 245:
+            # A button inside the list can be partly clipped even when
+            # its layout bounds are inside the window. Check the row.
+            invoices = control(nodes, "Button", text("Invoices"))
+            for role, label in (("Button", "Previous"), ("Label", "Week of"), ("Button", "Next")):
+                if not visible(invoices, content) or not any(
+                    n["role"] == role and n.get("name") == text(label) and visible(n, content)
+                    and invoices["y"] <= n["y"] + n["height"] / 2 <= invoices["y"] + invoices["height"]
+                    for n in nodes
+                ):
+                    yield f"Keep “{text(label)}” in the same toolbar as “{text('Invoices')}”."
         if opening:
             if not any(n["role"] == "CheckBox" and n["enabled"] and visible(n, content) for n in nodes):
                 yield "Billing should show an unbilled charge."
@@ -2642,6 +2653,8 @@ class Layouts(otalk["Session"]):
         layouts = ["360x560", "480x560", "720x560", "840x560"]
         if args.small:
             layouts.extend(("330x207", "408x204"))
+            if app == "billing":
+                layouts.append("720x226")
         if app in ("activity", "diskusage", "rex", "rdp", *WORKSPACES):
             layouts = ["360x220" if layout == "330x207" else "408x220" if layout == "408x204" else layout for layout in layouts]
         layouts = list(dict.fromkeys((*layouts, native, requested)))

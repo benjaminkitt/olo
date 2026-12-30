@@ -31,9 +31,15 @@ fn hours() -> Result<Package> {
     Ok(package!("hours", "app.otalk", "week.otalk", "entry.otalk", "checks.otalk", "spec.md"))
 }
 
+macro_rules! billing {
+    ($folder:literal) => {
+        package!(@from $folder, "app.otalk", "invoice.otalk", "checks.otalk", "spec.md")
+    };
+}
+
 /// Install in dependency order. Billing needs the schema and offer exported by Hours.
 pub fn embedded() -> Result<Vec<Package>> {
-    Ok(vec![hours()?, package!("billing", "app.otalk", "invoice.otalk", "checks.otalk", "spec.md"), package!("notebook", "app.otalk", "files.otalk", "search.otalk", "checks.otalk", "spec.md")])
+    Ok(vec![hours()?, billing!("../../../data/otalk/apps/billing"), package!("notebook", "app.otalk", "files.otalk", "search.otalk", "checks.otalk", "spec.md")])
 }
 
 macro_rules! workspace {
@@ -137,8 +143,15 @@ pub fn matches_demo_base(id: &str, base: &Package) -> Result<bool> {
     Ok(*base == checked_demo(id, archived)?)
 }
 
-/// Compare the published package before opening it from Deskbar. This
-/// also covers sample apps that never request a native component.
+/// Deskbar and App Update use the same package for each bundled app.
+pub fn bundled_release(id: &str) -> Result<Option<Package>> {
+    if DEMOS.contains(&id) {
+        return demo(id).map(Some);
+    }
+    Ok(embedded()?.into_iter().find(|p| p.manifest.id == id))
+}
+
+/// Check the publisher’s original files before launching or updating an app.
 pub fn matches_bundled_base(id: &str, base: &Package) -> Result<bool> {
     if base.manifest.id != id {
         return Ok(false);
@@ -146,6 +159,10 @@ pub fn matches_bundled_base(id: &str, base: &Package) -> Result<bool> {
     let version = base.manifest.version;
     match id {
         "hours" if (1..=4).contains(&version) => Ok(*base == hours_release(version)?),
+        // The first six pilots and pilots 7 through 9 shipped different
+        // Billing sources under the same version number.
+        "billing" if version == 1 => Ok(*base == billing!("../history/billing-v1") || *base == billing!("../history/billing-v1-r1")),
+        "billing" if version == 2 => Ok(*base == billing!("../history/billing-v2")),
         "billing" | "notebook" => Ok(embedded()?.contains(base)),
         _ => matches_demo_base(id, base),
     }

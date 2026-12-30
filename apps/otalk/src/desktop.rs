@@ -69,23 +69,6 @@ pub(super) fn installed_host(profile: &Profile, draft: &otalk_package::Draft) ->
     Ok((kind != Foundation::None).then_some((kind, published)))
 }
 
-fn bundled_release(id: &str) -> Result<Option<otalk_package::Package>> {
-    if otalk_examples::DEMOS.contains(&id) {
-        return otalk_examples::demo(id).map(Some);
-    }
-    Ok(otalk_examples::embedded()?.into_iter().find(|p| p.manifest.id == id))
-}
-
-fn recognized_release(id: &str, base: &otalk_package::Package) -> Result<bool> {
-    if id == "hours" && (1..=4).contains(&base.manifest.version) {
-        return Ok(*base == otalk_examples::hours_release(base.manifest.version)?);
-    }
-    if otalk_examples::DEMOS.contains(&id) {
-        return otalk_examples::matches_demo_base(id, base);
-    }
-    Ok(bundled_release(id)?.as_ref() == Some(base))
-}
-
 pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
     open_checked(profile, id, flags, false)
 }
@@ -252,8 +235,8 @@ fn open_checked(profile: Profile, id: &str, flags: &[&str], bundled: bool) -> Re
             let app = id.to_owned();
             let started = profile.clone();
             let attempt = std::sync::Mutex::new(attempt);
-            if let Some(latest) = bundled_release(id)? {
-                desktop = desktop.bundled(&registry, latest, recognized_release, otalk_examples::layers().into_iter().chain(otalk_examples::demo_layers()))?;
+            if let Some(latest) = otalk_examples::bundled_release(id)? {
+                desktop = desktop.bundled(&registry, latest, otalk_examples::matches_bundled_base, otalk_examples::layers().into_iter().chain(otalk_examples::demo_layers()))?;
             }
             desktop = desktop.authoring(&profile.root, id).rendered(move |revision, success| {
                 if success

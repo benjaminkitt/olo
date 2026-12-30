@@ -116,7 +116,7 @@ fn the_track_and_both_apps_use_the_same_project_key() -> Result<()> {
     let track = node(&shown, "day-track-2026-12-21");
     assert_eq!(track.props["spans"], json!([{"start":540,"end":660,"identity":"atlas","free":false}]));
     let billing = embedded()?.into_iter().find(|p| p.manifest.id == "billing").context("Missing Billing")?;
-    assert_eq!(billing.manifest.version, 2);
+    assert_eq!(billing.manifest.version, 3);
     assert_eq!(billing.manifest.icon, "otalk-invoice");
     let invoice = Arc::new(billing.effective(&[])?.compile(&[hours.interface()])?);
     let view = preview_with(invoice, &fixture, &[], &[hours], Default::default())?.view;

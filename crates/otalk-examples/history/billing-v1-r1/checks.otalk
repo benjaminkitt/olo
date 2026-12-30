@@ -1,0 +1,89 @@
+check billing.charges "Switch projects without mixing their time." {
+    given Project(name: "South")
+    given Project(name: "West")
+    given Charge(job: Project.all()[0].id, begins: date(2026, 12, 21).at(9), minutes: 120)
+    given Charge(job: Project.all()[1].id, begins: date(2026, 12, 23).at(10), minutes: 75)
+    expect screen.has("120 min")
+    click("Projects")
+    click("Choose West")
+    expect screen.has("75 min")
+    expect !screen.has("120 min")
+}
+
+check billing.preview "Remove an entry from the draft without changing its duration." {
+    given Project(name: "South")
+    given Charge(job: Project.all()[0].id, begins: date(2026, 12, 21).at(9), minutes: 90)
+    click("Bill 21 Dec 2026 09:00")
+    expect screen.text("Draft minutes") == "90 min"
+    click("Bill 21 Dec 2026 09:00")
+    expect screen.text("Draft minutes") == "0 min"
+    expect screen.has("90 min")
+}
+
+check billing.edit "A later start keeps the adjusted duration." {
+    given Project(name: "South")
+    given Charge(job: Project.all()[0].id, begins: date(2026, 12, 21).at(9), minutes: 120)
+    click("Bill 21 Dec 2026 09:00")
+    click("Add 15 min")
+    expect screen.text("Draft minutes") == "135 min"
+    click("Start 15 min Later")
+    expect screen.has("Bill 21 Dec 2026 09:15")
+    expect screen.text("Draft minutes") == "135 min"
+}
+
+check billing.rate "Round half a cent up on the invoice total." {
+    given Project(name: "South")
+    given Charge(job: Project.all()[0].id, begins: date(2026, 12, 21).at(9), minutes: 30)
+    click("Bill 21 Dec 2026 09:00")
+    fill("Hourly rate", with: "12001")
+    expect screen.text("Draft total") == "$60.01"
+    fill("Hourly rate", with: "-1")
+    expect screen.has("Enter a rate from 0 to 1,000,000 cents.")
+}
+
+check billing.final "Void an invoice and see the time return." {
+    given Project(name: "South")
+    given Charge(job: Project.all()[0].id, begins: date(2026, 12, 21).at(9), minutes: 120)
+    click("Bill 21 Dec 2026 09:00")
+    click("Finalize Invoice")
+    expect screen.text("Invoice 1 total") == "$180.00"
+    click("Unbilled")
+    expect screen.has("No unbilled entries for this project.")
+    click("Invoices")
+    click("Void Invoice")
+    click("Unbilled")
+    expect screen.has("120 min")
+}
+
+check billing.open "Keep the invoice draft open while requesting the original entry." {
+    given Project(name: "South")
+    given Charge(job: Project.all()[0].id, begins: date(2026, 12, 21).at(9), minutes: 120)
+    click("Bill 21 Dec 2026 09:00")
+    click("Open in Hours")
+    expect offers.asked("Hours.openEntry") == 1
+    expect screen.text("Draft minutes") == "120 min"
+}
+
+check billing.edit "Adjust a charge in a small window." {
+    given Project(name: "South")
+    given Charge(job: Project.all()[0].id, begins: date(2026, 12, 21).at(9), minutes: 120)
+    resize(330, 207)
+    click("Bill 21 Dec 2026 09:00")
+    click("+15 min")
+    click("Start +15")
+    expect screen.text("Draft minutes") == "135 min"
+    expect screen.has("Bill 21 Dec 2026 09:15")
+}
+
+check billing.charges "Only list entries that started in the selected week." {
+    given Project(name: "Inlet")
+    given Charge(job: Project.all()[0].id, begins: date(2026, 12, 20).at(23), minutes: 90)
+    given Charge(job: Project.all()[0].id, begins: date(2026, 12, 21).at(0), minutes: 30)
+    expect screen.has("30 min")
+    expect !screen.has("90 min")
+    click("Previous")
+    expect screen.has("90 min")
+    expect !screen.has("30 min")
+    click("Next")
+    expect screen.has("30 min")
+}
