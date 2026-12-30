@@ -12100,6 +12100,18 @@ Open Token Manager…
 Open Transition Wizard…
 打开迁移助手…
 
+Weak SSH key used: {}
+使用了弱 SSH 密钥（{}）
+
+Legacy Crypto
+旧式加密
+
+Transition Wizard
+迁移助手
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+请打开 Olo Doctor 的后量子密码迁移助手，生成替代用的 Ed25519 密钥。
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 在它的窗口中管理账户和服务。那里的“从桌面同步…”可把您的账户移过去。
 
@@ -17682,6 +17694,45 @@ Rex
 
 Rex Server
 Rex 服务器
+
+Weak SSH host key on {}
+{} 的 SSH 主机密钥较弱
+
+Legacy Rex helper on {}
+{} 上的 Rex 辅助程序版本较旧
+
+Weak SSH key used for {}
+连接 {} 时使用了弱 SSH 密钥
+
+Weak SSH encryption on {}
+{} 的 SSH 加密强度较低
+
+Classical SSH encryption on {}
+{} 使用传统 SSH 加密
+
+128-bit SSH cipher on {}
+{} 使用 128 位 SSH 加密
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+此服务器使用旧式 {} 主机密钥表明身份。连接未被阻止。
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+已使用旧式 {} 密钥登录。连接未被阻止。
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+已使用旧式 {1} 密钥登录 {0}。连接未被阻止。
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+此主机上的辅助程序尚未升级到 ML-KEM-1024 / ML-DSA-87，因此使用传统 QUIC 建立连接。连接未被阻止。
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+此主机尚不支持后量子 ML-KEM 或 256 位加密算法，因此连接使用传统的 {} 和 128 位 {}。连接未被阻止。
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+连接使用 {} 而非后量子 ML-KEM。要使用 ML-KEM，远程主机需要安装 OpenSSH 9.9 或更高版本。连接未被阻止。
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+此主机未协商使用 256 位加密算法，因此连接使用 {}。连接未被阻止。
 
 Rex Server on {}
 {} 上的 Rex 服务器
@@ -24531,6 +24582,9 @@ Watchdog
 
 Weak Password
 弱密码
+
+Signed in with a legacy {} key. Your connection was not blocked.
+已使用旧式 {} 密钥登录。连接未被阻止。
 
 Weather
 Weather

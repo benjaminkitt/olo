@@ -12195,6 +12195,18 @@ Token Manager खोलें…
 Open Transition Wizard…
 बदलाव सहायक खोलें…
 
+Weak SSH key used: {}
+कमज़ोर SSH कुंजी इस्तेमाल हुई ({})
+
+Legacy Crypto
+पुरानी क्रिप्टोग्राफ़ी
+
+Transition Wizard
+बदलाव सहायक
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+इसकी जगह नई Ed25519 कुंजी बनाने के लिए Olo Doctor में पोस्ट-क्वांटम क्रिप्टोग्राफ़ी का बदलाव सहायक खोलें।
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 उसके खाते और सेवा उसकी विंडो में प्रबंधित करें। वहाँ डेस्कटॉप से सिंक करें… आपके खाते ले जाता है।
 
@@ -17794,6 +17806,45 @@ Rex
 
 Rex Server
 Rex सर्वर
+
+Weak SSH host key on {}
+{} पर कमज़ोर SSH होस्ट कुंजी
+
+Legacy Rex helper on {}
+{} पर पुराना Rex सहायक
+
+Weak SSH key used for {}
+{} के लिए कमज़ोर SSH कुंजी इस्तेमाल हुई
+
+Weak SSH encryption on {}
+{} पर कमज़ोर SSH एन्क्रिप्शन
+
+Classical SSH encryption on {}
+{} पर पारंपरिक SSH एन्क्रिप्शन
+
+128-bit SSH cipher on {}
+{} पर 128-बिट SSH सिफ़र
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+यह सर्वर पहचान के लिए पुरानी {} होस्ट कुंजी का इस्तेमाल करता है। कनेक्शन ब्लॉक नहीं किया गया।
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+आपने पुरानी {} कुंजी से साइन इन किया। कनेक्शन ब्लॉक नहीं किया गया।
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+आपने {} पर पुरानी {} कुंजी से साइन इन किया। कनेक्शन ब्लॉक नहीं किया गया।
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+इस होस्ट का सहायक अभी ML-KEM-1024 / ML-DSA-87 के लिए अपडेट नहीं हुआ है, इसलिए कनेक्शन पारंपरिक QUIC का इस्तेमाल करता है। कनेक्शन ब्लॉक नहीं किया गया।
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+यह होस्ट अभी पोस्ट-क्वांटम ML-KEM या 256-बिट सिफ़र का समर्थन नहीं करता, इसलिए कनेक्शन में पारंपरिक {} और 128-बिट {} का इस्तेमाल हुआ। कनेक्शन ब्लॉक नहीं किया गया।
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+कनेक्शन में पोस्ट-क्वांटम ML-KEM की जगह {} का इस्तेमाल हुआ। ML-KEM के लिए रिमोट होस्ट पर OpenSSH 9.9 या बाद का संस्करण चाहिए। कनेक्शन ब्लॉक नहीं किया गया।
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+इस होस्ट के साथ 256-बिट सिफ़र पर सहमति नहीं बनी, इसलिए कनेक्शन में {} का इस्तेमाल हुआ। कनेक्शन ब्लॉक नहीं किया गया।
 
 Rex Server on {}
 {} पर Rex सर्वर
@@ -24671,6 +24722,9 @@ Watchdog
 
 Weak Password
 कमज़ोर पासवर्ड
+
+Signed in with a legacy {} key. Your connection was not blocked.
+आपने पुरानी {} कुंजी से साइन इन किया। कनेक्शन ब्लॉक नहीं किया गया।
 
 Weather
 Weather

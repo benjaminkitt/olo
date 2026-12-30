@@ -322,6 +322,18 @@ struct Allowing {
     ssh: bool,
 }
 
+fn legacy_key_note(title: &str, algorithm: &str) -> Note {
+    let signed_in = olo_kit::tr!("Signed in with a legacy {} key. Your connection was not blocked.", algorithm);
+    let advice = olo_kit::words::tr("Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.");
+    let mut note = Note::new(olo_kit::tr!("Weak SSH key used: {}", title))
+        .body(format!("{signed_in} {advice}"))
+        .badge(olo_kit::words::tr("Legacy Crypto"))
+        .apart(format!("weak-ssh-key:{title}"))
+        .action("pqc-wizard", olo_kit::words::tr("Transition Wizard"));
+    note.silent = true;
+    note
+}
+
 /// Said in a notification that makes no sound.
 fn quietly(n: &Notifier, title: &str, body: String) {
     let mut note = Note::new(title).body(body);
@@ -3724,14 +3736,7 @@ impl Passwords {
             Reply::Allowed(list) => self.allowed = list,
             Reply::WeakSshKeyUsed { title, algorithm } => {
                 if self.warned_weak_ssh_keys.insert(title.clone()) {
-                    let mut note = Note::new(format!("Weak SSH key used: {title}"))
-                        .body(format!(
-                            "Signed in with a legacy {algorithm} key. Your connection was not blocked — open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement."
-                        ))
-                        .badge("Legacy Crypto")
-                        .apart(format!("weak-ssh-key:{title}"))
-                        .action("pqc-wizard", "Transition Wizard");
-                    note.silent = true;
+                    let note = legacy_key_note(&title, &algorithm);
                     self.notifier.show(None, note);
                 }
             }
@@ -5173,6 +5178,19 @@ impl Served {
 #[cfg(test)]
 mod tests {
     use super::{command_name, unasked};
+
+    #[test]
+    fn the_key_notice_translates_the_warning_and_keeps_the_saved_title() {
+        crate::test_language::in_language("de", || {
+            let note = super::legacy_key_note("Open", "RSA (2048-bit)");
+            assert_eq!(note.summary, "Schwacher SSH-Schlüssel verwendet (Open)");
+            assert!(note.body.contains("RSA (2048-bit)") && note.body.contains("Die Verbindung wurde nicht blockiert.") && note.body.contains("Ed25519"), "{}", note.body);
+            assert_eq!(note.look.badge.as_deref(), Some("Veraltete Kryptografie"));
+            assert_eq!(note.look.apart.as_deref(), Some("weak-ssh-key:Open"));
+            assert_eq!(note.actions, [("pqc-wizard".to_owned(), "Umstiegsassistent".to_owned())]);
+            assert!(note.silent);
+        });
+    }
 
     #[test]
     fn forwarded_ssh_lists_wait_for_host_approval() {

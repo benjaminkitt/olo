@@ -12100,6 +12100,18 @@ Token Manager を開く…
 Open Transition Wizard…
 移行アシスタントを開く…
 
+Weak SSH key used: {}
+弱い SSH 鍵が使われました（{}）
+
+Legacy Crypto
+従来の暗号
+
+Transition Wizard
+移行アシスタント
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+Olo Doctor の耐量子暗号への移行アシスタントを開き、代わりの Ed25519 鍵を生成してください。
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 アカウントとサービスはそのウィンドウで管理します。そこの「デスクトップから同期…」であなたのアカウントを移せます。
 
@@ -17682,6 +17694,45 @@ Rex
 
 Rex Server
 Rexサーバー
+
+Weak SSH host key on {}
+{} の SSH ホスト鍵が弱くなっています
+
+Legacy Rex helper on {}
+{} の Rex ヘルパーは旧版です
+
+Weak SSH key used for {}
+{} に弱い SSH 鍵が使われました
+
+Weak SSH encryption on {}
+{} の SSH 暗号化は強度が低くなっています
+
+Classical SSH encryption on {}
+{} の SSH 接続は従来の暗号方式を使用しています
+
+128-bit SSH cipher on {}
+{} の SSH 接続は 128 ビット暗号を使用しています
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+このサーバーは従来の {} ホスト鍵で自身を識別します。接続はブロックされませんでした。
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+従来の {} 鍵でサインインしました。接続はブロックされませんでした。
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+{} に従来の {} 鍵でサインインしました。接続はブロックされませんでした。
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+このホストのヘルパーがまだ ML-KEM-1024 / ML-DSA-87 に更新されていないため、従来の QUIC で接続しました。接続はブロックされませんでした。
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+このホストは耐量子方式の ML-KEM と 256 ビット暗号にまだ対応していないため、従来の {} と 128 ビットの {} で接続しました。接続はブロックされませんでした。
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+耐量子方式の ML-KEM ではなく {} で接続しました。ML-KEM にはリモートホストで OpenSSH 9.9 以降が必要です。接続はブロックされませんでした。
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+このホストと 256 ビット暗号の使用に合意できなかったため、{} で接続しました。接続はブロックされませんでした。
 
 Rex Server on {}
 {}のRexサーバー
@@ -24531,6 +24582,9 @@ Watchdog
 
 Weak Password
 弱いパスワード
+
+Signed in with a legacy {} key. Your connection was not blocked.
+従来の {} 鍵でサインインしました。接続はブロックされませんでした。
 
 Weather
 Weather

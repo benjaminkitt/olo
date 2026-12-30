@@ -12195,6 +12195,18 @@ Ouvrir le Token Manager…
 Open Transition Wizard…
 Ouvrir l’assistant de transition…
 
+Weak SSH key used: {}
+Clé SSH faible utilisée ({})
+
+Legacy Crypto
+Chiffrement ancien
+
+Transition Wizard
+Assistant de transition
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+Ouvrez l’assistant de transition vers la cryptographie post-quantique d’Olo Doctor pour générer une clé Ed25519 de remplacement.
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Gérez ses comptes et son service dans sa fenêtre. Synchroniser depuis le bureau… y apporte les vôtres.
 
@@ -17794,6 +17806,45 @@ Rex
 
 Rex Server
 Serveur Rex
+
+Weak SSH host key on {}
+Clé d’hôte SSH faible sur {}
+
+Legacy Rex helper on {}
+Ancienne version de l’utilitaire Rex sur {}
+
+Weak SSH key used for {}
+Clé SSH faible utilisée pour {}
+
+Weak SSH encryption on {}
+Chiffrement SSH faible sur {}
+
+Classical SSH encryption on {}
+Chiffrement SSH classique sur {}
+
+128-bit SSH cipher on {}
+Chiffrement SSH à 128 bits sur {}
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+Ce serveur s’identifie avec une ancienne clé d’hôte {}. La connexion n’a pas été bloquée.
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+Vous vous êtes connecté avec une ancienne clé {}. La connexion n’a pas été bloquée.
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+Vous vous êtes connecté à {} avec une ancienne clé {}. La connexion n’a pas été bloquée.
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+La connexion utilise QUIC classique, car l’utilitaire de cet hôte n’a pas encore été mis à jour pour utiliser ML-KEM-1024 / ML-DSA-87. La connexion n’a pas été bloquée.
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+La connexion utilise le mécanisme classique {} et {} à 128 bits, car cet hôte ne prend pas encore en charge le mécanisme post-quantique ML-KEM ni les chiffrements à 256 bits. La connexion n’a pas été bloquée.
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+La connexion utilise {} au lieu du mécanisme post-quantique ML-KEM, qui nécessite OpenSSH 9.9 ou une version ultérieure sur l’hôte distant. La connexion n’a pas été bloquée.
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+La connexion utilise {}, car cet hôte n’a pas négocié de chiffrement à 256 bits. La connexion n’a pas été bloquée.
 
 Rex Server on {}
 Serveur Rex sur {}
@@ -24671,6 +24722,9 @@ Chien de garde
 
 Weak Password
 Mot de passe faible
+
+Signed in with a legacy {} key. Your connection was not blocked.
+Vous vous êtes connecté avec une ancienne clé {}. La connexion n’a pas été bloquée.
 
 Weather
 Weather

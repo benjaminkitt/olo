@@ -12100,6 +12100,18 @@ Open Token Manager…
 Open Transition Wizard…
 開啟移轉輔助程式…
 
+Weak SSH key used: {}
+使用了弱式 SSH 金鑰（{}）
+
+Legacy Crypto
+舊式加密
+
+Transition Wizard
+移轉輔助程式
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+請開啟 Olo Doctor 的後量子密碼移轉輔助程式，產生替代用的 Ed25519 金鑰。
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 在它的視窗中管理帳號和服務。那裡的「從桌面同步…」可把您的帳號移過去。
 
@@ -17682,6 +17694,45 @@ Rex
 
 Rex Server
 Rex 伺服器
+
+Weak SSH host key on {}
+{} 的 SSH 主機金鑰強度不足
+
+Legacy Rex helper on {}
+{} 上的 Rex 輔助程式版本較舊
+
+Weak SSH key used for {}
+連接 {} 時使用了弱式 SSH 金鑰
+
+Weak SSH encryption on {}
+{} 的 SSH 加密強度不足
+
+Classical SSH encryption on {}
+{} 使用傳統 SSH 加密
+
+128-bit SSH cipher on {}
+{} 使用 128 位元 SSH 加密
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+此伺服器使用舊式 {} 主機金鑰表明身分。連線未受阻擋。
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+已使用舊式 {} 金鑰登入。連線未受阻擋。
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+已使用舊式 {1} 金鑰登入 {0}。連線未受阻擋。
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+此主機上的輔助程式尚未升級至 ML-KEM-1024 / ML-DSA-87，因此使用傳統 QUIC 建立連線。連線未受阻擋。
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+此主機尚不支援後量子 ML-KEM 或 256 位元加密演算法，因此連線使用傳統的 {} 和 128 位元 {}。連線未受阻擋。
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+連線使用 {} 而非後量子 ML-KEM。若要使用 ML-KEM，遠端主機需要安裝 OpenSSH 9.9 或更新版本。連線未受阻擋。
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+此主機未協商使用 256 位元加密演算法，因此連線使用 {}。連線未受阻擋。
 
 Rex Server on {}
 {} 上的 Rex 伺服器
@@ -24531,6 +24582,9 @@ Watchdog
 
 Weak Password
 弱密碼
+
+Signed in with a legacy {} key. Your connection was not blocked.
+已使用舊式 {} 金鑰登入。連線未受阻擋。
 
 Weather
 Weather

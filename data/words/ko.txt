@@ -12100,6 +12100,18 @@ Token Manager 열기…
 Open Transition Wizard…
 전환 도우미 열기…
 
+Weak SSH key used: {}
+약한 SSH 키를 사용했습니다({})
+
+Legacy Crypto
+기존 암호화
+
+Transition Wizard
+전환 도우미
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+Olo Doctor에서 양자 내성 암호 전환 도우미를 열어 교체할 Ed25519 키를 생성하세요.
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 계정과 서비스는 해당 창에서 관리하세요. 그곳의 데스크톱에서 동기화…로 내 계정을 옮길 수 있습니다.
 
@@ -17682,6 +17694,45 @@ Rex
 
 Rex Server
 Rex 서버
+
+Weak SSH host key on {}
+{}의 약한 SSH 호스트 키
+
+Legacy Rex helper on {}
+{}의 이전 버전 Rex 도우미
+
+Weak SSH key used for {}
+{}에 약한 SSH 키를 사용했습니다
+
+Weak SSH encryption on {}
+{}의 약한 SSH 암호화
+
+Classical SSH encryption on {}
+{}의 기존 SSH 암호화
+
+128-bit SSH cipher on {}
+{}의 128비트 SSH 암호
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+이 서버는 기존 {} 호스트 키로 자신을 식별합니다. 연결은 차단되지 않았습니다.
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+기존 {} 키로 로그인했습니다. 연결은 차단되지 않았습니다.
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+{}에 기존 {} 키로 로그인했습니다. 연결은 차단되지 않았습니다.
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+이 호스트의 도우미가 아직 ML-KEM-1024 / ML-DSA-87을 사용하도록 업데이트되지 않아 기존 QUIC로 연결했습니다. 연결은 차단되지 않았습니다.
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+이 호스트가 아직 양자 내성 ML-KEM이나 256비트 암호를 지원하지 않아 기존 {} 및 128비트 {} 방식으로 연결했습니다. 연결은 차단되지 않았습니다.
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+양자 내성 ML-KEM 대신 {} 방식으로 연결했습니다. ML-KEM을 사용하려면 원격 호스트에 OpenSSH 9.9 이상이 필요합니다. 연결은 차단되지 않았습니다.
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+이 호스트와 256비트 암호 사용에 합의하지 못해 {} 방식으로 연결했습니다. 연결은 차단되지 않았습니다.
 
 Rex Server on {}
 {}의 Rex 서버
@@ -24531,6 +24582,9 @@ Watchdog
 
 Weak Password
 약한 암호
+
+Signed in with a legacy {} key. Your connection was not blocked.
+기존 {} 키로 로그인했습니다. 연결은 차단되지 않았습니다.
 
 Weather
 Weather

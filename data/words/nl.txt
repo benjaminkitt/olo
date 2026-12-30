@@ -12195,6 +12195,18 @@ Token Manager openen…
 Open Transition Wizard…
 Overgangsassistent openen…
 
+Weak SSH key used: {}
+Zwakke SSH-sleutel gebruikt ({})
+
+Legacy Crypto
+Verouderde crypto
+
+Transition Wizard
+Overgangsassistent
+
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
+Open de overgangsassistent voor postkwantumcryptografie in Olo Doctor om een vervangende Ed25519-sleutel te maken.
+
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Beheer zijn accounts en dienst in zijn venster. Synchroniseren vanaf desktop… daar brengt de jouwe over.
 
@@ -17794,6 +17806,45 @@ Rex
 
 Rex Server
 Rex-server
+
+Weak SSH host key on {}
+Zwakke SSH-hostsleutel op {}
+
+Legacy Rex helper on {}
+Verouderd Rex-hulpprogramma op {}
+
+Weak SSH key used for {}
+Zwakke SSH-sleutel gebruikt voor {}
+
+Weak SSH encryption on {}
+Zwakke SSH-versleuteling op {}
+
+Classical SSH encryption on {}
+Klassieke SSH-versleuteling op {}
+
+128-bit SSH cipher on {}
+128-bits SSH-versleuteling op {}
+
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+Deze server identificeert zich met een verouderde hostsleutel ({}). De verbinding is niet geblokkeerd.
+
+Authenticated with a legacy {} key. Your connection was not blocked.
+U hebt zich aangemeld met een verouderde sleutel ({}). De verbinding is niet geblokkeerd.
+
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+U hebt zich bij {} aangemeld met een verouderde sleutel ({}). De verbinding is niet geblokkeerd.
+
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+De verbinding gebruikt klassiek QUIC omdat het hulpprogramma op deze host nog geen update naar ML-KEM-1024 / ML-DSA-87 heeft gehad. De verbinding is niet geblokkeerd.
+
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+De verbinding gebruikt de klassieke methode {} en 128-bits {} omdat deze host postkwantum-ML-KEM en 256-bits versleuteling nog niet ondersteunt. De verbinding is niet geblokkeerd.
+
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+De verbinding gebruikt {} in plaats van postkwantum-ML-KEM. Daarvoor is OpenSSH 9.9 of hoger nodig op de externe host. De verbinding is niet geblokkeerd.
+
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
+De verbinding gebruikt {} omdat met deze host geen 256-bits versleuteling is overeengekomen. De verbinding is niet geblokkeerd.
 
 Rex Server on {}
 Rex-server op {}
@@ -24671,6 +24722,9 @@ Procesbewaking
 
 Weak Password
 Zwak wachtwoord
+
+Signed in with a legacy {} key. Your connection was not blocked.
+U hebt zich aangemeld met een verouderde sleutel ({}). De verbinding is niet geblokkeerd.
 
 Weather
 Weather

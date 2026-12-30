@@ -4031,6 +4031,10 @@ Manage Host…
 Manage Rex Server…
 Open Token Manager…
 Open Transition Wizard…
+Weak SSH key used: {}
+Legacy Crypto
+Transition Wizard
+Open Olo Doctor’s Post-Quantum Transition Wizard to generate an Ed25519 replacement.
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Managed policy keeps PostQuantumKeyAgreementEnabled on for Chrome/Chromium.
 Manage…
@@ -5892,6 +5896,19 @@ Reward Program
 Rewriting index.db…
 Rex
 Rex Server
+Weak SSH host key on {}
+Legacy Rex helper on {}
+Weak SSH key used for {}
+Weak SSH encryption on {}
+Classical SSH encryption on {}
+128-bit SSH cipher on {}
+This server identifies itself with a legacy {} host key. Your connection was not blocked.
+Authenticated with a legacy {} key. Your connection was not blocked.
+Authenticated to {} with a legacy {} key. Your connection was not blocked.
+Connected over classical QUIC because this host’s helper has not been upgraded to ML-KEM-1024 / ML-DSA-87 yet. Your connection was not blocked.
+Connected using classical {} and 128-bit {} because this host does not yet support post-quantum ML-KEM or 256-bit ciphers. Your connection was not blocked.
+Connected using {} instead of post-quantum ML-KEM (requires OpenSSH 9.9+ on the remote host). Your connection was not blocked.
+Connected using {} because this host did not negotiate a 256-bit cipher. Your connection was not blocked.
 Rex Server on {}
 Rex Server…
 Rex and Olo on this host.
@@ -8175,6 +8192,7 @@ Watch for stuck processes, leaks and memory hogs
 Watch this project’s agents here. Name a screen below to start your own.
 Watchdog
 Weak Password
+Signed in with a legacy {} key. Your connection was not blocked.
 Weather
 Weather: Next Days
 Weather: Next Hours
