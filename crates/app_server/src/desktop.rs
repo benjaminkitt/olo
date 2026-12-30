@@ -4548,6 +4548,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let shown_there = self.showing(to) == to_index;
         let focused = self.focused_window();
         let mut front = None;
+        let mut arriving = Vec::new();
         // Bottom first (the space's, then the parked), so they stack there
         // as they did.
         for w in windows {
@@ -4561,7 +4562,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                     self.space.map_element(w.clone(), w.meta().saved_location.get(), false);
                     self.sight_changed = true;
                 }
-                self.move_to_output(w, from, to, home);
+                let together = (shown_there && !minimized && windows.len() > 1).then_some(&mut arriving);
+                self.move_to_output_with(w, from, to, home, together);
             }
             let mapped = self.space.element_location(w).is_some();
             self.sight_changed |= w.meta().workspace.replace(Some(to_index)) != Some(to_index);
@@ -4578,6 +4580,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 w.meta().minimized.set(minimized);
             }
         }
+        self.fit_arriving(&arriving);
         match front {
             // (Not one that takes no keyboard as it is placed, `quiet`: a
             // window of an act not raised yet, moved where it was launched
@@ -4851,7 +4854,11 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     pub(crate) fn set_output_scale(&self, output: &Output, scale: f64, transform: Option<smithay::utils::Transform>) {
         let previous = output.current_scale().fractional_scale();
+        let shrinking = if previous < scale && transform.is_none_or(|turn| turn == output.current_transform()) { self.space.output_geometry(output) } else { None };
         output.change_current_state(None, transform, Some(Scale::Fractional(scale)), None);
+        if let Some(before) = shrinking {
+            self.keep_frames_before_scaling(output, before);
+        }
         // Changing scale in place leaves the same displays connected.
         if previous != scale {
             self.check_window_names();

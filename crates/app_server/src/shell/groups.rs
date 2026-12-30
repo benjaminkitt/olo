@@ -197,6 +197,11 @@ impl Groups {
         self.list.iter().find(|(_, g)| g.contains(w)).map(|(n, _)| *n)
     }
 
+    /// Each tab's window id and the number of the group whose frame it shares.
+    pub(crate) fn tab_groups(&self) -> impl Iterator<Item = (u64, u64)> {
+        self.list.iter().flat_map(|(number, group)| group.iter().map(move |window| (window.id(), *number)))
+    }
+
     /// The windows in `w`'s group, back to front (none if it is in none).
     pub fn mates(&self, w: &WindowElement) -> Vec<WindowElement> {
         self.list.iter().find(|(_, g)| g.contains(w)).map(|(_, g)| g.clone()).unwrap_or_default()

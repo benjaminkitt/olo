@@ -96,7 +96,7 @@ use tiny_skia::Pixmap;
 use super::{
     WindowElement,
     autotile::{BuiltAs, Node},
-    tiling::{Part, Placed},
+    tiling::{ArrangedPart, Placed},
     wm::{PreZoom, ZoomedFrom},
 };
 use crate::{
@@ -485,7 +485,7 @@ struct Arranged {
     frame: Rect,
     tile: Option<Tile>,
     /// The part its tile's edges were dragged to.
-    part: Option<Part>,
+    part: Option<ArrangedPart>,
     /// Zoomed, and where it unzooms to (a tile's frame; none: its own).
     zoomed: bool,
     zoomed_from: Option<Rect>,
@@ -1055,7 +1055,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         Some(Arranged {
             frame: goal.map_or_else(|| self.space.element_geometry(window), |(to, _)| Some(to))?,
             tile: Self::tiled(window),
-            part: Self::custom_part(window),
+            part: Self::arranged_part(window),
             zoomed: self.is_zoomed(window) || goal.is_some_and(|(_, zoom)| zoom),
             zoomed_from: window.user_data().get::<ZoomedFrom>().and_then(|z| *z.0.borrow()),
         })
@@ -1063,8 +1063,7 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// `window` arranged as `a` says, gliding there.
     fn snap_arrange(&mut self, window: &WindowElement, a: &Arranged) {
-        Self::set_tiled(window, a.tile);
-        Self::set_part(window, a.part);
+        Self::restore_tile(window, a.tile, a.part);
         window.user_data().insert_if_missing(ZoomedFrom::default);
         *window.user_data().get::<ZoomedFrom>().unwrap().0.borrow_mut() = a.zoomed_from;
         self.snap_put(window, a.frame);

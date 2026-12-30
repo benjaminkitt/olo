@@ -317,6 +317,11 @@ fn on_layers<'a>(layers: &'a [PlacedLayer], order: &'a [Layer]) -> impl Iterator
     order.iter().flat_map(move |plane| layers.iter().filter_map(move |(kind, layer, at)| (kind == plane).then_some((layer, at))))
 }
 
+fn with_menu_shadow(bbox: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+    let reach = crate::shell::shadow::REACH;
+    Rectangle::new(bbox.loc - Point::from((reach, reach)), bbox.size + Size::from((2 * reach, 2 * reach)))
+}
+
 /// The layer surfaces and windows, front first, as smithay's
 /// `space_render_elements` draws them but for the layer surfaces' menus
 /// (`shell::layer_menus`): over the windows and the whole Top layer
@@ -400,15 +405,10 @@ where
         };
         for w in space.elements().rev() {
             let (Some(bbox), Some(at)) = (space.element_bbox(w), space.element_location(w)) else { continue };
-            // (Its menus' shadows reach past it: a menu at a display's edge
-            // throws one onto the display beside it: Astra's review,
-            // 2026-11-29.)
-            let reach = crate::shell::shadow::REACH;
-            let bbox = Rectangle::new(bbox.loc - Point::from((reach, reach)), bbox.size + Size::from((2 * reach, 2 * reach)));
             // Behind the window Focus shows (`shell::modes`), or filling
             // a display (drawn by that one).
             // (Kept to another display: not drawn on this one.)
-            if !region.overlaps(bbox) || w.meta().covered.get() || w.meta().fullscreen.get() && slide.is_none() || w.kept_to().is_some_and(|c| !c.overlaps(region)) {
+            if !region.overlaps(with_menu_shadow(bbox)) || w.meta().covered.get() || w.meta().fullscreen.get() && slide.is_none() || w.kept_to().is_some_and(|c| !c.overlaps(region)) {
                 // The window in hand not drawn here (a Scrolling column
                 // kept to the display it came from, one on its way
                 // elsewhere): its outline still where it is in the stack,
@@ -794,9 +794,13 @@ where
         let mut front = Vec::new();
         let mut menus = Vec::new();
         if let Some(region) = space.output_geometry(output) {
-            for w in crate::shell::in_front_of_fullscreen(space, output, &window) {
-                let Some(at) = space.element_location(&w) else { continue };
-                let location = (at - SpaceElement::geometry(&w).loc - region.loc).to_physical_precise_round(scale);
+            for w in crate::shell::above_fullscreen(space, &window) {
+                let Some(bbox) = space.element_bbox(w) else { continue };
+                if !region.overlaps(with_menu_shadow(bbox)) {
+                    continue;
+                }
+                let Some(at) = space.element_location(w) else { continue };
+                let location = (at - SpaceElement::geometry(w).loc - region.loc).to_physical_precise_round(scale);
                 let menu: Vec<WindowRenderElement<R>> = w.menu_elements(renderer, location, scale, 1.0);
                 menus.extend(menu.into_iter().map(|e| OutputRenderElements::Window(Wrap::from(e))));
                 let parts: Vec<WindowRenderElement<R>> = w.render_parts(renderer, location, scale, w.opacity(), false);

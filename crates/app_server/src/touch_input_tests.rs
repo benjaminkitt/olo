@@ -735,6 +735,19 @@ impl Window {
     }
 
     fn open_as(rig: &mut Rig, n: i32, wants_touch: bool, frame: bool, state: ClientState) -> Self {
+        let (window, mapped) = Self::mapped(rig, n, wants_touch, frame, state);
+        // The fixture has two outputs. Further windows share those panels.
+        let n = n % 2;
+        rig.state.space.map_element(mapped, (n * WIDTH, 0), false);
+        let center = (f64::from(n * WIDTH + WIDTH / 2), f64::from(HEIGHT / 2)).into();
+        let target = rig.state.surface_under(center);
+        assert!(matches!(&target, Some((PointerFocusTarget::WlSurface(_), _))), "the drawn client takes input on panel {n}: {target:?}");
+        assert_eq!(rig.state.takes_touch(&target), wants_touch);
+        window
+    }
+
+    /// Leave the window where app_server placed it, including on reload.
+    fn mapped(rig: &mut Rig, n: i32, wants_touch: bool, frame: bool, state: ClientState) -> (Self, crate::shell::WindowElement) {
         let (server, peer) = UnixStream::pair().unwrap();
         rig.state.display_handle.insert_client(server, std::sync::Arc::new(state)).unwrap();
         let connection = Connection::from_socket(peer).unwrap();
@@ -764,14 +777,7 @@ impl Window {
             }
             assert!(Instant::now() < deadline, "hit the hang guard waiting for the Wayland surface to map");
         };
-        // The fixture has two outputs. Further windows share those panels.
-        let n = n % 2;
-        rig.state.space.map_element(mapped, (n * WIDTH, 0), false);
-        let center = (f64::from(n * WIDTH + WIDTH / 2), f64::from(HEIGHT / 2)).into();
-        let target = rig.state.surface_under(center);
-        assert!(matches!(&target, Some((PointerFocusTarget::WlSurface(_), _))), "the drawn client takes input on panel {n}: {target:?}");
-        assert_eq!(rig.state.takes_touch(&target), wants_touch);
-        window
+        (window, mapped)
     }
 
     fn roundtrip(rig: &mut Rig, connection: &Connection, queue: &mut EventQueue<Client>, client: &mut Client) {
@@ -1055,7 +1061,9 @@ impl Window {
     }
 
     pub(crate) fn accept_close(&mut self, rig: &mut Rig) {
-        self.client.decoration.take().unwrap().destroy();
+        if let Some(decoration) = self.client.decoration.take() {
+            decoration.destroy();
+        }
         self._toplevel.destroy();
         self._xdg.destroy();
         self.sync(rig);
@@ -1223,6 +1231,12 @@ impl KeyboardLayer {
     }
 
     fn before_first_buffer(rig: &mut Rig, namespace: &str, keyboard: zwlr_layer_surface_v1::KeyboardInteractivity) -> Self {
+        let bar = Self::uncommitted(rig, namespace, keyboard);
+        bar._surface.commit();
+        bar
+    }
+
+    fn uncommitted(rig: &mut Rig, namespace: &str, keyboard: zwlr_layer_surface_v1::KeyboardInteractivity) -> Self {
         let (server, peer) = UnixStream::pair().unwrap();
         rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
         let connection = Connection::from_socket(peer).unwrap();
@@ -1236,7 +1250,6 @@ impl KeyboardLayer {
         use zwlr_layer_surface_v1::Anchor;
         layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
         layer.set_keyboard_interactivity(keyboard);
-        surface.commit();
         Self { connection, queue, client, _surface: surface, layer }
     }
 
@@ -1324,6 +1337,8 @@ fn a_menu_returns_to_the_window_if_its_layer_gave_up_the_keyboard() {
             layer.sync(&mut rig);
             layer.sync(&mut rig);
             assert!(matches!(keyboard.current_focus(), Some(crate::focus::KeyboardFocusTarget::Popup(_))));
+            let (Reply::Windows { windows }, _) = rig.ask(&Request::ListWindows) else { panic!("no window list") };
+            assert!(windows.iter().all(|w| !w.focused), "a layer menu belongs to no listed window");
             if hide {
                 layer.client.layer_hidden = true;
                 layer._surface.attach(None, 0, 0);
@@ -1472,6 +1487,105 @@ fn a_covered_layer_waits_for_its_next_frame_until_a_strip_shows() {
         frame(&mut rig, 2096);
         app.sync(&mut rig);
         assert_eq!(app.client.layer_frames, 3);
+    });
+}
+
+#[test]
+fn a_window_shrunk_by_the_scale_gets_its_own_frame_back() {
+    isolated("input_handler::touch_input_tests::a_window_shrunk_by_the_scale_gets_its_own_frame_back", || {
+        let mut rig = Rig::start();
+        rig.state.plug_display("DSI-2", false).unwrap();
+        let mut app = Window::on_panel(&mut rig, 0, false);
+        let window = rig.state.all_windows().pop().unwrap();
+        let id = window.id();
+        let place = |x, y, width, height| Request::Place { id, frame: olo_protocol::Frame { x, y, width, height } };
+        let scale = |value| Request::ConfigureOutput { name: "DSI-1".into(), config: olo_protocol::OutputConfig { scale: Some(value), ..Default::default() } };
+        let drawn = |rig: &mut Rig, app: &mut Window| {
+            rig.state.glide_finish(&window);
+            app.follow_sizes(rig);
+            rig.state.space.element_geometry(&window).unwrap()
+        };
+        rig.request_ok(place(76, 62, 540, 384));
+        let own = drawn(&mut rig, &mut app);
+        assert_eq!((own.size.w, own.size.h), (540, 384));
+        rig.request_ok(scale(2.0));
+        assert_eq!(drawn(&mut rig, &mut app), rig.state.space.output_geometry(&rig.panels[0]).unwrap());
+        rig.request_ok(scale(1.0));
+        assert_eq!(drawn(&mut rig, &mut app), own, "the window kept its temporary size");
+
+        // tsession changes the default between steps, clearing any
+        // connector override. Give back as much room as each step allows.
+        for next in [1.5, 2.0, 1.5, 1.0] {
+            let mut settings = rig.state.settings.clone();
+            settings.display.scale = next;
+            for config in settings.display.outputs.values_mut() {
+                config.scale = None;
+            }
+            rig.state.set_settings(settings);
+            let visible = drawn(&mut rig, &mut app);
+            let screen = rig.state.space.output_geometry(&rig.panels[0]).unwrap();
+            assert_eq!(visible, if next == 1.0 { own } else { screen }, "scale {next}");
+        }
+
+        // A second change can reach app_server before the first configure
+        // reaches the client.
+        rig.request_ok(scale(2.0));
+        rig.request_ok(scale(1.0));
+        assert_eq!(drawn(&mut rig, &mut app), own);
+
+        rig.request_ok(scale(2.0));
+        drawn(&mut rig, &mut app);
+        rig.request_ok(place(12, 20, 260, 190));
+        let chosen = drawn(&mut rig, &mut app);
+        rig.request_ok(scale(1.0));
+        assert_eq!(drawn(&mut rig, &mut app), chosen, "Place supersedes the old frame");
+
+        rig.request_ok(place(76, 62, 540, 384));
+        drawn(&mut rig, &mut app);
+        rig.request_ok(scale(2.0));
+        drawn(&mut rig, &mut app);
+        rig.request_ok(Request::RunShortcut { id: "tile-left".into(), window: Some(id), output: None });
+        drawn(&mut rig, &mut app);
+        rig.request_ok(scale(1.0));
+        let tile = drawn(&mut rig, &mut app);
+        let area = rig.state.tile_area(&rig.panels[0]).unwrap();
+        assert_eq!(tile.loc, area.loc);
+        assert_eq!(tile.size.h, area.size.h);
+        assert!(tile.size.w <= area.size.w / 2, "the old frame overrode the tile");
+
+        // A program choosing a smaller content size needs no Place.
+        rig.request_ok(place(76, 62, 540, 384));
+        drawn(&mut rig, &mut app);
+        rig.request_ok(scale(2.0));
+        drawn(&mut rig, &mut app);
+        app.resize(&mut rig, 245, 170);
+        rig.request_ok(scale(1.0));
+        let own = drawn(&mut rig, &mut app);
+        assert_eq!((own.size.w, own.size.h), (245, 170));
+        assert_ne!(app.told(&mut rig).0, Some((540, 384)));
+    });
+}
+
+#[test]
+fn a_window_sent_to_another_display_stays_there_when_the_scale_returns() {
+    isolated("input_handler::touch_input_tests::a_window_sent_to_another_display_stays_there_when_the_scale_returns", || {
+        let mut rig = Rig::start();
+        let mut app = Window::on_panel(&mut rig, 0, false);
+        let window = rig.state.all_windows().pop().unwrap();
+        let id = window.id();
+        let scale = |value| Request::ConfigureOutput { name: "DSI-1".into(), config: olo_protocol::OutputConfig { scale: Some(value), ..Default::default() } };
+        rig.request_ok(Request::Place { id, frame: olo_protocol::Frame { x: 30, y: 30, width: 500, height: 350 } });
+        app.follow_sizes(&mut rig);
+        rig.request_ok(scale(2.0));
+        app.follow_sizes(&mut rig);
+        rig.request_ok(Request::MoveToWorkspace { id, index: 0, output: Some("DSI-2".into()) });
+        app.follow_sizes(&mut rig);
+        let kept = rig.state.space.element_geometry(&window).unwrap();
+        assert!(rig.state.space.output_geometry(&rig.panels[1]).unwrap().contains_rect(kept));
+        rig.request_ok(scale(1.0));
+        app.follow_sizes(&mut rig);
+        assert_eq!(rig.state.window_output(&window).as_ref(), Some(&rig.panels[1]));
+        assert_eq!(rig.state.space.element_geometry(&window).unwrap().size, kept.size);
     });
 }
 
@@ -2689,6 +2803,96 @@ fn a_window_whose_app_asks_for_a_frame_while_away_comes_back_framed() {
         app.sync(&mut rig);
         assert!(window.has_ssd(), "its app asked for Olo's frame while it was away, and it came back with none");
     });
+}
+
+/// Arrange moves only the windows it names. The third window fills the
+/// same display independently of the pair, even after the margins change.
+#[test]
+fn independent_arrangements_keep_their_shared_edges_when_the_area_shrinks() {
+    use crate::shell::WindowElement;
+    fn open(rig: &mut Rig, reload: bool) -> ([Window; 3], [WindowElement; 3]) {
+        let mut apps = [0, 2, 4].map(|n| if reload { Window::mapped(rig, n, false, false, ClientState::default()).0 } else { Window::on_panel(rig, n, false) });
+        for (app, width) in apps.iter_mut().zip([360, 200, 1]) {
+            app._toplevel.set_min_size(width, 80);
+            app._surface.commit();
+            app.follow_sizes(rig);
+        }
+        let windows = [0, 2, 4].map(|n| rig.state.all_windows().into_iter().find(|w| w.app_id() == format!("olo.test.touch-{n}")).unwrap());
+        (apps, windows)
+    }
+    #[track_caller]
+    fn check(rig: &mut Rig, apps: &mut [Window; 3], windows: &[WindowElement; 3], panel: usize) {
+        for (window, app) in windows.iter().zip(apps) {
+            rig.state.glide_finish(window);
+            app.follow_sizes(rig);
+        }
+        let area = rig.state.tile_area(&rig.panels[panel]).unwrap();
+        let [left, right, whole] = windows.each_ref().map(|w| rig.state.space.element_geometry(w).unwrap());
+        assert_eq!(whole, area);
+        assert_eq!(left.loc, area.loc);
+        assert!(left.size.w >= 360 && right.size.w >= 200);
+        assert_eq!(left.loc.x + left.size.w, right.loc.x, "{left:?} and {right:?}");
+        assert_eq!(right.loc.x + right.size.w, area.loc.x + area.size.w);
+    }
+    crate::test_panels::isolated_with_env(
+        "input_handler::touch_input_tests::independent_arrangements_keep_their_shared_edges_when_the_area_shrinks",
+        &[("WAYLAND_DISPLAY", "wayland-arrange")],
+        || {
+            let mut rig = Rig::start();
+            rig.state.settings.tiling.gap = 0;
+            rig.state.settings.tiling.margin = 0;
+            let (mut apps, windows) = open(&mut rig, false);
+            let place = |i: usize, x, w| olo_protocol::Placement { id: windows[i].id(), x, y: 0.0, w, h: 1.0 };
+            rig.request_ok(Request::Activate { id: windows[0].id() });
+            rig.request_ok(Request::Arrange { windows: vec![place(0, 0.0, 0.5), place(1, 0.5, 0.5)] });
+            rig.request_ok(Request::Arrange { windows: vec![place(2, 0.0, 1.0)] });
+            check(&mut rig, &mut apps, &windows, 0);
+            // A panel reserves room on its first commit, then folds away.
+            use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity};
+            let mut panel = KeyboardLayer::uncommitted(&mut rig, "test-panel", KeyboardInteractivity::None);
+            panel.layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left);
+            panel.layer.set_size(40, 0);
+            for width in [40, 0] {
+                panel.layer.set_exclusive_zone(width);
+                panel._surface.commit();
+                panel.sync(&mut rig);
+                panel.sync(&mut rig);
+                assert_eq!(rig.state.tile_area(&rig.panels[0]).unwrap().size.w, WIDTH - width);
+                check(&mut rig, &mut apps, &windows, 0);
+            }
+            panel.layer.destroy();
+            panel._surface.destroy();
+            panel.sync(&mut rig);
+            rig.state.settings.tiling.margin = 20;
+            rig.state.tiling_space_changed();
+            check(&mut rig, &mut apps, &windows, 0);
+
+            // Take the right window out of the pair and put it back with Undo.
+            rig.request_ok(Request::Arrange { windows: vec![place(1, 0.0, 1.0)] });
+            rig.state.glide_finish(&windows[1]);
+            apps[1].follow_sizes(&mut rig);
+            assert_eq!(rig.state.space.element_geometry(&windows[1]), rig.state.tile_area(&rig.panels[0]));
+            rig.state.undo_window_arrangement();
+            check(&mut rig, &mut apps, &windows, 0);
+            // Keep the fixture's 1x panel at 1x on reconnect. At the default
+            // 2x the whole display is narrower than the left window alone.
+            rig.state.settings.display.config_mut(&crate::desktop::display_key(&rig.panels[0]), "DSI-1").scale = Some(1.0);
+            rig.state.plug_display("DSI-1", false).unwrap();
+            check(&mut rig, &mut apps, &windows, 1);
+            rig.state.plug_display("DSI-1", true).unwrap();
+            check(&mut rig, &mut apps, &windows, 0);
+
+            rig.state.save_layout();
+            for app in &mut apps {
+                app.accept_close(&mut rig);
+            }
+            rig.state.layout = crate::layout::load();
+            let (mut apps, windows) = open(&mut rig, true);
+            rig.state.settings.tiling.margin = 24;
+            rig.state.tiling_space_changed();
+            check(&mut rig, &mut apps, &windows, 0);
+        },
+    );
 }
 
 /// A window zoomed along one axis keeps its span as its app destroys
