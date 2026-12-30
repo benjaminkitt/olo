@@ -227,6 +227,12 @@ fn born(pid: i32) -> std::io::Result<Option<(i32, u64)>> {
     olo_protocol::program::born(pid)
 }
 
+fn zombie_parent(pid: i32, start: u64) -> std::io::Result<Option<i32>> {
+    #[cfg(test)]
+    began(pid)?;
+    olo_protocol::program::zombie_parent(pid, start)
+}
+
 /// What has the number of a process seen before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Now {
@@ -369,9 +375,9 @@ impl Saved {
         struct History {
             asked: Option<Asked>,
         }
-        let Ok(bytes) = std::fs::read(path) else { return Self::default() };
-        let state = serde_json::from_slice(&bytes).unwrap_or_default();
-        let asked = serde_json::from_slice::<History>(&bytes).ok().and_then(|h| h.asked);
+        let Ok(text) = olo_protocol::performance::read_regular(path) else { return Self::default() };
+        let state = serde_json::from_str(&text).unwrap_or_default();
+        let asked = serde_json::from_str::<History>(&text).ok().and_then(|h| h.asked);
         Self { state, asked }
     }
 
@@ -432,6 +438,9 @@ struct Supervisor {
     /// How many more looks go over every process for what an earlier limit
     /// left behind.
     sweeps: u32,
+    /// A change of limit missed one or more threads of these processes.
+    /// Retry only that process, and only while it has the same start time.
+    retry_limits: HashSet<(i32, u64)>,
     /// Hears of programs as they start, while a background option is on.
     starts: starts::Starts,
     /// The session's background group (`PerformanceSettings::background_memory`).
@@ -508,6 +517,7 @@ impl Supervisor {
             limit: Limit::default(),
             looks: 0,
             sweeps: 0,
+            retry_limits: HashSet::new(),
             group,
             power_budget: power_budget::Budget::new(),
             raised: HashMap::new(),
@@ -680,7 +690,8 @@ impl Supervisor {
         }
         self.taken_off = 0;
         if !self.limit.to.is_empty() || self.any_held() {
-            self.change_limit(self.limit.then(None, &self.kept.1, cores::online(), cores::plain()));
+            let (online, plain) = self.processors_for_release();
+            self.change_limit(self.limit.then(None, &self.kept.1, online, plain));
         }
         self.pay();
         let mut changed: Vec<(String, bool)> = Vec::new();
@@ -738,7 +749,7 @@ impl Supervisor {
         let (links, all) = links(&look);
         self.undo_started(&look, &links, all, &[]);
         if self.sweeps > 0 {
-            self.sweep(links.iter().map(|(&pid, &(_, start))| (pid, start)), &links);
+            self.sweep(links.iter().map(|(&pid, &(_, start))| (pid, start)), &links, all);
             // (A look that may have missed some doesn't count.)
             self.sweeps -= u32::from(all);
         }
@@ -1029,9 +1040,13 @@ impl Supervisor {
     /// that has such a record is left where it is, and so is one with a known
     /// program above it: it has been seen to by that program's record, or
     /// runs where it chose to. Returns those let go because of a name.
-    fn sweep(&mut self, procs: impl IntoIterator<Item = (i32, u64)>, links: &Links) -> Vec<Seen> {
+    fn sweep(&mut self, procs: impl IntoIterator<Item = (i32, u64)>, links: &Links, all: bool) -> Vec<Seen> {
         let mut back = Vec::new();
+        let retry = std::mem::take(&mut self.retry_limits);
         for (pid, start) in procs {
+            if self.sweeps == 0 && self.taken_off == 0 && !retry.contains(&(pid, start)) {
+                continue;
+            }
             // A build in front passes on its cores alone. If the build
             // ended before a look saw its child, the child may have since
             // acquired a scheduling record as a terminal's busy job.
@@ -1045,10 +1060,15 @@ impl Supervisor {
                 continue;
             }
             if self.taken_off == 0 && !self.limit.to.is_empty() {
-                self.limit.pass_on(pid);
+                if self.limit.pass_on(pid).failed > 0 {
+                    self.retry_limits.insert((pid, start));
+                }
             } else if self.release_unknown(pid, start) && self.taken_off > 0 {
                 back.push((pid as u32, start));
             }
+        }
+        if !all {
+            self.retry_limits.extend(retry.into_iter().filter(|(pid, _)| !links.contains_key(pid)));
         }
         back
     }
@@ -1085,6 +1105,9 @@ impl Supervisor {
 
     /// The limit is `next` now, and every record as it is seen with that.
     fn change_limit(&mut self, next: Limit) {
+        if self.limit.to != next.to {
+            self.retry_limits.clear();
+        }
         let let_go = self.owed.values_mut().map(|owed| &mut owed.did).chain(self.ended.values_mut().map(|ended| &mut ended.did));
         for did in self.lowered.values_mut().map(|l| &mut l.did).chain(let_go) {
             did.held.follow(&next);
@@ -1139,6 +1162,11 @@ impl Supervisor {
         look
     }
 
+    fn processors_for_release(&self) -> (Vec<usize>, Vec<usize>) {
+        let online = cores::online();
+        if online.is_empty() { (self.limit.online.clone(), self.limit.plain.clone()) } else { (online, cores::plain()) }
+    }
+
     /// The limit on background programs' cores as the settings and the
     /// processors are now.
     fn follow_limit(&mut self, settings: &PerformanceSettings) {
@@ -1146,11 +1174,23 @@ impl Supervisor {
         if !wanted && self.limit.to.is_empty() && !self.any_held() {
             return;
         }
-        let (online, plain, keep) = (cores::online(), cores::plain(), self.keep_core.load(Ordering::Relaxed));
-        if self.cores.is_empty() || online != self.limit.online || keep != self.kept.0 {
-            self.kept = (keep, if keep { cores::kept().unwrap_or_default() } else { Vec::new() });
-            self.cores = Cores::now(&self.kept.1);
-        }
+        let online = cores::online();
+        let (online, plain) = if online.is_empty() {
+            // A running machine has at least one online CPU. A failed
+            // read must neither lift a limit nor prevent turning it off.
+            if wanted {
+                return;
+            }
+            (self.limit.online.clone(), self.limit.plain.clone())
+        } else {
+            let keep = self.keep_core.load(Ordering::Relaxed);
+            if self.cores.is_empty() || online != self.limit.online || keep != self.kept.0 {
+                let (kept, cores) = Cores::for_online(&online, keep);
+                self.kept = (keep, kept);
+                self.cores = cores;
+            }
+            (online, cores::plain())
+        };
         let to = if wanted { self.cores.chosen(&settings.background_cores) } else { None };
         let next = self.limit.then(to, &self.kept.1, online, plain);
         let moved = next.to != self.limit.to;
@@ -1292,13 +1332,14 @@ impl Supervisor {
                 back.push((pid, start));
             }
         }
-        let (links, all) = if self.unsettled() || self.taken_off > 0 { links(look) } else { Default::default() };
+        let sweep = self.sweeps > 0 || self.taken_off > 0 || !self.retry_limits.is_empty();
+        let (links, all) = if self.unsettled() || sweep { links(look) } else { Default::default() };
         back.extend(self.undo_started(look, &links, all, &settings.background));
         // (After that, so that what a program started just before it was put
         // back is known as that one's.)
-        if self.sweeps > 0 || self.taken_off > 0 {
+        if sweep {
             let missed = look.passed.iter().chain(&look.unread).filter_map(|&pid| Some((pid, links.get(&pid)?.1)));
-            back.extend(self.sweep(others.into_iter().chain(missed), &links));
+            back.extend(self.sweep(others.into_iter().chain(missed), &links, all));
         }
         // (A look that may have missed some doesn't count.)
         if all {
@@ -1784,7 +1825,7 @@ impl Supervisor {
             let th = &settings.thresholds;
             for p in procs {
                 let Some(f) = self.followed.get(&p.pid) else { continue };
-                if p.state == 'Z' || settings.ignores(&p.name, &f.runs.command) {
+                if matches!(p.state, 'Z' | 'X') || settings.ignores(&p.name, &f.runs.command) {
                     continue;
                 }
                 let mut judged = Vec::new();
@@ -1833,22 +1874,22 @@ impl Supervisor {
     /// Judge each parent on its own turn. A zombie in a different
     /// slice can still count if its start tick and parent check out.
     fn zombie_parents(&mut self, look: &sample::Look, sampled: &HashMap<i32, &sample::Proc>, t: f64) -> HashMap<i32, (usize, f64)> {
-        for z in look.procs.iter().filter(|p| p.state == 'Z') {
+        for z in look.procs.iter().filter(|p| p.zombie()) {
             self.zombies.entry((z.pid, z.start)).or_insert(t);
         }
         let mut by_parent = HashMap::new();
         self.zombies.retain(|&(pid, start), since| {
             let parent = match sampled.get(&pid) {
-                Some(p) if p.start == start && p.state == 'Z' => p.ppid,
-                None if look.partial() && self.followed.get(&pid).is_some_and(|p| p.start == start) => match born(pid) {
-                    Ok(Some((parent, began))) if began == start => parent,
+                Some(p) if p.start == start && p.zombie() => p.ppid,
+                None if look.partial() && self.followed.get(&pid).is_some_and(|p| p.start == start) => match zombie_parent(pid, start) {
+                    Ok(Some(parent)) => parent,
                     // Keep the age, but don't count an unverified child.
                     Err(_) => return true,
                     _ => return false,
                 },
                 _ => return false,
             };
-            if sampled.get(&parent).is_some_and(|p| p.start <= start) {
+            if sampled.get(&parent).is_some_and(|p| p.start <= start && !matches!(p.state, 'Z' | 'X')) {
                 let (count, oldest) = by_parent.entry(parent).or_insert((0, 0.0_f64));
                 *count += 1;
                 *oldest = oldest.max(t - *since);
@@ -2463,7 +2504,12 @@ fn status(json: bool) -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     if !s.running {
-        println!("The supervisor is off (Preferences ▸ Performance, or olo-supervisor --on).");
+        let path = PerformanceSettings::path();
+        match PerformanceSettings::read_from(&path) {
+            Ok(settings) if settings.enabled => println!("The supervisor is enabled in Preferences ▸ Performance. It isn't running or hasn't reported its status yet."),
+            Ok(_) => println!("The supervisor is off (Preferences ▸ Performance, or olo-supervisor --on)."),
+            Err(e) => println!("The supervisor has no current report. Couldn't read {} ({e}).", path.display()),
+        }
         return std::process::ExitCode::SUCCESS;
     }
     println!("On. Memory: {:.0}% available, stalls {:.0}%.", s.memory_available, s.memory_stall);
@@ -3009,6 +3055,38 @@ mod look_tests {
     }
 
     #[test]
+    fn a_missing_online_cpu_list_keeps_the_active_limit_until_the_next_read() {
+        let dir = fixtures::scratch("olo-supervisor-topology-");
+        let setup = |child: &mut std::process::Command| {
+            child.env_clear().env("HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("OLO_SYS_DEVICES", dir.path());
+        };
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), setup).is_some() {
+            return;
+        }
+        let devices = std::path::PathBuf::from(std::env::var_os("OLO_SYS_DEVICES").unwrap());
+        let online = devices.join("system/cpu/online");
+        std::fs::create_dir_all(online.parent().unwrap()).unwrap();
+        std::fs::create_dir(devices.join("cpu_core")).unwrap();
+        std::fs::write(devices.join("cpu_core/cpus"), "0-1").unwrap();
+        std::fs::write(&online, "0-3").unwrap();
+        let mut sup = supervisor_under(12340, "", &devices.join("state.json"));
+        let settings = sup.settings.lock().unwrap().clone();
+        sup.follow_limit(&settings);
+        let before = sup.limit.to.clone();
+        assert!(!before.is_empty());
+        std::fs::remove_file(&online).unwrap();
+        sup.follow_limit(&settings);
+        assert_eq!(sup.limit.to, before);
+        std::fs::write(&online, "0-5").unwrap();
+        sup.follow_limit(&settings);
+        assert_eq!(sup.limit.online, [0, 1, 2, 3, 4, 5]);
+        std::fs::remove_file(&online).unwrap();
+        sup.follow_limit(&PerformanceSettings { background_limit: false, ..settings });
+        assert!(sup.limit.to.is_empty());
+        assert_eq!(sup.limit.online, [0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
     fn a_new_process_inherits_neither_history_nor_zombie_age() {
         let dir = fixtures::scratch("olo-supervisor-reuse-");
         // The supervisor opens its power budget under XDG_RUNTIME_DIR.
@@ -3033,6 +3111,7 @@ mod look_tests {
                 job: Default::default(),
                 start,
                 state,
+                threads: 1,
                 name: name.into(),
                 runs: Default::default(),
                 sample: detect::Sample { t, ..Default::default() },
@@ -3200,6 +3279,45 @@ mod look_tests {
     }
 
     #[test]
+    fn a_live_child_missed_on_the_next_scan_doesnt_count_as_a_zombie() {
+        with_urgent_process("a_live_child_missed_on_the_next_scan_doesnt_count_as_a_zombie", |state, parent| {
+            let mut child = test_pid::waiting();
+            let pid = child.id() as i32;
+            let (mut sup, alerts) = restart(state, parent.pid);
+            let mut settings = PerformanceSettings { priorities: false, watchdog: true, alerts: true, ..Default::default() };
+            let th = &mut settings.thresholds;
+            (th.zombie_least, th.zombie_count, th.zombie_minutes) = (1, 1, 0.5);
+            // A new leader after exec can have the same PID and start tick.
+            let gone = sample::Proc { pid, ppid: parent.pid, start: began(pid).unwrap().unwrap(), state: 'Z', ..parent.clone() };
+            sup.take_look(&settings, &partial([parent.clone(), gone]), 0.0);
+            sup.take_look(&settings, &partial([parent]), 30.0);
+            drop(child.stdin.take());
+            assert!(child.wait().unwrap().success());
+            assert!(alerts.try_recv().is_err());
+            assert!(SupervisorState::read_from(state).findings.is_empty());
+        });
+    }
+
+    #[test]
+    fn no_watchdog_alert_for_an_exited_parent() {
+        with_urgent_process("no_watchdog_alert_for_an_exited_parent", |state, parent| {
+            let (mut sup, alerts) = restart(state, parent.pid);
+            let mut settings = PerformanceSettings { priorities: false, watchdog: true, alerts: true, ..Default::default() };
+            let th = &mut settings.thresholds;
+            (th.zombie_least, th.zombie_count, th.zombie_minutes) = (1, 1, 0.5);
+            // The child's leader exits first. By the time its last thread
+            // has been dead for half a minute the parent has exited too.
+            for (t, status, threads) in [(0., 'S', 2), (30., 'S', 2), (31., 'S', 1), (61., 'Z', 1), (62., 'X', 1)] {
+                let p = sample::Proc { state: status, ..parent.clone() };
+                let gone = sample::Proc { pid: i32::MAX, ppid: parent.pid, state: 'Z', threads, ..parent.clone() };
+                sup.take_look(&settings, &partial([p, gone]), t);
+            }
+            assert!(alerts.try_recv().is_err());
+            assert!(SupervisorState::read_from(state).findings.is_empty());
+        });
+    }
+
+    #[test]
     fn partial_scan_keeps_findings_without_repeating_the_log_or_alert() {
         with_urgent_process("partial_scan_keeps_findings_without_repeating_the_log_or_alert", |state, p| {
             let (mut sup, alerts) = restart(state, p.pid);
@@ -3268,7 +3386,7 @@ mod look_tests {
         }
         let pid = std::process::id() as i32;
         let (name, start) = called(pid).unwrap().unwrap();
-        let p = sample::Proc { pid, ppid: 1, job: Default::default(), start, name, state: 'S', runs: Default::default(), sample: Default::default() };
+        let p = sample::Proc { pid, ppid: 1, job: Default::default(), start, name, state: 'S', threads: 1, runs: Default::default(), sample: Default::default() };
         check(&dir.path().join("state.json"), p);
     }
 
@@ -3285,6 +3403,23 @@ mod look_tests {
         sup.urgent = Box::new(move |f| send.send(f.start).unwrap());
         sup.adopt();
         (sup, alerts)
+    }
+
+    #[test]
+    fn restarting_supervisor_does_not_wait_for_a_writer_on_a_stray_pipe() {
+        with_urgent_process("restarting_supervisor_does_not_wait_for_a_writer_on_a_stray_pipe", |state, p| {
+            let name = std::ffi::CString::new(state.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: name is a terminated path in the private runtime folder.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            let state = state.to_owned();
+            let (send, done) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let (mut sup, _) = restart(&state, p.pid);
+                memory_pressure(&mut sup, &p, false);
+                send.send(SupervisorState::read_from(&state).urgent()).unwrap();
+            });
+            assert_eq!(done.recv_timeout(std::time::Duration::from_secs(4)).unwrap(), 1);
+        });
     }
 
     #[test]
