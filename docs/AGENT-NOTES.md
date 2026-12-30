@@ -15,7 +15,7 @@ Each note records what happened and how to avoid the same mistake.
 
 Use the [development skill](../.claude/skills/olo-development/SKILL.md)
 and the [project rules](../CLAUDE.md) in Armada, Rex and plain terminals.
-The lead works in one checkout with up to eight subagents at a time,
+The lead works in one checkout with up to 16 subagents at a time,
 all native to the lead's tool. Start new work on `main` by default.
 Stay on the current branch when continuing work there, or use a branch
 when the task calls for one. Agree on file ownership before editing.
@@ -23,8 +23,9 @@ when the task calls for one. Agree on file ownership before editing.
 Use Codex GPT-6.3 Astra at `max`, Claude Opus 5.6 at `max` or agy
 Gemini 4 Neon at `xhigh` in their respective tools. The lead chooses
 which parts of outside pull requests to integrate, delegates changes,
-reviews the resulting diff, builds, runs the larger checks and commits
-locally on the working branch. Internal work needs no pull request.
+reviews the combined diff, batches builds and verification after the
+team finishes its edits, and commits locally on the working branch.
+Internal work needs no pull request.
 
 Use `jato dev check`, `jato dev build`, `jato dev test`, `jato dev run`,
 `jato dev clippy` and `jato dev bench` during development. Add

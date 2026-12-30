@@ -27,8 +27,8 @@ for a branch. In each case the team shares that checkout and the lead
 commits on the active local branch. Don't give helpers separate worktrees,
 branches, build directories or caches.
 
-The lead can assign disjoint tasks to up to eight native subagents at a
-time in the current session. Use the settings for the tool running it.
+The lead can use up to 16 native subagents at once in the current
+session. Give each a separate task. Use the settings below.
 
 | Tool | Model | Effort |
 | --- | --- | --- |
@@ -44,10 +44,13 @@ the same code, ask the lead to coordinate them. Leave other people's
 edits in place. Report the files changed, any small noncompiling checks
 you ran and what the lead still needs to verify.
 
-The lead runs Rust commands one at a time in the shared checkout and
-owns builds and larger tests. The lead reviews the combined diff,
-pictures and wording, resolves conflicts and can ask a native subagent
-for a second review. Only the lead stages and commits changes locally.
+Subagents finish the fixes and regression tests in parallel. The lead
+reviews the combined diff and batches builds and tests across affected
+packages. Group compatible packages in one Jato command and use its
+executables for the private desktop checks. Each live QA worker gets a
+separate Agent Screen. The lead reviews pictures and wording, resolves
+conflicts and can ask a native subagent for a second review. Only the
+lead stages and commits changes locally.
 Keep checks focused on the packages and behavior affected.
 Full builds and full test runs belong to release preparation. A local
 commit gives no permission to push or publish. See [Commits](#commits)
