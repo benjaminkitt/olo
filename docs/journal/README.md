@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Armada keeps line 253 in view
+
+*12:04*
+
+When the notice clears, line 253 stays at the top. The extra room shows more of the following lines.
+
+![Armada keeps line 253 in view](2026-12-30/120400-armada-keeps-line-253-in-view.png)
+
+### Reading Armada history while a provider retries
+
+*12:04*
+
+The terminal is scrolled back to line 253. The retry notice takes up three rows above the text.
+
+![Reading Armada history while a provider retries](2026-12-30/120400-reading-armada-history-while-a-provider-retries.png)
+
 ### A right-click at the edge of an Activity row
 
 *11:59*

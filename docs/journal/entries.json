@@ -1935,4 +1935,6 @@
 ,{"time": "2026-12-30T11:59:23", "title": "Rex Activity before the spacing fix", "caption": "The last letter of “Waiting” sat against the right edge of the selection.", "image": "2026-12-30/115923-rex-activity-before-the-spacing-fix.png"}
 ,{"time": "2026-12-30T11:59:23", "title": "Rex Activity keeps space beside the status", "caption": "The selection extends past “Waiting” on the right. The icons, names and status stay aligned with the rows around them.", "image": "2026-12-30/115923-rex-activity-keeps-space-beside-the-status.png"}
 ,{"time": "2026-12-30T11:59:23", "title": "A right-click at the edge of an Activity row", "caption": "The entire highlighted row opens the menu for Checkout QA, including the space at the right edge.", "image": "2026-12-30/115923-a-right-click-at-the-edge-of-an-activity-row.png"}
+,{"time": "2026-12-30T12:04:00", "title": "Reading Armada history while a provider retries", "caption": "The terminal is scrolled back to line 253. The retry notice takes up three rows above the text.", "image": "2026-12-30/120400-reading-armada-history-while-a-provider-retries.png"}
+,{"time": "2026-12-30T12:04:00", "title": "Armada keeps line 253 in view", "caption": "When the notice clears, line 253 stays at the top. The extra room shows more of the following lines.", "image": "2026-12-30/120400-armada-keeps-line-253-in-view.png"}
 ]

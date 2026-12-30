@@ -14996,6 +14996,94 @@ mod tree_rows {
         window
     }
 
+    #[test]
+    fn clearing_a_banner_keeps_the_row_being_read_in_history() {
+        use olo_kit::{ScrollDelta, ScrollWheelEvent, TouchPhase};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = sidebar_with_a_host();
+        let (sent, resizes) = mpsc::channel();
+        ask(&window, move |app, cx| {
+            app.active_tree = Some("t".into());
+            app.trees = vec![crate::projects::test_host::project("t", "Amber", 1)];
+            app.agents = vec![agent("a", AgentState::Working)];
+            app.choose_agent("a".into());
+            app.tab = MainTab::Agent;
+            let resize: terminal_view::OnResize = Rc::new(move |c, r, _| sent.send((c, r)).unwrap());
+            app.terminal = cx.new_view(move |cx| {
+                let mut t = TerminalView::new(None, Some(resize));
+                t.empty(cx);
+                t
+            });
+            cx.invalidate();
+        });
+        olo_kit::lint::settle(&window);
+        let install = || {
+            ask(&window, |app, cx| {
+                let (cols, rows) = app.terminal.read(cx).grid().unwrap();
+                let mut vt = olo_rex_vt::GhosttyTerminal::new(cols, rows).unwrap();
+                let text: String = (0..300).map(|n| format!("line{n:03}\r\n")).collect();
+                vt.vt_write(text.as_bytes());
+                app.terminal.update(cx, |t, cx| t.install_agent(vt, Some("run"), cx));
+            });
+            olo_kit::lint::settle(&window);
+        };
+        let alert = |on| {
+            ask(&window, move |app, cx| {
+                app.agents[0].state = if on { AgentState::ProviderCapacity { provider: "anthropic".into(), retry_after_secs: Some(15), detail: "Busy".into() } } else { AgentState::Working };
+                cx.invalidate();
+            });
+            olo_kit::lint::settle(&window);
+        };
+        // A card over a live prompt can hide the first few rows of the
+        // emulator. Read the numbered line at the top of the visible well.
+        let first = || {
+            olo_kit::lint::settle(&window);
+            let y = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Terminal").unwrap().y;
+            ask(&window, move |app, cx| {
+                let t = app.terminal.read(cx);
+                let line = t.painted_line().strip_prefix("line").unwrap().parse::<i32>().unwrap();
+                let (top, step) = t.row_grid(cx.scale_factor());
+                let start = f32::from(t.cell_middle(0, 0).y);
+                line + ((y + top + step / 2.0 - start) / step).round() as i32
+            })
+        };
+        let wheel = |rows: f32| {
+            ask(&window, move |app, cx| {
+                app.terminal.update(cx, |t, cx| {
+                    let (_, step) = t.row_grid(cx.scale_factor());
+                    let delta = ScrollDelta::Pixels(olo_kit::point(px(0.), px(rows * step)));
+                    t.wheel(&ScrollWheelEvent { position: t.cell_middle(2, 6), delta, touch_phase: TouchPhase::Ended, ..Default::default() }, cx);
+                });
+            });
+        };
+        install();
+        let bottom = first();
+        alert(true);
+        let busy = first();
+        let rows = ask(&window, |app, cx| app.terminal.read(cx).grid().unwrap().1);
+        assert!(busy > bottom);
+        assert_eq!(busy + i32::from(rows), 301, "the live input row fell below the pane");
+        wheel(1.);
+        assert_eq!(first(), busy - 1, "the first wheel step skipped rows");
+        wheel(10.);
+        let scrolled = first();
+        alert(false);
+        let after_wheel = first();
+        install();
+        alert(true);
+        ask(&window, |app, cx| app.terminal.update(cx, |t, cx| t.message(terminal_view::TermMsg::ScrollTo(117.), cx)));
+        let dragged = first();
+        alert(false);
+        let after_drag = first();
+        assert!(resizes.try_recv().is_err(), "the alert resized the host");
+        ask(&window, |_, cx| cx.resize_window(olo_kit::size(px(1060.), px(540.))));
+        olo_kit::lint::settle(&window);
+        let fit = ask(&window, |app, cx| app.terminal.read(cx).grid());
+        assert_eq!(resizes.try_iter().last(), fit, "a real resize must still reach the host");
+        window.close();
+        assert_eq!((scrolled, after_wheel, dragged, after_drag), (busy - 11, busy - 11, 117, 117));
+    }
+
     /// The settings notice fills the menu bar, so Update takes a row below it.
     pub(super) fn with_both_notices() -> WindowHandle<ArmadaApp> {
         let window = sidebar_with_a_host();
