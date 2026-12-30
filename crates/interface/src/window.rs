@@ -2602,6 +2602,12 @@ impl<'a> WindowCx<'a> {
         self.core.input_key.map(|key| key.code)
     }
 
+    /// Physical (Control, Shift) for this terminal command press and
+    /// its repeats. Older compositors supply only the translated key.
+    pub fn terminal_command_modifiers(&self) -> Option<(bool, bool)> {
+        self.core.input_key.and_then(|key| key.terminal_command)
+    }
+
     /// Let either Alt key participate in text composition on this window.
     /// Both default to off. Shortcuts still see the Alt modifier.
     pub fn set_alt_composition(&mut self, left: bool, right: bool) {

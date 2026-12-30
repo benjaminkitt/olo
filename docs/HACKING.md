@@ -33301,14 +33301,20 @@ list of other terminals says (app_server's `Focus::of`): their keys are
 built on the command key's chords arriving with Shift, ⌘⌫ as the
 shell's Ctrl+U, ⌘↑ and ⌘↓ as Shift+Home and Shift+End, and their menu
 bars are the kit's terminal-style ones (`MenuBar::raw`,
-`MenuBar::said(…, true)`). **A terminal's window can't tell ⌘X from
-⇧⌘X**: the Shift the command key brings and the person's own are one
-to it, and of two items with those keys the first that is on answers to
-both (Terminal: Bigger, ⌘Z, ⇧⌘Z, ⇧⌘Z, ⌘Z, ⌘Z takes the text's size
-through 13, 12, 13, 12, 13, 12; the second ⇧⌘Z undoes). Rex's keys have
-no such pair (a test in app_keys.rs holds them to it and names
-Terminal's two); telling the chords apart is in TODO ("The command
-key's Shift in a terminal"), with what a first attempt at it got wrong.
+`MenuBar::asked(…, true)` and `MenuBar::said(…, true)`).
+
+**Undo and Redo in Terminal.** A Terminal or Rex client that binds
+version 2 of `olo_key_cancel_v1` gets the physical Control and Shift
+state for a forwarded command press. The event belongs to the
+focused surface, the key and its Wayland serial. The keyboard event
+still arrives as before, so Copy keeps working if either program has
+yet to upgrade. Only a raw menu with the matching event uses it.
+The menu checks the active profile. It can distinguish Undo from
+Redo and Find Again from Find Previous. If the requested half of a
+pair is disabled, the terminal consumes that key. An unpaired key
+keeps its usual behavior, including ⌘C with no selection. The
+terminal’s text fields use the same event for Undo and Redo. With
+an older server, ⌘Y still redoes the edit.
 With Windows' keys Ctrl is the command key itself: Terminal's are
 Ctrl+Shift ones (Ctrl+Shift+C copies), as in Windows Terminal.
 A physical Ctrl+Shift chord isn't `command`, so it is always the

@@ -1340,7 +1340,12 @@ impl TextField {
     fn key_down(&mut self, e: &KeyDownEvent, cx: &mut Cx<Self>) {
         let key = chord(e);
         let area = self.multiline;
+        // A terminal gets the same Ctrl+Shift+Z for Undo and Redo.
+        // The matching compositor event carries the physical modifiers.
+        // Leave shortcuts with an extra Control to the window.
         match key.as_str() {
+            "ctrl-a" | "ctrl-c" | "ctrl-x" | "ctrl-v" | "ctrl-z" | "ctrl-y" if matches!(cx.terminal_command_modifiers(), Some((true, _))) => return,
+            "ctrl-z" if cx.terminal_command_modifiers() == Some((false, true)) => self.redo(cx),
             "backspace" | "shift-backspace" => self.backspace(cx),
             "delete" => self.delete(cx),
             "ctrl-backspace" | "alt-backspace" => self.delete_word_left(cx),

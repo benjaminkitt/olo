@@ -167,13 +167,16 @@ pub fn app_side(c: &Chord, command: CommandKey, raw: bool) -> Option<Shortcut> {
         CommandKey::Control => (c.ctrl, c.alt),
     };
     // (A terminal gets the command key's chords with Shift.)
-    let by_command_key = match command {
+    let shift = c.shift || (raw && by_command_key(c, command) && !c.ctrl);
+    Some(Shortcut { key: c.key, shift, command: cmd, alt })
+}
+
+fn by_command_key(c: &Chord, command: CommandKey) -> bool {
+    match command {
         CommandKey::Command => c.cmd,
         CommandKey::Alt => c.alt,
         CommandKey::Control => false,
-    };
-    let shift = c.shift || (raw && by_command_key && !c.ctrl);
-    Some(Shortcut { key: c.key, shift, command: cmd, alt })
+    }
 }
 
 /// The command key and `key` as this program gets them: with the Shift app_server adds in
@@ -250,6 +253,8 @@ pub struct Known {
     /// The server or [`Groups`] handles the two presses. (Shared: menus look every item up at every body, and a copy
     /// of the words each time was an allocation an item.)
     pub keys: Option<(Option<Shortcut>, Arc<str>)>,
+    /// Control and Shift in the profile, before the terminal translation.
+    pub terminal_command: Option<(bool, bool)>,
 }
 
 /// The keys `command` has in this app (as a terminal-style window, `raw`,
@@ -272,11 +277,18 @@ pub fn known(command: &str, raw: bool) -> Option<Known> {
     let known = app_keys::app_key(command_profile(), command).map(|entry| {
         let p = profile();
         let chords = menu_keys(entry, &p, COMMAND_PROFILE.get().copied());
+        let mut terminal_command = None;
         let keys = chords.iter().find_map(|k| match k.single() {
-            Some(c) => Some((Some(app_side(&c, p.command_key, raw)?), Arc::from(k.label_in(&p)))),
+            Some(c) => {
+                let shortcut = app_side(&c, p.command_key, raw)?;
+                if raw && by_command_key(&c, p.command_key) {
+                    terminal_command = Some((c.ctrl, c.shift));
+                }
+                Some((Some(shortcut), Arc::from(k.label_in(&p))))
+            }
             None => Some((None, Arc::from(k.label_in(&p)))),
         });
-        Known { own: entry.app.is_some(), keys }
+        Known { own: entry.app.is_some(), keys, terminal_command }
     });
     map.insert(command.to_owned(), known.clone());
     known

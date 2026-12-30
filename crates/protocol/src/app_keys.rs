@@ -55,13 +55,9 @@ const REX: Option<&str> = Some("olo.rex");
 /// terminals are its window's heart, is one (Ben, 2026-12-05: its ⌘C and
 /// ⌘V reached the terminal as the program's Ctrl+C and Ctrl+V).
 ///
-/// **A terminal's window can't tell ⌘X from ⇧⌘X**: the Shift the command
-/// key brings and the person's own are one to it, and of two items with
-/// those keys the first that is on answers to both. Terminal has such
-/// pairs (Undo and Redo, Find Again and Find Previous: ⇧⌘Z undoes while
-/// only Undo is on); Rex's keys have none (the test below). Telling
-/// them apart is the keyboard path's to do, for both: docs/TODO.md,
-/// "The command key's Shift in a terminal".
+/// Terminal and Rex menus can distinguish paired shortcuts using
+/// version 2 of `olo_key_cancel_v1`. Older clients and compositors
+/// still see the same keys for ⌘X and ⇧⌘X.
 pub const OLO_TERMINALS: &[&str] = &["olo.terminal", "olo.rex", "olo.armada"];
 
 /// These apps can collect two-step menu shortcuts in the focused window.
@@ -270,9 +266,8 @@ pub const APP_KEYS: &[AppKey] = &[
     // of panes' for the rest (⌘W closes the pane the keyboard is in, the
     // tab with its last; ⌘D splits). Its windows are terminal-style
     // ([`OLO_TERMINALS`]): on Windows these are Ctrl+Shift ones; and
-    // with a Mac's or BeOS's keys no two of them differ by Shift alone,
-    // which a terminal's window can't tell: Split Down, Copy Mode and
-    // Find Previous are the Option key's (⌥⌘D, ⌥⌘C, ⌥⌘G), not ⇧⌘'s.
+    // on Mac and BeOS profiles Split Down, Copy Mode and Find Previous
+    // retain the Option key (⌥⌘D, ⌥⌘C, ⌥⌘G).
     k("rex.new-window", REX, "app.new_window", "New Window", &["Cmd+N"], &["Ctrl+Shift+N"], &["Alt+N"]),
     k("rex.new-tab", REX, "window.new", "New Tab", &["Cmd+T"], &["Ctrl+Shift+T"], &["Alt+T"]),
     k("rex.close-pane", REX, "pane.close", "Close Pane", &["Cmd+W"], &["Ctrl+Shift+W"], &["Alt+W"]),
@@ -843,11 +838,8 @@ pub fn app_title(app: Option<&str>) -> &'static str {
 mod tests {
     use super::*;
 
-    /// A terminal's window gets the command key's chords with Shift
-    /// whether Shift was pressed or not: no two of Rex's (or Olo Agent
-    /// Armada's) keys on a profile may differ by that alone. (Terminal's
-    /// own pairs, Undo and Redo, Find Again and Find Previous, are known
-    /// and listed here until the keyboard path tells them apart.)
+    /// Keep the default shortcuts usable on older compositors. The
+    /// two pairs in Terminal are the only existing conflicts there.
     #[test]
     fn a_terminals_keys_are_not_told_apart_by_shift_alone() {
         fn folded(chord: &str, command: &str) -> String {

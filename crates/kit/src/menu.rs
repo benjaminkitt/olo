@@ -670,16 +670,18 @@ impl Menu {
 
     /// The command its keys press, searching submenus too.
     pub fn find_shortcut(&self, k: &olo_interface::Keystroke) -> Option<&str> {
-        keys::presses(k).iter().find_map(|press| self.find_press(press))
+        keys::presses(k).iter().find_map(|press| self.find_press(press, &mut |_, _, enabled| enabled))
     }
 
-    fn find_press(&self, press: &keys::Press) -> Option<&str> {
+    fn find_press<'a>(&'a self, press: &keys::Press, choose: &mut impl FnMut(&'a str, Option<&'static str>, bool) -> bool) -> Option<&'a str> {
         if self.disabled {
             return None;
         }
         self.items.iter().find_map(|item| match item {
-            MenuItem::Action(a) if a.enabled && a.shortcut.is_some_and(|s| press.presses(&s)) => Some(a.command.as_str()),
-            MenuItem::Submenu(m) => m.opener.as_ref().filter(|o| o.shortcut.is_some_and(|s| press.presses(&s)) && m.any_enabled()).map(|o| o.command).or_else(|| m.find_press(press)),
+            MenuItem::Action(a) if a.shortcut.is_some_and(|s| press.presses(&s)) && choose(&a.command, a.keyed_as, a.enabled) => Some(a.command.as_str()),
+            MenuItem::Submenu(m) => {
+                m.opener.as_ref().filter(|o| o.shortcut.is_some_and(|s| press.presses(&s)) && choose(o.command, None, m.any_enabled())).map(|o| o.command).or_else(|| m.find_press(press, choose))
+            }
             _ => None,
         })
     }
@@ -844,7 +846,47 @@ pub fn resolve(menus: &mut [Menu], raw: bool) {
 
 /// The command `k` presses in `menus`, if any.
 pub fn find_shortcut(menus: &[Menu], k: &olo_interface::Keystroke) -> Option<String> {
-    keys::presses(k).iter().find_map(|press| menus.iter().find_map(|m| m.find_press(press))).map(str::to_owned)
+    keys::presses(k).iter().find_map(|press| menus.iter().find_map(|m| m.find_press(press, &mut |_, _, enabled| enabled))).map(str::to_owned)
+}
+
+/// A terminal must keep a disabled Redo from undoing a step or sending
+/// Ctrl+Z to the shell. A disabled Copy with no partner keeps its usual
+/// fallback to the shell.
+pub enum TerminalShortcut {
+    Command(String),
+    DisabledPair,
+}
+
+fn terminal_press(menus: &[Menu], key: &olo_interface::Keystroke, control: bool, shift: bool) -> Option<TerminalShortcut> {
+    for press in keys::presses(key) {
+        let mut other = None;
+        let mut disabled = false;
+        let mut choose = |command: &str, keyed_as: Option<&'static str>, enabled: bool| {
+            let name = crate::app_menu::keyed_as(keyed_as.unwrap_or(command));
+            let Some((ctrl, shifted)) = olo_kit_base::keys::known(name, true).and_then(|binding| binding.terminal_command) else { return enabled };
+            if ctrl != control {
+                return false;
+            }
+            if shifted == shift {
+                disabled |= !enabled;
+                return enabled;
+            }
+            // Preserve existing unpaired shortcuts, including ones the
+            // person assigned. An exact entry takes precedence even if
+            // it is currently disabled.
+            if enabled && other.is_none() {
+                other = Some(command.to_owned());
+            }
+            false
+        };
+        if let Some(command) = menus.iter().find_map(|m| m.find_press(&press, &mut choose)) {
+            return Some(TerminalShortcut::Command(command.to_owned()));
+        }
+        if let Some(other) = other {
+            return Some(if disabled { TerminalShortcut::DisabledPair } else { TerminalShortcut::Command(other) });
+        }
+    }
+    None
 }
 
 /// What to do with the command chosen, in the window the menu opened
@@ -2868,20 +2910,22 @@ fn title_rects(titles: &[(SharedString, f32)], b: Bounds<Pixels>) -> (Vec<Bounds
 /// else in the window did), and where to send it. A window with no bar:
 /// the command of the menus it offers without one ([`set_menus`]), which
 /// goes to its own view.
-pub(crate) fn bar_shortcut(cx: &mut WindowCx, k: &olo_interface::Keystroke) -> Option<(String, OnChoose)> {
+pub(crate) fn bar_shortcut(cx: &mut WindowCx, k: &olo_interface::Keystroke) -> Option<(TerminalShortcut, OnChoose)> {
     // (A chord's were said as it came: `chord_coming`.)
     if cx.window_state::<Bar>().said_for.as_ref() != Some(k) {
         menus_now(cx);
     }
+    let held = cx.terminal_command_modifiers().filter(|_| k.modifiers.control && olo_kit_base::keys::command_key() && olo_interface::right_control_held());
     let bar = cx.window_state::<Bar>();
-    if let Some(command) = find_shortcut(&bar.menus, k) {
-        return Some((command, bar.on_command.clone()));
-    }
     if !bar.menus.is_empty() {
-        return None;
+        let choice = match held.filter(|_| bar.raw) {
+            Some((control, shift)) => terminal_press(&bar.menus, k, control, shift)?,
+            None => TerminalShortcut::Command(find_shortcut(&bar.menus, k)?),
+        };
+        return Some((choice, bar.on_command.clone()));
     }
     let command = find_shortcut(&cx.window_state::<Offered>().0, k)?;
-    Some((command, Rc::new(on_command)))
+    Some((TerminalShortcut::Command(command), Rc::new(on_command)))
 }
 
 /// A key coming to the window, heard by its frame before anything in it
@@ -2966,7 +3010,16 @@ pub(crate) fn quit_from_shortcut() {
 /// chord came (`chord_coming`), before the view had it: they're never
 /// said from inside a view, whose menus may read that very view.
 pub fn shortcut_command(cx: &mut WindowCx, k: &olo_interface::Keystroke) -> Option<String> {
-    bar_shortcut(cx, k).map(|(command, _)| command)
+    match terminal_shortcut(cx, k)? {
+        TerminalShortcut::Command(command) => Some(command),
+        TerminalShortcut::DisabledPair => None,
+    }
+}
+
+/// A terminal also needs to know when neither the app nor the shell
+/// should receive the shortcut.
+pub fn terminal_shortcut(cx: &mut WindowCx, k: &olo_interface::Keystroke) -> Option<TerminalShortcut> {
+    bar_shortcut(cx, k).map(|(choice, _)| choice)
 }
 
 /// The window's bar's menus, as its last body said them (none without a

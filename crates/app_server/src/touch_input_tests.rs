@@ -167,6 +167,10 @@ struct Client {
     swiping: Option<(u32, f64)>,
     swipes: Vec<(u32, f64, bool)>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
+    command_global: Option<(wl_registry::WlRegistry, u32)>,
+    pending_command: Option<(wl_surface::WlSurface, u32, u32, bool, bool)>,
+    command_focus: Option<wl_surface::WlSurface>,
+    commands: Vec<(u32, bool, bool)>,
     /// How many times the keyboard came to its surface.
     enters: usize,
     keys: Vec<u32>,
@@ -228,6 +232,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
             c.outputs.remove(&name);
         } else if let wl_registry::Event::Global { name, interface, version } = event {
             match interface.as_str() {
+                "olo_key_cancel_v1" => c.command_global = Some((registry.clone(), name)),
                 "ext_session_lock_manager_v1" => c.locker = Some(registry.bind(name, 1, qh, ())),
                 "wl_output" => {
                     let wl = registry.bind(name, version.min(4), qh, name);
@@ -302,11 +307,22 @@ impl Dispatch<wl_seat::WlSeat, ()> for Client {
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
     fn event(c: &mut Self, _: &wl_keyboard::WlKeyboard, event: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
-            wl_keyboard::Event::Enter { keys, .. } => {
+            wl_keyboard::Event::Enter { surface, keys, .. } => {
+                c.command_focus = Some(surface);
                 c.enters += 1;
                 c.keys.extend(keys.as_chunks::<4>().0.iter().copied().map(u32::from_ne_bytes));
             }
-            wl_keyboard::Event::Key { key, state, .. } => {
+            wl_keyboard::Event::Leave { .. } => {
+                assert!(c.pending_command.is_none());
+                c.command_focus = None;
+            }
+            wl_keyboard::Event::Key { serial, key, state, .. } => {
+                if let Some((surface, expected, code, control, shift)) = c.pending_command.take() {
+                    assert_eq!(c.command_focus.as_ref(), Some(&surface));
+                    assert_eq!((serial, key), (expected, code));
+                    assert_eq!(state, wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed));
+                    c.commands.push((key, control, shift));
+                }
                 c.keys.push(key);
                 c.strokes.push((key, state == wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed)));
             }
@@ -530,6 +546,70 @@ pub(crate) struct Window {
     _surface: wl_surface::WlSurface,
     _xdg: xdg_surface::XdgSurface,
     _toplevel: xdg_toplevel::XdgToplevel,
+}
+
+#[allow(non_upper_case_globals, non_camel_case_types, unused_imports, dead_code, missing_docs, clippy::all)]
+mod shortcut_wire {
+    use wayland_client::{self, protocol::*};
+    pub mod __interfaces {
+        use wayland_client::{backend as wayland_backend, protocol::__interfaces::*};
+        wayland_scanner::generate_interfaces!("../interface/protocols/olo-key-cancel-v1.xml");
+    }
+    use self::__interfaces::*;
+    wayland_scanner::generate_client_code!("../interface/protocols/olo-key-cancel-v1.xml");
+}
+
+use shortcut_wire::olo_key_cancel_v1::{self as shortcuts, OloKeyCancelV1};
+
+impl Dispatch<OloKeyCancelV1, ()> for Client {
+    fn event(c: &mut Self, _: &OloKeyCancelV1, event: shortcuts::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let shortcuts::Event::TerminalCommand { surface, serial, key, control, shift } = event {
+            assert!(c.pending_command.replace((surface, serial, key, control != 0, shift != 0)).is_none());
+        }
+    }
+}
+
+#[test]
+fn only_the_focused_terminal_with_version_two_receives_a_command_notice() {
+    isolated("input_handler::touch_input_tests::only_the_focused_terminal_with_version_two_receives_a_command_notice", || {
+        let mut rig = Rig::start();
+        let bind = |rig: &mut Rig, window: &mut Window, version| {
+            let (registry, name) = window.client.command_global.as_ref().unwrap();
+            let binding: OloKeyCancelV1 = registry.bind(*name, version, &window.queue.handle(), ());
+            window.sync(rig);
+            binding
+        };
+        let mut old = Window::framed(&mut rig, 0);
+        old.app_id(&mut rig, "olo.terminal");
+        let first = rig.state.all_windows().pop().unwrap();
+        let _old = bind(&mut rig, &mut old, 1);
+        let mut new = Window::framed(&mut rig, 1);
+        new.app_id(&mut rig, "olo.rex");
+        let second = rig.state.all_windows().into_iter().find(|w| w.app_id() == "olo.rex").unwrap();
+        let _new = bind(&mut rig, &mut new, 2);
+        rig.state.focus_window(&first);
+        rig.state.press_physical(&[125, 46]);
+        let copy = [(97, true), (42, true), (46, true), (46, false), (42, false), (97, false)];
+        assert_eq!(old.take_strokes(&mut rig), copy, "the old terminal still needs Ctrl+Shift+C");
+        assert!(old.client.commands.is_empty());
+        rig.state.focus_window(&second);
+        rig.state.press_physical(&[125, 46]);
+        assert_eq!(new.take_strokes(&mut rig), copy);
+        rig.state.press_physical(&[125, 42, 34]);
+        rig.state.press_physical(&[54, 125, 34]);
+        rig.state.press_physical(&[29, 125, 42, 47]);
+        rig.state.focus_window(&first);
+        rig.state.press_physical(&[125, 34]);
+        old.sync(&mut rig);
+        new.sync(&mut rig);
+        assert!(old.client.commands.is_empty() && old.client.pending_command.is_none());
+        assert_eq!(std::mem::take(&mut new.client.commands), [(46, false, false), (34, false, true), (34, false, true), (47, true, true)]);
+        new.app_id(&mut rig, "olo.test.editor");
+        rig.state.focus_window(&second);
+        rig.state.press_physical(&[125, 46]);
+        new.sync(&mut rig);
+        assert!(new.client.commands.is_empty() && new.client.pending_command.is_none());
+    });
 }
 
 /// A client that predates Olo's pointer entry event recognises a real

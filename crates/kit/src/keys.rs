@@ -145,10 +145,9 @@ pub fn mac_command() -> bool {
 /// ⌘V did nothing in Rex's Add Host, nor in any field of Rex's or
 /// Terminal's: Ben, 2026-11-23, "this should be kit level and work
 /// everywhere".) Every widget that reads text asks this, not
-/// `modifiers.shift`, for those keys. What it costs: there, ⇧⌘Z can't
-/// be told from ⌘Z (it undoes; ⌘Y redoes), as the app's menus can't
-/// tell them either (docs/TODO.md, "The command key's Shift in a
-/// terminal").
+/// `modifiers.shift`, for those keys. A terminal menu and a text
+/// field also check the compositor's matching command event to
+/// distinguish ⇧⌘Z from ⌘Z. Older compositors still support ⌘Y.
 pub fn own_shift(k: &Keystroke) -> bool {
     own_shift_in(olo_kit_base::keys::terminal_app(), k)
 }

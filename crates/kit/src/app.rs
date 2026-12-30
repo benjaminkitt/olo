@@ -994,8 +994,10 @@ impl Frame {
             // The menu bar's keys, when nothing in the window took them
             // (a text field's ⌘C is its own).
             .on_key_down(|e, cx| {
-                if let Some((command, on_command)) = crate::menu::bar_shortcut(cx, &e.keystroke) {
-                    on_command(&command, cx);
+                if let Some((choice, on_command)) = crate::menu::bar_shortcut(cx, &e.keystroke) {
+                    if let crate::menu::TerminalShortcut::Command(command) = choice {
+                        on_command(&command, cx);
+                    }
                     cx.stop_propagation();
                     return;
                 }

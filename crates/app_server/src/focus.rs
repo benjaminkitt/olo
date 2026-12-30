@@ -255,6 +255,21 @@ impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardF
             data.menus.press(client.id(), serial);
         }
         if let Some(target) = self.inner_keyboard_target() {
+            // Only the final recipient of a forwarded command press gets
+            // its modifiers. The keyboard event itself stays unchanged.
+            if state == KeyState::Pressed
+                && data.keymap.command_held()
+                && !data.keymap.captured()
+                && let Self::Window(window) = self
+                && !key.modified_sym().is_modifier_key()
+                && let Some(code) = key.raw_code().raw().checked_sub(8)
+                && data.keymap.is_held(&[code])
+                && window.alive()
+                && matches!(WindowElement(window.clone()).app_id().as_str(), "olo.terminal" | "olo.rex")
+                && let Some(surface) = window.wl_surface()
+            {
+                crate::chord::cancel::terminal_command(&surface, serial.into(), code, data.keymap.chord_now(0));
+            }
             target.key(seat, data, key, state, serial, time)
         }
     }
