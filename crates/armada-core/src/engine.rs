@@ -26419,6 +26419,82 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
         held
     }
 
+    /// The hook can confirm a comment before the sender gets an answer.
+    /// Apps should receive that completed thread once. An edit delivered
+    /// later still needs a second update when the receipt changes.
+    #[test]
+    fn an_immediate_hook_receipt_is_pushed_once_with_its_comment() {
+        use olo_armada_proto::pin_board::{PinCommentAsk, ReceiptState};
+
+        let (eng, dir) = test_engine();
+        with_fake_claude(&eng, &dir, "exec cat", Default::default(), Vec::new());
+        let owner = agent_caller(&eng, "site", "b-1");
+        let lead = agent_caller(&eng, "site", "lead");
+        let made = ask(
+            &eng,
+            &owner,
+            Request::PinSet {
+                tree_id: "site".into(),
+                name: "plan".into(),
+                title: Some("Plan".into()),
+                view: Some(serde_json::json!({ "type": "text", "text": "Plan" })),
+                data: None,
+                owner: None,
+                wide: None,
+                pictures: None,
+                look: false,
+                kind: None,
+                board: None,
+            },
+        );
+        assert!(made.ok, "{:?}", made.error);
+        let comment = |who: &CallerContext, command| {
+            let reply = ask(&eng, who, Request::PinComment { tree_id: "site".into(), name: "plan".into(), ask: command });
+            match reply.data {
+                Some(ResponseData::PinComments(mut answer)) if reply.ok => answer.threads.remove(0),
+                other => panic!("no thread for plan {other:?} {:?}", reply.error),
+            }
+        };
+        let pushed = eng.subscribe_push();
+        let updates = || {
+            pushed
+                .try_iter()
+                .filter_map(|p| match p {
+                    ServerPush::PinCommentsUpdated { tree_id, name, thread, .. } if tree_id == "site" && name == "plan" => thread,
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let _ = hook(&eng, serde_json::json!({ "hook_event_name": "SessionStart", "source": "startup", "session_id": "x" }));
+        let first = waiting_hook(&eng, owner.clone());
+        let given = comment(&lead, PinCommentAsk::Add { text: "Check the plan.".into() });
+        assert!(first.join().unwrap().is_some_and(|w| w.contains("Check the plan.")));
+        assert_eq!(given.comments[0].receipts[0].state, ReceiptState::Delivered);
+        let immediate = updates();
+        assert_eq!(hook(&eng, serde_json::json!({ "hook_event_name": "Stop" })), None);
+        let edit = PinCommentAsk::Edit { id: given.comments[0].id, text: "Check the budget.".into(), rev: given.comments[0].rev };
+        let pending = comment(&lead, edit);
+        assert_ne!(pending.comments[0].receipts[0].state, ReceiptState::Delivered);
+        assert_eq!(updates(), [pending]);
+        let answer = ask(&eng, &owner, Request::AgentHookWait { harness: CliKind::Claude });
+        eng.request_answered(true);
+        assert!(matches!(answer.data, Some(ResponseData::HookAnswer { stdout: Some(w) }) if w.contains("Check the budget.")));
+        let delivered = updates();
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].comments[0].receipts[0].state, ReceiptState::Delivered);
+        // A person's comment also goes to the lead, who has no waiting hook.
+        assert_eq!(hook(&eng, serde_json::json!({ "hook_event_name": "Stop" })), None);
+        let second = waiting_hook(&eng, owner.clone());
+        let both = comment(&CallerContext::operator(), PinCommentAsk::Add { text: "Check both.".into() });
+        assert!(second.join().unwrap().is_some_and(|w| w.contains("Check both.")));
+        let receipts = &both.comments[1].receipts;
+        assert!(receipts.iter().any(|r| r.to == "b-1" && r.state == ReceiptState::Delivered));
+        assert!(receipts.iter().any(|r| r.to == "lead" && r.state == ReceiptState::Kept));
+        assert_eq!(updates().last(), Some(&both));
+        assert_eq!(immediate, [given]);
+        ended(eng);
+    }
+
     /// Claude Code's waiting hook is held while its run isn't at rest, and given what is kept
     /// the moment it is (its session begun, a turn's end let go), or the moment something is
     /// sent while it is: that send's receipt says "delivered", by the idle wake; so too after

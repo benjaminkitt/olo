@@ -252,6 +252,7 @@ impl ArmadaEngine {
                     Ok(comment)
                 };
                 let now = now_ms();
+                let mut delivery = None;
                 match ask {
                     PinCommentAsk::Add { text } => {
                         let text = comment_words(&text)?;
@@ -265,7 +266,7 @@ impl ArmadaEngine {
                         let goes = self.comment_goes_to(caller, &pin, &me)?;
                         let id = self.db.pin_comment_add(&tree_id, &name, me.name(), role, &text, now).map_err(dbe)?;
                         drop(held);
-                        self.comment_delivered(&pin, (id, 0), goes, &me, &text);
+                        delivery = Some(((id, 0), goes, text));
                     }
                     PinCommentAsk::Edit { id, text, rev } => {
                         mine(id)?;
@@ -278,7 +279,7 @@ impl ArmadaEngine {
                         };
                         drop(held);
                         // (A saved edit is delivered again.)
-                        self.comment_delivered(&pin, (id, rev), goes, &me, &text);
+                        delivery = Some(((id, rev), goes, text));
                     }
                     PinCommentAsk::Remove { id } => {
                         mine(id)?;
@@ -296,7 +297,17 @@ impl ArmadaEngine {
                         self.db.pin_thread_seen(&tree_id, &name, &me, to.map_or(last, |to| to.min(last))).map_err(dbe)?;
                     }
                 }
-                let thread = self.thread_told(&tree_id, &name);
+                let thread = if let Some((comment, goes, text)) = delivery {
+                    // A waiting hook can acknowledge the comment before delivery
+                    // returns. Register this read first so the receipt can go in
+                    // the same update. Later receipts still trigger their own.
+                    self.read_and_told(&Untold::Thread(tree_id.clone(), name.clone()), PINS_PUSHED_EVERY, || {
+                        self.comment_delivered(&pin, comment, goes, &me, &text);
+                        self.push_thread(&tree_id, &name)
+                    })
+                } else {
+                    self.thread_told(&tree_id, &name)
+                };
                 let _ = self.pins_told(&tree_id);
                 let (said, threads) = thread.map_err(|e| e.refusal_once_kept())?;
                 Ok(ResponseData::PinComments(PinThreads { said, reader: Some(me), threads }))
