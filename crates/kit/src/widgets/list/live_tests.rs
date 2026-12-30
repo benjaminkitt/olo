@@ -335,7 +335,8 @@ fn scrolling_and_resizing_keep_a_title_above_its_values() {
             let columns = [Column::new("Species", 160.), Column::new("Site", 110.), Column::new("Date of the last winter survey by the river", 160.)];
             let list = ColumnListView::new(cx, "survey-sites", &self.list, columns, 1, |_: &Self, cell, g| {
                 cell.text(g, ["Heron", "Willow Marsh", "March 12"][cell.column]);
-            });
+            })
+            .on_sort(|_, _| {});
             div().size_full().child(div().w(px(self.width)).h_full().child(list))
         }
     }
@@ -344,9 +345,11 @@ fn scrolling_and_resizing_keep_a_title_above_its_values() {
     let window = crate::open_window(crate::WindowOptions::new("Survey", 390., 160.), |_| Sites { list: ListModel::new(false), width: 360. });
     for scale in [1., 1.25, 1.5, 1.75, 2.] {
         drawn(&window, move |cx| cx.set_headless_scale(scale));
-        for width in [286., 360.] {
+        // Sorting must preserve the same scroll offset and snapped inset.
+        for (width, sort) in [(286., None), (286., Some((1, true))), (360., None), (360., Some((1, false)))] {
             window.update(move |v, cx| {
                 v.width = width;
+                v.list.state_mut().sort = sort;
                 cx.invalidate();
             });
             crate::lint::settle(&window);
@@ -354,7 +357,7 @@ fn scrolling_and_resizing_keep_a_title_above_its_values() {
             crate::lint::settle(&window);
             let text = drawn(&window, crate::review::drawn_text);
             let left = |label: &str| text.iter().find(|t| t.label == label).unwrap().left;
-            assert!((left("Site") - left("Willow Marsh")).abs() < 0.01, "scale {scale}, width {width}, {text:?}");
+            assert!((left("Site") - left("Willow Marsh")).abs() < 0.01, "scale {scale}, width {width}, sort {sort:?}, {text:?}");
         }
     }
     window.close();

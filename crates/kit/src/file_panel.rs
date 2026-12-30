@@ -2276,7 +2276,9 @@ impl View for PanelView {
                     return;
                 }
                 self.listing = false;
-                let select = self.panel.mode == Mode::Folder && self.loading && std::mem::take(&mut self.pressed);
+                // The old path can disappear before FolderNamed arrives.
+                // Leave Select for that reply to resolve against the new path.
+                let select = self.panel.mode == Mode::Folder && self.loading && !self.waits_for_name(&dir) && std::mem::take(&mut self.pressed);
                 self.loading = false;
                 match listed {
                     Ok(items) => {

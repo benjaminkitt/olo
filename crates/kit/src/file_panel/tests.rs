@@ -480,6 +480,13 @@ fn a_new_folders_name_holds_up_no_other_folder() {
             let (dir, _window, answer) = named_and_gone(typed, to, select);
             assert_eq!(answer.recv_timeout(crate::lint::DRAWN_GUARD), Ok(PanelResult::Chosen(dir.path().join(chosen))), "{typed:?} typed, then Select in {to:?}");
         }
+        // A listing of the old path can fail after the rename on disk.
+        // Deliver that error before the worker reports the new name.
+        let (dir, _window, answer) = named_and_gone("holiday", "New Folder", |v, cx| {
+            v.message(PanelMsg::Ok, cx);
+            v.message(PanelMsg::Listed(v.visit, v.panel.dir.clone(), Err("The folder no longer exists.".into())), cx);
+        });
+        assert_eq!(answer.recv_timeout(crate::lint::DRAWN_GUARD), Ok(PanelResult::Chosen(dir.path().join("holiday"))));
         let (dir, window, _answer) = named_and_gone("a/b", "elsewhere", |v, cx| v.message(PanelMsg::NewFolder, cx));
         crate::lint::until_drawn(&window, "the name of one made in the other folder", |v, _| v.naming.is_some());
         window.close();
