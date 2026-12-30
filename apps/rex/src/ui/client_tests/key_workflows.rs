@@ -101,9 +101,11 @@ fn a_folder_setting_opens_its_editor_but_rejects_an_explicit_invalid_argument() 
     wait_for("the folder editor shortcut", |nodes| named(nodes, "Label", FOLDER).is_some() && named(nodes, "Button", "Open").is_some_and(|n| n.enabled));
     insert("Parameters", r#"{"value":false}"#);
     wait_for("the explicit command", |nodes| named(nodes, "Button", "Run").is_some_and(|n| n.enabled));
+    olo_kit::words::set("de");
+    assert_eq!(keymap::decode_action(FOLDER, Some(json!({"value":false}))).unwrap_err(), "A text value is required.");
     key("enter");
     wait_for("the folder error in the palette", |nodes| {
-        named(nodes, "Label", olo_kit::words::tr("A text value is required.")).is_some()
+        named(nodes, "Label", "Geben Sie einen Textwert ein.").is_some()
             && named(nodes, "TextInput", "Parameters").is_some_and(|n| n.value.as_ref().is_some_and(|s| s.as_str() == r#"{"value":false}"#))
     });
     assert_eq!(crate::settings::otalk::current().workspace().default_folder, before);
@@ -482,8 +484,10 @@ fn the_palette_enters_a_named_mode_and_returns_to_the_previous_mode() {
     };
     select_modes();
     current("outer");
+    olo_kit::words::set("de");
     key("home");
-    wait_for("mode named after a command", |nodes| named(nodes, "Label", SIDEBAR).is_some());
+    wait_for("mode named after a command", |nodes| named(nodes, "Label", SIDEBAR).is_some() && named(nodes, "Button", "Aktivieren").is_some_and(|n| n.enabled));
+    olo_kit::words::set("en");
     key("enter");
     closed_in_mode(SIDEBAR);
     select_modes();

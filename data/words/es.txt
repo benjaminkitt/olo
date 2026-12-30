@@ -5272,6 +5272,12 @@ No se pudo escribir la copia compartida: {}
 Couldn’t {}
 No se pudo {}
 
+Couldn’t apply “{}” on {}
+No se pudo aplicar «{}» en {}
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+No se pudo descargar Brush de GitHub. No se instaló nada.
+
 Couldn’t {} on {}
 No se pudo {} en {}
 
@@ -9731,6 +9737,9 @@ Revocar acceso
 Apply Mapping
 Aplicar mapeo
 
+Couldn’t open the agent picker
+No se pudo abrir el selector de agentes
+
 Open Private Preview
 Abrir vista previa privada
 
@@ -9754,6 +9763,12 @@ También puedes usar Touch ID o mirar a la cámara.
 
 You can also use Touch ID to approve the command.
 También puedes usar Touch ID para aprobar el comando.
+
+Enter
+Entrar
+
+A text value is required.
+Introduce un valor de texto.
 
 Enter Key Mode
 Entrar en modo de teclas
@@ -9834,6 +9849,9 @@ Permisos indicados por el editor
 
 Review {} at line {}
 Revisar {} en la línea {}
+
+Results
+Resultados
 
 Package contents
 Contenido del paquete
@@ -36516,6 +36534,66 @@ Discard your written answer?
 Keep Open
 Mantener abierta
 
+High video quality
+Alta
+
+Medium video quality
+Media
+
+Low video quality
+Baja
+
+Quality:
+Calidad:
+
+MP4 Video
+Vídeo MP4
+
+Animated GIF
+GIF animado
+
+Full Size
+Tamaño completo
+
+Three Quarters
+Tres cuartos
+
+Half Size
+Mitad
+
+Quarter Size
+Un cuarto
+
+As Recorded
+Como se grabó
+
+50 a Second
+50 por segundo
+
+60 a Second
+60 por segundo
+
+30 a Second
+30 por segundo
+
+24 a Second
+24 por segundo
+
+15 a Second
+15 por segundo
+
+10 a Second
+10 por segundo
+
+Frame rate:
+Fotogramas/s:
+
+Stop Editing
+Dejar de editar
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+¿Dejar de editar sin exportar? No se han exportado tus cambios. El vídeo original sigue intacto.
+
 Keep Editing
 Seguir editando
 
@@ -53533,9 +53611,6 @@ Nuevos permisos
 
 Rules
 Reglas
-
-Results
-Resultados
 
 New Layer
 Nueva capa

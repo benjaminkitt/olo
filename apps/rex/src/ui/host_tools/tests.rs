@@ -74,6 +74,10 @@ fn server_confirmations_explain_the_consequences_in_german() {
         }
     }
 
+    let failure = read(crate::server::demo("failed-limits").unwrap());
+    assert!(failure.contains("„Brush-Shell“ konnte auf build nicht angewendet werden"), "{failure}");
+    assert!(failure.contains("Brush konnte nicht von GitHub heruntergeladen werden. Es wurde nichts installiert."), "{failure}");
+
     // Dutch puts the account first in the failure alert.
     words::set("nl");
     let mut failed = crate::server::demo("members").unwrap();

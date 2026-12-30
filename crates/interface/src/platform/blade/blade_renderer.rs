@@ -1,8 +1,10 @@
 // Doing `if let` gives you nice scoping with passes/encoders
 #![allow(irrefutable_let_patterns)]
 
+#[cfg(not(gles))]
+use super::once_drawn;
 use super::pictures::{Pictures, Target};
-use super::{BladeAtlas, BladeContext, blade_context::PipelineCache, keep, once_drawn};
+use super::{BladeAtlas, BladeContext, blade_context::PipelineCache, keep};
 use crate::{
     Background, Bounds, DevicePixels, GpuSpecs, ImageTriangle, MonochromeSprite, Path, Point, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Sector, Segment, Shadow, Size, Underline,
 };
@@ -240,7 +242,23 @@ impl BladePipelines {
         // ~10 ms).
         let shader = &shader;
         std::thread::scope(|s| {
-            let quads = s.spawn(move || {
+            // EGL serializes pipeline creation on its one context. Keep
+            // that context on the thread that will draw the window.
+            macro_rules! compile {
+                ($make:expr) => {{
+                    #[cfg(gles)]
+                    {
+                        $make
+                    }
+                    #[cfg(not(gles))]
+                    {
+                        s.spawn(move || $make)
+                    }
+                }};
+            }
+            #[cfg(gles)]
+            let _ = s;
+            let quads = compile!({
                 gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                     name: "quads",
                     data_layouts: &[&ShaderQuadsData::layout()],
@@ -253,7 +271,7 @@ impl BladePipelines {
                     multisample_state: gpu::MultisampleState::default(),
                 })
             });
-            let shadows = s.spawn(move || {
+            let shadows = compile!({
                 gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                     name: "shadows",
                     data_layouts: &[&ShaderShadowsData::layout()],
@@ -266,7 +284,7 @@ impl BladePipelines {
                     multisample_state: gpu::MultisampleState::default(),
                 })
             });
-            let path_rasterization = s.spawn(move || {
+            let path_rasterization = compile!({
                 gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                     name: "path_rasterization",
                     data_layouts: &[&ShaderPathRasterizationData::layout()],
@@ -286,7 +304,7 @@ impl BladePipelines {
                     multisample_state: gpu::MultisampleState { sample_count: path_sample_count, ..Default::default() },
                 })
             });
-            let paths = s.spawn(move || {
+            let paths = compile!({
                 gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                     name: "paths",
                     data_layouts: &[&ShaderPathsData::layout()],
@@ -303,7 +321,7 @@ impl BladePipelines {
                     multisample_state: gpu::MultisampleState::default(),
                 })
             });
-            let underlines = s.spawn(move || {
+            let underlines = compile!({
                 gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                     name: "underlines",
                     data_layouts: &[&ShaderUnderlinesData::layout()],
@@ -316,7 +334,7 @@ impl BladePipelines {
                     multisample_state: gpu::MultisampleState::default(),
                 })
             });
-            let segments = s.spawn(move || {
+            let segments = compile!({
                 gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                     name: "segments",
                     data_layouts: &[&ShaderSegmentsData::layout()],
@@ -329,7 +347,7 @@ impl BladePipelines {
                     multisample_state: gpu::MultisampleState::default(),
                 })
             });
-            let sectors = s.spawn(move || {
+            let sectors = compile!({
                 gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                     name: "sectors",
                     data_layouts: &[&ShaderSectorsData::layout()],
@@ -342,7 +360,7 @@ impl BladePipelines {
                     multisample_state: gpu::MultisampleState::default(),
                 })
             });
-            let mono_sprites = s.spawn(move || {
+            let mono_sprites = compile!({
                 gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                     name: "mono-sprites",
                     data_layouts: &[&ShaderMonoSpritesData::layout()],
@@ -355,7 +373,7 @@ impl BladePipelines {
                     multisample_state: gpu::MultisampleState::default(),
                 })
             });
-            let poly_sprites = s.spawn(move || {
+            let poly_sprites = compile!({
                 gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                     name: "poly-sprites",
                     data_layouts: &[&ShaderPolySpritesData::layout()],
@@ -368,7 +386,7 @@ impl BladePipelines {
                     multisample_state: gpu::MultisampleState::default(),
                 })
             });
-            let image_triangles = s.spawn(move || {
+            let image_triangles = compile!({
                 gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                     name: "image-triangles",
                     data_layouts: &[&ShaderImageTrianglesData::layout()],
@@ -381,7 +399,7 @@ impl BladePipelines {
                     multisample_state: gpu::MultisampleState::default(),
                 })
             });
-            let surfaces = s.spawn(move || {
+            let surfaces = compile!({
                 gpu.create_render_pipeline(gpu::RenderPipelineDesc {
                     name: "surfaces",
                     data_layouts: &[&ShaderSurfacesData::layout()],
@@ -394,7 +412,10 @@ impl BladePipelines {
                     multisample_state: gpu::MultisampleState::default(),
                 })
             });
+            #[cfg(not(gles))]
             let made = |p: std::thread::ScopedJoinHandle<gpu::RenderPipeline>| p.join().expect("a pipeline made");
+            #[cfg(gles)]
+            let made = std::convert::identity;
             Self {
                 quads: made(quads),
                 shadows: made(shadows),
@@ -792,7 +813,13 @@ impl BladeRenderer {
             return;
         }
         let Some(window) = &self.window else { return };
-        let mut surface = match self.gpu.create_surface(window) {
+        // A replacement EGL window can fail during configuration.
+        // Keep the old owner until the replacement is ready to draw.
+        #[cfg(all(gles, target_os = "linux"))]
+        let replacement = self.gpu.create_surface_configured(window, self.surface_config);
+        #[cfg(not(all(gles, target_os = "linux")))]
+        let replacement = self.gpu.create_surface(window);
+        let surface = match replacement {
             Ok(s) => s,
             Err(e) => {
                 self.recovery.presented(gpu::PresentStatus::SurfaceLost);
@@ -803,7 +830,12 @@ impl BladeRenderer {
         let before = self.surface.info();
         self.gpu.destroy_surface(&mut self.surface);
         self.resting = false;
-        self.gpu.reconfigure_surface(&mut surface, self.surface_config);
+        #[cfg(not(all(gles, target_os = "linux")))]
+        let surface = {
+            let mut surface = surface;
+            self.gpu.reconfigure_surface(&mut surface, self.surface_config);
+            surface
+        };
         self.surface = surface;
         self.surface_changed(before);
     }
@@ -957,8 +989,8 @@ impl BladeRenderer {
         }
     }
 
-    pub fn sprite_atlas(&self) -> &Arc<BladeAtlas> {
-        &self.atlas
+    pub fn sprite_atlas(&self) -> &Arc<super::SharedTiles> {
+        self.atlas.shared()
     }
 
     #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -1658,7 +1690,7 @@ impl RenderingParameters {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(gles)))]
 #[path = "p3_tests.rs"]
 mod p3_tests;
 
@@ -1700,6 +1732,7 @@ mod tests {
     /// and a light that only shows where the surface is behind it.
     #[test]
     #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    #[cfg(not(gles))]
     fn a_shaded_picture_keeps_its_own_depth_and_its_place_in_the_window() {
         use crate::{ContentMask, PaintSurface, ShadeBlend, ShadeDraw, ShadePicture, SurfaceFrame, point, size};
 
@@ -1756,6 +1789,7 @@ mod tests {
 
     #[test]
     #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    #[cfg(not(gles))]
     fn overlapping_translucent_paths_blend_each_stroke_once() {
         use crate::{ContentMask, point, px, size, solid_background};
 
@@ -1793,6 +1827,7 @@ mod tests {
     // Rebuilding an unchanged tile in a new atlas slot moved those edges.
     #[test]
     #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    #[cfg(not(gles))]
     fn nearest_pixels_keep_their_edges_when_the_atlas_entry_moves() {
         use crate::{AtlasKey, ContentMask, ImageId, PlatformAtlas as _, RenderImageParams, point, size};
 
@@ -1835,6 +1870,7 @@ mod tests {
     /// an agent judged its pin by a picture paler than the person's.)
     #[test]
     #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    #[cfg(not(gles))]
     fn a_colour_drawn_offscreen_comes_back_as_it_was_given() {
         let Ok(context) = BladeContext::new() else {
             println!("not tried: no Vulkan device here");
@@ -2130,6 +2166,7 @@ mod tests {
     }
 }
 
+#[cfg(not(gles))]
 /// Olo: the format an offscreen window draws in: eight bits a channel,
 /// RGBA, the bytes as a window's surface holds them (its shaders write
 /// sRGB-encoded colours, and a PNG keeps those). An sRGB texture encoded
@@ -2138,11 +2175,14 @@ mod tests {
 /// (77, 90, 108).
 const OFFSCREEN_FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba8Unorm;
 
+#[cfg(not(gles))]
 use crate::OFFSCREEN_MOST;
 
+#[cfg(not(gles))]
 /// Olo: how long a worker waits for the GPU to finish an offscreen frame.
 const OFFSCREEN_GPU_WAIT_MS: u32 = 1500;
 
+#[cfg(not(gles))]
 /// Olo: an offscreen window's drawing (`WindowKind::Offscreen`): a scene
 /// drawn into a texture of its own and read back as a PNG. It draws as a
 /// window does (the same shader and pipelines, made for an sRGB texture;
@@ -2167,6 +2207,7 @@ pub struct OffscreenRenderer {
     last: Option<gpu::SyncPoint>,
 }
 
+#[cfg(not(gles))]
 /// A frame recorded and submitted, for a worker to read back.
 struct OffscreenFrame {
     retired: Vec<Target>,
@@ -2180,6 +2221,7 @@ struct OffscreenFrame {
     row: u32,
 }
 
+#[cfg(not(gles))]
 impl OffscreenFrame {
     /// Gives its memory back, once the GPU is done with it.
     fn destroy(mut self, gpu: &gpu::Context) {
@@ -2195,6 +2237,7 @@ impl OffscreenFrame {
     }
 }
 
+#[cfg(not(gles))]
 impl OffscreenRenderer {
     pub fn new(context: &BladeContext) -> Self {
         let rendering_parameters = RenderingParameters::from_env(context);
@@ -2428,6 +2471,7 @@ impl OffscreenRenderer {
     }
 }
 
+#[cfg(not(gles))]
 /// A path batch rasterised into `targets`, as `BladeRenderer::draw_paths_to_intermediate` does a window's.
 #[allow(clippy::too_many_arguments)]
 fn rasterize_paths(
@@ -2458,6 +2502,7 @@ fn rasterize_paths(
     }
 }
 
+#[cfg(not(gles))]
 /// On a worker: waits for an offscreen frame, makes its PNG and lets its
 /// textures go. A frame the GPU takes too long over keeps them until it's
 /// done. Only a frame that is done is read, and none once the GPU is lost.
@@ -2487,6 +2532,7 @@ fn read_back(gpu: &Arc<gpu::Context>, frame: OffscreenFrame) -> Result<crate::Of
     Ok(crate::OffscreenPicture { width, height, png })
 }
 
+#[cfg(not(gles))]
 impl Drop for OffscreenRenderer {
     fn drop(&mut self) {
         // (Its last frame was most often read back before its window
@@ -2497,5 +2543,21 @@ impl Drop for OffscreenRenderer {
             belt.destroy(gpu);
             gpu.destroy_sampler(sampler);
         });
+    }
+}
+
+// Blade's GLES backend has no texture-to-buffer copy. Reject the
+// request before submitting the unimplemented command to the driver.
+#[cfg(gles)]
+pub struct OffscreenRenderer;
+
+#[cfg(gles)]
+impl OffscreenRenderer {
+    pub fn new(_: &BladeContext) -> Self {
+        Self
+    }
+
+    pub fn draw(&mut self, _: &Scene, _: Size<DevicePixels>, done: Box<dyn FnOnce(Result<crate::OffscreenPicture, String>) + Send>) {
+        done(Err("Offscreen capture is unavailable with OpenGL ES.".into()));
     }
 }

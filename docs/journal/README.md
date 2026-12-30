@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Align the video controls with Mute
+
+*09:18*
+
+Cut, Add Mark, Crop, the duration, Export and Done share a baseline at all five display scales.
+
+![Align the video controls with Mute](2026-12-30/091821-align-the-video-controls-with-mute.png)
+
+### Return to an unexported video edit
+
+*09:18*
+
+Viewer explains that the original is unchanged. Keep Editing returns to the same mark whether you chose Done or Quit.
+
+![Return to an unexported video edit](2026-12-30/091821-return-to-an-unexported-video-edit.png)
+
+### Read the frame rate while Viewer’s menu is open
+
+*09:18*
+
+The Italian label stays visible while the menu is open. MP4 keeps As Recorded if you switch to GIF and back without changing the rate.
+
+![Read the frame rate while Viewer’s menu is open](2026-12-30/091821-read-the-frame-rate-while-viewer-s-menu-is-open.png)
+
+### Find Gray heart in Emoji Picker
+
+*08:59*
+
+Typing “gray heart”, “grey heart” or the original shortcode brings up the same emoji. The picker also recognizes both spellings of Checkered flag.
+
+![Find Gray heart in Emoji Picker](2026-12-30/085909-find-gray-heart-in-emoji-picker.png)
+
 ### Emoji Picker leaves out empty groups
 
 *08:52*

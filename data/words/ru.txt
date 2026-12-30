@@ -5356,6 +5356,12 @@ Couldn’t write the shared copy: {}
 Couldn’t {}
 Не удалось {}
 
+Couldn’t apply “{}” on {}
+Не удалось применить «{}» на {}
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+Не удалось скачать Brush с GitHub. Ничего не установлено.
+
 Couldn’t {} on {}
 Не удалось {} на {}
 
@@ -9889,6 +9895,9 @@ Revoke Access
 Apply Mapping
 Применить сопоставление
 
+Couldn’t open the agent picker
+Не удалось открыть окно выбора агента
+
 Open Private Preview
 Открыть приватный предпросмотр
 
@@ -9912,6 +9921,12 @@ You can also use Touch ID or look at the camera.
 
 You can also use Touch ID to approve the command.
 Команду также можно подтвердить с помощью Touch ID.
+
+Enter
+Перейти
+
+A text value is required.
+Введите текстовое значение.
 
 Enter Key Mode
 Перейти в режим клавиш
@@ -9996,6 +10011,9 @@ Access listed by the publisher
 
 Review {} at line {}
 Проверить {} в строке {}
+
+Results
+Результаты
 
 Package contents
 Содержимое пакета
@@ -37324,6 +37342,66 @@ Discard your written answer?
 Keep Open
 Оставить открытым
 
+High video quality
+Высокое
+
+Medium video quality
+Среднее
+
+Low video quality
+Низкое
+
+Quality:
+Качество:
+
+MP4 Video
+Видео MP4
+
+Animated GIF
+Анимированный GIF
+
+Full Size
+Полный размер
+
+Three Quarters
+Три четверти
+
+Half Size
+Половина
+
+Quarter Size
+Четверть
+
+As Recorded
+Как в записи
+
+50 a Second
+50 в секунду
+
+60 a Second
+60 в секунду
+
+30 a Second
+30 в секунду
+
+24 a Second
+24 в секунду
+
+15 a Second
+15 в секунду
+
+10 a Second
+10 в секунду
+
+Frame rate:
+Кадров/с:
+
+Stop Editing
+Завершить правку
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+Завершить правку без экспорта? Изменения не экспортированы. Исходное видео осталось без изменений.
+
 Keep Editing
 Продолжить правку
 
@@ -54477,9 +54555,6 @@ New access
 
 Rules
 Правила
-
-Results
-Итоги
 
 New Layer
 Новый слой

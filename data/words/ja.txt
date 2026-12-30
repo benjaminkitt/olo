@@ -5230,6 +5230,12 @@ Couldn’t write the shared copy: {}
 Couldn’t {}
 「{}」を実行できませんでした
 
+Couldn’t apply “{}” on {}
+{1} に「{0}」を適用できませんでした
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+GitHub から Brush をダウンロードできませんでした。何もインストールされていません。
+
 Couldn’t {} on {}
 {1}で「{0}」を実行できませんでした
 
@@ -9652,6 +9658,9 @@ Revoke Access
 Apply Mapping
 マッピングを適用
 
+Couldn’t open the agent picker
+エージェントの選択画面を開けませんでした
+
 Open Private Preview
 プライベートプレビューを開く
 
@@ -9675,6 +9684,12 @@ Touch ID を使うか、カメラを見ることもできます。
 
 You can also use Touch ID to approve the command.
 Touch ID でコマンドを承認することもできます。
+
+Enter
+入る
+
+A text value is required.
+テキストを入力してください。
 
 Enter Key Mode
 キーモードに入る
@@ -9753,6 +9768,9 @@ Access listed by the publisher
 
 Review {} at line {}
 {1} 行目の {0} を確認
+
+Results
+結果
 
 Package contents
 パッケージの内容
@@ -36112,6 +36130,66 @@ Discard your written answer?
 Keep Open
 開いたままにする
 
+High video quality
+高
+
+Medium video quality
+中
+
+Low video quality
+低
+
+Quality:
+画質：
+
+MP4 Video
+MP4 動画
+
+Animated GIF
+アニメーション GIF
+
+Full Size
+フルサイズ
+
+Three Quarters
+4分の3
+
+Half Size
+半分
+
+Quarter Size
+4分の1
+
+As Recorded
+録画時と同じ
+
+50 a Second
+毎秒50フレーム
+
+60 a Second
+毎秒60フレーム
+
+30 a Second
+毎秒30フレーム
+
+24 a Second
+毎秒24フレーム
+
+15 a Second
+毎秒15フレーム
+
+10 a Second
+毎秒10フレーム
+
+Frame rate:
+フレーム/秒：
+
+Stop Editing
+編集を終了
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+書き出さずに編集を終了しますか？変更内容は書き出されていません。元のビデオに変更はありません。
+
 Keep Editing
 編集を続ける
 
@@ -53061,9 +53139,6 @@ New access
 
 Rules
 ルール
-
-Results
-結果
 
 New Layer
 新規レイヤー

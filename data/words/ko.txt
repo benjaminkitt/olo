@@ -5230,6 +5230,12 @@ Couldn’t write the shared copy: {}
 Couldn’t {}
 {} 실패
 
+Couldn’t apply “{}” on {}
+{1}에 “{0}”을 적용할 수 없습니다
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+GitHub에서 Brush를 다운로드할 수 없습니다. 아무것도 설치되지 않았습니다.
+
 Couldn’t {} on {}
 {1}에서 {0} 실패
 
@@ -9652,6 +9658,9 @@ Revoke Access
 Apply Mapping
 매핑 적용
 
+Couldn’t open the agent picker
+에이전트 선택 창을 열 수 없습니다
+
 Open Private Preview
 비공개 미리보기 열기
 
@@ -9675,6 +9684,12 @@ Touch ID를 사용하거나 카메라를 바라볼 수도 있습니다.
 
 You can also use Touch ID to approve the command.
 Touch ID로 명령을 승인할 수도 있습니다.
+
+Enter
+진입
+
+A text value is required.
+텍스트 값을 입력하세요.
 
 Enter Key Mode
 키 모드로 전환
@@ -9753,6 +9768,9 @@ Access listed by the publisher
 
 Review {} at line {}
 {1}행의 {0} 검토
+
+Results
+결과
 
 Package contents
 패키지 내용
@@ -36112,6 +36130,66 @@ Discard your written answer?
 Keep Open
 열어 두기
 
+High video quality
+높음
+
+Medium video quality
+중간
+
+Low video quality
+낮음
+
+Quality:
+화질:
+
+MP4 Video
+MP4 동영상
+
+Animated GIF
+움직이는 GIF
+
+Full Size
+전체 크기
+
+Three Quarters
+4분의 3
+
+Half Size
+절반 크기
+
+Quarter Size
+4분의 1
+
+As Recorded
+녹화 시와 동일
+
+50 a Second
+초당 50프레임
+
+60 a Second
+초당 60프레임
+
+30 a Second
+초당 30프레임
+
+24 a Second
+초당 24프레임
+
+15 a Second
+초당 15프레임
+
+10 a Second
+초당 10프레임
+
+Frame rate:
+프레임 속도:
+
+Stop Editing
+편집 중단
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+내보내지 않고 편집을 중단할까요? 변경 사항을 내보내지 않았습니다. 원본 동영상은 그대로입니다.
+
 Keep Editing
 계속 편집
 
@@ -53061,9 +53139,6 @@ New access
 
 Rules
 규칙
-
-Results
-결과
 
 New Layer
 새 레이어

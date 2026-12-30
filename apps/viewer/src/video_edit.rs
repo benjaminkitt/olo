@@ -1089,7 +1089,7 @@ impl Doc {
             cx,
             "Viewer",
             "warning",
-            "Stop editing without exporting? Your edits to this video haven’t been exported; the video itself is as it was.",
+            "Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.",
             &["Keep Editing", "Stop Editing"],
             move |choice, cx| {
                 let (stop, asked) = (*choice == Some(1), asked.clone());
@@ -1125,7 +1125,7 @@ impl Doc {
                 cx,
                 "Viewer",
                 "warning",
-                "Stop editing without exporting? Your edits to this video haven’t been exported; the video itself is as it was.",
+                "Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.",
                 &["Keep Editing", "Stop Editing"],
                 move |choice, cx| {
                     let (stop, after) = (*choice == Some(1), after.clone());
@@ -1440,6 +1440,7 @@ impl Doc {
     fn edit_bar(&mut self, cx: &mut Cx<Self>) -> Element {
         let e = self.video_edit.as_ref().expect("editing");
         let cmd = |c: &'static str| cx.listener(move |d: &mut Doc, _: &ClickEvent, cx| d.video_edit_command(c, cx));
+        let button = |label: &'static str| Button::new(label).small().beside(style::PLAIN_SIZE);
         let busy = e.exporting.is_some();
         let kept: f64 = e.now.keep().iter().map(|(a, b)| b - a).sum();
         let preview_error = e.picture_error.as_ref().or_else(|| e.peaks.as_ref()?.as_ref().err());
@@ -1452,7 +1453,7 @@ impl Doc {
         // (No Show in Tracker when Tracker can be sent nothing of the copy.)
         let shown_export = e.note.as_ref().is_some_and(|n| n.starts_with("Exported")) && !busy && last_export(&e.path).is_some_and(|made| olo_kit::tracker::can_show(&[made]));
         let problem = !busy && e.note.is_none() && preview_error.is_some();
-        let message = StringView::new(style::one_line(&status).into_owned()).cut(problem).dim(!busy && e.note.is_none() && !problem);
+        let message = StringView::new(style::one_line(&status).into_owned()).height(SMALL_BUTTON_HEIGHT).cut(problem).dim(!busy && e.note.is_none() && !problem);
         let message = div().flex_1().min_w_0().overflow_hidden().child(message).into_any_element();
         let message = if problem { olo_kit::tip::on(message, "timeline-error", status) } else { message };
         let mute = e.now.mute;
@@ -1469,9 +1470,9 @@ impl Doc {
             .gap(px(m::TIGHT))
             .px(px(m::WINDOW_INSET))
             .child(ground)
-            .child(Button::new("Cut").small().enabled(!busy && (e.selection.is_some_and(|(a, b)| b - a >= SHORTEST) || e.mark.is_some())).on_click(cmd("edit-cut")))
-            .child(Button::new("Add Mark").small().enabled(!busy).on_click(cmd("edit-add-mark")))
-            .child(Button::new("Crop").small().pushed(e.cropping.is_some()).enabled(!busy).on_click(cmd("edit-crop")))
+            .child(button("Cut").enabled(!busy && (e.selection.is_some_and(|(a, b)| b - a >= SHORTEST) || e.mark.is_some())).on_click(cmd("edit-cut")))
+            .child(button("Add Mark").enabled(!busy).on_click(cmd("edit-add-mark")))
+            .child(button("Crop").pushed(e.cropping.is_some()).enabled(!busy).on_click(cmd("edit-crop")))
             .child(
                 div()
                     .flex()
@@ -1481,14 +1482,10 @@ impl Doc {
             // (A name with a line break in it, on one line.)
             .child(message);
         if shown_export {
-            row = row.child(Button::new("Show in Tracker").small().on_click(cmd("edit-show")));
+            row = row.child(button("Show in Tracker").on_click(cmd("edit-show")));
         }
-        row = if busy {
-            row.child(Button::new("Cancel").small().on_click(cmd("edit-export-cancel")))
-        } else {
-            row.child(Button::new("Export…").small().enabled(!e.now.keep().is_empty()).on_click(cmd("edit-export")))
-        };
-        row.child(Button::new("Done").small().default(true).on_click(cmd("edit-done"))).into_any_element()
+        row = if busy { row.child(button("Cancel").on_click(cmd("edit-export-cancel"))) } else { row.child(button("Export…").enabled(!e.now.keep().is_empty()).on_click(cmd("edit-export"))) };
+        row.child(button("Done").default(true).on_click(cmd("edit-done"))).into_any_element()
     }
 
     /// While cropping: the frame over the video's picture; else, a crop
@@ -1640,15 +1637,35 @@ impl View for ExportPanel {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let c = self.choices;
-        let pick = |id: &'static str, label: &'static str, options: Vec<&'static str>, selected: usize, set: fn(&mut Choices, usize)| {
-            MenuField::new(id, options.into_iter().map(Into::into).collect::<Vec<olo_kit::SharedString>>(), selected).label(label).divider(90.0).width(300.0).on_change(cx.listener(
-                move |p: &mut ExportPanel, i: &usize, cx| {
-                    set(&mut p.choices, *i);
-                    cx.invalidate();
-                },
-            ))
+        let pick = |id: &'static str, label: &'static str, options: Vec<olo_kit::SharedString>, selected: usize, set: fn(&mut Choices, usize)| {
+            MenuField::new(id, options, selected).label(label).label_shown_open().width(300.0).on_change(cx.listener(move |p: &mut ExportPanel, i: &usize, cx| {
+                set(&mut p.choices, *i);
+                cx.invalidate();
+            }))
         };
         let gif = c.format == 1;
+        // The GIF encoder uses 15 for As Recorded and caps 60 at 50.
+        // Leave the MP4 choice alone until a different rate is selected.
+        let rates = &RATES[usize::from(gif)..];
+        let rate = if gif && c.fps == 0 { rates.iter().position(|r| r.1 == 15).unwrap() } else { c.fps - usize::from(gif) };
+        let labels = rates.iter().map(|r| if gif && r.1 == 60 { "50 a Second" } else { r.0 }).map(Into::into).collect();
+        let qualities = QUALITIES
+            .iter()
+            .map(|q| {
+                // A translated option is no longer an English key. Italian “Media” also names the media menu.
+                olo_kit::SharedString::new(match q.1 {
+                    olo_video::Quality::High => olo_kit::words::tr_keyed("High video quality", q.0),
+                    olo_video::Quality::Medium => olo_kit::words::tr_keyed("Medium video quality", q.0),
+                    olo_video::Quality::Low => olo_kit::words::tr_keyed("Low video quality", q.0),
+                })
+            })
+            .collect();
+        let fields = vec![
+            pick("format", "Format:", FORMATS.into_iter().map(Into::into).collect(), c.format, |c, i| c.format = i),
+            pick("size", "Size:", SIZES.iter().map(|s| s.0.into()).collect(), c.size, |c, i| c.size = i),
+            pick("rate", "Frame rate:", labels, rate, |c, i| c.fps = i + usize::from(c.format == 1)),
+            pick("quality", "Quality:", qualities, c.quality, |c, i| c.quality = i).enabled(!gif),
+        ];
         let bw = button_width("Export", false).max(button_width("Cancel", false));
         div()
             .p(px(m::WINDOW_INSET))
@@ -1661,10 +1678,7 @@ impl View for ExportPanel {
                     cx.stop_propagation();
                 }
             }))
-            .child(pick("format", "Format:", FORMATS.to_vec(), c.format, |c, i| c.format = i))
-            .child(pick("size", "Size:", SIZES.iter().map(|s| s.0).collect(), c.size, |c, i| c.size = i))
-            .child(pick("rate", "Frame rate:", RATES.iter().map(|r| if gif && r.1 == 0 { "15 a Second" } else { r.0 }).collect(), c.fps, |c, i| c.fps = i))
-            .child(pick("quality", "Quality:", QUALITIES.iter().map(|q| q.0).collect(), c.quality, |c, i| c.quality = i).enabled(!gif))
+            .children(olo_kit::widgets::line_up(fields, 90.0))
             .child(
                 div()
                     .pt(px(m::TIGHT))

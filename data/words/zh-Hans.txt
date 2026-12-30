@@ -5230,6 +5230,12 @@ Couldn’t write the shared copy: {}
 Couldn’t {}
 无法{}
 
+Couldn’t apply “{}” on {}
+无法在 {1} 上应用“{0}”
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+无法从 GitHub 下载 Brush。未安装任何内容。
+
 Couldn’t {} on {}
 无法在 {1} 上{0}
 
@@ -9652,6 +9658,9 @@ Revoke Access
 Apply Mapping
 应用映射
 
+Couldn’t open the agent picker
+无法打开智能体选择器
+
 Open Private Preview
 打开私密预览
 
@@ -9675,6 +9684,12 @@ You can also use Touch ID or look at the camera.
 
 You can also use Touch ID to approve the command.
 也可以用 Touch ID 批准此命令。
+
+Enter
+进入
+
+A text value is required.
+请输入文本值。
 
 Enter Key Mode
 进入按键模式
@@ -9753,6 +9768,9 @@ Access listed by the publisher
 
 Review {} at line {}
 检查第 {1} 行的 {0}
+
+Results
+结果
 
 Package contents
 软件包内容
@@ -36112,6 +36130,66 @@ Discard your written answer?
 Keep Open
 保持打开
 
+High video quality
+高
+
+Medium video quality
+中
+
+Low video quality
+低
+
+Quality:
+画质：
+
+MP4 Video
+MP4 视频
+
+Animated GIF
+动态 GIF
+
+Full Size
+完整尺寸
+
+Three Quarters
+四分之三
+
+Half Size
+一半
+
+Quarter Size
+四分之一
+
+As Recorded
+与录制时相同
+
+50 a Second
+每秒 50 帧
+
+60 a Second
+每秒 60 帧
+
+30 a Second
+每秒 30 帧
+
+24 a Second
+每秒 24 帧
+
+15 a Second
+每秒 15 帧
+
+10 a Second
+每秒 10 帧
+
+Frame rate:
+帧率：
+
+Stop Editing
+停止编辑
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+不导出就停止编辑吗？你的更改尚未导出。原视频未改动。
+
 Keep Editing
 继续编辑
 
@@ -53061,9 +53139,6 @@ New access
 
 Rules
 规则
-
-Results
-结果
 
 New Layer
 新建图层

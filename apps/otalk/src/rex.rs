@@ -139,7 +139,13 @@ fn choose(request: Otalk, cancel: &AtomicBool) -> Result<()> {
     let watch = olo_watch::watch([socket], move |_| {
         let _ = tx.try_send(());
     });
-    let connect = || olo_rex_manage::choose_otalk_agent(request.clone(), cancel).map_err(anyhow::Error::msg);
+    let connect = || {
+        olo_rex_manage::choose_otalk_agent(request.clone(), cancel).map_err(|message| {
+            // Rex sends its title first. Preserve the diagnostic after it verbatim.
+            let (title, rest) = message.split_at(message.find('\n').unwrap_or(message.len()));
+            if title == "Couldn’t open the agent picker" { anyhow::Error::msg(format!("{}{rest}", olo_kit::words::tr("Couldn’t open the agent picker"))) } else { anyhow::Error::msg(message) }
+        })
+    };
     if connect()? {
         return Ok(());
     }

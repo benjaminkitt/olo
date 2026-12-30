@@ -250,9 +250,7 @@ impl Editor {
             // wheel and the bar, the caret kept in sight as it's typed.)
             let notes_scroll = ScrollHandle::new();
             let notes = text_field(cx, |f| f.name("Notes").multiline(false).with_text(d.notes.clone()).scrolled_by(&notes_scroll));
-            let invite = o.invite.as_ref().map(|guests| text_field(cx, |f| {
-                f.name("Invite").hint(olo_kit::words::tr("Email addresses separated by commas")).with_text(guests.join(", ")).may_shorten()
-            }));
+            let invite = o.invite.as_ref().map(|guests| text_field(cx, |f| f.hint("Email addresses separated by commas").with_text(guests.join(", ")).may_shorten()));
             for start in [&start_day, &start_time] {
                 cx.subscribe(start, |_: &mut Editor, e: &TextFieldEvent, cx| {
                     if matches!(e, TextFieldEvent::Changed) {

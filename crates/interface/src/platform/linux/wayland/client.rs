@@ -1378,7 +1378,11 @@ impl WaylandClient {
             serial_tracker: SerialTracker::new(),
             globals,
             gpu_context: None,
+            #[cfg(not(gles))]
             gpu_context_ahead: Some(BladeContext::ahead()),
+            // Create EGL on this display thread when the first window opens.
+            #[cfg(gles)]
+            gpu_context_ahead: None,
             session_lock: None,
             connection: conn.clone(),
             wl_seat: seat,
@@ -1664,7 +1668,10 @@ impl LinuxClient for WaylandClient {
             let ahead = state.gpu_context_ahead.take().and_then(|t| t.join().ok()).and_then(|made| made.map_err(|e| log::warn!("the GPU context made ahead failed ({e}); again")).ok());
             state.gpu_context = Some(match ahead {
                 Some(context) => context,
+                #[cfg(not(gles))]
                 None => BladeContext::new()?,
+                #[cfg(gles)]
+                None => BladeContext::wayland(&state.connection)?,
             });
         }
         // Olo: a window nothing shows, drawn into a picture (no surface:

@@ -258,7 +258,7 @@ impl RexWindow {
     fn focus_sidebar_filter(&mut self, cx: &mut olo_kit::Cx<Self>) -> ProviderRun {
         let sessions = the_hub().state.lock().unwrap_or_else(|e| e.into_inner()).settings.sidebar_mode == SidebarMode::Sessions;
         if sessions && self.session_search_field.is_none() {
-            let field = widgets::text_field(cx, |f| f.name("Filter Sidebar").hint(olo_kit::words::tr("Filter Sidebar")));
+            let field = widgets::text_field(cx, |f| f.name("Filter Sidebar").hint("Filter Sidebar"));
             cx.subscribe(&field, |window: &mut RexWindow, event: &TextFieldEvent, cx| {
                 if matches!(event, TextFieldEvent::Changed) {
                     window.sidebar_scroll.set_offset(cx, Default::default());

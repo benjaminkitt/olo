@@ -154,8 +154,7 @@ impl WaitStatus {
     }
 }
 
-/// Olo: what `vkQueuePresentKHR` reported about the swapchain on the last
-/// submission (`CommandEncoder::take_present_status`).
+/// How the last presentation went (`CommandEncoder::take_present_status`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PresentStatus {
     #[default]
@@ -167,8 +166,12 @@ pub enum PresentStatus {
 }
 
 // These backends give the renderer a drawable without a Vulkan image
-// index or a separate swapchain result. Paint the whole drawable.
-#[cfg(any(gles, target_arch = "wasm32", all(not(vulkan), any(target_os = "ios", target_os = "macos"))))]
+// index. Paint the whole drawable.
+#[cfg(any(
+    gles,
+    target_arch = "wasm32",
+    all(not(vulkan), any(target_os = "ios", target_os = "macos"))
+))]
 mod drawable {
     use super::*;
 
@@ -188,6 +191,7 @@ mod drawable {
     }
 
     impl CommandEncoder {
+        #[cfg(not(all(gles, target_os = "linux")))]
         pub fn take_present_status(&mut self) -> PresentStatus {
             PresentStatus::Ok
         }
@@ -288,6 +292,12 @@ impl Context {
         config: SurfaceConfig,
     ) -> Result<Surface, NotSupportedError> {
         let mut surface = self.create_surface(window)?;
+        #[cfg(all(gles, target_os = "linux"))]
+        if let Err(error) = self.try_reconfigure_surface(&mut surface, config) {
+            self.destroy_surface(&mut surface);
+            return Err(error);
+        }
+        #[cfg(not(all(gles, target_os = "linux")))]
         self.reconfigure_surface(&mut surface, config);
         Ok(surface)
     }

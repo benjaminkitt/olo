@@ -495,14 +495,20 @@ pub fn show_log(hub: &Arc<RexHub>) {
 }
 
 pub(crate) fn action_failure(host: &str, action: &Action, why: String, said: String) -> Stage {
-    let title = crate::server_panel::action_title(action);
-    // A translated title can start with the account name. Keep its case.
-    let title = if olo_kit::words::current().code == "en" { olo_kit::words::mid_sentence(&title) } else { title };
+    let what = match action {
+        Action::Tune(kinds) if kinds.len() == 1 => olo_kit::tr!("Couldn’t apply “{}” on {}", olo_kit::words::tr(kinds[0].title()), host),
+        _ => {
+            let title = crate::server_panel::action_title(action);
+            // A translated title can start with the account name. Keep its case.
+            let title = if olo_kit::words::current().code == "en" { olo_kit::words::mid_sentence(&title) } else { title };
+            olo_kit::tr!("Couldn’t {} on {}", title, host)
+        }
+    };
     let log = match action {
         Action::Start(service) | Action::Restart(service) | Action::Stop(service) => Some(*service),
         _ => None,
     };
-    Stage::Failed { what: olo_kit::tr!("Couldn’t {} on {}", title, host), why, said, icon: "stop".into(), log }
+    Stage::Failed { what, why, said, icon: "stop".into(), log }
 }
 
 /// How a service that was to run stands after it didn't: said under
@@ -615,7 +621,11 @@ pub fn go(hub: &Arc<RexHub>) {
                     // taken out again", "nothing was installed": "nothing
                     // else was changed" after it read as if something had
                     // been, both looks.)
-                    let why = if own.is_empty() { still(now.as_ref(), &action) } else { own };
+                    let why = match own.as_str() {
+                        "" => still(now.as_ref(), &action),
+                        "Brush couldn’t be downloaded from GitHub; nothing was installed." => olo_kit::words::of_text(&own).to_string(),
+                        _ => own,
+                    };
                     if let Some(now) = now {
                         m.server = Some(now);
                         m.read = Some(std::time::Instant::now());
@@ -955,13 +965,12 @@ pub fn demo(named: &str) -> Option<Managed> {
             ..base
         },
         "failed-limits" => Managed {
-            stage: Stage::Failed {
-                what: olo_kit::tr!("Couldn’t apply “{}” on {}", olo_kit::words::tr("Brush shell"), base.name).into(),
-                why: olo_kit::words::tr("Brush couldn’t be downloaded from GitHub; nothing was installed.").into(),
-                said: "curl: (6) Could not resolve host: github.com".into(),
-                icon: "stop".into(),
-                log: None,
-            },
+            stage: action_failure(
+                &base.name,
+                &Action::Tune(vec![olo_rex_client::tune::Tune::Shell]),
+                olo_kit::words::tr("Brush couldn’t be downloaded from GitHub; nothing was installed.").to_owned(),
+                "curl: (6) Could not resolve host: github.com".into(),
+            ),
             ..base
         },
         // (Nobody listed yet: as the package ships the file.)

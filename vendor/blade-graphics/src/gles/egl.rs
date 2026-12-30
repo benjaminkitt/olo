@@ -8,7 +8,7 @@ use std::{
 
 const EGL_CONTEXT_FLAGS_KHR: i32 = 0x30FC;
 const EGL_CONTEXT_OPENGL_DEBUG_BIT_KHR: i32 = 0x0001;
-const _EGL_PLATFORM_WAYLAND_KHR: u32 = 0x31D8;
+const EGL_PLATFORM_WAYLAND_KHR: u32 = 0x31D8;
 const _EGL_PLATFORM_X11_KHR: u32 = 0x31D5;
 const _EGL_PLATFORM_XCB_EXT: u32 = 0x31DC;
 const EGL_PLATFORM_ANGLE_ANGLE: u32 = 0x3202;
@@ -38,7 +38,7 @@ type WlEglWindowCreateFun = unsafe extern "system" fn(
     height: raw::c_int,
 ) -> *mut raw::c_void;
 
-type _WlEglWindowResizeFun = unsafe extern "system" fn(
+type WlEglWindowResizeFun = unsafe extern "system" fn(
     window: *const raw::c_void,
     width: raw::c_int,
     height: raw::c_int,
@@ -68,6 +68,8 @@ type EglDebugMessageControlFun =
 pub enum PlatformError {
     Loading(egl::LoadError<libloading::Error>),
     Init(egl::Error),
+    Unsupported(&'static str),
+    Surface(String),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -80,14 +82,36 @@ enum SrgbFrameBufferKind {
     Khr,
 }
 
+// Own the initialized display even if no configuration or context works.
 #[derive(Debug)]
-struct EglContext {
+struct InitializedDisplay {
     instance: EglInstance,
     display: egl::Display,
+}
+
+impl Drop for InitializedDisplay {
+    fn drop(&mut self) {
+        if let Err(e) = self.instance.terminate(self.display) {
+            log::warn!("Error in terminate: {:?}", e);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct EglContext {
+    owner: InitializedDisplay,
     raw: egl::Context,
     config: egl::Config,
     pbuffer: Option<egl::Surface>,
     srgb_kind: SrgbFrameBufferKind,
+}
+
+impl std::ops::Deref for EglContext {
+    type Target = InitializedDisplay;
+
+    fn deref(&self) -> &Self::Target {
+        &self.owner
+    }
 }
 
 impl EglContext {
@@ -120,8 +144,48 @@ pub struct PlatformFrame {
     framebuf: glow::Framebuffer,
 }
 
+// EGL needs its own window wrapper. The caller still owns the wl_surface.
+struct WaylandWindow {
+    raw: ptr::NonNull<ffi::c_void>,
+    resize: WlEglWindowResizeFun,
+    destroy: WlEglWindowDestroyFun,
+    _library: libloading::Library,
+}
+
+impl WaylandWindow {
+    unsafe fn new(surface: ptr::NonNull<ffi::c_void>) -> Result<Self, crate::NotSupportedError> {
+        use crate::NotSupportedError::PlatformNotSupported;
+        let library = find_wayland_library().ok_or(PlatformNotSupported)?;
+        let create = *library
+            .get::<WlEglWindowCreateFun>(b"wl_egl_window_create")
+            .map_err(|_| PlatformNotSupported)?;
+        let resize = *library
+            .get::<WlEglWindowResizeFun>(b"wl_egl_window_resize")
+            .map_err(|_| PlatformNotSupported)?;
+        let destroy = *library
+            .get::<WlEglWindowDestroyFun>(b"wl_egl_window_destroy")
+            .map_err(|_| PlatformNotSupported)?;
+        let raw = ptr::NonNull::new(create(surface.as_ptr(), 1, 1)).ok_or(PlatformNotSupported)?;
+        Ok(Self {
+            raw,
+            resize,
+            destroy,
+            _library: library,
+        })
+    }
+}
+
+impl Drop for WaylandWindow {
+    fn drop(&mut self) {
+        // SAFETY: only the pointer returned by wl_egl_window_create
+        // belongs to this wrapper. Its library is still loaded.
+        unsafe { (self.destroy)(self.raw.as_ptr()) };
+    }
+}
+
 pub struct PlatformSurface {
-    library: Option<libloading::Library>,
+    _library: Option<libloading::Library>,
+    wayland: Option<WaylandWindow>,
     window_handle: raw_window_handle::RawWindowHandle,
     swapchain: Option<Swapchain>,
 }
@@ -135,6 +199,9 @@ pub(super) struct ContextInner {
 pub struct PlatformContext {
     inner: Mutex<ContextInner>,
     retire: mpsc::Sender<glow::Fence>,
+    // Dropped after ContextInner has terminated its EGL display.
+    #[cfg(target_os = "linux")]
+    _wayland: Option<Box<dyn std::any::Any>>,
 }
 
 pub struct ContextLock<'a> {
@@ -154,6 +221,29 @@ impl<'a> Drop for ContextLock<'a> {
 
 impl super::Context {
     pub unsafe fn init(desc: crate::ContextDesc) -> Result<Self, crate::NotSupportedError> {
+        Self::init_display(desc, None)
+    }
+
+    /// Use the same Wayland connection as the surfaces this context presents.
+    ///
+    /// # Safety
+    /// The caller must supply the wl_display owned by `backend` and
+    /// create surfaces only for windows on this connection.
+    #[cfg(target_os = "linux")]
+    pub unsafe fn init_wayland(
+        desc: crate::ContextDesc,
+        display: ptr::NonNull<ffi::c_void>,
+        backend: impl std::any::Any,
+    ) -> Result<Self, crate::NotSupportedError> {
+        let mut context = Self::init_display(desc, Some(display))?;
+        context.platform._wayland = Some(Box::new(backend));
+        Ok(context)
+    }
+
+    unsafe fn init_display(
+        desc: crate::ContextDesc,
+        wayland: Option<ptr::NonNull<ffi::c_void>>,
+    ) -> Result<Self, crate::NotSupportedError> {
         let egl = unsafe {
             let egl_result = if cfg!(windows) {
                 egl::DynamicInstance::<egl::EGL1_4>::load_required_from_filename("libEGL.dll")
@@ -198,7 +288,22 @@ impl super::Context {
             unsafe { (function)(Some(egl_debug_proc), attributes.as_ptr()) };
         }
 
-        let display = if let Some(egl1_5) = egl.upcast::<egl::EGL1_5>() {
+        let display = if let Some(native) = wayland {
+            if !client_extensions
+                .split_whitespace()
+                .any(|e| matches!(e, "EGL_KHR_platform_wayland" | "EGL_EXT_platform_wayland"))
+            {
+                return Err(crate::NotSupportedError::PlatformNotSupported);
+            }
+            egl.upcast::<egl::EGL1_5>()
+                .ok_or(crate::NotSupportedError::PlatformNotSupported)?
+                .get_platform_display(
+                    EGL_PLATFORM_WAYLAND_KHR,
+                    native.as_ptr(),
+                    &[egl::ATTRIB_NONE],
+                )
+                .map_err(PlatformError::Init)?
+        } else if let Some(egl1_5) = egl.upcast::<egl::EGL1_5>() {
             if client_extensions.contains("EGL_ANGLE_platform_angle") {
                 log::info!("Using Angle");
                 let display_attributes = [
@@ -242,16 +347,52 @@ impl super::Context {
             egl.get_display(egl::DEFAULT_DISPLAY).unwrap()
         };
 
-        let egl_context = EglContext::init(&desc, egl, display)?;
-        egl_context.make_current();
+        let egl_context = EglContext::init(&desc, egl, display, wayland.is_some())?;
+        let pbuffer = egl_context.pbuffer;
+        egl_context
+            .instance
+            .make_current(display, pbuffer, pbuffer, Some(egl_context.raw))
+            .map_err(PlatformError::Init)?;
         let (glow, capabilities, toggles, device_information, limits) =
             egl_context.load_functions(&desc);
-        egl_context.unmake_current();
+        if wayland.is_some() {
+            // Blade emits GLSL ES 320 with mapped buffers. Its ES 300
+            // path cannot express the Kit's storage arrays, and a CPU
+            // buffer alone does not upload instances or video planes.
+            let version = glow.version();
+            if (version.major, version.minor) < (3, 2) {
+                return Err(PlatformError::Unsupported(
+                    "Wayland rendering needs OpenGL ES 3.2 for GLSL ES 320 shaders",
+                )
+                .into());
+            }
+            if !capabilities.contains(super::Capabilities::BUFFER_STORAGE) {
+                return Err(PlatformError::Unsupported(
+                    "Wayland rendering needs GL_EXT_buffer_storage for mapped uploads",
+                )
+                .into());
+            }
+            // Both stages read the same instance data, even for a quad.
+            if glow.get_parameter_i32(glow::MAX_VERTEX_SHADER_STORAGE_BLOCKS) < 1
+                || glow.get_parameter_i32(glow::MAX_FRAGMENT_SHADER_STORAGE_BLOCKS) < 1
+            {
+                return Err(PlatformError::Unsupported(
+                    "Wayland rendering needs shader storage in the vertex and fragment stages",
+                )
+                .into());
+            }
+        }
+        egl_context
+            .instance
+            .make_current(display, None, None, None)
+            .map_err(PlatformError::Init)?;
 
         let (retire, retired) = mpsc::channel();
         Ok(Self {
             platform: PlatformContext {
                 retire,
+                #[cfg(target_os = "linux")]
+                _wayland: None,
                 inner: Mutex::new(ContextInner {
                     glow,
                     egl: egl_context,
@@ -271,51 +412,61 @@ impl super::Context {
     ) -> Result<super::Surface, crate::NotSupportedError> {
         use raw_window_handle::RawWindowHandle as Rwh;
 
-        let window_handle = window.window_handle().unwrap().as_raw();
+        let window_handle = window
+            .window_handle()
+            .map_err(|_| crate::NotSupportedError::PlatformNotSupported)?
+            .as_raw();
         let library = match window_handle {
             Rwh::Xlib(_) => Some(find_x_library().unwrap()),
             Rwh::Xcb(_) => Some(find_x_library().unwrap()),
-            Rwh::Wayland(_) => Some(find_wayland_library().unwrap()),
+            _ => None,
+        };
+        let wayland = match window_handle {
+            // SAFETY: like the EGL surface, the wrapper is released
+            // before the window owner releases this Wayland surface.
+            Rwh::Wayland(handle) => Some(unsafe { WaylandWindow::new(handle.surface)? }),
             _ => None,
         };
 
         Ok(unsafe {
             let guard = self.lock();
+            let renderbuf = guard
+                .create_renderbuffer()
+                .map_err(PlatformError::Surface)?;
+            let framebuf = guard.create_framebuffer().map_err(|e| {
+                guard.delete_renderbuffer(renderbuf);
+                PlatformError::Surface(e)
+            })?;
             super::Surface {
                 platform: PlatformSurface {
-                    library,
+                    _library: library,
+                    wayland,
                     window_handle,
                     swapchain: None,
                 },
-                renderbuf: guard.create_renderbuffer().unwrap(),
-                framebuf: guard.create_framebuffer().unwrap(),
+                renderbuf,
+                framebuf,
             }
         })
     }
 
     pub fn destroy_surface(&self, surface: &mut super::Surface) {
-        use raw_window_handle::RawWindowHandle as Rwh;
-
         let inner = self.platform.inner.lock().unwrap();
         if let Some(s) = surface.platform.swapchain.take() {
-            inner
+            let destroyed = inner
                 .egl
                 .instance
-                .destroy_surface(inner.egl.display, s.surface)
-                .unwrap();
-        }
-        if let Rwh::Wayland(handle) = surface.platform.window_handle {
-            unsafe {
-                let wl_egl_window_destroy: libloading::Symbol<WlEglWindowDestroyFun> = surface
-                    .platform
-                    .library
-                    .as_ref()
-                    .unwrap()
-                    .get(b"wl_egl_window_destroy")
-                    .unwrap();
-                wl_egl_window_destroy(handle.surface.as_ptr());
+                .destroy_surface(inner.egl.display, s.surface);
+            #[cfg(target_os = "linux")]
+            if let Err(error) = destroyed {
+                // EGL may already have lost this surface. Its native
+                // window and both GL objects still belong to us.
+                log::warn!("Failed to destroy the EGL surface: {error:?}");
             }
+            #[cfg(not(target_os = "linux"))]
+            destroyed.unwrap();
         }
+        drop(surface.platform.wayland.take());
         inner.egl.make_current();
         unsafe {
             inner.glow.delete_renderbuffer(surface.renderbuf);
@@ -325,6 +476,15 @@ impl super::Context {
     }
 
     pub fn reconfigure_surface(&self, surface: &mut super::Surface, config: crate::SurfaceConfig) {
+        self.try_reconfigure_surface(surface, config)
+            .expect("reconfiguring an EGL surface");
+    }
+
+    pub(crate) fn try_reconfigure_surface(
+        &self,
+        surface: &mut super::Surface,
+        config: crate::SurfaceConfig,
+    ) -> Result<(), crate::NotSupportedError> {
         use raw_window_handle::RawWindowHandle as Rwh;
 
         let (mut temp_xlib_handle, mut temp_xcb_handle);
@@ -340,20 +500,20 @@ impl super::Context {
                 &mut temp_xcb_handle as *mut _ as *mut ffi::c_void
             }
             Rwh::AndroidNdk(handle) => handle.a_native_window.as_ptr(),
-            Rwh::Wayland(handle) => unsafe {
-                let wl_egl_window_create: libloading::Symbol<WlEglWindowCreateFun> = surface
-                    .platform
-                    .library
-                    .as_ref()
-                    .unwrap()
-                    .get(b"wl_egl_window_create")
-                    .unwrap();
-                wl_egl_window_create(
-                    handle.surface.as_ptr(),
-                    config.size.width as _,
-                    config.size.height as _,
-                ) as *mut _ as *mut ffi::c_void
-            },
+            Rwh::Wayland(_) => {
+                let window = surface.platform.wayland.as_ref().unwrap();
+                // SAFETY: every resize uses this surface's live wrapper.
+                unsafe {
+                    (window.resize)(
+                        window.raw.as_ptr(),
+                        config.size.width as _,
+                        config.size.height as _,
+                        0,
+                        0,
+                    );
+                }
+                window.raw.as_ptr()
+            }
             Rwh::Win32(handle) => handle.hwnd.get() as *mut ffi::c_void,
             Rwh::AppKit(handle) => {
                 #[cfg(not(target_os = "macos"))]
@@ -378,32 +538,40 @@ impl super::Context {
         }
 
         let inner = self.platform.inner.lock().unwrap();
-        if let Some(s) = surface.platform.swapchain.take() {
-            inner
-                .egl
-                .instance
-                .destroy_surface(inner.egl.display, s.surface)
-                .unwrap();
-        }
-
         let mut attributes = vec![
             egl::RENDER_BUFFER,
             // We don't want any of the buffering done by the driver, because we
             // manage a swapchain on our side.
             // Some drivers just fail on surface creation seeing `EGL_SINGLE_BUFFER`.
-            if cfg!(any(target_os = "android", target_os = "macos", windows)) {
+            if surface.platform.wayland.is_some()
+                || cfg!(any(target_os = "android", target_os = "macos", windows))
+            {
                 egl::BACK_BUFFER
             } else {
                 egl::SINGLE_BUFFER
             },
         ];
 
-        //TODO: detect if linear color space is supported
+        let format = match config.color_space {
+            crate::ColorSpace::Linear => crate::TextureFormat::Rgba8UnormSrgb,
+            crate::ColorSpace::Srgb | crate::ColorSpace::DisplayP3 | crate::ColorSpace::Hdr10 => {
+                crate::TextureFormat::Rgba8Unorm
+            }
+        };
+
         match inner.egl.srgb_kind {
             SrgbFrameBufferKind::None => {}
             SrgbFrameBufferKind::Core | SrgbFrameBufferKind::Khr => {
                 attributes.push(egl::GL_COLORSPACE);
-                attributes.push(egl::GL_COLORSPACE_SRGB);
+                // Use the actual renderbuffer format. Unsupported P3 and
+                // HDR10 requests also reach this blit as encoded sRGB.
+                let encoded = surface.platform.wayland.is_some()
+                    && format == crate::TextureFormat::Rgba8Unorm;
+                attributes.push(if encoded {
+                    egl::GL_COLORSPACE_LINEAR
+                } else {
+                    egl::GL_COLORSPACE_SRGB
+                });
             }
         }
         let alpha = if config.transparent {
@@ -413,16 +581,28 @@ impl super::Context {
         };
         attributes.push(egl::ATTRIB_NONE as i32);
 
-        let format = match config.color_space {
-            crate::ColorSpace::Linear => crate::TextureFormat::Rgba8UnormSrgb,
-            crate::ColorSpace::Srgb | crate::ColorSpace::DisplayP3 | crate::ColorSpace::Hdr10 => {
-                crate::TextureFormat::Rgba8Unorm
+        // wl_egl_window_resize updates the window behind this surface.
+        // Only a different EGL color format needs a new native surface.
+        let previous = surface.platform.swapchain.take();
+        let reused = match previous {
+            Some(s) if surface.platform.wayland.is_some() && s.info.format == format => {
+                Some(s.surface)
             }
+            Some(s) => {
+                inner
+                    .egl
+                    .instance
+                    .destroy_surface(inner.egl.display, s.surface)
+                    .map_err(PlatformError::Init)?;
+                None
+            }
+            None => None,
         };
-
-        surface.platform.swapchain = Some(Swapchain {
-            // Careful, we can still be in 1.4 version even if `upcast` succeeds
-            surface: match inner.egl.instance.upcast::<egl::EGL1_5>() {
+        let native = if let Some(existing) = reused {
+            existing
+        } else {
+            // The driver may still use EGL 1.4 even when the library supports 1.5.
+            match inner.egl.instance.upcast::<egl::EGL1_5>() {
                 Some(egl) => {
                     let attributes_usize = attributes
                         .into_iter()
@@ -435,22 +615,21 @@ impl super::Context {
                             native_window_ptr,
                             &attributes_usize,
                         )
-                        .unwrap()
                     }
                 }
                 _ => unsafe {
-                    inner
-                        .egl
-                        .instance
-                        .create_window_surface(
-                            inner.egl.display,
-                            inner.egl.config,
-                            native_window_ptr,
-                            Some(&attributes),
-                        )
-                        .unwrap()
+                    inner.egl.instance.create_window_surface(
+                        inner.egl.display,
+                        inner.egl.config,
+                        native_window_ptr,
+                        Some(&attributes),
+                    )
                 },
-            },
+            }
+            .map_err(PlatformError::Init)?
+        };
+        surface.platform.swapchain = Some(Swapchain {
+            surface: native,
             extent: config.size,
             info: crate::SurfaceInfo { format, alpha },
             swap_interval: match config.display_sync {
@@ -481,6 +660,7 @@ impl super::Context {
             gl.bind_renderbuffer(glow::RENDERBUFFER, None);
         };
         inner.egl.unmake_current();
+        Ok(())
     }
 
     pub(super) fn lock(&self) -> ContextLock {
@@ -503,39 +683,60 @@ impl PlatformContext {
         }
     }
 
-    pub(super) fn present(&self, frame: PlatformFrame) {
+    fn try_present(&self, frame: PlatformFrame) -> Result<(), egl::Error> {
         let sc = frame.swapchain;
         let inner = self.inner.lock().unwrap();
-        inner
-            .egl
-            .instance
-            .make_current(
-                inner.egl.display,
-                Some(sc.surface),
-                Some(sc.surface),
-                Some(inner.egl.raw),
-            )
-            .unwrap();
-        inner
-            .egl
-            .instance
-            .swap_interval(inner.egl.display, sc.swap_interval)
-            .unwrap();
+        let egl = &inner.egl.instance;
+        let display = inner.egl.display;
+        egl.make_current(
+            display,
+            Some(sc.surface),
+            Some(sc.surface),
+            Some(inner.egl.raw),
+        )?;
 
-        unsafe {
-            super::present_blit(&inner.glow, frame.framebuf, sc.extent);
+        // Release the context even when setting the interval or
+        // swapping fails. The renderer may immediately replace the window.
+        let presented = egl.swap_interval(display, sc.swap_interval).and_then(|()| {
+            unsafe {
+                super::present_blit(&inner.glow, frame.framebuf, sc.extent);
+            }
+            egl.swap_buffers(display, sc.surface)
+        });
+        egl.make_current(display, None, None, None)?;
+        presented
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn present(&self, frame: PlatformFrame) -> crate::PresentStatus {
+        use crate::PresentStatus;
+
+        match self.try_present(frame) {
+            Ok(()) => PresentStatus::Ok,
+            Err(
+                egl::Error::BadSurface
+                | egl::Error::BadCurrentSurface
+                | egl::Error::BadNativeWindow,
+            ) => PresentStatus::SurfaceLost,
+            Err(error) => {
+                log::error!("Failed to present the EGL surface: {error:?}");
+                if matches!(
+                    error,
+                    egl::Error::ContextLost
+                        | egl::Error::BadContext
+                        | egl::Error::BadDisplay
+                        | egl::Error::NotInitialized
+                ) {
+                    crate::lose_device();
+                }
+                PresentStatus::Failed
+            }
         }
+    }
 
-        inner
-            .egl
-            .instance
-            .swap_buffers(inner.egl.display, sc.surface)
-            .unwrap();
-        inner
-            .egl
-            .instance
-            .make_current(inner.egl.display, None, None, None)
-            .unwrap();
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn present(&self, frame: PlatformFrame) {
+        self.try_present(frame).unwrap();
     }
 }
 
@@ -660,12 +861,20 @@ impl EglContext {
         desc: &crate::ContextDesc,
         egl: EglInstance,
         display: egl::Display,
+        wayland: bool,
     ) -> Result<Self, crate::NotSupportedError> {
         let version = egl.initialize(display).map_err(PlatformError::Init)?;
-        let vendor = egl.query_string(Some(display), egl::VENDOR).unwrap();
+        let owner = InitializedDisplay {
+            instance: egl,
+            display,
+        };
+        let egl = &owner.instance;
+        let vendor = egl
+            .query_string(Some(display), egl::VENDOR)
+            .map_err(PlatformError::Init)?;
         let display_extensions = egl
             .query_string(Some(display), egl::EXTENSIONS)
-            .unwrap()
+            .map_err(PlatformError::Init)?
             .to_string_lossy();
         log::info!("Display vendor {:?}, version {:?}", vendor, version,);
         log::debug!(
@@ -690,18 +899,57 @@ impl EglContext {
             let mut configurations = Vec::with_capacity(config_count);
             egl.get_configs(display, &mut configurations).unwrap();
             for &config in configurations.iter() {
-                log::trace!("\tCONFORMANT=0x{:X}, RENDERABLE=0x{:X}, NATIVE_RENDERABLE=0x{:X}, SURFACE_TYPE=0x{:X}, ALPHA_SIZE={}",
-                    egl.get_config_attrib(display, config, egl::CONFORMANT).unwrap(),
-                    egl.get_config_attrib(display, config, egl::RENDERABLE_TYPE).unwrap(),
-                    egl.get_config_attrib(display, config, egl::NATIVE_RENDERABLE).unwrap(),
-                    egl.get_config_attrib(display, config, egl::SURFACE_TYPE).unwrap(),
-                    egl.get_config_attrib(display, config, egl::ALPHA_SIZE).unwrap(),
+                log::trace!(
+                    "\tCONFORMANT=0x{:X}, RENDERABLE=0x{:X}, NATIVE_RENDERABLE=0x{:X}, SURFACE_TYPE=0x{:X}, ALPHA_SIZE={}",
+                    egl.get_config_attrib(display, config, egl::CONFORMANT)
+                        .unwrap(),
+                    egl.get_config_attrib(display, config, egl::RENDERABLE_TYPE)
+                        .unwrap(),
+                    egl.get_config_attrib(display, config, egl::NATIVE_RENDERABLE)
+                        .unwrap(),
+                    egl.get_config_attrib(display, config, egl::SURFACE_TYPE)
+                        .unwrap(),
+                    egl.get_config_attrib(display, config, egl::ALPHA_SIZE)
+                        .unwrap(),
                 );
             }
         }
 
-        let (config, _supports_presentation) = choose_config(&egl, display, srgb_kind)?;
-        egl.bind_api(egl::OPENGL_ES_API).unwrap();
+        let surfaceless = version >= (1, 5)
+            || display_extensions
+                .split_whitespace()
+                .any(|e| e == "EGL_KHR_surfaceless_context");
+        let config = if wayland {
+            // On older displays the context also needs a scratch surface
+            // before its first window exists.
+            let surfaces = if surfaceless {
+                egl::WINDOW_BIT
+            } else {
+                egl::WINDOW_BIT | egl::PBUFFER_BIT
+            };
+            let attrs = [
+                egl::SURFACE_TYPE,
+                surfaces,
+                egl::RENDERABLE_TYPE,
+                egl::OPENGL_ES3_BIT,
+                egl::RED_SIZE,
+                8,
+                egl::GREEN_SIZE,
+                8,
+                egl::BLUE_SIZE,
+                8,
+                egl::ALPHA_SIZE,
+                8,
+                egl::NONE,
+            ];
+            egl.choose_first_config(display, &attrs)
+                .map_err(PlatformError::Init)?
+                .ok_or(crate::NotSupportedError::NoSupportedDeviceFound)?
+        } else {
+            choose_config(egl, display, srgb_kind)?.0
+        };
+        egl.bind_api(egl::OPENGL_ES_API)
+            .map_err(PlatformError::Init)?;
 
         let mut khr_context_flags = 0;
         let supports_khr_context = display_extensions.contains("EGL_KHR_create_context");
@@ -736,30 +984,22 @@ impl EglContext {
             }
         };
 
-        // Testing if context can be binded without surface
-        // and creating dummy pbuffer surface if not.
-        let pbuffer =
-            if version >= (1, 5) || display_extensions.contains("EGL_KHR_surfaceless_context") {
-                log::info!("\tEGL context: +surfaceless");
-                None
-            } else {
-                let attributes = [egl::WIDTH, 1, egl::HEIGHT, 1, egl::NONE];
-                egl.create_pbuffer_surface(display, config, &attributes)
-                    .map(Some)
-                    .map_err(|e| {
-                        log::warn!("Error in create_pbuffer_surface: {:?}", e);
-                        PlatformError::Init(e)
-                    })?
-            };
-
-        Ok(Self {
-            instance: egl,
-            display,
+        let mut live = Self {
+            owner,
             raw: context,
             config,
-            pbuffer,
+            pbuffer: None,
             srgb_kind,
-        })
+        };
+        if !surfaceless {
+            let attributes = [egl::WIDTH, 1, egl::HEIGHT, 1, egl::NONE];
+            live.pbuffer = Some(
+                live.instance
+                    .create_pbuffer_surface(display, config, &attributes)
+                    .map_err(PlatformError::Init)?,
+            );
+        }
+        Ok(live)
     }
 
     unsafe fn load_functions(
@@ -850,11 +1090,19 @@ impl EglContext {
 
 impl Drop for EglContext {
     fn drop(&mut self) {
+        // A failed capability check can leave this context current.
+        if self.instance.get_current_context() == Some(self.raw) {
+            if let Err(e) = self.instance.make_current(self.display, None, None, None) {
+                log::warn!("Error releasing the current EGL context: {:?}", e);
+            }
+        }
+        if let Some(pbuffer) = self.pbuffer.take() {
+            if let Err(e) = self.instance.destroy_surface(self.display, pbuffer) {
+                log::warn!("Error releasing the EGL pbuffer: {:?}", e);
+            }
+        }
         if let Err(e) = self.instance.destroy_context(self.display, self.raw) {
             log::warn!("Error in destroy_context: {:?}", e);
-        }
-        if let Err(e) = self.instance.terminate(self.display) {
-            log::warn!("Error in terminate: {:?}", e);
         }
     }
 }

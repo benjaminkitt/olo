@@ -1527,6 +1527,91 @@ fn export_held(video: &WindowHandle<Doc>) -> mpsc::Sender<()> {
 }
 
 #[test]
+fn gif_rates_show_the_cap_and_preserve_the_mp4_choice() {
+    if !own_program("gif_rates_show_the_cap_and_preserve_the_mp4_choice") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = crate::test_dir::new("viewer-rate-");
+    let clip = scratch.path().join("Clip.mp4");
+    video_fixture(&clip);
+    let video = opened(&clip);
+    edit_video(&video);
+    video.update(|d, cx| d.run("edit-export", cx));
+
+    fn panel<T: Send + 'static>(read: impl Fn(&mut olo_kit::WindowCx) -> Option<T> + Send + Sync + 'static) -> T {
+        let read = Arc::new(read);
+        let until = std::time::Instant::now() + HANG_GUARD;
+        loop {
+            let f = read.clone();
+            let mut answers = olo_kit::ask_windows_with(HANG_GUARD, move |cx, reply| {
+                if matches!(cx.window_title().as_ref(), "Export Video" | "Esporta video") {
+                    let f = f.clone();
+                    cx.flush_then(move |cx| {
+                        if let Some(answer) = f(cx) {
+                            let _ = reply.send(answer);
+                        }
+                    });
+                }
+            });
+            if let Some(answer) = answers.pop() {
+                return answer;
+            }
+            assert!(std::time::Instant::now() < until, "the export panel did not show the requested menu");
+            std::thread::yield_now();
+        }
+    }
+    let choose = |field: &'static str, choice: &'static str| {
+        let (rate, quality) = panel(move |cx| {
+            let nodes = olo_kit::agent::tree(cx).nodes;
+            let named = |name: &str| nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(name));
+            let row = named(field)?;
+            let caption = |key| olo_kit::words::label_name(olo_kit::words::tr(key));
+            let values = (named(caption("Frame rate:"))?.value.clone()?, named(caption("Quality:"))?.enabled);
+            cx.click_at(olo_kit::point(olo_kit::px(row.x + row.width / 2.), olo_kit::px(row.y + row.height / 2.)));
+            Some(values)
+        });
+        let (labels, chosen) = panel(move |cx| {
+            let menu = olo_kit::menu::shown(cx)?;
+            let items = menu.items.iter().filter_map(|item| match item {
+                olo_kit::menu::MenuItem::Action(a) => Some(a),
+                _ => None,
+            });
+            let labels = items.clone().map(|a| a.label.to_string()).collect::<Vec<_>>();
+            let chosen = items.filter(|a| a.label == choice).any(|a| olo_kit::menu::choose_shown(cx, &a.command));
+            Some((labels, chosen))
+        });
+        assert!(chosen, "{choice:?} missing from {labels:?}");
+        (labels, rate, quality)
+    };
+    choose("Format", "Animated GIF");
+    let (_, rate, quality) = choose("Format", "MP4 Video");
+    assert_eq!(rate, "15 a Second");
+    assert!(!quality);
+    let (mp4, rate, quality) = choose("Frame rate", "60 a Second");
+    assert_eq!(mp4, ["As Recorded", "60 a Second", "30 a Second", "24 a Second", "15 a Second", "10 a Second"]);
+    assert_eq!(rate, "As Recorded");
+    assert!(quality);
+    choose("Format", "Animated GIF");
+    let (gif, rate, _) = choose("Frame rate", "24 a Second");
+    assert_eq!(gif, ["50 a Second", "30 a Second", "24 a Second", "15 a Second", "10 a Second"]);
+    assert_eq!(rate, "50 a Second");
+    assert_eq!(choose("Format", "MP4 Video").1, "24 a Second");
+    assert_eq!(choose("Frame rate", "As Recorded").1, "24 a Second");
+    // “Media” is also an English menu key. The translated quality must stay as it is.
+    olo_kit::words::set("it");
+    assert_eq!(olo_kit::words::tr("Quality:"), "Qualità:");
+    panel(|cx| {
+        cx.refresh();
+        Some(())
+    });
+    assert_eq!(choose("Qualità", "Media").0, ["Alta", "Media", "Bassa"]);
+    answer("Qualità", "Annulla");
+    video.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer did not close after the export was canceled");
+}
+
+#[test]
 fn an_upgrade_waits_for_the_closed_editors_export_to_remove_its_draft() {
     if !own_program("an_upgrade_waits_for_the_closed_editors_export_to_remove_its_draft") {
         return;
