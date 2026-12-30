@@ -37,6 +37,41 @@ fn live_rows() -> crate::WindowHandle<LiveRows> {
 }
 
 #[test]
+fn a_scrolled_list_checks_row_spacing_apart_from_its_header() {
+    struct Shortcuts(ListModel);
+    impl View for Shortcuts {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let columns = [Column::new("Command", 140.), Column::new("Key", 120.)];
+            let list = ColumnListView::new(cx, "shortcuts", &self.0, columns, 30, |_: &Self, cell, g| {
+                if cell.column == 0 {
+                    cell.text(g, format!("Action {}", cell.row));
+                } else {
+                    if cell.row == 4 {
+                        cell.bounds.origin.y += px(2.);
+                    }
+                    cell.text(g, format!("Key {}", cell.row));
+                }
+            })
+            .row_height(26.);
+            div().size_full().child(list)
+        }
+    }
+
+    let _lint = Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Shortcuts", 320., 240.), |_| Shortcuts(ListModel::new(false)));
+    drawn(&window, |cx| {
+        cx.update_main_view(|v: &mut Shortcuts, cx| v.0.scroll().set_offset(cx, point(px(0.), px(-20.)))).unwrap();
+    });
+    let findings = drawn(&window, |cx| crate::review::review_window(cx, false).0.findings);
+    window.close();
+    let gaps = findings.iter().filter(|f| f.kind == "uneven-rows").map(|f| f.text.as_str()).collect::<Vec<_>>();
+    assert!(gaps.iter().any(|s| s.contains("Key 4")), "missed the displaced key in the list: {gaps:?}");
+    assert!(gaps.iter().all(|s| s.contains("Key 4")), "the fixed header moved with the rows: {gaps:?}");
+}
+
+#[test]
 fn a_sort_between_clicks_opens_only_a_row_that_stayed_put() {
     let _lint = Lint::new();
     let window = live_rows();

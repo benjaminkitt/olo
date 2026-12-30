@@ -1642,9 +1642,12 @@ fn uneven_rows(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
     texts.sort_by(|a, b| a.left.total_cmp(&b.left).then(a.baseline.total_cmp(&b.baseline)));
     // A column on one grid: a list's heading is a row apart from its
     // first row only when the list is scrolled to a whole row.
+    let same_column = |a: &Text, b: &Text| {
+        (a.left - b.left).abs() <= SAME && a.size == b.size && grid_of(p, &a.rect) == grid_of(p, &b.rect) && p.scrolls.iter().all(|s| s.contains(a.rect.center()) == s.contains(b.rect.center()))
+    };
     let mut columns: Vec<Vec<&Text>> = Vec::new();
     for t in texts {
-        match columns.iter_mut().find(|c| (c[0].left - t.left).abs() <= SAME && c[0].size == t.size && grid_of(p, &c[0].rect) == grid_of(p, &t.rect)) {
+        match columns.iter_mut().find(|c| same_column(c[0], t)) {
             Some(c) => c.push(t),
             None => columns.push(vec![t]),
         }
