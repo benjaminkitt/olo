@@ -1161,6 +1161,8 @@ impl View for Picker {
             .child(grid_paint)
             .child(status_paint)
             .child(query)
+            // A press on a tab or a tone leaves the keyboard in Search.
+            .keeps_focus()
             .capture_key_down(cx.listener(|p: &mut Self, e: &KeyDownEvent, cx| {
                 if p.key(e, cx) {
                     cx.stop_propagation();
@@ -1348,6 +1350,27 @@ fn main() {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_arrow_keys_still_move_between_emoji_after_a_click_on_a_tab() {
+        use olo_kit::lint::{DRAWN_GUARD, Lint, drawn};
+
+        let _lint = Lint::new();
+        let mut options = overlay();
+        options.size = (1024.0, 768.0);
+        let all = data::load(|s| matches!(s, "😀" | "🐵" | "🐶"));
+        let window = olo_kit::open_window(options, move |cx| Picker::new(Some(Arc::new(all)), Arc::new(data::Drawn::colour()), Arc::new(Mutex::new(Recents::default())), cx));
+        let nodes = || drawn(&window, |cx| agent::tree(cx).nodes);
+        let selected = || nodes().into_iter().find(|n| n.role == "Button" && n.selected == Some(true)).and_then(|n| n.value);
+        let tab = nodes().into_iter().find(|n| n.role == "Tab" && n.name.as_deref() == Some("Animals & Nature")).unwrap();
+        let at = point(px(tab.x + tab.width / 2.0), px(tab.y + tab.height / 2.0));
+        drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(DRAWN_GUARD).unwrap();
+        assert_eq!(selected().as_deref(), Some("🐵"));
+        drawn(&window, |cx| cx.headless_key("right")).recv_timeout(DRAWN_GUARD).unwrap();
+        let moved = selected();
+        window.close();
+        assert_eq!(moved.as_deref(), Some("🐶"));
+    }
+
     /// An emoji is drawn at its size unless that runs past its cell's
     /// room, then smaller, to fit.
     #[test]
@@ -1355,20 +1378,11 @@ mod tests {
         let room = CELL - 2.0 * m::TIGHT;
         assert_eq!(emoji_size(24.0), EMOJI);
         assert_eq!(emoji_size(room), EMOJI);
-        // Two glyphs, 46 points at EMOJI: as wide as the room.
-        let size = emoji_size(46.0);
-        assert!(size < EMOJI && (46.0 * size / EMOJI - room).abs() < 0.01, "{size}");
-    }
-
-    /// A colour emoji, a quarter wider than its size (30 points across at
-    /// 24), is drawn at what fits its cell; warmed at that size too, not
-    /// at `EMOJI`, so the drawing ahead is what's drawn.
-    #[test]
-    fn emoji_are_warmed_as_drawn() {
-        let colour = 1.25 * EMOJI;
-        let drawn = emoji_size(colour);
-        assert!((drawn - 22.4).abs() < 0.01, "{drawn}");
-        assert!(colour * drawn / EMOJI <= CELL - 2.0 * m::TIGHT + 0.01);
+        // A wide color glyph and a sequence drawn as two glyphs.
+        for width in [30.0, 46.0] {
+            let size = emoji_size(width);
+            assert!(size < EMOJI && (width * size / EMOJI - room).abs() < 0.01, "{width} points at {size}");
+        }
     }
 
     /// The tabs share the well's width evenly, nine or ten: no gap over
