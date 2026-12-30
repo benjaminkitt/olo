@@ -16289,14 +16289,16 @@ mod tree_rows {
             ]
         }))
         .unwrap();
+        // The host ends each countdown with a push. Keep it live through the test’s own wait.
+        let left_ms = WAIT.as_millis() as u64;
         let mut counting = b3_agent("a");
         counting.state = AgentState::WaitingApproval(boxed);
         counting.auto_approve = true;
         counting.updated_at = 1;
-        counting.auto_answer = Some(olo_armada_proto::AutoAnswer { approval_id: "ap1".into(), request: Some(5), words: "Bash: cargo test".into(), yes: true, left_ms: 8_000 });
+        counting.auto_answer = Some(olo_armada_proto::AutoAnswer { approval_id: "ap1".into(), request: Some(5), words: "Bash: cargo test".into(), yes: true, left_ms });
         let mut held = counting.clone();
         (held.state, held.updated_at) = (AgentState::Working, 2);
-        held.auto_answer = Some(olo_armada_proto::AutoAnswer { approval_id: String::new(), request: Some(7), words: "Bash: make deploy-everything".into(), yes: true, left_ms: 8_000 });
+        held.auto_answer = Some(olo_armada_proto::AutoAnswer { approval_id: String::new(), request: Some(7), words: "Bash: make deploy-everything".into(), yes: true, left_ms });
         let mut done = counting.clone();
         (done.state, done.auto_answer, done.updated_at) = (AgentState::Working, None, 3);
         *listed.lock().unwrap() = Some(vec![counting.clone()]);

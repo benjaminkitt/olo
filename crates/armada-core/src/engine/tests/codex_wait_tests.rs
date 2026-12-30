@@ -229,6 +229,13 @@ while True:
         if effort in ("persistent", "max"):
             draw(Path("astra").read_text().replace("xhigh", effort))
         else:
+            if effort == "efforts" and Path("hold").exists():
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as gate:
+                    gate.settimeout(75)
+                    gate.bind("ready")
+                    gate.sendto(b"1", "hold")
+                    if gate.recv(1) != b"1":
+                        raise RuntimeError("the watcher did not release the picker")
             draw(Path(effort).read_text())
         continue
     if mode == "hold-draft":
@@ -572,20 +579,17 @@ fn codex_changes_effort_only_at_an_empty_prompt_and_keeps_it_for_restart() {
         result
     };
     // Hold the model list on screen through a watcher scan and a scrollback change.
-    let efforts = rig.dir.join("work/efforts");
-    let menu = std::fs::read(&efforts).unwrap();
-    std::fs::remove_file(&efforts).unwrap();
-    let path = std::ffi::CString::new(efforts.as_os_str().as_encoded_bytes()).unwrap();
-    // SAFETY: path is a live, NUL-terminated string.
-    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    rig.eng.hold_clock();
+    let gate = std::os::unix::net::UnixDatagram::bind(rig.dir.join("work/hold")).unwrap();
+    gate.set_read_timeout(Some(Duration::from_secs(HANG_GUARD_SECS))).unwrap();
+    let ready = rig.dir.join("work/ready");
     let eng = rig.eng.clone();
     let changed = std::thread::spawn(move || {
-        // (Opens once Codex reads the screen to draw.)
-        let mut pipe = std::fs::OpenOptions::new().write(true).open(&efforts).unwrap();
+        gate.recv(&mut [0]).expect("Codex reached the effort picker");
         watch_starts(&eng, 2);
         let asked = eng.db.get_agent("site", "builder").unwrap().state.on_box();
         let reply = ask(&eng, &person("dana"), Request::DaemonScrollback { lines: 25_000, lower: false });
-        pipe.write_all(&menu).unwrap();
+        gate.send_to(b"1", ready).unwrap();
         assert!(!asked, "Armada asked someone to answer its own effort picker");
         reply.ok
     });
