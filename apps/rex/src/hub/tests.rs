@@ -3405,6 +3405,160 @@ fn approval_pane(hub: &RexHub, host: &str, ctrl: ControlClient) -> BlockKey {
 }
 
 #[test]
+fn only_a_permitted_peer_can_pause_the_same_live_question() {
+    use crate::subagents::DesktopPolicy;
+
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        for case in ["disabled", "child", "wrong-account", "false-identity", "unattached", "lost", "wrong-pane", "old-question", "old-process", "replaced", "revoked", "expired", "connected"] {
+            let (ctrl, mut wire) = hub.test_requests_at(Some(31)).await;
+            let key = approval_pane(&hub, &format!("approval-{case}"), ctrl.clone());
+            let block = {
+                let mut st = hub.state.lock().unwrap();
+                st.settings.host_policies.entry(key.host_key.clone()).or_default().allow_ui_remote_control = case != "disabled";
+                let session = serde_json::from_value(json!({
+                    "revision":1, "session_id":"s", "label":"Shared",
+                    "windows":[{"window_id":"w", "label":"First", "layers":[{"kind":"tiled","layer_id":"l",
+                    "blocks":[{"creator_name":"com.superlogical.terminal","block_id":"b"}]}]}]
+                }))
+                .unwrap();
+                st.hosts.get_mut(&key.host_key).unwrap().sessions.insert("s".into(), session);
+                st.blocks[&key].clone()
+            };
+            block.lock().unwrap().process = Some(demo_process("claude"));
+            hub.inner.agent_look(&key);
+            let (pid, question) = {
+                let g = block.lock().unwrap();
+                (g.agent_pid().unwrap(), g.watch.pending.as_ref().unwrap().key)
+            };
+            let client = |id: &str, uid: u32, pid: u32| {
+                json!({
+                    "client_id":id, "connection_state":"connected", "session_ids":["s"],
+                    "info":{"kind":"app","name":"Olo Rex","label":"Same desktop"},
+                    "principal":{"kind":"peer","transport":"unix","display":"Same user","uid":uid,"pid":pid}
+                })
+            };
+            let ours = client("fixture", 12, 800);
+            let mut theirs = client("second", if case == "wrong-account" { 13 } else { 12 }, 801);
+            let mut request = json!({
+                "call_id":case,"action":"olo.approval.input","session_id":"s","block_id":"b",
+                "requester":theirs, "args":{"question":format!("{question:016x}"),"pid":pid}
+            });
+            match case {
+                "wrong-pane" => request["block_id"] = json!("another"),
+                "old-question" => request["args"]["question"] = json!(format!("{:016x}", question ^ 1)),
+                "old-process" => request["args"]["pid"] = json!(pid + 1),
+                "unattached" => theirs["session_ids"] = json!(["other"]),
+                "lost" => theirs["connection_state"] = json!("reconnecting"),
+                "false-identity" => theirs["principal"]["pid"] = json!(802),
+                "expired" => request["timeout_ms"] = json!(100),
+                _ => {}
+            }
+            // Keep this fixture off the host's agents service.
+            let policy = (key.host_key.clone(), "b".into(), 801);
+            POLICIES_SAID.lock().unwrap().insert(policy.clone(), (Instant::now(), (case == "child").then_some(DesktopPolicy::None)));
+            let event = ControlEvent::parse("client_perform_requested", request);
+            hub.inner.handle_control_event(&key.host_key, &ctrl, &RexEndpoint::Unix(PathBuf::new()), 1, event).await;
+            let serve = async {
+                loop {
+                    let (call, reply) = wire.recv().await.unwrap();
+                    match call["method"].as_str() {
+                        Some("client.list") => {
+                            if case == "replaced" {
+                                block
+                                    .lock()
+                                    .unwrap()
+                                    .terminal
+                                    .vt_write("\x1b[2J\x1b[HClaude Code\r\n● Bash(pwd)\r\n Do you want to proceed with pwd?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n".as_bytes());
+                                hub.inner.agent_look(&key);
+                            }
+                            if case == "revoked" {
+                                hub.state.lock().unwrap().settings.host_policies.get_mut(&key.host_key).unwrap().allow_ui_remote_control = false;
+                            }
+                            if case == "expired" {
+                                tokio::time::sleep(Duration::from_millis(150)).await;
+                            }
+                            reply.send(json!({"clients":[ours,theirs]})).unwrap();
+                            if case == "expired" {
+                                assert!(tokio::time::timeout(Duration::from_millis(100), wire.recv()).await.is_err());
+                                break;
+                            }
+                        }
+                        Some("client.reply") => {
+                            assert_eq!(call["payload"]["call_id"], case);
+                            reply.send(json!({})).unwrap();
+                            break;
+                        }
+                        _ => panic!("unexpected terminal action in {case}: {call}"),
+                    }
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(3), serve).await.expect("peer request stalled");
+            let stopped = case == "connected";
+            assert_eq!(hub.help(&key).theirs, stopped.then_some(question), "{case}");
+            let g = block.lock().unwrap();
+            assert_eq!(g.watch.counting(Instant::now()).is_none(), stopped, "{case}");
+            assert_eq!(g.watch.approved, 0);
+            drop(g);
+            POLICIES_SAID.lock().unwrap().remove(&policy);
+            HELP.lock().unwrap().remove(&key);
+        }
+    });
+}
+
+async fn answer_screen(wire: &mut tokio::sync::mpsc::UnboundedReceiver<Exchange>, screen: String) {
+    let (request, answer) = wire.recv().await.unwrap();
+    assert_eq!(request["method"], "com.superlogical.terminal.format", "the live mark must be checked before Return");
+    assert_eq!(request["payload"]["session_id"], "s");
+    assert_eq!(request["payload"]["block_id"], "b");
+    answer.send(json!({"content":screen})).unwrap();
+}
+
+#[test]
+fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
+    let hub = RexHub::test_offline(|_| {});
+    for reason in ["remote-mark", "typed-during-read", "old-choice-in-history", "incomplete-capture"] {
+        hub.rt.block_on(async {
+            let (ctrl, mut wire) = hub.test_requests().await;
+            let key = approval_pane(&hub, reason, ctrl.clone());
+            let block = hub.state.lock().unwrap().blocks[&key].clone();
+            hub.inner.agent_look(&key);
+            let (owner, screen) = {
+                let mut pane = block.lock().unwrap();
+                pane.watch.pending.as_mut().unwrap().due = Instant::now();
+                (pane.frame.owner, pane.agent_screen().1)
+            };
+            let task = async {
+                let send = hub.inner.agent_send(&key, &block, &ctrl, owner, None);
+                let server = async {
+                    let (request, answer) = wire.recv().await.unwrap();
+                    assert_eq!(request["method"], "com.superlogical.terminal.format", "{reason}");
+                    let reply = match reason {
+                        "remote-mark" => json!({"content":screen.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.")}),
+                        "typed-during-read" => {
+                            hub.typed(&key);
+                            json!({"content":screen})
+                        }
+                        "old-choice-in-history" => json!({"content":format!("{screen}{}", "\n".repeat(10))}),
+                        "incomplete-capture" => json!({"content":screen, "total":screen.len() + 5, "eof":false}),
+                        _ => unreachable!(),
+                    };
+                    answer.send(reply).unwrap();
+                    if let Some((request, _)) = wire.recv().await {
+                        panic!("unexpected request for {reason}: {request}");
+                    }
+                };
+                tokio::select! { _ = send => (), _ = server => panic!("the private server closed") }
+            };
+            tokio::time::timeout(Duration::from_secs(3), task).await.expect("approval stalled");
+            assert!(hub.help(&key).theirs.is_some(), "{reason}");
+            assert_eq!(block.lock().unwrap().watch.approved, 0);
+            HELP.lock().unwrap().remove(&key);
+        });
+    }
+}
+
+#[test]
 fn a_tall_question_at_the_foot_of_a_sixty_row_pane_gets_its_countdown_and_answer() {
     let hub = RexHub::test_offline(|_| {});
     hub.rt.block_on(async {
@@ -3430,7 +3584,9 @@ fn a_tall_question_at_the_foot_of_a_sixty_row_pane_gets_its_countdown_and_answer
             pending.due = Instant::now();
             (pane.frame.owner, pane.agent_pid())
         };
+        let screen = block.lock().unwrap().agent_screen().1;
         let server = async {
+            answer_screen(&mut wire, screen).await;
             let (request, answer) = wire.recv().await.unwrap();
             assert_eq!(request["method"], "com.superlogical.terminal.write");
             assert_eq!(request["payload"], json!({"session_id":"s","block_id":"b","args":{"data":"\r"}}));
@@ -3567,7 +3723,9 @@ fn a_click_can_cancel_an_approval_waiting_in_the_input_queue() {
         block.lock().unwrap().watch.pending.as_mut().expect("new question").due = Instant::now();
         hub.inner.agent_due(&key, &block, owner, None);
         let HostInputOp::Otalk(action) = input.try_recv().unwrap() else { panic!("the approval skipped the queue") };
+        let screen = block.lock().unwrap().agent_screen().1;
         let server = async {
+            answer_screen(&mut wire, screen).await;
             let (request, answer) = wire.recv().await.unwrap();
             assert_eq!(request["method"], "com.superlogical.terminal.write");
             assert_eq!(request["payload"], json!({"session_id": "s", "block_id": "b", "args": {"data": "\r"}}));
