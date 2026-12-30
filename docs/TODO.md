@@ -19856,7 +19856,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (design/UX) · Name an imported StyledEdit copy from its source file instead of `"Untitled"`:** Currently an imported copy of e.g. `"Letter to the council.docx"` is titled `"Untitled"` in its tab, Deskbar, and Save All list. Explore naming a copy from its source across all places its name appears in its own dedicated design item.
 - **P3 (design/UX) · Tracker's column preview pane is blank when several files are selected:** Consider showing a multi-selection summary (item count, combined size) when more than one item is selected.
 - **P3 (feature follow-up, from Ben) · Clickable URLs in Armada Agent Pins (`apps/armada/src/pins.rs`):** Agent Pins currently paints `"text"`, `"list"`, `"table"`, `"steps"`, `"callout"`, and `"facts"` via non-clickable `StringView` labels (unlike Activity preview's `TextView::links(true)`). Make URLs in Agent Pins clickable (opening in Browser / default browser) and/or add a dedicated link block once confirmed with Ben.
-- Additional detail (code review): `fs::write` on `.part` (`pictures.rs:184-185`) and `.saving` (`pictures.rs:475-477`) also follows a pre-existing symlink; use exclusively created (`O_CREAT | O_EXCL` / `create_new(true)`) per-writer temp files distinct from the destination.
 - **P3 (pre-existing rustfmt drift, review, `apps/armada`) · `olo-armada` has 624 rustfmt hunks across 60 files at base `6dd66d6d0`:** Clean up formatting in a dedicated formatting pass so `cargo fmt -p olo-armada -- --check` passes cleanly.
 - **P3 (privacy enhancement follow-up, design review, `apps/phone/src/service.rs:2567,2602,2887-2900` & `apps/chrome/extension/background.js:547`) · Private `Check for Codes` to Phone from an incognito tab:** Phone currently places the reported host in agent-code notifications and appends host/title to `actions.jsonl`, so `#203` keeps incognito `Check for Codes` local to Passwords; add an end-to-end non-persisting private Phone request path if wanted.
 - **P3 (privacy enhancement follow-up, design review, `apps/chrome/extension/background.js:1078-1158`) · Incognito download progress on Deskbar:** `#203` filters `d.incognito` from `tellDownloads`/`tellHeld`/finished notifications so private download URLs never reach native host or notification history; optional future design could show anonymous Deskbar progress with no URL and no notification.
@@ -31647,6 +31646,9 @@ people.
   The median was 27 µs and the 99th percentile was 210 µs, below
   the 4 ms warning threshold. One report took 96 ms. The later
   ThinkPad sample had no reports and its filter was off.
+  A tap can include the time a finger rests on the pad. The old
+  sample did not identify the event type. The motion counter now
+  excludes buttons and still reports a delayed move.
   On a physical touchpad, capture `Request::Frames` and compositor
   timings together when the delay recurs. Check what held up the
   main thread. The optional input thread is available in Preferences
@@ -31761,6 +31763,28 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Phone builds (`3f45dbc37`).**~~ The app and service now use
+  the Bluetooth error type from Olo’s system library. The test build
+  had a dependency the two programs couldn’t use.
+- ~~**Held pictures in StyledEdit (`1f292a86a`).**~~ A failed paste
+  leaves no temporary file. When StyledEdit repairs a short copy,
+  it keeps the existing permissions. The private test recovered the
+  original PNG after a failed save, retry and window server reload.
+- ~~**Token Manager after a handover (`e55271519`).**~~ A late
+  request counts toward the day it finished. It leaves newer
+  requests in the history. A five-hour reset preserves a weekly
+  refusal unless the grant covers that limit too.
+- ~~**Pointer fences and delayed motion (`05219240c`,
+  `50dc81d6c`).**~~ A window can confine the pointer when it enters
+  a region by absolute motion. The cursor thread reuses positions
+  while the window server catches up. A synthetic backlog of 700
+  moves took 700 steps, down from 245,272. Tap duration stays out
+  of the motion latency sample.
+- ~~**Browser starting in software (#241, `a4f8f5e11`).**~~ On
+  an Intel desktop, Ladybird keeps the driver filter even when the
+  only device offering XR24 is a second GPU. The physical laptop
+  check stays open.
 
 - ~~**Phone messages after a reconnect (`f0c95e012`).**~~ Phone
   honors the message and preview settings on the low energy link.
