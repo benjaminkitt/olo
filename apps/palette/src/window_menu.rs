@@ -1052,6 +1052,10 @@ pub fn open(Learned { mut facts, connection }: Learned) -> WindowHandle<Layer> {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1182,17 +1186,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn asks_and_items() {
-        let args: Vec<String> = ["--window-menu", "7", "120", "40.5", "HEADLESS-1"].iter().map(|s| s.to_string()).collect();
-        let ask = Ask::parse(&args).unwrap();
-        assert_eq!(ask, Ask { show: false, ticket: None, window: 7, at: (120.0, 40.5), output: Some("HEADLESS-1".into()) });
-        assert_eq!(Ask::parse(&args[..4]).unwrap().output, None);
-        // Every item is a shortcut app_server knows, or one of ours.
+    fn window_facts(ask: Ask) -> Facts {
         let mut changed = KeyboardProfile::default();
         changed.shortcuts.insert("zoom".into(), vec!["Ctrl+Cmd+Z".into()]);
         changed.shortcuts.insert("center".into(), vec![]);
-        let facts = Facts {
+        Facts {
             tabs: Some(TabMenu::Bundle { count: 3, outside: vec![], put: None }),
             ask,
             title: "Notes".into(),
@@ -1238,7 +1236,38 @@ mod tests {
             }]),
             airplay: vec![olo_protocol::airplay::Paired { device_id: "AA:BB:CC:DD:EE:FF".into(), name: "Front Room".into(), ..Default::default() }],
             capture: Some(true),
-        };
+        }
+    }
+
+    #[test]
+    fn the_slot_and_pin_menu_keeps_its_english_commands_in_german() {
+        test_language::in_language("de", || {
+            let facts = Facts { auto: true, locked_slot: Some(Tile::Left), place: Some(Tile::TopLeft), ..window_facts(Ask::default()) };
+            let menu = build(&facts);
+            assert!(menu.items.iter().any(|i| matches!(i, menu::MenuItem::Submenu(s) if s.title == "Auf Bereich festlegen")));
+            assert!(menu.items.iter().any(|i| matches!(i, menu::MenuItem::Action(a)
+                if a.label == "„Linke Hälfte“ freigeben" && a.english == "Unlock from Left Half" && a.command == "lock-slot:none")));
+            let pin = menu
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    menu::MenuItem::Submenu(s) if s.title == "Anheften" => Some(s),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(pin.items.iter().any(|i| matches!(i, menu::MenuItem::Action(a)
+                if a.label == "Immer im oberen linken Viertel öffnen" && a.english == "Always Open in Top Left Quarter" && a.command == "app-pin:part:4")));
+        });
+    }
+
+    #[test]
+    fn asks_and_items() {
+        let args: Vec<String> = ["--window-menu", "7", "120", "40.5", "HEADLESS-1"].iter().map(|s| s.to_string()).collect();
+        let ask = Ask::parse(&args).unwrap();
+        assert_eq!(ask, Ask { show: false, ticket: None, window: 7, at: (120.0, 40.5), output: Some("HEADLESS-1".into()) });
+        assert_eq!(Ask::parse(&args[..4]).unwrap().output, None);
+        // Every item is a shortcut app_server knows, or one of ours.
+        let facts = window_facts(ask);
         fn commands(m: &Menu, out: &mut Vec<String>) {
             for item in &m.items {
                 match item {

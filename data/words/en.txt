@@ -527,6 +527,26 @@ Always Main
 Always Open With
 Always Open on Workspace
 Always Open on Workspace {}
+Lock to Slot
+Unlock from {}
+Always Open as Main
+Always Open Where It Is
+Always Open in Left Half
+Always Open in Right Half
+Always Open in Top Half
+Always Open in Bottom Half
+Always Open in Top Left Quarter
+Always Open in Top Right Quarter
+Always Open in Bottom Left Quarter
+Always Open in Bottom Right Quarter
+Always Open in Left Third
+Always Open in Center Third
+Always Open in Right Third
+Always Open in Left Two Thirds
+Always Open in Center Two Thirds
+Always Open in Right Two Thirds
+Always Open in Top Two Thirds
+Always Open in Bottom Two Thirds
 Always Right
 Always Right Half
 Always Right Third
@@ -2111,6 +2131,7 @@ Email Accounts
 Email addresses separated by commas
 Email:
 Emoji
+Color emoji aren’t installed, so some can’t be shown.
 Emoji & symbols
 Empty
 Empty Trash
@@ -12016,6 +12037,7 @@ Use Code from Mail
 Use Code from Messages
 Use Privacy Shield
 Use Strong Password
+24 characters
 Use this field for your username on this site?
 Using location
 Video (Private)

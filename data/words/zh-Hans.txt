@@ -1588,6 +1588,66 @@ Always Open on Workspace
 Always Open on Workspace {}
 始终在工作区 {} 打开
 
+Lock to Slot
+锁定在指定区域
+
+Unlock from {}
+取消锁定在“{}”
+
+Always Open as Main
+始终作为主窗口打开
+
+Always Open Where It Is
+始终在当前位置打开
+
+Always Open in Left Half
+始终在左半部分打开
+
+Always Open in Right Half
+始终在右半部分打开
+
+Always Open in Top Half
+始终在上半部分打开
+
+Always Open in Bottom Half
+始终在下半部分打开
+
+Always Open in Top Left Quarter
+始终在左上四分之一区域打开
+
+Always Open in Top Right Quarter
+始终在右上四分之一区域打开
+
+Always Open in Bottom Left Quarter
+始终在左下四分之一区域打开
+
+Always Open in Bottom Right Quarter
+始终在右下四分之一区域打开
+
+Always Open in Left Third
+始终在左侧三分之一区域打开
+
+Always Open in Center Third
+始终在中间三分之一区域打开
+
+Always Open in Right Third
+始终在右侧三分之一区域打开
+
+Always Open in Left Two Thirds
+始终在左侧三分之二区域打开
+
+Always Open in Center Two Thirds
+始终在中间三分之二区域打开
+
+Always Open in Right Two Thirds
+始终在右侧三分之二区域打开
+
+Always Open in Top Two Thirds
+始终在顶部三分之二区域打开
+
+Always Open in Bottom Two Thirds
+始终在底部三分之二区域打开
+
 Always Right
 始终靠右
 
@@ -6339,6 +6399,9 @@ Email:
 
 Emoji
 表情符号
+
+Color emoji aren’t installed, so some can’t be shown.
+未安装彩色表情符号，部分表情无法显示。
 
 Emoji & symbols
 表情与符号
@@ -36054,6 +36117,9 @@ Use Privacy Shield
 
 Use Strong Password
 使用强密码
+
+24 characters
+24 个字符
 
 Use this field for your username on this site?
 在此网站上用此栏填写用户名吗？

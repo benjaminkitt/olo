@@ -1595,6 +1595,66 @@ Always Open on Workspace
 Always Open on Workspace {}
 हमेशा कार्यक्षेत्र {} में खोलें
 
+Lock to Slot
+स्थान तय करें
+
+Unlock from {}
+“{}” से हटाएँ
+
+Always Open as Main
+हमेशा मुख्य विंडो के रूप में खोलें
+
+Always Open Where It Is
+हमेशा इसी जगह खोलें
+
+Always Open in Left Half
+हमेशा बाएँ आधे हिस्से में खोलें
+
+Always Open in Right Half
+हमेशा दाएँ आधे हिस्से में खोलें
+
+Always Open in Top Half
+हमेशा ऊपरी आधे हिस्से में खोलें
+
+Always Open in Bottom Half
+हमेशा निचले आधे हिस्से में खोलें
+
+Always Open in Top Left Quarter
+हमेशा ऊपर बाएँ चौथाई हिस्से में खोलें
+
+Always Open in Top Right Quarter
+हमेशा ऊपर दाएँ चौथाई हिस्से में खोलें
+
+Always Open in Bottom Left Quarter
+हमेशा नीचे बाएँ चौथाई हिस्से में खोलें
+
+Always Open in Bottom Right Quarter
+हमेशा नीचे दाएँ चौथाई हिस्से में खोलें
+
+Always Open in Left Third
+हमेशा बाएँ तिहाई हिस्से में खोलें
+
+Always Open in Center Third
+हमेशा बीच के तिहाई हिस्से में खोलें
+
+Always Open in Right Third
+हमेशा दाएँ तिहाई हिस्से में खोलें
+
+Always Open in Left Two Thirds
+हमेशा बाएँ दो तिहाई हिस्से में खोलें
+
+Always Open in Center Two Thirds
+हमेशा बीच के दो तिहाई हिस्से में खोलें
+
+Always Open in Right Two Thirds
+हमेशा दाएँ दो तिहाई हिस्से में खोलें
+
+Always Open in Top Two Thirds
+हमेशा ऊपर के दो तिहाई हिस्से में खोलें
+
+Always Open in Bottom Two Thirds
+हमेशा नीचे के दो तिहाई हिस्से में खोलें
+
 Always Right
 हमेशा दाएँ
 
@@ -6383,6 +6443,9 @@ Email:
 
 Emoji
 इमोजी
+
+Color emoji aren’t installed, so some can’t be shown.
+रंगीन इमोजी इंस्टॉल नहीं हैं। कुछ इमोजी दिखाई नहीं देंगे।
 
 Emoji & symbols
 इमोजी और प्रतीक
@@ -36419,6 +36482,9 @@ Use Privacy Shield
 
 Use Strong Password
 मज़बूत पासवर्ड इस्तेमाल करें
+
+24 characters
+24 वर्ण
 
 Use this field for your username on this site?
 इस साइट पर आपके उपयोगकर्ता नाम के लिए यह फ़ील्ड इस्तेमाल करें?

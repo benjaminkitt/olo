@@ -1595,6 +1595,66 @@ Altijd openen op werkblad
 Always Open on Workspace {}
 Altijd openen op werkblad {}
 
+Lock to Slot
+Op een plek vastzetten
+
+Unlock from {}
+‘{}’ vrijgeven
+
+Always Open as Main
+Altijd als hoofdvenster openen
+
+Always Open Where It Is
+Altijd op deze plek openen
+
+Always Open in Left Half
+Altijd in de linkerhelft openen
+
+Always Open in Right Half
+Altijd in de rechterhelft openen
+
+Always Open in Top Half
+Altijd in de bovenste helft openen
+
+Always Open in Bottom Half
+Altijd in de onderste helft openen
+
+Always Open in Top Left Quarter
+Altijd in het kwart linksboven openen
+
+Always Open in Top Right Quarter
+Altijd in het kwart rechtsboven openen
+
+Always Open in Bottom Left Quarter
+Altijd in het kwart linksonder openen
+
+Always Open in Bottom Right Quarter
+Altijd in het kwart rechtsonder openen
+
+Always Open in Left Third
+Altijd in het linker derde openen
+
+Always Open in Center Third
+Altijd in het middelste derde openen
+
+Always Open in Right Third
+Altijd in het rechter derde openen
+
+Always Open in Left Two Thirds
+Altijd in de linker twee derde openen
+
+Always Open in Center Two Thirds
+Altijd in de middelste twee derde openen
+
+Always Open in Right Two Thirds
+Altijd in de rechter twee derde openen
+
+Always Open in Top Two Thirds
+Altijd in de bovenste twee derde openen
+
+Always Open in Bottom Two Thirds
+Altijd in de onderste twee derde openen
+
 Always Right
 Altijd rechts
 
@@ -6383,6 +6443,9 @@ E-mail:
 
 Emoji
 Emoji
+
+Color emoji aren’t installed, so some can’t be shown.
+Zonder kleurenemoji zijn sommige emoji onzichtbaar.
 
 Emoji & symbols
 Emoji en symbolen
@@ -36419,6 +36482,9 @@ Privacyschild gebruiken
 
 Use Strong Password
 Sterk wachtwoord gebruiken
+
+24 characters
+24 tekens
 
 Use this field for your username on this site?
 Dit veld gebruiken voor uw gebruikersnaam op deze site?

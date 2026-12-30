@@ -1588,6 +1588,66 @@ Always Open on Workspace
 Always Open on Workspace {}
 항상 작업 공간 {}에서 열기
 
+Lock to Slot
+위치 고정
+
+Unlock from {}
+‘{}’ 고정 해제
+
+Always Open as Main
+항상 기본 창으로 열기
+
+Always Open Where It Is
+항상 이 위치에서 열기
+
+Always Open in Left Half
+항상 왼쪽 절반에서 열기
+
+Always Open in Right Half
+항상 오른쪽 절반에서 열기
+
+Always Open in Top Half
+항상 위 절반에서 열기
+
+Always Open in Bottom Half
+항상 아래 절반에서 열기
+
+Always Open in Top Left Quarter
+항상 왼쪽 위 ¼에서 열기
+
+Always Open in Top Right Quarter
+항상 오른쪽 위 ¼에서 열기
+
+Always Open in Bottom Left Quarter
+항상 왼쪽 아래 ¼에서 열기
+
+Always Open in Bottom Right Quarter
+항상 오른쪽 아래 ¼에서 열기
+
+Always Open in Left Third
+항상 왼쪽 ⅓에서 열기
+
+Always Open in Center Third
+항상 가운데 ⅓에서 열기
+
+Always Open in Right Third
+항상 오른쪽 ⅓에서 열기
+
+Always Open in Left Two Thirds
+항상 왼쪽 ⅔에서 열기
+
+Always Open in Center Two Thirds
+항상 가운데 ⅔에서 열기
+
+Always Open in Right Two Thirds
+항상 오른쪽 ⅔에서 열기
+
+Always Open in Top Two Thirds
+항상 위쪽 ⅔에서 열기
+
+Always Open in Bottom Two Thirds
+항상 아래쪽 ⅔에서 열기
+
 Always Right
 항상 오른쪽
 
@@ -6339,6 +6399,9 @@ Email:
 
 Emoji
 이모지
+
+Color emoji aren’t installed, so some can’t be shown.
+컬러 이모지가 없어 일부가 표시되지 않습니다.
 
 Emoji & symbols
 이모지 및 기호
@@ -36054,6 +36117,9 @@ Use Privacy Shield
 
 Use Strong Password
 강력한 비밀번호 사용
+
+24 characters
+24자
 
 Use this field for your username on this site?
 이 사이트에서 이 입력란을 사용자 이름에 사용할까요?

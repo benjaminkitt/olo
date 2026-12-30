@@ -1609,6 +1609,66 @@ Always Open on Workspace
 Always Open on Workspace {}
 Всегда открывать в рабочем пространстве {}
 
+Lock to Slot
+Закрепить в области
+
+Unlock from {}
+Снять закрепление в области «{}»
+
+Always Open as Main
+Всегда открывать как главное окно
+
+Always Open Where It Is
+Всегда открывать на этом месте
+
+Always Open in Left Half
+Всегда открывать в левой половине
+
+Always Open in Right Half
+Всегда открывать в правой половине
+
+Always Open in Top Half
+Всегда открывать в верхней половине
+
+Always Open in Bottom Half
+Всегда открывать в нижней половине
+
+Always Open in Top Left Quarter
+Всегда открывать в верхней левой четверти
+
+Always Open in Top Right Quarter
+Всегда открывать в верхней правой четверти
+
+Always Open in Bottom Left Quarter
+Всегда открывать в нижней левой четверти
+
+Always Open in Bottom Right Quarter
+Всегда открывать в нижней правой четверти
+
+Always Open in Left Third
+Всегда открывать в левой трети
+
+Always Open in Center Third
+Всегда открывать в средней трети
+
+Always Open in Right Third
+Всегда открывать в правой трети
+
+Always Open in Left Two Thirds
+Всегда открывать в левых двух третях
+
+Always Open in Center Two Thirds
+Всегда открывать в средних двух третях
+
+Always Open in Right Two Thirds
+Всегда открывать в правых двух третях
+
+Always Open in Top Two Thirds
+Всегда открывать в верхних двух третях
+
+Always Open in Bottom Two Thirds
+Всегда открывать в нижних двух третях
+
 Always Right
 Всегда справа
 
@@ -6471,6 +6531,9 @@ Email:
 
 Emoji
 Эмодзи
+
+Color emoji aren’t installed, so some can’t be shown.
+Без цветных эмодзи видны не все символы.
 
 Emoji & symbols
 Эмодзи и символы
@@ -37149,6 +37212,9 @@ Use Privacy Shield
 
 Use Strong Password
 Использовать надёжный пароль
+
+24 characters
+24 символа
 
 Use this field for your username on this site?
 Вводить имя пользователя на этом сайте в это поле?

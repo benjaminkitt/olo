@@ -1595,6 +1595,66 @@ Immer auf Arbeitsfläche öffnen
 Always Open on Workspace {}
 Immer auf Arbeitsfläche {} öffnen
 
+Lock to Slot
+Auf Bereich festlegen
+
+Unlock from {}
+„{}“ freigeben
+
+Always Open as Main
+Immer als Hauptfenster öffnen
+
+Always Open Where It Is
+Immer an dieser Stelle öffnen
+
+Always Open in Left Half
+Immer in der linken Hälfte öffnen
+
+Always Open in Right Half
+Immer in der rechten Hälfte öffnen
+
+Always Open in Top Half
+Immer in der oberen Hälfte öffnen
+
+Always Open in Bottom Half
+Immer in der unteren Hälfte öffnen
+
+Always Open in Top Left Quarter
+Immer im oberen linken Viertel öffnen
+
+Always Open in Top Right Quarter
+Immer im oberen rechten Viertel öffnen
+
+Always Open in Bottom Left Quarter
+Immer im unteren linken Viertel öffnen
+
+Always Open in Bottom Right Quarter
+Immer im unteren rechten Viertel öffnen
+
+Always Open in Left Third
+Immer im linken Drittel öffnen
+
+Always Open in Center Third
+Immer im mittleren Drittel öffnen
+
+Always Open in Right Third
+Immer im rechten Drittel öffnen
+
+Always Open in Left Two Thirds
+Immer in den linken zwei Dritteln öffnen
+
+Always Open in Center Two Thirds
+Immer in den mittleren zwei Dritteln öffnen
+
+Always Open in Right Two Thirds
+Immer in den rechten zwei Dritteln öffnen
+
+Always Open in Top Two Thirds
+Immer in den oberen zwei Dritteln öffnen
+
+Always Open in Bottom Two Thirds
+Immer in den unteren zwei Dritteln öffnen
+
 Always Right
 Immer rechts
 
@@ -6383,6 +6443,9 @@ E-Mail:
 
 Emoji
 Emoji
+
+Color emoji aren’t installed, so some can’t be shown.
+Farb-Emojis fehlen. Einige Emojis sind nicht sichtbar.
 
 Emoji & symbols
 Emoji & Symbole
@@ -36419,6 +36482,9 @@ Schutz vor Tracking verwenden
 
 Use Strong Password
 Starkes Passwort verwenden
+
+24 characters
+24 Zeichen
 
 Use this field for your username on this site?
 Dieses Feld auf dieser Website für Ihren Benutzernamen verwenden?

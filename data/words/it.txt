@@ -1595,6 +1595,66 @@ Apri sempre nello spazio di lavoro
 Always Open on Workspace {}
 Apri sempre nello spazio di lavoro {}
 
+Lock to Slot
+Blocca in una zona
+
+Unlock from {}
+Sblocca “{}”
+
+Always Open as Main
+Apri sempre come finestra principale
+
+Always Open Where It Is
+Apri sempre in questa posizione
+
+Always Open in Left Half
+Apri sempre nella metà sinistra
+
+Always Open in Right Half
+Apri sempre nella metà destra
+
+Always Open in Top Half
+Apri sempre nella metà superiore
+
+Always Open in Bottom Half
+Apri sempre nella metà inferiore
+
+Always Open in Top Left Quarter
+Apri sempre nel quarto in alto a sinistra
+
+Always Open in Top Right Quarter
+Apri sempre nel quarto in alto a destra
+
+Always Open in Bottom Left Quarter
+Apri sempre nel quarto in basso a sinistra
+
+Always Open in Bottom Right Quarter
+Apri sempre nel quarto in basso a destra
+
+Always Open in Left Third
+Apri sempre nel terzo sinistro
+
+Always Open in Center Third
+Apri sempre nel terzo centrale
+
+Always Open in Right Third
+Apri sempre nel terzo destro
+
+Always Open in Left Two Thirds
+Apri sempre nei due terzi a sinistra
+
+Always Open in Center Two Thirds
+Apri sempre nei due terzi centrali
+
+Always Open in Right Two Thirds
+Apri sempre nei due terzi a destra
+
+Always Open in Top Two Thirds
+Apri sempre nei due terzi superiori
+
+Always Open in Bottom Two Thirds
+Apri sempre nei due terzi inferiori
+
 Always Right
 Sempre a destra
 
@@ -6383,6 +6443,9 @@ Email:
 
 Emoji
 Emoji
+
+Color emoji aren’t installed, so some can’t be shown.
+Mancano le emoji a colori. Alcune non si vedono.
 
 Emoji & symbols
 Emoji e simboli
@@ -36419,6 +36482,9 @@ Usa la protezione della privacy
 
 Use Strong Password
 Usa password sicura
+
+24 characters
+24 caratteri
 
 Use this field for your username on this site?
 Usare questo campo per il nome utente su questo sito?
