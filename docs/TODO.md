@@ -19633,11 +19633,6 @@ spaces when another filter changes. Four tests, each failing on main
   addition to the account settings. Replace and Cut still refuse
   to move a file to Trash on another filesystem. Preserve the
   original until a safe destination on its filesystem is available.
-- **Application error text and catalog terminology (P3).** Check
-  remaining uses of `p.failure` for text in apps against the color
-  behind the words. Keep status marks and icons separate.
-  Review the terms for pins and files
-  in Russian, Simplified Chinese, Traditional Chinese and Italian.
 - **Kit and Files proposals (P3).** Consider exposing `resizing`
   in `WindowTree` as well as `WindowReview`. Check whether Trash
   can reduce writes to `.trashinfo` files while keeping each record
@@ -22276,18 +22271,22 @@ spaces when another filter changes. Four tests, each failing on main
   `/var/tmp/olo-hs/pool-followups/`. See `astra-eb8d851c30`,
   `agyrev-01a1b077c2`, `astra-ba3983b3b6`, `agyrev-44e9f8fd65`,
   `astra-805496ebe9` and `agyrev-302e97e085`.
-  - A handover keeps eight recent resets per account. Older records
-    without proof of what changed still use the account-wide cutoff.
-    Check a longer overlap if the provider offers that many grants
-    while the previous copy drains (Astra R3 1 and 10).
-  - The handover queue holds 512 KiB on Linux. Decide how to recover
-    or report records that exceed this budget, encounter a broken
-    pipe or outlast the final shutdown wait (R3 8).
-  - **Host logging.** Check a failed summary with the host's own
-    filter. The private gateway tests install a test subscriber.
-    Record a change of account once, its outcome and a refusal in
-    a streamed reply or a Codex socket. Avoid per-request messages,
-    repeated idle messages and log writes under the pool lock.
+  - **Provider check.** A handover keeps eight recent resets per
+    account. Older records without a known scope use the account-wide
+    cutoff. Check a longer overlap if the provider offers that many
+    grants while the previous copy drains (Astra R3 1 and 10).
+  - **Delivery limits.** The handover queue holds 512 KiB on Linux.
+    A delayed reader can receive a partial record and the remaining
+    records in order. Decide how to recover or report records that
+    exceed the budget, encounter a broken pipe or outlast the final
+    shutdown wait (R3 8).
+  - **Proposed host logging.** The standalone host has no tracing
+    subscriber. The gateway tests install a private one. Check a
+    failed summary against the proposed default filter. Record a
+    change of serving account once, its outcome and a refusal in a
+    streamed reply or a Codex socket. Keep provider responses and
+    account details private. Avoid per-request messages, repeated
+    idle messages and log writes under the pool lock.
   - **If Antigravity returns to Token Manager**, retain the two
     decisions from the original review. When a model and a shared
     bucket reset at the same time, keep only the model's deadline.
@@ -23591,16 +23590,9 @@ spaces when another filter changes. Four tests, each failing on main
     (the app announces it, the server answers), not assume;
   - ⌘ with Page Up/Down, Ctrl+Shift+Home with Windows' keys and what
     an unbound ⇧⌘R sends a program that asked for kitty's key reports
-    all change once Shift is real: decide each;
-  - a text field in a terminal's window gets ⌘⌫ as Ctrl+U and does
-    nothing with it (Find, in both apps).
-  (Done meanwhile, 2026-11-23, for the kit's text widgets: the
-  clipboard's keys, Select All and undoing work in every field of a
-  terminal app, its dialogs too, by reading the Shift app_server adds
-  as not the person's: `keys::own_shift`, HACKING. It is this item's
-  cure that would let ⇧⌘Z redo there, and ⌘← and ⌘→ go to a line's
-  ends in those fields: today they select by a word, the Shift
-  counted.)
+    all change once Shift is real: decide each.
+  Check Redo in text fields. Kit's `keys::own_shift` treats
+  ⇧⌘Z as Undo in a terminal app's fields.
   Rex still reads the local server's configured keys. Decide which
   bindings should apply when a different host is in front. Check
   unbound chords such as ⌥⌘R and the kitty key reports in each
@@ -23624,8 +23616,7 @@ spaces when another filter changes. Four tests, each failing on main
 - **Rex and Kit checks from the November 21 review.**
   - **Repositories.** During a clone, the Account window has Stop.
     Check the separate Repositories window, which still has no
-    Stop action. Check whether replacing the form note with an error
-    moves its buttons.
+    Stop action.
   - **Window state.** Check a live reload with Preferences open
     on a Rex host. The saved state restores the host, search and
     Permissions page in isolation. Check whether a new window tab
@@ -24041,32 +24032,28 @@ spaces when another filter changes. Four tests, each failing on main
   turn. (The proxy offering Codex HTTP/2 was its leg to the proxy, which
   ChatGPT never sees: let go.)
   **To do**:
-  - **Keep each sign-in’s credentials, cookies, capture and connections
-    together.** The design on `pool-sign-ins-attempt` (2026-11-20) is
-    still parked. Specify which sign-in owns a request through a retry,
-    a replacement and an upgrade while two copies overlap.
-    - Check that a retry uses the correct account ID and capture
-      after Sign In Again, including after a restart.
-    - Reimport the same credential during a renewal. Verify that
-      Token Manager keeps the renewed token and accepts a correction
-      to the organization. Include a renewal by the retiring copy.
-    - A refusal that passes by itself must never cost a sign-in just
-      made in Terminal (its folder is gone by then); held instead, it
-      must be taken in the order sign-ins were read, by the account it
-      was read for, before an upgrade goes, and whatever a copy from
-      before renews meanwhile.
-    - The one upgrade from a copy that doesn't tell sign-ins apart is
-      part of the design: every file and record that copy reads or
-      writes by the row's id alone (the vault, a capture's `ID.json`)
-      while it finishes beside the new one.
-    - A capture with no account id (one that saw only the usage read)
-      never stands where one with an id did, in this copy or the next.
-    Also left by the third look: trailers passed on (none of either
-    provider's answers has them; the reqwest path can't carry them).
+  - **Checks on supported upgrades and retries.**
+    - Check that a retry uses the correct account ID and client
+      capture after Sign In Again, including after a restart.
+    - Check a temporary refusal while finishing a Terminal sign-in
+      carried from an older release. Keep it for the account that
+      started it, in the order it was read, through a renewal or
+      another upgrade.
+    - A capture limited to usage may lack the account ID. Check
+      whether it replaces an identified capture for that sign-in,
+      including after a handover. Never borrow another sign-in’s ID.
+  - **Parked design.** `pool-sign-ins-attempt` (2026-11-20) would
+    keep a sign-in’s credentials, cookies, capture and connections
+    together. Specify who owns a request through a retry, replacement
+    or upgrade. Include a direct upgrade from a version that used
+    only the row ID for the vault and a capture’s `ID.json` while
+    both copies ran.
+  - **Possible protocol addition.** Neither provider’s replies have
+    used HTTP trailers. The reqwest path cannot forward them.
     (Cookies by domain, path and expiry, the recorder reading chunked
     framing by its sizes, and a handover that settles claims before
     the copy starts: done.)
-  - The one real Codex reset Ben allowed, when its account runs out
+  - **Provider check.** The one real Codex reset Ben allowed, when its account runs out
     (92% on 2026-11-19: a Codex reset starts a new week and loses what's
     left), through the pool's claim: what it does to the week's reset.
   - **TLS, weighed** (2026-11-20; docs/reports/token-pool-tls.md, with
@@ -32348,6 +32335,45 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Error text on panels and selected rows.**~~ Apps now choose
+  the error text color for the background behind the words. That
+  includes selected rows in Armada and Rex and the row under the
+  pointer in Agent Screens. On light panels the contrast rose
+  from 4.11:1 to 4.84:1. Status dots and icons kept their colors.
+- ~~**Pin and file labels.**~~ Armada uses the same terms for pins
+  in menus, Activity and file transfers in Italian, Russian, Simplified
+  Chinese and Traditional Chinese. The attachment tip says where the
+  agent receives the files. In OS Updates, the Italian and Simplified
+  Chinese labels for configuration files match the instructions for
+  merging them.
+- ~~**Find in a terminal window.**~~ With the Mac profile, Find in
+  Terminal and Rex handles Command+Backspace and moves to the ends of
+  the line with Command+Left and Command+Right. The private tests also
+  checked a physical Ctrl+U.
+- ~~**Clone and Set Up on the wrong Rex host.**~~ Both actions
+  send the key of the host shown when the person clicked. Rex
+  checks the key before queuing work, even if two hosts share a
+  display name. An older client can still queue work when its
+  connection has identified a single account. A missing host in
+  `host.ready` can no longer start work on the previous account.
+- ~~**Saving a repository.**~~ When Rex refuses a change,
+  Preferences keeps the address, folder and setup command. An answer
+  to an earlier Save leaves the current form open.
+- ~~**Buttons in the repository form.**~~ Preferences says
+  “Saving…” as it waits for Rex. Add and Cancel stay under the
+  pointer when a one-line refusal replaces that message. A longer
+  explanation still gets the room it needs.
+- ~~**Reimporting a sign-in during a Token Manager upgrade.**~~
+  Reimporting the same sign-in now keeps the retiring copy’s renewal
+  and the corrected organization. Changes to the sign-in, account
+  or workspace still keep the earlier renewal out.
+- ~~**DeskCalc error messages.**~~ DeskCalc keeps the expression
+  on the display and explains a zero divisor, a missing closing
+  parenthesis or an unexpected operator in the chosen language.
+- ~~**Back in a short Armada window.**~~ When the page list folds
+  into a menu, Back from a screen returns the keyboard to Agent
+  Screens. The hidden screen tree no longer handles the next key.
 
 - ~~**An upgrade failed while an app waited for a wake lock.**~~
   Portal leaves a late reply out of the state for its replacement.
