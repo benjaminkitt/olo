@@ -133,7 +133,19 @@ class VaultUi:
         window = self.window(title, parent=parent)
         box = window["content"]
         assert box["width"] > distance and box["height"] > 56
-        self.s.kit("click", round(box["x"]+box["width"]-distance), round(box["y"]+box["height"]-29))
+        # Two reviews can put Share at the same point. A new window
+        # guards against a second click under a stationary pointer.
+        # Approach from inside this dialog and check its owner again.
+        wid = window["id"]
+        self.s.ipc("synthetic", events=[dict(type="move_on", window=wid, x=8, y=8)])
+        redacted(self.s.menu(tree_after_input=True))
+        self.s.wait_for_picture(window["surface"], time.monotonic() + 5, title)
+        assert self.window(title, parent=parent, expected=window)["content"] == box
+        self.s.ipc("synthetic", events=[
+            dict(type="move_on", window=wid, x=box["width"]-distance, y=box["height"]-29),
+            dict(type="button_on", window=wid, button=0x110, pressed=True),
+            dict(type="button_on", window=wid, button=0x110, pressed=False),
+        ])
         return window
 
     def confirm(self, title, accept, *, share=None):
