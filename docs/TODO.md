@@ -19704,7 +19704,7 @@ spaces when another filter changes. Four tests, each failing on main
   an idle host. Consider a balloon device with free page reporting
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
-- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (b) Localize German Doctor findings, fix multi-language Preferences layout lint items (`fr`/`ja`/`nl`/`ru`). (c) Check `backup::collect` for missed files when an application saves by atomic replacement. (d) Browser `#221`/`#241`: review the remaining `打開` and `開啟` entries in `data/words/zh-Hant.txt`, avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops, move `sigaction(SIGCHLD, SIG_DFL)` to start of `Adapter.cpp::drive()`, and close `sockets[0]` before `waitpid` on `PresentationGpu.inc` error path; (e) PR `#237`/`#238`: unify `signalfd` stop-handoff across `remote-desktop` upgrades; (f) Armada/Pins/Activity/Host Files/Tracker/Watch: avoid double thread push on instant hook delivery, fix `forget_agent` leaving waiting comment receipts, handle long >64-char handles in `deliver.rs` and atomic daemon allocation for `term-N`, fix `presence_queue.rs` idle-reselect latency sample and tie alignment, ignore `UNREAD` on already-archived pending rows via CLI, fix clock-rollback+downgrade/retention edge cases in Activity `db.rs` and linear `seqs` scans, share `HashSet` in automatic Look/flush, and localize operating system errors in `home_trash::not_removed`.
+- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (b) Localize German Doctor findings, fix multi-language Preferences layout lint items (`fr`/`ja`/`nl`/`ru`). (d) Browser `#221`/`#241`: review the remaining `打開` and `開啟` entries in `data/words/zh-Hant.txt`, and avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops. (e) PR `#237`/`#238`: unify `signalfd` stop-handoff across `remote-desktop` upgrades; (f) Armada/Pins/Activity/Host Files/Tracker/Watch: avoid double thread push on instant hook delivery, fix `forget_agent` leaving waiting comment receipts, handle long >64-char handles in `deliver.rs` and atomic daemon allocation for `term-N`, fix `presence_queue.rs` idle-reselect latency sample and tie alignment, ignore `UNREAD` on already-archived pending rows via CLI, fix clock-rollback+downgrade/retention edge cases in Activity `db.rs` and linear `seqs` scans, share `HashSet` in automatic Look/flush, and localize operating system errors in `home_trash::not_removed`.
 - **Jato release checks (P3).** Check the reports of a truncated
   14 MB failure and stale `.rmeta` timestamps when switching
   `JATO_DISABLE=1` on and off.
@@ -20089,10 +20089,6 @@ spaces when another filter changes. Four tests, each failing on main
 
 
 - P3 (enhancement, `crates/kit-base/src/files.rs`): Tracker and the file panel label `.md` files as “Text”; now that Markdown is StyledEdit’s default document, consider a dedicated “Markdown Document” Kind name (checked against Tracker’s Kind column width).
-- **Line numbers in text previews (P3, FINDING 077).** In Viewer
-  or Quick Look, press Right on a line wider than the window. The
-  line numbers and their background scroll with the text. Decide
-  whether they should stay at the left edge.
 - **Clock format on a new profile (P3).** File panels follow the
   24-hour clock setting. Decide whether a new German profile should
   start with that setting on. It currently starts with a 12-hour clock.
@@ -32608,6 +32604,33 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Browser worker shutdown.**~~ Ladybird can wait for Hub even if the
+  program that started Browser ignored child exits. If a thread cannot
+  start to reap the GPU lookup, the worker closes the lookup’s socket
+  before it waits. That lets the child exit even if the system refuses
+  the signal. The rebuilt Browser passed all
+  26 simulated GPU checks and used software when no card
+  matched (`4ea776f5f`).
+- ~~**Backup during a save.**~~ Replacing a file while Backup listed
+  its folder could leave that name out of the archive. Backup checks
+  the same folder once more. If it keeps changing, the export reports
+  the folder in the list of items it may have missed (`5e49c9222`).
+- ~~**Line numbers and Find in Viewer and Quick Look.**~~ Line numbers
+  stay on the left as the text scrolls sideways. Find keeps the start
+  of a match clear of the numbers. In text, formatted documents and
+  PDFs, Find selects the original letters even when their lowercase
+  forms take up more or fewer bytes.
+  An index or search result from a previous preview can no longer
+  replace the current one. Across 42 comparisons the line numbers
+  stayed in place (`52f161ff0`).
+- ~~**Remote Desktop at sign-in and on Lock (#326).**~~ Greeter
+  and Lock both stay open if the last local display goes away
+  before the remote display appears. The test desktop kept the
+  same Lock process through ten changes. Greeter took the typed
+  answer on the new display. The Greeter fix and its test came
+  from #327 (`f0b5645f9`). Lock and the checks for window counts
+  followed in `cfa49b0d5`.
 
 - ~~**Armada conversation choices.**~~ When a Codex picker opens,
   Armada checks the same settings as the running agent. A long
