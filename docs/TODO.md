@@ -19658,9 +19658,10 @@ spaces when another filter changes. Four tests, each failing on main
 - **Window server, Kit and sign-in follow-ups (P3).**
   - Support `xdg_toplevel.show_window_menu` for apps that draw their
     own frames.
-  - Check the Mac clipboard trait methods and the native window,
-    input, drag and frame callbacks on macOS.
-    Check staged video uploads and buffer release on GLES and Metal.
+  - Update the Mac window and clipboard implementations to match the
+    Interface Kit. Test frame requests, input, drag completion and
+    clipboard ownership on macOS. Verify staged video uploads and
+    buffer release on Metal.
   - Consider a Kit helper for inline shortcut keycaps.
   - Decide how Lock should start when PAM asks for a code first,
     and how Greeter should count security-key touches with several
@@ -31997,6 +31998,30 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Wayland windows and staged video on Linux GLES.**~~ The
+  display thread owns the EGL context. The looper can replace a
+  tile while the current frame draws the previous one. The Kit
+  can replace a lost window surface and retry a rejected first
+  replacement. On software EGL, four NV12 and P010 frame owners
+  were released both when playback cleared and when the window
+  closed during playback. The checks included an unsupported
+  P3 or HDR10 request, a resize and compositor restarts. Hardware
+  resets and Metal still need native checks.
+- ~~**Emoji names and search.**~~ The picker shows Gray heart and
+  Checkered flag. The previous spellings and both original
+  shortcodes still find the same emoji.
+- ~~**Names and errors in the desktop language.**~~ Calendar’s Invite
+  field and the backup exclusions in Rex use their current labels.
+  The Rex palette translates the invalid setting notice. Commands
+  still get the English diagnostic. An otalk package’s Results
+  menu leaves source filenames and the report text intact.
+- ~~**Viewer’s video export dialog.**~~ GIF offers 50, 30, 24, 15
+  and 10 frames per second. The old menu listed 15 twice and
+  offered 60, which the encoder limited to 50. Switching formats
+  keeps the MP4 setting unless you change the rate. The four
+  translated menus line up and leave the labels visible when
+  open. Keep Editing preserves the mark after Done or Quit.
 
 - ~~**Calendar in a short tile.**~~ Choosing a date in the next or
   previous month brings its week into view. Scrolling still lets you
