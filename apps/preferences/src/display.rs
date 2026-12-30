@@ -634,24 +634,36 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     }
     // A new mode, to be kept or reverted (to what worked before, even
     // after several changes).
+    enum Choice {
+        Resolution((i32, i32)),
+        Rate(Mode),
+    }
     let change = {
-        let (monitor, shown, current, server) = (Monitor::of(o), shown_name(o, outputs), current.clone(), server.clone());
-        move |v: &mut PanelView, chosen: Mode, cx: &mut Cx<PanelView>| {
-            if chosen == current {
-                return;
-            }
-            let preview = ask_to_keep(v, cx, &monitor, &shown, Undo::Mode(current.clone(), (chosen.width, chosen.height)), &server);
+        let (monitor, server) = (Monitor::of(o), server.clone());
+        move |v: &mut PanelView, choice: Choice, cx: &mut Cx<PanelView>| {
+            // The menu keeps the choices it opened with. The watcher
+            // can replace the monitor or its timings before the click.
+            let (monitor, shown, current, chosen) = {
+                let prefs = crate::prefs();
+                let Some(output) = prefs.outputs.iter().find(|o| monitor.matches(o)) else { return };
+                let Some(current) = output.current_mode.as_ref().or_else(|| output.modes.first()) else { return };
+                let chosen = match choice {
+                    Choice::Resolution((w, h)) => nearest(&output.modes, w, h, current.refresh),
+                    // Picking a rate must never switch to a different resolution.
+                    Choice::Rate(mode) => ((mode.width, mode.height) == (current.width, current.height) && output.modes.contains(&mode)).then_some(mode),
+                };
+                let Some(chosen) = chosen.filter(|m| m != current) else { return };
+                (Monitor::of(output), shown_name(output, &prefs.outputs), current.clone(), chosen)
+            };
+            let preview = ask_to_keep(v, cx, &monitor, &shown, Undo::Mode(current, (chosen.width, chosen.height)), &server);
             server.preview_output(&monitor.name, OutputConfig { mode: Some(chosen), ..Default::default() }, preview);
         }
     };
     let change = std::rc::Rc::new(change);
     {
-        let (modes, sizes, current, change) = (o.modes.clone(), sizes.clone(), current.clone(), change.clone());
+        let change = change.clone();
         let on = ui.on_view(move |v, i: &usize, cx| {
-            let (w, h) = sizes[*i];
-            // Use the nearest refresh rate, preferring the faster one on a tie.
-            let chosen = nearest(&modes, w, h, current.refresh).unwrap_or(current.clone());
-            change(v, chosen, cx);
+            change(v, Choice::Resolution(sizes[*i]), cx);
             cx.notify();
         });
         let names = names.into_iter().map(SharedString::from).collect();
@@ -662,9 +674,9 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     let refresh = rate_names.get(ri).cloned();
     let several = rates.len() > 1;
     {
-        let (rates, current, change) = (rates.clone(), current.clone(), change.clone());
+        let (width, height) = (current.width, current.height);
         let on = ui.on_view(move |v, i: &usize, cx| {
-            change(v, Mode { refresh: rates[*i], ..current.clone() }, cx);
+            change(v, Choice::Rate(Mode { width, height, refresh: rates[*i] }), cx);
             cx.notify();
         });
         ui.add(MenuField::new(format!("hz-{}", o.name), rate_names, ri).label("Refresh rate:").divider(label_w).width(popup_width("Refresh rate:", label_w, field)).enabled(several).on_change(on));
@@ -1282,7 +1294,7 @@ mod tests {
         });
 
         let mut failures = Vec::new();
-        for case in ["exact", "late", "timeout", "replacement", "size gone", "keep", "closed", "identified", "gone", "refused", "refused late"] {
+        for case in ["exact", "late", "timeout", "replacement", "size gone", "keep", "closed", "identified", "gone", "refused", "refused late", "menu timing", "menu replacement", "menu resize"] {
             let expire = case == "timeout";
             let mut prefs = crate::lint::fresh_prefs();
             prefs.server = writer.clone();
@@ -1290,6 +1302,11 @@ mod tests {
             let display = &mut prefs.outputs[0];
             display.current_mode = Some(previous.clone());
             display.modes = vec![previous.clone(), native.clone()];
+            if case == "menu timing" {
+                display.modes[1].refresh = 60_000;
+            } else if case == "menu resize" {
+                display.modes.push(nearby.clone());
+            }
             let mut now = display.clone();
             now.current_mode = Some(native.clone());
             // The monitor's list may change before the watcher next redraws the panel.
@@ -1316,8 +1333,26 @@ mod tests {
             let panel = panel::Panel::Display;
             let (w, h) = panel.design();
             let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
-            crate::lint::click(&window, "ComboBox", "Resolution");
-            assert!(lint::drawn(&window, |cx| menu::choose_shown(cx, "0")));
+            let (field, item) = if case == "menu resize" { ("Refresh rate", "1") } else { ("Resolution", "0") };
+            crate::lint::click(&window, "ComboBox", field);
+            // Update the open panel before choosing from the original popup.
+            match case {
+                "menu timing" => crate::prefs().outputs[0].modes[1] = native.clone(),
+                "menu replacement" => crate::prefs().outputs[0].key.push('2'),
+                "menu resize" => crate::prefs().outputs[0].current_mode = Some(native.clone()),
+                _ => {}
+            }
+            if case.starts_with("menu ") {
+                lint::drawn(&window, |cx| cx.refresh());
+            }
+            assert!(lint::drawn(&window, move |cx| menu::choose_shown(cx, item)));
+            if matches!(case, "menu replacement" | "menu resize") {
+                writer.identify_outputs();
+                let actual = writes.recv_timeout(lint::HANG_GUARD).unwrap();
+                assert!(actual.is_empty(), "{case} sent a stale choice: {actual:?}");
+                window.close();
+                continue;
+            }
             let question = lint::drawn(&window, move |cx| {
                 cx.update_main_view(|v: &mut PanelView, cx| {
                     let c = state_of(v)?.confirm.as_ref()?;
@@ -1363,7 +1398,7 @@ mod tests {
             let mut expected = vec![native.clone()];
             match case {
                 "replacement" | "keep" | "gone" | "refused" | "refused late" => {}
-                "late" | "timeout" | "closed" | "identified" => expected.push(nearby.clone()),
+                "late" | "timeout" | "closed" | "identified" | "menu timing" => expected.push(nearby.clone()),
                 _ => expected.push(previous.clone()),
             }
             let actual = writes.recv_timeout(lint::HANG_GUARD).unwrap();
