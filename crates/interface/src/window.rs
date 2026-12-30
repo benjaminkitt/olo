@@ -384,7 +384,6 @@ struct Listing {
     raised: SmallVec<[(NodeId, u32); 4]>,
 }
 
-/// No clip at all, in device pixels.
 /// A node's place in the list of what shows when the list doesn't reach
 /// it (what holds it is hidden, or cut away whole): it shows nothing,
 /// whatever it draws next.
@@ -392,8 +391,6 @@ const UNLISTED: u32 = u32::MAX - 1;
 /// The most bytes each side of the caret the input method is told
 /// (`WindowCx::set_ime_surrounding`): text-input-v3 takes 4,000 in all.
 const SURROUNDING: usize = 256;
-
-const EVERYWHERE: Bounds<ScaledPixels> = Bounds { origin: Point { x: ScaledPixels(-1.0e7), y: ScaledPixels(-1.0e7) }, size: Size { width: ScaledPixels(2.0e7), height: ScaledPixels(2.0e7) } };
 
 /// A window, as whatever is running on its looper is handed it: the
 /// window's own state and the looper.
@@ -1245,13 +1242,13 @@ impl WindowCore {
         }
         if let Some(root) = self.root {
             let sides = Some((window.left(), window.right()));
-            self.collect(root, window, 0, sides, &mut listing);
+            self.collect(root, Some(window), 0, sides, &mut listing);
             // What's raised, over the rest, cut by the window alone: in
             // something that scrolls, in a layer that moves with it.
             while let Some(&(id, layer)) = listing.raised.get(self.raised.len()) {
                 self.raised.push(id);
                 if layer == 0 {
-                    self.collect(id, window, 0, sides, &mut listing);
+                    self.collect(id, Some(window), 0, sides, &mut listing);
                     continue;
                 }
                 let index = listing.layers.len() as u32;
@@ -1268,7 +1265,7 @@ impl WindowCore {
                     raised: true,
                     raised_child: 0,
                 });
-                self.collect(id, EVERYWHERE, index, None, &mut listing);
+                self.collect(id, None, index, None, &mut listing);
             }
         }
         let Listing { items, layers, wheel, motion, scrollers, watchers, .. } = listing;
@@ -1283,10 +1280,15 @@ impl WindowCore {
         self.items_stale = false;
     }
 
-    /// Lists node `id` and what it holds: `clip` is what can be seen of
-    /// it, in its layer; `sides`, where text is cut at a side, across
+    /// Lists node `id` and its children. The local `clip` moves with the
+    /// layer, while its viewport stays put. `sides` says where text is cut
     /// (none: not known here, in a layer that scrolls across).
-    fn collect(&mut self, id: NodeId, clip: Bounds<ScaledPixels>, layer: u32, sides: Option<(ScaledPixels, ScaledPixels)>, out: &mut Listing) {
+    fn collect(&mut self, id: NodeId, clip: Option<Bounds<ScaledPixels>>, layer: u32, sides: Option<(ScaledPixels, ScaledPixels)>, out: &mut Listing) {
+        let clipped = |rect: Bounds<ScaledPixels>| match clip {
+            None => rect,
+            Some(mask) if layer == 0 => rect.intersect(&mask),
+            Some(mask) => crate::painter::intersect_clips(&rect, &mask),
+        };
         let scale = self.gfx.scale_factor;
         let rem = self.gfx.rem_size;
         let Some(node) = self.nodes.get_mut(id) else { return };
@@ -1302,7 +1304,7 @@ impl WindowCore {
             // What takes the wheel itself, or lets nothing under it
             // have the pointer: the stage leaves the wheel there alone.
             if !inter.scroll_wheel.is_empty() || inter.occlude {
-                let rect = node.bounds.scale(scale).intersect(&clip);
+                let rect = clipped(node.bounds.scale(scale));
                 if !rect.is_empty() {
                     out.wheel.push(WheelRegion { layer, rect, kind: WheelKind::Taker });
                 }
@@ -1315,7 +1317,7 @@ impl WindowCore {
         // pointer's shape, a cut text's tip).
         {
             let mut region = |rect: Bounds<ScaledPixels>, every: Motion| {
-                let rect = rect.intersect(&clip);
+                let rect = clipped(rect);
                 if !rect.is_empty() {
                     out.motion.push(MotionRegion { layer, rect, every });
                 }
@@ -1346,7 +1348,7 @@ impl WindowCore {
                 }
             }
         }
-        let shows = |list: &Arc<crate::stage::Recording>| !Bounds { origin: list.bounds.origin + by, size: list.bounds.size }.intersect(&clip).is_empty();
+        let shows = |list: &Arc<crate::stage::Recording>| list.shows(by, clip);
         if let Some(list) = &node.behind
             && shows(list)
         {
@@ -1359,15 +1361,15 @@ impl WindowCore {
             let (inner, sides) = match node.style.overflow_mask(node.bounds, rem, scale) {
                 Some(mask) => {
                     let mask = mask.scale(scale).bounds;
-                    (clip.intersect(&mask), sides.map(|(l, r)| (l.max(mask.left()), r.min(mask.right()))))
+                    (Some(clipped(mask)), sides.map(|(l, r)| (l.max(mask.left()), r.min(mask.right()))))
                 }
                 None => (clip, sides),
             };
             // What scrolls is a layer of its own: everything in it is
             // listed where it's laid out, all of it, and the stage shows
             // it from wherever it's scrolled to.
-            let (inner, within, sides) = match &node.scroll {
-                Some(handle) if has_raised || !inner.is_empty() => {
+            let (inner, within, sides) = match (&node.scroll, inner) {
+                (Some(handle), Some(inner)) if has_raised || !inner.is_empty() => {
                     let index = out.layers.len() as u32;
                     let scrolls = (node.style.overflow.x == crate::Overflow::Scroll, node.style.overflow.y == crate::Overflow::Scroll);
                     let (at, set) = ((handle.offset(), handle.0.epoch.get()), handle.0.set.take());
@@ -1391,11 +1393,11 @@ impl WindowCore {
                     // scrolls, here: every text counts as cut. Else its
                     // view's sides are where they are.)
                     let sides = if scrolls.0 { None } else { sides.map(|(l, r)| (l.max(inner.left()), r.min(inner.right()))) };
-                    (EVERYWHERE, index, sides)
+                    (None, index, sides)
                 }
                 _ => (inner, layer, sides),
             };
-            if has_raised || !inner.is_empty() {
+            if has_raised || inner.is_none_or(|b| !b.is_empty()) {
                 for i in 0..count {
                     let child = self.nodes[id].children[i];
                     self.collect(child, inner, within, sides, out);

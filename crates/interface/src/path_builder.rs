@@ -252,7 +252,7 @@ impl PathBuilder {
     /// What a path of straight sides alone spans (None: it has a curve,
     /// whose flattening says where it reaches, or no points): what its
     /// triangles' corners would span, since those are its own corners.
-    fn polygon_bounds(path: &lyon::path::Path) -> Option<crate::Bounds<Pixels>> {
+    fn polygon_bounds(path: &lyon::path::Path) -> Option<crate::bounds_tree::Extent<Pixels>> {
         use lyon::path::PathEvent;
         let (mut min, mut max): (Option<lyon::math::Point>, lyon::math::Point) = (None, lyon::math::Point::new(0.0, 0.0));
         let mut take = |p: lyon::math::Point| match &mut min {
@@ -277,7 +277,7 @@ impl PathBuilder {
         // (Fewer than a triangle's sides: nothing to fill, and its
         // tessellation says so as it always did.)
         let min = min.filter(|_| corners >= 2)?;
-        Some(crate::Bounds { origin: point(px(min.x), px(min.y)), size: crate::size(px(max.x - min.x), px(max.y - min.y)) })
+        Some(crate::bounds_tree::Extent { origin: point(px(min.x), px(min.y)), end: point(px(max.x), px(max.y)) })
     }
 
     /// The triangles of a polygon built without them (`build`), for

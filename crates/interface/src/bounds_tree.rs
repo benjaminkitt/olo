@@ -8,7 +8,7 @@
 //! what overlaps it and its highest order, so a thing looks only at its
 //! neighbours, and at a cell's only when that could raise its order.
 
-use crate::{Bounds, ScaledPixels};
+use crate::{Bounds, Point, ScaledPixels};
 use rustc_hash::FxHashMap;
 use std::fmt::Debug;
 
@@ -35,6 +35,53 @@ impl GridUnit for f32 {
     }
 }
 
+/// Keep the four edges while combining drawings. A rectangle reaching
+/// from far offscreen to the window can lose its last column when its
+/// width is rounded and then added to the origin again.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Extent<U: Clone + Debug + Default + PartialEq> {
+    pub origin: Point<U>,
+    pub end: Point<U>,
+}
+
+impl<U> From<Bounds<U>> for Extent<U>
+where
+    U: Copy + Debug + Default + PartialOrd + std::ops::Add<Output = U> + std::ops::Sub<Output = U>,
+{
+    fn from(bounds: Bounds<U>) -> Self {
+        Self { origin: bounds.origin, end: bounds.bottom_right() }
+    }
+}
+
+impl<U> Extent<U>
+where
+    U: Copy + Debug + Default + PartialOrd + std::ops::Add<Output = U> + std::ops::Sub<Output = U>,
+{
+    pub fn bounds(self) -> Bounds<U> {
+        Bounds::from_corners(self.origin, self.end)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.origin.x >= self.end.x || self.origin.y >= self.end.y
+    }
+
+    pub fn intersects(&self, other: &Self) -> bool {
+        self.origin.x < other.end.x && self.end.x > other.origin.x && self.origin.y < other.end.y && self.end.y > other.origin.y
+    }
+
+    pub fn union(&self, other: &Self) -> Self {
+        Self { origin: self.origin.min(&other.origin), end: self.end.max(&other.end) }
+    }
+
+    pub fn clipped(&self, clip: &Bounds<U>) -> Self {
+        Self { origin: self.origin.max(&clip.origin), end: self.end.min(&clip.bottom_right()) }
+    }
+
+    pub fn moved(&self, by: Point<U>) -> Self {
+        Self { origin: self.origin + by, end: self.end + by }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Cell {
     /// The highest order of what's in it.
@@ -48,7 +95,7 @@ pub(crate) struct BoundsTree<U>
 where
     U: GridUnit,
 {
-    things: Vec<(Bounds<U>, u32)>,
+    things: Vec<(Extent<U>, u32)>,
     /// Cells with something in them this frame; kept (emptied) from frame
     /// to frame, so a frame like the last allocates nothing.
     cells: FxHashMap<(i32, i32), Cell>,
@@ -70,22 +117,22 @@ where
     }
 
     /// The cells `bounds` covers: first and last column, first and last row.
-    fn span(bounds: &Bounds<U>) -> (i32, i32, i32, i32) {
+    fn span(bounds: &Extent<U>) -> (i32, i32, i32, i32) {
         let at = |v: f32| ((v / CELL).floor() as i32).clamp(-FAR, FAR);
-        let end = bounds.bottom_right();
+        let end = bounds.end;
         (at(bounds.origin.x.grid()), at(end.x.grid()), at(bounds.origin.y.grid()), at(end.y.grid()))
     }
 
     /// `new_bounds`' order: one more than the highest of what it overlaps.
-    pub fn insert(&mut self, new_bounds: Bounds<U>) -> u32 {
-        self.insert_run(new_bounds, 1)
+    pub fn insert(&mut self, new_bounds: impl Into<Extent<U>>) -> u32 {
+        self.insert_run(new_bounds.into(), 1)
     }
 
     /// A run of `depth` orders for something in `new_bounds` that's
     /// ordered within itself (a kept drawing): the first of them, one
     /// more than the highest of what it overlaps. What comes over it
     /// goes above them all.
-    pub fn insert_run(&mut self, new_bounds: Bounds<U>, depth: u32) -> u32 {
+    pub fn insert_run(&mut self, new_bounds: Extent<U>, depth: u32) -> u32 {
         let (x0, x1, y0, y1) = Self::span(&new_bounds);
         let mut max = 0;
         for y in y0..=y1 {

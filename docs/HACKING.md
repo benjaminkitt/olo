@@ -783,41 +783,59 @@ How Olo keeps it (do the same):
   place, pair by pair) is wrong both ways**: the same glyphs come about
   by other makings (a line's corner moved and its glyphs moved back,
   opacity in the glyph or over the line, lines cut elsewhere) and it
-  presents a frame for nothing; Astra's review held it (2026-11-22). A
-  line's reach is taken at its word here and by a frame, so **a line is
-  put in whole only where its reach is exactly what its glyphs show**:
-  the reach is taken from the line's corner and moved, the glyphs are
-  each moved, and the two are the same while the sums are of whole
-  numbers an f32 adds exactly (`painter::adds_exactly`: each at most
-  2^22; every glyph on a screen is, its sprite at whole device pixels);
-  a line past that goes in glyph by glyph (found by the same review: a
-  line whose corner was half a billion pixels off reached 64 pixels
-  where its glyphs showed 72). What changed is joined **in the order
-  the copies were gone through** (what was, then what is, glyph after
-  glyph: `Placed::shows_onto`), because a union of bounds is sums of
-  floats and comes to other bits in another order (a corner and a
-  size, the size a difference that rounds): a line is taken by its
-  reach only where what is joined so far and the reach are whole
-  numbers that add exactly (`scene::adds_exactly`), as on a screen
-  they are, and read glyph by glyph otherwise (the second review: a
-  glyph cut at 8.000005 and then a line taken by its reach came to
-  8.000008, a pixel column more once rounded out, where glyph by glyph
-  it comes to 8). The same rounding is why **bounds joined or cut far
-  from where they began can end a pixel short** (three glyphs at
-  -6,000,000, at 2 and at -12,000,000 joined to bounds that end at 8
-  where the middle one shows to 8.625): the old comparison had that
-  and this one keeps it, bit for bit. Padding the join so it never
-  falls short was tried and taken out again (the third review: a pad
-  of one step of the float past an edge at 8 is a column of damage
-  where there was none, and a frame for a picture that didn't change):
-  the cure is edges kept as edges all the way, which is TODO's ("The
-  damage path at the edge of a float"). No window reaches such
-  coordinates; a drawing's own can. **A sprite turned or moved by its
-  matrix reaches its clip**, not its bounds (`Primitive::reach`: the
-  renderer puts it where the matrix says, anywhere in its clip): by
-  its bounds, one moved 32 pixels along was left out of a frame
-  drawing only where it showed (the third review; nothing of Olo's
-  turns a sprite yet). Such a line's
+  presents an unchanged frame (Astra's review, 2026-11-22).
+
+  **Keep the glyphs where they draw.** For ordinary text, the
+  painter stores each sprite relative to its line's whole device
+  pixel. A frame can use the line's full reach when every glyph
+  fits inside the clip and the whole-pixel sums are exact
+  (`painter::adds_exactly`, up to 2^22). For a distant line, the
+  cache key also includes the line origin. If the glyphs move
+  with the line, the painter keeps their local positions and
+  bearings. The frame moves the line before placing and clipping
+  them. A glyph near the window can also belong to a line that
+  starts 33,554,432 pixels away. The painter keeps that glyph's
+  device position because subtracting the line origin and adding
+  it back can lose a one-pixel bearing.
+
+  **Keep all four edges until the drawing reaches the window.**
+  The stage, scene and draw-order grid keep the two corners in
+  `Extent`. A union takes the minimum and maximum of the edges. A
+  clip takes the inner edges. The stage moves both corners and
+  clips to the window before it calculates the width and height
+  of the damage. Paths scale both corners along with their
+  vertices. Three glyphs at -6,000,000, 2 and -12,000,000 used to
+  give a right edge of 8 where the middle glyph reached 8.625.
+  Padding every join would also damage a column when a glyph ends
+  exactly at 8.
+
+  The renderer moves a distant rectangle's origin and then adds
+  its width. At 17,000,000 pixels, adding a five-pixel width before
+  moving an underline back into view gives it only four. The scene
+  places distant marks and their clips before measuring them.
+  It moves a path's or image triangle's vertices and adds a shadow's
+  blur after the move. A single column can become visible only
+  after a move, so the scene keeps the paint order even when the
+  original bounds miss each other. Ordinary marks still share one
+  cached extent.
+
+  A drawing without a local clip takes the viewport's bounds when
+  the stage places it. The marker in `ContentMask::everything`
+  stays on the CPU. A raw glyph that can skip placement gets its
+  own finite box. A clip that overflows on one axis still
+  limits the other axis.
+
+  Taffy rounds adjacent edges before it subtracts them. Once an
+  accumulated position reaches 2^23 pixels in either direction,
+  an f32 loses half pixels. The layout pass then uses f64 in that
+  subtree. Keep the sign of the position when rounding. A child
+  half a pixel above a large positive offset rounds to the parent's
+  row, while the same offset from zero rounds to the row above.
+
+  **A sprite turned or moved by its matrix reaches its clip.** The
+  renderer can put it anywhere within that clip. `Primitive::shape`
+  uses the whole clip. With the original bounds, a partial frame
+  missed a sprite moved 32 pixels from its origin. A line's
   glyphs aren't copied into the drawing either: the drawing shares the
   line's own (`Scene::insert_kept_run`, an `Arc` a line, each glyph
   from the line's whole device pixel), and they are put in place, moved,

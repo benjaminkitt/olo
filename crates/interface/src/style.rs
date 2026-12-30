@@ -501,34 +501,26 @@ impl Style {
     /// Get the content mask for this element style, based on the given bounds.
     /// If the element does not hide its overflow, this will return `None`.
     pub fn overflow_mask(&self, bounds: Bounds<Pixels>, rem_size: Pixels, scale_factor: f32) -> Option<ContentMask<Pixels>> {
-        match self.overflow {
-            Point { x: Overflow::Visible, y: Overflow::Visible } => None,
-            _ => {
-                let mut min = bounds.origin;
-                let mut max = bounds.bottom_right();
-
-                if self.border_color.is_some_and(|color| !color.is_transparent()) {
-                    let border = self.border_pixels(rem_size, scale_factor);
-                    min.x += border.left;
-                    max.x -= border.right;
-                    min.y += border.top;
-                    max.y -= border.bottom;
-                }
-
-                let bounds = match (self.overflow.x == Overflow::Visible, self.overflow.y == Overflow::Visible) {
-                    // x and y both visible
-                    (true, true) => return None,
-                    // x visible, y hidden
-                    (true, false) => Bounds::from_corners(point(min.x, bounds.origin.y), point(max.x, bounds.bottom_right().y)),
-                    // x hidden, y visible
-                    (false, true) => Bounds::from_corners(point(bounds.origin.x, min.y), point(bounds.bottom_right().x, max.y)),
-                    // both hidden
-                    (false, false) => Bounds::from_corners(min, max),
-                };
-
-                Some(ContentMask { bounds })
+        let visible_x = self.overflow.x == Overflow::Visible;
+        let visible_y = self.overflow.y == Overflow::Visible;
+        if visible_x && visible_y {
+            return None;
+        }
+        // Subtract the borders from the size before moving the origin.
+        // A far edge can lose a pixel before this view scrolls into sight.
+        let mut bounds = bounds;
+        if self.border_color.is_some_and(|color| !color.is_transparent()) {
+            let border = self.border_pixels(rem_size, scale_factor);
+            if !visible_y {
+                bounds.origin.x += border.left;
+                bounds.size.width -= border.left + border.right;
+            }
+            if !visible_x {
+                bounds.origin.y += border.top;
+                bounds.size.height -= border.top + border.bottom;
             }
         }
+        Some(ContentMask { bounds })
     }
 
     /// Paints what goes behind what an element styled with this holds:

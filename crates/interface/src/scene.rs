@@ -4,7 +4,11 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels, Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point, size};
+use crate::{
+    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels, Point, Radians, ScaledPixels, Size,
+    bounds_tree::{BoundsTree, Extent},
+    point, size,
+};
 use std::{
     fmt::Debug,
     iter::Peekable,
@@ -17,6 +21,20 @@ use std::{
 pub(crate) type PathVertex_ScaledPixels = PathVertex<ScaledPixels>;
 
 pub(crate) type DrawOrder = u32;
+type Reach = Extent<ScaledPixels>;
+type Rect = Bounds<ScaledPixels>;
+
+#[inline]
+fn unbounded(mask: Rect) -> bool {
+    mask == ContentMask::everything().bounds
+}
+
+/// Only an actual local clip moves with the drawing. The stage gives
+/// the renderer the viewport in place of an absent clip.
+#[inline]
+fn moved_mask(mask: Rect, by: Point<ScaledPixels>) -> Rect {
+    if unbounded(mask) { mask } else { Rect { origin: mask.origin + by, ..mask } }
+}
 
 /// What a scene's things are: a recording's orders each hold things
 /// of one kind (`Scene::next_order`).
@@ -41,7 +59,7 @@ enum Kind {
 /// sprites are drawn (texture by texture; (0, 0) for what has none).
 struct Order {
     kind: Kind,
-    reach: Bounds<ScaledPixels>,
+    reach: Reach,
     last_texture: (u8, u32),
 }
 
@@ -90,8 +108,14 @@ pub(crate) struct Scene {
     recording: bool,
     /// (A recording's) each of its orders (`next_order`).
     orders: Vec<Order>,
-    /// What a recording painted reaches (with each thing's own clip).
-    extent: Option<Bounds<ScaledPixels>>,
+    /// Most drawings move as one rectangle. Distant marks need their
+    /// original dimensions and clip until they reach the window.
+    extent: Option<Reach>,
+    distant: Vec<(Shape, Rect)>,
+    /// A drawing that can gain a column after a move must stay above
+    /// the earlier drawings and below the later ones.
+    last_distant_order: Option<DrawOrder>,
+    distant_glyphs: bool,
 }
 
 impl Scene {
@@ -100,12 +124,17 @@ impl Scene {
         Scene { recording: true, ..Default::default() }
     }
 
+    #[cfg(test)]
+    pub(crate) fn changed_since(&self, was: &Scene, out: &mut Vec<Bounds<ScaledPixels>>) -> bool {
+        self.changed_where(was, out, Point::default(), Reach::bounds)
+    }
+
     /// Olo: where this recording differs from `was`, the one it replaces
     /// in the same place (a text area typed in: its line and its caret,
     /// not all of it): of each kind of thing, around what isn't the same
     /// at either end of that kind's list, where it was and where it is
     /// (what each shows: its bounds in its clip). Into `out`, in the
-    /// coordinates they were painted in; false (and `out` as it was) when
+    /// coordinates chosen by `place`. False, leaving `out` as it was, when
     /// it can't tell where: among the things it only compares whole
     /// (pictures' triangles, shadows) something isn't as it was.
     /// Where those are all the same, as in a drawing made again of what it
@@ -120,13 +149,13 @@ impl Scene {
     /// over one, in the app and in app_server, where only two rows
     /// changed: a menu's hover cost llvmpipe 74 % more a frame, Neon's
     /// and Astra's reviews of the measurements, 2026-11-29.)
-    pub(crate) fn changed_since(&self, was: &Scene, out: &mut Vec<Bounds<ScaledPixels>>) -> bool {
+    pub(crate) fn changed_where(&self, was: &Scene, out: &mut Vec<Bounds<ScaledPixels>>, by: Point<ScaledPixels>, place: impl Fn(Reach) -> Bounds<ScaledPixels>) -> bool {
         if self.shadows != was.shadows || self.image_triangles != was.image_triangles {
             return false;
         }
         // (`same`: whether two stretches as long as each other are; the
         // ends are passed over a block at a time, then one by one.)
-        fn kind<T>(a: &[T], b: &[T], same: impl Fn(&[T], &[T]) -> bool, shows: impl Fn(&T) -> Bounds<ScaledPixels>, out: &mut Vec<Bounds<ScaledPixels>>) {
+        fn kind<T>(a: &[T], b: &[T], same: impl Fn(&[T], &[T]) -> bool, shows: impl Fn(&T) -> Reach, mut add: impl FnMut(Reach)) {
             const BLOCK: usize = 32;
             let n = a.len().min(b.len());
             let mut start = 0;
@@ -146,32 +175,67 @@ impl Scene {
                 end_b -= 1;
             }
             let around = a[start..end_a].iter().chain(&b[start..end_b]).map(shows).filter(|r| !r.is_empty()).reduce(|r, s| r.union(&s));
-            out.extend(around);
+            if let Some(r) = around {
+                add(r);
+            }
         }
         fn equal<T: PartialEq>(a: &[T], b: &[T]) -> bool {
             a == b
         }
         let len = out.len();
-        kind(&was.quads, &self.quads, equal, |q| q.bounds.intersect(&q.content_mask.bounds), out);
-        // (A ring and a path paint nothing outside their bounds: a ring's
-        // carry its smoothed edge, a pixel more all round (`Painter`), and
-        // its quad is drawn within them; a path is copied to the screen
-        // within its clipped bounds. Damage is rounded out to whole pixels:
-        // the old one's bounds and the new one's are all there is to draw.)
-        kind(&was.sectors, &self.sectors, equal, |s| s.bounds.intersect(&s.content_mask.bounds), out);
-        kind(&was.paths, &self.paths, |a, b| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_path(a, b)), |p| p.bounds.intersect(&p.content_mask.bounds), out);
-        kind(&was.underlines, &self.underlines, equal, |u| u.bounds.intersect(&u.content_mask.bounds), out);
-        kind(&was.segments, &self.segments, same_sprites, |g| g.bounds.intersect(&g.content_mask.bounds), out);
-        self.glyphs_changed_since(was, out);
-        // A new frame in a small preview changes only its clipped rectangle.
-        kind(&was.surfaces, &self.surfaces, same_surfaces, |s| s.bounds.intersect(&s.content_mask.bounds), out);
-        kind(&was.polychrome_sprites, &self.polychrome_sprites, equal, |p| p.bounds.intersect(&p.content_mask.bounds), out);
+        let moving = (!self.distant.is_empty() || !was.distant.is_empty()) && by != Point::default();
+        let placed = |shape: Shape, clip: Rect| {
+            if moving { shape.placed(clip, by) } else { shape.reach().clipped(&clip) }
+        };
+        let mut add = |r: Reach| out.push(place(if moving { r } else { r.moved(by) }));
+        kind(&was.quads, &self.quads, equal, |q| placed(Shape::Box(q.bounds), q.content_mask.bounds), &mut add);
+        kind(&was.sectors, &self.sectors, equal, |s| placed(Shape::Box(s.bounds), s.content_mask.bounds), &mut add);
+        kind(&was.paths, &self.paths, |a, b| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_path(a, b)), |p| placed(Shape::Edges(p.bounds), p.content_mask.bounds), &mut add);
+        kind(&was.underlines, &self.underlines, equal, |u| placed(Shape::Box(u.bounds), u.content_mask.bounds), &mut add);
+        kind(&was.segments, &self.segments, same_sprites, |g| placed(Shape::Box(g.bounds), g.content_mask.bounds), &mut add);
+        kind(&was.surfaces, &self.surfaces, same_surfaces, |s| placed(Shape::Box(s.bounds), s.content_mask.bounds), &mut add);
+        kind(&was.polychrome_sprites, &self.polychrome_sprites, equal, |p| placed(Shape::Box(p.bounds), p.content_mask.bounds), &mut add);
+        let text = if self.distant_glyphs || was.distant_glyphs { self.changed_at(was, by) } else { self.glyphs_changed_since(was).map(|r| r.moved(by)) };
+        if let Some(r) = text {
+            out.push(place(r));
+        }
         // (A picture let go and another in its tile: not the same.)
         if was.images.len() != self.images.len() || was.images.iter().zip(&self.images).any(|(a, b)| !std::sync::Arc::ptr_eq(a, b)) {
             out.truncate(len);
             return false;
         }
         true
+    }
+
+    /// A glyph can be a single pixel wide and 17 million pixels from
+    /// the window. Place the line before comparing or clipping the glyph.
+    fn changed_at(&self, was: &Scene, by: Point<ScaledPixels>) -> Option<Reach> {
+        fn glyphs(scene: &Scene, by: Point<ScaledPixels>) -> impl DoubleEndedIterator<Item = MonochromeSprite> + '_ {
+            scene.mono_runs.iter().flat_map(move |run| {
+                let p = run.placing().moved(by);
+                run.held(scene.staged()).iter().map(move |glyph| {
+                    if run.kept.is_some() {
+                        p.place(glyph)
+                    } else {
+                        let mut g = glyph.clone();
+                        g.bounds.origin = g.bounds.origin + by;
+                        g.content_mask.bounds = moved_mask(g.content_mask.bounds, by);
+                        g
+                    }
+                })
+            })
+        }
+        let (a, b) = (was.glyph_count(), self.glyph_count());
+        let same = |(g, h): &(MonochromeSprite, MonochromeSprite)| same_sprites(slice::from_ref(g), slice::from_ref(h));
+        let first = glyphs(was, by).zip(glyphs(self, by)).take_while(same).count();
+        let tail = glyphs(was, by).rev().zip(glyphs(self, by).rev()).take(a.min(b) - first).take_while(same).count();
+        glyphs(was, by)
+            .skip(first)
+            .take(a - first - tail)
+            .chain(glyphs(self, by).skip(first).take(b - first - tail))
+            .map(|g| if g.transformation == TransformationMatrix::unit() { Reach::from(g.bounds).clipped(&g.content_mask.bounds) } else { g.content_mask.bounds.into() })
+            .filter(|r| !r.is_empty())
+            .reduce(|r, s| r.union(&s))
     }
 
     /// The glyphs' part of [`Scene::changed_since`]: line by line first,
@@ -196,7 +260,7 @@ impl Scene {
     /// what printing a line cost.) What counts as the same, and what is
     /// said to have changed, are what the copies gave: the tests hold
     /// the two ways to each other.
-    fn glyphs_changed_since(&self, was: &Scene, out: &mut Vec<Bounds<ScaledPixels>>) {
+    fn glyphs_changed_since(&self, was: &Scene) -> Option<Reach> {
         let (ra, rb) = (&was.mono_runs, &self.mono_runs);
         let same_run = |x: &SpriteRun, y: &SpriteRun| {
             x.order == y.order
@@ -227,12 +291,12 @@ impl Scene {
         let start = a.forward().zip(b.forward()).take_while(same).count();
         let end = a.backward().zip(b.backward()).take(len_a.min(len_b) - start).take_while(same).count();
         // (One turned or moved by its matrix shows anywhere in its clip.)
-        let mono = |m: &MonochromeSprite| if m.transformation == TransformationMatrix::unit() { m.bounds.intersect(&m.content_mask.bounds) } else { m.content_mask.bounds };
+        let mono = |m: &MonochromeSprite| if m.transformation == TransformationMatrix::unit() { Reach::from(m.bounds).clipped(&m.content_mask.bounds) } else { m.content_mask.bounds.into() };
         // (What was, then what is, in one go: as the copies were gone through.)
         let mut around = None;
         a.shows_onto(start..len_a - end, mono, &mut around);
         b.shows_onto(start..len_b - end, mono, &mut around);
-        out.extend(around);
+        around
     }
 
     /// The glyphs' part of [`Scene::changed_since`] as it was done before
@@ -240,7 +304,7 @@ impl Scene {
     /// written out, in place, and the copies gone through. Kept for the
     /// tests, which hold the two to each other.
     #[cfg(test)]
-    fn glyphs_changed_by_copies(&self, was: &Scene, out: &mut Vec<Bounds<ScaledPixels>>) {
+    fn glyphs_changed_by_copies(&self, was: &Scene) -> Option<Reach> {
         let (ra, rb) = (&was.mono_runs, &self.mono_runs);
         use std::borrow::Cow;
         fn glyphs<'a>(s: &'a Scene, runs: &[SpriteRun]) -> Cow<'a, [MonochromeSprite]> {
@@ -283,8 +347,8 @@ impl Scene {
             ea -= 1;
             eb -= 1;
         }
-        let mono = |m: &MonochromeSprite| if m.transformation == TransformationMatrix::unit() { m.bounds.intersect(&m.content_mask.bounds) } else { m.content_mask.bounds };
-        out.extend(a[start..ea].iter().chain(&b[start..eb]).map(mono).filter(|r| !r.is_empty()).reduce(|r, s| r.union(&s)));
+        let mono = |m: &MonochromeSprite| if m.transformation == TransformationMatrix::unit() { Reach::from(m.bounds).clipped(&m.content_mask.bounds) } else { m.content_mask.bounds.into() };
+        a[start..ea].iter().chain(&b[start..eb]).map(mono).filter(|r| !r.is_empty()).reduce(|r, s| r.union(&s))
     }
 
     /// Room for what `last` held, in a scene about to record the same
@@ -294,6 +358,7 @@ impl Scene {
     /// list and a copy). A drawing that's kept can't hand its lists
     /// back to be drawn into again: the frame showing still holds it.
     pub(crate) fn reserve_like(&mut self, last: &Scene) {
+        self.distant.reserve(last.distant.len());
         self.paths.reserve(last.paths.len());
         self.shadows.reserve(last.shadows.len());
         self.quads.reserve(last.quads.len());
@@ -309,8 +374,26 @@ impl Scene {
     }
 
     /// What a recording painted reaches, where it was painted.
-    pub fn extent(&self) -> Bounds<ScaledPixels> {
-        self.extent.unwrap_or_default()
+    pub fn extent(&self) -> Reach {
+        self.extent_at(Point::default())
+    }
+
+    pub(crate) fn extent_at(&self, by: Point<ScaledPixels>) -> Reach {
+        let mut all = self.extent.map(|r| r.moved(by));
+        let mut add = |placed: Reach| {
+            if !placed.is_empty() {
+                all = Some(all.map_or(placed, |r| r.union(&placed)));
+            }
+        };
+        for &(shape, clip) in &self.distant {
+            add(shape.placed(clip, by));
+        }
+        if self.distant_glyphs {
+            for run in self.mono_runs.iter().filter(|r| r.reach.is_empty() || r.made.is_some_and(|m| m.anchored)) {
+                add(run.reach_at(by, self.staged()));
+            }
+        }
+        all.unwrap_or_default()
     }
 
     /// Whether anything was painted.
@@ -318,12 +401,17 @@ impl Scene {
         self.count == 0
     }
 
+    /// A distant mark can gain a visible pixel when the drawing moves.
+    pub(crate) fn needs_placement(&self) -> bool {
+        self.last_distant_order.is_some()
+    }
+
     /// Whether it keeps a view's drawing (see `recording`), not a frame.
     pub(crate) fn is_recording(&self) -> bool {
         self.recording
     }
 
-    fn reach(&mut self, bounds: Bounds<ScaledPixels>) {
+    fn reach(&mut self, bounds: Reach) {
         self.extent = Some(match self.extent {
             Some(extent) => extent.union(&bounds),
             None => bounds,
@@ -332,6 +420,9 @@ impl Scene {
 
     pub fn clear(&mut self) {
         self.extent = None;
+        self.distant.clear();
+        self.last_distant_order = None;
+        self.distant_glyphs = false;
         self.culled = 0;
         self.count = 0;
         self.orders.clear();
@@ -421,9 +512,10 @@ impl Scene {
     /// new order at each change of kind, as it was, it was three a row,
     /// each a draw of its own (a Tracker window of 20 rows: 74 draws a
     /// frame, a quarter of the frame's time in the GPU's driver).
-    fn next_order(&mut self, kind: Kind, textures: ((u8, u32), (u8, u32)), bounds: Bounds<ScaledPixels>) -> DrawOrder {
-        // The highest order with something this may be over.
-        let over = self.orders.iter().rposition(|order| order.reach.intersects(&bounds));
+    fn next_order(&mut self, kind: Kind, textures: ((u8, u32), (u8, u32)), bounds: Reach, distant: bool) -> DrawOrder {
+        // A distant drawing may overlap any of the earlier ones after
+        // placement. Keep their order, including the order of textures.
+        let over = if distant { self.orders.len().checked_sub(1) } else { self.orders.iter().rposition(|order| order.reach.intersects(&bounds)).max(self.last_distant_order.map(|n| n as usize)) };
         let from = match over {
             // (With it: of its kind, and drawn after all of it.)
             Some(over) if self.orders[over].kind == kind && textures.0 >= self.orders[over].last_texture => over,
@@ -432,6 +524,9 @@ impl Scene {
         };
         let top = self.orders.len();
         let order = (from..top).find(|&order| self.orders[order].kind == kind).unwrap_or(top);
+        if distant {
+            self.last_distant_order = Some(order as DrawOrder);
+        }
         match self.orders.get_mut(order) {
             Some(at) => {
                 at.reach = at.reach.union(&bounds);
@@ -463,12 +558,12 @@ impl Scene {
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let primitive = primitive.into();
-        let clipped_bounds = primitive.reach().intersect(&primitive.content_mask().bounds);
-
-        if clipped_bounds.is_empty() {
+        let shape = primitive.shape();
+        let mask = primitive.content_mask().bounds;
+        let Some((clipped_bounds, distant)) = shape.measure(mask, self.recording) else {
             self.culled += 1;
             return;
-        }
+        };
         let kind = match &primitive {
             Primitive::Shadow(_) => Kind::Shadow,
             Primitive::Quad(_) => Kind::Quad,
@@ -482,13 +577,19 @@ impl Scene {
             Primitive::Surface(_) => Kind::Surface,
         };
         let order = if self.recording {
-            self.reach(clipped_bounds);
+            if !distant {
+                self.reach(clipped_bounds);
+            } else if kind == Kind::Mono {
+                self.distant_glyphs = true;
+            } else {
+                self.distant.push((shape, mask));
+            }
             let texture = match &primitive {
                 Primitive::MonochromeSprite(sprite) => texture_key(&sprite.tile),
                 Primitive::PolychromeSprite(sprite) => texture_key(&sprite.tile),
                 _ => (0, 0),
             };
-            self.next_order(kind, (texture, texture), clipped_bounds)
+            self.next_order(kind, (texture, texture), clipped_bounds, distant)
         } else {
             self.layer_stack.last().copied().unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds))
         };
@@ -522,8 +623,11 @@ impl Scene {
             Primitive::MonochromeSprite(mut sprite) => {
                 sprite.order = order;
                 let start = self.mono_staging.len();
+                if sprite.transformation == TransformationMatrix::unit() {
+                    sprite.prepare_clip();
+                }
                 self.mono_staging.push(sprite);
-                self.record_runs(start, clipped_bounds);
+                self.record_runs(start, if distant { Reach::default() } else { clipped_bounds });
             }
             Primitive::PolychromeSprite(mut sprite) => {
                 sprite.order = order;
@@ -544,19 +648,25 @@ impl Scene {
     pub fn insert_segments(&mut self, segments: impl IntoIterator<Item = Segment>) {
         let recording = self.recording;
         let layer = self.layer_stack.last().copied();
-        let mut reach: Option<Bounds<ScaledPixels>> = None;
+        let mut reach: Option<Reach> = None;
         // (Written in where they go, as they're made, then clipped where
         // they are: a curve of a thousand pieces, where a list of them was
         // made, gone over to clip them, again for their order and then
         // copied in, a fifth more of the time (`scene_bench`'s cycles).
         // Pushed one by one, each looking for room, was slower still.)
         let start = self.segments.len();
+        let previous = self.distant.len();
         self.segments.extend(segments);
         let mut gone = false;
         for segment in &mut self.segments[start..] {
-            let clipped = segment.bounds.intersect(&segment.content_mask.bounds);
-            if clipped.is_empty() {
+            let shape = Shape::Box(segment.bounds);
+            let mask = segment.content_mask.bounds;
+            let Some((clipped, distant)) = shape.measure(mask, recording) else {
                 gone = true;
+                continue;
+            };
+            if distant {
+                self.distant.push((shape, mask));
             } else if recording {
                 reach = Some(reach.map_or(clipped, |r| r.union(&clipped)));
             } else {
@@ -568,7 +678,7 @@ impl Scene {
             let mut kept = start;
             for i in start..self.segments.len() {
                 let s = &self.segments[i];
-                if !s.bounds.intersect(&s.content_mask.bounds).is_empty() {
+                if Shape::Box(s.bounds).measure(s.content_mask.bounds, recording).is_some() {
                     self.segments.swap(kept, i);
                     kept += 1;
                 }
@@ -578,7 +688,9 @@ impl Scene {
         // (A recording's: one order for them all, by what they reach.)
         if let Some(reach) = reach {
             self.reach(reach);
-            let order = self.next_order(Kind::Segment, ((0, 0), (0, 0)), reach);
+        }
+        if recording && self.segments.len() != start {
+            let order = self.next_order(Kind::Segment, ((0, 0), (0, 0)), reach.unwrap_or_default(), self.distant.len() != previous);
             for segment in &mut self.segments[start..] {
                 segment.order = order;
             }
@@ -599,15 +711,17 @@ impl Scene {
         let mut textures: Option<((u8, u32), (u8, u32))> = None;
         let layer = self.layer_stack.last().copied();
         let start = self.mono_staging.len();
-        let mut reach: Option<Bounds<ScaledPixels>> = None;
+        let mut reach: Option<Reach> = None;
+        let mut distant = false;
         for mut sprite in sprites {
-            let clipped = sprite.bounds.intersect(&sprite.content_mask.bounds);
-            if clipped.is_empty() {
+            sprite.prepare_clip();
+            let Some((clipped, far)) = Shape::Box(sprite.bounds).measure(sprite.content_mask.bounds, recording) else {
                 self.culled += 1;
                 continue;
-            }
+            };
             if recording {
                 reach = Some(reach.map_or(clipped, |r| r.union(&clipped)));
+                distant |= far;
                 let texture = texture_key(&sprite.tile);
                 textures = Some(textures.map_or((texture, texture), |(first, last)| (first.min(texture), last.max(texture))));
             } else {
@@ -621,25 +735,29 @@ impl Scene {
         }
         // (A recording's: one order for the line, by what it reaches.)
         if let Some(reach) = reach {
-            self.reach(reach);
-            let order = self.next_order(Kind::Mono, textures.unwrap_or_default(), reach);
+            if distant {
+                self.distant_glyphs = true;
+            } else {
+                self.reach(reach);
+            }
+            let order = self.next_order(Kind::Mono, textures.unwrap_or_default(), reach, distant);
             for sprite in &mut self.mono_staging[start..end] {
                 sprite.order = order;
             }
         }
         self.count += end - start;
-        self.record_runs(start, reach.unwrap_or_default());
+        self.record_runs(start, if distant { Reach::default() } else { reach.unwrap_or_default() });
     }
 
     /// Olo: a kept line of glyphs (`Painter::paint_glyph_run`, a run
-    /// painted again as it was), placed as `made` says, none cut by its
-    /// clip: into a recording as [`Scene::insert_sprites`] would put
+    /// painted again as it was), placed as `made` says. A distant line
+    /// keeps its own clip until placement. Put it into a recording as [`Scene::insert_sprites`] would put
     /// them, shared, not copied, and without looking at each to cut it,
     /// cull it or see what it reaches (a screen of a terminal's text is a
     /// thousand and more glyphs, painted again whole when a line of it
     /// changes). `kept`: each glyph from the line's whole device pixel,
     /// sorted by texture; `parts`, each texture's and where its glyphs
-    /// end; `reach`, what they show, together, placed.
+    /// end. A distant line keeps its reach relative to its own origin.
     pub(crate) fn insert_kept_run(&mut self, kept: &Arc<[MonochromeSprite]>, parts: &[((u8, u32), u32)], reach: Bounds<ScaledPixels>, made: RunMade) {
         debug_assert!(self.recording, "a frame's sprites each take an order of their own");
         let (Some(first), Some(last)) = (parts.first(), parts.last()) else { return };
@@ -647,8 +765,13 @@ impl Scene {
             return;
         }
         debug_assert_eq!(last.1 as usize, kept.len());
-        self.reach(reach);
-        let order = self.next_order(Kind::Mono, (first.0, last.0), reach);
+        let reach = Reach::from(reach);
+        if made.anchored {
+            self.distant_glyphs = true;
+        } else {
+            self.reach(reach);
+        }
+        let order = self.next_order(Kind::Mono, (first.0, last.0), reach, made.anchored);
         self.count += kept.len();
         let mut from = 0;
         for (part, &(texture, end)) in parts.iter().enumerate() {
@@ -663,7 +786,7 @@ impl Scene {
     /// sorted them before: a batch is one texture), each reaching no
     /// further than `reach` (what they all reach: a frame drawing a part
     /// away from it takes none of them, without looking at each).
-    fn record_runs(&mut self, start: usize, reach: Bounds<ScaledPixels>) {
+    fn record_runs(&mut self, start: usize, reach: Reach) {
         let key = |s: &MonochromeSprite| (s.order, texture_key(&s.tile));
         let first_run = self.mono_runs.len();
         // (One pass: a line's glyphs are nearly always one run.)
@@ -698,10 +821,21 @@ impl Scene {
     /// drawing, not once for each thing in it, and drawings apart share
     /// their orders, so what's alike in them is drawn in one batch.
     pub(crate) fn append(&mut self, recorded: &Scene, by: Point<ScaledPixels>, clip: &Bounds<ScaledPixels>) {
-        let Some(extent) = recorded.extent else { return };
         let still = by.x.0 == 0.0 && by.y.0 == 0.0;
         let mv = |b: Bounds<ScaledPixels>| if still { b } else { Bounds { origin: b.origin + by, size: b.size } };
-        let reach = mv(extent).intersect(clip);
+        // Blade interpolates distances to both clip edges. Pass it
+        // ordinary window coordinates even when a drawing has no mask.
+        let mask = |b: Rect, cut: bool| {
+            if unbounded(b) {
+                *clip
+            } else if cut || !b.size.width.0.is_finite() || !b.size.height.0.is_finite() {
+                mv(b).intersect(clip)
+            } else {
+                mv(b)
+            }
+        };
+        let moved = recorded.extent_at(by);
+        let reach = moved.clipped(clip);
         if reach.is_empty() {
             return;
         }
@@ -710,14 +844,14 @@ impl Scene {
         // Each thing moved, its clip with it and cut by `clip`; what's
         // clipped away whole is left out.
         // (`$reach`: what of it can show, a shadow's blur past its bounds
-        // too, `Primitive::reach`.)
+        // too, `Primitive::shape`.)
         macro_rules! take {
             ($x:ident) => {
                 take!($x, $x.bounds)
             };
             ($x:ident, $reach:expr) => {{
                 $x.bounds = mv($x.bounds);
-                $x.content_mask.bounds = mv($x.content_mask.bounds).intersect(clip);
+                $x.content_mask.bounds = mask($x.content_mask.bounds, true);
                 $x.order += base;
                 !$reach.intersect(&$x.content_mask.bounds).is_empty()
             }};
@@ -729,11 +863,11 @@ impl Scene {
         // its own clip left as it was: no cutting and no looking at
         // whether it's still there, a thing at a time. Most drawings in
         // most frames: a row wholly in its list, a control in its window.
-        let whole = reach == mv(extent);
+        let whole = reach == moved;
         macro_rules! place {
             ($x:ident) => {{
                 $x.bounds = mv($x.bounds);
-                $x.content_mask.bounds = mv($x.content_mask.bounds);
+                $x.content_mask.bounds = mask($x.content_mask.bounds, false);
                 $x.order += base;
             }};
         }
@@ -783,13 +917,14 @@ impl Scene {
         self.count += self.shadows.len() + self.quads.len() + self.underlines.len() + self.segments.len() + self.sectors.len() + self.polychrome_sprites.len() + self.surfaces.len() - before;
         for path in &recorded.paths {
             // (Looked at before its vertices are copied.)
-            let bounds = mv(path.bounds);
-            if bounds.intersect(&mv(path.content_mask.bounds).intersect(clip)).is_empty() {
+            let bounds = path.bounds.moved(by);
+            let clipped = mask(path.content_mask.bounds, true);
+            if bounds.clipped(&clipped).is_empty() {
                 continue;
             }
             let mut x = path.clone();
             x.bounds = bounds;
-            x.content_mask.bounds = mv(x.content_mask.bounds).intersect(clip);
+            x.content_mask.bounds = clipped;
             x.order += base;
             x.id = PathId(self.paths.len());
             if !still {
@@ -800,7 +935,7 @@ impl Scene {
                 if !still {
                     vertex.xy_position = vertex.xy_position + by;
                 }
-                vertex.content_mask.bounds = mv(vertex.content_mask.bounds).intersect(clip);
+                vertex.content_mask.bounds = mask(vertex.content_mask.bounds, true);
             }
             self.paths.push(x);
             self.count += 1;
@@ -812,7 +947,11 @@ impl Scene {
                     *corner = *corner + by;
                 }
             }
-            if take!(x) {
+            let edges = x.extent();
+            x.bounds = edges.bounds();
+            x.content_mask.bounds = mask(x.content_mask.bounds, true);
+            x.order += base;
+            if !edges.clipped(&x.content_mask.bounds).is_empty() {
                 self.image_triangles.push(x);
                 self.count += 1;
             }
@@ -822,7 +961,8 @@ impl Scene {
         // a frame drawing the line that changed on a page of text looks
         // at that line's glyphs, not at every glyph on the page.
         for run in &recorded.mono_runs {
-            if !whole && !run.reach.is_empty() && mv(run.reach).intersect(clip).is_empty() {
+            let moved = if recorded.distant_glyphs { run.reach_at(by, recorded.staged()) } else { run.reach.moved(by) };
+            if !whole && !run.reach.is_empty() && moved.clipped(clip).is_empty() {
                 continue;
             }
             // A kept drawing's (sealed): the run is noted with where its
@@ -838,12 +978,11 @@ impl Scene {
                         // (Placed as it was made, then moved with the
                         // drawing, its clip cut by what holds it.)
                         let p = run.placing();
-                        let moved = mv(p.clip);
-                        let cut = if whole { moved } else { moved.intersect(clip) };
+                        let cut = mask(p.clip, !whole);
                         (None, Some(kept.clone()), Put::Placed(Placing { order, at: p.at + by, clip: cut, opacity: p.opacity }))
                     }
                 };
-                self.mono_runs.push(SpriteRun { order, texture: run.texture, range: run.range.clone(), reach: mv(run.reach).intersect(clip), made: None, kept, drawing, put });
+                self.mono_runs.push(SpriteRun { order, texture: run.texture, range: run.range.clone(), reach: moved.clipped(clip), made: None, kept, drawing, put });
                 self.count += run.range.len();
                 continue;
             }
@@ -876,6 +1015,12 @@ impl Scene {
                     }
                 }
                 None => glyphs!(recorded.staged()[range].iter().cloned()),
+                Some(kept) if run.made.is_some_and(|m| m.anchored) => {
+                    let mut p = run.placing().moved(by);
+                    p.order += base;
+                    p.clip = p.clip.intersect(clip);
+                    self.mono_staging.extend(kept[range].iter().map(|g| p.place(g)).filter(|g| !g.bounds.intersect(&p.clip).is_empty()));
+                }
                 Some(kept) => {
                     // (A kept run's, put in place here: what a frame
                     // draws of a drawing is a line or two of it.)
@@ -889,7 +1034,7 @@ impl Scene {
                     order: run.order + base,
                     texture: run.texture,
                     range: start as u32..end as u32,
-                    reach: mv(run.reach).intersect(clip),
+                    reach: moved.clipped(clip),
                     made: None,
                     kept: None,
                     drawing: None,
@@ -1091,9 +1236,9 @@ struct SpriteRun {
     texture: (u8, u32),
     /// Where they are in `mono_staging`, or in `kept`.
     range: Range<u32>,
-    /// What they show reaches no further (a recording's; empty: not
-    /// known, in a frame's own).
-    reach: Bounds<ScaledPixels>,
+    /// An empty reach means a frame's own glyphs, or a distant run
+    /// whose glyphs need placing before we can measure it.
+    reach: Reach,
     /// How they were made, if from a kept run of glyphs whole.
     made: Option<RunMade>,
     /// (A recording's, made from a kept run whole.) The kept run's
@@ -1140,6 +1285,23 @@ impl SpriteRun {
         Placing { order: self.order, ..self.made.map_or_else(Placing::default, |m| m.placing()) }
     }
 
+    fn reach_at(&self, by: Point<ScaledPixels>, own: &[MonochromeSprite]) -> Reach {
+        if self.reach.is_empty() {
+            self.held(own).iter().map(|g| g.shape().placed(g.content_mask.bounds, by)).filter(|r| !r.is_empty()).reduce(|r, s| r.union(&s)).unwrap_or_default()
+        } else if self.made.is_some_and(|m| m.anchored) {
+            let p = self.placing().moved(by);
+            let placed = self.reach.moved(p.at);
+            let clipped = placed.clipped(&p.clip);
+            if clipped == placed || clipped.is_empty() {
+                return clipped;
+            }
+            // A partial clip can fall between glyphs in the same line.
+            self.held(&[]).iter().map(|g| Reach::from(p.place(g).bounds).clipped(&p.clip)).filter(|r| !r.is_empty()).reduce(|r, s| r.union(&s)).unwrap_or_default()
+        } else {
+            self.reach.moved(by)
+        }
+    }
+
     /// Its glyphs as the recording holds them (`scene`'s), in place, one
     /// at a time and from either end: none written out (a kept run's are
     /// each put in place as they're asked for).
@@ -1169,7 +1331,7 @@ impl SpriteRun {
     /// its glyphs' own, each within the line's clip (`insert_kept_run`:
     /// a line of several textures is a run for each, and each has the
     /// whole line's reach, more than its own glyphs').
-    fn shows_whole(&self) -> Option<Bounds<ScaledPixels>> {
+    fn shows_whole(&self) -> Option<Reach> {
         let kept = self.kept.as_ref()?;
         (self.made.is_some_and(|m| m.part == 0) && self.range.start == 0 && self.range.end as usize == kept.len() && !self.reach.is_empty()).then_some(self.reach)
     }
@@ -1211,18 +1373,10 @@ impl<'a> Placed<'a> {
         self.runs.iter().rev().flat_map(move |r| r.placed(scene).rev())
     }
 
-    /// Adds to `all` what the glyphs `range` (counted along the whole
-    /// line of them) show, each as `shows` says, one after another as
-    /// they come (a union of bounds is sums in floats, and comes to the
-    /// same in any order only where they are exact: so in the order the
-    /// glyphs written out were gone through, and to the same bits). A
-    /// run all in the range whose reach is what its glyphs show
-    /// ([`SpriteRun::shows_whole`]) is added by its reach, its glyphs
-    /// unread, where that is the same thing: `all` so far and the reach
-    /// of whole numbers that add exactly ([`adds_exactly`]), as on a
-    /// screen they are. Else glyph by glyph.
-    fn shows_onto(&self, range: Range<usize>, shows: impl Fn(&MonochromeSprite) -> Bounds<ScaledPixels>, all: &mut Option<Bounds<ScaledPixels>>) {
-        fn add(all: &mut Option<Bounds<ScaledPixels>>, r: Bounds<ScaledPixels>) {
+    /// Add the visible edges of the changed glyphs. A whole run's
+    /// edges are the same extrema as those of its individual glyphs.
+    fn shows_onto(&self, range: Range<usize>, shows: impl Fn(&MonochromeSprite) -> Reach, all: &mut Option<Reach>) {
+        fn add(all: &mut Option<Reach>, r: Reach) {
             if !r.is_empty() {
                 *all = Some(all.map_or(r, |a| a.union(&r)));
             }
@@ -1235,21 +1389,12 @@ impl<'a> Placed<'a> {
             if lo >= hi {
                 continue;
             }
-            match run.shows_whole().filter(|whole| (lo, hi) == (from, to) && adds_exactly(whole) && all.as_ref().is_none_or(adds_exactly)) {
+            match run.shows_whole().filter(|_| (lo, hi) == (from, to)) {
                 Some(whole) => add(all, whole),
                 None => run.placed(self.scene).skip(lo - from).take(hi - lo).for_each(|g| add(all, shows(&g))),
             }
         }
     }
-}
-
-/// Olo: whether unions of bounds like `b` are exact, and so come to the
-/// same in whatever order they are taken: its corner and size whole
-/// numbers, small enough that their sums and differences are whole
-/// numbers an f32 holds (every one to 2^24; these are at most 2^21
-/// each). Bounds in whole device pixels on any screen are.
-fn adds_exactly(b: &Bounds<ScaledPixels>) -> bool {
-    [b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0].into_iter().all(|v| v.abs() <= 2_097_152.0 && v.fract() == 0.0)
 }
 
 /// Olo: where a kept run's glyphs go (`RunMade`): moved to its whole
@@ -1269,6 +1414,12 @@ impl Default for Placing {
 }
 
 impl Placing {
+    fn moved(mut self, by: Point<ScaledPixels>) -> Self {
+        self.at = self.at + by;
+        self.clip = moved_mask(self.clip, by);
+        self
+    }
+
     /// A kept run's glyph, as the recording holds it.
     fn place(&self, glyph: &MonochromeSprite) -> MonochromeSprite {
         let mut x = glyph.clone();
@@ -1292,6 +1443,8 @@ impl Placing {
 pub(crate) struct RunMade {
     /// The kept run's glyphs, as last found (new each time they are).
     pub found: u64,
+    /// The reach is relative to the line until it is placed.
+    pub anchored: bool,
     /// Its whole device pixel, its clip and its opacity (their bits).
     pub at: [u32; 2],
     pub clip: [u32; 4],
@@ -1335,21 +1488,6 @@ pub(crate) enum Primitive {
 }
 
 impl Primitive {
-    pub fn bounds(&self) -> &Bounds<ScaledPixels> {
-        match self {
-            Primitive::Shadow(shadow) => &shadow.bounds,
-            Primitive::Quad(quad) => &quad.bounds,
-            Primitive::Path(path) => &path.bounds,
-            Primitive::Underline(underline) => &underline.bounds,
-            Primitive::Segment(segment) => &segment.bounds,
-            Primitive::Sector(sector) => &sector.bounds,
-            Primitive::MonochromeSprite(sprite) => &sprite.bounds,
-            Primitive::PolychromeSprite(sprite) => &sprite.bounds,
-            Primitive::ImageTriangle(triangle) => &triangle.bounds,
-            Primitive::Surface(surface) => &surface.bounds,
-        }
-    }
-
     /// What drawing it can touch: its bounds, and a shadow's blur past
     /// them ([`Shadow::reach`]). A frame drawing only a part of the
     /// window goes by it, so a shadow falling past what casts it is
@@ -1360,11 +1498,18 @@ impl Primitive {
     /// [0, 8), drawn at [32, 40), and left out of a frame drawing only
     /// [32, 40): Astra's review, 2026-11-22. Nothing of Olo's turns a
     /// sprite yet; what does will be drawn.)
-    pub fn reach(&self) -> Bounds<ScaledPixels> {
+    fn shape(&self) -> Shape {
         match self {
-            Primitive::Shadow(shadow) => shadow.reach(),
-            Primitive::MonochromeSprite(sprite) if sprite.transformation != TransformationMatrix::unit() => sprite.content_mask.bounds,
-            _ => *self.bounds(),
+            Primitive::Shadow(s) => Shape::Shadow(s.bounds, ScaledPixels(3.0 * s.blur_radius.0)),
+            Primitive::Quad(q) => Shape::Box(q.bounds),
+            Primitive::Path(p) => Shape::Edges(p.bounds),
+            Primitive::Underline(u) => Shape::Box(u.bounds),
+            Primitive::Segment(s) => Shape::Box(s.bounds),
+            Primitive::Sector(s) => Shape::Box(s.bounds),
+            Primitive::MonochromeSprite(s) => s.shape(),
+            Primitive::PolychromeSprite(s) => Shape::Box(s.bounds),
+            Primitive::ImageTriangle(t) => Shape::Edges(t.extent()),
+            Primitive::Surface(s) => Shape::Box(s.bounds),
         }
     }
 
@@ -1630,7 +1775,7 @@ impl<'a> Glyphs<'a> {
                         let mut x = g.clone();
                         x.order = order;
                         x.bounds.origin = x.bounds.origin + by;
-                        x.content_mask.bounds.origin = x.content_mask.bounds.origin + by;
+                        x.content_mask.bounds = moved_mask(x.content_mask.bounds, by);
                         if let Some(clip) = clip {
                             x.content_mask.bounds = x.content_mask.bounds.intersect(&clip);
                         }
@@ -1658,6 +1803,90 @@ pub(crate) struct Quad {
     pub border_color: Hsla,
     pub corner_radii: Corners<ScaledPixels>,
     pub border_widths: Edges<ScaledPixels>,
+}
+
+/// Match the renderer's order of operations. A box keeps its width
+/// when it moves. A path or image triangle moves its vertices. The
+/// shadow shader adds the blur margin after moving the box.
+#[derive(Clone, Copy)]
+enum Shape {
+    Box(Rect),
+    Shadow(Rect, ScaledPixels),
+    Edges(Reach),
+}
+
+impl Shape {
+    fn reach(self) -> Reach {
+        match self {
+            Self::Box(b) => b.into(),
+            Self::Shadow(b, margin) => b.dilate(margin).into(),
+            Self::Edges(r) => r,
+        }
+    }
+
+    fn placed(self, clip: Rect, by: Point<ScaledPixels>) -> Reach {
+        let moved = |b: Rect| Rect { origin: b.origin + by, ..b };
+        let reach = match self {
+            Self::Box(b) => Reach::from(moved(b)),
+            Self::Shadow(b, margin) => moved(b).dilate(margin).into(),
+            Self::Edges(r) => r.moved(by),
+        };
+        if unbounded(clip) { reach } else { reach.clipped(&moved(clip)) }
+    }
+
+    /// The second result says whether to measure again after placement.
+    #[inline]
+    fn measure(self, mask: Rect, recording: bool) -> Option<(Reach, bool)> {
+        let free = unbounded(mask);
+        let clipped = if free { self.reach() } else { self.reach().clipped(&mask) };
+        if !recording {
+            return (!clipped.is_empty()).then_some((clipped, false));
+        }
+        // Leave room for 1/64-pixel positions when adding two edges.
+        // A mask stretching in from far offscreen can start clipping
+        // after a move. Both edges of the default mask stay far away.
+        let far = |p: ScaledPixels| p.0.abs() >= 131_072.;
+        let b = match self {
+            Self::Box(b) => b,
+            Self::Shadow(b, margin) => b.dilate(margin),
+            Self::Edges(r) => r.bounds(),
+        };
+        let distant = far(b.origin.x) || far(b.origin.y) || far(b.right()) || far(b.bottom()) || (!free && ((far(mask.origin.x) && !far(mask.right())) || (far(mask.origin.y) && !far(mask.bottom()))));
+        if !clipped.is_empty() {
+            return Some((clipped, distant));
+        }
+        // A positive width can round to zero until the mark comes into view.
+        if !distant || b.is_empty() || mask.is_empty() {
+            return None;
+        }
+        let overlap = |x: ScaledPixels, w: ScaledPixels, y: ScaledPixels, h: ScaledPixels| {
+            let delta = f64::from(y.0) - f64::from(x.0);
+            f64::from(w.0) > delta && f64::from(h.0) > -delta
+        };
+        (overlap(b.origin.x, b.size.width, mask.origin.x, mask.size.width) && overlap(b.origin.y, b.size.height, mask.origin.y, mask.size.height)).then_some((clipped, true))
+    }
+}
+
+impl MonochromeSprite {
+    /// A sealed raw glyph can go to the GPU without placement. Its
+    /// own box already contains every pixel it can paint.
+    fn prepare_clip(&mut self) {
+        let mask = self.content_mask.bounds;
+        if !mask.size.width.0.is_finite() || !mask.size.height.0.is_finite() {
+            self.content_mask.bounds = if unbounded(mask) { self.bounds } else { self.bounds.intersect(&mask) };
+        }
+    }
+
+    fn shape(&self) -> Shape {
+        Shape::Box(if self.transformation == TransformationMatrix::unit() { self.bounds } else { self.content_mask.bounds })
+    }
+}
+
+impl ImageTriangle {
+    fn extent(&self) -> Reach {
+        let [a, b, c] = self.corners;
+        Reach { origin: a.min(&b).min(&c), end: a.max(&b).max(&c) }
+    }
 }
 
 impl From<Quad> for Primitive {
@@ -2063,7 +2292,7 @@ pub(crate) struct PathId(pub(crate) usize);
 pub struct Path<P: Clone + Debug + Default + PartialEq> {
     pub(crate) id: PathId,
     pub(crate) order: DrawOrder,
-    pub(crate) bounds: Bounds<P>,
+    pub(crate) bounds: Extent<P>,
     pub(crate) content_mask: ContentMask<P>,
     pub(crate) vertices: Vec<PathVertex<P>>,
     pub(crate) color: Background,
@@ -2084,7 +2313,7 @@ impl Path<Pixels> {
             vertices: Vec::new(),
             start,
             current: start,
-            bounds: Bounds { origin: start, size: Default::default() },
+            bounds: Extent { origin: start, end: start },
             content_mask: Default::default(),
             color: Default::default(),
             contour_count: 0,
@@ -2097,7 +2326,7 @@ impl Path<Pixels> {
         Path {
             id: self.id,
             order: self.order,
-            bounds: self.bounds.scale(factor),
+            bounds: Extent { origin: self.bounds.origin.scale(factor), end: self.bounds.end.scale(factor) },
             content_mask: self.content_mask.scale(factor),
             vertices: self.vertices.iter().map(|vertex| vertex.scale(factor)).collect(),
             start: self.start.map(|start| start.scale(factor)),
@@ -2137,8 +2366,10 @@ impl Path<Pixels> {
 
     /// Push a triangle to the Path.
     pub fn push_triangle(&mut self, xy: (Point<Pixels>, Point<Pixels>, Point<Pixels>), st: (Point<f32>, Point<f32>, Point<f32>)) {
-        self.bounds =
-            self.bounds.union(&Bounds { origin: xy.0, size: Default::default() }).union(&Bounds { origin: xy.1, size: Default::default() }).union(&Bounds { origin: xy.2, size: Default::default() });
+        for corner in [xy.0, xy.1, xy.2] {
+            self.bounds.origin = self.bounds.origin.min(&corner);
+            self.bounds.end = self.bounds.end.max(&corner);
+        }
 
         self.vertices.push(PathVertex { xy_position: xy.0, st_position: st.0, content_mask: Default::default() });
         self.vertices.push(PathVertex { xy_position: xy.1, st_position: st.1, content_mask: Default::default() });
@@ -2148,11 +2379,11 @@ impl Path<Pixels> {
 
 impl<T> Path<T>
 where
-    T: Clone + Debug + Default + PartialEq + PartialOrd + Add<T, Output = T> + Sub<Output = T>,
+    T: Copy + Debug + Default + PartialEq + PartialOrd + Add<T, Output = T> + Sub<Output = T>,
 {
     #[allow(unused)]
     pub(crate) fn clipped_bounds(&self) -> Bounds<T> {
-        self.bounds.intersect(&self.content_mask.bounds)
+        self.bounds.clipped(&self.content_mask.bounds).bounds()
     }
 }
 
@@ -2323,7 +2554,7 @@ mod cull_tests {
         let path = |color: Hsla, at: f32| Path::<ScaledPixels> {
             id: PathId(0),
             order: 2,
-            bounds: rect(at, 50.0, 20.0, 20.0),
+            bounds: rect(at, 50.0, 20.0, 20.0).into(),
             content_mask: everywhere.clone(),
             vertices: Vec::new(),
             color: solid_background(color),
@@ -2359,7 +2590,7 @@ mod cull_tests {
         let xs: Vec<f32> = rec.segments.iter().map(|s| s.bounds.origin.x.0).collect();
         assert_eq!(xs, [0.0, 100.0, 200.0, 300.0, 400.0]);
         assert!(rec.segments.iter().all(|s| s.order == rec.segments[0].order));
-        assert_eq!(rec.extent(), rect(0.0, 0.0, 420.0, 50.0));
+        assert_eq!(rec.extent().bounds(), rect(0.0, 0.0, 420.0, 50.0));
         assert_eq!(rec.len(), 5);
         // None shows: nothing recorded.
         let mut none = Scene::recording();
@@ -2626,7 +2857,7 @@ mod tests {
         kept.insert_sprites([sprite(5.0, 0, 4)]);
         assert_eq!(kept.mono_staging.last().unwrap().order, 3);
         assert_eq!(kept.depth(), 4);
-        assert_eq!(kept.extent(), mask(0.0, 0.0, 100.0, 20.0).bounds);
+        assert_eq!(kept.extent().bounds(), mask(0.0, 0.0, 100.0, 20.0).bounds);
     }
 
     fn picture(x: f32, y: f32, texture: u32) -> PolychromeSprite {
@@ -2905,7 +3136,7 @@ mod tests {
         for by in [point(ScaledPixels(0.0), ScaledPixels(0.0)), point(ScaledPixels(30.0), ScaledPixels(-5.0))] {
             // Held by something that cuts none of it (its reach, moved,
             // and room to spare on one side only).
-            let hold = moved(kept.extent(), by);
+            let hold = moved(kept.extent().bounds(), by);
             let hold = Bounds { origin: hold.origin, size: size(hold.size.width + ScaledPixels(50.0), hold.size.height) };
             let mut frame = Scene::default();
             frame.append(&kept, by, &hold);
@@ -3112,7 +3343,7 @@ mod tests {
     /// `sprite` gives each glyph.
     fn made(found: u64) -> RunMade {
         let c = sprite(0.0, 0, 0).content_mask.bounds;
-        RunMade { found, at: [0, 0], clip: [c.origin.x.0.to_bits(), c.origin.y.0.to_bits(), c.size.width.0.to_bits(), c.size.height.0.to_bits()], opacity: 1.0f32.to_bits(), part: 0 }
+        RunMade { found, anchored: false, at: [0, 0], clip: [c.origin.x.0.to_bits(), c.origin.y.0.to_bits(), c.size.width.0.to_bits(), c.size.height.0.to_bits()], opacity: 1.0f32.to_bits(), part: 0 }
     }
 
     /// A line's glyphs (each as `sprite` gives it) put in a recording as
@@ -3176,6 +3407,10 @@ mod tests {
     /// anything, and one that shows nothing too). What a comparison that
     /// can be trusted leaves true.
     fn same_outside(was: &Scene, now: &Scene, out: &[Bounds<ScaledPixels>]) -> bool {
+        same_outside_edges(was, now, out.iter().copied().map(Reach::from))
+    }
+
+    fn same_outside_edges(was: &Scene, now: &Scene, out: impl IntoIterator<Item = Reach> + Clone) -> bool {
         let outside = |s: &Scene| {
             let mut all = Vec::new();
             for run in &s.mono_runs {
@@ -3183,8 +3418,13 @@ mod tests {
             }
             all.retain(|g| {
                 // (One turned or moved by its matrix shows anywhere in its clip.)
-                let shows = if g.transformation == TransformationMatrix::unit() { g.bounds.intersect(&g.content_mask.bounds) } else { g.content_mask.bounds };
-                !(shows.is_empty() || out.iter().any(|r| shows.is_contained_within(r)))
+                let mask = g.content_mask.bounds;
+                let (a, b) = if g.transformation == TransformationMatrix::unit() {
+                    (mask.origin.max(&g.bounds.origin), mask.bottom_right().min(&g.bounds.bottom_right()))
+                } else {
+                    (mask.origin, mask.bottom_right())
+                };
+                a.x < b.x && a.y < b.y && !out.clone().into_iter().any(|r| r.origin.x <= a.x && r.origin.y <= a.y && b.x <= r.end.x && b.y <= r.end.y)
             });
             all
         };
@@ -3261,15 +3501,11 @@ mod tests {
         assert!(out.is_empty(), "{out:?}");
     }
 
-    /// What the glyphs' comparison says of two drawings, the way it is
-    /// done and the way it was (every run between the ends written out
-    /// and gone through): the same, which is what makes the first right.
+    /// Compare the measured glyphs in place with copies of every sprite.
     fn both_ways(was: &Scene, now: &Scene) -> Vec<Bounds<ScaledPixels>> {
-        let (mut out, mut by_copies) = (Vec::new(), Vec::new());
-        now.glyphs_changed_since(was, &mut out);
-        now.glyphs_changed_by_copies(was, &mut by_copies);
-        assert_eq!(out, by_copies, "walking the glyphs in place and writing them out disagree");
-        out
+        let changed = now.glyphs_changed_since(was);
+        assert_eq!(changed, now.glyphs_changed_by_copies(was));
+        changed.into_iter().map(Reach::bounds).collect()
     }
 
     /// A line put in whole as the painter puts one (`paint_glyph_run`):
@@ -3427,8 +3663,7 @@ mod tests {
         // and for one put glyph by glyph what is odd about it: nothing;
         // cut by its clip at a part of a pixel; a glyph of it millions
         // of pixels wide, cut likewise; one turned). The odd ones are
-        // where sums of bounds round, and a union taken in another order
-        // comes to other bits: the two ways must still agree to the bit.
+        // where adding a width to a distant origin used to lose a column.
         type Line = (u32, u32, u32, bool, bool, u32);
         let draw = |lines: &[Line]| {
             let mut s = Scene::recording();
@@ -3465,11 +3700,10 @@ mod tests {
             }
             s
         };
-        let far = |lines: &[Line]| lines.iter().any(|l| !l.3 && l.5 == 2);
         let mut lines: Vec<Line> = (0..16).map(|row| (row, 6 + row * 5 % 23, row, true, row % 7 == 3, 0)).collect();
         let (mut changed, mut odd) = (0, 0);
         for step in 0..1200 {
-            let was = (draw(&lines), lines.clone());
+            let was = draw(&lines);
             match next(9) {
                 // A line's text another.
                 0 => {
@@ -3514,30 +3748,19 @@ mod tests {
                 _ => {}
             }
             let now = draw(&lines);
-            let out = both_ways(&was.0, &now);
-            // (Bounds millions of pixels wide round as they are joined:
-            // what is said of those is held to the old way's, above, not
-            // to where each glyph is to the bit.)
-            if !far(&was.1) && !far(&lines) {
-                assert!(same_outside(&was.0, &now, &out), "step {step}");
-            }
-            changed += usize::from(!out.is_empty());
+            let out = now.glyphs_changed_since(&was);
+            assert_eq!(out, now.glyphs_changed_by_copies(&was), "step {step}");
+            assert!(same_outside_edges(&was, &now, out), "step {step}");
+            changed += usize::from(out.is_some());
             odd += usize::from(lines.iter().any(|l| !l.3 && l.5 > 0));
         }
         assert!(changed > 400 && odd > 400, "{changed} of 1200 steps changed something, {odd} with a line odd in some way");
     }
 
-    /// What changed is joined glyph by glyph in the order the glyphs
-    /// written out were gone through, to the same bits, where joining
-    /// rounds: a glyph cut by its clip at 8.000005, then a line put in
-    /// whole with glyphs at -24 and at -56, and then the line alone.
-    /// Joined one by one the right edge comes to 8; with the line's
-    /// reach taken in one go, to 8.000008, a pixel more once rounded out
-    /// (Astra's second review, 2026-11-22). A line is taken by its reach
-    /// only where what is joined so far and the reach are whole numbers
-    /// that add exactly; here it is read glyph by glyph.
+    /// A line far to the left used to round away a fractional cut
+    /// at the right. The window can clip the line before taking a width.
     #[test]
-    fn what_changed_is_joined_as_it_was_where_joining_rounds() {
+    fn a_whole_line_keeps_a_fractional_cut_and_an_exact_pixel_edge() {
         let draw = |tiles: u32, cut: Option<f32>| {
             let mut s = Scene::recording();
             if let Some(width) = cut {
@@ -3551,11 +3774,13 @@ mod tests {
         let (was, now) = (draw(10, Some(6.000005)), draw(20, None));
         // (The line is one put in whole, of one texture, all of it changed.)
         assert!(was.mono_runs[1].shows_whole().is_some() && now.mono_runs[0].shows_whole().is_some());
-        let out = both_ways(&was, &now);
-        assert_eq!(out.len(), 1);
-        assert_eq!((out[0].origin.x.0, out[0].origin.x.0 + out[0].size.width.0), (-56.0, 8.0));
-        // After a glyph of whole numbers the line is taken by its reach,
-        // and comes to the same as its glyphs.
+        let edges = now.glyphs_changed_since(&was).unwrap();
+        assert_eq!(Some(edges), now.glyphs_changed_by_copies(&was));
+        assert_eq!((edges.origin.x.0, edges.end.x.0), (-56.0, 8.000005));
+        let window = mask(0.0, 0.0, 24.0, 8.0).bounds;
+        let mut damage = Vec::new();
+        assert!(now.changed_where(&was, &mut damage, Point::default(), |r| r.clipped(&window).bounds()));
+        assert_eq!(damage, [mask(0.0, 0.0, 8.000005, 8.0).bounds]);
         assert_eq!(both_ways(&draw(10, Some(6.0)), &draw(20, None)), vec![mask(-56.0, 0.0, 64.0, 8.0).bounds]);
     }
 
@@ -3579,10 +3804,10 @@ mod tests {
             s
         };
         let moved = record(Some(32.0));
-        assert_eq!(moved.extent, Some(clip.bounds));
-        assert_eq!(moved.mono_runs[0].reach, clip.bounds);
+        assert_eq!(moved.extent, Some(clip.bounds.into()));
+        assert_eq!(moved.mono_runs[0].reach.bounds(), clip.bounds);
         let still = record(None);
-        assert_eq!(still.extent, Some(mask(0.0, 0.0, 8.0, 8.0).bounds));
+        assert_eq!(still.extent, Some(mask(0.0, 0.0, 8.0, 8.0).bounds.into()));
         // A frame drawing only where the moved one shows, [32, 40).
         let there = mask(32.0, 0.0, 8.0, 8.0).bounds;
         let drawn = |s: &Scene| {
@@ -3783,7 +4008,7 @@ mod tests {
             // What it reaches is what its glyphs show, however it was put.
             let shown = run.placed(&now).map(|g| g.bounds.intersect(&g.content_mask.bounds)).reduce(|a, b| a.union(&b));
             assert_eq!(shown, Some(both), "corner at {corner}");
-            assert_eq!(run.reach, both, "corner at {corner}");
+            assert_eq!(run.reach.bounds(), both, "corner at {corner}");
             // Its glyphs a quarter as strong: both changed, and are said to have.
             let mut out = Vec::new();
             assert!(now.changed_since(&was, &mut out));
@@ -3852,7 +4077,7 @@ mod tests {
                 frame.append(&kept, by, &part.bounds);
                 // Each glyph moved and cut, kept if anything of it shows
                 // (all of it showing: its own clip only moved).
-                let all = kept.extent().is_contained_within(&Bounds { origin: part.bounds.origin - by, size: part.bounds.size });
+                let all = kept.extent().bounds().is_contained_within(&Bounds { origin: part.bounds.origin - by, size: part.bounds.size });
                 let shown: Vec<_> = recorded
                     .iter()
                     .filter_map(|g| {
@@ -3921,7 +4146,7 @@ mod tests {
         let mut kept = Scene::recording();
         let cast = mask(100.0, 100.0, 200.0, 40.0).bounds;
         kept.insert_primitive(Shadow { order: 0, blur_radius: ScaledPixels(6.0), bounds: cast, corner_radii: Corners::default(), content_mask: mask(-1e4, -1e4, 2e4, 2e4), color: Hsla::default() });
-        let extent = kept.extent();
+        let extent = kept.extent().bounds();
         assert_eq!(extent, cast.dilate(ScaledPixels(18.0)));
         // Just under it, within the blur.
         let mut frame = Scene::default();
