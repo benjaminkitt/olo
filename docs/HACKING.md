@@ -24212,10 +24212,16 @@ so the document portal it insists on needs a stand-in that answers
 any change to sharing** (apps/portal, crates/capture, app_server's
 capture.rs): in a session, a PipeWire and a bus of its own it shares a
 still window and the screen, each with the pointer apart, drawn in and
-left out, to a reader and then a second one; and through
-xdg-desktop-portal as Chrome asks. It checks Return and Escape,
-explicit sharing and repeat requests. During an active share it
-reloads the desktop, cancels a file panel, saves a path and checks
+left out, to one reader and then a second. A reader with two buffers
+checks that screen images arrive as Terminal moves in both directions.
+During a drag the picture carries the pointer. On a still screen,
+the pointer can travel alone. If a reader holds every buffer, Olo
+keeps the pending picture until it can send it.
+
+The check also asks through xdg-desktop-portal as Chrome does. It
+covers Return and Escape, explicit sharing and repeat requests.
+During an active share it reloads the desktop, waits for Terminal
+to finish opening, cancels a file panel, saves a path and checks
 that the original reader still gets frames. Every case has a deadline
 and says what failed. It draws in
 software, so frames go in memory: the dmabuf path is tried on a computer
