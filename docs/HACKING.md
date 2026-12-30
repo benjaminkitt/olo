@@ -39041,8 +39041,12 @@ its foot's marks are a point wide at every scale (a part-covered row on
 their lower right at 1.25×, 1.5× and 1.75×), Previous's and Next's a
 point and a half toward the card's edge, on its inner margin
 (`inbox_mark_place`). The Kit centers each footer tip on its button
-below the stack. `inbox_foot_tip` wraps long translations within
-the bar’s four-point margins. Deskbar keeps the number and unit
+below the stack. In a column, if another row follows, Deskbar opens
+the tip beside the bar toward the desktop so the next controls stay
+visible. The workspace mode button follows the same rule. These text
+tips take no pointer input (`tip::hover_beside`). `inbox_foot_tip`
+wraps long translations within the bar’s four-point margins.
+Deskbar keeps the number and unit
 together in a Snooze duration. `inbox_clear_all_tip` names the
 number of notifications the button will clear.
 An application's row or button can be dragged to another place in its
@@ -39328,9 +39332,11 @@ edge. The roster from #89 still lets people find apps they left running.
   Background section below the workspaces. A row shows a Background
   menu beside the tray. Both say “No background apps” when empty.
   On a narrow row the clock shows just the time. Open the clock menu
-  for the date. If the label still won’t fit, the Background button
-  shows an application icon and an arrow. Deskbar makes room for as
-  many open apps as will fit before giving the menu its full label.
+  for the date. If the label won’t fit, Background shows an
+  application icon and an arrow, or the arrow alone. When another
+  open app would fit with less space around the Olo mark and between
+  buttons, Deskbar tightens those gaps. The clock, tray icons and
+  minimum width of an app button stay the same.
   Hover over a lone app icon to see its name.
   `windowless_teams` checks all workspaces on all displays before
   listing an app, once, in Deskbar's order. Choose Mail to open its
