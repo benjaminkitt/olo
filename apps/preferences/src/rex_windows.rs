@@ -403,7 +403,7 @@ impl View for CarryWindow {
 pub enum ReposMsg {
     Changed,
     Chosen,
-    Do(ReposDo),
+    Do(ReposDo, String),
 }
 
 pub struct ReposWindow {
@@ -466,10 +466,11 @@ impl View for ReposWindow {
 
     fn message(&mut self, message: ReposMsg, cx: &mut Cx<Self>) {
         match message {
-            ReposMsg::Changed | ReposMsg::Chosen => {}
-            ReposMsg::Do(ReposDo::Add) => open_repo_form(None),
-            ReposMsg::Do(ReposDo::Edit(i)) => open_repo_form(Some(i)),
-            ReposMsg::Do(ReposDo::Remove(i)) => {
+            ReposMsg::Changed => {}
+            ReposMsg::Chosen => rex_live::forget(Page::Repos),
+            ReposMsg::Do(ReposDo::Add, _) => open_repo_form(None),
+            ReposMsg::Do(ReposDo::Edit(i), _) => open_repo_form(Some(i)),
+            ReposMsg::Do(ReposDo::Remove(i), _) => {
                 if let Of::Said(page) = rex_live::repos() {
                     let mut repos = page.repos;
                     if i < repos.len() {
@@ -478,7 +479,7 @@ impl View for ReposWindow {
                     }
                 }
             }
-            ReposMsg::Do(ReposDo::Clone) => rex_live::repos_ask(&ReposAsk::Clone),
+            ReposMsg::Do(ReposDo::Clone, host) => rex_live::repos_ask(&ReposAsk::CloneOn { host }),
         }
         cx.invalidate();
     }
@@ -520,8 +521,15 @@ impl View for ReposWindow {
             to_clone,
             set_up_only,
             failed_line,
+            match rex_live::said(Page::Repos) {
+                Some(rex_live::Said::Problem(title, _)) if title == "not understood" => {
+                    Some(words::tr("Olo Rex Client and Preferences are of different releases. Quit both and open them again.").into())
+                }
+                Some(rex_live::Said::Problem(title, why)) => Some(why.unwrap_or(title)),
+                _ => None,
+            },
             cx.msg_with(|_: &()| ReposMsg::Chosen),
-            cx.msg_with(|what: &ReposDo| ReposMsg::Do(what.clone())),
+            cx.msg_with(move |what: &ReposDo| ReposMsg::Do(what.clone(), shown.key.clone())),
         ))
     }
 }
@@ -531,10 +539,13 @@ pub enum RepoFormMsg {
     Again,
     /// Done (true), or cancelled.
     Done(bool),
+    Answered(u64, Option<String>),
 }
 
 pub struct RepoForm {
     fields: [Child<TextField>; 3],
+    saving: Option<u64>,
+    problem: Option<String>,
 }
 
 pub(crate) fn repo_form_options() -> WindowOptions {
@@ -564,6 +575,7 @@ impl RepoForm {
                 TextFieldEvent::Entered => cx.send(RepoFormMsg::Done(true)),
                 TextFieldEvent::Changed => {
                     // (The folder an empty field comes to, as its hint.)
+                    w.problem = None;
                     let typed = repos_panel::typed(cx, &w.fields);
                     let hint = if typed.url.is_empty() || typed.wrong().is_some() { "~/src/project".to_owned() } else { place(&olo_rex_client::repos::Repo { folder: String::new(), ..typed }) };
                     w.fields[1].update(cx, |f, cx| f.set_hint(hint, cx));
@@ -572,7 +584,14 @@ impl RepoForm {
                 _ => {}
             });
         }
-        RepoForm { fields: [address, folder, setup] }
+        RepoForm { fields: [address, folder, setup], saving: None, problem: None }
+    }
+
+    fn saving(&mut self, id: Option<u64>, cx: &mut Cx<Self>) {
+        self.saving = id;
+        for field in &self.fields {
+            field.update(cx, |field, cx| field.set_enabled(id.is_none(), cx));
+        }
     }
 
     /// The form for a new repository, or for the one at a place in the
@@ -607,6 +626,8 @@ impl View for RepoForm {
     fn message(&mut self, message: RepoFormMsg, cx: &mut Cx<Self>) {
         match message {
             RepoFormMsg::Again => {
+                self.saving(None, cx);
+                self.problem = None;
                 let was = Self::was();
                 let folder_hint = if was.url.is_empty() { "~/src/project".to_owned() } else { place(&olo_rex_client::repos::Repo { folder: String::new(), ..was.clone() }) };
                 for (field, text) in self.fields.iter().zip([was.url.clone(), if was.folder.is_empty() { String::new() } else { place(&was) }, was.setup.clone()]) {
@@ -615,20 +636,42 @@ impl View for RepoForm {
                 self.fields[1].update(cx, |f, cx| f.set_hint(folder_hint, cx));
                 cx.set_window_title(words::tr(if repos_panel::editing().is_some() { "Edit Repository" } else { "Add Repository" }));
             }
+            RepoFormMsg::Answered(id, problem) => {
+                if self.saving != Some(id) {
+                    return;
+                }
+                self.saving(None, cx);
+                self.problem = problem;
+                if self.problem.is_none() {
+                    cx.request_close();
+                }
+            }
             RepoFormMsg::Done(false) => cx.request_close(),
+            RepoFormMsg::Done(true) if self.saving.is_some() => return,
             RepoFormMsg::Done(true) => {
                 // (Kept, in its place or at the list's end, where nothing
                 // is wrong with it; the app asks the host again how they
                 // stand.)
                 let repo = repos_panel::typed(cx, &self.fields);
-                let (Of::Said(page), None) = (rex_live::repos(), repos_panel::wrong(&repo, &Self::others())) else { return };
+                if repos_panel::wrong(&repo, &Self::others()).is_some() {
+                    return;
+                }
+                let Of::Said(page) = rex_live::repos() else {
+                    self.problem = Some(words::tr("Olo Rex Client isn’t running").into());
+                    cx.invalidate();
+                    return;
+                };
                 let mut repos = page.repos;
                 match repos_panel::editing().filter(|i| *i < repos.len()) {
                     Some(i) => repos[i] = repo,
                     None => repos.push(repo),
                 }
-                rex_live::repos_ask(&ReposAsk::Set(repos));
-                cx.request_close();
+                self.problem = None;
+                match rex_live::save_repo(repos, cx.messenger()) {
+                    Ok(Some(id)) => self.saving(Some(id), cx),
+                    Ok(None) => cx.request_close(),
+                    Err(why) => self.problem = Some(why),
+                }
             }
         }
         cx.invalidate();
@@ -644,7 +687,7 @@ impl View for RepoForm {
                     cx.send(RepoFormMsg::Done(false));
                 }
             }))
-            .child(repos_panel::render_form(cx, &self.fields, &others, repos_panel::editing().is_none(), cx.msg_with(|done: &bool| RepoFormMsg::Done(*done))))
+            .child(repos_panel::render_form(cx, &self.fields, &others, repos_panel::editing().is_none(), self.problem.clone(), cx.msg_with(|done: &bool| RepoFormMsg::Done(*done))))
     }
 }
 

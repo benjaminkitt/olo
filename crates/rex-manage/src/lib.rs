@@ -67,16 +67,18 @@
 //!
 //! - `account`: a far host's account made ready for agents
 //!   (`{"shown":…,"stands":…}`: `account::Shown` and the host's
-//!   `HostStands`). [`Do::ShowAccount`] says the host; [`Do::Account`]
-//!   is an `AccountDo` (`{"run":[{"step":"codex"},"skill"]}`, `"check"`,
-//!   `"stop"`).
+//!   `HostStands`). [`Do::ShowAccount`] selects the host. [`Do::Account`]
+//!   accepts an `AccountDo`. Set Up sends `run_on` with the displayed
+//!   host key and the items to run. Check and Stop send `"check"` and
+//!   `"stop"`.
 //! - `carry`: this computer's agent settings against that host's, item
 //!   by item (`carry::Shown`: the items and their previews, never the
 //!   files). [`Do::ShowCarry`]; [`Do::Carry`] is a `CarryAsk`
 //!   (`{"set_choice":{"ids":["…"],"choice":"merge"}}`, `"apply"`).
 //! - `repos`: the person's repositories (`{"repos":[…]}`); how each
 //!   stands on a host is in that host's `account` page. [`Do::Repos`]
-//!   is a `ReposAsk` (`{"set":[…]}`, `"clone"`).
+//!   accepts a `ReposAsk`. The `set` action updates the shared list.
+//!   The `clone_on` action specifies which host should clone it.
 //! - `setup`: a host being added and set up to run Rex (`setup::Setup`).
 //!   [`Do::Setup`] is a `SetupAsk` (`{"begin":{"name":"Build",
 //!   "address":"ssh://you@build","mode":"shared","set_up":true}}`, then
@@ -90,7 +92,14 @@
 //! {"show":["hosts","account"]}
 //! {"do":{"id":6,"what":{"show_account":{"host":"3f2a…"}}}}
 //! {"do":{"id":7,"what":{"account":"check"}}}
+//! {"do":{"id":8,"what":{"account":{"run_on":{"host":"3f2a…","items":[{"step":"codex"},"skill"]}}}}}
+//! {"do":{"id":9,"what":{"repos":{"clone_on":{"host":"3f2a…"}}}}}
 //! ```
+//!
+//! Rex checks that the Account window still has the requested host
+//! before queuing work. Older clients omit the key in `run` and
+//! `clone`. Rex accepts them only when the connection has identified
+//! a single host for that account and it is still selected.
 //!
 //! Since protocol 5, [`Do::Otalk`] opens a local agent chooser. The
 //! person reviews the text and chooses whether to start an agent.

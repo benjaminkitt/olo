@@ -898,6 +898,28 @@ fn clicking_the_key_hint_opens_all_continuations_without_sending_a_key() {
 }
 
 #[test]
+fn a_missing_ready_target_cannot_run_on_the_previous_account() {
+    let Some(desk) = Desk::open("a_missing_ready_target_cannot_run_on_the_previous_account") else { return };
+    crate::account::tests::busy_alpha(&desk.hub);
+    // Neither command can open Preferences. The named host is already
+    // gone, and the account left on screen has no worker.
+    for (key, action) in [("beta", "host.ready:beta:repos"), ("alpha", "host.ready:alpha:all")] {
+        desk.hub.state.lock().unwrap().hosts.remove(key);
+        let warned = drawn(&desk.window, move |cx| {
+            cx.update_main_view(|v: &mut RexWindow, cx| {
+                v.clear_feedback();
+                v.command(action, cx);
+                v.notice.text().is_some()
+            })
+            .unwrap()
+        });
+        let account = crate::account::current().unwrap();
+        assert!(account.queue.is_empty(), "{action} queued {:?} on {}", account.queue, account.key);
+        assert!(warned, "Rex silently ignored the missing target of {action}");
+    }
+}
+
+#[test]
 fn the_host_checklist_stays_open_for_label_clicks_and_restores_by_host_id() {
     let Some(desk) = Desk::open("the_host_checklist_stays_open_for_label_clicks_and_restores_by_host_id") else { return };
     let profile = crate::test_dir::new("rex-host-filter-");

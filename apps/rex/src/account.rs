@@ -229,10 +229,14 @@ pub fn check(hub: &Arc<RexHub>) {
 
 /// `items` done on the window's host, one after another, behind
 /// whatever is being done there already.
-pub fn run(hub: &Arc<RexHub>, items: &[Item]) {
+/// Check the displayed key under the lock that guards the queue.
+pub fn run_for(hub: &Arc<RexHub>, items: &[Item], expected: &str) -> bool {
     let key = {
         let mut live = live();
-        let Some(host) = live.shown() else { return };
+        let Some(host) = live.shown() else { return false };
+        if expected.is_empty() || expected != host.shown.key {
+            return false;
+        }
         let shown = &mut host.shown;
         if !shown.busy() {
             shown.ran = 0;
@@ -247,6 +251,7 @@ pub fn run(hub: &Arc<RexHub>, items: &[Item]) {
         shown.key.clone()
     };
     next(hub, &key);
+    true
 }
 
 /// The skill taken off the window's host (the one thing here that is).
@@ -436,6 +441,57 @@ pub(crate) mod tests {
         live.window = None;
     }
 
+    // Keep the private manage socket's hosts busy so Clone can only
+    // queue work. Neither host has a transport or a worker.
+    pub(crate) fn busy_accounts(hub: &RexHub) {
+        for key in ["alpha", "beta"] {
+            hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.insert(key.into(), HostRuntime::test_connected(key, HashMap::new()));
+            live().hosts.push(Host::of(Shown {
+                key: key.into(),
+                name: "Build".into(),
+                checking: true,
+                doing: Some(Doing { item: Item::Step(Step::Codex), line: String::new(), removing: false, of: None }),
+                ..Shown::default()
+            }));
+        }
+    }
+
+    pub(crate) fn busy_alpha(hub: &RexHub) {
+        busy_accounts(hub);
+        live().window = Some("alpha".into());
+    }
+
+    #[test]
+    fn a_repositories_click_cannot_follow_the_account_window_to_another_host() {
+        use olo_rex_panels::repos_panel::ReposAsk;
+        let _turn = turn();
+        let hub = RexHub::test_offline(|_| {});
+        // Both hosts have an item in flight. A request may only enter
+        // their queues. The offline hub has no targets or transports.
+        let busy =
+            |key: &str| Host::of(Shown { key: key.into(), name: key.into(), doing: Some(Doing { item: Item::Step(Step::Codex), line: String::new(), removing: false, of: None }), ..Shown::default() });
+        let previous = std::mem::replace(&mut *live(), Live { hosts: vec![busy("alpha"), busy("beta")], window: Some("alpha".into()), runs: 0 });
+        // Repositories prepares its Clone action while it says "On alpha".
+        // Before the action reaches the app another window shows beta.
+        let request = |host: &str| {
+            assert_eq!(current().unwrap().key, host);
+            serde_json::to_value(ReposAsk::CloneOn { host: host.into() }).unwrap()
+        };
+        let from_alpha = request("alpha");
+        live().window = Some("beta".into());
+        let stale = crate::asks::repos_ask(&hub, serde_json::from_value(from_alpha).unwrap());
+        let unbound = crate::asks::repos_ask(&hub, ReposAsk::Clone);
+        let after_old = current().unwrap().queue;
+        let from_beta = request("beta");
+        let fresh = crate::asks::repos_ask(&hub, serde_json::from_value(from_beta).unwrap());
+        let after_fresh = current().unwrap().queue;
+        *live() = previous;
+        assert!(stale.is_err() && unbound.is_err());
+        assert!(fresh.is_ok());
+        assert_eq!(after_fresh, [Item::Repos], "the current host's own request must work");
+        assert!(after_old.is_empty(), "a click for alpha enqueued a clone on beta: {after_old:?}");
+    }
+
     /// A far host's SSH port, the test's own on loopback, that never
     /// answers: each connection is held until the port is ended, which
     /// closes those held and each that comes after at once.
@@ -531,7 +587,7 @@ pub(crate) mod tests {
         let claude = Item::Step(Step::Claude);
         let begin = |key: &str, port: &Port| {
             reach(key, Some(port));
-            run(&hub, &[claude]);
+            assert!(run_for(&hub, &[claude], key));
             reach(key, None);
         };
         open(&hub, "a", "Alpha");

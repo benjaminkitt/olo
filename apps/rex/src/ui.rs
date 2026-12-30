@@ -4139,7 +4139,11 @@ impl RexWindow {
             c if c.starts_with("host.ready:") => {
                 let mut parts = c.trim_start_matches("host.ready:").rsplitn(2, ':');
                 if let (Some(what), Some(key)) = (parts.next(), parts.next()) {
-                    open_account(&hub, key);
+                    let changed = || WinMsg::Said(olo_kit::words::tr("The host or its connection changed. Choose the host again.").into());
+                    if !crate::asks::open_account(&hub, key) {
+                        self.message(changed(), cx);
+                        return;
+                    }
                     let items: Vec<crate::account::Item> = match (what, crate::account::Item::of(what)) {
                         (_, Some(item)) => vec![item],
                         // (All: those not there already, as far as is
@@ -4153,7 +4157,9 @@ impl RexWindow {
                         }
                         _ => Vec::new(),
                     };
-                    crate::account::run(&hub, &items);
+                    if !crate::account::run_for(&hub, &items, key) {
+                        self.message(changed(), cx);
+                    }
                 }
             }
             // (One of Olo's things put on a host, updated, or taken off, for

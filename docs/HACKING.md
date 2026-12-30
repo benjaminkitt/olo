@@ -48943,26 +48943,31 @@ to set them up").
   `RexHub::set_repos`, each host asked of it with its account
   (`HostStands::repos_there`). *In the Account window* they are one
   row in a group of their own (`account::Item::Repos`: "1 of 3
-  cloned", Choose…; not counted where none are chosen), and one of
-  what Set Up does (`RexHub::clone_repos`: those that can be, one
-  after another, their lines under the row; one whose folder is in
-  use is the person's to clear, `There::to_do`). *The Repositories
-  window* (`apps/rex/src/repos.rs`, `WinRole::Repos`) is the list
-  with how each stands on the Account window's host ("On dev-box":
-  Cloned, Not cloned, Not set up, Folder taken, Couldn’t clone;
-  Cloning… with a ring, and Waiting, while a run is at them), Add…,
-  Edit… and Remove, Clone N (those that can be; "Set Up N" where all
-  that is left is a set-up to run; with no Account window to say a
-  host, no standing and no Clone), and a line for the chosen one (its address and set-up
-  command; or what is in its way, on which host, and what to do about
-  it), which with none chosen says what the list is, or what the host
-  said when a run couldn't clone. Its form (`WinRole::RepoEdit`) has
-  the address, the folder and the command; a field's hint is what an
-  empty field comes to (the folder's follows the address typed:
-  `~/src/NAME`; the command's is "Nothing"); under them what is wrong
-  with what is typed, after a red light (`repos::wrong`: not an
-  address, a folder outside the home, a folder another of them has),
-  and Add is gray while something is. The Account row says what a run
+  cloned", Choose…; not counted where none are chosen).
+  Set Up calls `RexHub::clone_repos` for each available folder in
+  turn. If the folder is already in use, choose another folder or
+  clear it before trying again (`There::to_do`).
+  *Repositories* in Preferences (`apps/preferences/src/rex_windows.rs`
+  and `crates/rex-panels/src/repos_panel.rs`) lists each repository
+  and its status on the host in the Account window. Without a host,
+  Add…, Edit… and Remove still work. Clone N appears only for a
+  connected SSH host. It reads “Set Up N” when only the setup
+  commands remain. Select a row to read the address, setup command
+  or reason a clone failed.
+  Clone sends the host key from the displayed page in
+  `{"repos":{"clone_on":{"host":"KEY"}}}` inside the manage socket's
+  `do.what`. Rex compares the key with the selected account while
+  holding its queue lock. For an older client that sends
+  `{"repos":"clone"}`, the connection must have identified only one
+  account through its requests and page updates. Otherwise Rex asks
+  the person to choose the host again. Set Up on the Account page
+  sends `account.run_on` with the host key and the items to set up.
+  An older `account.run` follows the same rule as Clone.
+  *Add Repository* and *Edit Repository* show the folder the address
+  implies (`~/src/NAME`) and explain any invalid address or folder.
+  The form waits for Rex to accept its own save request before
+  closing. A refusal leaves all three fields available for correction.
+  The Account row says what a run
   can't do ("2 of 3 cloned · 1 folder taken"), in red once that is
   all that is left, with where; while it clones, which one and how
   far ("Cloning website…", "62% · 3.1 MB received": `repos::progress`

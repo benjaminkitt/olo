@@ -30,6 +30,7 @@ use std::{
 };
 
 use olo_rex_manage::{Access, Ask, Diagnostics, Do, Hosts, Page, Ports, Step, Tell};
+use olo_rex_panels::{account_panel::AccountDo, repos_panel::ReposAsk};
 use olo_sync::Mutex;
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
@@ -53,7 +54,22 @@ struct Conn {
     shows: BTreeSet<Page>,
     /// What each page was last said as, to this connection.
     said: HashMap<Page, String>,
+    // Older Preferences names the account when it opens, but omits
+    // the key on Clone and Set Up. After two accounts there is no
+    // way to tell which page the person clicked.
+    account: Option<String>,
+    switched_account: bool,
     tx: mpsc::UnboundedSender<String>,
+}
+
+impl Conn {
+    fn saw_account(&mut self, key: &str) {
+        if let Some(first) = &self.account {
+            self.switched_account |= first != key;
+        } else {
+            self.account = Some(key.to_owned());
+        }
+    }
 }
 
 #[derive(Default)]
@@ -241,10 +257,7 @@ impl Asked {
             // now (`asks`).
             Do::ShowAccount { host } => crate::asks::show_account(hub, host.as_deref()).then_some(()).ok_or_else(|| no_host_said(host.as_deref())),
             Do::Account(what) => match serde_json::from_value(what.clone()) {
-                Ok(what) => {
-                    crate::asks::account_do(hub, what);
-                    Ok(())
-                }
+                Ok(what) => crate::asks::account_do(hub, what),
                 Err(e) => Err(not_understood(&e)),
             },
             Do::ShowCarry { host } => crate::asks::show_carry(hub, host.as_deref()).then_some(()).ok_or_else(|| no_host_said(host.as_deref())),
@@ -421,11 +434,26 @@ fn say_pages(server: &Server, hub: &Arc<RexHub>) {
     let wanted: BTreeSet<Page> = server.conns.lock().unwrap_or_else(|e| e.into_inner()).values().flat_map(|c| c.shows.iter().copied()).collect();
     // (Worked out with no lock of this module's held: the hub's own are
     // taken there.)
-    let now: Vec<(Page, String)> = wanted.into_iter().filter_map(|page| serde_json::to_string(&page_now(hub, page)).ok().map(|line| (page, line))).collect();
+    let mut account = None;
+    let now: Vec<(Page, String)> = wanted
+        .into_iter()
+        .filter_map(|page| {
+            let tell = page_now(hub, page);
+            if let Tell::Account(value) = &tell {
+                account = value["shown"]["key"].as_str().map(str::to_owned);
+            }
+            serde_json::to_string(&tell).ok().map(|line| (page, line))
+        })
+        .collect();
     let mut conns = server.conns.lock().unwrap_or_else(|e| e.into_inner());
     for conn in conns.values_mut() {
         for (page, line) in &now {
             if conn.shows.contains(page) && conn.said.get(page) != Some(line) {
+                if *page == Page::Account
+                    && let Some(key) = &account
+                {
+                    conn.saw_account(key);
+                }
                 conn.said.insert(*page, line.clone());
                 let _ = conn.tx.send(line.clone());
             }
@@ -546,7 +574,7 @@ async fn serve(server: Arc<Server>, hub: Arc<RexHub>, id: u64, stream: UnixStrea
     }
     let (reading, mut writing) = stream.into_split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    server.conns.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Conn { shows: BTreeSet::new(), said: HashMap::new(), tx });
+    server.conns.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Conn { shows: BTreeSet::new(), said: HashMap::new(), account: None, switched_account: false, tx });
     tell(id, &Tell::Hello { protocol: olo_rex_manage::PROTOCOL, version: env!("CARGO_PKG_VERSION").to_owned() });
     let writer = tokio::spawn(async move {
         while let Some(mut line) = rx.recv().await {
@@ -590,7 +618,35 @@ async fn serve(server: Arc<Server>, hub: Arc<RexHub>, id: u64, stream: UnixStrea
                 let_go(&server, before, &carry);
                 say_pages(&server, &hub);
             }
-            Ok(Ask::Do { id: ask, what }) => carry(Asked { conn: id, id: ask, what }),
+            Ok(Ask::Do { id: ask, mut what }) => {
+                let legacy_account = || {
+                    let conns = server.conns.lock().unwrap_or_else(|e| e.into_inner());
+                    conns.get(&id).filter(|c| !c.switched_account).and_then(|c| c.account.clone())
+                };
+                match &mut what {
+                    Do::ShowAccount { host: Some(key) } => {
+                        let mut conns = server.conns.lock().unwrap_or_else(|e| e.into_inner());
+                        let Some(conn) = conns.get_mut(&id) else { break };
+                        conn.saw_account(key);
+                    }
+                    // Bind a legacy click before queuing the request.
+                    // A page sent later cannot tell us what was clicked.
+                    Do::Account(value) if value.get("run").is_some() => {
+                        if let Some(host) = legacy_account()
+                            && let Ok(AccountDo::Run(items)) = serde_json::from_value(value.clone())
+                        {
+                            *value = serde_json::to_value(AccountDo::RunOn { host, items }).unwrap_or_default();
+                        }
+                    }
+                    Do::Repos(value) if value.as_str() == Some("clone") => {
+                        if let Some(host) = legacy_account() {
+                            *value = serde_json::to_value(ReposAsk::CloneOn { host }).unwrap_or_default();
+                        }
+                    }
+                    _ => {}
+                }
+                carry(Asked { conn: id, id: ask, what });
+            }
             // (Not words of this protocol's: said so, by no id.)
             Err(e) => tell(id, &Tell::Failed { id: 0, title: "not understood".into(), why: Some(e.to_string()) }),
         }
@@ -626,6 +682,68 @@ mod tests {
             return None;
         }
         Some(RexHub::test_offline(|_| {}))
+    }
+
+    #[test]
+    fn an_older_preferences_can_clone_only_on_the_account_it_was_shown() {
+        use crate::account::{self, Item};
+
+        let Some(hub) = move_fixture() else { return };
+        account::tests::busy_accounts(&hub);
+        let server = SERVER.get_or_init(Default::default).clone();
+        let doer = hub.clone();
+        hub.rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                use tokio::io::{AsyncBufRead, Lines};
+                async fn next(lines: &mut Lines<impl AsyncBufRead + Unpin>) -> Tell {
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap()
+                }
+                let (client, stream) = UnixStream::pair().unwrap();
+                let serving = tokio::spawn(serve(server.clone(), hub.clone(), 1, stream, Arc::new(move |asked| asked.go(&doer))));
+                let (reading, mut write) = client.into_split();
+                let mut lines = BufReader::new(reading).lines();
+                assert!(matches!(next(&mut lines).await, Tell::Hello { .. }));
+                // On reconnect an older Preferences subscribes first,
+                // then repeats the account key and waits for its page.
+                write.write_all(b"{\"show\":[\"account\",\"repos\"]}\n").await.unwrap();
+                assert!(matches!(next(&mut lines).await, Tell::Account(v) if v.is_null()));
+                assert!(matches!(next(&mut lines).await, Tell::Repos(_)));
+                write.write_all(b"{\"do\":{\"id\":1,\"what\":{\"show_account\":{\"host\":\"alpha\"}}}}\n").await.unwrap();
+                assert_eq!(next(&mut lines).await, Tell::Done { id: 1 });
+                say_pages(&server, &hub);
+                assert!(matches!(next(&mut lines).await, Tell::Account(v) if v["shown"]["key"] == "alpha"));
+                write.write_all(b"{\"do\":{\"id\":2,\"what\":{\"repos\":\"clone\"}}}\n").await.unwrap();
+                assert_eq!(next(&mut lines).await, Tell::Done { id: 2 });
+                assert_eq!(account::current().unwrap().queue, [Item::Repos]);
+                // The Account window offers the same work through Set Up.
+                write.write_all(b"{\"do\":{\"id\":21,\"what\":{\"account\":{\"run\":[\"repos\"]}}}}\n").await.unwrap();
+                assert_eq!(next(&mut lines).await, Tell::Done { id: 21 });
+                assert_eq!(account::current().unwrap().queue, [Item::Repos]);
+                // A second window changes the shared page before the
+                // first window's next Clone reaches the socket.
+                assert!(crate::asks::show_account(&hub, Some("beta")));
+                say_pages(&server, &hub);
+                assert!(matches!(next(&mut lines).await, Tell::Account(v) if v["shown"]["key"] == "beta"));
+                write.write_all(b"{\"do\":{\"id\":3,\"what\":{\"repos\":\"clone\"}}}\n").await.unwrap();
+                let reply = next(&mut lines).await;
+                assert!(account::current().unwrap().queue.is_empty(), "the old Clone reached beta: {reply:?}");
+                assert!(matches!(reply, Tell::Failed { id: 3, .. }));
+                write.write_all(b"{\"do\":{\"id\":4,\"what\":{\"account\":{\"run\":[\"repos\"]}}}}\n").await.unwrap();
+                let reply = next(&mut lines).await;
+                assert!(account::current().unwrap().queue.is_empty(), "Set Up for alpha reached beta: {reply:?}");
+                assert!(matches!(reply, Tell::Failed { id: 4, .. }));
+                write.write_all(b"{\"do\":{\"id\":5,\"what\":{\"account\":{\"run_on\":{\"host\":\"alpha\",\"items\":[\"repos\"]}}}}}\n").await.unwrap();
+                assert!(matches!(next(&mut lines).await, Tell::Failed { id: 5, .. }));
+                assert!(account::current().unwrap().queue.is_empty());
+                write.write_all(b"{\"do\":{\"id\":6,\"what\":{\"account\":{\"run_on\":{\"host\":\"beta\",\"items\":[\"repos\"]}}}}}\n").await.unwrap();
+                assert_eq!(next(&mut lines).await, Tell::Done { id: 6 });
+                assert_eq!(account::current().unwrap().queue, [Item::Repos]);
+                drop(write);
+                serving.await.unwrap();
+            })
+            .await
+            .expect("timed out waiting for Rex on the private socket");
+        });
     }
 
     #[test]

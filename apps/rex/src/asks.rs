@@ -88,17 +88,20 @@ pub fn show_account(hub: &Arc<RexHub>, key: Option<&str>) -> bool {
 
 /// Opens the account of the host `key`, in Preferences. (Not for this
 /// computer.)
-pub fn open_account(hub: &Arc<RexHub>, key: &str) {
-    if show_account(hub, Some(key)) {
-        olo_kit::app_menu::open_settings(&format!("rex/host:{key}:account"));
+pub fn open_account(hub: &Arc<RexHub>, key: &str) -> bool {
+    if !show_account(hub, Some(key)) {
+        return false;
     }
+    olo_kit::app_menu::open_settings(&format!("rex/host:{key}:account"));
+    true
 }
 
 /// What a button of the account's page asks, done.
-pub fn account_do(hub: &Arc<RexHub>, what: AccountDo) {
+pub fn account_do(hub: &Arc<RexHub>, what: AccountDo) -> Went {
     let key = || crate::account::current().map(|shown| shown.key);
     match what {
-        AccountDo::Run(items) => crate::account::run(hub, &items),
+        AccountDo::Run(_) => return Err(account_changed()),
+        AccountDo::RunOn { host, items } => return run_on(hub, &host, &items),
         AccountDo::RemoveSkill => crate::account::remove_skill(hub),
         AccountDo::Stop => crate::account::stop(hub),
         AccountDo::Check => crate::account::check(hub),
@@ -122,6 +125,15 @@ pub fn account_do(hub: &Arc<RexHub>, what: AccountDo) {
             }
         }
     }
+    Ok(())
+}
+
+fn account_changed() -> (String, Option<String>) {
+    (olo_kit::words::tr("The host or its connection changed. Choose the host again.").into(), None)
+}
+
+fn run_on(hub: &Arc<RexHub>, host: &str, items: &[crate::account::Item]) -> Went {
+    crate::account::run_for(hub, items, host).then_some(()).ok_or_else(account_changed)
 }
 
 // ---- A host's agent settings
@@ -194,7 +206,8 @@ pub fn repos_ask(hub: &Arc<RexHub>, what: ReposAsk) -> Went {
             // (The account's host is asked again how they stand there.)
             crate::account::check(hub);
         }
-        ReposAsk::Clone => crate::account::run(hub, &[crate::account::Item::Repos]),
+        ReposAsk::CloneOn { host } => return run_on(hub, &host, &[crate::account::Item::Repos]),
+        ReposAsk::Clone => return Err(account_changed()),
     }
     Ok(())
 }

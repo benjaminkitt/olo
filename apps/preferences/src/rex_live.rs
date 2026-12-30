@@ -110,6 +110,9 @@ struct Live {
     account: Of<olo_rex_panels::account::Page>,
     carry: Of<olo_rex_panels::carry::Shown>,
     repos: Of<olo_rex_panels::repos_panel::Page>,
+    /// Add and Edit share one form. A Clone or an earlier Save cannot
+    /// dismiss it while it waits for this reply.
+    saving_repo: Option<(u64, olo_kit::Messenger<crate::rex_windows::RepoFormMsg>)>,
     setup: Of<Setup>,
     moving: Of<Move>,
     backup_restore: Of<HostBackupRestorePage>,
@@ -212,6 +215,19 @@ fn heard(epoch: u64, tell: Tell) {
         let mut live = live();
         if live.epoch != epoch {
             return;
+        }
+        if let Some((wanted, _)) = &live.saving_repo {
+            let answer = match &tell {
+                Tell::Done { id } if id == wanted => Some(None),
+                Tell::Failed { id, title, why } if id == wanted => Some(Some(why.as_ref().unwrap_or(title).clone())),
+                _ => None,
+            };
+            if let Some(problem) = answer
+                && let Some((id, form)) = live.saving_repo.take()
+            {
+                form.send(crate::rex_windows::RepoFormMsg::Answered(id, problem));
+                return;
+            }
         }
         match tell {
             Tell::Hello { protocol, .. } => {
@@ -321,6 +337,9 @@ fn gone(epoch: u64) {
         // running; a host's account and its agent settings are asked for
         // again of one that comes back. A move is the app's to show again:
         // its window closes with the server's.)
+        if let Some((id, form)) = live.saving_repo.take() {
+            form.send(crate::rex_windows::RepoFormMsg::Answered(id, Some(olo_kit::words::tr("Olo Rex Client isn’t running").into())));
+        }
         *live = Live {
             epoch: live.epoch,
             shows: std::mem::take(&mut live.shows),
@@ -728,6 +747,27 @@ pub fn repos_ask(what: &ReposAsk) {
     if let Ok(what) = serde_json::to_value(what) {
         ask(Page::Repos, Do::Repos(what));
     }
+}
+
+/// Keep the form open until Rex accepts this exact list. The demo
+/// accepts its list immediately.
+pub fn save_repo(repos: Vec<olo_rex_client::repos::Repo>, form: olo_kit::Messenger<crate::rex_windows::RepoFormMsg>) -> Result<Option<u64>, String> {
+    let mut live = live();
+    if live.demo.is_some() {
+        if let Of::Said(page) = &mut live.repos {
+            page.repos = repos;
+            return Ok(None);
+        }
+        return Err(olo_kit::words::tr("Olo Rex Client isn’t running").into());
+    }
+    let list = serde_json::to_value(ReposAsk::Set(repos)).map_err(|_| olo_kit::words::tr("Couldn’t keep the repositories").to_owned())?;
+    live.next += 1;
+    let id = live.next;
+    if !live.client.as_ref().is_some_and(|client| client.say(&Ask::Do { id, what: Do::Repos(list) })) {
+        return Err(olo_kit::words::tr("Olo Rex Client isn’t running").into());
+    }
+    live.saving_repo = Some((id, form));
+    Ok(Some(id))
 }
 
 /// The host being added and set up, as the app last said it (nothing:
@@ -1480,6 +1520,96 @@ mod tests {
         assert!(matches!(account(), Of::Said(a) if a.shown.name == "Updated"));
         assert!(matches!(carry(), Of::Said(c) if c.name == "Updated"));
         assert!(matches!(backup_restore(), Of::Said(r) if r.host_name == "Updated"));
+    }
+
+    #[test]
+    fn a_refused_repository_stays_in_the_form_until_rex_accepts_the_retry() {
+        use super::*;
+        use crate::rex_windows::{RepoForm, RepoFormMsg, repo_form_options};
+        use olo_kit::{KeyDownEvent, Keystroke, lint};
+        use std::{io::BufRead, os::unix::net::UnixListener, sync::mpsc, time::Duration};
+
+        let mut profile = None;
+        if lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            let root = profile.insert(test_dir::with_limit("rex-form-", 107 - "/save.sock".len())).path();
+            cmd.env_clear()
+                .current_dir(root)
+                .env("HOME", root)
+                .env("TMPDIR", root)
+                .env("XDG_RUNTIME_DIR", root)
+                .env("OLO_SOCKET", root.join("no-display"))
+                .env("OLO_PREFS_DEMO_REX", "ordinary")
+                .env("OLO_LANGUAGE", "en")
+                .env("OLO_DATA", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let window = olo_kit::open_window(repo_form_options(), |cx| RepoForm::made_up(None, cx));
+        const URL: &str = "git@example.invalid:personal/work.git";
+        const WAIT: Duration = Duration::from_secs(5);
+        let key = Keystroke { key: "g".into(), key_char: Some(URL.into()), ..Default::default() };
+        lint::drawn(&window, move |cx| cx.headless_key_event(KeyDownEvent { keystroke: key, is_held: false })).recv_timeout(WAIT).unwrap();
+        let typed = |cx: &mut olo_kit::WindowCx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some(URL));
+        assert!(lint::drawn(&window, typed));
+        // Keep the demo's list. The only client is connected to this
+        // private socket, so the form can submit without a Rex service.
+        let path = std::env::current_dir().unwrap().join("save.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let client = Client::connect_at(&path, |_| {}, || {}).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(WAIT)).unwrap();
+        let mut asks = std::io::BufReader::new(peer).lines();
+        let epoch = {
+            let mut live = live();
+            assert_eq!(live.demo.take(), Some(true));
+            live.client = Some(client);
+            live.epoch
+        };
+        let mut submit = || {
+            window.messenger().send(RepoFormMsg::Done(true));
+            let Ask::Do { id, what: Do::Repos(value) } = serde_json::from_str(&asks.next().unwrap().unwrap()).unwrap() else { panic!("expected Set") };
+            let ReposAsk::Set(repos) = serde_json::from_value(value).unwrap() else { panic!("expected a repository list") };
+            assert_eq!(repos.last().unwrap().url, URL);
+            id
+        };
+        let still_typed = || {
+            let (tx, rx) = mpsc::channel();
+            window.with(move |cx| tx.send(typed(cx)).unwrap());
+            assert_eq!(rx.recv_timeout(WAIT), Ok(true), "the form closed or discarded the repository");
+        };
+        let buttons = || {
+            lint::drawn(&window, |cx| {
+                let nodes = olo_kit::agent::tree(cx).nodes;
+                let positions = ["Cancel", "Add"].map(|name| {
+                    let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name)).unwrap();
+                    (button.x, button.y)
+                });
+                let saving = nodes.iter().any(|n| n.name.as_deref() == Some("Saving…"));
+                (positions, saving)
+            })
+        };
+        let before = buttons();
+        let first = submit();
+        let waiting = buttons();
+        heard(epoch, Tell::Failed { id: first, title: "Couldn’t keep the repositories".into(), why: Some("Choose another folder".into()) });
+        still_typed();
+        let refused = buttons();
+        assert_eq!([waiting.0, refused.0], [before.0; 2], "the buttons moved under the pointer");
+        assert_eq!([before.1, waiting.1, refused.1], [false, true, false]);
+        let retry = submit();
+        heard(epoch, Tell::Done { id: first });
+        still_typed();
+        heard(epoch, Tell::Done { id: retry });
+        let end = std::time::Instant::now() + WAIT;
+        while window.is_open() {
+            assert!(std::time::Instant::now() < end, "the accepted form stayed open");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
