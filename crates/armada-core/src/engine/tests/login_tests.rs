@@ -341,7 +341,7 @@ printf 'finished\n'
         control.read_exact(&mut [0]).unwrap();
         let (daemon, _) = listener.accept().unwrap();
         daemon.set_nonblocking(false).unwrap();
-        let known = crate::endpoints::peer_pidfd(&daemon).is_some();
+        let known = crate::endpoints::peer_pidfd(&daemon).is_some() || crate::engine::waits::exit_fd(child.id()).is_some();
         let engine = eng.clone();
         let (done, served) = mpsc::channel();
         std::thread::spawn(move || {

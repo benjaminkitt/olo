@@ -316,6 +316,13 @@ fn asker_of(caller: &CallerContext) -> Option<Arc<OwnedFd>> {
         return Some(Arc::clone(&asker.0));
     }
     let pid = caller.peer_pid.filter(|_| caller.verified_from_socket)?;
+    exit_fd(pid)
+}
+
+/// Watch for exit while a local client waits for a reply. If the
+/// kernel has already reused the PID, the original client has left
+/// and the new process can only delay the wakeup.
+pub(super) fn exit_fd(pid: u32) -> Option<Arc<OwnedFd>> {
     // SAFETY: pidfd_open takes a pid and flags, and gives a new descriptor of ours (close on
     // exec) or -1.
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) } as libc::c_int;
