@@ -38,7 +38,10 @@ sha2 = "0.11"
 hayro = "0.8"
 memmap2 = "0.9"
 symphonia = { version = "0.5", features = ["all"] }
-opus-decoder = "0.1"
+# Family 1 uses Vorbis channel order. Both helpers come with Symphonia above.
+symphonia-codec-vorbis = "0.5"
+symphonia-utils-xiph = "0.5"
+rusty-opus = "1"
 lofty = "0.25"
 pulseaudio = "0.3"
 openh264 = "0.9"
