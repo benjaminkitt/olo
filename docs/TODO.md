@@ -23310,22 +23310,13 @@ spaces when another filter changes. Four tests, each failing on main
   and an unbound ⇧⌘R or ⌥⌘R. Rex currently reads the local
   server's configured keys. Decide which bindings should apply
   when another host is in front.
-- **GitHub's LFS budget is used up: journal pictures wait** (2026-11-22;
-  a push was refused: "This repository exceeded its LFS budget. The
-  account responsible for the budget should increase it"). **Blocked on
-  Ben**: the budget is raised in GitHub's billing settings (Git LFS),
-  or the month turns. **Done**: what used it up, stopped: the journal's
-  one page (journal.html, every picture embedded, 69 MB) was in LFS and
-  a new copy went up with every entry: 238 copies of 41 to 69 MB, 12.9
-  GB of the 25 GB the repository has there (measured from the pointers
-  in history); it is built when wanted now and not kept (HACKING,
-  "Screenshot journal"). **Left**:
-  the entries made meanwhile are commits on the local branch
-  `journal-pending` (AGENT-NOTES, "A push refused for GitHub's LFS
-  budget"): onto main and pushed when a picture goes through again.
-  What is already stored stays billed: the page's 238 old copies are
-  in the repository's history; removing them is a history rewrite and
-  a word with GitHub, Ben's to choose.
+- ~~**Ten journal entries waiting for Git LFS.**~~ The merge
+  `9b2d68bbb` put all ten entries on main on November 27. On
+  December 30 we fetched all ten pictures from GitHub and verified
+  their sizes and SHA-256 hashes against the committed pointers.
+  The journal now builds its HTML page on demand. Removing the 238
+  earlier copies of that page from storage would involve rewriting
+  history and contacting GitHub. That decision remains with Ben.
 - **Rex and Kit checks from the November 21 review.**
   - **Repositories.** Consider adding Stop while a clone runs.
     Repositories disables Clone during the operation. Stop in
