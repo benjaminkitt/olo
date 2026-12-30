@@ -590,7 +590,7 @@ impl AddRepo {
             Way::Fusion => return,
         };
         let name = if name.ends_with(".repo") { name } else { format!("{name}.repo") };
-        self.note = Some(("Fetching…".into(), false));
+        self.note = Some((olo_kit::words::tr("Fetching…").into(), false));
         cx.work(
             move || {
                 let text = fetch(&url)?;
@@ -673,7 +673,7 @@ impl View for AddRepo {
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
         let way = self.way;
-        let radio = |label: &str, w: Way, cx: &mut Cx<Self>| RadioButton::new(label.to_owned(), way == w).on_select(cx.msg(AddMsg::Way(w)));
+        let radio = |label: &'static str, w: Way, cx: &mut Cx<Self>| RadioButton::new(label, way == w).on_select(cx.msg(AddMsg::Way(w)));
         let mut col = div().w_full().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).bg(style::c(p.panel_background)).on_window_key_down(cx.listener(
             |_: &mut AddRepo, e: &olo_kit::KeyDownEvent, cx| {
                 if e.keystroke.key == "escape" {
@@ -684,11 +684,12 @@ impl View for AddRepo {
         col = col.child(StringView::new("Add a repository: its packages and updates come with Fedora’s. Add only ones you trust: whoever makes it can put anything on this computer.").wrap(true));
         col = col.child(radio("A .repo file’s address", Way::Address, cx));
         if way == Way::Address {
-            col = col.child(div().pl(px(22.0)).flex().gap(px(m::SPACING)).child(div().flex_1().child(TextControl::new(cx, &self.address))).child(Button::new("Look").on_click(cx.msg(AddMsg::Look))));
+            col =
+                col.child(div().pl(px(22.0)).flex().gap(px(m::SPACING)).child(div().flex_1().child(TextControl::new(cx, &self.address))).child(Button::new("Preview").on_click(cx.msg(AddMsg::Look))));
         }
         col = col.child(radio("A Copr project", Way::Copr, cx));
         if way == Way::Copr {
-            col = col.child(div().pl(px(22.0)).flex().gap(px(m::SPACING)).child(div().flex_1().child(TextControl::new(cx, &self.copr))).child(Button::new("Look").on_click(cx.msg(AddMsg::Look))));
+            col = col.child(div().pl(px(22.0)).flex().gap(px(m::SPACING)).child(div().flex_1().child(TextControl::new(cx, &self.copr))).child(Button::new("Preview").on_click(cx.msg(AddMsg::Look))));
         }
         col = col.child(radio("RPM Fusion: what Fedora can’t ship (codecs, drivers)", Way::Fusion, cx));
         if way == Way::Fusion {
@@ -743,6 +744,41 @@ impl View for AddRepo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_add_repository_dialog_names_each_choice_in_the_selected_language() {
+        use olo_kit::{lint, words};
+
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Add Repository", 560., 440.), |cx: &mut Cx<AddRepo>| AddRepo {
+                way: Way::Address,
+                address: text_field(cx, |f| f.name("Address")),
+                copr: text_field(cx, |f| f.name("Copr project")),
+                free: true,
+                nonfree: true,
+                found: None,
+                note: None,
+                looks: 0,
+                to_main: cx.messenger().map(|_| AddMsg::Cancel),
+                scroll: ScrollHandle::new(),
+            });
+            let choices = [(Way::Address, "A .repo file’s address"), (Way::Copr, "A Copr project"), (Way::Fusion, "RPM Fusion: what Fedora can’t ship (codecs, drivers)")];
+            for (selected, _) in choices {
+                window.messenger().send(AddMsg::Way(selected));
+                let nodes = lint::drawn(&window, |cx| agent::tree(cx).nodes);
+                let preview = nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(words::tr("Preview")));
+                assert_eq!(preview, selected != Way::Fusion);
+                for (way, label) in choices {
+                    let name = words::tr(label);
+                    assert_ne!(name, label);
+                    let radio = nodes.iter().find(|n| n.role == "RadioButton" && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("missing {name}"));
+                    assert_eq!(radio.checked, Some(way == selected), "{name}");
+                }
+            }
+            window.close();
+        });
+    }
 
     #[test]
     fn repo_files_are_read() {

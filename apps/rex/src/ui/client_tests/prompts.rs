@@ -20,6 +20,50 @@ fn wheel(desk: &Desk) {
 }
 
 #[test]
+fn command_approval_translates_the_request_and_count_but_keeps_the_host_and_command() {
+    use crate::bridge_run::{RunApprovals, RunPrompt};
+    use olo_kit::{Cx, ScrollHandle, lint, words};
+
+    struct Review(RunPrompt, ScrollHandle);
+    impl View for Review {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            panels::render_run_approve_panel(Some(self.0.clone()), &self.1, |_, _| panic!("the test never answers the request"))
+        }
+    }
+
+    if !isolated_in(std::thread::current().name().unwrap(), false, Some("de")) {
+        return;
+    }
+    let _lint = Lint::new();
+    words::set("de");
+    let approvals = RunApprovals::new(|| {}, || {});
+    approvals.show_demo("1");
+    let mut prompt = approvals.current().unwrap();
+    prompt.host = "Open 画面 {}".into();
+    prompt.command = "printf '%s' 'Open {}'".into();
+    prompt.queued = 2;
+    let options = WindowOptions::alert("Run Command", panels::RUN_APPROVE_WIDTH, 120.);
+    let window = olo_kit::open_window(options, move |_| Review(prompt, ScrollHandle::new()));
+    lint::settle(&window);
+    let nodes = lint::nodes(&window);
+    window.close();
+    let shown = |role: &str| nodes.iter().filter(|n| !n.offscreen && n.role == role).filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
+    assert_eq!(shown("Button"), ["Ablehnen", "Erlauben"]);
+    let labels = shown("Label");
+    for text in [
+        "Befehl auf diesem Computer ausführen",
+        "Eine Sitzung auf Open 画面 {} möchte diesen Befehl ausführen.",
+        "printf '%s' 'Open {}'",
+        "1 weiterer Befehl wartet.",
+        "Sie können den Befehl auch mit Touch ID genehmigen.",
+    ] {
+        assert!(labels.contains(&text), "missing {text:?} in {labels:?}");
+    }
+}
+
+#[test]
 fn the_wheel_reaches_the_last_choice_without_submitting_it() {
     let Some(mut desk) = Desk::open_sized("prompts::the_wheel_reaches_the_last_choice_without_submitting_it", 380., 234.) else { return };
     desk.grant(true);

@@ -147,22 +147,26 @@ mod tests {
         let changes = Authoring::from_entries(14, 5, APP, &[source, entry("otalk-ask")]).unwrap();
         let menu = changes.append(Menu::new("Window"), None).entries(APP);
         assert_eq!(menu.entries[0].command, "authoring:otalk-ask");
-        assert!(menu.entries.iter().all(|e| e.path.iter().any(|s| s == "Change Game")));
+        assert!(menu.entries.iter().all(|e| e.path.iter().any(|s| s == crate::words::tr("Change Game"))));
     }
     #[test]
     fn two_controls_for_a_rule_recheck_the_chosen_label() {
-        let mut previous = entry("otalk-rule:hours.week");
-        previous.label = "Previous".into();
-        let next = Entry { label: "Next".into(), ..previous.clone() };
-        let shown = Authoring::from_entries(14, 5, APP, &[previous.clone(), next.clone()]).unwrap();
-        let menu = shown.append(Menu::new("Window"), None).entries(APP);
-        let first = shown.offer(&menu.entries[0].command).unwrap();
-        let second = shown.offer(&menu.entries[1].command).unwrap();
-        assert_eq!((first, second), (&previous, &next));
-        let current = Authoring::from_entries(14, 5, APP, std::slice::from_ref(&next)).unwrap();
-        assert!(!current.entries.contains(first));
-        assert!(current.entries.contains(second));
-        assert!(shown.offer("authoring:otalk-rule:hours.week").is_none());
+        crate::test_language::in_language("de", || {
+            let mut previous = entry("otalk-rule:hours.week");
+            previous.label = "Previous".into();
+            let next = Entry { label: "Next".into(), ..previous.clone() };
+            let shown = Authoring::from_entries(14, 5, APP, &[previous.clone(), next.clone()]).unwrap();
+            let menu = shown.append(Menu::new("Window"), None).entries(APP);
+            assert_eq!(menu.entries[1].path, ["Fenster", "App ändern", "Regel für Steuerelement"]);
+            assert_eq!((menu.entries[0].label.as_str(), menu.entries[1].label.as_str()), ("Previous", "Next"));
+            let first = shown.offer(&menu.entries[0].command).unwrap();
+            let second = shown.offer(&menu.entries[1].command).unwrap();
+            assert_eq!((first, second), (&previous, &next));
+            let current = Authoring::from_entries(14, 5, APP, std::slice::from_ref(&next)).unwrap();
+            assert!(!current.entries.contains(first));
+            assert!(current.entries.contains(second));
+            assert!(shown.offer("authoring:otalk-rule:hours.week").is_none());
+        });
     }
 
     #[test]
@@ -179,8 +183,9 @@ mod tests {
         assert!(!shown.invoke("authoring:accept-change"));
         let menu = shown.append(Menu::new("Window"), Some("Week")).entries(APP);
         assert_eq!(menu.entries.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), ["authoring:otalk-ask", "authoring:rule:2", "authoring:otalk-layers"]);
-        assert_eq!(menu.entries[0].path, ["Window", "Change App"]);
-        assert_eq!(menu.entries[1].path, ["Window", "Change App", "Rule for Control"]);
+        let path = ["Window", "Change App", "Rule for Control"].map(crate::words::tr);
+        assert_eq!(menu.entries[0].path, path[..2]);
+        assert_eq!(menu.entries[1].path, path);
         assert!(!menu.entries[2].enabled);
     }
 }

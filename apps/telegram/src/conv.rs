@@ -211,6 +211,7 @@ struct PlanKey {
     unread_from: Option<MsgId>,
     h24: bool,
     today: i32,
+    language: &'static str,
     revealed: usize,
     many: bool,
     width: u32,
@@ -441,7 +442,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
             }
             gr.paint_sector(info.center(), px(8.0 - 0.7), px(8.0 + 0.7), 0.0, std::f32::consts::TAU, ink);
             style::label(gr, info.center().x, info.center().y, Align::Center, "i", 11.0, style::ui_font(FontWeight::BOLD), ink);
-            olo_kit::agent::record(gr, olo_kit::agent::Node::button("Chat Info", info));
+            olo_kit::agent::record(gr, olo_kit::agent::Node::button(olo_kit::words::tr("Chat Info"), info));
             style::hline_above(gr, head.origin.x, head.right(), head.bottom(), c(p.shadow).opacity(0.5));
         }));
     }
@@ -547,6 +548,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
         unread_from: conv.unread_from,
         h24: *h24,
         today: when::day_number(when::now()),
+        language: olo_kit::words::current().code,
         revealed: conv.revealed.len(),
         many: chat.kind.many(),
         width: col.round() as u32,
@@ -708,7 +710,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
                 Draw::Unread(y) => {
                     let band = style::snap(gr, Bounds { origin: point(b.origin.x, origin.y + px(*y + 3.0)), size: size(b.size.width, px(DAY - 6.0)) });
                     style::fill_rect(gr, band, look2.theirs.opacity(0.85));
-                    style::label(gr, origin.x + px(col / 2.0), band.center().y, Align::Center, "Unread Messages", style::SMALL_SIZE, style::ui_font(FontWeight::BOLD), look2.link);
+                    style::label(gr, origin.x + px(col / 2.0), band.center().y, Align::Center, olo_kit::words::tr("Unread Messages"), style::SMALL_SIZE, style::ui_font(FontWeight::BOLD), look2.link);
                 }
                 Draw::Msg { m, place, laid, y, picture, sender_pic, progress, read, playing, selected } => {
                     let o = point(origin.x, origin.y + px(*y));
@@ -841,7 +843,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
         .child(ScrollView::new(&conv.scroll).border(false).background(rgba(look.ground)).auto_hide(true).child(scroller));
     let mut overlay: Vec<Element> = Vec::new();
     if !loaded || empty {
-        let (text, dim) = (if !loaded { "Loading messages…" } else { "No messages here yet." }, look.dim);
+        let (text, dim) = (olo_kit::words::tr(if !loaded { "Loading messages…" } else { "No messages here yet." }), look.dim);
         overlay.push(
             canvas(move |gr, b| {
                 let at = style::label(gr, b.center().x, b.center().y, Align::Center, text, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), dim);
@@ -870,7 +872,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
                 if unread > 0 {
                     style::pill(gr, cc.x - px(10.0), b.origin.y - px(2.0), &unread.to_string(), 9.5, style::ui_font(FontWeight::BOLD), look.accent, white());
                 }
-                olo_kit::agent::record(gr, olo_kit::agent::Node::button("Scroll to Newest", b));
+                olo_kit::agent::record(gr, olo_kit::agent::Node::button(olo_kit::words::tr("Scroll to Newest"), b));
             })
             .absolute()
             .left(b.origin.x)
@@ -996,10 +998,12 @@ fn subtitle(chat: &olo_tg::Chat, store: &crate::store::Store, topic: Option<MsgI
     }
     match chat.kind {
         ChatKind::Saved => olo_kit::words::tr("your cloud storage").into(),
-        ChatKind::Bot => "bot".into(),
+        ChatKind::Bot => olo_kit::words::tr("bot").into(),
         ChatKind::User => chat.seen.as_ref().map_or_else(|| olo_kit::words::tr("last seen recently").into(), |s| s.describe(when::now())),
-        ChatKind::Channel => chat.members.map_or_else(|| "channel".into(), |n| format!("{} subscribers", bubble::short_count(n))),
-        ChatKind::Group | ChatKind::Forum => chat.members.map_or_else(|| "group".into(), |n| format!("{n} members")),
+        ChatKind::Channel => {
+            chat.members.map_or_else(|| olo_kit::words::tr("channel").into(), |n| olo_kit::words::formatted_count(n.into(), "{n} subscriber", "{n} subscribers", &bubble::short_count(n)))
+        }
+        ChatKind::Group | ChatKind::Forum => chat.members.map_or_else(|| olo_kit::words::tr("group").into(), |n| olo_kit::words::grouped_count(n.into(), "{n} member", "{n} members")),
     }
 }
 
@@ -1154,17 +1158,17 @@ pub fn composer(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
                     bar.size.width - px(80.0),
                 );
                 close_mark(gr, x.center(), if x_hot { c(p.panel_text) } else { style::disabled_text(&p) });
-                olo_kit::agent::record(gr, olo_kit::agent::Node::button("Cancel Reply", x));
+                olo_kit::agent::record(gr, olo_kit::agent::Node::button(olo_kit::words::tr("Cancel Reply"), x));
             }
             for (t, hot) in files.clone().into_iter().zip(file_hots.clone()) {
                 paint_tile(gr, &t, hot);
             }
             if rec.is_some() {
                 close_mark(gr, attach.center(), if attach_hot { c(p.panel_text) } else { style::disabled_text(&p) });
-                olo_kit::agent::record(gr, olo_kit::agent::Node::button("Cancel Recording", attach));
+                olo_kit::agent::record(gr, olo_kit::agent::Node::button(olo_kit::words::tr("Cancel Recording"), attach));
             } else {
                 paperclip(gr, attach.center(), if attach_hot { look.accent } else { style::disabled_text(&p) });
-                olo_kit::agent::record(gr, olo_kit::agent::Node::button("Attach Files", attach));
+                olo_kit::agent::record(gr, olo_kit::agent::Node::button(olo_kit::words::tr("Attach Files"), attach));
             }
             let well = style::snap(gr, well);
             gr.paint_quad(olo_kit::quad(well, px(18.0), c(p.document_background), style::hairline(gr), c(olo_kit::palette::mix(p.panel_background, p.panel_text, 0.22)), olo_kit::BorderStyle::Solid));
@@ -1175,17 +1179,17 @@ pub fn composer(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
                     let red = c(p.failure);
                     disc(gr, send.center(), 17.0, if send_hot { red } else { red.opacity(0.45) });
                     microphone(gr, send.center(), white());
-                    olo_kit::agent::record(gr, olo_kit::agent::Node::button("Send Voice Message", send));
+                    olo_kit::agent::record(gr, olo_kit::agent::Node::button(olo_kit::words::tr("Send Voice Message"), send));
                 }
                 Some((false, ..)) => {
                     disc(gr, send.center(), 17.0, if send_hot { bubble::blend(look.accent, black(), 0.1) } else { look.accent });
                     plane(gr, send.center(), white());
-                    olo_kit::agent::record(gr, olo_kit::agent::Node::button("Send Voice Message", send));
+                    olo_kit::agent::record(gr, olo_kit::agent::Node::button(olo_kit::words::tr("Send Voice Message"), send));
                 }
                 None if mic => {
                     disc(gr, send.center(), 17.0, if send_hot { bubble::blend(look.accent, black(), 0.1) } else { look.accent });
                     microphone(gr, send.center(), white());
-                    olo_kit::agent::record(gr, olo_kit::agent::Node::button("Record Voice Message", send));
+                    olo_kit::agent::record(gr, olo_kit::agent::Node::button(olo_kit::words::tr("Record Voice Message"), send));
                 }
                 None => {
                     let face = if can_send { look.accent } else { look.accent.opacity(0.35) };
@@ -1194,7 +1198,14 @@ pub fn composer(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
                     plane(gr, send.center(), white());
                     olo_kit::agent::record(
                         gr,
-                        olo_kit::agent::Node { role: "Button", name: Some(if editing { "Save" } else { "Send" }.into()), bounds: send, enabled: can_send, clickable: can_send, ..Default::default() },
+                        olo_kit::agent::Node {
+                            role: "Button",
+                            name: Some(olo_kit::words::tr(if editing { "Save" } else { "Send" }).into()),
+                            bounds: send,
+                            enabled: can_send,
+                            clickable: can_send,
+                            ..Default::default()
+                        },
                     );
                 }
             }

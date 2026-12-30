@@ -3610,6 +3610,21 @@ Changing…
 Charging resumes below {}%.
 残量が{}%を下回ると充電を再開します。
 
+Loading messages…
+メッセージを読み込み中…
+
+No messages here yet.
+まだメッセージはありません。
+
+Chat List
+チャット一覧
+
+Scroll to Newest
+最新のメッセージに移動
+
+Cancel Reply
+返信をキャンセル
+
 Chat
 チャット
 
@@ -9489,6 +9504,246 @@ other: 接続中でも {n}秒後にこの転送が終了します。
 
 This forward closes after {n} seconds without connections.
 other: 接続がない状態が {n}秒続くとこの転送が終了します。
+
+Claim Banked Reset…
+予備のリセットを使用…
+
+Claim Reset
+リセットを使用
+
+Sign In Again with Link…
+リンクで再度サインイン…
+
+A .repo file’s address
+.repo ファイルのアドレス
+
+A Copr project
+Copr プロジェクト
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+Fedora が配布できないコーデックやドライバー用の RPM Fusion
+
+Mute notifications
+通知をミュート
+
+Pin in chat list
+チャット一覧に固定
+
+Replace all occurrences
+一致するすべての箇所を置換
+
+Rule for Control
+コントロールのルール
+
+Inspect an otalk app or layer without installing it.
+otalk アプリやレイヤーをインストールせずに調べます。
+
+No package
+パッケージなし
+
+Open Package…
+パッケージを開く…
+
+Open a package to inspect its source and requested access.
+パッケージを開くと、ソースコードと要求されるアクセス権を確認できます。
+
+Save the original package, including its source and assets.
+ソースコードや素材を含む元のパッケージを保存します。
+
+otalk access
+otalk のアクセス権
+
+Claim one of {}’s banked resets now?
+{} の予備のリセットを今すぐ 1回使用しますか？
+
+Claim one of {}’s banked resets now (expires {})?
+{} の予備のリセットを今すぐ 1回使用しますか（{} まで有効）？
+
+This refills the quota immediately and uses one banked reset.
+利用枠がすぐに回復し、予備のリセットを 1回消費します。
+
+Replace All
+すべて置換
+
+Change App
+アプリを変更
+
+Change Game
+ゲームを変更
+
+Edit Source…
+ソースコードを編集…
+
+Show Rules…
+ルールを表示…
+
+Manage Layers…
+レイヤーを管理…
+
+Ask for a Change…
+変更を依頼…
+
+Review Access…
+アクセス権を確認…
+
+otalk Packages
+otalk パッケージ
+
+Open Package
+パッケージを開く
+
+Save Package Copy
+パッケージのコピーを保存
+
+Check Feature
+機能を確認
+
+Try Copy
+コピーを試す
+
+Check the package
+パッケージを確認
+
+Reading package…
+パッケージを読み込み中…
+
+No changes applied.
+変更は適用されませんでした。
+
+Saving copy…
+コピーを保存中…
+
+Copy saved.
+コピーを保存しました。
+
+Checking the package…
+パッケージを確認中…
+
+Stopped waiting.
+待機を中止しました。
+
+Allow for 15 Minutes
+15 分間許可
+
+Allow for an Hour
+1 時間許可
+
+Allow for 24 Hours
+24 時間許可
+
+Deny Access
+アクセスを拒否
+
+Revoke Access
+アクセス権を取り消す
+
+Apply Mapping
+対応付けを適用
+
+Open Private Preview
+非公開プレビューを開く
+
+Remove Backup Service
+バックアップサービスを削除
+
+Run Command on This Computer
+このコンピューターでコマンドを実行
+
+A session on {} wants to run this command.
+ホスト {} のセッションがこのコマンドの実行を求めています。
+
+Run Command
+コマンドを実行
+
+Or look at the camera.
+またはカメラを見てください。
+
+You can also use Touch ID or look at the camera.
+Touch ID を使うか、カメラを見ることもできます。
+
+You can also use Touch ID to approve the command.
+Touch ID でコマンドを承認することもできます。
+
+Enter Key Mode
+キーモードに入る
+
+Check the list to see which changes took effect.
+どの変更が反映されたか一覧で確認してください。
+
+“{}” has an older typing helper. Click to open “{}”.
+「{}」の入力ヘルパーは古いバージョンです。クリックすると「{}」が開きます。
+
+Olo’s skill for agents is up to date on “{}”.
+「{}」のエージェント用 Olo スキルは最新です。
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+「{}」のエージェント用 Olo スキルに更新があります。クリックするとアカウント設定が開きます。
+
+Olo’s typing helper is up to date on “{}”.
+「{}」の Olo 入力ヘルパーは最新です。
+
+The typing helper on “{}” has an update. Click to open “{}”.
+「{}」の入力ヘルパーに更新があります。クリックすると「{}」が開きます。
+
+{n} members
+other: メンバー {n}人
+
+{n} subscribers
+other: 登録者 {n}人
+
+Add This Computer’s {} Sign-In
+このコンピュータの {} のサインインを追加
+
+Use This Computer’s {} Sign-In
+このコンピュータの {} のサインインを使用
+
+Add {} Sign-In from {}
+{1} の {0} のサインインを追加
+
+Use {} Sign-In from {}
+{1} の {0} のサインインを使用
+
+channel
+チャンネル
+
+group
+グループ
+
+bot
+ボット
+
+Listed publisher
+記載された発行元
+
+Host versions
+ホストのバージョン
+
+App versions
+アプリのバージョン
+
+{} through {}
+{} から {} まで
+
+Requires {} version {} or later
+{} のバージョン {} 以降が必要です
+
+Requires layer {}
+レイヤー {} が必要です
+
+Access declared in source
+ソースコードで宣言されたアクセス権
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo はアクセス権の宣言を読み取れませんでした。このアプリを試す前にソースコードを確認してください。
+
+Access listed by the publisher
+発行元が記載したアクセス権
+
+Review {} at line {}
+{1} 行目の {0} を確認
+
+Package contents
+パッケージの内容
 
 Installing Olo
 Olo をインストール中
@@ -18598,6 +18853,9 @@ No rows match.
 Only the first {} of {} are shown and searched.
 全{1}のうち、先頭の{0}行のみが表示と検索の対象です。
 
+Global search
+グローバル検索
+
 Searching…
 検索中…
 
@@ -20280,6 +20538,9 @@ Stop {}?
 
 {n} subagents
 other: {n} サブエージェント
+
+{n} more commands are waiting.
+other: ほかに{n}件のコマンドが待機中です。
 
 {n} commands
 other: {n} コマンド
@@ -28306,6 +28567,15 @@ other: 未完了 {n}件
 {n} to-dos
 other: タスク {n}件
 
+unknown sender
+不明な送信者
+
+mentioned
+メンションあり
+
+muted
+通知をミュート中
+
 {n} unread
 other: 未読{n}件
 
@@ -32115,6 +32385,12 @@ Security Update
 
 All Inboxes
 すべての受信箱
+
+Unread Messages
+未読メッセージ
+
+Broadcast
+チャンネルへの投稿
 
 Unread
 未読

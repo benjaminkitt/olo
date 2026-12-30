@@ -8556,6 +8556,9 @@ it.
   card's paper and shadow.
 - For counts use `style::thousands(usize)`, `style::integer(n)` for larger
   unsigned values, or `words::grouped_count` for a count with a noun.
+  Use `words::formatted_count(n, one, other, digits)` when the window
+  abbreviates a count. Telegram shows 24K subscribers in the chat header
+  and uses the full count of 24,310 to choose the plural form.
   If two counts read the same in English but need different translations,
   use `words::count_keyed`. Armada uses
   `words::count_keyed("{n} board items", n, "1 item", "{n} items")`

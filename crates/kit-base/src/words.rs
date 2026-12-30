@@ -923,7 +923,12 @@ pub fn count_keyed(key: &'static str, n: u64, one: &'static str, other: &'static
 
 /// Choose the plural form by value and show the count with local digit grouping.
 pub fn grouped_count(n: u64, one: &'static str, other: &'static str) -> String {
-    count_with_digits(n, one, other, &crate::numbers::integer(n), None)
+    formatted_count(n, one, other, &crate::numbers::integer(n))
+}
+
+/// Choose the plural form from the full count and show `digits` in place of `{n}`.
+pub fn formatted_count(n: u64, one: &'static str, other: &'static str, digits: &str) -> String {
+    count_with_digits(n, one, other, digits, None)
 }
 
 fn count_with_digits(n: u64, one: &'static str, other: &'static str, digits: &str, key: Option<&'static str>) -> String {

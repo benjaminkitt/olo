@@ -1033,6 +1033,29 @@ mod tests {
     }
 
     #[test]
+    fn host_indicators_name_the_window_each_one_opens_in_the_desktop_language() {
+        use olo_rex_client::{RexEndpoint, SshSessionPool};
+        use olo_rex_panels::records::HostHelper;
+
+        let Some(hub) = move_fixture() else { return };
+        let mut state = hub.state.lock().unwrap();
+        let mut host = HostRuntime::test_connected("sample", HashMap::new());
+        host.is_local = false;
+        host.label = "Open".into();
+        host.endpoint = Some(RexEndpoint::parse("ssh://you@example.invalid", Arc::new(SshSessionPool::default()), None).unwrap());
+        host.helper = HostHelper::Used;
+        host.helper_current = Some(false);
+        host.skill_there = Some(true);
+        host.skill_current = Some(false);
+        state.hosts.insert("sample".into(), host);
+        olo_kit::words::set("de");
+        let marks = state.host_has("sample").unwrap();
+        assert!(marks.helper.on);
+        assert_eq!(marks.helper.said, "Für die Tipphilfe auf „Open“ ist ein Update verfügbar. Hier klicken, um „Olo-Integration“ zu öffnen.");
+        assert_eq!(marks.skill.unwrap().said, "Für Olos Skill für Agenten auf „Open“ ist ein Update verfügbar. Hier klicken, um die Kontoeinstellungen zu öffnen.");
+    }
+
+    #[test]
     fn preferences_receives_the_translated_move_failure_and_original_host_message() {
         use crate::moving::{self, Stage};
         let Some(hub) = move_fixture() else { return };

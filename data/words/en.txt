@@ -1201,6 +1201,11 @@ Changing the rex group as {}
 Changing {} as {}
 Changing…
 Charging resumes below {}%.
+Loading messages…
+No messages here yet.
+Chat List
+Scroll to Newest
+Cancel Reply
 Chat
 Chat Info
 Check
@@ -3161,6 +3166,86 @@ This forward closes after {n} minutes, even with active connections.
 This forward closes after {n} minutes without connections.
 This forward closes after {n} seconds, even with active connections.
 This forward closes after {n} seconds without connections.
+Claim Banked Reset…
+Claim Reset
+Sign In Again with Link…
+A .repo file’s address
+A Copr project
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+Mute notifications
+Pin in chat list
+Replace all occurrences
+Rule for Control
+Inspect an otalk app or layer without installing it.
+No package
+Open Package…
+Open a package to inspect its source and requested access.
+Save the original package, including its source and assets.
+otalk access
+Claim one of {}’s banked resets now?
+Claim one of {}’s banked resets now (expires {})?
+This refills the quota immediately and uses one banked reset.
+Replace All
+Change App
+Change Game
+Edit Source…
+Show Rules…
+Manage Layers…
+Ask for a Change…
+Review Access…
+otalk Packages
+Open Package
+Save Package Copy
+Check Feature
+Try Copy
+Check the package
+Reading package…
+No changes applied.
+Saving copy…
+Copy saved.
+Checking the package…
+Stopped waiting.
+Allow for 15 Minutes
+Allow for an Hour
+Allow for 24 Hours
+Deny Access
+Revoke Access
+Apply Mapping
+Open Private Preview
+Remove Backup Service
+Run Command on This Computer
+A session on {} wants to run this command.
+Run Command
+Or look at the camera.
+You can also use Touch ID or look at the camera.
+You can also use Touch ID to approve the command.
+Enter Key Mode
+Check the list to see which changes took effect.
+“{}” has an older typing helper. Click to open “{}”.
+Olo’s skill for agents is up to date on “{}”.
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+Olo’s typing helper is up to date on “{}”.
+The typing helper on “{}” has an update. Click to open “{}”.
+{n} members
+{n} subscribers
+Add This Computer’s {} Sign-In
+Use This Computer’s {} Sign-In
+Add {} Sign-In from {}
+Use {} Sign-In from {}
+channel
+group
+bot
+Listed publisher
+Host versions
+App versions
+{} through {}
+Requires {} version {} or later
+Requires layer {}
+Access declared in source
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Access listed by the publisher
+Review {} at line {}
+Package contents
 Installing Olo
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 Installing {} ({}, {}%). Click to open Software Update.
@@ -6197,6 +6282,7 @@ No rows.
 No rows match.
 {} table, {}
 Only the first {} of {} are shown and searched.
+Global search
 Searching…
 Second
 Second folder
@@ -6758,6 +6844,7 @@ Stop Subagents…
 Stop {}…
 Stop {}?
 {n} subagents
+{n} more commands are waiting.
 {n} commands
 {}, and {}
 This interrupts {}. Its tab will close.
@@ -9433,6 +9520,9 @@ Quiet by schedule
 {n} to come
 {n} to do
 {n} to-dos
+unknown sender
+mentioned
+muted
 {n} unread
 {n} waiting
 {n} waiting in their apps
@@ -10703,6 +10793,8 @@ New Version
 Other Update
 Security Update
 All Inboxes
+Unread Messages
+Broadcast
 Unread
 Starred
 Snoozed

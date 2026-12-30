@@ -4048,12 +4048,12 @@ impl HubState {
         let name = &host.label;
         let helper = match &helper_is {
             HostHelper::Used if helper_current == Some(false) => {
-                Has { on: true, said: olo_kit::tr!("Olo’s typing helper on “{}” has an update available. Open Manage Host to update it.", name).to_string() }
+                Has { on: true, said: olo_kit::tr!("The typing helper on “{}” has an update. Click to open “{}”.", name, olo_kit::words::tr("Olo Integration")).to_string() }
             }
-            HostHelper::Used => Has { on: true, said: olo_kit::tr!("Olo’s typing helper is on “{}” and up to date.", name).to_string() },
+            HostHelper::Used => Has { on: true, said: olo_kit::tr!("Olo’s typing helper is up to date on “{}”.", name).to_string() },
             HostHelper::Installing => Has { on: false, said: olo_kit::tr!("Olo’s typing helper is being added to “{}”…", name).to_string() },
             HostHelper::Ready if helper_current == Some(false) => {
-                Has { on: false, said: olo_kit::tr!("An older build of Olo’s typing helper is on “{}”. Open Manage Host to update it.", name).to_string() }
+                Has { on: false, said: olo_kit::tr!("“{}” has an older typing helper. Click to open “{}”.", name, olo_kit::words::tr("Olo Integration")).to_string() }
             }
             HostHelper::Ready => Has { on: false, said: olo_kit::tr!("Olo’s typing helper was added to “{}”. It will be used the next time you connect.", name).to_string() },
             HostHelper::Without(why) => Has { on: false, said: olo_kit::tr!("Olo’s typing helper isn’t on “{}”: {}", name, why).to_string() },
@@ -4073,8 +4073,8 @@ impl HubState {
             Has { on: false, said: olo_kit::tr!("Nothing on this computer is granted to “{}”. To grant it something, see Preferences\u{a0}▸\u{a0}Olo Rex Client.", name).to_string() }
         });
         let skill = skill_there.map(|there| match (there, skill_current) {
-            (true, Some(false)) => Has { on: true, said: olo_kit::tr!("Olo’s skill for agents on “{}” has an update available. Open Manage Host to update it.", name).to_string() },
-            (true, _) => Has { on: true, said: olo_kit::tr!("Olo’s skill for agents is on “{}” and up to date.", name).to_string() },
+            (true, Some(false)) => Has { on: true, said: olo_kit::tr!("Olo’s skill for agents on “{}” has an update. Click to open the account settings.", name).to_string() },
+            (true, _) => Has { on: true, said: olo_kit::tr!("Olo’s skill for agents is up to date on “{}”.", name).to_string() },
             (false, _) => Has {
                 on: false,
                 said: olo_kit::tr!("Olo’s skill for agents isn’t on “{}”. To install it, choose Agents\u{a0}▸\u{a0}Install\u{a0}Olo’s\u{a0}Skill\u{a0}for\u{a0}Agents.", name).to_string(),

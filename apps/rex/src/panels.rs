@@ -900,20 +900,19 @@ fn middle_elide_mono(g: &olo_kit::Painter, text: &str, font_size: f32, font: &ol
     best.into()
 }
 
-/// Host sentence with the host name in bold so the changing part stands out
-/// immediately (`A session on **dev-box** wants to run this command:`).
+/// Translate the request as a sentence and keep the supplied host name in bold.
 fn render_host_line(host: &str, content_w: f32) -> Element {
-    let prefix: String = olo_kit::words::tr("A session on ").to_owned();
-    let suffix: String = olo_kit::words::tr(" wants to run this command:").to_owned();
+    let sentence = olo_kit::words::tr("A session on {} wants to run this command.");
+    let (prefix, suffix) = sentence.split_once("{}").or_else(|| sentence.split_once("{0}")).unwrap_or(("A session on ", " wants to run this command."));
     let host_owned = host.to_owned();
     let regular = style::ui_font(olo_kit::FontWeight::NORMAL);
     let bold = style::ui_font(olo_kit::FontWeight::BOLD);
-    let total_w = f32::from(style::text_width(prefix.clone(), style::PLAIN_SIZE, regular.clone()))
+    let total_w = f32::from(style::text_width(prefix, style::PLAIN_SIZE, regular.clone()))
         + f32::from(style::text_width(host_owned.clone(), style::PLAIN_SIZE, bold.clone()))
-        + f32::from(style::text_width(suffix.clone(), style::PLAIN_SIZE, regular));
+        + f32::from(style::text_width(suffix, style::PLAIN_SIZE, regular));
     let two_lines = total_w > content_w;
     let height = if two_lines { 2.0 * 18.0 } else { m::LABEL_ROW };
-    let key = style::key(("run-host-line", &host_owned, two_lines));
+    let key = style::key(("run-host-line", sentence, &host_owned, two_lines));
     canvas(move |g, b| {
         let p = theme::palette();
         let ink = style::c(p.panel_text);
@@ -1174,9 +1173,10 @@ pub fn render_run_approve_panel(prompt: Option<crate::bridge_run::RunPrompt>, sc
             .flex_row()
             .items_center()
             .gap(px(5.0))
+            .flex_1()
             .min_w_0()
             .child(mark)
-            .child(StringView::new(note).size(style::DETAIL_SIZE).beside(style::PLAIN_SIZE).color(quiet_ink).height(m::CONTROL_HEIGHT))
+            .child(div().flex_1().min_w_0().child(StringView::new(note).size(style::DETAIL_SIZE).color(quiet_ink).wrap(true)))
     });
 
     let buttons = div().flex().flex_row().items_center().gap(px(m::SPACING + 2.0)).flex_shrink_0().child(deny).child(allow);
@@ -1195,8 +1195,7 @@ pub fn render_run_approve_panel(prompt: Option<crate::bridge_run::RunPrompt>, sc
         .child(folder_row);
 
     if prompt.queued > 1 {
-        let more = prompt.queued - 1;
-        let msg = if more == 1 { "1 more command waiting.".to_owned() } else { format!("{more} more commands waiting.") };
+        let msg = olo_kit::words::grouped_count((prompt.queued - 1) as u64, "1 more command is waiting.", "{n} more commands are waiting.");
         frame = frame.child(div().h(px(4.0))).child(StringView::new(msg).small(true).color(quiet_ink).height(m::LABEL_ROW));
     }
     // 18 pt above the decision row (~20 pt from Folder's baseline to the top of

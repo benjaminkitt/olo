@@ -3667,6 +3667,21 @@ Changing…
 Charging resumes below {}%.
 Зарядка возобновится при заряде ниже {}%.
 
+Loading messages…
+Загрузка сообщений…
+
+No messages here yet.
+Здесь пока нет сообщений.
+
+Chat List
+Список чатов
+
+Scroll to Newest
+К последнему сообщению
+
+Cancel Reply
+Отменить ответ
+
 Chat
 Чат
 
@@ -9726,6 +9741,252 @@ one: Если в течение {n} секунды нет соединений, 
 few: Если в течение {n} секунд нет соединений, проброс прекратится.
 many: Если в течение {n} секунд нет соединений, проброс прекратится.
 other: Если в течение {n} секунд нет соединений, проброс прекратится.
+
+Claim Banked Reset…
+Использовать отложенный сброс…
+
+Claim Reset
+Использовать сброс
+
+Sign In Again with Link…
+Войти снова по ссылке…
+
+A .repo file’s address
+Адрес файла .repo
+
+A Copr project
+Проект Copr
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+RPM Fusion для кодеков и драйверов, которые Fedora не может распространять
+
+Mute notifications
+Отключить уведомления
+
+Pin in chat list
+Закрепить в списке чатов
+
+Replace all occurrences
+Заменить все вхождения
+
+Rule for Control
+Правило для элемента управления
+
+Inspect an otalk app or layer without installing it.
+Проверьте приложение или слой otalk без установки.
+
+No package
+Нет пакета
+
+Open Package…
+Открыть пакет…
+
+Open a package to inspect its source and requested access.
+Откройте пакет, чтобы просмотреть исходный код и запрашиваемые разрешения.
+
+Save the original package, including its source and assets.
+Сохраните исходный пакет вместе с исходным кодом и ресурсами.
+
+otalk access
+Доступ otalk
+
+Claim one of {}’s banked resets now?
+Использовать отложенный сброс для {} сейчас?
+
+Claim one of {}’s banked resets now (expires {})?
+Использовать отложенный сброс для {} сейчас (действует до {})?
+
+This refills the quota immediately and uses one banked reset.
+Квота сразу пополнится, и будет использован один отложенный сброс.
+
+Replace All
+Заменить всё
+
+Change App
+Изменить приложение
+
+Change Game
+Изменить игру
+
+Edit Source…
+Редактировать исходный код…
+
+Show Rules…
+Показать правила…
+
+Manage Layers…
+Управление слоями…
+
+Ask for a Change…
+Запросить изменение…
+
+Review Access…
+Проверить доступ…
+
+otalk Packages
+Пакеты otalk
+
+Open Package
+Открыть пакет
+
+Save Package Copy
+Сохранить копию пакета
+
+Check Feature
+Проверить функцию
+
+Try Copy
+Опробовать копию
+
+Check the package
+Проверить пакет
+
+Reading package…
+Чтение пакета…
+
+No changes applied.
+Изменения не применены.
+
+Saving copy…
+Сохранение копии…
+
+Copy saved.
+Копия сохранена.
+
+Checking the package…
+Проверка пакета…
+
+Stopped waiting.
+Ожидание прервано.
+
+Allow for 15 Minutes
+Разрешить на 15 минут
+
+Allow for an Hour
+Разрешить на час
+
+Allow for 24 Hours
+Разрешить на 24 часа
+
+Deny Access
+Запретить доступ
+
+Revoke Access
+Отозвать доступ
+
+Apply Mapping
+Применить сопоставление
+
+Open Private Preview
+Открыть приватный предпросмотр
+
+Remove Backup Service
+Удалить службу резервного копирования
+
+Run Command on This Computer
+Выполнить команду на этом компьютере
+
+A session on {} wants to run this command.
+Сеанс на {} запрашивает разрешение выполнить эту команду.
+
+Run Command
+Выполнить команду
+
+Or look at the camera.
+Или посмотрите в камеру.
+
+You can also use Touch ID or look at the camera.
+Можно также использовать Touch ID или посмотреть в камеру.
+
+You can also use Touch ID to approve the command.
+Команду также можно подтвердить с помощью Touch ID.
+
+Enter Key Mode
+Перейти в режим клавиш
+
+Check the list to see which changes took effect.
+Проверьте в списке, какие изменения вступили в силу.
+
+“{}” has an older typing helper. Click to open “{}”.
+На узле «{}» установлена устаревшая версия помощника ввода. Нажмите, чтобы открыть «{}».
+
+Olo’s skill for agents is up to date on “{}”.
+На узле «{}» установлен актуальный навык Olo для агентов.
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+На узле «{}» доступно обновление навыка Olo для агентов. Нажмите, чтобы открыть настройки учётной записи.
+
+Olo’s typing helper is up to date on “{}”.
+На узле «{}» установлен актуальный помощник ввода Olo.
+
+The typing helper on “{}” has an update. Click to open “{}”.
+На узле «{}» доступно обновление помощника ввода. Нажмите, чтобы открыть «{}».
+
+{n} members
+one: {n} участник
+few: {n} участника
+many: {n} участников
+other: {n} участника
+
+{n} subscribers
+one: {n} подписчик
+few: {n} подписчика
+many: {n} подписчиков
+other: {n} подписчика
+
+Add This Computer’s {} Sign-In
+Добавить вход в {} с этого компьютера
+
+Use This Computer’s {} Sign-In
+Использовать вход в {} с этого компьютера
+
+Add {} Sign-In from {}
+Добавить вход в {} с узла {}
+
+Use {} Sign-In from {}
+Использовать вход в {} с узла {}
+
+channel
+канал
+
+group
+группа
+
+bot
+бот
+
+Listed publisher
+Указанный издатель
+
+Host versions
+Версии узла
+
+App versions
+Версии приложения
+
+{} through {}
+от {} до {} включительно
+
+Requires {} version {} or later
+Требуется {} версии {} или новее
+
+Requires layer {}
+Требуется слой {}
+
+Access declared in source
+Разрешения, объявленные в исходном коде
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo не удалось прочитать объявленные разрешения. Проверьте исходный код, прежде чем пробовать приложение.
+
+Access listed by the publisher
+Разрешения, указанные издателем
+
+Review {} at line {}
+Проверить {} в строке {}
+
+Package contents
+Содержимое пакета
 
 Installing Olo
 Установка Olo
@@ -19000,6 +19261,9 @@ No rows match.
 Only the first {} of {} are shown and searched.
 Показаны только первые {0} из {1}. Поиск идёт только по ним.
 
+Global search
+Глобальный поиск
+
 Searching…
 Поиск…
 
@@ -20697,6 +20961,12 @@ one: {n} субагента
 few: {n} субагентов
 many: {n} субагентов
 other: {n} субагента
+
+{n} more commands are waiting.
+one: В очереди ещё {n} команда.
+few: В очереди ещё {n} команды.
+many: В очереди ещё {n} команд.
+other: В очереди ещё {n} команды.
 
 {n} commands
 one: {n} команду
@@ -29290,6 +29560,15 @@ few: {n} задачи
 many: {n} задач
 other: {n} задачи
 
+unknown sender
+неизвестный отправитель
+
+mentioned
+вас упомянули
+
+muted
+уведомления отключены
+
 {n} unread
 one: {n} непрочитанное
 few: {n} непрочитанных
@@ -33219,6 +33498,12 @@ Security Update
 
 All Inboxes
 Все входящие
+
+Unread Messages
+Непрочитанные сообщения
+
+Broadcast
+Публикация в канале
 
 Unread
 Непрочитанные

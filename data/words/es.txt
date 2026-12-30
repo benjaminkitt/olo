@@ -3629,6 +3629,21 @@ Cambiando…
 Charging resumes below {}%.
 La carga se reanuda por debajo del {} %.
 
+Loading messages…
+Cargando mensajes…
+
+No messages here yet.
+Aún no hay mensajes aquí.
+
+Chat List
+Lista de chats
+
+Scroll to Newest
+Ir al mensaje más reciente
+
+Cancel Reply
+Cancelar respuesta
+
 Chat
 Chat
 
@@ -9568,6 +9583,248 @@ other: Este reenvío se cierra al cabo de {n} segundos, incluso con conexiones a
 This forward closes after {n} seconds without connections.
 one: Este reenvío se cierra tras {n} segundo sin conexiones.
 other: Este reenvío se cierra tras {n} segundos sin conexiones.
+
+Claim Banked Reset…
+Usar un reinicio guardado…
+
+Claim Reset
+Usar reinicio
+
+Sign In Again with Link…
+Volver a iniciar sesión con un enlace…
+
+A .repo file’s address
+Dirección de un archivo .repo
+
+A Copr project
+Un proyecto de Copr
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+RPM Fusion para códecs y controladores que Fedora no puede distribuir
+
+Mute notifications
+Silenciar notificaciones
+
+Pin in chat list
+Fijar en la lista de chats
+
+Replace all occurrences
+Reemplazar todas las coincidencias
+
+Rule for Control
+Regla del control
+
+Inspect an otalk app or layer without installing it.
+Inspecciona una aplicación o capa de otalk sin instalarla.
+
+No package
+Sin paquete
+
+Open Package…
+Abrir paquete…
+
+Open a package to inspect its source and requested access.
+Abre un paquete para revisar su código fuente y los permisos que solicita.
+
+Save the original package, including its source and assets.
+Guarda el paquete original, incluido el código fuente y los recursos.
+
+otalk access
+Acceso de otalk
+
+Claim one of {}’s banked resets now?
+¿Usar ahora un reinicio guardado de {}?
+
+Claim one of {}’s banked resets now (expires {})?
+¿Usar ahora un reinicio guardado de {} (caduca a las {})?
+
+This refills the quota immediately and uses one banked reset.
+La cuota se repone de inmediato y se consume un reinicio guardado.
+
+Replace All
+Reemplazar todo
+
+Change App
+Cambiar aplicación
+
+Change Game
+Cambiar juego
+
+Edit Source…
+Editar código fuente…
+
+Show Rules…
+Mostrar reglas…
+
+Manage Layers…
+Gestionar capas…
+
+Ask for a Change…
+Solicitar un cambio…
+
+Review Access…
+Revisar acceso…
+
+otalk Packages
+Paquetes de otalk
+
+Open Package
+Abrir paquete
+
+Save Package Copy
+Guardar copia del paquete
+
+Check Feature
+Comprobar función
+
+Try Copy
+Probar copia
+
+Check the package
+Comprobar el paquete
+
+Reading package…
+Leyendo paquete…
+
+No changes applied.
+No se aplicó ningún cambio.
+
+Saving copy…
+Guardando copia…
+
+Copy saved.
+Copia guardada.
+
+Checking the package…
+Comprobando el paquete…
+
+Stopped waiting.
+Se dejó de esperar.
+
+Allow for 15 Minutes
+Permitir durante 15 minutos
+
+Allow for an Hour
+Permitir durante una hora
+
+Allow for 24 Hours
+Permitir durante 24 horas
+
+Deny Access
+Denegar acceso
+
+Revoke Access
+Revocar acceso
+
+Apply Mapping
+Aplicar asignación
+
+Open Private Preview
+Abrir vista previa privada
+
+Remove Backup Service
+Eliminar servicio de copias de seguridad
+
+Run Command on This Computer
+Ejecutar comando en este ordenador
+
+A session on {} wants to run this command.
+Una sesión en {} quiere ejecutar este comando.
+
+Run Command
+Ejecutar comando
+
+Or look at the camera.
+O mira a la cámara.
+
+You can also use Touch ID or look at the camera.
+También puedes usar Touch ID o mirar a la cámara.
+
+You can also use Touch ID to approve the command.
+También puedes usar Touch ID para aprobar el comando.
+
+Enter Key Mode
+Entrar en modo de teclas
+
+Check the list to see which changes took effect.
+Consulta la lista para ver qué cambios surtieron efecto.
+
+“{}” has an older typing helper. Click to open “{}”.
+«{}» tiene un asistente de escritura antiguo. Haz clic para abrir «{}».
+
+Olo’s skill for agents is up to date on “{}”.
+La habilidad de Olo para agentes está al día en «{}».
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+Hay una actualización de la habilidad de Olo para agentes en «{}». Haz clic para abrir los ajustes de la cuenta.
+
+Olo’s typing helper is up to date on “{}”.
+El asistente de escritura de Olo está al día en «{}».
+
+The typing helper on “{}” has an update. Click to open “{}”.
+Hay una actualización del asistente de escritura en «{}». Haz clic para abrir «{}».
+
+{n} members
+one: {n} miembro
+other: {n} miembros
+
+{n} subscribers
+one: {n} suscriptor
+other: {n} suscriptores
+
+Add This Computer’s {} Sign-In
+Añadir el inicio de sesión de {} de este equipo
+
+Use This Computer’s {} Sign-In
+Usar el inicio de sesión de {} de este equipo
+
+Add {} Sign-In from {}
+Añadir el inicio de sesión de {} de {}
+
+Use {} Sign-In from {}
+Usar el inicio de sesión de {} de {}
+
+channel
+canal
+
+group
+grupo
+
+bot
+bot
+
+Listed publisher
+Editor indicado
+
+Host versions
+Versiones del host
+
+App versions
+Versiones de la aplicación
+
+{} through {}
+de {} a {}, ambas incluidas
+
+Requires {} version {} or later
+Requiere {} en la versión {} o posterior
+
+Requires layer {}
+Requiere la capa {}
+
+Access declared in source
+Permisos declarados en el código fuente
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo no pudo leer los permisos declarados. Revisa el código fuente antes de probar esta aplicación.
+
+Access listed by the publisher
+Permisos indicados por el editor
+
+Review {} at line {}
+Revisar {} en la línea {}
+
+Package contents
+Contenido del paquete
 
 Installing Olo
 Instalando Olo
@@ -18732,6 +18989,9 @@ Tabla {}, {}
 Only the first {} of {} are shown and searched.
 De {1}, solo se muestran y se buscan las primeras {0}.
 
+Global search
+Búsqueda global
+
 Searching…
 Buscando…
 
@@ -20419,6 +20679,10 @@ Stop {}?
 {n} subagents
 one: {n} subagente
 other: {n} subagentes
+
+{n} more commands are waiting.
+one: Hay {n} comando más en espera.
+other: Hay {n} comandos más en espera.
 
 {n} commands
 one: {n} comando
@@ -28634,6 +28898,15 @@ other: {n} pendientes
 one: {n} tarea
 other: {n} tareas
 
+unknown sender
+remitente desconocido
+
+mentioned
+te mencionaron
+
+muted
+notificaciones silenciadas
+
 {n} unread
 one: {n} sin leer
 other: {n} sin leer
@@ -32483,6 +32756,12 @@ actualización de seguridad
 
 All Inboxes
 Todas las entradas
+
+Unread Messages
+Mensajes sin leer
+
+Broadcast
+Publicación en el canal
 
 Unread
 Sin leer

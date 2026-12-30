@@ -3629,6 +3629,21 @@ Changing…
 Charging resumes below {}%.
 {}% से कम होने पर चार्जिंग फिर शुरू होगी।
 
+Loading messages…
+संदेश लोड हो रहे हैं…
+
+No messages here yet.
+यहाँ अभी कोई संदेश नहीं है।
+
+Chat List
+चैट सूची
+
+Scroll to Newest
+सबसे नए संदेश पर जाएँ
+
+Cancel Reply
+जवाब रद्द करें
+
 Chat
 चैट
 
@@ -9568,6 +9583,248 @@ other: कनेक्शन चालू होने पर भी यह फ�
 This forward closes after {n} seconds without connections.
 one: {n} सेकंड तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
 other: {n} सेकंड तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+
+Claim Banked Reset…
+संचित रीसेट इस्तेमाल करें…
+
+Claim Reset
+रीसेट इस्तेमाल करें
+
+Sign In Again with Link…
+लिंक से फिर साइन इन करें…
+
+A .repo file’s address
+.repo फ़ाइल का पता
+
+A Copr project
+Copr प्रोजेक्ट
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+उन कोडेक और ड्राइवर के लिए RPM Fusion जिन्हें Fedora वितरित नहीं कर सकता
+
+Mute notifications
+सूचनाएँ म्यूट करें
+
+Pin in chat list
+चैट सूची में पिन करें
+
+Replace all occurrences
+जहाँ भी मिले वहाँ बदलें
+
+Rule for Control
+कंट्रोल का नियम
+
+Inspect an otalk app or layer without installing it.
+otalk ऐप या लेयर को इंस्टॉल किए बिना जाँचें।
+
+No package
+कोई पैकेज नहीं
+
+Open Package…
+पैकेज खोलें…
+
+Open a package to inspect its source and requested access.
+सोर्स कोड और माँगी गई अनुमतियाँ देखने के लिए पैकेज खोलें।
+
+Save the original package, including its source and assets.
+सोर्स कोड और संसाधनों समेत मूल पैकेज सहेजें।
+
+otalk access
+otalk का ऐक्सेस
+
+Claim one of {}’s banked resets now?
+अभी {} का एक संचित रीसेट इस्तेमाल करें?
+
+Claim one of {}’s banked resets now (expires {})?
+अभी {} का एक संचित रीसेट इस्तेमाल करें (समय सीमा {})?
+
+This refills the quota immediately and uses one banked reset.
+इससे कोटा तुरंत फिर से भर जाता है और एक संचित रीसेट खर्च होता है।
+
+Replace All
+सभी बदलें
+
+Change App
+ऐप बदलें
+
+Change Game
+गेम बदलें
+
+Edit Source…
+सोर्स कोड संपादित करें…
+
+Show Rules…
+नियम दिखाएँ…
+
+Manage Layers…
+लेयर प्रबंधित करें…
+
+Ask for a Change…
+बदलाव का अनुरोध करें…
+
+Review Access…
+ऐक्सेस की समीक्षा करें…
+
+otalk Packages
+otalk पैकेज
+
+Open Package
+पैकेज खोलें
+
+Save Package Copy
+पैकेज की कॉपी सहेजें
+
+Check Feature
+फ़ीचर जाँचें
+
+Try Copy
+कॉपी आज़माएँ
+
+Check the package
+पैकेज जाँचें
+
+Reading package…
+पैकेज पढ़ा जा रहा है…
+
+No changes applied.
+कोई बदलाव लागू नहीं हुआ।
+
+Saving copy…
+कॉपी सहेजी जा रही है…
+
+Copy saved.
+कॉपी सहेज ली गई।
+
+Checking the package…
+पैकेज की जाँच हो रही है…
+
+Stopped waiting.
+इंतज़ार बंद किया गया।
+
+Allow for 15 Minutes
+15 मिनट के लिए अनुमति दें
+
+Allow for an Hour
+एक घंटे के लिए अनुमति दें
+
+Allow for 24 Hours
+24 घंटे के लिए अनुमति दें
+
+Deny Access
+ऐक्सेस न दें
+
+Revoke Access
+ऐक्सेस वापस लें
+
+Apply Mapping
+मैपिंग लागू करें
+
+Open Private Preview
+निजी प्रीव्यू खोलें
+
+Remove Backup Service
+बैकअप सेवा हटाएँ
+
+Run Command on This Computer
+इस कंप्यूटर पर कमांड चलाएँ
+
+A session on {} wants to run this command.
+होस्ट {} के एक सत्र ने यह कमांड चलाने की अनुमति माँगी है।
+
+Run Command
+कमांड चलाएँ
+
+Or look at the camera.
+या कैमरे की ओर देखें।
+
+You can also use Touch ID or look at the camera.
+आप Touch ID का इस्तेमाल भी कर सकते हैं या कैमरे की ओर देख सकते हैं।
+
+You can also use Touch ID to approve the command.
+कमांड की अनुमति देने के लिए आप Touch ID का इस्तेमाल भी कर सकते हैं।
+
+Enter Key Mode
+कुंजी मोड में जाएँ
+
+Check the list to see which changes took effect.
+सूची में देखें कि कौन से बदलाव लागू हुए।
+
+“{}” has an older typing helper. Click to open “{}”.
+“{}” पर पुराना टाइपिंग सहायक है। “{}” खोलने के लिए क्लिक करें।
+
+Olo’s skill for agents is up to date on “{}”.
+“{}” पर एजेंटों के लिए Olo की स्किल अप-टू-डेट है।
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+“{}” पर एजेंटों के लिए Olo की स्किल का अपडेट है। खाता सेटिंग खोलने के लिए क्लिक करें।
+
+Olo’s typing helper is up to date on “{}”.
+“{}” पर Olo का टाइपिंग सहायक अप-टू-डेट है।
+
+The typing helper on “{}” has an update. Click to open “{}”.
+“{}” पर टाइपिंग सहायक का अपडेट है। “{}” खोलने के लिए क्लिक करें।
+
+{n} members
+one: {n} सदस्य
+other: {n} सदस्य
+
+{n} subscribers
+one: {n} सब्सक्राइबर
+other: {n} सब्सक्राइबर
+
+Add This Computer’s {} Sign-In
+इस कंप्यूटर का {} साइन-इन जोड़ें
+
+Use This Computer’s {} Sign-In
+इस कंप्यूटर का {} साइन-इन इस्तेमाल करें
+
+Add {} Sign-In from {}
+{1} से {0} का साइन-इन जोड़ें
+
+Use {} Sign-In from {}
+{1} से {0} का साइन-इन इस्तेमाल करें
+
+channel
+चैनल
+
+group
+ग्रुप
+
+bot
+बॉट
+
+Listed publisher
+सूची में दिया गया प्रकाशक
+
+Host versions
+होस्ट के संस्करण
+
+App versions
+ऐप के संस्करण
+
+{} through {}
+{} से {} तक
+
+Requires {} version {} or later
+{} का संस्करण {} या इसके बाद का संस्करण चाहिए
+
+Requires layer {}
+लेयर {} चाहिए
+
+Access declared in source
+सोर्स कोड में घोषित अनुमतियाँ
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo घोषित अनुमतियाँ नहीं पढ़ सका। ऐप आज़माने से पहले सोर्स कोड की समीक्षा करें।
+
+Access listed by the publisher
+प्रकाशक की बताई अनुमतियाँ
+
+Review {} at line {}
+पंक्ति {1} में {0} की समीक्षा करें
+
+Package contents
+पैकेज की सामग्री
 
 Installing Olo
 Olo इंस्टॉल हो रहा है
@@ -18732,6 +18989,9 @@ No rows match.
 Only the first {} of {} are shown and searched.
 {1} में से सिर्फ़ पहली {0} पंक्तियाँ दिखाई जाती हैं और खोजी जाती हैं।
 
+Global search
+वैश्विक खोज
+
 Searching…
 खोजा जा रहा है…
 
@@ -20419,6 +20679,10 @@ Stop {}?
 {n} subagents
 one: {n} सब-एजेंट
 other: {n} सब-एजेंट
+
+{n} more commands are waiting.
+one: {n} और कमांड इंतज़ार में है।
+other: {n} और कमांड इंतज़ार में हैं।
 
 {n} commands
 one: {n} कमांड
@@ -28634,6 +28898,15 @@ other: {n} कार्य बाकी
 one: {n} कार्य
 other: {n} कार्य
 
+unknown sender
+अनजान प्रेषक
+
+mentioned
+आपका ज़िक्र हुआ है
+
+muted
+सूचनाएँ म्यूट हैं
+
 {n} unread
 one: {n} अपठित
 other: {n} अपठित
@@ -32483,6 +32756,12 @@ Security Update
 
 All Inboxes
 सभी इनबॉक्स
+
+Unread Messages
+बिना पढ़े संदेश
+
+Broadcast
+चैनल पोस्ट
 
 Unread
 बिना पढ़े

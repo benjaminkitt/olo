@@ -3610,6 +3610,21 @@ Changing…
 Charging resumes below {}%.
 电量降至 {}% 以下时恢复充电。
 
+Loading messages…
+正在载入消息…
+
+No messages here yet.
+这里还没有消息。
+
+Chat List
+聊天列表
+
+Scroll to Newest
+滚动到最新消息
+
+Cancel Reply
+取消回复
+
 Chat
 聊天
 
@@ -9489,6 +9504,246 @@ other: 即使仍有活动连接，此转发也会在 {n} 秒后关闭。
 
 This forward closes after {n} seconds without connections.
 other: 如果连续 {n} 秒没有连接，此转发就会关闭。
+
+Claim Banked Reset…
+使用备用重置…
+
+Claim Reset
+使用重置
+
+Sign In Again with Link…
+通过链接重新登录…
+
+A .repo file’s address
+.repo 文件的地址
+
+A Copr project
+Copr 项目
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+通过 RPM Fusion 获取 Fedora 无法分发的编解码器和驱动程序
+
+Mute notifications
+将通知静音
+
+Pin in chat list
+在聊天列表中置顶
+
+Replace all occurrences
+替换所有匹配项
+
+Rule for Control
+控件规则
+
+Inspect an otalk app or layer without installing it.
+检查 otalk 应用或图层，无需安装。
+
+No package
+没有软件包
+
+Open Package…
+打开软件包…
+
+Open a package to inspect its source and requested access.
+打开软件包以检查源代码和请求的访问权限。
+
+Save the original package, including its source and assets.
+保存原始软件包，包括源代码和资源。
+
+otalk access
+otalk 访问权限
+
+Claim one of {}’s banked resets now?
+现在为 {} 使用一次备用重置吗？
+
+Claim one of {}’s banked resets now (expires {})?
+现在为 {} 使用一次备用重置吗（{} 到期）？
+
+This refills the quota immediately and uses one banked reset.
+这会立即补满配额，并消耗一次备用重置机会。
+
+Replace All
+全部替换
+
+Change App
+修改应用
+
+Change Game
+修改游戏
+
+Edit Source…
+编辑源代码…
+
+Show Rules…
+显示规则…
+
+Manage Layers…
+管理图层…
+
+Ask for a Change…
+请求更改…
+
+Review Access…
+检查访问权限…
+
+otalk Packages
+otalk 软件包
+
+Open Package
+打开软件包
+
+Save Package Copy
+保存软件包副本
+
+Check Feature
+检查功能
+
+Try Copy
+试用副本
+
+Check the package
+检查软件包
+
+Reading package…
+正在读取软件包…
+
+No changes applied.
+未应用任何更改。
+
+Saving copy…
+正在保存副本…
+
+Copy saved.
+副本已保存。
+
+Checking the package…
+正在检查软件包…
+
+Stopped waiting.
+已停止等待。
+
+Allow for 15 Minutes
+允许 15 分钟
+
+Allow for an Hour
+允许 1 小时
+
+Allow for 24 Hours
+允许 24 小时
+
+Deny Access
+拒绝访问
+
+Revoke Access
+撤销访问权限
+
+Apply Mapping
+应用映射
+
+Open Private Preview
+打开私密预览
+
+Remove Backup Service
+移除备份服务
+
+Run Command on This Computer
+在这台电脑上运行命令
+
+A session on {} wants to run this command.
+主机 {} 上的会话请求运行此命令。
+
+Run Command
+运行命令
+
+Or look at the camera.
+或看向摄像头。
+
+You can also use Touch ID or look at the camera.
+也可用 Touch ID 或看向摄像头。
+
+You can also use Touch ID to approve the command.
+也可以用 Touch ID 批准此命令。
+
+Enter Key Mode
+进入按键模式
+
+Check the list to see which changes took effect.
+请查看列表，确认哪些更改已生效。
+
+“{}” has an older typing helper. Click to open “{}”.
+“{}”上的输入助手版本较旧。点按以打开“{}”。
+
+Olo’s skill for agents is up to date on “{}”.
+“{}”上的 Olo 智能体技能已是最新版本。
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+“{}”上的 Olo 智能体技能有可用更新。点按以打开账户设置。
+
+Olo’s typing helper is up to date on “{}”.
+“{}”上的 Olo 输入助手已是最新版本。
+
+The typing helper on “{}” has an update. Click to open “{}”.
+“{}”上的输入助手有可用更新。点按以打开“{}”。
+
+{n} members
+other: {n} 名成员
+
+{n} subscribers
+other: {n} 名订阅者
+
+Add This Computer’s {} Sign-In
+添加这台电脑上的 {} 登录
+
+Use This Computer’s {} Sign-In
+使用这台电脑上的 {} 登录
+
+Add {} Sign-In from {}
+添加 {1} 上的 {0} 登录
+
+Use {} Sign-In from {}
+使用 {1} 上的 {0} 登录
+
+channel
+频道
+
+group
+群组
+
+bot
+机器人
+
+Listed publisher
+列出的发布者
+
+Host versions
+主机版本
+
+App versions
+应用版本
+
+{} through {}
+{} 至 {}（含）
+
+Requires {} version {} or later
+需要 {} 版本 {} 或更高版本
+
+Requires layer {}
+需要图层 {}
+
+Access declared in source
+源代码中声明的访问权限
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo 无法读取访问权限声明。试用此应用前，请先检查源代码。
+
+Access listed by the publisher
+发布者列出的访问权限
+
+Review {} at line {}
+检查第 {1} 行的 {0}
+
+Package contents
+软件包内容
 
 Installing Olo
 正在安装 Olo
@@ -18598,6 +18853,9 @@ No rows match.
 Only the first {} of {} are shown and searched.
 共 {1}，仅显示和搜索前 {0} 行。
 
+Global search
+全局搜索
+
 Searching…
 正在搜索…
 
@@ -20280,6 +20538,9 @@ Stop {}?
 
 {n} subagents
 other: {n} 个子代理
+
+{n} more commands are waiting.
+other: 还有 {n} 条命令在等待。
 
 {n} commands
 other: {n} 条命令
@@ -28306,6 +28567,15 @@ other: {n} 项待办
 {n} to-dos
 other: {n} 项任务
 
+unknown sender
+未知发件人
+
+mentioned
+有人提到了你
+
+muted
+通知已静音
+
 {n} unread
 other: {n} 条未读
 
@@ -32115,6 +32385,12 @@ Security Update
 
 All Inboxes
 所有收件箱
+
+Unread Messages
+未读消息
+
+Broadcast
+频道帖子
 
 Unread
 未读
