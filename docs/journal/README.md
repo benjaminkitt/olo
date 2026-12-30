@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### A voice message at 1.5×
+
+*16:35*
+
+Telegram keeps the waveform inside the message, even in a narrow chat.
+
+![A voice message at 1.5×](2026-12-29/163558-a-voice-message-at-1-5.png)
+
+### When a stopped Agent Screen ran
+
+*16:35*
+
+The graph shows the screen’s last hour of use. The pointer marks three actions at 3:52 PM on December 27.
+
+![When a stopped Agent Screen ran](2026-12-29/163558-when-a-stopped-agent-screen-ran.png)
+
+### Opening a file during a reload
+
+*16:35*
+
+Terminal has finished restoring behind the Open panel. The panel still has the keyboard.
+
+![Opening a file during a reload](2026-12-29/163558-opening-a-file-during-a-reload.png)
+
 ### Six and twelve hours of Kache builds
 
 *15:48*
