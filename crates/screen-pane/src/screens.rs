@@ -2931,33 +2931,60 @@ pub fn stop_if_expected(name: &str, expected_started: Option<u64>, expected_last
     stop_if_expected_in(&dir(), &crate::history::root_dir(), name, expected_started, expected_last_used)
 }
 
-/// The CLI records its successful Stop before releasing the lifecycle lock.
-pub fn stop_if_expected_with_history(name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>, mut action: crate::history::Action) -> Result<(), String> {
-    stop_if_expected_record_in(&dir(), &crate::history::root_dir(), name, expected_started, expected_last_used, Some(&mut action))
+struct CliStop {
+    start_ticks: u64,
+    expected_started: Option<u64>,
+    action: crate::history::Action,
+}
+
+/// The CLI stops only the launch it saw and records success under the same lock.
+pub fn stop_if_expected_with_history(
+    name: &str,
+    expected_started: Option<u64>,
+    expected_last_used: Option<u64>,
+    launch: LaunchIdentity,
+    start_ticks: u64,
+    action: crate::history::Action,
+) -> Result<(), String> {
+    let rt_dir = dir();
+    let _life = lock_lifecycle_in(&rt_dir, name)?;
+    stop_launch_locked(&rt_dir, name, launch, expected_last_used, Some(CliStop { start_ticks, expected_started, action }))
 }
 
 /// Stop a local launch after checking its identity under the lifecycle lock.
 pub fn stop_if_launch_expected(name: &str, launch: LaunchIdentity, expected_last_used: Option<u64>) -> Result<(), String> {
     let rt_dir = dir();
     let _life = lock_lifecycle_in(&rt_dir, name)?;
-    stop_launch_locked(&rt_dir, name, launch, expected_last_used)
+    stop_launch_locked(&rt_dir, name, launch, expected_last_used, None)
 }
 
 /// A person confirmed Stop Screen. Give their worker the next turn.
 pub fn stop_confirmed(name: &str, launch: LaunchIdentity, expected_last_used: Option<u64>) -> Result<(), String> {
     let rt_dir = dir();
     let _turn = control_turn(&rt_dir, name, || true)?;
-    stop_launch_locked(&rt_dir, name, launch, expected_last_used)
+    stop_launch_locked(&rt_dir, name, launch, expected_last_used, None)
 }
 
-fn stop_launch_locked(rt_dir: &Path, name: &str, launch: LaunchIdentity, expected_last_used: Option<u64>) -> Result<(), String> {
+fn stop_launch_locked(rt_dir: &Path, name: &str, launch: LaunchIdentity, expected_last_used: Option<u64>, cli: Option<CliStop>) -> Result<(), String> {
     let screen = get_in(rt_dir, name)?;
     if screen.launch_identity() != launch {
         return Err(format!("screen {name} was replaced by a newer session; refusing to stop it"));
     }
+    // Older descriptors have no token. The CLI also knows when the process began.
+    if let Some(request) = &cli
+        && session_presence(rt_dir, screen.pid, name, Some(request.start_ticks)) != SessionPresence::Running
+    {
+        return Err(format!("the session for screen {name:?} could not be verified"));
+    }
     let _ctrl = try_acquire_control_in(rt_dir, name)?;
-    check_expected_last_used(&crate::history::root_dir(), name, expected_last_used)?;
-    stop_resolved_screen_locked(rt_dir, &screen, None)
+    let state_root = crate::history::root_dir();
+    check_expected_last_used(&state_root, name, expected_last_used)?;
+    stop_resolved_screen_locked(rt_dir, &screen, cli.as_ref().and_then(|request| request.expected_started))?;
+    if let Some(mut request) = cli {
+        request.action.ms = crate::history::now_ms().saturating_sub(request.action.at);
+        crate::history::record_in(&state_root, name, &request.action);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2966,29 +2993,13 @@ pub(crate) fn stop_if_generation_in(rt_dir: &Path, name: &str, expected_started:
 }
 
 pub(crate) fn stop_if_expected_in(rt_dir: &Path, state_root: &Path, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>) -> Result<(), String> {
-    stop_if_expected_record_in(rt_dir, state_root, name, expected_started, expected_last_used, None)
-}
-
-fn stop_if_expected_record_in(
-    rt_dir: &Path,
-    state_root: &Path,
-    name: &str,
-    expected_started: Option<u64>,
-    expected_last_used: Option<u64>,
-    action: Option<&mut crate::history::Action>,
-) -> Result<(), String> {
     let _life = lock_lifecycle_in(rt_dir, name)?;
     // Astra #2: acquire the exclusive control lease under the lifecycle lock
     // BEFORE checking history and hold it through Stop so local Stop cannot
     // bypass another viewer's Take Control lease or an in-flight CLI action.
     let _ctrl = try_acquire_control_in(rt_dir, name)?;
     check_expected_last_used(state_root, name, expected_last_used)?;
-    stop_locked(rt_dir, name, expected_started)?;
-    if let Some(action) = action {
-        action.ms = crate::history::now_ms().saturating_sub(action.at);
-        crate::history::record_in(state_root, name, action);
-    }
-    Ok(())
+    stop_locked(rt_dir, name, expected_started)
 }
 
 // ---- Input -----------------------------------------------------------------

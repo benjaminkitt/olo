@@ -354,10 +354,11 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
             _ => format!("there's no screen {name:?} (olo-screen list)"),
         })
     } else {
+        let start = CommandStart { at, before: &before };
         #[cfg(test)]
-        let result = tests::run_cli_fixture(args, at)?;
+        let result = tests::run_cli_fixture(args, start)?;
         #[cfg(not(test))]
-        let result = run_command(args, at)?;
+        let result = run_command(args, start)?;
         result
     };
     let answer = ANSWER.with(|a| a.borrow_mut().take());
@@ -1366,7 +1367,29 @@ fn answered(v: serde_json::Value) {
     ANSWER.with(|a| *a.borrow_mut() = Some(v));
 }
 
-fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
+/// The descriptor records the size and scale at launch. An
+/// Agent Screen has one headless output. Its scale and logical bounds
+/// can change while the screen runs.
+fn live_geometry(mut screen: screens::Screen) -> Result<screens::Screen, String> {
+    let Reply::Outputs { outputs } = screen.request_timeout(&Request::Outputs, Duration::from_secs(2))? else {
+        return Err("unexpected answer to the display request".into());
+    };
+    let output = outputs.iter().find(|o| o.in_desktop()).ok_or("the screen has no active display")?;
+    let bounds = output.desktop_frame();
+    if bounds.width <= 0 || bounds.height <= 0 || !output.scale.is_finite() || output.scale <= 0.0 {
+        return Err("the screen has no usable display size or scale".into());
+    }
+    (screen.width, screen.height, screen.scale) = (bounds.width, bounds.height, output.scale);
+    Ok(screen)
+}
+
+struct CommandStart<'a> {
+    at: u64,
+    before: &'a std::io::Result<DirectScreenBefore>,
+}
+
+fn run_command(args: &[String], start: CommandStart<'_>) -> Option<Result<(), String>> {
+    let at = start.at;
     let command = args.first()?.as_str();
     // `--quick` (anywhere after the name; for `run`, before the program),
     // or OLO_SCREEN_QUICK=1 for a run of them: an action answers with the
@@ -1430,8 +1453,19 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
         "stop" => (|| {
             let n = name()?;
             let (_, expected_started, expected_last_used) = screens::parse_expected_flags_strict(&rest[1..], false)?;
+            // A new launch can take the name between the CLI snapshot and Stop.
+            if !screens::valid_name(&n) {
+                return Err(format!("{n:?} can't name a screen (letters, digits, - and _)"));
+            }
+            let target = match start.before {
+                Ok(DirectScreenBefore::Running(generation)) => generation,
+                Ok(_) => return Err(format!("there's no screen {n:?} (olo-screen list)")),
+                Err(error) => return Err(format!("couldn't verify screen {n:?} before stop: {error}")),
+            };
+            let launch = screens::LaunchIdentity { pid: target.pid, started: target.started, token: target.launch_token };
+            let ticks = target.start_ticks.ok_or_else(|| format!("couldn't verify session for screen {n:?}"))?;
             let action = history::Action { at, kind: "stop".into(), args: rest[1..].to_vec(), ..Default::default() };
-            screens::stop_if_expected_with_history(&n, expected_started, expected_last_used, action)
+            screens::stop_if_expected_with_history(&n, expected_started, expected_last_used, launch, ticks, action)
         })(),
         "archive" => name().and_then(|n| screens::archive(&n, true)),
         "unarchive" => name().and_then(|n| screens::archive(&n, false)),
@@ -1916,7 +1950,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             Ok(())
         }),
         "click" => (|| {
-            let s = screen()?;
+            let s = live_geometry(screen()?)?;
             let (x, y, matched) = match find::Query::from_args(rest)? {
                 Some(q) => {
                     let f = find::find(&s, &q)?;
@@ -1958,7 +1992,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             Ok(())
         })(),
         "move" => (|| {
-            let s = screen()?;
+            let s = live_geometry(screen()?)?;
             let (x, y) = screen_point(&s, rest, "move")?;
             s.input(vec![SyntheticEvent::Move { x, y }])?;
             tell_after(&s, quick)
@@ -2050,7 +2084,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             Ok(())
         })(),
         "set" => (|| {
-            let s = screen()?;
+            let s = live_geometry(screen()?)?;
             let q = find::Query::from_args(rest)?.ok_or("set needs the field: --name, --role or --match")?;
             let text = positionals(rest).get(1).cloned().ok_or("set needs the text to put in the field")?;
             let f = find::find(&s, &q)?;
@@ -2097,7 +2131,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             Ok(())
         })(),
         "select" => (|| {
-            let s = screen()?;
+            let s = live_geometry(screen()?)?;
             let q = find::Query::from_args(rest)?.ok_or("select needs the dropdown: --name, --role or --match")?;
             let item = positionals(rest).get(1).cloned().ok_or("select needs the item to choose")?;
             let field = find::find(&s, &q)?;
@@ -2220,7 +2254,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             Ok(())
         })(),
         "scroll-to" => (|| {
-            let s = screen()?;
+            let s = live_geometry(screen()?)?;
             // (The words alone, as `scroll-to NAME "Pricing"`: what's
             // looked for, anywhere in a name or a value. Seven of eight
             // refusals in the agents' histories were that.)
@@ -2319,15 +2353,20 @@ fn look(mut args: Vec<std::ffi::OsString>) -> Result<(), String> {
     let window = window_arg(&args)?;
     let pointer = !has(&args, "--no-pointer");
     let json = has(&args, "--json");
+    let crop = option(&args, "--crop");
+    let s = if crop.is_some() { live_geometry(s)? } else { s };
     let take = |out: PathBuf| -> Result<PathBuf, String> {
         if json {
             json_path(&out)?;
         }
-        match option(&args, "--crop") {
+        match crop {
             None => s.picture(&out, window, pointer, ImageFormat::Png)?,
             Some(crop) => {
                 let n: Vec<f64> = crop.split(',').map(|v| v.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| "--crop is X,Y,W,H")?;
                 let [x, y, w, h] = n[..] else { return Err("--crop is X,Y,W,H".into()) };
+                if ![x, y, w, h].into_iter().all(f64::is_finite) || w <= 0.0 || h <= 0.0 {
+                    return Err("--crop needs finite coordinates and a positive width and height".into());
+                }
                 crop_picture(&s, &out, window, pointer, (x, y, w, h))?;
             }
         }
@@ -2466,7 +2505,9 @@ fn set_not_kept(f: &find::Found, text: &str, now: Option<&find::Found>) -> Optio
     }
     let value = now.value.as_deref()?;
     let before = f.value.as_deref().unwrap_or("");
-    let dropped = value.trim().is_empty() || (value == before && before != text);
+    // Retrying appends text in an editor. Whitespace can be the exact
+    // value requested, even when it is the entire document.
+    let dropped = value != text && (value.trim().is_empty() || value == before);
     dropped.then(|| {
         format!(
             "typed {text:?} into the {} {:?}, twice, but it holds {value:?}: the page didn't keep it (look at it, or try `click` then `key` for each character)",
@@ -2493,15 +2534,26 @@ fn crop_picture(s: &screens::Screen, out: &std::path::Path, window: Option<u64>,
     let word = |i: usize| bytes.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
     let (Some(pw), Some(ph)) = (word(0), word(4)) else { return Err("the picture was cut short".into()) };
     let pixels = &bytes[8..];
-    // A window's picture starts at the window; the screen's, at its corner.
-    let origin = match window {
-        Some(id) => s.windows()?.into_iter().find(|w| w.id == id).and_then(|w| w.frame).map_or((0.0, 0.0), |f| (f.x as f64, f.y as f64)),
-        None => (0.0, 0.0),
+    if pw.checked_mul(ph).and_then(|n| n.checked_mul(4)) != Some(pixels.len()) {
+        return Err("the picture has the wrong number of pixels".into());
+    }
+    // A window's picture starts at the top left of its frame.
+    let frame = match window {
+        Some(id) => s.windows()?.into_iter().find(|w| w.id == id).and_then(|w| w.frame).ok_or_else(|| format!("window {id} is no longer on screen"))?,
+        None => Frame { x: 0, y: 0, width: s.width, height: s.height },
     };
-    let scale = if window.is_some() { s.scale } else { pw as f64 / s.width.max(1) as f64 };
-    let px = |v: f64| (v * scale).round().max(0.0) as usize;
-    let (x0, y0) = (px(x - origin.0).min(pw), px(y - origin.1).min(ph));
-    let (x1, y1) = ((x0 + px(w)).min(pw), (y0 + px(h)).min(ph));
+    // Clip in points before rounding. At a fractional scale, the last
+    // point can extend past the last pixel. Keep a crop that fits flush
+    // with that edge at its full width, as app_server does for Deskbar.
+    let span = |start: f64, length: f64, points: i32, pixels: usize| {
+        let end = (start + length).min(f64::from(points));
+        let start = start.max(0.0);
+        let count = (((end - start) * s.scale).round() as usize).min(pixels);
+        let first = ((start * s.scale).round() as usize).min(pixels - count);
+        (first, first + count)
+    };
+    let (x0, x1) = span(x - f64::from(frame.x), w, frame.width, pw);
+    let (y0, y1) = span(y - f64::from(frame.y), h, frame.height, ph);
     if x1 <= x0 || y1 <= y0 {
         return Err("--crop is outside the picture".into());
     }
@@ -3712,7 +3764,7 @@ fn video_path(name: &str) -> std::path::PathBuf {
 mod tests {
     use super::*;
 
-    type CliFixture = Box<dyn FnOnce(&[String], u64) -> Option<Result<(), String>>>;
+    type CliFixture = Box<dyn FnOnce(&[String], CommandStart<'_>) -> Option<Result<(), String>>>;
     type JsonOutput = Box<dyn FnOnce(&serde_json::Value) -> std::io::Result<()>>;
     type PresenceOverride = Box<dyn FnMut() -> Option<screens::SessionPresence>>;
     thread_local! {
@@ -3727,8 +3779,8 @@ mod tests {
         static BEFORE_OWNER_WARNING: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     }
 
-    pub(super) fn run_cli_fixture(args: &[String], at: u64) -> Option<Result<(), String>> {
-        if let Some(run) = CLI_FIXTURE.with(|slot| slot.take()) { run(args, at) } else { run_command(args, at) }
+    pub(super) fn run_cli_fixture(args: &[String], start: CommandStart<'_>) -> Option<Result<(), String>> {
+        if let Some(run) = CLI_FIXTURE.with(|slot| slot.take()) { run(args, start) } else { run_command(args, start) }
     }
 
     pub(super) fn take_fixture_launch() -> Option<screens::Screen> {
@@ -3807,6 +3859,9 @@ mod tests {
         assert!(set_not_kept(&f, "123456", Some(&field("TextInput", Some(""), 10.0))).is_some(), "empty after");
         assert!(set_not_kept(&field("TextInput", Some("old"), 10.0), "new", Some(&field("TextInput", Some("old"), 10.0))).is_some(), "as before");
         assert!(set_not_kept(&f, "123456", Some(&field("TextInput", Some("123 456"), 10.0))).is_none(), "formatted: kept");
+        assert!(set_not_kept(&f, "  ", Some(&field("TextInput", Some("  "), 10.0))).is_none(), "retrying would double the indentation");
+        let spaced = field("MultilineTextInput", Some("  Ready  "), 10.0);
+        assert!(set_not_kept(&spaced, "  Ready  ", Some(&spaced)).is_none(), "the field already contains exactly the requested text");
         assert!(set_not_kept(&f, "secret", Some(&field("PasswordInput", Some(""), 10.0))).is_none(), "a password: can't be told");
         assert!(set_not_kept(&f, "123456", Some(&field("TextInput", None, 10.0))).is_none(), "no value said");
         assert!(set_not_kept(&f, "1", Some(&field("TextInput", Some(""), 400.0))).is_none(), "the keyboard moved on");
@@ -4963,6 +5018,11 @@ mod tests {
         child
     }
 
+    fn display_reply(width: i32, height: i32, scale: f64) -> serde_json::Value {
+        json!({"type":"outputs", "outputs":[{"name":"HEADLESS-1","make":"Olo","model":"Headless","physical_size_mm":[0,0],
+            "modes":[], "current_mode":{"width":width,"height":height,"refresh":60000},"position":[0,0],"scale":scale}]})
+    }
+
     fn with_move_reply<T>(name: &str, call: impl FnOnce() -> T) -> T {
         use std::io::{BufRead as _, BufReader, Write as _};
         use std::os::unix::net::UnixListener;
@@ -4971,21 +5031,26 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let worker = std::thread::spawn(move || {
             let until = std::time::Instant::now() + Duration::from_secs(60);
-            let peer = loop {
-                match listener.accept() {
-                    Ok((peer, _)) => break peer,
+            let (mut peer, request) = loop {
+                let peer = match listener.accept() {
+                    Ok((peer, _)) => peer,
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         assert!(std::time::Instant::now() < until, "CLI did not send input");
                         std::thread::sleep(Duration::from_millis(5));
+                        continue;
                     }
                     Err(e) => panic!("fixture accept: {e}"),
+                };
+                peer.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+                let mut peer = BufReader::new(peer);
+                let mut line = String::new();
+                peer.read_line(&mut line).unwrap();
+                let request = serde_json::from_str::<Request>(&line).unwrap();
+                if request != Request::Outputs {
+                    break (peer, request);
                 }
+                writeln!(peer.get_mut(), "{}", display_reply(800, 600, 1.0)).unwrap();
             };
-            peer.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-            let mut peer = BufReader::new(peer);
-            let mut line = String::new();
-            peer.read_line(&mut line).unwrap();
-            let request = serde_json::from_str::<Request>(&line).unwrap();
             assert!(matches!(request, Request::Synthetic { events } if matches!(events.as_slice(), [SyntheticEvent::Move { x, y }] if (*x, *y) == (1.0, 1.0))));
             // The command got its input reply; no further compositor calls
             // or recorder starts should connect to this stand-in.
@@ -5077,11 +5142,13 @@ mod tests {
         let name = "edges";
         let child = live_cli_fixture(name);
         let mut descriptor = write_cli_fixture_screen(name, &child, [1; 16]);
-        descriptor["scale"] = json!(1.5);
+        descriptor["width"] = json!(1200);
+        descriptor["height"] = json!(900);
         std::fs::write(screens::dir().join(format!("{name}.json")), descriptor.to_string()).unwrap();
         let _recorder = screens::take_recorder_lock(name).unwrap();
         let (inputs, sent) = std::sync::mpsc::channel();
         let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| match serde_json::from_str::<Request>(line).unwrap() {
+            Request::Outputs => display_reply(1200, 900, 1.5),
             Request::ListWindows => json!({"type":"windows", "windows":[]}),
             Request::Synthetic { events } => {
                 inputs.send(events).unwrap();
@@ -5103,6 +5170,49 @@ mod tests {
     }
 
     #[test]
+    fn screen_and_window_crops_follow_a_change_of_scale() {
+        if private_cli_test("tests::screen_and_window_crops_follow_a_change_of_scale") {
+            return;
+        }
+        let name = "crop";
+        let _child = live_cli_fixture(name);
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), |line| match serde_json::from_str::<Request>(line).unwrap() {
+            Request::Outputs => display_reply(800, 600, 1.5),
+            Request::ListWindows => json!({"type":"windows", "windows":[{"id":7,"app_id":"editor","title":"Document","workspace":0,
+                "minimized":false,"focused":true,"kept":true,"frame":{"x":8,"y":8,"width":120,"height":80}}]}),
+            Request::Screenshot { path, window, format: ImageFormat::Rgba, .. } => {
+                let (width, height) = if window == Some(7) { (180u32, 120u32) } else { (800, 600) };
+                let mut data = [width.to_le_bytes(), height.to_le_bytes()].concat();
+                for y in 0..height {
+                    for x in 0..width {
+                        data.extend_from_slice(&[x as u8, y as u8, 0, 255]);
+                    }
+                }
+                std::fs::write(path, data).unwrap();
+                json!({"type":"ok"})
+            }
+            other => panic!("unexpected request {other:?}"),
+        });
+        let out = screens::dir().join("crop.png");
+        // The last 24 points of the screen cover pixels 764 through 799.
+        // The other crop starts five points across and six down in the frame.
+        for (crop, window, size, first) in [("510,0,24,16", false, (36, 24), [764u32 as u8, 0]), ("13,14,22,14", true, (33, 21), [8, 9])] {
+            let mut args = vec![name.into(), out.clone().into_os_string(), "--crop".into(), crop.into()];
+            if window {
+                args.push("--window".into());
+                args.push("7".into());
+            }
+            look(args).unwrap();
+            let image = std::io::BufReader::new(std::fs::File::open(&out).unwrap());
+            let mut decoder = png::Decoder::new(image).read_info().unwrap();
+            let mut pixels = vec![0; decoder.output_buffer_size().unwrap()];
+            let frame = decoder.next_frame(&mut pixels).unwrap();
+            assert_eq!((frame.width, frame.height), size, "{crop}");
+            assert_eq!(pixels[..2], first, "{crop}");
+        }
+    }
+
+    #[test]
     fn named_controls_reject_a_press_that_would_reach_another_window_or_layer() {
         if private_cli_test("tests::named_controls_reject_a_press_that_would_reach_another_window_or_layer") {
             return;
@@ -5114,6 +5224,7 @@ mod tests {
         let (inputs, sent) = std::sync::mpsc::channel();
         let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
             match serde_json::from_str::<Request>(line).unwrap() {
+                Request::Outputs => display_reply(800, 600, 1.0),
                 Request::ListWindows => json!({"type":"windows", "windows":[{"id":7, "app_id":"fixture", "title":"Address book", "pid":pid,
                     "surface":41, "workspace":0, "minimized":false, "focused":true, "kept":true, "content":{"x":100,"y":40,"width":320,"height":180}}]}),
                 Request::Synthetic { events } => {
@@ -5539,8 +5650,8 @@ mod tests {
         let name = "give-unverified-completion";
         let _child = live_cli_fixture(name);
         CLI_FIXTURE.with(|slot| {
-            slot.replace(Some(Box::new(|args, at| {
-                let result = run_command(args, at);
+            slot.replace(Some(Box::new(|args, start| {
+                let result = run_command(args, start);
                 unverified_once();
                 result
             })));
@@ -5781,8 +5892,8 @@ mod tests {
         let retained = worker.clone();
         let stopped_name = name.clone();
         CLI_FIXTURE.with(|slot| {
-            slot.replace(Some(Box::new(move |args, at| {
-                let command_result = run_command(args, at);
+            slot.replace(Some(Box::new(move |args, start| {
+                let command_result = run_command(args, start);
                 assert!(command_result.as_ref().is_some_and(|result| result.is_ok()));
                 let (probed, wait) = std::sync::mpsc::channel();
                 let handle = std::thread::spawn(move || {
@@ -5859,8 +5970,8 @@ mod tests {
         let attempted = std::rc::Rc::new(std::cell::RefCell::new(None));
         let observed = attempted.clone();
         CLI_FIXTURE.with(|slot| {
-            slot.replace(Some(Box::new(move |args, at| {
-                let result = run_command(args, at);
+            slot.replace(Some(Box::new(move |args, start| {
+                let result = run_command(args, start);
                 assert!(result.as_ref().is_some_and(|r| r.is_ok()));
                 assert!(history::read(name).is_empty(), "action already recorded before Stop");
                 *observed.borrow_mut() = Some(screens::stop_if_expected(name, Some(2000), Some(0)));
@@ -5895,8 +6006,8 @@ mod tests {
         let holder = std::rc::Rc::new(std::cell::RefCell::new(None));
         let after = holder.clone();
         CLI_FIXTURE.with(|slot| {
-            slot.replace(Some(Box::new(move |args, at| {
-                let result = run_command(args, at);
+            slot.replace(Some(Box::new(move |args, start| {
+                let result = run_command(args, start);
                 *after.borrow_mut() = Some(hold_lifecycle_past_old_timeout(name));
                 result
             })));
@@ -6078,6 +6189,57 @@ mod tests {
     }
 
     #[test]
+    fn stop_never_follows_a_replacement_between_snapshot_and_dispatch() {
+        if private_cli_test("tests::stop_never_follows_a_replacement_between_snapshot_and_dispatch") {
+            return;
+        }
+        own_folders();
+        let runtime = screens::dir();
+        std::fs::create_dir_all(&runtime).unwrap();
+        for name in ["same-second", "changed-token", "newly-started", "unverified"] {
+            let first = OwnerFixtureChild::new(&runtime, name);
+            let second = OwnerFixtureChild::new(&runtime, name);
+            let target = if name == "changed-token" { &first } else { &second };
+            let descriptor = runtime.join(format!("{name}.json"));
+            let publish = |child: &OwnerFixtureChild, token| {
+                let mut screen = write_cli_fixture_screen(name, child, [token; 16]);
+                if name == "same-second" {
+                    // Two launches from an older release can share a timestamp and have no token.
+                    screen.as_object_mut().unwrap().remove("launch_token");
+                    std::fs::write(&descriptor, screen.to_string()).unwrap();
+                }
+                screen.to_string()
+            };
+            let incoming = publish(target, 2);
+            match name {
+                "newly-started" => std::fs::remove_file(&descriptor).unwrap(),
+                "unverified" => std::fs::write(&descriptor, b"{bad").unwrap(),
+                _ => {
+                    publish(&first, 1);
+                }
+            }
+            let file = descriptor.clone();
+            let owner = runtime.join(format!("{name}.owner.json"));
+            let new_owner = owner.clone();
+            let replacement = incoming.clone();
+            CLI_FIXTURE.with(|slot| {
+                slot.replace(Some(Box::new(move |args, start| {
+                    std::fs::write(file, replacement).unwrap();
+                    std::fs::write(new_owner, b"new owner").unwrap();
+                    run_command(args, start)
+                })));
+            });
+            let command = if name == "same-second" { args(&["stop", name, "--expected-started", "2000"]) } else { args(&["stop", name]) };
+            let result = cli(&command).unwrap();
+            assert!(result.is_err(), "Stop followed the new launch of {name}");
+            assert!(screens::is_screen_session_alive_in(&runtime, target.pid(), name, None));
+            assert_eq!(std::fs::read_to_string(descriptor).unwrap(), incoming);
+            assert_eq!(std::fs::read(owner).unwrap(), b"new owner");
+            assert!(history::read(name).is_empty());
+        }
+    }
+
+    #[test]
     fn ownership_fix1_cli_stop_and_delete_complete_under_the_lifecycle() {
         let settings = crate::test_dir::new("cli-stop-isolated-");
         if olo_kit::lint::own_program_with("tests::ownership_fix1_cli_stop_and_delete_complete_under_the_lifecycle", |cmd| {
@@ -6118,8 +6280,8 @@ mod tests {
         let trashed = root.join("fix1-stop-trash");
         let (old, trash) = (screen_dir.clone(), trashed.clone());
         CLI_FIXTURE.with(|slot| {
-            slot.replace(Some(Box::new(move |args, at| {
-                let result = run_command(args, at);
+            slot.replace(Some(Box::new(move |args, start| {
+                let result = run_command(args, start);
                 assert!(result.as_ref().is_some_and(|r| r.is_ok()), "fixture Stop: {result:?}");
                 assert!(!stopped_owner.exists(), "the actual Stop did not remove its runtime owner");
                 std::fs::rename(old, trash).unwrap();

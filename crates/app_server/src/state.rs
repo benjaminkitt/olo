@@ -597,8 +597,6 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// Layer surfaces that came before any display (`new_layer_surface`),
     /// put on the main one when it comes (`displays_changed`).
     pub homeless_layers: Vec<smithay::desktop::LayerSurface>,
-    /// The windows Show Desktop hid (shown again by its next press).
-    pub desktop_shown: Vec<WindowElement>,
     /// How the windows were before the last arrangement (Tile All,
     /// Cascade, Fan Out, an app's Show All), for Undo Window Arrangement.
     pub arranged: Vec<crate::shell::tiling::Placed>,
@@ -1229,6 +1227,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return false;
         }
         let Some(choice) = self.launches.choice else { return false };
+        // Tracker can own the desktop long before it opens a folder.
+        // When its layer has the keyboard, the first folder continues
+        // that interaction on the same Wayland connection.
+        if let Some(KeyboardFocusTarget::LayerSurface(layer)) = self.seat.get_keyboard().and_then(|k| k.current_focus())
+            && layer.wl_surface().client().is_some_and(|owner| owner.id() == client.id())
+        {
+            return false;
+        }
         let child = self.launches.bind(state, || launch_pid(client, &self.display_handle));
         child.map_or(state.connected.0, |child| child.issued) < choice
     }
@@ -2246,7 +2252,6 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             lid_hidden: Vec::new(),
             displays_off: Vec::new(),
             homeless_layers: Vec::new(),
-            desktop_shown: Vec::new(),
             arranged: Vec::new(),
             arranged_among: Vec::new(),
             arrangement: None,

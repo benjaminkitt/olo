@@ -1246,10 +1246,17 @@ impl Session {
     }
 
     fn run(mut self) -> ! {
+        let screen = self.agent_screen();
         loop {
             let maintenance = Duration::from_secs(2);
             let timeout = self.deskbar_retry.map_or(maintenance, |at| maintenance.min(at.saturating_duration_since(Instant::now())));
-            match wait_signal(timeout) {
+            let signal = wait_signal(timeout);
+            // Another session on this display could even answer our pings.
+            if screen && !self.holds_display() {
+                log("the Agent Screen lost its display lock");
+                self.shutdown(1);
+            }
+            match signal {
                 Some(libc::SIGHUP | libc::SIGUSR1) => self.reload(),
                 Some(libc::SIGUSR2) => {
                     if let Some(choice) = upgrade::chosen(&self.display) {
@@ -1266,7 +1273,9 @@ impl Session {
             }
             self.links.collect(Instant::now);
             if !self.stopping {
-                self.watchdog.check(self.server.pid);
+                if let Some(quiet) = self.watchdog.timeout(self.server.pid) {
+                    self.server_timeout(quiet);
+                }
                 self.check_shell();
                 self.follow_install();
                 self.check_stale();
@@ -1935,11 +1944,54 @@ impl Session {
         self.reap_matching(-1);
     }
 
+    fn agent_screen(&self) -> bool {
+        !self.real && !self.greeter && self.backend.iter().any(|arg| arg == "--headless") && olo_xdg::screen().is_some()
+    }
+
+    fn holds_display(&self) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let path = runtime_dir().join(format!("{}.lock", self.display));
+        self.lock.metadata().is_ok_and(|held| identity(&path) == Some((held.dev(), held.ino())))
+    }
+
+    fn server_timeout(&mut self, quiet: Duration) {
+        let ours = |path: &Path| self.files.iter().any(|(p, id)| p == path && id.is_some() && *id == identity(path));
+        if !self.agent_screen() || ours(&self.ipc_path) {
+            self.watchdog.abort(quiet);
+            return;
+        }
+        // Ping connects by name. A healthy app_server cannot answer on
+        // an unlinked socket, even if we pass it on at every restart.
+        if !self.holds_display() || !ours(&self.wayland_path()) {
+            log("the Agent Screen lost its display");
+            self.shutdown(1);
+        }
+        if self.automatic_restart(Instant::now()) == ServerExit::GiveUp {
+            log("the Agent Screen lost its IPC socket too often");
+            self.shutdown(1);
+        }
+        // Bind exclusively. Never remove a replacement's socket.
+        self.ipc = UnixListener::bind(&self.ipc_path).unwrap_or_else(|e| {
+            log(format!("the Agent Screen cannot restore its IPC socket: {e}"));
+            self.shutdown(1)
+        });
+        if let Some((_, file)) = self.files.iter_mut().find(|(p, _)| *p == self.ipc_path) {
+            *file = identity(&self.ipc_path);
+        }
+        log("the Agent Screen lost its IPC socket, reloading app_server with a new listener");
+        self.reload();
+    }
+
     fn server_exit(&mut self, status: i32, now: Instant) -> ServerExit {
         if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
             return ServerExit::LogOut;
         }
-        if !note_crash(&mut self.server, now) {
+        self.automatic_restart(now)
+    }
+
+    fn automatic_restart(&mut self, now: Instant) -> ServerExit {
+        let retry = if self.agent_screen() { note_screen_crash(&mut self.server, now) } else { note_crash(&mut self.server, now) };
+        if !retry {
             return ServerExit::GiveUp;
         }
         self.rescue_next |= self.server.crashes.len() >= RESCUE_AFTER;
@@ -2158,11 +2210,18 @@ impl Session {
     fn shutdown(&mut self, code: i32) -> ! {
         self.stopping = true;
         log("ending the session");
-        if let Some(control) = self.control.take() {
+        let screen = self.agent_screen();
+        if let Some(control) = self.control.take()
+            && (!screen || self.holds_display())
+        {
             control.remove();
         }
         for pid in self.end_programs(Duration::from_secs(3), KILLED_WAIT) {
             log(format!("pid {pid} was killed but hasn't ended yet"));
+        }
+        // A new session can have taken this name while our children ended.
+        if screen && !self.holds_display() {
+            std::process::exit(code);
         }
         if let Some(w) = &self.upgrades {
             w.forget();
@@ -2207,6 +2266,17 @@ fn closing_passwords_repeatedly_keeps_the_private_receiver_available() {
         assert!(restart_service(&mut service, true, 0, now), "ordinary closes spent the crash budget");
     }
     assert!(!restart_service(&mut service, true, 0, now), "repeated exits with status zero kept restarting Passwords");
+}
+
+/// An Agent Screen that aborts every 13 seconds never exceeds five
+/// crashes in a minute. Give it a fresh budget only after a full minute
+/// without another crash.
+fn note_screen_crash(c: &mut Child, now: Instant) -> bool {
+    if c.crashes.back().copied().flatten().is_some_and(|last| now.duration_since(last) >= CRASH_WINDOW) {
+        c.crashes.clear();
+    }
+    c.crashes.push_back(Some(now));
+    c.crashes.len() <= CRASH_LIMIT
 }
 
 /// Record a crash; false once it has crashed too often recently.
@@ -2867,6 +2937,37 @@ mod service_restart_tests {
             remote_held: false,
             remote_note_owed: false,
         }
+    }
+
+    #[test]
+    fn an_agent_screen_stops_after_repeated_thirteen_second_server_crashes() {
+        children_tests::in_children(
+            &["screen", "headless", "desktop"],
+            |case, _| if case == "headless" { Vec::new() } else { vec![("OLO_SCREEN", "private".into())] },
+            |case, _| {
+                let bar = Child::started(vec!["olo-deskbar".into()], 0);
+                let mut session = with_service(Path::new("."), bar);
+                session.real = case == "desktop";
+                session.backend = if session.real { vec!["--tty-udev".into()] } else { vec!["--headless".into(), "1280x800".into()] };
+
+                let mut now = Instant::now();
+                assert_eq!(session.server_exit(libc::SIGABRT, now), ServerExit::Restart);
+                assert!(!session.rescue_next);
+                // A full minute of healthy service earns all five attempts again.
+                now += CRASH_WINDOW;
+                for count in 1..=CRASH_LIMIT {
+                    assert_eq!(session.server_exit(libc::SIGABRT, now), ServerExit::Restart);
+                    assert_eq!(std::mem::take(&mut session.rescue_next), count >= RESCUE_AFTER);
+                    assert!(restart_service(&mut session.shell[0], session.real, libc::SIGABRT, now));
+                    now += Duration::from_secs(13);
+                }
+                // The sixth crash is 65 seconds after the first. Other sessions
+                // and shell programs still count only the last minute.
+                assert!(restart_service(&mut session.shell[0], session.real, libc::SIGABRT, now));
+                let expected = if case == "screen" { ServerExit::GiveUp } else { ServerExit::Restart };
+                assert_eq!(session.server_exit(libc::SIGABRT, now), expected);
+            },
+        );
     }
 
     fn missing_bar(dir: &Path) -> Session {
