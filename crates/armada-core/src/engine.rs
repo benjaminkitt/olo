@@ -1685,6 +1685,8 @@ enum PersonsDialog {
     CodexDaemonMenu,
     /// Codex's rate-limit menu after Armada has left the choice to a person.
     CodexRateLimitSwitch,
+    /// Claude Code cannot check an action in auto mode.
+    ClaudeAutoCheck,
     /// Claude Code's menu at its account's usage limit, one of whose choices spends the
     /// account's usage credits.
     ClaudeLimitMenu,
@@ -1720,6 +1722,9 @@ impl PersonsDialog {
                 return Some(PersonsDialog::CodexCommandCenter);
             }
         }
+        if cli == CliKind::Claude && crate::harness::claude_auto_check_unavailable(screen) {
+            return Some(PersonsDialog::ClaudeAutoCheck);
+        }
         if cli == CliKind::Claude && olo_agent_screen::claude_limit_menu(screen).is_some() {
             return Some(PersonsDialog::ClaudeLimitMenu);
         }
@@ -1734,6 +1739,7 @@ impl PersonsDialog {
         match state {
             AgentState::WaitingApproval(b) if b.tool.as_deref() == Some(crate::harness::TRUST_TOOL) => Some(PersonsDialog::Trust { folder: b.command.clone() }),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(crate::harness::TRUST_TOOL) => Some(PersonsDialog::Trust { folder: None }),
+            AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CLAUDE_AUTO_CHECK_DIALOG) => Some(PersonsDialog::ClaudeAutoCheck),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::FULL_PERMISSIONS_DIALOG) => Some(PersonsDialog::FullPermissions),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CODEX_OPEN_ELSEWHERE_DIALOG) => Some(PersonsDialog::CodexOpenElsewhere),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CODEX_HOOKS_REVIEW_DIALOG) => Some(PersonsDialog::CodexHooksReview),
@@ -1751,6 +1757,7 @@ impl PersonsDialog {
         match self {
             PersonsDialog::Trust { folder: Some(folder) } if !folder.is_empty() => format!("its harness's question whether to trust {folder}"),
             PersonsDialog::Trust { .. } => "its harness's question whether to trust a folder".into(),
+            PersonsDialog::ClaudeAutoCheck => "Claude Code's warning that auto mode can't check actions".into(),
             PersonsDialog::FullPermissions => "Claude Code's warning before it runs with Full Permissions".into(),
             PersonsDialog::CodexOpenElsewhere => "Codex's screen saying its conversation is open in another app".into(),
             PersonsDialog::CodexHooksReview => "Codex's review of hooks new or changed".into(),
@@ -29532,6 +29539,41 @@ exec cat > "$PWD/keys""#;
         assert_eq!(third.join().unwrap(), None, "the hook answered a box answered from its card");
         assert!(view().auto_answer.is_none());
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
+    }
+
+    #[test]
+    fn claudes_missing_auto_check_waits_for_a_person_without_pressing_a_key() {
+        let dialog = std::fs::read_to_string(format!("{}/../agent-screen/tests/fixtures/claude-2.1.358-auto-check.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let (first, _) = crate::harness::classify_screen(CliKind::Claude, &dialog, &AgentState::Working);
+        assert!(matches!(&first, AgentState::WaitingQuestion(q) if q.dialog.is_some() && q.prompt.contains("Auto mode can't check actions")), "{first:?}");
+        // On a short terminal the explanation and keys can extend below the last row.
+        let short = dialog.lines().take(5).collect::<Vec<_>>().join("\n").replace("this session", "this\n  session");
+        assert_eq!(crate::harness::classify_screen(CliKind::Claude, &short, &first).0, first);
+        let later = format!("● Claude showed this warning:\n{dialog}\n{CLAUDE_IDLE}");
+        assert_eq!(crate::harness::classify_screen(CliKind::Claude, &later, &first).0, AgentState::Idle);
+
+        let (eng, dir) = test_engine();
+        let policy = olo_armada_proto::AgentPolicy { auto_approve: true, auto_approve_after_secs: 1, ..Default::default() };
+        let work = with_fake_claude(&eng, &dir, SHOWS, policy, Vec::new());
+        eng.hold_clock();
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "site".into(), handle: "b-1".into() }).ok);
+        let state = || eng.db.get_agent("site", "b-1").unwrap().state;
+        show(&work, 0, dialog.trim_end());
+        until("Claude's safety check", WATCH_HANG_GUARD_SECS, &|| matches!(state(), AgentState::WaitingQuestion(_)));
+        let AgentState::WaitingQuestion(q) = state() else { panic!("question disappeared") };
+        let lead = agent_caller(&eng, "site", "lead");
+        for request in [
+            Request::SendKey { tree_id: "site".into(), handle: "b-1".into(), key: "enter".into() },
+            Request::AnswerQuestion { tree_id: "site".into(), handle: "b-1".into(), question_id: q.question_id.clone(), answer: "1".into() },
+        ] {
+            let reply = ask(&eng, &lead, request);
+            assert_eq!(reply.error_code.as_deref(), Some("persons_dialog"), "{:?}", reply.error);
+        }
+        eng.turn_clock(10_000);
+        watch_starts(&eng, 2);
+        assert_eq!(state(), AgentState::WaitingQuestion(q));
+        assert_eq!(std::fs::read_to_string(work.join("keys")).unwrap(), "");
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false }).ok);
     }
 
     /// Auto Approve leaves Codex's Command Center for a person.

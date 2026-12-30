@@ -11666,6 +11666,7 @@ fn account_hold_line(hold: &olo_armada_proto::AccountHold) -> String {
 fn question_label(dialog: &str) -> Option<&'static str> {
     Some(match dialog {
         olo_armada_proto::FOLDER_TRUST_TOOL => olo_kit::tr!("Asks to trust its folder"),
+        olo_armada_proto::CLAUDE_AUTO_CHECK_DIALOG => olo_kit::tr!("Answer in Terminal"),
         olo_armada_proto::FULL_PERMISSIONS_DIALOG => olo_kit::tr!("Asks to accept Full Permissions"),
         olo_armada_proto::CODEX_OPEN_ELSEWHERE_DIALOG => olo_kit::tr!("Open in another app: press R"),
         olo_armada_proto::CODEX_HOOKS_REVIEW_DIALOG => olo_kit::tr!("Asks to review new hooks"),
