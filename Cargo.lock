@@ -10731,6 +10731,7 @@ dependencies = [
  "olo-kit",
  "olo-preview",
  "olo-system",
+ "olo-video",
  "olo-xdg",
  "serde",
  "serde_json",

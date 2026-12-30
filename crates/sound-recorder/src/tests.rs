@@ -27,6 +27,45 @@ fn stereo(path: &Path) {
 }
 
 #[test]
+fn an_opus_file_in_the_library_opens_as_editable_audio() {
+    use olo_video::opus::{FRAME, OggOpus, PRE_SKIP, RATE};
+
+    let _lint = lint::Lint::new();
+    let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+    let folder = dir.path().to_owned();
+    // A brief pulse with room for the encoder delay in the last packet.
+    let mut samples = [0.0; 4 * FRAME - PRE_SKIP as usize];
+    samples[FRAME..FRAME + 96].fill(0.5);
+    let mut opus = OggOpus::new(fs::File::create(folder.join("pulse.opus")).unwrap(), 24_000).unwrap();
+    opus.push(&samples).unwrap();
+    opus.finish().unwrap();
+
+    let window = olo_kit::open_window(WindowOptions::new("Sound Recorder", 895., 570.), move |cx| {
+        let mut editor = Workspace::new(cx);
+        editor.configure("linear:library", cx);
+        editor.refresh_library(folder, cx);
+        editor
+    });
+    lint::until_drawn(&window, "the scanned recordings", |w, _| w.idle());
+    let row = drawn(&window, |cx| agent::tree(cx).nodes.into_iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with("pulse.opus")))).expect("Opus recording in Library");
+    let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
+    drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(DRAWN_GUARD).unwrap();
+    assert!(drawn(&window, |cx| cx.command("open-recording")));
+    lint::until_drawn(&window, "the opened Opus recording", |w, _| w.idle());
+    let input = drawn(&window, |cx| {
+        cx.update_main_view(|w: &mut Workspace, _| {
+            let doc = w.doc.as_ref().expect("the library recording opened");
+            Mix::of(doc).input(doc.edit.frames.clone())
+        })
+        .unwrap()
+    });
+    window.close();
+    let pcm = WavReader::new(input.open().unwrap().0).unwrap();
+    assert_eq!((pcm.spec().channels, pcm.spec().sample_rate), (1, RATE));
+    assert!(pcm.into_samples::<f32>().any(|sample| sample.unwrap().abs() > 0.01), "the pulse was lost");
+}
+
+#[test]
 fn a_backward_drag_previews_and_saves_the_same_stereo_frames() {
     let _lint = lint::Lint::new();
     let dir = tempfile::tempdir_in("/var/tmp").unwrap();

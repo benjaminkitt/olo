@@ -33,7 +33,7 @@ use super::{
 };
 
 const FORMATS: &[&str] = &["wav", "flac", "mp3", "aac", "m4a", "ogg"];
-const AUDIO: &[&str] = &["wav", "wave", "flac", "mp3", "aac", "m4a", "ogg", "oga"];
+const AUDIO: &[&str] = &["wav", "wave", "flac", "mp3", "aac", "m4a", "ogg", "oga", "opus"];
 const CLIP_LIMIT: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
