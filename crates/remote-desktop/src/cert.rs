@@ -35,12 +35,7 @@ fn files(dir: &Path) -> (PathBuf, PathBuf) {
 /// there and can't be read or isn't a certificate or a key.
 pub fn load_or_make(dir: &Path) -> Result<Identity, String> {
     let (cert_path, key_path) = files(dir);
-    let read = |path: &Path| match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(zeroize::Zeroizing::new(text))),
-        // A dangling link still belongs to the installation.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && matches!(path.symlink_metadata(), Err(m) if m.kind() == std::io::ErrorKind::NotFound) => Ok(None),
-        Err(e) => Err(format!("{}: {e}", path.display())),
-    };
+    let read = |path: &Path| olo_system::remote_desktop::read_identity_file(path).map_err(|e| format!("{}: {e}", path.display()));
     let certificate = |pem: &str| CertificateDer::from_pem_slice(pem.as_bytes()).map_err(|e| format!("the certificate can't be read: {e}"));
     let private_key = |pem: &str| rcgen::KeyPair::from_pem(pem).map_err(|e| format!("the certificate's key can't be read: {e}"));
     let (cert, key) = match (read(&cert_path)?, read(&key_path)?) {
@@ -111,6 +106,33 @@ mod test_dir;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_pipes_never_delay_startup_or_trigger_repair() {
+        use std::{os::unix::fs::FileTypeExt as _, sync::mpsc, time::Duration};
+
+        for (kept, missing) in [("cert.pem", "key.pem"), ("key.pem", "cert.pem")] {
+            let dir = test_dir::new("remote-pipe-");
+            let root = dir.path().to_owned();
+            let path = root.join(kept);
+            let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: The path is NUL-terminated and belongs to this test.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            // Leave a writer connected without sending anything. Dropping
+            // it releases even a reader that mistakenly opened the pipe.
+            let held = std::fs::File::options().read(true).write(true).open(&path).unwrap();
+            let (send, reply) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                let _ = send.send(load_or_make(&root).is_err());
+            });
+            let refused = reply.recv_timeout(Duration::from_secs(3));
+            drop(held);
+            assert!(refused.expect("Remote Desktop waited on an identity pipe"));
+            worker.join().unwrap();
+            assert!(path.symlink_metadata().unwrap().file_type().is_fifo());
+            assert!(!dir.path().join(missing).try_exists().unwrap());
+        }
+    }
 
     #[test]
     fn a_missing_partner_does_not_replace_a_damaged_certificate_or_key() {

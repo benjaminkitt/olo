@@ -21009,8 +21009,12 @@ certificate would change the fingerprint every device saved.
   be read from the keyring, or by the unit from the file written for
   it, or the certificate can't be read: `CantStart`),
   can't listen on an address, waiting for a network, or listening, in
-  that order. A certificate or key that can't be read is reported, not
-  made again; only one that isn't there is made.
+  that order. Remote Desktop creates the pair if a file is missing
+  and any file left in place parses correctly. The listener and
+  Preferences accept regular PEM files of up to 32 MiB each. A link
+  to a regular file works. A broken link, a pipe, an oversized file
+  or a file that changes during the read stays in place. The service
+  reports the error and Preferences omits the unreadable fingerprint.
 - **Signing in.** TLS with its own RSA certificate, then NLA
   (CredSSP) and nothing else: a client that offers TLS alone is turned
   away before anything is drawn. The account's user name and the

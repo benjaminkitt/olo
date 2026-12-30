@@ -359,16 +359,11 @@ impl Reading {
         // newer than what it listens with, after a restore.)
         let (fingerprint, certificate) = match &published.fingerprint {
             Some(print) => (Some(print.clone()), true),
-            None => {
-                let path = cert_path();
-                match std::fs::read_to_string(&path) {
-                    Ok(pem) => (fingerprint_of(&pem), true),
-                    Err(e) => {
-                        let missing = e.kind() == std::io::ErrorKind::NotFound && matches!(path.symlink_metadata(), Err(m) if m.kind() == std::io::ErrorKind::NotFound);
-                        (None, !missing)
-                    }
-                }
-            }
+            None => match olo_system::remote_desktop::read_identity_file(&cert_path()) {
+                Ok(Some(pem)) => (fingerprint_of(&pem), true),
+                Ok(None) => (None, false),
+                Err(_) => (None, true),
+            },
         };
         let user = olo_system::auth::current_user().unwrap_or_default();
         let me = if published.user.is_empty() { user.clone() } else { published.user.clone() };
@@ -1838,6 +1833,14 @@ mod tests {
             if !reading.certificate || reading.fingerprint.is_some() {
                 failures.push(problem);
             }
+        }
+        // A restored file may start with a complete certificate but
+        // have far more data than the identity reader can accept.
+        std::fs::write(&target, format!("{start}-----END CERTIFICATE-----\n")).unwrap();
+        std::fs::File::options().write(true).open(&target).unwrap().set_len(olo_system::remote_desktop::MAX_IDENTITY_BYTES + 1).unwrap();
+        let reading = Reading::now();
+        if !reading.certificate || reading.fingerprint.is_some() {
+            failures.push("oversized file");
         }
         std::fs::remove_file(target).unwrap();
         let reading = Reading::now();
