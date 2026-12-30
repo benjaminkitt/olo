@@ -20806,9 +20806,11 @@ spaces when another filter changes. Four tests, each failing on main
   with `FOUND ARMADA:`. What his word does not cover stays his:
   anything that widens what an agent may see or do, anything that
   deletes what a host keeps, pushes, releases, the live daemon.
-  - [ ] A newer host no longer gets an update offer from an older app.
-    Keep the request for a person to be able to choose a downgrade
-    explicitly. Set Up should otherwise leave the newer daemon in place.
+  - [x] An older app directs the person to update the app first.
+    Set Up warns before replacing a newer daemon. It keeps newer
+    versions of the helper, Token Manager and Agent Screens.
+  - [ ] Request a separate choice to downgrade the daemon. Without
+    that choice, Set Up should keep the newer daemon.
   - [ ] `oa board` has no "done" (`oa board move TREE ID done` is
     refused; the lead removed the line): `oa board done`, a short
     "Done today", and the sections by the words the app shows.
@@ -20847,11 +20849,19 @@ spaces when another filter changes. Four tests, each failing on main
     The skill now explains `oa slot exec`, project limits with
     `oa slot set NAME PLACES --tree TREE` and how to list the
     holders and waiters.
-  - [ ] `oa watch` prints a cursor and event count. It defaults to
-    100 events per page and accepts `--limit`. Say whether another
-    page is available. Check the window that stays on screen after
-    its drawing thread panics and the terminal that jumps when
-    a banner changes its height.
+  - [x] Interface Kit removes a window whose drawing thread panics.
+    The other windows keep working. When the last one closes, the
+    program exits (`b1a592971`).
+  - [x] `oa watch` refuses incomplete filters and unexpected arguments
+    before contacting the daemon. A typo such as `--kind=agent_idle`
+    cannot make `--auto-ack` advance the role’s cursor through an
+    unfiltered page. Use `--kind agent_idle`.
+  - [ ] Request a signal when another page of `oa watch` events is
+    available. It reports a cursor and event count. The default
+    limit is 100 events and `--limit N` changes it.
+  - [ ] Check which banners still make an agent’s terminal jump.
+    Compare the visible rows and the sizes sent to the terminal
+    when a banner appears and when it clears.
   - [x] Keep the account's proxy settings when Token Manager is
     off for an agent. Claude Code accepts a per-run override for
     inline settings, including with `--bare`. If its final
@@ -21147,10 +21157,11 @@ spaces when another filter changes. Four tests, each failing on main
     checks passed with and without Auto Approve.
   - [x] When a held approval box changes width, Armada shows
     the redrawn request immediately and keeps its countdown.
-  - [ ] Check whether Claude Code can hold two permission hooks
-    at once (`two-held`). If so, check whether stopping one
-    suppresses the other prompt or leaves its countdown over a
-    different command.
+  - [x] Claude Code 2.1.340 asked about two commands in one message
+    one at a time. The second request waited for the first answer
+    (`armada-live two-held`, 2026-12-09).
+  - [ ] If a version holds two requests at once, check that stopping
+    one leaves the other prompt and its own countdown visible.
   - [x] Rex and Armada draw Claude Code’s dashed box lines
     at the same height as solid lines. The renderer checks the
     box-drawing characters at all three scales.
@@ -21507,11 +21518,12 @@ spaces when another filter changes. Four tests, each failing on main
   - [ ] **Start `oa watch` at the newest events.** Add
     `oa watch TREE --last N` so a caller can see the latest pin
     presses without finding a cursor. Filtering by kind already works.
-  - [ ] **A pin's maker can't see its pin.** An agent sets a view and
-    never sees how it draws; the lead ran a headless app on a scratch
-    daemon to find a table cut to "Harness u…" and a button out of
-    its box. Wanted: `oa pin lint` (what will be cut, at one, two and
-    three columns), in ARMADA-HOST-3.
+  - [x] `oa pin look TREE NAME` shows the author what was cut.
+    With a connected app it can return a picture at the narrowest
+    column width and another at the current width when it differs
+    enough. The size warnings also work offline (`59655ece3`).
+  - [ ] Request a check of one, two and three columns in a single
+    `oa pin lint` command.
   - [x] **The December 8 push.** Release `v2026.12.08` includes
     `49ed44b84` and the three fixes to `tools/dev/rest-check`.
     Each run reserves its own desktop, reads that desktop’s widgets
@@ -21651,13 +21663,11 @@ spaces when another filter changes. Four tests, each failing on main
     shared, not a copy; Stop is a person's alone; A1's No is "No with
     words", the typed line saying it was Auto Approve's answer with
     nobody asked.
-  - [ ] **Olo's tests leave scratch folders in `/var/tmp`** (490 of
-    this account's there at 10:00 UTC on 2026-12-08, hours after Ben
-    emptied it: `olo-sync-test-PID…` 55, `olo-vault-test-PID…` 30,
-    `olo-screen-userns-test…` 10, `olo-pool-socket…`,
-    `olo-waiting-test…`). Each test removes what it made, on a failure
-    too (a guard dropped at its end), and makes it under the account's
-    temporary folder once ARMADA-HOST-15 B gives every run `~/tmp`.
+  - [x] The Passwords sync and vault tests, Agent Screens,
+    Notifications and the Token Manager socket test now clean up
+    their private temporary folders. The socket test waits for its
+    final save before cleanup (`e509a662c`, `59d49a47d`,
+    `aea0d62f2`, `6eec4017e`, `d8e43f859`).
   - **Where `main` is** (the lead, 2026-12-08): every builder works on
     a branch of its own (`host-1` in `~/src/olo`, `host-4` in
     `~/src/olo-b2`, `host-2` in `~/src/olo-b3`, `host-15` in
@@ -21871,12 +21881,11 @@ spaces when another filter changes. Four tests, each failing on main
     armada-core 114), the build, and the whole live suite, 41 passed, 0
     failed, 0 could not run (`1208-151600`; HOME as found but for
     its sessions).
-    **`COMMIT` sent 15:28.** Three small things go with its next round
-    (the fold over HOST-15 C): `TurnRecord::read_on` passes over a
-    short line lying across a look's end after a long one (modelled by
-    the lead: a `task_started` never read); a start asked again while
-    one waits puts back `starting` if it then fails; "2% CPU" beside a
-    start that waits.
+    **`COMMIT` sent 15:28.** The three C2 follow-ups landed in
+    `6f843601e`. Armada reads a short turn record split across two
+    reads after a long line. If a second start fails, the agent
+    returns to its state before the wait. The heading shows no CPU
+    figure while the agent waits to start.
     **`COMMITTED` `80e2cd67b` (its tree the one read and run); on
     `main` as `c3023afcf`, 15:30 UTC.** The others rebase over it at
     their next READY (`items/MAIN-after-C2.md`).
@@ -23323,8 +23332,13 @@ spaces when another filter changes. Four tests, each failing on main
     from Rex puts the Preferences tab over the first four menu
     titles in Rex. Decide whether to change that placement.
   - **Private end-to-end checks.** Use test keys to review the
-    Passwords question and a forwarded signature. Clone over SSH
-    and open a real Agent Screen from the private host. Exercise
+    Passwords question and a forwarded signature. The private
+    Git check cloned a repository from both SSH address formats
+    through a local stand-in. It verified the files, the origin
+    and the setup command. It also checked that Git left an
+    occupied folder alone and skipped setup after a failed
+    transfer. Still test Clone from Rex over a real SSH connection
+    and open an Agent Screen on the private host. Exercise
     agent settings whose hooks or status lines name a program
     missing on the destination. Check Token Manager during install,
     after a failed install and with an older version on the host.
@@ -31970,6 +31984,36 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Phone lost notifications and delayed incoming calls.**~~
+  Phone skips removed notifications in the queue. If Bluetooth
+  refuses a lookup, Phone can ask about the next call right away.
+  A reply that already started still has time to finish. Late
+  replies no longer advance another request. A missing app name
+  no longer hides later notifications from the same app. If
+  Messages reconnects while Phone waits for the name, the text
+  appears once. The checks used synthetic Bluetooth packets.
+- ~~**The startup chime could wait forever for the sound output.**~~
+  The output query keeps its deadline even if the sound server
+  sends a few bytes and stops or replies one byte at a time.
+  The missing chime on the CachyOS laptop still needs a check.
+- ~~**Armada could read a whole program to check Agent Screens
+  support.**~~ It now reads 64 KiB at a time and stops once it
+  finds the markers. The check also found a marker that crossed
+  a read boundary in a 64 MiB test file.
+- ~~**Armada kept checking for a missing desktop.**~~ A link at
+  `~/.local/bin` no longer keeps the watcher busy on a host
+  without an Olo version file.
+- ~~**Rex repository addresses.**~~ Rex keeps an explicit port with
+  the host when it checks a clone’s origin. A folder named `2234`
+  cannot stand in for port 2234. The check keeps the complete path,
+  including `@`, and recognizes SSH addresses with brackets around
+  an IPv6 host.
+- ~~**Terminal folders with a trailing space.**~~ When a shell reports
+  its folder in the title and changes the mouse pointer in the same
+  frame, Terminal keeps the space at the end of the folder name. A
+  private test reattached to the tab and distinguished `draft ` from
+  its sibling `draft`.
 
 - ~~**Armada asked for a second Agent Screens installation
   (PR #295).**~~ In `2fb5c30b7` and `0718879b0`, Armada and the

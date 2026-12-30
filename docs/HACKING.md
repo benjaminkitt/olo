@@ -64114,8 +64114,10 @@ in it is a fixture, a demo or a painted stand-in):
   `~/.local`. They need a nonempty version file and executable copies of
   `olo-screen`, `olo-session`, `olo-app-server` and
   `olo-chrome` in `bin`. The screen tool must support per-agent state.
-  `olo-screen-runtime` checks the shared paths. The daemon caches
-  its capability check by device, inode, length and modification
+  `olo-screen-runtime` checks the shared paths. Its `program_markers`
+  reads 64 KiB at a time and keeps enough bytes to recognize a marker
+  split between reads. It stops once it finds all the markers. The
+  daemon caches the result by device, inode, length and modification
   and change times. A new version or a new installation can change
   the choice while an Agent Screens window stays open.
 
