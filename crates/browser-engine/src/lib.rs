@@ -1,27 +1,28 @@
-//! The kit sends commands to a worker that hosts the Ladybird UI adapter.
-//! No Ladybird library or build tool is needed to open the Start Page.
+//! The kit sends commands to a worker that hosts the selected engine.
+//! The Start Page opens without loading an engine.
+mod backend;
 mod host;
 pub mod package;
 mod private;
 mod transport;
 mod wire;
 
+pub use backend::Backend;
 pub use host::serve;
 use serde::{Deserialize, Serialize};
 use std::{os::fd::OwnedFd, path::PathBuf};
-pub use transport::{Engine, Lease, Verification};
+pub use transport::{Engine, Failure, Lease, Verification};
 
 pub const MAX_UPLOADS: usize = 128;
 pub const MAX_ADDRESS: usize = 8192;
 pub const MAX_SPELLING_GUESS: usize = 256;
 /// As many as the engine worker and its adapter take.
 pub const MAX_MODIFIERS: usize = 256;
-pub const VERSION: &str = "2026.50.2";
-const REVISION: &str = "d43b0f6e43e4be440db2fd6a34e4b9d38c64eaf4";
-const HUB_PROTOCOL: &str = "62929acd172c36d2e2c9fbe342594b1049064ade27141586c94c78015e0852dd";
 
 #[derive(Serialize, Deserialize)]
 pub struct Launch {
+    #[serde(default)]
+    pub backend: Backend,
     pub root: PathBuf,
     pub profile: PathBuf,
     pub private: bool,
@@ -31,9 +32,12 @@ pub struct Launch {
     pub dark: bool,
     /// The layouts the desktop reads, [`MAX_MODIFIERS`] at most.
     pub modifiers: Vec<u64>,
-    /// The GPU the desktop draws with, which the modifiers are for: its
-    /// DRM device number. Ladybird paints on it. With none it picks a
-    /// GPU itself, and prefers a discrete one.
+    /// Browser explicitly requests software when it cannot share GPU buffers.
+    /// Older callers supplied just the layouts, with none for software.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software: Option<bool>,
+    /// The compositor's DRM device number. Both engines can paint on this
+    /// device or fall back to software. Neither may guess a different GPU.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu: Option<u64>,
     pub memory_limit_mib: u32,
@@ -117,12 +121,19 @@ pub enum Action {
         related: Option<u64>,
         visible: bool,
         passwords: bool,
+        accounts: bool,
+        save_logins: bool,
         reading: u8,
         hz: f64,
         entries: Vec<HistoryEntry>,
         at: usize,
         #[serde(flatten)]
         viewport: Viewport,
+    },
+    AccountSettings {
+        passwords: bool,
+        accounts: bool,
+        save_logins: bool,
     },
     ForgetRelated {
         token: u64,
@@ -463,6 +474,9 @@ pub enum Change {
         hub: u32,
         gpu: bool,
     },
+    AppGpuPaintingChanged {
+        gpu_painting_enabled: bool,
+    },
     Error {
         message: String,
     },
@@ -696,7 +710,7 @@ pub enum Change {
     #[serde(skip)]
     Checking(u8),
     #[serde(skip)]
-    Lost(String),
+    Lost(Failure),
     #[serde(other)]
     Other,
 }

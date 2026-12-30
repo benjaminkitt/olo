@@ -145,10 +145,34 @@ describe the incidents in which they were used.
   click in one place within half a second if the control there has changed
   (`guards_clicks`). Stop becomes Reload in the same place, so the click
   can do nothing. Use `desk.ask(invoke="reload")`.
+- **Check Browser's GPU support before staging.** A private SDK that
+  drops `noarch` drops Fedora's Vulkan headers. CMake can finish with
+  DMA-BUF images disabled. Check the native cache and the packaged
+  adapter, then run [the presentation test](BROWSER.md#check-which-gpu-paints-a-page)
+  on a render node. A running GPU process alone says nothing about the
+  frame the desktop received.
+- **Test a canvas on the first load of a new GPU profile.** Hub can
+  answer its UI while probing the GPU. A script's first canvas draws
+  then arrive before its compositor exists and are lost. The Hub patch
+  dispatches the existing probe before taking requests. Reloading or
+  testing a profile that has saved SystemFacts can hide the bug.
+- **A Chromium DevTools reply can arrive during the call.** Install the
+  observer before making the request. Sleep Tab matches an early reply
+  on the next UI turn. Passwords enables Page events before creating
+  its isolated world. On navigation, returning focus from Address can
+  wake the *previous* field. Hold lookups until the new page commits.
+- **Keep Chromium's temporary socket path short.** Chromium adds
+  `org.chromium.Chromium.XXXXXX/SingletonSocket` to `TMPDIR`. Even
+  under a short test desktop path, a private profile can push that past
+  the Linux socket limit and abort the worker before Ready. Browser
+  starts it in its temporary directory and sets `TMPDIR` to
+  `/proc/self/cwd`. [backend-check](../tools/browser/backend-check)
+  waits for a request from the private page because its title stays
+  “Browser (Private)” and the window has no control tree.
 - **Keep the Browser window with the engine you staged.** A rebuild
   can replace `olo-browser` in the dev build while a long check is running.
   Browser compares its own executable to the signed manifest before
-  starting Hub. [The desktop driver](../tools/browser/desktop.py) starts
+  starting a worker. [The desktop driver](../tools/browser/desktop.py) starts
   `bin/olo-browser` from the set named by `OLO_BROWSER_ENGINE` and
   keeps the test desktop in its own directory under `TMPDIR`. Keep that
   set until the last test using it exits.

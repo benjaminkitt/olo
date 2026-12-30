@@ -1,6 +1,7 @@
 //! Profile names and the default live in one file. The original profile
 //! predates that file and keeps its directory even when the default changes.
 
+use olo_browser_engine::Backend;
 use olo_kit_base::store;
 use rustix::fs::{Mode, OFlags, open};
 use serde::{Deserialize, Serialize};
@@ -122,6 +123,14 @@ pub struct Folder {
 }
 
 impl Folder {
+    /// Both engines share Browser's library. Each keeps its own site data.
+    pub fn engine_profile(&self, backend: Backend) -> PathBuf {
+        self.root.join(match backend {
+            Backend::Ladybird => "Profile",
+            Backend::Chromium => "Chromium",
+        })
+    }
+
     /// Earlier releases followed links to a disk holding the desktop's
     /// Browser folder or cache. Only the original profile keeps that layout.
     pub fn may_be_linked(&self) -> bool {
@@ -240,13 +249,29 @@ impl Home {
         };
         let folder = Folder { id: id.clone(), root, screen: self.screen.clone(), _lease: lease };
         if !folder.may_be_linked() {
-            let engine = folder.root.join("Profile");
-            present(&engine, true)?;
-            for child in ["config", "data", "cache", "runtime"] {
-                present(&engine.join(child), true)?;
-            }
-            for file in ["Library.sqlite", "Library.sqlite-shm", "Library.sqlite-wal", "Library.sqlite-journal", "LightSites.json", "Profile/OloProfile", "Profile/data/Ladybird.db"] {
+            for file in ["Library.sqlite", "Library.sqlite-shm", "Library.sqlite-wal", "Library.sqlite-journal", "LightSites.json"] {
                 present(&folder.root.join(file), false)?;
+            }
+            let ladybird = folder.engine_profile(Backend::Ladybird);
+            if present(&ladybird, true)? {
+                for child in ["config", "data", "cache", "runtime"] {
+                    present(&ladybird.join(child), true)?;
+                }
+                present(&ladybird.join("OloProfile"), false)?;
+                present(&ladybird.join("data/Ladybird.db"), false)?;
+            }
+            let chromium = folder.engine_profile(Backend::Chromium);
+            if present(&chromium, true)? {
+                present(&chromium.join("OloProfile"), false)?;
+                present(&chromium.join("Local State"), false)?;
+                if present(&chromium.join("Default"), true)? {
+                    for child in ["Cache", "Network", "Local Storage", "Session Storage", "IndexedDB", "Service Worker"] {
+                        present(&chromium.join("Default").join(child), true)?;
+                    }
+                    for file in ["Preferences", "Cookies", "Network/Cookies"] {
+                        present(&chromium.join("Default").join(file), false)?;
+                    }
+                }
             }
         }
         Ok(folder)

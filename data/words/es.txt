@@ -33243,6 +33243,9 @@ Permitido una vez
 Ask to save or update passwords
 Preguntar si quiero guardar o actualizar contraseñas
 
+Ask when Browser opens
+Preguntar al abrir Browser
+
 Audio
 Audio
 
@@ -33291,8 +33294,8 @@ Browser (privado)
 Browser Task Manager
 Administrador de tareas de Browser
 
-Browser and Ladybird update together.
-Browser y Ladybird se actualizan juntos.
+Browser and {} update together.
+Browser y {} se actualizan juntos.
 
 Browser and services
 Browser y servicios
@@ -33336,6 +33339,9 @@ No se encontró «{}»
 Browser couldn’t clear all site data.
 Browser no ha podido borrar todos los datos del sitio.
 
+Browser couldn’t find {}. Choose another engine in Browser Preferences, then restart Browser.
+Browser no ha encontrado {}. Elige otro motor en las preferencias de Browser y reinicia la aplicación.
+
 Browser couldn’t open the selected files.
 Browser no pudo abrir los archivos seleccionados.
 
@@ -33345,14 +33351,20 @@ Browser no pudo crear un PDF de esta página.
 Browser couldn’t read the document tree.
 Browser no pudo leer el árbol del documento.
 
-Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
-Browser no pudo verificar Ladybird. Reinstala Browser y vuelve a comprobarlo.
+Browser couldn’t save your choice. Try again.
+Browser no ha podido guardar tu elección. Vuelve a intentarlo.
+
+Browser couldn’t verify {}. Reinstall Browser, then check again.
+Browser no ha podido verificar {}. Reinstala Browser y vuelve a comprobarlo.
 
 Browser couldn’t verify the site’s certificate.
 Browser no pudo verificar el certificado del sitio.
 
 Browser doesn’t trust the issuer of this certificate.
 Browser no confía en el emisor de este certificado.
+
+Browser engine
+Motor del navegador
 
 Browser enforces post-quantum TLS key exchange
 El navegador exige el intercambio de claves TLS poscuántico
@@ -33375,14 +33387,20 @@ Una política del navegador desactiva el intercambio de claves TLS poscuántico
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Browser vuelve a cargar estas páginas cuando regresas. Si queda poca memoria, puede liberar antes la de las pestañas en reposo.
 
-Browser sends what you type to this provider only when you choose Search.
-Browser solo envía lo que escribes a este proveedor cuando eliges “Buscar”.
+Press Enter to search with this provider. Browser keeps your typing private until you search.
+Pulsa Intro para usar este buscador. Browser solo envía lo que escribes cuando haces una búsqueda.
 
 Browser will forget your visits when you close the last private window. Files you save will stay.
 Browser olvidará tus visitas cuando cierres la última ventana privada. Los archivos que guardes se conservarán.
 
+Browser will remember your choice. You can change it in Preferences under Browser.
+Browser recordará tu elección. Puedes cambiarla en el apartado «Browser» de Preferencias.
+
 Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
 Browser borrará las cookies y los datos guardados de este sitio y su contenido incrustado. Es posible que se cierre tu sesión.
+
+Browser will remove cookies and stored data for this site. You may be signed out.
+Browser borrará las cookies y los datos guardados de este sitio. Es posible que se cierre tu sesión.
 
 Browser will remove your recent pages and history suggestions. Bookmarks will stay.
 Browser borrará las páginas recientes y las sugerencias del historial. Conservará los marcadores.
@@ -33414,6 +33432,9 @@ Elegir archivos
 Choose Search to send these words to the search provider.
 Elige “Buscar” para enviar estas palabras al buscador.
 
+Choose a browser engine
+Elige un motor de navegador
+
 Choose a passkey in Passwords to sign in.
 Elige una llave de acceso en Passwords para iniciar sesión.
 
@@ -33443,6 +33464,9 @@ Elige la cuenta que quieras usar.
 
 Choose up to {} files at a time.
 Elige hasta {} archivos a la vez.
+
+Chromium
+Chromium
 
 Clear Data
 Borrar datos
@@ -33485,6 +33509,9 @@ Completada
 
 Compositor
 Compositor
+
+Compositor GPU
+GPU del compositor
 
 Computed value
 Valor calculado
@@ -33621,6 +33648,9 @@ Liberar memoria tras 20 minutos en segundo plano
 From your last session
 De tu última sesión
 
+GPU unavailable. Using software rendering.
+La GPU no está disponible. Se usa el renderizado por software.
+
 Generate Password
 Generar contraseña
 
@@ -33638,6 +33668,9 @@ HTTPS, Mail, Calendario y actualizaciones (TLS 1.3)
 
 Handles
 Identificadores
+
+Hardware acceleration
+Aceleración por hardware
 
 Hidden for {} min
 Oculta hace {} min
@@ -33665,6 +33698,9 @@ Incluye los procesos de renderizado compartidos con otras pestañas.
 
 Keep Awake
 Mantener activa
+
+Ladybird
+Ladybird
 
 Large Text
 Texto grande
@@ -33906,6 +33942,9 @@ Página protegida
 Put tabs to sleep after
 Poner en reposo después de
 
+Quit and reopen Browser to switch engines. Each engine keeps its own cookies and site data.
+Para cambiar de motor, cierra Browser y vuelve a abrirlo. Cada motor conserva sus propias cookies y datos de sitios web.
+
 RSS
 RSS
 
@@ -34005,6 +34044,9 @@ Se guardó el PDF.
 Saved the PDF. Viewer couldn’t open it. {}
 Se guardó el PDF. Viewer no pudo abrirlo. {}
 
+Saving your choice…
+Guardando tu elección…
+
 Scan the code with your phone or touch your security key.
 Escanea el código con tu teléfono o toca tu llave de seguridad.
 
@@ -34085,6 +34127,9 @@ Sitios sin cambios
 
 Sleep Tab
 Poner pestaña en reposo
+
+Software rendering
+Renderizado por software
 
 Start Page
 Página de inicio
@@ -34192,6 +34237,9 @@ Este equipo admite hasta {} por página. Se aplica ese límite.
 This connection is not encrypted.
 Esta conexión no está cifrada.
 
+This copy of Browser doesn’t include {}.
+Esta copia de Browser no incluye {}.
+
 This library needs a newer version of Browser.
 Esta biblioteca necesita una versión más reciente de Browser.
 
@@ -34225,8 +34273,8 @@ Activar en este sitio
 Turn on Bluetooth to use a phone, or touch your security key.
 Activa Bluetooth para usar un teléfono o toca tu llave de seguridad.
 
-Type an address above. Choose Search to send words to the web.
-Escribe una dirección arriba. Elige “Buscar” para buscar en la web.
+Type an address or search terms above, then press Enter.
+Escribe arriba una dirección o lo que quieras buscar y pulsa Intro.
 
 Under 1 MiB
 Menos de 1 MiB
@@ -34291,6 +34339,9 @@ Advertencia
 Web Inspector
 Inspector web
 
+Web Pages
+Páginas web
+
 Whole browser
 Todo el navegador
 
@@ -34299,6 +34350,9 @@ Podrías perder los cambios que hiciste en esta página.
 
 You stopped this page.
 Has detenido esta página.
+
+{} stopped ({}).
+{} se ha detenido ({}).
 
 {n} nodes
 one: {n} nodo

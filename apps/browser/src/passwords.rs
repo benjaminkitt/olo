@@ -449,6 +449,9 @@ impl Browser {
             && !self.profile.agent
             && !self.profile.private
             && !self.editing
+            // Address can return focus to the old field while the next
+            // page is loading. Discard both lookups and pending replies.
+            && self.tab().pending_url.is_none()
             && !self.finding
             && self.tab().login.field.as_ref().is_some_and(|f| f.origin == self.tab().origin() && (!suggested || f.purpose != UNLABELLED || f.learned(self)))
     }

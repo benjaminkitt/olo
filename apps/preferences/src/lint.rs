@@ -217,6 +217,9 @@ fn an_empty_app_rules_table_can_highlight_both_settings_by_their_headings() {
     let (w, h) = panel.design();
     let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, settings, cx));
     click(&window, "Tab", "App Rules");
+    // The tab click can arrive while the fitted window still shows
+    // Layout's offscreen controls. Wait for the new page to settle.
+    olo_kit::lint::settle(&window);
     for name in ["Always float", "Open on"] {
         let shown = olo_kit::words::tr(name);
         assert!(

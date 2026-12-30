@@ -32911,6 +32911,9 @@ Allowed once
 Ask to save or update passwords
 비밀번호를 저장하거나 업데이트할지 묻기
 
+Ask when Browser opens
+Browser를 열 때 묻기
+
 Audio
 오디오
 
@@ -32959,8 +32962,8 @@ Browser(비공개)
 Browser Task Manager
 Browser 작업 관리자
 
-Browser and Ladybird update together.
-Browser와 Ladybird는 함께 업데이트됩니다.
+Browser and {} update together.
+Browser와 {} 엔진은 함께 업데이트됩니다.
 
 Browser and services
 Browser 및 서비스
@@ -33004,6 +33007,9 @@ Browser에서 페이지를 열 수 없습니다.
 Browser couldn’t clear all site data.
 Browser가 일부 사이트 데이터를 지우지 못했습니다.
 
+Browser couldn’t find {}. Choose another engine in Browser Preferences, then restart Browser.
+Browser에서 {} 엔진을 찾을 수 없습니다. Browser 환경설정에서 다른 엔진을 선택한 후 Browser를 다시 시작하세요.
+
 Browser couldn’t open the selected files.
 Browser에서 선택한 파일을 열 수 없습니다.
 
@@ -33013,14 +33019,20 @@ Browser에서 이 페이지의 PDF를 만들 수 없습니다.
 Browser couldn’t read the document tree.
 Browser에서 문서 트리를 읽을 수 없습니다.
 
-Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
-Browser에서 Ladybird를 확인할 수 없습니다. Browser를 다시 설치한 후 다시 확인하세요.
+Browser couldn’t save your choice. Try again.
+Browser가 선택 사항을 저장하지 못했습니다. 다시 시도하세요.
+
+Browser couldn’t verify {}. Reinstall Browser, then check again.
+Browser에서 {} 엔진을 검증할 수 없습니다. Browser를 다시 설치한 후 다시 확인하세요.
 
 Browser couldn’t verify the site’s certificate.
 Browser가 사이트의 인증서를 확인할 수 없습니다.
 
 Browser doesn’t trust the issuer of this certificate.
 Browser가 이 인증서의 발급자를 신뢰하지 않습니다.
+
+Browser engine
+브라우저 엔진
 
 Browser enforces post-quantum TLS key exchange
 브라우저가 양자 내성 TLS 키 교환을 필수로 사용합니다
@@ -33043,14 +33055,20 @@ Browser policy disables post-quantum TLS key exchange
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 탭으로 돌아오면 Browser에서 페이지를 다시 불러옵니다. 메모리가 부족하면 절전 중인 탭의 메모리를 더 빨리 확보할 수 있습니다.
 
-Browser sends what you type to this provider only when you choose Search.
-검색을 선택할 때만 Browser에서 입력한 내용을 이 검색 제공업체로 보냅니다.
+Press Enter to search with this provider. Browser keeps your typing private until you search.
+이 검색 제공업체로 검색하려면 Enter 키를 누르세요. Browser는 검색할 때만 입력한 내용을 보냅니다.
 
 Browser will forget your visits when you close the last private window. Files you save will stay.
 마지막 비공개 창을 닫으면 Browser에서 방문 기록을 지웁니다. 저장한 파일은 남습니다.
 
+Browser will remember your choice. You can change it in Preferences under Browser.
+Browser는 사용자가 선택한 엔진을 기억합니다. 환경설정의 ‘Browser’ 항목에서 변경할 수 있습니다.
+
 Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
 Browser가 이 사이트와 삽입된 콘텐츠의 쿠키 및 저장된 데이터를 삭제합니다. 로그아웃될 수 있습니다.
+
+Browser will remove cookies and stored data for this site. You may be signed out.
+Browser가 이 사이트의 쿠키와 저장된 데이터를 삭제합니다. 로그아웃될 수 있습니다.
 
 Browser will remove your recent pages and history suggestions. Bookmarks will stay.
 Browser에서 최근 페이지와 방문 기록 추천을 삭제합니다. 북마크는 남습니다.
@@ -33082,6 +33100,9 @@ Choose Files
 Choose Search to send these words to the search provider.
 입력한 단어를 검색 제공업체로 보내려면 검색을 선택하세요.
 
+Choose a browser engine
+브라우저 엔진 선택
+
 Choose a passkey in Passwords to sign in.
 로그인하려면 Passwords에서 패스키를 선택하세요.
 
@@ -33111,6 +33132,9 @@ Choose the account you want to use.
 
 Choose up to {} files at a time.
 한 번에 파일을 최대 {}개까지 선택하세요.
+
+Chromium
+Chromium
 
 Clear Data
 데이터 지우기
@@ -33153,6 +33177,9 @@ Complete
 
 Compositor
 컴포지터
+
+Compositor GPU
+컴포지터 GPU 사용
 
 Computed value
 계산된 값
@@ -33289,6 +33316,9 @@ Free memory after 20 minutes in the background
 From your last session
 지난 세션
 
+GPU unavailable. Using software rendering.
+GPU를 사용할 수 없어 소프트웨어로 렌더링합니다.
+
 Generate Password
 비밀번호 생성
 
@@ -33306,6 +33336,9 @@ HTTPS, Mail, 캘린더 및 업데이트(TLS 1.3)
 
 Handles
 핸들
+
+Hardware acceleration
+하드웨어 가속
 
 Hidden for {} min
 숨긴 지 {}분
@@ -33333,6 +33366,9 @@ Includes renderers shared with other tabs.
 
 Keep Awake
 절전 방지
+
+Ladybird
+Ladybird
 
 Large Text
 큰 글자
@@ -33574,6 +33610,9 @@ Protected page
 Put tabs to sleep after
 탭 절전 시작 시간
 
+Quit and reopen Browser to switch engines. Each engine keeps its own cookies and site data.
+엔진을 바꾸려면 Browser를 종료한 후 다시 여세요. 엔진마다 쿠키와 사이트 데이터를 따로 저장합니다.
+
 RSS
 RSS
 
@@ -33673,6 +33712,9 @@ PDF를 저장했습니다.
 Saved the PDF. Viewer couldn’t open it. {}
 PDF를 저장했지만 Viewer에서 열 수 없습니다. {}
 
+Saving your choice…
+선택 사항 저장 중…
+
 Scan the code with your phone or touch your security key.
 휴대전화로 코드를 스캔하거나 보안 키를 터치하세요.
 
@@ -33753,6 +33795,9 @@ Sites left as they are
 
 Sleep Tab
 탭 절전 모드
+
+Software rendering
+소프트웨어 렌더링
 
 Start Page
 시작 페이지
@@ -33859,6 +33904,9 @@ This computer allows {} per page, so that is the limit.
 This connection is not encrypted.
 이 연결은 암호화되지 않았습니다.
 
+This copy of Browser doesn’t include {}.
+현재 설치된 Browser에는 {} 엔진이 포함되어 있지 않습니다.
+
 This library needs a newer version of Browser.
 이 라이브러리를 사용하려면 더 최신 버전의 Browser가 필요합니다.
 
@@ -33892,8 +33940,8 @@ Turn On for This Site
 Turn on Bluetooth to use a phone, or touch your security key.
 휴대전화를 사용하려면 Bluetooth를 켜세요. 보안 키를 사용하려면 키를 터치하세요.
 
-Type an address above. Choose Search to send words to the web.
-위에 주소를 입력하세요. 입력한 단어를 웹으로 보내려면 검색을 선택하세요.
+Type an address or search terms above, then press Enter.
+위에 주소나 검색어를 입력한 후 Enter 키를 누르세요.
 
 Under 1 MiB
 1 MiB 미만
@@ -33958,6 +34006,9 @@ Warning
 Web Inspector
 웹 검사기
 
+Web Pages
+웹 페이지
+
 Whole browser
 브라우저 전체
 
@@ -33966,6 +34017,9 @@ You may lose changes you made on this page.
 
 You stopped this page.
 이 페이지를 중지했습니다.
+
+{} stopped ({}).
+{} 엔진이 중지되었습니다({}).
 
 {n} nodes
 other: 노드 {n}개

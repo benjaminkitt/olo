@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Build the Chromium adapter and helper in OLO_CHROMIUM_WORK, then stage a new component."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from urllib.parse import quote
+from urllib.request import urlopen
+
+HERE = Path(__file__).resolve().parent
+CEF = "158.0.7+g8900448+chromium-158.0.8127.108"
+PROTOCOL = "olo-chromium-v2"
+# Check the downloaded archive and the extracted files separately. The latter
+# include the wrapper sources and headers reused by incremental builds.
+SDK = {
+    "x86_64": ("linux64",
+               "660cb52d5e8436c417173f503ef0ad0ebbb68bac2bd95da28665da672d2d6ff8",
+               "c3aa50556d89329a2d4d56957882381390026a320ff1d5fc58c895226b798730"),
+    "aarch64": ("linuxarm64",
+                "becf50f97fd538018ef78ff1e33b6dd9e722b2fcb2f36456a065bed683e1b5e1",
+                "409b619effb2f2cd96124e46cc49c1d2125d929b63db35a04eb3e8992e03478f"),
+}
+JSON_VERSION = "3.12.0"
+JSON_HEADER = "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
+JSON_LICENSE = "46a65cffd1ea955132d95a8dd921640714a8d6b537d2e4e482d31145ae95b603"
+MANIFEST = "Chromium.json"
+LIB = Path("lib/chromium")
+FONT_CONFIG = Path("olo-fonts.conf")
+PASSKEYS = [Path("passkeys") / name for name in ("manifest.json", "index.html", "passkeys.js")]
+LICENSES = Path("share/licenses")
+PROGRAMS = ("libolo-chromium.so", "olo-cef")
+# CEF 158 includes ANGLE in libcef. The adapter uses the system graphics
+# libraries so the computer's EGL vendor and DRM driver stay together.
+SYSTEM = {"libdrm.so.2", "libgbm.so.1", "libEGL.so.1", "libGLESv2.so.2", "libfontconfig.so.1"}
+LIBRARIES = ("libcef.so", "libvk_swiftshader.so", "libvulkan.so.1")
+DATA = ("v8_context_snapshot.bin", "vk_swiftshader_icd.json")
+RESOURCES = ("chrome_100_percent.pak", "chrome_200_percent.pak", "resources.pak", "icudtl.dat")
+
+
+def sha256(file):
+    with file.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def files(root):
+    if root.is_symlink() or not root.is_dir():
+        raise SystemExit(f"Expected a directory at {root}")
+    for path in root.rglob("*"):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise SystemExit(f"Unexpected file type at {path}")
+        if path.is_file():
+            yield path
+
+
+def fetch(file, url, expected):
+    file.parent.mkdir(parents=True, exist_ok=True)
+    if not file.exists():
+        print(f"Downloading {url}", flush=True)
+        with tempfile.TemporaryDirectory(dir=file.parent) as tmp:
+            part = Path(tmp) / file.name
+            with urlopen(url, timeout=90) as response, part.open("wb") as stream:
+                shutil.copyfileobj(response, stream)
+            if sha256(part) != expected:
+                raise SystemExit(f"Wrong SHA-256 for {url}")
+            part.rename(file)
+    elif file.is_symlink() or not file.is_file() or sha256(file) != expected:
+        raise SystemExit(f"Check the cached copy of {file}")
+
+
+def dependencies(work, arch, archive_hash, tree_hash):
+    sdk = work / "cef"
+    if not sdk.exists():
+        name = f"cef_binary_{CEF}_{arch}_minimal"
+        base = f"https://github.com/anomalyco/cef-builds/releases/download/{quote(CEF)}"
+        archive = work / "cef.tar.bz2"
+        fetch(archive, f"{base}/{quote(name)}.tar.bz2", archive_hash)
+        with tempfile.TemporaryDirectory(dir=work) as tmp, tarfile.open(archive) as source:
+            source.extractall(tmp, filter="data")
+            (Path(tmp) / name).rename(sdk)
+    listing = {str(p.relative_to(sdk)): sha256(p) for p in files(sdk)}
+    if hashlib.sha256(json.dumps(listing, sort_keys=True).encode()).hexdigest() != tree_hash:
+        raise SystemExit(f"Expected the unmodified {arch} CEF {CEF} distribution in {sdk}")
+    base = f"https://raw.githubusercontent.com/nlohmann/json/v{JSON_VERSION}"
+    fetch(work / "nlohmann/json.hpp", f"{base}/single_include/nlohmann/json.hpp", JSON_HEADER)
+    fetch(work / "nlohmann/LICENSE.MIT", f"{base}/LICENSE.MIT", JSON_LICENSE)
+
+
+def inputs(arch, archive_hash):
+    sources = [HERE / "build-chromium", HERE / "adapter/Engine.h", *files(HERE / "chromium"), *(HERE / p for p in PASSKEYS)]
+    return {
+        "revision": CEF, "protocol": PROTOCOL, "platform": arch,
+        "cef_sha256": archive_hash, "json_version": JSON_VERSION,
+        "json_sha256": JSON_HEADER, "json_license_sha256": JSON_LICENSE,
+        "sources": {str(p.relative_to(HERE)): sha256(p) for p in sources},
+    }
+
+
+def outputs(root):
+    required = {LIB / name for name in PROGRAMS + LIBRARIES + DATA + RESOURCES}
+    required.update(LIB / name for name in PASSKEYS)
+    required.update((LIB / FONT_CONFIG, LIB / "locales/en-US.pak", LICENSES / "CEF", LICENSES / "Chromium.html"))
+    result = {}
+    for file in files(root):
+        path = file.relative_to(root)
+        if path == Path(MANIFEST):
+            continue
+        if path not in required and not (path.parent == LIB / "locales" and path.suffix == ".pak"):
+            raise SystemExit(f"Unexpected Chromium component file {path}")
+        executable = path.name in PROGRAMS + LIBRARIES
+        if bool(file.stat().st_mode & 0o111) != executable or file.stat().st_mode & 0o7000:
+            raise SystemExit(f"Unexpected permissions on {file}")
+        result[str(path)] = sha256(file)
+    for path in required:
+        if str(path) not in result:
+            raise SystemExit(f"Missing Chromium component file {path}")
+    for path in PASSKEYS:
+        if result[str(LIB / path)] != sha256(HERE / path):
+            raise SystemExit(f"Chromium passkey component differs from {path}")
+    if result[str(LIB / FONT_CONFIG)] != sha256(HERE / "chromium" / FONT_CONFIG):
+        raise SystemExit("Chromium font configuration differs from the source")
+    adapter = (root / LIB / "libolo-chromium.so").read_bytes()
+    if CEF.encode() not in adapter or PROTOCOL.encode() not in adapter:
+        raise SystemExit("Rebuild the Chromium adapter for the pinned CEF and worker protocol")
+    return result
+
+
+def stage(work, root):
+    lib = root / LIB
+    lib.mkdir(parents=True)
+    sdk = work / "cef"
+    # Chromium uses the kernel's namespace sandbox. A per-user installation
+    # cannot install a root-owned setuid chrome-sandbox.
+    for name in PROGRAMS + LIBRARIES:
+        source = work / "obj" if name in PROGRAMS else sdk / "Release"
+        subprocess.run(["strip", "--strip-unneeded", "-o", lib / name, source / name], check=True)
+        (lib / name).chmod(0o755)
+    needed = subprocess.check_output(["patchelf", "--print-needed", lib / "libolo-chromium.so"], text=True)
+    if missing := SYSTEM.difference(needed.splitlines()):
+        raise SystemExit(f"Chromium adapter lacks system libraries: {', '.join(sorted(missing))}")
+    shutil.copyfile(HERE / "chromium" / FONT_CONFIG, lib / FONT_CONFIG)
+    for name in DATA + RESOURCES:
+        source = sdk / ("Release" if name in DATA else "Resources")
+        shutil.copyfile(source / name, lib / name)
+    shutil.copytree(sdk / "Resources/locales", lib / "locales")
+    (lib / "passkeys").mkdir()
+    for path in PASSKEYS:
+        shutil.copyfile(HERE / path, lib / path)
+    licenses = root / LICENSES
+    licenses.mkdir(parents=True)
+    (licenses / "CEF").write_bytes((sdk / "LICENSE.txt").read_bytes() + b"\n" +
+                                   (work / "nlohmann/LICENSE.MIT").read_bytes())
+    shutil.copyfile(sdk / "CREDITS.html", licenses / "Chromium.html")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", action="version", version=CEF)
+    parser.add_argument("--verify", action="store_true", help="check a component offline before staging")
+    parser.add_argument("-j", "--jobs", type=int, default=min(os.cpu_count() or 1, 8))
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    if platform.system() != "Linux" or platform.machine() not in SDK:
+        parser.error("Chromium requires Linux x86_64 or aarch64")
+    arch, archive_hash, tree_hash = SDK[platform.machine()]
+    output = args.output
+    manifest = inputs(arch, archive_hash)
+    if args.verify:
+        manifest["outputs"] = outputs(output)
+        if json.loads((output / MANIFEST).read_bytes()) != manifest:
+            raise SystemExit(f"Rebuild {output} for the current Chromium sources and dependency pins")
+        return
+    if args.jobs < 1 or output.exists() or output.is_symlink():
+        parser.error("Use a positive job count and a new output directory")
+    work = Path(os.environ.get("OLO_CHROMIUM_WORK", HERE.parent.parent / "target/chromium")).resolve()
+    if any(not re.fullmatch(r"[\w./+-]+", str(path)) for path in (work, HERE)):
+        parser.error("Use plain paths without spaces for OLO_CHROMIUM_WORK and the Olo checkout")
+    dependencies(work, arch, archive_hash, tree_hash)
+    subprocess.run(["make", "-s", "-f", HERE / "chromium/Makefile", f"-j{args.jobs}",
+                    f"WORK={work}", "all"], check=True)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        component = Path(tmp) / "component"
+        stage(work, component)
+        manifest["outputs"] = outputs(component)
+        if inputs(arch, archive_hash)["sources"] != manifest["sources"]:
+            raise SystemExit("Chromium sources changed during the build. Build again.")
+        (component / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+        component.rename(output)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
+        raise SystemExit(str(error))

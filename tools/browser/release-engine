@@ -8,6 +8,10 @@ umask 022
 cd "$(dirname "$0")/../.."
 : "${OLO_RELEASE_VERSION:?missing Olo release version}"
 : "${OLO_LADYBIRD_SRC:?set OLO_LADYBIRD_SRC to the pinned build-engine checkout}"
+[[ ${OLO_BROWSER_CHROMIUM:-} = /* && -f $OLO_BROWSER_CHROMIUM/Chromium.json ]] ||
+    { echo "Set OLO_BROWSER_CHROMIUM to the absolute path of the build-chromium output" >&2; exit 1; }
+[[ ${OLO_BROWSER_CODECS:-} = /* && -f $OLO_BROWSER_CODECS/Codecs.json ]] ||
+    { echo "Set OLO_BROWSER_CODECS to the absolute path of the build-codecs output" >&2; exit 1; }
 target=${CARGO_TARGET_DIR:-target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/.browser.XXXXXXXX")
@@ -38,7 +42,7 @@ fi
 cargo=(cargo)
 if command -v jato >/dev/null; then cargo=(jato cargo); fi
 "${cargo[@]}" build --release "$@"
-TMPDIR=$(realpath "$work") tools/browser/stage-engine "$work/set"
+TMPDIR=$(realpath "$work") tools/browser/stage-engine --chromium "$OLO_BROWSER_CHROMIUM" --codecs "$OLO_BROWSER_CODECS" "$work/set"
 if [[ -n $private ]]; then
     openssl pkeyutl -sign -rawin -inkey "$private/key" -in "$work/set/Browser.json" -out "$work/set/Browser.sig"
     rm -- "$private/key"

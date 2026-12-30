@@ -161,6 +161,9 @@ def wake(desk, base, site, folder, method):
 
 
 def exercise(desk, base, second, dest):
+    engine = desk.ipc("get_settings")["settings"]["browser"]["engine"]
+    highlight = (255, 150, 50) if engine == "chromium" else (255, 255, 0)
+
     def find(index):
         until(lambda: any(n.get("name") == f"{index} / 2" for n in desk.nodes()))
 
@@ -172,7 +175,7 @@ def exercise(desk, base, second, dest):
             desk.shot(image)
         with Image.open(image) as frame:
             page = frame.crop((0, frame.height // 2, frame.width, frame.height)).convert("RGB")
-            highlighted = any(count > 100 and color == (255, 255, 0)
+            highlighted = any(count > 100 and color == highlight
                               for count, color in page.getcolors(page.width * page.height))
         return highlighted == expected
 

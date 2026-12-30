@@ -1,0 +1,28 @@
+diff --git a/Services/Hub/main.cpp b/Services/Hub/main.cpp
+--- a/Services/Hub/main.cpp
++++ b/Services/Hub/main.cpp
+@@ -8,6 +8,7 @@
+ #include <Hub/Application.h>
+ #include <Hub/ConnectionFromUI.h>
+ #include <Hub/Proxies.h>
++#include <LibCore/EventLoop.h>
+ #include <LibCore/GeolocationProvider.h>
+ #include <LibCore/Process.h>
+ #include <LibCore/System.h>
+@@ -134,7 +135,16 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     // Headless mode runs on its own, with no UI to serve.
+     RefPtr<Hub::ConnectionFromUI> connection;
+     if (!Hub::Application::browser_options().headless_mode.has_value()) {
++        // On a fresh profile the compositor starts after the GPU probe. A page
++        // can run its first script before then and lose every canvas draw.
++        // Dispatch the probe result or its four-second timeout before the
++        // adapter can request a view. A cached launch already has a compositor.
++        auto& loop = Core::EventLoop::current();
++        loop.spin_until([&] { return application->has_compositor_process() || loop.was_exit_requested(); });
++        if (loop.was_exit_requested())
++            return 0;
++
+         auto transport = TRY(IPC::take_over_startup_transport(application->ui_mach_server_name()));
+         connection = Hub::ConnectionFromUI::construct(move(transport));
+
+         // NB: Translating and finding the location need a run loop on macOS, and the UI is the process that has one.

@@ -190,7 +190,7 @@ pub(crate) struct Commit {
     /// frame starts.
     pub(crate) animating: bool,
     /// Where other programs' pictures show (`Painter::place_external`).
-    pub(crate) externals: Vec<(u64, Bounds<Pixels>)>,
+    pub(crate) externals: Vec<crate::ExternalPlacement>,
     /// Where what scrolls itself was as it drew
     /// (`Painter::note_scroll`), for the frames' marks.
     pub(crate) noted: Vec<[f32; 4]>,
@@ -1698,7 +1698,10 @@ pub(crate) mod tests {
         let mut next = commit(vec![item(&parent)]);
         let place = Bounds { origin: point(px(12.), px(50.)), size: size(px(400.), px(300.)) };
         let moved = Bounds { origin: point(px(12.), px(98.)), ..place };
-        for pictures in [vec![(1, place)], vec![(2, place)], vec![(2, moved)], vec![]] {
+        let picture = crate::ExternalPlacement { key: 1, bounds: place, opacity: u32::MAX };
+        let next_page = crate::ExternalPlacement { key: 2, ..picture };
+        let dimmed = crate::ExternalPlacement { opacity: u32::MAX / 2, ..next_page };
+        for pictures in [vec![picture], vec![next_page], vec![dimmed], vec![next_page], vec![crate::ExternalPlacement { bounds: moved, ..next_page }], vec![]] {
             next.externals = pictures;
             assert!(showing.update_damage(&next));
             assert!(showing.dirty);
@@ -1710,7 +1713,7 @@ pub(crate) mod tests {
             assert!(!showing.update_damage(&next));
             assert!(!showing.dirty);
         }
-        next.externals.push((3, place));
+        next.externals.push(crate::ExternalPlacement { key: 3, ..picture });
         next.items[0] = item(&card(rect(8., 8., 80., 32.), 0.7));
         assert!(showing.update_damage(&next));
         assert_eq!(showing.damage, [rect(8., 8., 80., 32.)]);

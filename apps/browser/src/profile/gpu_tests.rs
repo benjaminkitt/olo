@@ -204,20 +204,22 @@ fn launched(test: &str, dmabuf_version: u32, layouts: Vec<u64>) -> Option<Launch
     Some(profile.launch("/engine".into(), false))
 }
 
-/// Without a GPU named, the engine paints on the discrete one, and every
-/// frame crosses from there to the desktop's by way of the processor.
+/// On a laptop, using the discrete GPU for an integrated display can
+/// cause a copy through main memory for every frame.
 #[test]
 fn the_engine_is_told_the_desktops_gpu_and_the_layouts_that_gpu_reads() {
     let Some(launch) = launched("profile::gpu_tests::the_engine_is_told_the_desktops_gpu_and_the_layouts_that_gpu_reads", 4, vec![0, TILED]) else { return };
+    assert_eq!(launch.software, Some(false));
     assert_eq!((launch.gpu, launch.modifiers), (Some(INTEL), vec![0, TILED]));
 }
 
 /// A compositor with version 3 lists the layouts another way and never
-/// says which GPU it draws with. Pages still come as GPU buffers there.
+/// says which GPU it draws with. Browser must not guess on a hybrid system.
 #[test]
-fn a_desktop_that_names_no_gpu_still_takes_pages_from_the_gpu() {
-    let Some(launch) = launched("profile::gpu_tests::a_desktop_that_names_no_gpu_still_takes_pages_from_the_gpu", 3, vec![0, TILED]) else { return };
-    assert_eq!((launch.gpu, launch.modifiers), (None, vec![0, TILED]));
+fn a_desktop_that_names_no_gpu_gets_software_frames() {
+    let Some(launch) = launched("profile::gpu_tests::a_desktop_that_names_no_gpu_gets_software_frames", 3, vec![0, TILED]) else { return };
+    assert_eq!(launch.software, Some(true));
+    assert_eq!((launch.gpu, launch.modifiers), (None, vec![]));
 }
 
 /// The engine worker refuses a launch with more layouts than it can hold,

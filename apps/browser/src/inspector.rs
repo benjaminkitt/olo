@@ -79,7 +79,13 @@ impl Target {
 
 impl Browser {
     pub fn can_inspect(&self) -> bool {
-        !self.profile.private && !self.profile.agent && self.tab().view != 0 && self.tab().requested && self.tab().error.is_none() && self.prompt.is_none()
+        crate::preferences::backend() == olo_browser_engine::Backend::Ladybird
+            && !self.profile.private
+            && !self.profile.agent
+            && self.tab().view != 0
+            && self.tab().requested
+            && self.tab().error.is_none()
+            && self.prompt.is_none()
     }
 
     pub fn open_inspector(&mut self, cx: &mut Cx<Self>) {

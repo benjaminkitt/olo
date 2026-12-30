@@ -4,6 +4,7 @@
 mod about;
 mod accessibility;
 mod capture;
+mod choice;
 mod closing;
 mod commands;
 mod downloads;
@@ -28,6 +29,7 @@ mod prompt;
 mod semantics;
 mod session;
 mod share;
+mod shortcuts;
 mod spelling;
 mod tabs;
 mod tasks;
@@ -88,6 +90,7 @@ impl Open {
 }
 
 enum AppEvent {
+    Chosen(olo_browser_engine::Backend),
     Preferences,
     Theme(Option<u64>, bool),
     StopCapture(Option<u64>),
@@ -108,6 +111,7 @@ fn app(event: AppEvent) {
 }
 
 struct Application {
+    choosing: Option<choice::Pending>,
     videos: media::Scheduler,
     watch: Arc<watchdog::Watch>,
     profiles: BTreeMap<(Id, bool), Weak<Profile>>,
@@ -156,8 +160,15 @@ impl Application {
     fn message(&mut self, message: Box<dyn std::any::Any + Send>) {
         let message = match message.downcast::<launch::Forwarded>() {
             Ok(request) => {
-                if !olo_kit::is_quitting() && self.windows.values().any(|w| w.is_open()) && request.0.take() {
-                    self.start(request.1);
+                if !olo_kit::is_quitting() {
+                    if let Some(pending) = &mut self.choosing {
+                        if pending.window.is_open() && request.0.take() {
+                            pending.starts.push(request.1);
+                            olo_kit::raise(Some(&pending.window));
+                        }
+                    } else if self.windows.values().any(|w| w.is_open()) && request.0.take() {
+                        self.start(request.1);
+                    }
                 }
                 return;
             }
@@ -165,6 +176,18 @@ impl Application {
         };
         let Ok(event) = message.downcast::<AppEvent>() else { return };
         match *event {
+            AppEvent::Chosen(backend) => {
+                let Some(pending) = self.choosing.take() else { return };
+                if !pending.window.is_open() || olo_kit::is_quitting() {
+                    return;
+                }
+                preferences::override_backend(backend);
+                preferences::listen(pending.launches);
+                for start in pending.starts {
+                    self.start(start);
+                }
+                pending.window.close();
+            }
             AppEvent::Preferences => {
                 for handle in self.windows.values() {
                     handle.messenger().send(Msg::Preferences);
@@ -431,10 +454,7 @@ impl Browser {
             TextFieldEvent::Changed => {
                 v.suggestion = 0;
                 v.editing = true;
-                // A path has no Search button for an earlier status to name.
-                if session::names_file(v.address.read(cx).text()) {
-                    v.status.clear();
-                }
+                v.status.clear();
                 v.show_panel(Some(Panel::Suggestions), cx);
             }
             TextFieldEvent::Entered => v.enter(cx),
@@ -804,6 +824,9 @@ impl View for Browser {
             Msg::Accessibility(session, event) => self.reader_event(session, event, cx),
             Msg::Preferences => self.preferences_changed(cx),
             Msg::Theme(first) => {
+                if first && self.panel == Some(Panel::Engine) && self.engine_check.is_none() {
+                    self.about_engine(cx);
+                }
                 if first
                     && !self.tab().requested
                     && let Some(viewport) = self.page.viewport
@@ -900,7 +923,13 @@ impl View for Browser {
                 if let Some(inspector) = &self.tab().inspector {
                     inspector.presented();
                 }
-                self.tab_mut().visible_frame = true;
+                // The first imported frame settles which path this tab
+                // actually took, including a fallback after GPU startup.
+                if !self.tab().visible_frame || self.tab().last_frame != Some(presentation.memory) {
+                    self.tab_mut().last_frame = Some(presentation.memory);
+                    self.tab_mut().visible_frame = true;
+                    cx.invalidate();
+                }
                 #[cfg(any(debug_assertions, feature = "development"))]
                 if let Some(ticket) = presentation.ticket {
                     ticket.mark("ready");
@@ -913,7 +942,7 @@ impl View for Browser {
                 }
                 self.clear_surface(cx);
                 if memory == ExternalMemory::DmaBuf {
-                    self.tab_mut().bitmap = true;
+                    self.tab_mut().last_frame = None;
                     self.action(Action::Fallback, cx);
                 } else {
                     let tab = self.tab_mut();
@@ -930,7 +959,6 @@ impl View for Browser {
             }
             Msg::Ready => {
                 self.checking = None;
-                self.tab_mut().bitmap = !self.profile.gpu.load(Ordering::Acquire);
                 cx.invalidate();
             }
             Msg::Lost(run, error) => {
@@ -1086,23 +1114,26 @@ fn run() -> std::io::Result<()> {
     // a launch URL that belonged to one of them.
     olo_kit::omit_args_on_restart();
     let _version = profile::pin_engine();
+    let ask = choice::needed(&home)?;
     // Check the package while the kit sets up the first window. A blank
     // Start Page reads no engine files. A named profile acquires its
     // format marker under the engine worker's lease.
-    if let [start] = starts.as_mut_slice()
+    if !ask
+        && let [start] = starts.as_mut_slice()
         && let Open::New { urls, check, .. } = &mut start.open
         && !urls.is_empty()
         && let Ok(root) = profile::engine_directory()
     {
         let prepare = !start.private && start.folder.id == Id::original();
-        *check = olo_browser_engine::Verification::begin(root, prepare.then(|| start.folder.root.join("Profile"))).ok();
+        let profile = preferences::chosen_backend().filter(|_| prepare).map(|backend| start.folder.engine_profile(backend));
+        *check = olo_browser_engine::Verification::begin(root, profile).ok();
     }
     olo_kit::run(APP, move |cx| {
-        launch::listen(home);
-        preferences::listen();
+        let launches = launch::listen(home);
         capture::watch_lock();
         olo_kit::on_upgrade(launch::collect);
         let mut application = Application {
+            choosing: None,
             videos: media::Scheduler::default(),
             watch: Arc::default(),
             profiles: BTreeMap::new(),
@@ -1112,8 +1143,13 @@ fn run() -> std::io::Result<()> {
             windows: BTreeMap::new(),
             managers: BTreeMap::new(),
         };
-        for start in starts {
-            application.start(start);
+        if ask {
+            application.choosing = Some(choice::Pending::open(starts, launches));
+        } else {
+            preferences::listen(launches);
+            for start in starts {
+                application.start(start);
+            }
         }
         olo_kit::message_handler(cx, move |message, _| application.message(message));
     });

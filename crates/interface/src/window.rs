@@ -2365,7 +2365,7 @@ impl<'a> WindowCx<'a> {
                 }
                 let shift = core.shift_at(id);
                 let moved = crate::point(node.bounds.origin.x - node.painted_at.x + shift.x, node.bounds.origin.y - node.painted_at.y + shift.y);
-                externals.extend(notes.externals.iter().map(|(key, b)| (*key, Bounds { origin: crate::point(b.origin.x + moved.x, b.origin.y + moved.y), size: b.size })));
+                externals.extend(notes.externals.iter().map(|&picture| crate::ExternalPlacement { bounds: picture.bounds + moved, ..picture }));
                 core.with_externals.push(id);
             }
         }

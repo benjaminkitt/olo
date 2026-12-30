@@ -14,10 +14,7 @@ use olo_kit::{
     point, px, size,
     words::tr,
 };
-use std::{
-    path::{Path, PathBuf},
-    sync::atomic::Ordering,
-};
+use std::path::PathBuf;
 
 impl Browser {
     // `run` is the engine run that sent the event. Its tokens and request numbers mean
@@ -75,8 +72,9 @@ impl Browser {
                 cx.invalidate();
             }
             Change::AppAskUserForDownloadPath { request_id, file } => {
-                let name =
-                    Path::new(&file).file_name().and_then(|p| p.to_str()).map(session::clean_title).filter(|s| !s.is_empty() && !s.starts_with('.')).unwrap_or_else(|| tr("Download").to_owned());
+                // The title limit could cut off the file's extension.
+                let name = crate::downloads::file_name(&file).replace('\\', "_");
+                let name = if name.is_empty() || name.starts_with('.') || name.len() > 255 { tr("Download").to_owned() } else { name };
                 cx.work(
                     || olo_xdg::user_dir("DOWNLOAD").unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Downloads")),
                     move |folder| Msg::ChooseDownload(run, request_id, name, folder),
@@ -580,8 +578,6 @@ impl Browser {
                 }
             }
             Change::Fallback => {
-                self.tabs[i].bitmap = true;
-                self.profile.gpu.store(false, Ordering::Release);
                 if active {
                     self.clear_surface(cx);
                 }

@@ -54,6 +54,18 @@ fn only_the_original_desktop_profile_follows_links_to_another_disk() {
     assert_eq!(home.select(None).unwrap().id, Id::original());
     let id = create(&home, "Studio");
     let named = home.select(Some(&id)).unwrap().root;
+    let screen = Home { root: named.clone(), screen: Some("harbour".into()) };
+    fs::create_dir_all(named.join("Chromium/Default")).unwrap();
+    // Chromium itself keeps the process lock as a link.
+    symlink("host-1234", named.join("Chromium/SingletonLock")).unwrap();
+    for path in ["Chromium/OloProfile", "Chromium/Default/Cache", "Chromium/Default/Cookies"] {
+        symlink(disk.join("cache"), named.join(path)).unwrap();
+        assert!(home.select(Some(&id)).is_err());
+        assert!(screen.select(None).is_err());
+        fs::remove_file(named.join(path)).unwrap();
+    }
+    assert!(home.select(Some(&id)).is_ok());
+    assert!(screen.select(None).is_ok());
     fs::create_dir(named.join("Profile")).unwrap();
     symlink(disk.join("cache"), named.join("Profile/cache")).unwrap();
     assert!(home.select(Some(&id)).is_err());
@@ -171,6 +183,10 @@ fn archive_waits_for_users_and_an_interrupted_erase_cannot_be_undone() {
     let folder = home.select(Some(&id)).unwrap();
     let root = folder.root.clone();
     fs::write(root.join("Library.sqlite"), b"records").unwrap();
+    fs::create_dir_all(root.join("Profile/data")).unwrap();
+    fs::write(root.join("Profile/data/Ladybird.db"), b"Ladybird").unwrap();
+    fs::create_dir_all(root.join("Chromium/Default")).unwrap();
+    fs::write(root.join("Chromium/Default/Cookies"), b"Chromium").unwrap();
     assert!(change(&home, Edit::SetArchived(id.clone(), true)).is_err());
     drop(folder);
     assert!(change(&home, Edit::Erase(id.clone())).is_err());
@@ -178,7 +194,11 @@ fn archive_waits_for_users_and_an_interrupted_erase_cannot_be_undone() {
     assert!(home.select(Some(&id)).is_err());
     assert!(change(&home, Edit::SetDefault(id.clone())).is_err());
     change(&home, Edit::SetArchived(id.clone(), false)).unwrap();
-    assert_eq!(fs::read(home.select(Some(&id)).unwrap().root.join("Library.sqlite")).unwrap(), b"records");
+    let restored = home.select(Some(&id)).unwrap();
+    assert_eq!(fs::read(restored.root.join("Library.sqlite")).unwrap(), b"records");
+    assert_eq!(fs::read(restored.engine_profile(Backend::Ladybird).join("data/Ladybird.db")).unwrap(), b"Ladybird");
+    assert_eq!(fs::read(restored.engine_profile(Backend::Chromium).join("Default/Cookies")).unwrap(), b"Chromium");
+    drop(restored);
     change(&home, Edit::SetArchived(id.clone(), true)).unwrap();
     let editor = File::open(root.parent().unwrap()).unwrap();
     editor.try_lock().unwrap();

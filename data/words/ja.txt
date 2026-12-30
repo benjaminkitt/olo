@@ -32911,6 +32911,9 @@ Allowed once
 Ask to save or update passwords
 パスワードの保存や更新を確認
 
+Ask when Browser opens
+Browser の起動時に確認
+
 Audio
 オーディオ
 
@@ -32959,8 +32962,8 @@ Browser（プライベート）
 Browser Task Manager
 Browser タスクマネージャー
 
-Browser and Ladybird update together.
-Browser と Ladybird は一緒に更新されます。
+Browser and {} update together.
+Browser と {} は一緒に更新されます。
 
 Browser and services
 Browser とサービス
@@ -33004,6 +33007,9 @@ Browser はページを開けませんでした。
 Browser couldn’t clear all site data.
 Browser はサイトデータの一部を消去できませんでした。
 
+Browser couldn’t find {}. Choose another engine in Browser Preferences, then restart Browser.
+Browser で {} が見つかりませんでした。Browser の環境設定で別のエンジンを選び、Browser を再起動してください。
+
 Browser couldn’t open the selected files.
 Browser は選択したファイルを開けませんでした。
 
@@ -33013,14 +33019,20 @@ Browser はこのページの PDF を作成できませんでした。
 Browser couldn’t read the document tree.
 Browser は文書ツリーを読み取れませんでした。
 
-Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
-Browser で Ladybird を検証できませんでした。Browser を再インストールして、もう一度確認してください。
+Browser couldn’t save your choice. Try again.
+Browser で選択内容を保存できませんでした。もう一度お試しください。
+
+Browser couldn’t verify {}. Reinstall Browser, then check again.
+Browser で {} を検証できませんでした。Browser を再インストールして、もう一度確認してください。
 
 Browser couldn’t verify the site’s certificate.
 Browser はサイトの証明書を検証できませんでした。
 
 Browser doesn’t trust the issuer of this certificate.
 Browser はこの証明書の発行元を信頼していません。
+
+Browser engine
+ブラウザエンジン
 
 Browser enforces post-quantum TLS key exchange
 ブラウザーは耐量子の TLS 鍵交換を必須にしています
@@ -33043,14 +33055,20 @@ Browser policy disables post-quantum TLS key exchange
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 これらのページに戻ると、Browser が再読み込みします。メモリが不足すると、スリープ中のタブのメモリを早めに解放することがあります。
 
-Browser sends what you type to this provider only when you choose Search.
-「検索」を選んだときだけ、Browser は入力内容をこの検索エンジンに送信します。
+Press Enter to search with this provider. Browser keeps your typing private until you search.
+Enter キーを押すと、この検索エンジンで検索します。検索するまで、Browser は入力内容を送信しません。
 
 Browser will forget your visits when you close the last private window. Files you save will stay.
 最後のプライベートウィンドウを閉じると、Browser は閲覧履歴を消去します。保存したファイルは残ります。
 
+Browser will remember your choice. You can change it in Preferences under Browser.
+Browser は選択内容を記憶します。「環境設定」の「Browser」で変更できます。
+
 Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
 Browser はこのサイトと埋め込みコンテンツの Cookie と保存データを削除します。ログアウトする場合があります。
+
+Browser will remove cookies and stored data for this site. You may be signed out.
+Browser はこのサイトの Cookie と保存データを削除します。ログアウトされることがあります。
 
 Browser will remove your recent pages and history suggestions. Bookmarks will stay.
 最近開いたページと履歴からの候補を削除します。ブックマークは残ります。
@@ -33082,6 +33100,9 @@ Choose Files
 Choose Search to send these words to the search provider.
 「検索」を選ぶと、これらの語句が検索エンジンに送信されます。
 
+Choose a browser engine
+ブラウザエンジンを選択
+
 Choose a passkey in Passwords to sign in.
 サインインするには Passwords でパスキーを選んでください。
 
@@ -33111,6 +33132,9 @@ Choose the account you want to use.
 
 Choose up to {} files at a time.
 一度に選べるファイルは {} 個までです。
+
+Chromium
+Chromium
 
 Clear Data
 データを消去
@@ -33153,6 +33177,9 @@ Complete
 
 Compositor
 コンポジター
+
+Compositor GPU
+コンポジターの GPU を使用
 
 Computed value
 計算値
@@ -33289,6 +33316,9 @@ Free memory after 20 minutes in the background
 From your last session
 前回のセッションから
 
+GPU unavailable. Using software rendering.
+GPU を使用できないため、ソフトウェアで描画しています。
+
 Generate Password
 パスワードを生成
 
@@ -33306,6 +33336,9 @@ HTTPS、Mail、カレンダー、アップデート（TLS 1.3）
 
 Handles
 ハンドル
+
+Hardware acceleration
+ハードウェアアクセラレーション
 
 Hidden for {} min
 非表示から {} 分
@@ -33333,6 +33366,9 @@ Includes renderers shared with other tabs.
 
 Keep Awake
 スリープさせない
+
+Ladybird
+Ladybird
 
 Large Text
 大きな文字
@@ -33574,6 +33610,9 @@ Protected page
 Put tabs to sleep after
 タブがスリープするまでの時間
 
+Quit and reopen Browser to switch engines. Each engine keeps its own cookies and site data.
+エンジンを切り替えるには、Browser を終了して開き直してください。Cookie とサイトデータはエンジンごとに保存されます。
+
 RSS
 RSS
 
@@ -33673,6 +33712,9 @@ PDF を保存しました。
 Saved the PDF. Viewer couldn’t open it. {}
 PDF を保存しました。Viewer で開けませんでした。{}
 
+Saving your choice…
+選択内容を保存中…
+
 Scan the code with your phone or touch your security key.
 スマートフォンでコードをスキャンするか、セキュリティキーに触れてください。
 
@@ -33753,6 +33795,9 @@ Sites left as they are
 
 Sleep Tab
 タブをスリープ
+
+Software rendering
+ソフトウェアレンダリング
 
 Start Page
 スタートページ
@@ -33859,6 +33904,9 @@ This computer allows {} per page, so that is the limit.
 This connection is not encrypted.
 この接続は暗号化されていません。
 
+This copy of Browser doesn’t include {}.
+お使いの Browser には {} が含まれていません。
+
 This library needs a newer version of Browser.
 このライブラリには、より新しいバージョンの Browser が必要です。
 
@@ -33892,8 +33940,8 @@ Turn On for This Site
 Turn on Bluetooth to use a phone, or touch your security key.
 スマートフォンを使うには Bluetooth をオンにしてください。セキュリティキーを使う場合はキーに触れてください。
 
-Type an address above. Choose Search to send words to the web.
-上にアドレスを入力してください。語句をウェブに送信するには「検索」を選びます。
+Type an address or search terms above, then press Enter.
+上の欄にアドレスか検索語を入力し、Enter キーを押してください。
 
 Under 1 MiB
 1 MiB 未満
@@ -33958,6 +34006,9 @@ Warning
 Web Inspector
 ウェブインスペクター
 
+Web Pages
+ウェブページ
+
 Whole browser
 ブラウザー全体
 
@@ -33966,6 +34017,9 @@ You may lose changes you made on this page.
 
 You stopped this page.
 このページを停止しました。
+
+{} stopped ({}).
+{} が停止しました（{}）。
 
 {n} nodes
 other: {n} ノード

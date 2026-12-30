@@ -1,0 +1,120 @@
+#!/usr/bin/python3
+"""Send selected files to a local form on a disposable Browser desktop."""
+
+import argparse
+import os
+from pathlib import Path
+import runpy
+import socket
+import threading
+
+backend = runpy.run_path(Path(__file__).with_name("backend-check"))
+desktop = backend["desktop"]
+until = desktop["until"]
+
+
+class Reports(backend["fixture"]["Site"]):
+    def do_GET(self):
+        if self.path == "/":
+            return self.send(b"""<!doctype html><title>Reports</title>
+                <style>input,button {position:fixed;left:10%;top:20%;font-size:22px}
+                button {top:60%;width:180px}</style>
+                <input type=file id=reports multiple accept=".txt">
+                <button id=submit>Send reports</button>
+                <script>
+                reports.onchange = () => document.title = 'Attached ' + reports.files.length
+                submit.onclick = async () => {
+                    if (!reports.files.length) return document.title = 'No files'
+                    const body = new FormData()
+                    for (const file of reports.files) {
+                        if (file.webkitRelativePath || file.lastModified !== 1720000000000 ||
+                            file.type !== 'text/plain') return document.title = 'Wrong metadata'
+                        body.append('report', file)
+                    }
+                    const response = await fetch('/reports', {method:'POST', body})
+                    document.title = response.ok ? 'Sent' : 'Failed'
+                }
+                fetch('/leave').then(r => { if (r.ok) location.replace('/done') })
+                </script>""")
+        if self.path == "/leave":
+            self.send_response(204 if self.server.leave.wait(75) else 408)
+            self.end_headers()
+            return
+        if self.path == "/done":
+            return self.send(b"<!doctype html><title>Closed</title>")
+        self.send_error(404)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if self.path != "/reports" or not 0 < length < 8192:
+            return self.send_error(400)
+        self.server.received = self.rfile.read(length)
+        self.send(b"ok")
+
+
+def exercise(desk, site, engine):
+    config = desk.directory / "upload-config"
+    config.mkdir()
+    (config / "user-dirs.dirs").write_text('XDG_DOCUMENTS_DIR="$HOME/Documents"\n')
+    folder = desk.directory / "home/Documents"
+    folder.mkdir(exist_ok=True)
+    files = {"June report.txt": "Crescent", "Ridge notes.txt": "Tide table"}
+    for name, data in files.items():
+        (folder / name).write_text(data)
+        os.utime(folder / name, (1720000000, 1720000000))
+    window = desk.launch("--engine", engine, f"http://127.0.0.1:{site.server_port}/", env={"XDG_CONFIG_HOME": str(config)})
+    desk.wait_title("Reports", 45)
+    until(lambda: desk.control("Reload"))
+    backend["check_worker"](desk, window["pid"], engine)
+    page = until(lambda: next((n for n in desk.nodes() if n["role"] == "Document"), None))
+
+    def click(y):
+        desk.point(round(page["x"] + page["width"] * .1) + 30, round(page["y"] + page["height"] * y) + 12)
+
+    def choose():
+        click(.2)
+        until(lambda: (desk.window() or {}).get("title") == "Choose Files")
+        assert all(w["title"] != "Choose Files" for w in desk.ask(tree=True))
+
+    choose()
+    desk.key(1)
+    desk.wait_title("Reports")
+    click(.6)
+    desk.wait_title("No files")
+    choose()
+    # The protected panel never exposes its controls to the agent tree.
+    desk.wait_picture(desk.directory / "reports.png", lambda frame:
+                      sum(frame.crop((45, 75, 155, 110)).convert("L").histogram()[:90]) > 85)
+    desk.key(125, 30)
+    desk.wait_picture(desk.directory / "selected.png", lambda frame:
+                      all(frame.getpixel((175, y))[2] > frame.getpixel((175, y))[0] + 20 for y in (81, 101)))
+    desk.point(499, 387)
+    desk.wait_title("Attached 2")
+    for name in files:
+        (folder / name).write_text("New contents")
+    click(.6)
+    desk.wait_title("Sent")
+    for name, data in files.items():
+        assert f'filename="{name}"'.encode() in site.received
+        assert data.encode() in site.received
+    assert b"New contents" not in site.received and os.fsencode(folder) not in site.received
+    choose()
+    site.leave.set()
+    desk.wait_title("Closed")
+    assert len(desk.windows()) == 1
+    backend["cache"]["close"](desk)
+    print(engine, "cancelled, sent both snapshots and closed a pending picker on navigation.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", choices=backend["ENGINES"])
+    args = parser.parse_args()
+    socket.setdefaulttimeout(10)
+    for engine in ([args.engine] if args.engine else backend["ENGINES"]):
+        with backend["cache"]["origins"](1, Reports) as (site,), desktop["private"]() as desk:
+            site.leave = threading.Event()
+            try:
+                exercise(desk, site, engine)
+            finally:
+                site.leave.set()

@@ -58,12 +58,11 @@ class Setup(accounts["fixture"]["Site"]):
         super().do_GET()
 
 
-def setup_flow(desk, server, destination):
+def setup_flow(desk, server, destination, engine):
     url = f"http://localhost:{server.server_port}"
     env = {"OLO_KEYCHAIN_SOCKET": str(desk.directory / "test.sock")}
     accounts["setup"](desk, url, env, night_user="l...e")
-    desk.launch(url + "/night", env=env)
-    accounts["title"](desk, "Night watch")
+    accounts["launch"](desk, engine, url + "/night", "Night watch", env)
 
     def visit(step):
         desk.navigate(url + "/" + step)
@@ -76,9 +75,10 @@ def setup_flow(desk, server, destination):
         window = desk.drawn(passwords_window(desk))
         trees = desk.measure["ask"](window["pid"], dict(tree=True))
         assert any("Observatory Night Shift" in n.get("name", "") for tree in trees for n in tree["nodes"])
-        # Capture only the Passwords prompt. No part of the page or its QR is saved.
-        r = window["content"]
-        desk.ts["shot"](desk.name, str(destination / (step + ".png")), (r["x"], r["y"], r["width"], r["height"]))
+        # Ask for the prompt alone. Cropping a desktop shot would first write the QR to disk.
+        path = (destination / (step + ".png")).resolve()
+        if desk.ipc("screenshot", path=str(path), window=window["id"], border=False)["type"] != "ok":
+            raise RuntimeError("Could not capture the Passwords prompt")
         assert vault_button(desk, choice)
         until(lambda: desk.window() is not None, 6)
         print("Passwords offered", label, "and the user chose", choice)
@@ -105,7 +105,9 @@ def setup_flow(desk, server, destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    dest = parser.parse_args().destination
+    accounts["add_engine"](parser)
+    args = parser.parse_args()
+    dest = args.destination
     dest.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer(("127.0.0.1", 0), Setup) as server:
         server.seeds = [base64.b32encode(secrets.token_bytes(20)).decode() for _ in range(2)]
@@ -115,7 +117,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             with accounts["helpers"]["private"]("1600x1000") as desk:
-                setup_flow(desk, server, dest)
+                setup_flow(desk, server, dest, args.engine)
         finally:
             server.shutdown()
 

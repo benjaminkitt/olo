@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Read a page at night in Browser
+
+*16:37*
+
+The compositor dims the video, chart and canvas with the rest of the page. The yellow survey button keeps its dark lettering.
+
+![Read a page at night in Browser](2026-12-29/163745-read-a-page-at-night-in-browser.png)
+
+### Switch engines in Browser Preferences
+
+*15:14*
+
+Choose an engine under General, then quit and reopen Browser. Each engine keeps its own cookies and site data.
+
+![Switch engines in Browser Preferences](2026-12-29/151400-switch-engines-in-browser-preferences.png)
+
+### Choose a browser engine
+
+*15:14*
+
+Browser waits for Olo to save Ladybird or Chromium before opening the requested page.
+
+![Choose a browser engine](2026-12-29/151400-choose-a-browser-engine.png)
+
 ### Error text on AmigaOS panels and menus
 
 *13:51*

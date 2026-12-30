@@ -153,6 +153,30 @@ class Desktop:
         content = self.window()["content"]
         self.click(content["x"] + x, content["y"] + y)
 
+    def wait_page_colour(self, colour, *, gpu=False):
+        """Wait for a fixture's page background and check the visible frame, even at a fractional scale."""
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from PIL import Image
+
+        def painted():
+            picture = self.directory / "page.png"
+            with redirect_stdout(StringIO()):
+                self.shot(picture)
+            with Image.open(picture) as shot:
+                if shot.getpixel((shot.width * 3 // 4, shot.height * 2 // 3))[:3] != colour:
+                    return False
+            # A title, a running GPU process and even the right pixels can
+            # all come from a software page. Check the submitted frame too.
+            if gpu:
+                documents = [n for n in self.nodes() if n.get("role") == "Document" and not n.get("offscreen")]
+                if any(n.get("detail") == "Shared bitmap" for n in documents):
+                    raise RuntimeError("Browser used shared bitmaps on the GPU desktop")
+                return any(n.get("detail") == "DMA-BUF" for n in documents)
+            return True
+
+        until(painted, 20)
+
     def wait_picture(self, path, visible, *, find=None):
         """Check a 1x window when an image or protected panel has no tree."""
         from contextlib import redirect_stdout
@@ -377,7 +401,7 @@ printf '%s\\n' "$@" > "${0%/*}/asked.part" && mv "${0%/*}/asked.part" "${0%/*}/a
 
 
 @contextmanager
-def private(size="1280x800", *flags):
+def private(size="1280x800", *flags, first_run=False):
     saved = os.environ.copy()
     try:
         with tempfile.TemporaryDirectory(prefix="bt", dir=saved["TMPDIR"]) as root:
@@ -387,6 +411,14 @@ def private(size="1280x800", *flags):
             desk = Desktop("br")
             desk.command("start", size, "--light", *flags, *([] if "--scale" in flags else ["--scale", "1"]))
             try:
+                # Most drivers need a page to open immediately. Leave an
+                # existing selection alone, including one in TSESSION_SETTINGS.
+                if not first_run:
+                    settings = desk.ipc("get_settings")["settings"]
+                    if settings["browser"].get("engine") == "ask":
+                        settings["browser"]["engine"] = "ladybird"
+                        if desk.ipc("set_settings", settings=settings)["type"] != "ok":
+                            raise RuntimeError("Could not select Ladybird on the test desktop")
                 yield desk
             finally:
                 desk.command("stop")

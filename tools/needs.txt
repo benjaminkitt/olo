@@ -73,6 +73,16 @@ pc:libelf elfutils-libelf-devel
 glob:/usr/lib64/dri/*.so mesa-dri-drivers
 lib:libvulkan.so.1 vulkan-loader
 lib:libpulse.so.0 pulseaudio-libs
+# Browser's Chromium worker loads these libraries even in offscreen mode.
+lib:libnss3.so nss
+lib:libasound.so.2 alsa-lib
+lib:libcups.so.2 cups-libs
+lib:libpango-1.0.so.0 pango
+lib:libatk-bridge-2.0.so.0 at-spi2-atk
+lib:libGLESv2.so.2 libglvnd-gles
+lib:libXcomposite.so.1 libXcomposite
+lib:libXdamage.so.1 libXdamage
+lib:libXrandr.so.2 libXrandr
 glob:/usr/share/vulkan/icd.d/*.json mesa-vulkan-drivers
 font:Nimbus_Sans urw-base35-nimbus-sans-fonts
 font:Noto_Sans google-noto-sans-fonts

@@ -20,7 +20,7 @@ use smithay::utils::IsAlive;
 use tracing::{debug, info, warn};
 
 use crate::{
-    desktop::UnreadTarget,
+    desktop::{UnreadTarget, settings_writer::Choice},
     state::{AnvilState, Backend},
 };
 
@@ -1622,7 +1622,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                 self.set_settings(settings);
                 Reply::Ok
             }
-            Request::SetChromeChoice { use_installed } => return self.set_chrome_choice(use_installed, conn),
+            Request::SetChromeChoice { use_installed } => return self.save_choice(Choice::Chrome(use_installed), conn),
+            Request::SetBrowserEngine { engine } => return self.save_choice(Choice::BrowserEngine(engine), conn),
             Request::SetPowerMode { mode } => match self.select_power_mode(mode) {
                 Ok(()) => Reply::Ok,
                 Err(message) => Reply::Error { message },

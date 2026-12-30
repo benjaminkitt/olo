@@ -1687,6 +1687,7 @@ fn normalize_loaded_settings(settings: &mut Settings) {
     // A file from before the touches could be chosen: three or never, said,
     // so that Preferences' Revert resets to it.
     settings.security.keys.set_touches(settings.security.keys.touches());
+    settings.browser.engine.get_or_insert_default();
     settings.browser.page_limit_mib.get_or_insert(0);
     settings.browser.auto_dark.get_or_insert(true);
     settings.terminal.tint_chosen_tab.get_or_insert(true);
@@ -1984,6 +1985,9 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     if settings.browser.omitted.0 {
         settings.browser = current.browser;
         settings.browser.omitted.0 = false;
+    }
+    if settings.browser.engine.is_none() {
+        settings.browser.engine = current.browser.engine;
     }
     if settings.browser.page_limit_mib.is_none() {
         settings.browser.page_limit_mib = current.browser.page_limit_mib;
@@ -5389,10 +5393,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         None
     }
 
-    pub(crate) fn set_chrome_choice(&mut self, use_installed: bool, conn: &std::rc::Rc<crate::ipc::Conn>) -> Option<olo_protocol::Reply> {
+    pub(crate) fn save_choice(&mut self, choice: settings_writer::Choice, conn: &std::rc::Rc<crate::ipc::Conn>) -> Option<olo_protocol::Reply> {
         use olo_protocol::Reply;
         use smithay::reexports::calloop::channel;
-        let failed = || Reply::Error { message: "Could not save the Chrome choice.".into() };
+        let message = match choice {
+            settings_writer::Choice::Chrome(_) => "Could not save the Chrome choice.",
+            settings_writer::Choice::BrowserEngine(_) => "Could not save the Browser engine choice.",
+        };
+        let failed = move || Reply::Error { message: message.into() };
         let (tx, rx) = channel::channel();
         let mut waiting = Some(conn.clone());
         let Ok(listener) = self.handle.insert_source(rx, move |event, _, state| {
@@ -5400,7 +5408,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             state.settings_writer.choice_done();
             if let channel::Event::Msg(true) = event {
                 let settings = state.rescue.as_mut().map_or(&mut state.settings, |r| &mut r.real);
-                settings.chrome = olo_protocol::ChromeSettings { use_installed, ..Default::default() };
+                choice.apply(settings);
                 state.ipc.broadcast(Event::SettingsChanged { settings: state.told_settings() });
                 conn.send(&Reply::Ok);
             } else {
@@ -5410,9 +5418,9 @@ impl<B: Backend + 'static> AnvilState<B> {
             return Some(failed());
         };
         let settings = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
-        if let Err(e) = self.settings_writer.choose_chrome(settings, use_installed, tx) {
+        if let Err(e) = self.settings_writer.choose(settings, choice, tx) {
             self.handle.remove(listener);
-            warn!("could not save Chrome choice: {e}");
+            warn!("{message} {e}");
             return Some(failed());
         }
         None
@@ -6911,22 +6919,88 @@ mod settings_tests {
 
     #[test]
     fn saving_an_old_browser_panel_preserves_new_choices_but_defaults_resets_them() {
-        let mut current = Settings::default();
-        current.browser.page_limit_mib = Some(2048);
-        current.browser.auto_dark = Some(false);
-        let mut wire = serde_json::to_value(&current).unwrap();
-        wire["browser"].as_object_mut().unwrap().remove("page_limit_mib");
-        wire["browser"].as_object_mut().unwrap().remove("auto_dark");
+        use olo_protocol::browser::Engine;
+        for message in [serde_json::json!({}), serde_json::json!({"browser": {}})] {
+            let mut legacy: Settings = serde_json::from_value(message).unwrap();
+            assert_eq!(legacy.browser.engine, None, "an older desktop cannot confirm the first choice");
+            normalize_loaded_settings(&mut legacy);
+            assert_eq!(legacy.browser.engine, Some(Engine::Ask), "the upgraded desktop can save the choice");
+        }
+        let wire = serde_json::json!({"browser": {"visits": false}});
+        let mut loaded: Settings = serde_json::from_value(wire.clone()).unwrap();
+        normalize_loaded_settings(&mut loaded);
+        assert_eq!(loaded.browser.engine, Some(Engine::Ask));
+
+        let mut current: Settings = serde_json::from_value(serde_json::json!({"browser": {"engine": "chromium", "page_limit_mib": 2048, "auto_dark": false}})).unwrap();
+        normalize_loaded_settings(&mut current);
         let mut old: Settings = serde_json::from_value(wire).unwrap();
-        old.browser.visits = false;
         keep_omitted_rex_settings(&mut old, &current);
+        assert_eq!(old.browser.engine, Some(Engine::Chromium));
         assert_eq!(old.browser.page_limit_mib, Some(2048));
         assert_eq!(old.browser.auto_dark, Some(false));
         assert!(!old.browser.visits);
-        let mut reset = Settings::default();
-        keep_omitted_rex_settings(&mut reset, &current);
+        assert_eq!(serde_json::to_value(&old).unwrap()["browser"]["engine"], "chromium");
+
+        let defaults = serde_json::to_value(Settings::default()).unwrap();
+        let mut reset: Settings = serde_json::from_value(defaults).unwrap();
+        keep_omitted_rex_settings(&mut reset, &old);
+        assert_eq!(reset.browser.engine, Some(Engine::Ask));
         assert_eq!(reset.browser.page_limit_mib, Some(0));
         assert_eq!(reset.browser.auto_dark, Some(true));
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn browser_engine_confirmation_survives_another_save_and_reload() {
+        use crate::test_panels::{Rig, hold_settings_read, isolated, ready, settled};
+        use olo_protocol::{Reply, Request, browser::Engine};
+        use std::{io::BufRead, os::fd::AsRawFd};
+
+        isolated("desktop::settings_tests::browser_engine_confirmation_survives_another_save_and_reload", || {
+            let path = config_path();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, r#"{"browser":{"visits":false},"chrome":{"use_installed":true}}"#).unwrap();
+            let mut rig = Rig::start();
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            let choose = |rig: &mut Rig, engine| {
+                let held = hold_settings_read();
+                assert_eq!(rig.state.handle_ipc(Request::SetBrowserEngine { engine }, &conn), None);
+                held()
+            };
+            let reply = |rig: &mut Rig| {
+                rig.until("Browser did not hear back about its engine choice", |_| ready(peer.as_raw_fd(), 0));
+                let mut line = String::new();
+                std::io::BufReader::new(&peer).read_line(&mut line).unwrap();
+                serde_json::from_str::<Reply>(&line).unwrap()
+            };
+
+            let release = choose(&mut rig, Engine::Chromium);
+            let mut settings = rig.state.told_settings();
+            assert_eq!(settings.browser.engine, Some(Engine::Ask));
+            settings.browser.auto_dark = Some(false);
+            rig.state.set_settings(settings);
+            release.send(()).unwrap();
+            assert_eq!(reply(&mut rig), Reply::Ok);
+            assert_eq!(load_settings().browser.engine, Some(Engine::Chromium));
+            settled();
+            let mut saved = load_settings();
+            assert_eq!(saved.browser.engine, Some(Engine::Chromium));
+            assert_eq!(saved.browser.auto_dark, Some(false));
+            assert!(!saved.browser.visits && saved.chrome.use_installed);
+
+            // A backup restored during the next write must win. Browser
+            // must hear that the new engine choice wasn't saved.
+            let release = choose(&mut rig, Engine::Ladybird);
+            saved.workspace_count = 7;
+            std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+            release.send(()).unwrap();
+            assert!(matches!(reply(&mut rig), Reply::Error { .. }));
+            assert_eq!(rig.state.told_settings().browser.engine, Some(Engine::Chromium));
+            drop(rig);
+            let reloaded = Rig::start().state.told_settings();
+            assert_eq!(reloaded.browser, saved.browser);
+            assert_eq!(reloaded.workspace_count, 7);
+        });
     }
 
     /// An older client's whole-settings save has no `running_group`:

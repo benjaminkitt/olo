@@ -33243,6 +33243,9 @@ Consentito una volta
 Ask to save or update passwords
 Chiedi di salvare o aggiornare le password
 
+Ask when Browser opens
+Chiedi all’apertura di Browser
+
 Audio
 Audio
 
@@ -33291,8 +33294,8 @@ Browser (Privato)
 Browser Task Manager
 Gestione attività di Browser
 
-Browser and Ladybird update together.
-Browser e Ladybird si aggiornano insieme.
+Browser and {} update together.
+Browser e {} si aggiornano insieme.
 
 Browser and services
 Browser e servizi
@@ -33336,6 +33339,9 @@ Impossibile trovare “{}”
 Browser couldn’t clear all site data.
 Browser non ha potuto cancellare tutti i dati del sito.
 
+Browser couldn’t find {}. Choose another engine in Browser Preferences, then restart Browser.
+Browser non ha trovato {}. Scegli un altro motore nelle preferenze di Browser, poi riavvia l’app.
+
 Browser couldn’t open the selected files.
 Browser non ha potuto aprire i file selezionati.
 
@@ -33345,14 +33351,20 @@ Browser non ha potuto creare un PDF di questa pagina.
 Browser couldn’t read the document tree.
 Browser non ha potuto leggere la struttura del documento.
 
-Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
-Browser non ha potuto verificare Ladybird. Reinstalla Browser e riprova.
+Browser couldn’t save your choice. Try again.
+Browser non ha potuto salvare la tua scelta. Riprova.
+
+Browser couldn’t verify {}. Reinstall Browser, then check again.
+Browser non ha potuto verificare {}. Reinstalla Browser e ripeti la verifica.
 
 Browser couldn’t verify the site’s certificate.
 Browser non ha potuto verificare il certificato del sito.
 
 Browser doesn’t trust the issuer of this certificate.
 Browser non ritiene attendibile chi ha emesso il certificato.
+
+Browser engine
+Motore del browser
 
 Browser enforces post-quantum TLS key exchange
 Il browser impone lo scambio di chiavi TLS post-quantistico
@@ -33375,14 +33387,20 @@ Un criterio del browser disattiva lo scambio di chiavi TLS post-quantistico
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Browser ricarica queste pagine quando ci torni. Se la memoria scarseggia, può liberare prima le schede sospese.
 
-Browser sends what you type to this provider only when you choose Search.
-Browser invia ciò che digiti a questo motore solo quando scegli Cerca.
+Press Enter to search with this provider. Browser keeps your typing private until you search.
+Premi Invio per cercare con questo motore. Browser invia ciò che digiti solo quando avvii la ricerca.
 
 Browser will forget your visits when you close the last private window. Files you save will stay.
 Browser dimenticherà le visite quando chiudi l’ultima finestra privata. I file salvati resteranno.
 
+Browser will remember your choice. You can change it in Preferences under Browser.
+Browser ricorderà la tua scelta. Puoi cambiarla nella sezione “Browser” delle Preferenze.
+
 Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
 Browser rimuoverà i cookie e i dati salvati del sito e dei contenuti incorporati. Potresti dover accedere di nuovo.
+
+Browser will remove cookies and stored data for this site. You may be signed out.
+Browser rimuoverà i cookie e i dati salvati di questo sito. Potresti dover accedere di nuovo.
 
 Browser will remove your recent pages and history suggestions. Bookmarks will stay.
 Browser rimuoverà le pagine recenti e i suggerimenti della cronologia. I segnalibri resteranno.
@@ -33414,6 +33432,9 @@ Scegli file
 Choose Search to send these words to the search provider.
 Scegli Cerca per inviare queste parole al motore di ricerca.
 
+Choose a browser engine
+Scegli il motore del browser
+
 Choose a passkey in Passwords to sign in.
 Scegli una passkey in Passwords per accedere.
 
@@ -33443,6 +33464,9 @@ Scegli l’account da usare.
 
 Choose up to {} files at a time.
 Scegli al massimo {} file alla volta.
+
+Chromium
+Chromium
 
 Clear Data
 Cancella dati
@@ -33485,6 +33509,9 @@ Completato
 
 Compositor
 Compositore
+
+Compositor GPU
+GPU del compositore
 
 Computed value
 Valore calcolato
@@ -33621,6 +33648,9 @@ Libera memoria dopo 20 minuti in secondo piano
 From your last session
 Dall’ultima sessione
 
+GPU unavailable. Using software rendering.
+GPU non disponibile. Rendering software attivo.
+
 Generate Password
 Genera password
 
@@ -33638,6 +33668,9 @@ HTTPS, Mail, Calendario e aggiornamenti (TLS 1.3)
 
 Handles
 Handle
+
+Hardware acceleration
+Accelerazione hardware
 
 Hidden for {} min
 Nascosta da {} min
@@ -33665,6 +33698,9 @@ Include i processi di rendering condivisi con altre schede.
 
 Keep Awake
 Mantieni attiva
+
+Ladybird
+Ladybird
 
 Large Text
 Testo grande
@@ -33906,6 +33942,9 @@ Pagina protetta
 Put tabs to sleep after
 Sospendi le schede dopo
 
+Quit and reopen Browser to switch engines. Each engine keeps its own cookies and site data.
+Per cambiare motore, esci da Browser e riaprilo. I cookie e i dati dei siti sono separati per ogni motore.
+
 RSS
 RSS
 
@@ -34005,6 +34044,9 @@ PDF salvato.
 Saved the PDF. Viewer couldn’t open it. {}
 PDF salvato. Viewer non ha potuto aprirlo. {}
 
+Saving your choice…
+Salvataggio della scelta…
+
 Scan the code with your phone or touch your security key.
 Scansiona il codice con il telefono o tocca la chiave di sicurezza.
 
@@ -34085,6 +34127,9 @@ Siti lasciati invariati
 
 Sleep Tab
 Sospendi scheda
+
+Software rendering
+Rendering software
 
 Start Page
 Pagina iniziale
@@ -34192,6 +34237,9 @@ Questo computer consente al massimo {} per pagina. Si applica questo limite.
 This connection is not encrypted.
 La connessione non è crittografata.
 
+This copy of Browser doesn’t include {}.
+Questa copia di Browser non include {}.
+
 This library needs a newer version of Browser.
 Questa libreria richiede una versione più recente di Browser.
 
@@ -34225,8 +34273,8 @@ Attiva per questo sito
 Turn on Bluetooth to use a phone, or touch your security key.
 Attiva il Bluetooth per usare un telefono o tocca la chiave di sicurezza.
 
-Type an address above. Choose Search to send words to the web.
-Digita un indirizzo in alto. Scegli Cerca per inviare le parole sul web.
+Type an address or search terms above, then press Enter.
+Digita un indirizzo o i termini di ricerca qui sopra, poi premi Invio.
 
 Under 1 MiB
 Meno di 1 MiB
@@ -34291,6 +34339,9 @@ Avviso
 Web Inspector
 Ispezione web
 
+Web Pages
+Pagine web
+
 Whole browser
 Intero browser
 
@@ -34299,6 +34350,9 @@ Potresti perdere le modifiche apportate alla pagina.
 
 You stopped this page.
 Hai interrotto la pagina.
+
+{} stopped ({}).
+{} si è arrestato ({}).
 
 {n} nodes
 one: {n} nodo

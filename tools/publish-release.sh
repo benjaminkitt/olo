@@ -80,9 +80,12 @@
 #   decides a failure: a build that fails with it in use says so, and
 #   --from-nothing runs one without it.
 # OLO_LADYBIRD_SRC names the pinned tools/browser/build-engine checkout.
-# The VM and release container mount it read only. Unless the release
-# signer supplies OLO_BROWSER_SIGNING_PUBLIC and OLO_BROWSER_SIGNATURE,
-# one key lives in the build container's tmpfs until it signs Browser.
+# Build Chromium and Ladybird's extra decoders in $WORK/chromium
+# and $WORK/codecs. OLO_BROWSER_CHROMIUM and OLO_BROWSER_CODECS can
+# name other absolute paths. The release container mounts these
+# directories read only. Unless the release signer supplies
+# OLO_BROWSER_SIGNING_PUBLIC and OLO_BROWSER_SIGNATURE, one key lives
+# in the build container's tmpfs until it signs Browser.
 # OLO_RELEASE_MACHINE=1 asks for the machine where containers could run.
 # Where the build goes, the suite goes: wherever the build is a
 # machine's, the suite runs in that machine too, never in the session
@@ -568,8 +571,17 @@ problem=$(bash tools/pack-wallpapers.sh --check 2>&1) || fail "$problem"
 native=${OLO_LADYBIRD_SRC:-$WORK/ladybird}
 [[ $native = /* && -x "$native/Build/olo/libexec/ladybird-hub" ]] ||
     fail "set OLO_LADYBIRD_SRC to the full path of the pinned tools/browser/build-engine checkout"
-native=$(realpath -e "$native")
-LADYBIRD_AT=$native
+LADYBIRD_AT=$(realpath -e "$native")
+native_flags=$(tools/browser/stage-engine --check-native "$LADYBIRD_AT/Build/olo" 2>&1) || fail "$native_flags"
+say "$native_flags"
+CHROMIUM_AT=${OLO_BROWSER_CHROMIUM-$WORK/chromium}
+CODECS_AT=${OLO_BROWSER_CODECS-$WORK/codecs}
+[[ $CHROMIUM_AT = /* && ! -L $CHROMIUM_AT && -f $CHROMIUM_AT/Chromium.json ]] ||
+    fail "run tools/browser/build-chromium $WORK/chromium or set OLO_BROWSER_CHROMIUM to its output directory"
+[[ $CODECS_AT = /* && ! -L $CODECS_AT && -f $CODECS_AT/Codecs.json ]] ||
+    fail "run tools/browser/build-codecs $WORK/codecs or set OLO_BROWSER_CODECS to its output directory"
+CHROMIUM_AT=$(realpath -e "$CHROMIUM_AT")
+CODECS_AT=$(realpath -e "$CODECS_AT")
 browser_sign_args=()
 if [[ -v OLO_BROWSER_SIGNING_PUBLIC || -v OLO_BROWSER_SIGNATURE ]]; then
     [[ ${OLO_BROWSER_SIGNING_PUBLIC:-} =~ ^[[:xdigit:]]{64}$ && -f ${OLO_BROWSER_SIGNATURE:-} ]] ||
@@ -580,7 +592,6 @@ if [[ -v OLO_BROWSER_SIGNING_PUBLIC || -v OLO_BROWSER_SIGNATURE ]]; then
 else
     browser_sign_args+=(--tmpfs /run/olo-browser-signing:rw,nosuid,nodev,noexec,size=1m,mode=1777)
 fi
-browser_args=(-v "$LADYBIRD_AT:/opt/olo-ladybird:ro" -e OLO_LADYBIRD_SRC=/opt/olo-ladybird "${browser_sign_args[@]}")
 # (The release's container has its target mounted over the checkout's
 # target/, and the suite's build here writes to target/ itself: made
 # first, as the caller's. Left for the container to make as its mount
@@ -597,7 +608,7 @@ say "HEAD $SHA, $on, checked out in $ROOT"
 # machine and its suite's runner. For a release they are the commit's own,
 # so that what is published was made as the commit says; a dry run may try
 # them as they are here, against an older commit, and says so.)
-TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade tools/dev/release-artifacts)
+TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade tools/browser/gpu-check tools/dev/release-artifacts)
 # (Untracked ones too: a tool here that the commit lacks isn't the commit's.)
 changed=$( { git -C "$REPO" diff --name-only "$SHA" -- "${TOOLS[@]}" && git -C "$REPO" ls-files --others --exclude-standard -- "${TOOLS[@]}"; } 2>> "$LOG" | tr '\n' ' ') \
     || fail "the release's tools here couldn't be compared with the commit's (see $LOG)"
@@ -1025,13 +1036,26 @@ EOF
     # (Copy the pinned Ladybird checkout onto the machine's own disk in one
     # tar stream: stage-engine verifies all ~70,000 tracked files against its
     # commit and patches, which took ~46 minutes over 9p vs ~1 minute locally.)
+    copy_browser_input() {
+        local source=$1 dest=$2
+        tar -C "$source" -cf - . | "$VM" ssh "$MACHINE" "mkdir '$dest' && if command -v tar >/dev/null 2>&1; then tar -C '$dest' -xf -; else python3 -c 'import sys, tarfile; tarfile.open(fileobj=sys.stdin.buffer, mode=\"r|\").extractall(sys.argv[1], filter=\"data\")' '$dest'; fi" >> "$LOG" 2>&1 \
+            || fail "couldn't copy the Browser files to $dest on the release machine (see $LOG)"
+        say "copied the Browser files to $dest on the release machine"
+    }
+    copy_browser_input "$LADYBIRD_AT" /home/sam/olo-ladybird
     LADYBIRD_AT=/home/sam/olo-ladybird
-    tar -C "$native" -cf - . | "$VM" ssh "$MACHINE" "chmod -R u+w '$LADYBIRD_AT' 2>/dev/null || true; rm -rf '$LADYBIRD_AT' && mkdir -p '$LADYBIRD_AT' && if command -v tar >/dev/null 2>&1; then tar -C '$LADYBIRD_AT' -xf -; else python3 -c 'import sys, tarfile; tarfile.open(fileobj=sys.stdin.buffer, mode=\"r|\").extractall(sys.argv[1], filter=\"data\")' '$LADYBIRD_AT'; fi" >> "$LOG" 2>&1 \
-        || fail "the Ladybird checkout couldn't be copied to the machine's own disk (see $LOG)"
-    browser_args=(-v "$LADYBIRD_AT:/opt/olo-ladybird:ro" -e OLO_LADYBIRD_SRC=/opt/olo-ladybird "${browser_sign_args[@]}")
-    say "the Ladybird checkout copied to the machine's own disk, $LADYBIRD_AT"
-    lap "ladybird copy"
+    copy_browser_input "$CHROMIUM_AT" /home/sam/olo-browser-chromium
+    CHROMIUM_AT=/home/sam/olo-browser-chromium
+    copy_browser_input "$CODECS_AT" /home/sam/olo-browser-codecs
+    CODECS_AT=/home/sam/olo-browser-codecs
+    lap "browser copy"
 fi
+browser_args=(
+    -v "$LADYBIRD_AT:/opt/olo-ladybird:ro" -e OLO_LADYBIRD_SRC=/opt/olo-ladybird
+    -v "$CHROMIUM_AT:/opt/olo-browser-chromium:ro" -e OLO_BROWSER_CHROMIUM=/opt/olo-browser-chromium
+    -v "$CODECS_AT:/opt/olo-browser-codecs:ro" -e OLO_BROWSER_CODECS=/opt/olo-browser-codecs
+    "${browser_sign_args[@]}"
+)
 
 step "2. release verification"
 # (Where there is a machine, the suite runs in it as its sam, on a
@@ -1210,16 +1234,17 @@ direct_upgrade() (
     area=$(mktemp -d "$WORK/upgrade.XXXXXXXX") || exit 1
     trap 'rm -r -- "$area"' EXIT
     cp "$REPO/tools/dev/release-upgrade" "$area/check" || exit 1
+    cp "$REPO/tools/browser/gpu-check" "$area/gpu-check" || exit 1
     selected=$(/usr/bin/python3 -I "$area/check" prepare "$TAG" "$area/source.tar") || exit 1
     read -r previous commit <<< "$selected" || exit 1
     echo "Direct upgrade from $previous at $commit to $VERSION"
-    # Only the archive and check cross 9p. Give each run its own folder
+    # Only the archive and checks cross 9p. Give each run its own folder
     # outside the release target. The container always sees /upgrade.
     mounted=$area
     if [ -n "$MACHINE" ]; then
         mounted=$(guest mktemp -d /home/sam/olo-upgrade.XXXXXXXX) || exit 1
         trap 'rm -r -- "$area"; guest rm -r -- "$mounted"' EXIT
-        guest cp "$area/check" "$area/source.tar" "$mounted/" || exit 1
+        guest cp "$area/check" "$area/gpu-check" "$area/source.tar" "$mounted/" || exit 1
     fi
     IN='python3 -I -u /upgrade/check build /upgrade/source.tar /upgrade/previous "$OLD_TAG" "$OLD_COMMIT"' \
         in_image -v "$mounted:/upgrade" -e "OLD_TAG=$previous" -e "OLD_COMMIT=$commit" \
@@ -1249,12 +1274,23 @@ fi
 mkdir -p /x && cd /x && zstd -dc /dist/$ARCHIVE | tar -xf -
 n=0; for b in olo/bin/*; do out=$(ldd "$b" 2>&1 | grep "not found" || true); if [ -n "$out" ]; then echo "$b: $out"; n=$((n+1)); fi; done
 total=$(ls olo/bin | wc -l)
-for b in olo/share/olo/Browser/Engine/Versions/*; do
-    for f in "$b"/bin/* "$b"/lib/* "$b"/libexec/*; do
+check_browser_libraries() {
+    for f in "$@"; do
+        [ ! -d "$f" ] || continue
         total=$((total+1))
         out=$(ldd -r "$f" 2>&1) && ! printf '%s\n' "$out" | grep -Eq 'not found|undefined symbol' && continue
         echo "$f: $out"; n=$((n+1))
     done
+}
+for b in olo/share/olo/Browser/Engine/Versions/*; do
+    check_browser_libraries "$b"/bin/* "$b"/lib/* "$b"/libexec/*
+    if [ -d "$b/lib/chromium" ]; then
+        # Test the same CEF packages that Setup installs on minimal Fedora.
+        dnf -y -q install nss alsa-lib cups-libs pango at-spi2-atk libglvnd-gles \
+            libXcomposite libXdamage libXrandr > /tmp/dnf.log 2>&1 ||
+            { echo "couldn't install the Chromium libraries: $(tail -2 /tmp/dnf.log | tr '\n' ' ')"; exit 3; }
+        check_browser_libraries "$b"/lib/chromium/olo-browser-engine "$b"/lib/chromium/olo-cef "$b"/lib/chromium/*.so*
+    fi
 done
 echo "missing: $n of $total, $(ldd --version | head -1)"
 # (What a crash report names: each program made to panic as its crash

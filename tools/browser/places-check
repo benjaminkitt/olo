@@ -82,6 +82,9 @@ def exercise(desk, one, two, dest):
     desk.key(125, 38)
     desk.command("type", "equipment")
     until(lambda: links() == {devices: "Equipment"})
+    # Enter searches the typed words until Down selects a history match.
+    desk.key(108)
+    desk.acted()
     photo("history-suggestion")
     desk.key(42, 111)
     until(lambda: not links())

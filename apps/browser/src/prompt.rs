@@ -101,7 +101,10 @@ impl Question {
             Self::BeforeUnload(_) => tr("You may lose changes you made on this page.").into(),
             Self::Alert(text) | Self::Confirm(text) | Self::Prompt(text, _) => clean_title(text),
             Self::Bookmark(_, name) => name.clone(),
-            Self::ClearSite(_) => tr("Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.").into(),
+            Self::ClearSite(_) => match crate::preferences::backend() {
+                olo_browser_engine::Backend::Ladybird => tr("Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.").into(),
+                olo_browser_engine::Backend::Chromium => tr("Browser will remove cookies and stored data for this site. You may be signed out.").into(),
+            },
             Self::Forget { .. } => tr("Browser will remove your recent pages and history suggestions. Bookmarks will stay.").into(),
             Self::Chrome(url, _) => url[url::Position::BeforePath..].to_owned(),
             Self::QuitDownloads(crate::closing::DownloadCheck::BeforeQuit(_)) => tr("Closing Browser now will stop unfinished downloads.").into(),

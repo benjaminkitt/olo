@@ -16,11 +16,23 @@
 pub const PACKAGES: &[&str] = &[
     "libwayland-server",
     "libwayland-client",
+    "libxkbcommon",
     "mesa-dri-drivers",
     "mesa-vulkan-drivers",
     "vulkan-loader",
     "mesa-libEGL",
     "mesa-libgbm",
+    // The loader resolves all of libcef.so's dependencies even when
+    // Chromium draws offscreen. Olo uses Wayland and needs no X server.
+    "nss",
+    "alsa-lib",
+    "cups-libs",
+    "pango",
+    "at-spi2-atk",
+    "libglvnd-gles",
+    "libXcomposite",
+    "libXdamage",
+    "libXrandr",
     "libseat",
     "libdisplay-info",
     "libinput",
@@ -53,9 +65,19 @@ pub const PACKAGES: &[&str] = &[
 /// ([`arch_vulkan_drivers`]).
 pub const ARCH_PACKAGES: &[&str] = &[
     "wayland",
+    "libxkbcommon",
     "mesa",
     "vulkan-icd-loader",
     "libglvnd",
+    // Arch ships ATK and its bridge in at-spi2-core, and GLES in libglvnd.
+    "nss",
+    "alsa-lib",
+    "libcups",
+    "pango",
+    "at-spi2-core",
+    "libxcomposite",
+    "libxdamage",
+    "libxrandr",
     "seatd",
     "libdisplay-info",
     "libinput",

@@ -49,8 +49,13 @@ def check_buffers(folder, raw_runs):
         if live.get(storage) != ticket:
             raise RuntimeError(f"{phase} without a live buffer {storage}, use {ticket}")
         before, start = previous[ticket]
+        if phase in ("dmabuf", "bitmap") and before == "received":
+            # This describes the received frame. Its queue time still
+            # starts at receipt, including on traces without this row.
+            previous[ticket] = (phase, start)
+            continue
         elapsed = (at - start) * 1000
-        if phase == "ready" and before == "received":
+        if phase == "ready" and before in ("received", "dmabuf", "bitmap"):
             waits.append(elapsed)
         elif phase == "submitted" and before == "ready":
             posted += 1
