@@ -3459,6 +3459,23 @@ fn upload_time(bytes: &[u8]) -> Duration {
     Duration::from_secs(bytes.len() as u64 / 20_000)
 }
 
+struct CommandDeadline {
+    at: tokio::time::Instant,
+    limit: tokio::time::Instant,
+    idle: Duration,
+    total: Duration,
+}
+
+impl CommandDeadline {
+    fn timed_out(&self) -> String {
+        if self.at == self.limit && self.total > self.idle {
+            olo_kit::en!("the command didn’t end in {} s", self.total.as_secs())
+        } else {
+            olo_kit::en!("remote command timed out after {}s", self.idle.as_secs())
+        }
+    }
+}
+
 /// Keep the command timeout for opening the channel and for a stalled
 /// write. Each completed chunk can renew the wait, up to the allowance
 /// for sending the whole input. Leave at most one timeout for the reply.
@@ -3469,25 +3486,25 @@ async fn start_ssh_command(
     path: LinePath,
     stdin_bytes: Option<&[u8]>,
     timeout: Duration,
-) -> Result<(Closing, tokio::time::Instant), String> {
+) -> Result<(Closing, CommandDeadline), String> {
     use tokio::time::{Instant, timeout_at};
-    let timed_out = |_| olo_kit::en!("remote command timed out after {}s", timeout.as_secs());
-    let mut deadline = Instant::now() + timeout;
+    let at = Instant::now() + timeout;
+    let extra = stdin_bytes.map_or(Duration::ZERO, upload_time);
+    let mut deadline = CommandDeadline { at, limit: at + extra, idle: timeout, total: timeout + extra };
     let line = carried(what, command, path)?;
-    let channel = timeout_at(deadline, async {
+    let channel = timeout_at(deadline.at, async {
         let channel = Closing::new(handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
         exec_line(&channel, line).await?;
         Ok::<_, String>(channel)
     })
     .await
-    .map_err(timed_out)??;
+    .map_err(|_| deadline.timed_out())??;
     if let Some(bytes) = stdin_bytes {
-        let limit = deadline + upload_time(bytes);
         for chunk in bytes.chunks(32 * 1024) {
-            timeout_at(deadline, channel.data(chunk)).await.map_err(timed_out)?.map_err(|e| format!("SSH stdin write: {e}"))?;
-            deadline = limit.min(Instant::now() + timeout);
+            timeout_at(deadline.at, channel.data(chunk)).await.map_err(|_| deadline.timed_out())?.map_err(|e| format!("SSH stdin write: {e}"))?;
+            deadline.at = deadline.limit.min(Instant::now() + timeout);
         }
-        timeout_at(deadline, channel.eof()).await.map_err(timed_out)?.map_err(|e| format!("SSH stdin eof: {e}"))?;
+        timeout_at(deadline.at, channel.eof()).await.map_err(|_| deadline.timed_out())?.map_err(|e| format!("SSH stdin eof: {e}"))?;
     }
     Ok((channel, deadline))
 }
@@ -3509,10 +3526,10 @@ async fn ssh_run(
 
     loop {
         let now = tokio::time::Instant::now();
-        if now >= deadline {
-            return Err(olo_kit::en!("remote command timed out after {}s", timeout.as_secs()));
+        if now >= deadline.at {
+            return Err(deadline.timed_out());
         }
-        match tokio::time::timeout(deadline - now, channel.wait()).await {
+        match tokio::time::timeout(deadline.at - now, channel.wait()).await {
             Ok(Some(russh::ChannelMsg::Data { data })) => stdout.report(&data, &mut on_line),
             Ok(Some(russh::ChannelMsg::ExtendedData { data, .. })) => stderr.report(&data, &mut on_line),
             Ok(Some(russh::ChannelMsg::ExitStatus { exit_status })) => {
@@ -3520,7 +3537,7 @@ async fn ssh_run(
             }
             Ok(None) => break,
             Ok(_) => {}
-            Err(_) => return Err(olo_kit::en!("remote command timed out after {}s", timeout.as_secs())),
+            Err(_) => return Err(deadline.timed_out()),
         }
     }
     let stdout = stdout.finish(&mut on_line);
@@ -6332,6 +6349,32 @@ pub(crate) mod test_rpc {
             let work = HostShell::Local.command_within("exec /usr/bin/sleep 60", Some(&input), Duration::from_millis(250));
             let error = tokio::time::timeout(ANSWER_WAIT, work).await.expect("the upload ignored the command timeout").unwrap_err();
             assert!(unanswered(&error), "{error}");
+        });
+    }
+
+    #[test]
+    fn ssh_setup_reports_the_full_upload_budget_when_it_runs_out() {
+        let host = MockRpcController::new();
+        let conn = ssh_conn(host.clone());
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+        host.set_keep_commands_open(true);
+        let (open, held) = tokio::sync::oneshot::channel();
+        *host.hold_open.lock().unwrap() = Some(held);
+        let input = vec![b'x'; 32 * 1024];
+        rt.block_on(async {
+            // Opening consumes more than the one extra second granted
+            // for these bytes. The upload completes, and the command
+            // remains open until the total four seconds run out.
+            let upload = ssh_exec_to_end(ssh, "upload", "cat", LinePath::SystemFirst, Some(&input), Duration::from_secs(3), |_| {});
+            let release = async {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                open.send(()).unwrap();
+            };
+            let both = async { tokio::join!(upload, release) };
+            let (answer, ()) = tokio::time::timeout(ANSWER_WAIT, both).await.expect("the SSH command never finished");
+            assert_eq!(host.ssh_received.load(std::sync::atomic::Ordering::SeqCst), input.len());
+            let error = answer.unwrap_err();
+            assert!(unanswered(&error) && (error.contains("4 s") || error.contains("4s")), "reported the idle wait after using the full allowance: {error}");
         });
     }
 

@@ -5679,13 +5679,30 @@ pub fn render_deprovision_script(action: &DeprovisionAction, preview: bool) -> S
         // manager. Otherwise check each unit. Exit 3 includes a pending restart.
         DeprovisionAction::DisableUserLinger { user } => {
             let u = sh_escape(user);
+            // find takes a pattern. The account name must match literally.
+            let name = sh_escape(&user.replace('\\', r"\\").replace('*', r"\*").replace('?', r"\?").replace('[', r"\["));
             format!(
                 r#"uid=$(id -u '{u}') || {{ echo 'Lingering kept. Could not find the account.' >&2; exit 1; }}
 dir='{LINGER_DIR}'
 marker="$dir"/'{u}'
-if [ ! -L "$dir" ] && [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ] &&
-   [ ! -L "$marker" ] && [ ! -e "$marker" ]; then
-  exit 0
+if [ ! -L "$marker" ] && [ ! -e "$marker" ]; then
+  # A failed lookup can look like a missing marker or folder. Check
+  # the first apparently missing entry in its parent's directory.
+  parent=$dir
+  entry='{name}'
+  while [ "$parent" != / ] && [ ! -L "$parent" ] && [ ! -e "$parent" ]; do
+    entry=${{parent##*/}}
+    parent=${{parent%/*}}
+    parent=${{parent:-/}}
+  done
+  if [ -L "$parent" ] || [ ! -d "$parent" ] || [ ! -r "$parent" ] || [ ! -x "$parent" ] ||
+     ! found=$(LC_ALL=C timeout -k 1 {SYSTEMD_LIMIT} find "$parent" -mindepth 1 -maxdepth 1 -name "$entry" -print -quit 2>/dev/null) || [ -n "$found" ]; then
+    echo 'Lingering kept. Could not check the account’s linger marker.' >&2
+    exit 1
+  fi
+  # A retry can finish here only when the folder exists and the
+  # marker is absent. A missing folder needs both service checks.
+  if [ "$parent" = "$dir" ]; then exit 0; fi
 fi
 rt=/run/user/$uid
 for unit in rex.service olo-pool.service; do
@@ -6743,6 +6760,50 @@ case "$*" in 'status --json') echo '{}' ;; 'provider inspect-programs') echo cla
         retry(true);
         std::os::unix::fs::symlink("missing", &marker).unwrap();
         retry(false);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn setup_keeps_the_receipt_when_the_linger_marker_cannot_be_checked() {
+        failed_linger_lookup(false);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn setup_keeps_the_receipt_when_the_linger_directory_cannot_be_checked() {
+        failed_linger_lookup(true);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn failed_linger_lookup(directory: bool) {
+        let host = FakeHost::new("linger-read-error", 0);
+        // With both services stopped, only the failed lookup can prevent
+        // the removal step from claiming success and discarding its receipt.
+        std::fs::remove_file(host.dir.join("units/user/olo-pool.service")).unwrap();
+        let marker = host.file("var/lib/systemd/linger/sam", "");
+        let dir = marker.parent().unwrap().to_str().unwrap();
+        // Either the directory or only its entry fails lookup with
+        // ENAMETOOLONG. Both paths still name the same private files.
+        let len = libc::PATH_MAX as usize - usize::from(!directory);
+        let long = format!("{}{dir}", "/".repeat(len - dir.len()));
+        if directory {
+            assert_eq!(std::fs::symlink_metadata(&long).unwrap_err().raw_os_error(), Some(libc::ENAMETOOLONG));
+        } else {
+            assert!(Path::new(&long).is_dir());
+        }
+        assert_eq!(std::fs::symlink_metadata(format!("{long}/sam")).unwrap_err().raw_os_error(), Some(libc::ENAMETOOLONG));
+        let req = DeprovisionRequest { host_id: "h".into(), label: "Build Server".into(), target: SetupTarget::Local, remove_data_and_user: true };
+        let mut probe = parse_deprovision_probe("OS=Linux\nUSER=sam\nUID=1000\nHAS_SUDO=1\nNOPASS_SUDO=1\nUSR_STATE=1\nLINGER=1", true);
+        probe.receipt = Some(ProvisionReceipt { enabled_linger: true, ..Default::default() });
+        let steps = plan_deprovision(&probe, &req).unwrap();
+        assert_eq!(steps[0].id, "disable-linger");
+        let script = render_deprovision_script(&steps[0].action, false);
+        let (runner, here) = host.given(&script);
+        let here = here.replace(dir, &long);
+        host.program("bin/sudo", &format!("[ \"$4\" = '{}' ] || exit 1\n{here}", sh_escape(&script)));
+        let failure = execute_deprovision_by(&runner, &req, &probe, &steps[..1], None, Arc::new(AtomicBool::new(false)), |_| {}).unwrap_err();
+        assert!(failure.completed_steps.is_empty() && failure.output.contains("Lingering kept"), "{failure:?}");
+        assert!(!host.asked("").iter().any(|line| line.contains("disable-linger")));
     }
 
     fn late_linger_check(rc: u32, state: &str) {

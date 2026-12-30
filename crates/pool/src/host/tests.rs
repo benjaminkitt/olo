@@ -1,5 +1,10 @@
 use super::*;
 
+#[path = "../../../../tools/dev/test_child.rs"]
+mod bounded_child;
+#[path = "../../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 #[test]
 fn a_failed_stop_keeps_the_control_socket_open() {
     // A mistaken exit(0) in the listener must fail this test.
@@ -114,6 +119,45 @@ fn setup_only_a_missing_listener_counts_as_an_absent_pool() {
     assert!(check().is_err(), "a closed reply is not proof of absence");
     peer.join().unwrap();
     assert_eq!(check(), Ok("{\"running\":false}\n".into()));
+}
+
+#[test]
+fn setup_stalled_control_readers_release_both_the_listener_and_worker() {
+    use std::{io::Read as _, os::fd::AsRawFd as _, process::Command};
+    let current = std::thread::current();
+    let test = current.name().unwrap();
+    let invocation = test_invocation::Invocation { marker: "OLO_TEST_CTL_REPLY", test, args: &["--exact", test, "--nocapture"] };
+    if !invocation.is_child() {
+        // Views read local settings. Keep the listening thread and its
+        // socket in a process with an empty account and runtime folder.
+        let home = crate::test_dir::with_limit("pool-reply-", 100);
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.current_dir(home.path()).env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path());
+        let mut child = invocation.prepare(&mut command).spawn().unwrap();
+        let status = bounded_child::wait(&mut child, Instant::now() + Duration::from_secs(30));
+        assert!(status.success(), "private control socket check exited with {status}");
+        return;
+    }
+    let path = std::env::current_dir().unwrap().join("s");
+    let mut saved = crate::store::Saved::default();
+    saved.accounts.push(Account::new("a".into(), "A".into(), Provider::Claude));
+    let shared = Shared::new(saved, None, crate::upstream::Upstreams::fake("http://127.0.0.1:0"), || {});
+    listen(shared.clone(), path.clone(), false, Duration::from_millis(300)).unwrap();
+    for request in [Ask::Status, Ask::View { running: false }] {
+        shared.pool.lock().unwrap().account_mut("a").unwrap().name = "x".repeat(4 << 20);
+        let mut stream = UnixStream::connect(&path).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        writeln!(stream, "{}", serde_json::to_string(&request).unwrap()).unwrap();
+        let mut first = [0];
+        stream.read_exact(&mut first).unwrap();
+        // Leave the rest unread. The reply cannot fit in the socket.
+        let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLHUP, revents: 0 };
+        // SAFETY: stream keeps the descriptor open through this poll.
+        let closed = unsafe { libc::poll(&mut fd, 1, 3000) };
+        assert!(closed == 1 && fd.revents & libc::POLLHUP != 0, "{request:?} was still writing to an abandoned reader");
+        shared.pool.lock().unwrap().account_mut("a").unwrap().name = "A".into();
+        assert_eq!(ask_at(&path, OWNER_PROBE, Duration::from_secs(3)).as_deref(), Ok("{\"running\":true}\n"));
+    }
 }
 
 #[test]

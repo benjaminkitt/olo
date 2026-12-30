@@ -233,12 +233,17 @@ pub async fn probe<R: Reach>(reach: &R) -> Result<PoolStands, String> {
 /// three lookups one deadline so a stalled login service can't delay a
 /// working pool indefinitely. A missing tool or a timeout tells us nothing.
 fn service_probe() -> String {
-    let check = format!(r#"systemctl --user is-active --quiet {UNIT} &&
+    let check = format!(
+        r#"systemctl --user is-active --quiet {UNIT} &&
         account=$(id -un) && [ -n "$account" ] &&
         linger=$(loginctl show-user -p Linger -- "$account") &&
-        [ "$linger" = Linger=no ] && printf '%s' "$account""#);
-    format!(r#"{PROBE}
-if owner=$(timeout -k 1 2 /bin/sh -c {} 2>/dev/null) && [ -n "$owner" ]; then printf 'session-only %s\n' "$owner"; fi"#, shell_word(&check))
+        [ "$linger" = Linger=no ] && printf '%s' "$account""#
+    );
+    format!(
+        r#"{PROBE}
+if owner=$(timeout -k 1 2 /bin/sh -c {} 2>/dev/null) && [ -n "$owner" ]; then printf 'session-only %s\n' "$owner"; fi"#,
+        shell_word(&check)
+    )
 }
 
 fn logout_warning(said: &str) -> Option<String> {
@@ -369,6 +374,46 @@ pub fn service_script(name: &str) -> String {
     let probe_wait = RUNS_WITHIN - 1;
     let handover_wait = HANDS_OVER_WITHIN - 1;
     let check = check_account_program(&format!(r#""$d"/{quoted_name}"#), olo_token_pool::replacement::ACCOUNT_HOST);
+    // A service started before the probe can still become the owner.
+    // Keep the previous unit until the candidate answers. An installer
+    // or user that changed our file while we waited keeps that change.
+    let unit = format!(
+        r#"u="${{XDG_CONFIG_HOME:-$HOME/.config}}/systemd/user"
+mkdir -p "$u"
+service="$u/{UNIT}"
+write_unit() {{
+  printf '[Unit]\nDescription=Olo Token Manager\n\n[Service]\n%bExecStart=%s/olo-pool-host serve\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n' "$ports" "$d"
+}}
+if [ "$own" = 0 ]; then
+  stage=$(mktemp -d "$u/.olo-pool.XXXXXXXX")
+  trap 'rm -f -- "$stage/old" "$stage/next" "$stage/ours"; rmdir "$stage"' EXIT
+  if [ -e "$service" ] || [ -L "$service" ]; then
+    saved_unit="$stage/old"
+    ln -P -- "$service" "$saved_unit"
+  fi
+  write_unit > "$stage/next"
+  ln -- "$stage/next" "$stage/ours"
+  mv -fT -- "$stage/next" "$service"
+else
+  write_unit > "$service"
+fi
+systemctl --user daemon-reload
+[ "$up" = 1 ] || systemctl --user start {UNIT}"#
+    );
+    let restore = format!(
+        r#"restore() {{
+  [ "$(readlink "$d/olo-pool-host")" = {quoted_name} ] || return 0
+  if [ -n "$prev" ]; then ln -sfn "$prev" "$d/olo-pool-host"; fi
+  if [ -n "$stage" ] && [ ! -L "$service" ] && [ "$service" -ef "$stage/ours" ] && write_unit | cmp -s - "$service"; then
+    if [ -n "$saved_unit" ]; then
+      mv -fT -- "$saved_unit" "$service"
+    else
+      rm -f -- "$service"
+    fi
+    systemctl --user daemon-reload
+  fi
+}}"#
+    );
     format!(
         "set -e; d=\"$HOME\"/{DIR}; \
              {check}; \
@@ -381,12 +426,12 @@ pub fn service_script(name: &str) -> String {
                *) kept ;; \
              esac; \
              ln -sfn {quoted_name} \"$d/olo-pool-host\"; \
-             restore() {{ if [ -n \"$prev\" ] && [ \"$(readlink \"$d/olo-pool-host\")\" = {quoted_name} ]; then ln -sfn \"$prev\" \"$d/olo-pool-host\"; fi; }}; \
+             stage=; service=; saved_unit=; {restore}; \
              taken() {{ awk -v p=\"$1\" 'BEGIN {{ h = sprintf(\"%04X\", p) }} $4 == \"0A\" && toupper(substr($2, length($2) - 3)) == h {{ f = 1 }} END {{ exit !f }}' /proc/net/tcp /proc/net/tcp6 2> /dev/null; }}; \
-             gp=; pp=; \
+             gp=; pp=; new_ports=; \
              if [ -f \"$d/ports\" ]; then read -r gp pp < \"$d/ports\" || true; \
              elif [ $own = 0 ] && {{ taken {gateway} || taken {proxy}; }}; then \
-               gp=$(({proxy} + 1)); while taken $gp || taken $((gp + 1)); do gp=$((gp + 2)); done; pp=$((gp + 1)); echo \"$gp $pp\" > \"$d/ports\"; \
+               gp=$(({proxy} + 1)); while taken $gp || taken $((gp + 1)); do gp=$((gp + 2)); done; pp=$((gp + 1)); new_ports=1; \
              fi; \
              ports=; if [ -n \"$gp\" ] && [ -n \"$pp\" ]; then export OLO_POOL_PORT=$gp OLO_POOL_PROXY_PORT=$pp; ports=\"Environment=OLO_POOL_PORT=$gp\\nEnvironment=OLO_POOL_PROXY_PORT=$pp\\n\"; fi; \
              up=0; \
@@ -400,18 +445,20 @@ pub fn service_script(name: &str) -> String {
              fi; \
              export XDG_RUNTIME_DIR=\"${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}\"; \
              if command -v systemctl > /dev/null 2>&1 && systemctl --user show-environment > /dev/null 2>&1; then \
-               u=\"${{XDG_CONFIG_HOME:-$HOME/.config}}/systemd/user\"; mkdir -p \"$u\"; \
-               printf \"[Unit]\\nDescription=Olo Token Manager\\n\\n[Service]\\n${{ports}}ExecStart=%s/olo-pool-host serve\\nRestart=on-failure\\nRestartSec=5\\n\\n[Install]\\nWantedBy=default.target\\n\" \"$d\" > \"$u/{UNIT}\"; \
-               systemctl --user daemon-reload; systemctl --user enable {UNIT} > /dev/null 2>&1 || true; [ $up = 1 ] || systemctl --user start {UNIT}; \
-               loginctl enable-linger \"$(id -un)\" > /dev/null 2>&1 || true; \
+               {unit}; \
              elif [ $up = 0 ]; then (setsid nohup \"$d/olo-pool-host\" serve > /dev/null 2>&1 &); fi; \
              now() {{ IFS=' .' read -r s _ < /proc/uptime && echo $s; }}; by=$(($(now) + {START_WITHIN})); \
              while at=$(now) && left=$((by - at - 1)) && [ $left -gt 0 ]; do \
                if status=$(echo {ready} | timeout -k 1 $left \"$d\"/{quoted_name} ctl 2>/dev/null); then \
-                 if [ \"$status\" = '{{\"current\":true}}' ] && [ \"$(readlink \"$d/olo-pool-host\")\" = {quoted_name} ]; then echo running; exit 0; fi; \
+                 if [ \"$status\" = '{{\"current\":true}}' ] && [ \"$(readlink \"$d/olo-pool-host\")\" = {quoted_name} ]; then \
+                   if [ -n \"$new_ports\" ] && [ ! -e \"$d/ports\" ] && [ ! -L \"$d/ports\" ]; then (set -C; printf '%s %s\\n' \"$gp\" \"$pp\" > \"$d/ports\"); fi; \
+                   if [ -n \"$service\" ]; then systemctl --user enable {UNIT} > /dev/null 2>&1 || true; loginctl enable-linger \"$(id -un)\" > /dev/null 2>&1 || true; fi; \
+                   echo running; exit 0; \
+                 fi; \
                  restore; kept 'the service did not confirm the new build'; \
                else case $? in 124|137) break ;; esac; fi; sleep 0.25; \
              done; \
+             if [ $own = 0 ] && {{ [ -n \"$prev\" ] || [ -n \"$saved_unit\" ]; }}; then restore; fi; \
              echo 'it did not start'; exit 5"
     )
 }
@@ -422,7 +469,7 @@ pub fn service_script(name: &str) -> String {
 /// ago. Whatever else a person keeps there stays.
 pub fn remove_old_builds(name: &str) -> String {
     let (id, name) = ("[0-9a-f]".repeat(16), shell_word(name));
-    format!("find \"$HOME\"/{DIR} -maxdepth 1 -type f -perm -100 -name 'olo-pool-host-{id}' ! -name {name} -mmin +10 -exec rm -f {{}} + 2> /dev/null || true")
+    format!("LC_ALL=C find \"$HOME\"/{DIR} -maxdepth 1 -type f -perm -100 -name 'olo-pool-host-{id}' ! -name {name} -mmin +10 -exec rm -f {{}} + 2> /dev/null || true")
 }
 
 /// A handover can outlast the short command timeout. Follow its output
@@ -1292,15 +1339,24 @@ mod tests {
         tool(pool.join("olo-pool-host"), &format!(r#"case "$1" in --version) echo 'olo-pool-host {}';; ctl) echo '{{"accounts":[]}}';; esac"#, host::VERSION));
         tool(bin.join("id"), r#"echo "sam's team""#);
         tool(bin.join("systemctl"), r#"[ "$ACTIVE" = yes ] && [ "$*" = "--user is-active --quiet olo-pool.service" ]"#);
-        tool(bin.join("loginctl"), r#"[ "$1" = show-user ] || exit 1
+        tool(
+            bin.join("loginctl"),
+            r#"[ "$1" = show-user ] || exit 1
 echo "Linger=$LINGER"
 [ "$RESULT" = stall ] && exec /usr/bin/sleep 15
-exit "$RESULT""#);
+exit "$RESULT""#,
+        );
         let status = |active, linger, result| {
             let out = std::process::Command::new("/usr/bin/timeout")
-                .env_clear().env("PATH", &bin).env("HOME", home)
-                .env("ACTIVE", active).env("LINGER", linger).env("RESULT", result)
-                .args(["-k", "1", "8", "/bin/sh", "-c", &service_probe()]).output().unwrap();
+                .env_clear()
+                .env("PATH", &bin)
+                .env("HOME", home)
+                .env("ACTIVE", active)
+                .env("LINGER", linger)
+                .env("RESULT", result)
+                .args(["-k", "1", "8", "/bin/sh", "-c", &service_probe()])
+                .output()
+                .unwrap();
             assert!(out.status.success(), "private host probe failed or stalled: {out:?}");
             let said = String::from_utf8(out.stdout).unwrap();
             let p = read_probe(&said);
@@ -1361,7 +1417,48 @@ case "$*" in *new*ctl*) exit {code} ;; *) echo '{{"accounts":[]}}' ;; esac"#
     }
 
     #[test]
+    fn setup_prunes_only_old_builds_with_ascii_hex_ids() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = crate::test_dir::new("pool-prune-");
+        let pool = home.path().join(DIR);
+        std::fs::create_dir_all(&pool).unwrap();
+        let current = "olo-pool-host-0123456789abcdef";
+        let old = "olo-pool-host-bbbbbbbbbbbbbbbb";
+        // Some UTF-8 locales sort é inside the shell pattern's a-f range.
+        let other = "olo-pool-host-0123456789abcdéf";
+        for name in [current, old, other] {
+            let file = std::fs::File::create(pool.join(name)).unwrap();
+            file.set_permissions(std::fs::Permissions::from_mode(0o700)).unwrap();
+            file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+        }
+        let out = std::process::Command::new("/bin/sh")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", home.path())
+            .env("LC_ALL", "en_US.utf8")
+            .args(["-c", &remove_old_builds(current)])
+            .output()
+            .unwrap();
+        assert!(out.status.success() && !pool.join(old).exists(), "{out:?}");
+        assert!(pool.join(current).exists());
+        assert!(pool.join(other).exists(), "a file outside the build naming scheme was deleted");
+    }
+
+    #[test]
     fn setup_refuses_an_old_pool_that_binds_after_the_owner_probe() {
+        for previous in [None, Some("18241 18242\n")] {
+            late_owner(previous, "old");
+        }
+    }
+
+    #[test]
+    fn setup_records_only_confirmed_ports_and_keeps_concurrent_edits() {
+        for startup in ["new", "timeout", "edited", "custom"] {
+            late_owner(None, startup);
+        }
+    }
+
+    fn late_owner(previous: Option<&str>, startup: &str) {
         use std::os::unix::fs::PermissionsExt as _;
         let root = crate::test_dir::new("late-pool-");
         let home = root.path();
@@ -1374,7 +1471,26 @@ case "$*" in *new*ctl*) exit {code} ;; *) echo '{{"accounts":[]}}' ;; esac"#
             std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o700)).unwrap();
         };
         let link = pool.join("olo-pool-host");
-        std::os::unix::fs::symlink("old", &link).unwrap();
+        if startup != "custom" {
+            std::os::unix::fs::symlink("old", &link).unwrap();
+        }
+        let ports = pool.join("ports");
+        if let Some(pair) = previous {
+            std::fs::write(&ports, pair).unwrap();
+        }
+        let service = home.join(".config/systemd/user").join(UNIT);
+        std::fs::create_dir_all(service.parent().unwrap()).unwrap();
+        let original = if startup == "custom" {
+            "[Service]\nExecStart=%h/.local/share/olo/pool/old serve\nEnvironment=OLO_POOL_PORT=18101\nEnvironment=OLO_POOL_PROXY_PORT=18102\n"
+        } else if previous.is_some() {
+            "[Service]\nEnvironment=OLO_POOL_PORT=18241\nEnvironment=OLO_POOL_PROXY_PORT=18242\n"
+        } else {
+            "[Service]\nType=simple\n"
+        };
+        std::fs::write(&service, original).unwrap();
+        // The old process took a default port between the probe and
+        // start. Do not inspect this machine's listening sockets.
+        tool(bin.join("awk"), &format!(r#"[ "$2" = "p={}" ]"#, olo_token_pool::gateway::PORT));
         // systemd has already launched the old image. Its socket becomes available
         // only after the link changes and start returns on the already active unit.
         tool(
@@ -1382,6 +1498,15 @@ case "$*" in *new*ctl*) exit {code} ;; *) echo '{{"accounts":[]}}' ;; esac"#
             r#"echo "$*" >> "$HOME/calls"
 if [ "$2" = start ]; then
   [ "$(readlink "$HOME/.local/share/olo/pool/olo-pool-host")" = new ] || exit 1
+  if [ "$STARTUP" = new ]; then
+    [ ! -e "$HOME/.local/share/olo/pool/ports" ] || exit 1
+    echo new > "$HOME/owner"
+    exit 0
+  fi
+  if [ "$STARTUP" = edited ]; then
+    echo edited > "$HOME/.config/systemd/user/olo-pool.service"
+    echo '18301 18302' > "$HOME/.local/share/olo/pool/ports"
+  fi
   echo old > "$HOME/owner"
 fi"#,
         );
@@ -1396,7 +1521,8 @@ owner=
 if [ -f "$HOME/owner" ]; then read -r owner < "$HOME/owner"; fi
 case "$request" in
   *if_running*) if [ -n "$owner" ]; then echo '{"running":true}'; else echo '{"running":false}'; fi ;;
-  *if_current*) if [ "$owner" = new ]; then echo '{"current":true}'; else echo '{"current":false}'; fi ;;
+  *if_current*) [ "$STARTUP" != timeout ] && [ "$STARTUP" != custom ] || exit 137
+    if [ "$owner" = new ]; then echo '{"current":true}'; else echo '{"current":false}'; fi ;;
   *status*) [ -n "$owner" ] && echo '{"accounts":[]}' ;;
   *upgrade*) [ "$owner" = old ] || exit 1; echo new > "$HOME/owner"; echo '{"upgrading":true}' ;;
   *) exit 1 ;;
@@ -1404,13 +1530,36 @@ esac"#,
         );
         std::fs::write(home.join("clock"), "100.00 0.00\n").unwrap();
         let script = format!("set -e\n(\n{}\n)\necho prune >> \"$HOME/calls\"", service_script("new").replace("/proc/uptime", "\"$HOME/clock\""));
-        let install = || std::process::Command::new("/bin/sh").env_clear().env("PATH", format!("{}:/usr/bin:/bin", bin.display())).env("HOME", home).args(["-c", &script]).output().unwrap();
+        let install = || {
+            std::process::Command::new("/bin/sh").env_clear().env("PATH", format!("{}:/usr/bin:/bin", bin.display())).env("HOME", home).env("STARTUP", startup).args(["-c", &script]).output().unwrap()
+        };
         let out = install();
         let calls = std::fs::read_to_string(home.join("calls")).unwrap();
         assert!(calls.contains("if_running") && calls.contains("--user start olo-pool.service") && home.join("owner").exists(), "{calls}");
+        if startup == "new" {
+            assert!(out.status.success() && calls.contains("prune"), "{out:?}");
+            let gp = olo_token_pool::intercept::PORT + 1;
+            let pp = gp + 1;
+            assert_eq!(std::fs::read_to_string(ports).unwrap(), format!("{gp} {pp}\n"));
+            assert!(std::fs::read_to_string(service).unwrap().contains(&format!("Environment=OLO_POOL_PORT={gp}\nEnvironment=OLO_POOL_PROXY_PORT={pp}\n")));
+            return;
+        }
         assert!(!calls.contains("prune") && !calls.contains("restart") && !calls.contains("stop"), "{calls}");
-        assert_eq!(out.status.code(), Some(7), "{out:?}");
-        assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("old"));
+        let timed_out = matches!(startup, "timeout" | "custom");
+        assert_eq!(out.status.code(), Some(if timed_out { 5 } else { 7 }), "{out:?}");
+        if startup != "custom" {
+            assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("old"));
+        }
+        if startup == "edited" {
+            assert_eq!(std::fs::read_to_string(service).unwrap(), "edited\n");
+            assert_eq!(std::fs::read_to_string(ports).unwrap(), "18301 18302\n");
+            return;
+        }
+        assert_eq!(std::fs::read_to_string(&ports).ok().as_deref(), previous, "the refused build changed the port file");
+        assert_eq!(std::fs::read_to_string(&service).unwrap(), original, "the refused build changed the service ports");
+        if timed_out {
+            return;
+        }
 
         // On retry the old listener is visible. Let it hand over without a second start.
         let retry = install();
@@ -1421,6 +1570,9 @@ esac"#,
         assert_eq!(calls.matches("prune").count(), 1, "{calls}");
         assert!(!calls.contains("restart") && !calls.contains("stop"), "{calls}");
         assert_eq!(std::fs::read_link(link).unwrap(), std::path::Path::new("new"));
+        let service = std::fs::read_to_string(service).unwrap();
+        assert_eq!(service.contains("Environment=OLO_POOL_PORT=18241\nEnvironment=OLO_POOL_PROXY_PORT=18242\n"), previous.is_some());
+        assert_eq!(service.contains("Environment=OLO_POOL_PORT="), previous.is_some());
     }
 
     #[test]

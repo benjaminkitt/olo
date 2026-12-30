@@ -368,14 +368,18 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
             Err(why) => failed(why),
         },
         Ask::SignIn { id } => {
-            let Some(provider) = shared.pool.lock().unwrap().account(&id).map(|a| a.provider) else { return failed(/* words */ "That account isn’t in Token Manager any more.".into()) };
+            let Some(provider) = shared.pool.lock().unwrap().account(&id).map(|a| a.provider) else {
+                return failed(/* words */ "That account isn’t in Token Manager any more.".into());
+            };
             match shared.add_local(provider, Some(&id)) {
                 Ok((id, name, _)) => json!({"ok": true, "id": id, "name": name, "again": true}),
                 Err(why) => failed(why),
             }
         }
         Ask::Remove { id } => {
-            let Some(name) = shared.pool.lock().unwrap().account(&id).map(|a| a.name.clone()) else { return failed(/* words */ "That account isn’t in Token Manager any more.".into()) };
+            let Some(name) = shared.pool.lock().unwrap().account(&id).map(|a| a.name.clone()) else {
+                return failed(/* words */ "That account isn’t in Token Manager any more.".into());
+            };
             match shared.remove(&id) {
                 Ok(()) => json!({"ok": true, "name": name}),
                 Err(why) => failed(why),
@@ -610,15 +614,15 @@ async fn watch(shared: Arc<Shared>, stream: UnixStream) {
 /// asked nothing more (one app serves a desktop's pool at a time:
 /// `olo_kit::instance`).
 pub fn serve_desktop(shared: Arc<Shared>) -> std::io::Result<()> {
-    listen(shared, desktop_socket(), true)
+    listen(shared, desktop_socket(), true, SAID_WITHIN)
 }
 
 /// Same as [`serve`], bound to `path` (for integration tests).
 pub fn serve_at(shared: Arc<Shared>, path: PathBuf) -> std::io::Result<()> {
-    listen(shared, path, false)
+    listen(shared, path, false, SAID_WITHIN)
 }
 
-fn listen(shared: Arc<Shared>, path: PathBuf, take_over: bool) -> std::io::Result<()> {
+fn listen(shared: Arc<Shared>, path: PathBuf, take_over: bool, within: Duration) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -630,16 +634,17 @@ fn listen(shared: Arc<Shared>, path: PathBuf, take_over: bool) -> std::io::Resul
     let listener = UnixListener::bind(&path)?;
     std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     std::thread::Builder::new().name("pool-host".into()).spawn(move || {
-        let reply = |stream: &mut UnixStream, said: Value| {
-            let _ = stream.write_all(format!("{said}\n").as_bytes());
-            let _ = stream.flush();
+        let reply = move |stream: &mut UnixStream, said: Value| {
+            if stream.set_nonblocking(true).is_ok() {
+                let _ = write_by(stream, format!("{said}\n").as_bytes(), Instant::now() + within);
+            }
         };
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             // (Whole within its time, and no longer than an asking is: one
             // that dribbles in, or never ends, holds this, the only thread
             // that takes them, no longer; Astra's second review, #43.)
-            let Ok(line) = read_said(&stream, SAID_WITHIN) else { continue };
+            let Ok(line) = read_said(&stream, within) else { continue };
             let ask = match serde_json::from_str::<Ask>(line.trim()) {
                 Ok(ask) => ask,
                 Err(e) => {
@@ -710,8 +715,7 @@ fn listen(shared: Arc<Shared>, path: PathBuf, take_over: bool) -> std::io::Resul
                     let s = shared.clone();
                     let _ = std::thread::Builder::new().name("pool-host-req".into()).spawn(move || {
                         let said = answer(&s, slow);
-                        let _ = stream.write_all(format!("{said}\n").as_bytes());
-                        let _ = stream.flush();
+                        reply(&mut stream, said);
                     });
                 }
             }
@@ -791,7 +795,23 @@ fn ask_at(path: &Path, line: &str, within: Duration) -> Result<String, String> {
         Err(e) => return Err(format!("Token Manager isn’t running here ({e}).")),
     };
     let asked = format!("{}\n", if probe { r#"{"do":"status"}"# } else { line.trim() });
-    let mut rest = asked.as_bytes();
+    write_by(&mut stream, asked.as_bytes(), until)?;
+    stream.set_nonblocking(false).map_err(|e| e.to_string())?;
+    let said = read_said(&stream, left(until).ok_or(LATE)?)?;
+    if probe || line.trim() == READY_PROBE {
+        let status = serde_json::from_str::<Value>(&said).ok().filter(|reply| reply["accounts"].is_array()).ok_or("Token Manager here ended before it answered.")?;
+        if probe {
+            return Ok("{\"running\":true}\n".into());
+        }
+        let current = executable().is_some_and(|ours| ours == status["executable"]);
+        return Ok(format!("{{\"current\":{current}}}\n"));
+    }
+    if said.trim().is_empty() { Err("Token Manager here ended before it answered.".into()) } else { Ok(format!("{said}\n")) }
+}
+
+/// Write a request or reply on a nonblocking control socket. A reader
+/// that stops or takes one buffer at a time gets one deadline in all.
+fn write_by(stream: &mut UnixStream, mut rest: &[u8], until: Instant) -> Result<(), String> {
     while !rest.is_empty() {
         left(until).ok_or(LATE)?;
         match stream.write(rest) {
@@ -813,17 +833,7 @@ fn ask_at(path: &Path, line: &str, within: Duration) -> Result<String, String> {
             Err(e) => return Err(e.to_string()),
         }
     }
-    stream.set_nonblocking(false).map_err(|e| e.to_string())?;
-    let said = read_said(&stream, left(until).ok_or(LATE)?)?;
-    if probe || line.trim() == READY_PROBE {
-        let status = serde_json::from_str::<Value>(&said).ok().filter(|reply| reply["accounts"].is_array()).ok_or("Token Manager here ended before it answered.")?;
-        if probe {
-            return Ok("{\"running\":true}\n".into());
-        }
-        let current = executable().is_some_and(|ours| ours == status["executable"]);
-        return Ok(format!("{{\"current\":{current}}}\n"));
-    }
-    if said.trim().is_empty() { Err("Token Manager here ended before it answered.".into()) } else { Ok(format!("{said}\n")) }
+    Ok(())
 }
 
 /// What is said of an asking its time ran out on.
