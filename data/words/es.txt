@@ -32603,6 +32603,10 @@ Merge {n} Items
 one: Combinar {n} elemento
 other: Combinar {n} elementos
 
+Merged {n} items into “{}”.
+one: Se combinó {n} elemento en «{}».
+other: Se combinaron {n} elementos en «{}».
+
 Preview
 Vista previa
 

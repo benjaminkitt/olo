@@ -32603,6 +32603,10 @@ Merge {n} Items
 one: Unisci {n} elemento
 other: Unisci {n} elementi
 
+Merged {n} items into “{}”.
+one: {n} elemento unito in “{}”.
+other: {n} elementi uniti in “{}”.
+
 Preview
 Anteprima
 

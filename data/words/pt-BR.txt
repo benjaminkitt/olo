@@ -32603,6 +32603,10 @@ Merge {n} Items
 one: Mesclar {n} item
 other: Mesclar {n} itens
 
+Merged {n} items into “{}”.
+one: {n} item foi mesclado em “{}”.
+other: {n} itens foram mesclados em “{}”.
+
 Preview
 Prévia
 

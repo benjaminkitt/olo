@@ -32236,6 +32236,9 @@ All fields match.
 Merge {n} Items
 other: 合并 {n} 个项目
 
+Merged {n} items into “{}”.
+other: 已将 {n} 个项目合并到“{}”。
+
 Preview
 预览
 

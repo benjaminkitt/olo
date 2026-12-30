@@ -32236,6 +32236,9 @@ All fields match.
 Merge {n} Items
 other: 항목 {n}개 병합
 
+Merged {n} items into “{}”.
+other: 항목 {n}개를 ‘{}’에 병합했습니다.
+
 Preview
 미리보기
 

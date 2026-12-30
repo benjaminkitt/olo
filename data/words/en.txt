@@ -10743,6 +10743,7 @@ Deleting other items with attached files can’t be undone.
 {n} identical fields kept once.
 All fields match.
 Merge {n} Items
+Merged {n} items into “{}”.
 Preview
 “{}” is a {} (merged into {}).
 “{}” has an attached document (“{}”). Keep the other items in the Archive if you still need that file.

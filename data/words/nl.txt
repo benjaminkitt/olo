@@ -32603,6 +32603,10 @@ Merge {n} Items
 one: {n} onderdeel samenvoegen
 other: {n} onderdelen samenvoegen
 
+Merged {n} items into “{}”.
+one: {n} onderdeel samengevoegd in ‘{}’.
+other: {n} onderdelen samengevoegd in ‘{}’.
+
 Preview
 Voorbeeld
 

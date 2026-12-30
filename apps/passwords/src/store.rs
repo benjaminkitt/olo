@@ -1238,7 +1238,8 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                         reply(Reply::Renamed { old: outcome.primary_old_id.clone(), new: outcome.primary_after.id.clone() });
                     }
                     let total = 1 + outcome.archived_others.len() + outcome.deleted_others.len();
-                    let message = olo_kit::tr!("Merged {} items into “{}”.", total, outcome.primary_after.title);
+                    let notice = olo_kit::words::count(total as u64, "Merged 1 item into “{}”.", "Merged {n} items into “{}”.");
+                    let message = olo_kit::words::fill(&notice, &[&outcome.primary_after.title]);
                     let can_undo = outcome.deleted_others.iter().all(|(i, _)| crate::undo::can_come_back(i));
                     let inverse = can_undo.then(|| {
                         let mut steps =

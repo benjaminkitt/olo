@@ -32603,6 +32603,10 @@ Merge {n} Items
 one: {n} आइटम मिलाएँ
 other: {n} आइटम मिलाएँ
 
+Merged {n} items into “{}”.
+one: {n} आइटम “{}” में मिला दिया गया।
+other: {n} आइटम “{}” में मिला दिए गए।
+
 Preview
 पूर्वावलोकन
 

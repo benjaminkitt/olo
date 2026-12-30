@@ -32603,6 +32603,10 @@ Merge {n} Items
 one: {n} Objekt zusammenführen
 other: {n} Objekte zusammenführen
 
+Merged {n} items into “{}”.
+one: {n} Objekt zu „{}“ zusammengeführt.
+other: {n} Objekte zu „{}“ zusammengeführt.
+
 Preview
 Vorschau
 

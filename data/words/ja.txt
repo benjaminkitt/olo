@@ -32236,6 +32236,9 @@ All fields match.
 Merge {n} Items
 other: {n}件を統合
 
+Merged {n} items into “{}”.
+other: {n}件の項目を「{}」に統合しました。
+
 Preview
 プレビュー
 

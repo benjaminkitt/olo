@@ -32236,6 +32236,9 @@ All fields match.
 Merge {n} Items
 other: 合併 {n} 個項目
 
+Merged {n} items into “{}”.
+other: 已將 {n} 個項目合併至「{}」。
+
 Preview
 預覽
 
