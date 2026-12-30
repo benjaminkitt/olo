@@ -14853,6 +14853,42 @@ Palmas y dedos suspendidos
 Palms caught
 Palmas detectadas
 
+Home in the Disk Usage chart
+Inicio
+
+The new model
+Modelo nuevo
+
+Olo’s own model
+Modelo de Olo
+
+Size alone
+Solo el tamaño
+
+Starting kache…
+Iniciando kache…
+
+Stopping kache…
+Deteniendo kache…
+
+Restarting kache…
+Reiniciando kache…
+
+Cleaning up the store…
+Limpiando el almacén…
+
+kache couldn’t start. Choose {} to see why.
+No se pudo iniciar kache. Selecciona {} para ver el motivo.
+
+kache is running.
+kache está en ejecución.
+
+kache is stopped.
+kache está detenido.
+
+Saved (demo). Restart kache to use these settings.
+Se guardó la configuración de prueba. Reinicia kache para aplicarla.
+
 Palms while typing
 Palmas al escribir
 

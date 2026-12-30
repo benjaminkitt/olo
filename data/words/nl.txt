@@ -14853,6 +14853,42 @@ Handpalmen en zwevende vingers
 Palms caught
 Herkende handpalmen
 
+Home in the Disk Usage chart
+Thuis
+
+The new model
+Nieuw model
+
+Olo’s own model
+Model van Olo
+
+Size alone
+Alleen grootte
+
+Starting kache…
+kache starten…
+
+Stopping kache…
+kache stoppen…
+
+Restarting kache…
+kache opnieuw starten…
+
+Cleaning up the store…
+Opslag opschonen…
+
+kache couldn’t start. Choose {} to see why.
+kache kon niet starten. Kies {} om te zien waarom.
+
+kache is running.
+kache is actief.
+
+kache is stopped.
+kache is gestopt.
+
+Saved (demo). Restart kache to use these settings.
+Opgeslagen (demo). Start kache opnieuw om deze instellingen toe te passen.
+
 Palms while typing
 Handpalmen tijdens typen
 

@@ -14853,6 +14853,42 @@ Paumes et doigts en survol
 Palms caught
 Paumes repérées
 
+Home in the Disk Usage chart
+Perso
+
+The new model
+Nouveau modèle
+
+Olo’s own model
+Modèle d’Olo
+
+Size alone
+Taille seule
+
+Starting kache…
+Démarrage de kache…
+
+Stopping kache…
+Arrêt de kache…
+
+Restarting kache…
+Redémarrage de kache…
+
+Cleaning up the store…
+Nettoyage du stockage…
+
+kache couldn’t start. Choose {} to see why.
+Impossible de démarrer kache. Choisissez {} pour savoir pourquoi.
+
+kache is running.
+kache est en cours d’exécution.
+
+kache is stopped.
+kache est arrêté.
+
+Saved (demo). Restart kache to use these settings.
+Réglages enregistrés (démo). Redémarrez kache pour les appliquer.
+
 Palms while typing
 Paumes pendant la frappe
 

@@ -14853,6 +14853,42 @@ Palms and Hovering Fingers
 Palms caught
 पहचानी गई हथेलियाँ
 
+Home in the Disk Usage chart
+होम
+
+The new model
+नया मॉडल
+
+Olo’s own model
+Olo का मॉडल
+
+Size alone
+केवल आकार
+
+Starting kache…
+kache शुरू हो रहा है…
+
+Stopping kache…
+kache रुक रहा है…
+
+Restarting kache…
+kache फिर से शुरू हो रहा है…
+
+Cleaning up the store…
+स्टोरेज साफ़ हो रहा है…
+
+kache couldn’t start. Choose {} to see why.
+kache शुरू नहीं हो सका। कारण जानने के लिए {} चुनें।
+
+kache is running.
+kache चल रहा है।
+
+kache is stopped.
+kache बंद है।
+
+Saved (demo). Restart kache to use these settings.
+सेटिंग सहेजी गईं (डेमो)। इन्हें लागू करने के लिए kache को फिर से शुरू करें।
+
 Palms while typing
 टाइप करते समय हथेलियाँ
 

@@ -15043,6 +15043,42 @@ Palms and Hovering Fingers
 Palms caught
 Распознано ладоней
 
+Home in the Disk Usage chart
+Дом
+
+The new model
+Новая модель
+
+Olo’s own model
+Модель Olo
+
+Size alone
+Только размер
+
+Starting kache…
+Запуск kache…
+
+Stopping kache…
+Остановка kache…
+
+Restarting kache…
+Перезапуск kache…
+
+Cleaning up the store…
+Очистка хранилища…
+
+kache couldn’t start. Choose {} to see why.
+Не удалось запустить kache. Чтобы узнать причину, выберите {}.
+
+kache is running.
+kache работает.
+
+kache is stopped.
+kache остановлен.
+
+Saved (demo). Restart kache to use these settings.
+Настройки сохранены (демонстрация). Перезапустите kache, чтобы применить их.
+
 Palms while typing
 Касания ладонью при наборе
 

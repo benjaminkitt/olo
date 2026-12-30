@@ -14853,6 +14853,42 @@ Palmi e dita sospese
 Palms caught
 Palmi riconosciuti
 
+Home in the Disk Usage chart
+Home
+
+The new model
+Nuovo modello
+
+Olo’s own model
+Modello di Olo
+
+Size alone
+Solo dimensioni
+
+Starting kache…
+Avvio di kache…
+
+Stopping kache…
+Arresto di kache…
+
+Restarting kache…
+Riavvio di kache…
+
+Cleaning up the store…
+Pulizia dell’archivio…
+
+kache couldn’t start. Choose {} to see why.
+Impossibile avviare kache. Scegli {} per sapere perché.
+
+kache is running.
+kache è in esecuzione.
+
+kache is stopped.
+kache è fermo.
+
+Saved (demo). Restart kache to use these settings.
+Impostazioni salvate (demo). Riavvia kache per applicarle.
+
 Palms while typing
 Palmi durante la digitazione
 

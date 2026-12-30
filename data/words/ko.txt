@@ -14758,6 +14758,42 @@ Palms and Hovering Fingers
 Palms caught
 감지한 손바닥
 
+Home in the Disk Usage chart
+홈
+
+The new model
+새 모델
+
+Olo’s own model
+Olo 모델
+
+Size alone
+크기만 사용
+
+Starting kache…
+kache 시작 중…
+
+Stopping kache…
+kache 중지 중…
+
+Restarting kache…
+kache 다시 시작 중…
+
+Cleaning up the store…
+저장소 정리 중…
+
+kache couldn’t start. Choose {} to see why.
+kache를 시작하지 못했습니다. 원인을 확인하려면 {} 메뉴를 선택하세요.
+
+kache is running.
+kache가 실행 중입니다.
+
+kache is stopped.
+kache가 중지되었습니다.
+
+Saved (demo). Restart kache to use these settings.
+설정을 저장했습니다(데모). 적용하려면 kache를 다시 시작하세요.
+
 Palms while typing
 입력 중 손바닥 접촉
 

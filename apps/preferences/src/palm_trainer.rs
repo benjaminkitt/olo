@@ -1364,7 +1364,7 @@ fn tally(name: &'static str, got: usize, want: usize) -> Element {
 
 /// How each model did on the touches kept back: a little table.
 fn results(r: &Report, kind: Kind) -> Element {
-    let pct = |v: f32| format!("{:.0}%", v * 100.0);
+    let pct = |v: f32| olo_kit_base::numbers::percent(f64::from(v * 100.0), 0);
     let row = |name: &str, caught: String, lost: String, bold: bool| {
         div()
             .flex()
@@ -1390,10 +1390,10 @@ fn results(r: &Report, kind: Kind) -> Element {
                 .height(style::line_row(style::LEAD_SIZE) + m::SPACING),
         )
         .child(heads)
-        .child(row("The new model", pct(r.palms_caught), pct(r.fingers_lost), true))
-        .child(row("Olo's own model", pct(r.baseline_palms_caught), pct(r.baseline_fingers_lost), false));
+        .child(row(olo_kit::words::tr("The new model"), pct(r.palms_caught), pct(r.fingers_lost), true))
+        .child(row(olo_kit::words::tr("Olo’s own model"), pct(r.baseline_palms_caught), pct(r.baseline_fingers_lost), false));
     // (A pad that says no size: size says nothing.)
-    if kind.sized() { table.child(row("Size alone", pct(r.size_rule_palms_caught), pct(r.size_rule_fingers_lost), false)) } else { table }.into_element()
+    if kind.sized() { table.child(row(olo_kit::words::tr("Size alone"), pct(r.size_rule_palms_caught), pct(r.size_rule_fingers_lost), false)) } else { table }.into_element()
 }
 
 /// Each screen in each of its states, for the layout lint
@@ -1586,6 +1586,18 @@ impl View for TrainerWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_training_summary_names_the_models_in_the_windows_language() {
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let options = olo_kit::WindowOptions::new("Train for Your Palm", 1280.0, 800.0).fullscreen();
+            let nodes = lint.tree_after(&options, |cx| TrainerWindow::for_lint(Step::Summary, 1, cx), |_, _| {});
+            for label in ["Neues Modell", "Olos Modell", "Nur die Größe"] {
+                assert!(nodes.iter().any(|n| n.name.as_deref() == Some(label)), "{label}: {nodes:?}");
+            }
+        });
+    }
 
     fn touch(size: i32, held_ms: u32, travel: f32, x: f32) -> Touch {
         Touch { size, held_ms, travel, x, y: 0.4, pressed: 40, ..Default::default() }

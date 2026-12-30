@@ -4917,6 +4917,18 @@ Palm-proof clicks, hovering fingers ignored, Mac-like scrolling
 Palms
 Palms and Hovering Fingers
 Palms caught
+Home in the Disk Usage chart
+The new model
+Olo’s own model
+Size alone
+Starting kache…
+Stopping kache…
+Restarting kache…
+Cleaning up the store…
+kache couldn’t start. Choose {} to see why.
+kache is running.
+kache is stopped.
+Saved (demo). Restart kache to use these settings.
 Palms while typing
 Pane
 Pane Height

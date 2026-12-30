@@ -14758,6 +14758,42 @@ Palms and Hovering Fingers
 Palms caught
 検出した手のひら
 
+Home in the Disk Usage chart
+ホーム
+
+The new model
+新しいモデル
+
+Olo’s own model
+Olo のモデル
+
+Size alone
+サイズのみ
+
+Starting kache…
+kache を起動中…
+
+Stopping kache…
+kache を停止中…
+
+Restarting kache…
+kache を再起動中…
+
+Cleaning up the store…
+ストアを整理中…
+
+kache couldn’t start. Choose {} to see why.
+kache を起動できませんでした。{} を選んで原因を確認してください。
+
+kache is running.
+kache は実行中です。
+
+kache is stopped.
+kache は停止中です。
+
+Saved (demo). Restart kache to use these settings.
+設定を保存しました（デモ）。適用するには kache を再起動してください。
+
 Palms while typing
 入力中の手のひら
 

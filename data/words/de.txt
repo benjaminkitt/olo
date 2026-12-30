@@ -14853,6 +14853,42 @@ Handflächen und schwebende Finger
 Palms caught
 Erkannte Handflächen
 
+Home in the Disk Usage chart
+Privat
+
+The new model
+Neues Modell
+
+Olo’s own model
+Olos Modell
+
+Size alone
+Nur die Größe
+
+Starting kache…
+kache wird gestartet…
+
+Stopping kache…
+kache wird angehalten…
+
+Restarting kache…
+kache wird neu gestartet…
+
+Cleaning up the store…
+Speicher wird bereinigt…
+
+kache couldn’t start. Choose {} to see why.
+kache konnte nicht starten. Unter {} finden Sie den Grund.
+
+kache is running.
+kache läuft.
+
+kache is stopped.
+kache ist angehalten.
+
+Saved (demo). Restart kache to use these settings.
+Gespeichert (Demo). Starten Sie kache neu, um diese Einstellungen zu übernehmen.
+
 Palms while typing
 Handflächen beim Tippen
 
