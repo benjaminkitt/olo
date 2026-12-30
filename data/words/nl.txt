@@ -1193,6 +1193,9 @@ Logboeken van agentschermen
 Agent Screen “{}” is waiting for a code
 Agentscherm ‘{}’ wacht op een code
 
+Agent Screens Control menu
+Bediening
+
 Agent Screens
 Agentschermen
 

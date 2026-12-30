@@ -1207,6 +1207,9 @@ Agent Screen Logs
 Agent Screen “{}” is waiting for a code
 Экран агента «{}» ждёт код
 
+Agent Screens Control menu
+Управление
+
 Agent Screens
 Экраны агентов
 

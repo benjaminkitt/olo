@@ -2932,7 +2932,8 @@ impl Viewer {
                 .item(if running { "Go Live" } else { "Go to Latest" }, "latest")
                 .enabled(history),
             {
-                let mut control = Menu::new("Control").item(if st.controlling { "Stop Controlling" } else { "Take Control" }, "control").key("k").enabled(st.can_control);
+                let title = SharedString::new(olo_kit::words::tr_keyed("Agent Screens Control menu", "Control"));
+                let mut control = Menu::new(title).item(if st.controlling { "Stop Controlling" } else { "Take Control" }, "control").key("k").enabled(st.can_control);
                 // Design B.12 (Opus 13): `Move Windows To…` can never move local
                 // Wayland windows to a remote host, so it is hidden on remote
                 // screens and shown only where `st.can_move_windows` is true.
@@ -4350,13 +4351,14 @@ mod tests {
 
     fn control_menu_case(test: &str, case: ControlMenuCase) {
         let settings = tempfile::tempdir().unwrap();
+        let german = matches!(case, ControlMenuCase::Take);
         if olo_kit::lint::own_program_with(test, |cmd| {
             cmd.env_remove("OLO_SCREEN")
                 .env_remove("OLO_SOCKET")
                 .env_remove("WAYLAND_DISPLAY")
                 .env_remove("DBUS_SESSION_BUS_ADDRESS")
                 .env_remove("AT_SPI_BUS_ADDRESS")
-                .env("OLO_LANGUAGE", "en")
+                .env("OLO_LANGUAGE", if german { "de" } else { "en" })
                 .env("OLO_REX_SCREENS_SOCKET", settings.path().join("rex.sock"))
                 .env("XDG_RUNTIME_DIR", settings.path())
                 .env("XDG_STATE_HOME", settings.path())
@@ -4369,6 +4371,12 @@ mod tests {
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
+        let title = if german {
+            assert_eq!(olo_kit::words::tr("Control"), "Strg");
+            "Steuerung"
+        } else {
+            "Control"
+        };
         let wait = Duration::from_secs(5);
         let (first, first_calls) = mpsc::channel();
         let window = olo_kit::open_window(olo_kit::WindowOptions::new("Control menu test", 1000.0, 680.0), move |cx| {
@@ -4383,7 +4391,7 @@ mod tests {
             assert_eq!(first_calls.recv_timeout(wait).unwrap(), ControlMenuCall::Control(true));
         }
 
-        let open = || assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::menu::open_menu_by_key(cx, "Control")));
+        let open = || assert!(olo_kit::lint::drawn(&window, move |cx| olo_kit::menu::open_menu_by_key(cx, title)), "missing {title} menu");
         let press = |title: &'static str, key: &'static str| {
             let mut events = olo_kit::ask_windows_with(wait, move |cx, reply| {
                 if olo_kit::agent::tree(cx).title == title {
@@ -4396,10 +4404,10 @@ mod tests {
             events.pop().unwrap().recv_timeout(wait).unwrap();
         };
         let open_move = || {
-            press("Control", "down");
-            press("Control", "right");
+            press(title, "down");
+            press(title, "right");
         };
-        let choose = || press(if matches!(case, ControlMenuCase::Move) { "Move Windows To" } else { "Control" }, "enter");
+        let choose = || press(if matches!(case, ControlMenuCase::Move) { "Move Windows To" } else { title }, "enter");
 
         open();
         if matches!(case, ControlMenuCase::Move) {

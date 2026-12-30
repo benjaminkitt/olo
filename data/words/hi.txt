@@ -1193,6 +1193,9 @@ Agent Screen Logs
 Agent Screen “{}” is waiting for a code
 एजेंट स्क्रीन “{}” को कोड चाहिए
 
+Agent Screens Control menu
+नियंत्रण
+
 Agent Screens
 एजेंट स्क्रीन
 

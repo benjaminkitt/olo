@@ -1193,6 +1193,9 @@ Protokolle der Agenten-Bildschirme
 Agent Screen “{}” is waiting for a code
 Agenten-Bildschirm „{}“ wartet auf einen Code
 
+Agent Screens Control menu
+Steuerung
+
 Agent Screens
 Agenten-Bildschirme
 

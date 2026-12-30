@@ -1186,6 +1186,9 @@ Agent Screen Logs
 Agent Screen “{}” is waiting for a code
 에이전트 화면 ‘{}’에서 코드를 기다리는 중
 
+Agent Screens Control menu
+제어
+
 Agent Screens
 에이전트 화면
 

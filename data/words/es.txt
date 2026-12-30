@@ -1193,6 +1193,9 @@ Registros de las pantallas de agentes
 Agent Screen “{}” is waiting for a code
 La pantalla de agente «{}» espera un código
 
+Agent Screens Control menu
+Control
+
 Agent Screens
 Pantallas de agentes
 

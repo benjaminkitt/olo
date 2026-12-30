@@ -1186,6 +1186,9 @@ Agent Screen Logs
 Agent Screen “{}” is waiting for a code
 代理螢幕「{}」正在等候驗證碼
 
+Agent Screens Control menu
+操作
+
 Agent Screens
 代理螢幕
 

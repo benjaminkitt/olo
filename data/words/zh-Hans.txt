@@ -1186,6 +1186,9 @@ Agent Screen Logs
 Agent Screen “{}” is waiting for a code
 智能体屏幕“{}”正在等待验证码
 
+Agent Screens Control menu
+操作
+
 Agent Screens
 智能体屏幕
 

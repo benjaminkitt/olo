@@ -1193,6 +1193,9 @@ Journaux des écrans d’agents
 Agent Screen “{}” is waiting for a code
 L’écran d’agent « {} » attend un code
 
+Agent Screens Control menu
+Contrôle
+
 Agent Screens
 Écrans d’agents
 

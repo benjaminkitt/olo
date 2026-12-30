@@ -393,6 +393,7 @@ Agent Programs
 Agent Screen
 Agent Screen Logs
 Agent Screen “{}” is waiting for a code
+Agent Screens Control menu
 Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 Agent Screens Aren’t Set Up on {}

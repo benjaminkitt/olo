@@ -1193,6 +1193,9 @@ Registri degli schermi agente
 Agent Screen “{}” is waiting for a code
 Lo schermo agente “{}” attende un codice
 
+Agent Screens Control menu
+Controllo
+
 Agent Screens
 Schermi agente
 
