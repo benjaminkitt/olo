@@ -112,6 +112,17 @@ fn one_of(count: &AtomicUsize) -> bool {
     count.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok()
 }
 
+async fn upgrade_header(read: &mut (impl tokio::io::AsyncRead + Unpin)) -> io::Result<Vec<u8>> {
+    let mut header = Vec::new();
+    while !header.ends_with(b"\r\n\r\n") {
+        if header.len() > 8192 {
+            return Err(io::Error::other("oversized fixture header"));
+        }
+        header.push(read.read_u8().await?);
+    }
+    Ok(header)
+}
+
 /// The length a frame's header says, read: what a frame of the fixture
 /// may be at most (a header that says more is an error of the fixture's,
 /// never an allocation of what it says).
@@ -231,13 +242,7 @@ impl Link {
                     // with it, in order); a stream that takes over a held
                     // one may be ended as it begins.
                     let requests = async {
-                        let mut header = Vec::new();
-                        while !header.ends_with(b"\r\n\r\n") {
-                            if header.len() > 8192 {
-                                return Err(io::Error::other("oversized fixture header"));
-                            }
-                            header.push(ar.read_u8().await?);
-                        }
+                        let header = upgrade_header(&mut ar).await?;
                         let said = String::from_utf8_lossy(&header).into_owned();
                         sw.write_all(&header).await?;
                         if said.contains("rex.data.terminal.v1") {
@@ -309,13 +314,7 @@ impl Link {
                     // and requests pass unchanged until the test cuts this connection.
                     let mut control = false;
                     let replies = async {
-                        let mut header = Vec::new();
-                        while !header.ends_with(b"\r\n\r\n") {
-                            if header.len() > 8192 {
-                                return Err(io::Error::other("oversized fixture header"));
-                            }
-                            header.push(sr.read_u8().await?);
-                        }
+                        let header = upgrade_header(&mut sr).await?;
                         aw.write_all(&header).await?;
                         control = String::from_utf8_lossy(&header).contains("rex.control.v1");
                         if control {
@@ -1400,6 +1399,40 @@ async fn claim_answered_late(hub: &Arc<RexHub>, link: &Link, server: &Server) {
     assert_eq!(owner.as_deref(), other.client_id(), "the host agrees");
 }
 
+#[test]
+fn a_failed_control_handshake_closes_the_waiting_terminal_stream() {
+    let dir = crate::test_dir::with_limit("rex-spare-", 90);
+    let path = dir.path().join("rex.sock");
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        // Both upgrades have a five-second timeout. The terminal must
+        // close when control fails, before that timeout can close it.
+        timeout(Duration::from_secs(2), async {
+            let listener = UnixListener::bind(&path).unwrap();
+            hub.add_host_as("desk".into(), "Desk".into(), format!("unix://{}", path.display()), false, false, true);
+            let (mut control, mut terminal) = (None, None);
+            for _ in 0..2 {
+                let (mut peer, _) = listener.accept().await.unwrap();
+                let header = upgrade_header(&mut peer).await.unwrap();
+                if header.starts_with(b"GET /api/data ") {
+                    terminal = Some(peer);
+                } else {
+                    assert!(header.starts_with(b"GET /api/control "));
+                    control = Some(peer);
+                }
+            }
+            // Reject the handshake and its fallback while the terminal
+            // is still waiting for its upgrade response.
+            drop(listener);
+            drop(control.expect("the control connection"));
+            let mut terminal = terminal.expect("the terminal stream");
+            assert_eq!(terminal.read(&mut [0]).await.unwrap(), 0);
+        })
+        .await
+        .expect("the terminal stream outlived its failed control handshake");
+    });
+}
+
 /// The streams opened beforehand for a connection are its own (Astra R2
 /// #3): kept under the host's key, a connection the host had replaced
 /// left them for the next one's panes, which sent their tickets down an
@@ -1408,7 +1441,7 @@ async fn spares_kept(hub: &Arc<RexHub>, server: &Server) {
     let ctrl = until("first connection", || control(hub)).await;
     let key = session(hub, &ctrl).await;
     let other = observer(server, &key.session_id).await;
-    let spare = || -> Spare { tokio::spawn(async { Err(olo_rex_client::RexError::Closed("a spare of the test's".into())) }) };
+    let spare = || Spare(tokio::spawn(async { Err(olo_rex_client::RexError::Closed("a spare of the test's".into())) }));
     hub.inner.keep_spares("old-endpoint", &other, vec![spare(), spare()]);
     assert!(hub.inner.take_spare("old-endpoint", &ctrl).is_none(), "another connection's: none of them");
     hub.inner.let_go_of_spares("old-endpoint", &ctrl);

@@ -4623,7 +4623,15 @@ fn agent_reforward_permanent(error: &olo_rex_client::RexError, silent_retry: boo
 /// sessions, so that a terminal shows a round trip of the link after
 /// those are in, not three (over SSH: a channel, the upgrade, the
 /// hello). An error: it couldn't be opened.
-type Spare = tokio::task::JoinHandle<Result<olo_rex_client::TerminalUpgrade<olo_rex_client::RexStream>, olo_rex_client::RexError>>;
+struct Spare(tokio::task::JoinHandle<Result<olo_rex_client::TerminalUpgrade<olo_rex_client::RexStream>, olo_rex_client::RexError>>);
+
+// Dropping a bare join handle detaches its task. Keep the task with
+// whoever owns the stream, including while the control handshake runs.
+impl Drop for Spare {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 /// The streams opened beforehand for a host's connection, and the
 /// connection: kept once the connection is the host's (it was kept
@@ -4639,10 +4647,7 @@ struct SparesOf {
 impl RexHubInner {
     /// `streams`, opened beforehand for `connection`, the host's now.
     fn keep_spares(&self, host_key: &str, connection: &ControlClient, streams: Vec<Spare>) {
-        let old = self.spares.lock().unwrap_or_else(|e| e.into_inner()).insert(host_key.to_owned(), SparesOf { connection: connection.clone(), streams });
-        for spare in old.into_iter().flat_map(|s| s.streams) {
-            spare.abort();
-        }
+        self.spares.lock().unwrap_or_else(|e| e.into_inner()).insert(host_key.to_owned(), SparesOf { connection: connection.clone(), streams });
     }
 
     /// One of the streams opened beforehand for `connection`: none of
@@ -4656,12 +4661,8 @@ impl RexHubInner {
     /// pane opened later could use it); another connection's stay.
     fn let_go_of_spares(&self, host_key: &str, connection: &ControlClient) {
         let mut all = self.spares.lock().unwrap_or_else(|e| e.into_inner());
-        if all.get(host_key).is_some_and(|s| s.connection.same_connection(connection))
-            && let Some(left) = all.remove(host_key)
-        {
-            for spare in left.streams {
-                spare.abort();
-            }
+        if all.get(host_key).is_some_and(|s| s.connection.same_connection(connection)) {
+            all.remove(host_key);
         }
     }
 }
@@ -13054,7 +13055,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                         {
                             *askpass = None;
                         }
-                        tokio::spawn(async move { open_terminal_stream(&ep).await })
+                        Spare(tokio::spawn(async move { open_terminal_stream(&ep).await }))
                     })
                     .collect();
                 let label = std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
@@ -13404,9 +13405,6 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                             ctrl.close();
                             input_worker.abort();
                             window_worker.abort();
-                            for spare in spares {
-                                spare.abort();
-                            }
                             return;
                         }
                     };
@@ -14192,9 +14190,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     if owner.direct_host.is_some() {
                         // Bootstrap streams belong to the session server.
                         pre_ticket = None;
-                        if let Some(opened) = spare.take() {
-                            opened.abort();
-                        }
+                        spare = None;
                     }
                     route = Some(selected);
                 }
@@ -14714,8 +14710,8 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             }
         };
         let opened = async {
-            if let Some(spare) = spare
-                && let Ok(Ok(upgrade)) = spare.await
+            if let Some(mut spare) = spare
+                && let Ok(Ok(upgrade)) = (&mut spare.0).await
             {
                 return Ok((upgrade, true));
             }
