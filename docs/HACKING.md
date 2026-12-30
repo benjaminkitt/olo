@@ -4129,12 +4129,11 @@ goes beside the file (`.NAME.saving`, which backups leave out) and is
 renamed over it, so neither a reader nor a crash halfway through sees
 half a file; a new file is the person's alone (0600), one there already
 keeps its permissions (AirPods' keys stay private, Claude Code's
-settings stay as they were). The kit writes what's still to be written
-as the app quits and before an upgrade re-execs it (`store::flush`:
-`crates/kit/src/app.rs`, at the end of `run` and in the
-`before_lingering` an app quit with a copy on the clipboard runs, and
-`crates/kit/src/upgrade.rs`, before the re-exec), so a setting changed
-just before the last window closes isn't lost. `flush` writes on the
+settings stay as they were). The kit calls `store::flush` when the app
+looper exits, before the app waits for the clipboard or GPU. It checks
+again at the end of `run` for settings saved while windows were closing
+(`crates/kit/src/app.rs`). An upgrade also flushes settings before the
+new program takes over (`crates/kit/src/upgrade.rs`). `flush` writes on the
 thread that asks: what the store's thread is writing is waited for (one
 writer at a time, so a newer value is never written over by an older),
 and what it hasn't taken yet is written there, as it would have written
@@ -27954,12 +27953,19 @@ needs), and the manifests are read as the loader reads them (JSON,
 `ICD.library_path`, the library's bits, every candidate kept until one
 loads).
 
+When `OLO_RENDER_NODE` names a Mesa render node, Blade follows the
+character device into `/sys/dev/char`. It loads the matching Mesa driver
+and checks the render device number with `VK_EXT_physical_device_drm`.
+This also handles a symlink or two cards with the same driver.
+If that driver cannot open the chosen device, initialization fails.
+Explicit Vulkan loader settings and PRIME choices still take precedence.
+
 Where it steps aside (`find` says None), the loader does as it always
 did: the person or the compositor chose a device or drivers
 themselves (a loader variable, as a test session's lavapipe; PRIME
 offload, `__NV_PRIME_RENDER_OFFLOAD=1`; Mesa's device selection; a
-render node named for the session, `ANVIL_DRM_DEVICE`,
-`OLO_RENDER_NODE`); a device forced by its id; the program runs with
+device named by `ANVIL_DRM_DEVICE` or a render node Blade
+cannot identify); a device forced by its id; the program runs with
 privilege or in a Flatpak, or the loader has a settings file (the
 loader's to decide then); a loader from before it took drivers
 (`loader_takes_drivers`: 1.3.240; an older one loads every driver
@@ -27978,18 +27984,27 @@ running program any more** (the older filter set and took back
 else read the environment or started a child meanwhile saw it).
 `OLO_VULKAN_SOFTWARE=1` has one program drawn by Mesa's software
 driver, to tell a fault of the GPU's driver from one of Olo's. The
-log says which way was gone ("Vulkan: libvulkan_intel.so alone,
+log records the chosen driver ("Vulkan: libvulkan_intel.so alone,
 handed to the loader directly").
+
+At Quit, the display loop first waits for app_server to acknowledge
+the last requests. A timeout stops the loop and wakes the socket.
+The display thread then releases the native client and graphics driver.
+The app waits for that thread before returning from `run`. Running the
+process exit handlers while Vulkan unloads a library can crash a program
+after its last window has closed. If a graphics worker still owns the
+device, the display keeps a reference until process exit. If native
+cleanup stalls for ten seconds, the process exits with failure and
+skips exit handlers that might call the driver.
 
 What it is on trust for, and what it doesn't do (Astra's review,
 2026-11-20, /var/tmp/claude-blueferry/review2/answer.md): it was
 tried on Intel's driver and on lavapipe; RADV and the rest of Mesa's
 speak the same interface by their source, untried here. The GPU the
-computer started on is not always the one the compositor draws with
-(a mux, an external GPU, a render node chosen for the session):
-where one of those is said in the environment it steps aside, and
-the compositor's own answer (`Request::Gpus`) is what it should go
-by (TODO). And Mesa's Intel driver itself opens every DRM render
+computer started on can differ from the compositor's choice on a
+machine with a mux or an external GPU. Without an explicit render
+node or loader override, Blade uses the boot probe. Mesa's Intel
+driver itself opens every DRM render
 node there is to see whose it is, NVIDIA's among them, before it
 looks at the vendor (the loader's way did the same): whether that
 wakes a sleeping card isn't known, and the mend is Mesa's (a patch

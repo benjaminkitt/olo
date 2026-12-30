@@ -82,6 +82,7 @@ unsafe fn inspect_adapter(
     instance: &super::Instance,
     driver_api_version: u32,
     desc: &crate::ContextDesc,
+    #[cfg(target_os = "linux")] node: Option<super::direct::RenderNode>,
 ) -> Option<AdapterCapabilities> {
     let mut inline_uniform_block_properties =
         vk::PhysicalDeviceInlineUniformBlockPropertiesEXT::default();
@@ -141,6 +142,24 @@ unsafe fn inspect_adapter(
         .iter()
         .map(|ext_prop| ffi::CStr::from_ptr(ext_prop.extension_name.as_ptr()))
         .collect::<Vec<_>>();
+    #[cfg(target_os = "linux")]
+    if let Some(node) = node {
+        if properties.device_type == vk::PhysicalDeviceType::CPU
+            || !supported_extensions.contains(&vk::EXT_PHYSICAL_DEVICE_DRM_NAME)
+        {
+            return None;
+        }
+        let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
+        instance
+            .get_physical_device_properties2
+            .get_physical_device_properties2(
+                phd,
+                &mut vk::PhysicalDeviceProperties2KHR::default().push_next(&mut drm),
+            );
+        if !node.matches(&drm) {
+            return None;
+        }
+    }
     for extension in REQUIRED_DEVICE_EXTENSIONS {
         if !supported_extensions.contains(extension) {
             log::warn!(
@@ -349,6 +368,13 @@ impl super::Context {
         };
         #[cfg(target_os = "linux")]
         if desc.device_id == 0 && takes_drivers {
+            if let Some(drivers) = super::direct::explicit()? {
+                let names = drivers.names.join(", ");
+                log::info!("Vulkan: {names} alone for the selected renderer");
+                return Self::init_with(desc, Some(&drivers)).inspect_err(|err| {
+                    log::error!("Vulkan: selected renderer unavailable with {names}: {err:?}");
+                });
+            }
             if let Some(drivers) = super::direct::find(boot) {
                 let names = drivers.names.join(", ");
                 match Self::init_with(desc.clone(), Some(&drivers)) {
@@ -562,7 +588,15 @@ impl super::Context {
             }
         };
         let Some((physical_device, capabilities)) = physical_devices.into_iter().find_map(|phd| {
-            inspect_adapter(phd, &instance, driver_api_version, &desc).map(|caps| (phd, caps))
+            inspect_adapter(
+                phd,
+                &instance,
+                driver_api_version,
+                &desc,
+                #[cfg(target_os = "linux")]
+                direct.and_then(|d| d.node),
+            )
+            .map(|caps| (phd, caps))
         }) else {
             instance.core.destroy_instance(None);
             return Err(NotSupportedError::NoSupportedDeviceFound);

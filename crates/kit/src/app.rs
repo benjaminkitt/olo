@@ -1515,17 +1515,14 @@ pub fn run_with_settings(app_id: &str, build: impl FnOnce(&mut AppCx, Option<olo
     }
     // (This waits for app_server too, for 3 s at most.)
     let settings = theme::init();
-    // (Quit with what it copied still on the clipboard, it runs on for
-    // that alone: launches start a copy of their own meanwhile, and what
-    // it keeps is on disk.)
-    olo_interface::before_lingering(|| {
+    // Other copies can take launches while this one serves the clipboard
+    // or waits for the GPU. Save pending settings before either wait.
+    olo_interface::on_looper_exit(|| {
+        crate::roster::withdraw();
         olo_kit_base::instance::close();
         crate::kept::write();
         olo_kit_base::store::flush();
     });
-    // (A listed app goes from Deskbar when its looper ends, before it
-    // may linger for the clipboard.)
-    olo_interface::on_looper_exit(|| crate::roster::withdraw());
     olo_interface::run(app_id, move |app| {
         crate::kept::start(olo_interface::has_compositor());
         crate::agent::init();

@@ -6154,6 +6154,15 @@ Pro 14" (M1 Pro, 2021: J314s)". What met an agent working on it:
   computer to list devices (thirteen libraries here, NVIDIA's waking
   its card each time). A crash "at exit" in a test with all tests
   passed: `coredumpctl info PID` and look at every thread.
+- **Check the process status after Close.** A private Browser passed
+  every frame check and then crashed. The display had acknowledged
+  Quit in 9 ms. Vulkan was still unloading drivers when the old
+  two-second wait ended. In the core, main's instruction pointer no
+  longer belonged to a mapped library. A second run saved the live
+  process's memory map and identified `libEGL_nvidia`. The display
+  thread was in `vkDestroyInstance`. `tools/browser/installed-check`
+  now waits for the UI process and checks its exit status. A readable
+  pidfd alone also reports a crash.
 - **What std's backtrace reads to name a frame** (the crash report's,
   `Backtrace::force_capture`; tried 2026-12-10 with a probe and a
   release olo-armada made to panic, `OLO_CRASH_CHECK=panic`): the

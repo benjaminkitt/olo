@@ -42,7 +42,7 @@
 //! Where it steps aside (`find` says None), the loader does as it
 //! always did: the person or the compositor chose a device or drivers
 //! themselves (`CHOSEN`, `__NV_PRIME_RENDER_OFFLOAD`: a test's
-//! lavapipe, PRIME offload, a render node named for the session); the
+//! lavapipe, PRIME offload, or `ANVIL_DRM_DEVICE`); the
 //! program runs with privilege, or in a Flatpak, or the loader has a
 //! settings file (it is the loader's to decide then); a loader too old
 //! to take a driver this way (`loader_takes_drivers`: an old one would
@@ -54,7 +54,11 @@
 //! driver, handed over the same way: to tell a fault of the GPU's
 //! driver from one of Olo's.)
 //!
-//! And where it was tried and the instance couldn't be made or has no
+//! An explicit `OLO_RENDER_NODE` with a known Mesa driver selects that
+//! driver and the physical device with the same DRM number. If that
+//! fails, report the failure without trying another driver.
+//!
+//! For the boot GPU, where the instance couldn't be made or has no
 //! device that will do: on a computer with a card of NVIDIA's beside
 //! the GPU it started on (`needs_scoped_retry`), Mesa's software driver
 //! is handed over the same way (`software`: slow, and it draws), since
@@ -83,14 +87,59 @@ const CHOSEN: &[&str] = &[
     "VK_LOADER_DISABLE_SELECT",
     "NODEVICE_SELECT",
     "ANVIL_DRM_DEVICE",
-    "OLO_RENDER_NODE",
 ];
 
+fn requested_node() -> Option<ffi::OsString> {
+    std::env::var_os("OLO_RENDER_NODE").filter(|v| !v.is_empty())
+}
+
 fn device_chosen() -> bool {
+    requested_node().is_some() || loader_chosen()
+}
+
+fn loader_chosen() -> bool {
     CHOSEN
         .iter()
         .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
         || std::env::var_os("__NV_PRIME_RENDER_OFFLOAD").is_some_and(|v| v == "1")
+}
+
+/// Several adapters can share one Mesa driver. Match the character device
+/// app_server opened, including when the session named a by-path symlink.
+#[derive(Clone, Copy)]
+pub(super) struct RenderNode {
+    major: u32,
+    minor: u32,
+}
+
+impl RenderNode {
+    fn resolve(sys: &Path, path: &Path) -> Option<(Self, String)> {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        let meta = path.metadata().ok()?;
+        if !meta.file_type().is_char_device() {
+            return None;
+        }
+        let (major, minor) = (libc::major(meta.rdev()), libc::minor(meta.rdev()));
+        let node = sys
+            .join(format!("dev/char/{major}:{minor}"))
+            .canonicalize()
+            .ok()?;
+        let number = node.file_name()?.to_str()?.strip_prefix("renderD")?;
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let driver = fs::read_link(node.join("device/driver")).ok()?;
+        Some((
+            Self { major, minor },
+            driver.file_name()?.to_str()?.to_owned(),
+        ))
+    }
+
+    pub fn matches(self, drm: &vk::PhysicalDeviceDrmPropertiesEXT<'_>) -> bool {
+        drm.has_render == vk::TRUE
+            && drm.render_major == i64::from(self.major)
+            && drm.render_minor == i64::from(self.minor)
+    }
 }
 
 type GetInstanceProcAddr =
@@ -111,6 +160,7 @@ pub(super) struct Drivers {
     extensions: Vec<ffi::CString>,
     /// Their files' names, for the log.
     pub names: Vec<String>,
+    pub node: Option<RenderNode>,
 }
 
 impl Drivers {
@@ -171,6 +221,38 @@ pub(super) fn loader_takes_drivers(loader_version: u32) -> bool {
     loader_version >= vk::make_api_version(0, 1, 3, 240)
 }
 
+/// Only a known Mesa render node can narrow the loader's search.
+/// A deliberate loader, PRIME or software selection still wins.
+pub(super) fn explicit() -> Result<Option<Drivers>, crate::NotSupportedError> {
+    let Some(path) = requested_node() else {
+        return Ok(None);
+    };
+    if loader_chosen() || std::env::var_os("OLO_HEADLESS_RENDERER").is_some_and(|v| v == "software")
+    {
+        return Ok(None);
+    }
+    if std::env::var_os("OLO_VULKAN_SOFTWARE").is_some_and(|v| v == "1") {
+        return Ok(software());
+    }
+    let Some(dirs) = direct_dirs() else {
+        return Ok(None);
+    };
+    let Some((node, driver)) = RenderNode::resolve(Path::new("/sys"), Path::new(&path)) else {
+        log::warn!("Vulkan: cannot identify OLO_RENDER_NODE {path:?}, using the loader");
+        return Ok(None);
+    };
+    let wanted = libraries_of(&driver);
+    if wanted.is_empty() {
+        return Ok(None);
+    }
+    let mut drivers = load(wanted, &driver, &dirs).ok_or_else(|| {
+        log::error!("Vulkan: cannot load the {driver} driver for OLO_RENDER_NODE {path:?}");
+        crate::NotSupportedError::NoSupportedDeviceFound
+    })?;
+    drivers.node = Some(node);
+    Ok(Some(drivers))
+}
+
 /// The drivers of the GPU the computer started on, if this is the way
 /// to go here (the module's words).
 pub(super) fn find(boot: impl FnOnce() -> Option<String>) -> Option<Drivers> {
@@ -196,6 +278,10 @@ pub(super) fn software() -> Option<Drivers> {
 }
 
 fn for_libraries(wanted: &[&str], driver: &str) -> Option<Drivers> {
+    load(wanted, driver, &direct_dirs()?)
+}
+
+fn direct_dirs() -> Option<Vec<PathBuf>> {
     if unsafe { libc::getauxval(libc::AT_SECURE) != 0 || libc::geteuid() == 0 }
         || Path::new("/.flatpak-info").exists()
     {
@@ -209,11 +295,16 @@ fn for_libraries(wanted: &[&str], driver: &str) -> Option<Drivers> {
     }) {
         return None;
     }
-    let found = installed(wanted, &dirs);
+    Some(dirs)
+}
+
+fn load(wanted: &[&str], driver: &str, dirs: &[PathBuf]) -> Option<Drivers> {
+    let found = installed(wanted, dirs);
     let mut drivers = Drivers {
         infos: Vec::new(),
         extensions: Vec::new(),
         names: Vec::new(),
+        node: None,
     };
     for path in found {
         let name = path.file_name()?.to_str()?;
@@ -261,9 +352,7 @@ fn for_libraries(wanted: &[&str], driver: &str) -> Option<Drivers> {
         ));
     }
     if drivers.infos.is_empty() {
-        log::info!(
-            "Vulkan: the kernel's {driver} has no driver installed that loads: every driver asked"
-        );
+        log::info!("Vulkan: no working direct driver for the kernel's {driver}");
         return None;
     }
     Some(drivers)
@@ -475,6 +564,35 @@ mod tests {
         assert_eq!(boot_driver(sys).as_deref(), Some("nvidia"));
         fs::write(sys.join("class/drm/card1/boot_display"), "1").unwrap();
         assert_eq!(boot_driver(sys), None);
+    }
+
+    #[test]
+    fn the_named_render_node_selects_one_driver_and_one_adapter() {
+        use std::os::unix::fs::{symlink, MetadataExt};
+        let scratch = tempfile::tempdir().unwrap();
+        let sys = scratch.path();
+        card(sys, "card0", "nvidia", Some("1"));
+        card(sys, "renderD128", "xe", None);
+        // A harmless character device stands in for the chosen node.
+        let alias = sys.join("render");
+        symlink("/dev/null", &alias).unwrap();
+        let id = alias.metadata().unwrap().rdev();
+        let (major, minor) = (libc::major(id), libc::minor(id));
+        let link = sys.join(format!("dev/char/{major}:{minor}"));
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(sys.join("class/drm/renderD128"), &link).unwrap();
+        let (node, driver) = RenderNode::resolve(sys, &alias).unwrap();
+        assert_eq!(libraries_of(&driver), ["libvulkan_intel.so"]);
+        let drm = vk::PhysicalDeviceDrmPropertiesEXT::default()
+            .has_render(true)
+            .render_major(major.into())
+            .render_minor(minor.into());
+        assert!(node.matches(&drm));
+        assert!(!node.matches(&drm.render_minor(i64::from(minor) + 1)));
+        assert!(!node.matches(&drm.has_render(false)));
+        fs::remove_file(&link).unwrap();
+        symlink(sys.join("class/drm/card0"), &link).unwrap();
+        assert!(RenderNode::resolve(sys, &alias).is_none());
     }
 
     #[test]

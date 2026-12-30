@@ -55,6 +55,18 @@ impl BladeContext {
         })
     }
 
+    /// Let the display thread destroy the instance. An offscreen reader
+    /// or late frame can still hold the device. In that case keep it to
+    /// process exit so no other thread unloads its driver as main returns.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn release_on_display(self) {
+        let Self { gpu, pipelines, atlas } = self;
+        drop((pipelines, atlas));
+        if let Err(gpu) = Arc::try_unwrap(gpu) {
+            keep(&gpu);
+        }
+    }
+
     pub fn new() -> anyhow::Result<Self> {
         let device_id_forced = match std::env::var("ZED_DEVICE_ID") {
             Ok(val) => parse_pci_id(&val).context("Failed to parse device ID from `ZED_DEVICE_ID` environment variable").log_err(),

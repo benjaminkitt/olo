@@ -1244,6 +1244,25 @@ fn wl_output_version(version: u32) -> u32 {
 }
 
 impl WaylandClient {
+    /// A driver can wait on the Wayland socket while closing a window.
+    /// Keep its descriptor valid even if the display ends in the meantime.
+    pub(crate) fn disconnect_on_timeout(&self) -> impl FnOnce() + Send + use<> {
+        let connection = self.0.borrow().connection.clone();
+        move || {
+            let socket = std::os::fd::AsFd::as_fd(&connection);
+            // SAFETY: the connection owns the live socket. Shutdown wakes
+            // any blocked readers without closing or reusing its descriptor.
+            unsafe { libc::shutdown(socket.as_raw_fd(), libc::SHUT_RDWR) };
+        }
+    }
+
+    /// If no window used the context, its startup worker still owns it.
+    /// Join that worker before the display reports that it has finished.
+    pub(crate) fn take_display_gpu(&self) -> Option<BladeContext> {
+        let mut state = self.0.borrow_mut();
+        state.gpu_context.take().or_else(|| state.gpu_context_ahead.take()?.join().ok()?.ok())
+    }
+
     /// The callback runs on the same Wayland queue that forwards pointer input.
     pub(crate) fn after_input(&self, reply: std::sync::mpsc::Sender<()>) {
         let state = self.0.borrow();

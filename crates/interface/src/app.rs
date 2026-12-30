@@ -1052,23 +1052,67 @@ mod quit_tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    #[test]
-    fn quit_honours_a_late_clipboard_handoff() {
+    fn in_own_process() -> bool {
         // Each app gets one display for the lifetime of its process.
         let thread = std::thread::current();
         let test = thread.name().unwrap();
-        let invocation = test_invocation::Invocation { marker: "OLO_TEST_LATE_CLIPBOARD", test, args: &["--exact", test] };
-        if !invocation.is_child() {
-            let dir = tempfile::tempdir_in("/var/tmp").unwrap();
-            let mut child = invocation
-                .prepare(std::process::Command::new(std::env::current_exe().unwrap()).env_clear())
-                .env("OLO_HEADLESS", "1")
-                .env("HOME", dir.path())
-                .env("XDG_RUNTIME_DIR", dir.path())
-                .env("TMPDIR", dir.path())
-                .spawn()
-                .unwrap();
-            assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(10)).success());
+        let invocation = test_invocation::Invocation { marker: "OLO_TEST_DISPLAY_QUIT", test, args: &["--exact", test] };
+        if invocation.is_child() {
+            return true;
+        }
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        let mut child = invocation
+            .prepare(std::process::Command::new(std::env::current_exe().unwrap()).env_clear())
+            .env("OLO_HEADLESS", "1")
+            .env("HOME", dir.path())
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("TMPDIR", dir.path())
+            .spawn()
+            .unwrap();
+        assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(10)).success());
+        false
+    }
+
+    #[test]
+    fn quit_waits_for_the_display_client_to_release_its_driver() {
+        if !in_own_process() {
+            return;
+        }
+        use std::sync::mpsc;
+
+        // A driver can take longer to unload than the compositor gets
+        // to answer. The process must still be running when it finishes.
+        struct Driver(mpsc::Receiver<()>, mpsc::Sender<bool>);
+        impl Drop for Driver {
+            fn drop(&mut self) {
+                let returned = self.0.recv_timeout(Duration::from_millis(500)).is_ok();
+                self.1.send(returned).unwrap();
+            }
+        }
+
+        let (returned, after_run) = mpsc::channel();
+        let (result, released) = mpsc::channel();
+        quit_limit_for_tests(Duration::from_millis(50));
+        run("olo.slow-display-drop", move |app| {
+            // A platform callback belongs to the display client and goes
+            // with it, just as the GPU context does on Wayland.
+            display().post(move |on| {
+                let driver = Driver(after_run, result);
+                on.client.with_common(|common| {
+                    common.callbacks.keyboard_layout_change = Some(Box::new(move || {
+                        let _ = &driver;
+                    }));
+                });
+            });
+            app.quit();
+        });
+        let _ = returned.send(());
+        assert_eq!(released.recv_timeout(Duration::from_secs(3)), Ok(false), "run returned while the display was still unloading its driver");
+    }
+
+    #[test]
+    fn quit_honours_a_late_clipboard_handoff() {
+        if !in_own_process() {
             return;
         }
         quit_limit_for_tests(Duration::from_secs(1));

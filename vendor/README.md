@@ -494,6 +494,13 @@ and carries its licence:
   GPU late, have it refuse memory, and give a window's renderer a surface
   without a window. Check with `jato dev test -p olo-interface --lib
   blade_renderer -- --ignored`.
+  On Linux, Blade resolves an explicit `OLO_RENDER_NODE` through
+  sysfs and asks the matching Mesa driver for its DRM render device
+  number. On a hybrid machine that keeps a request for the Intel
+  device from loading NVIDIA's Vulkan driver. Keep this code until
+  upstream can select a specific render node without loading unrelated
+  drivers. Check with a private GPU desktop and
+  `tools/browser/installed-check --gpu` on an activated test package.
 - **blade-util 0.3.0** (MIT, same authors): its buffer belt (per-frame
   GPU buffers): chunks are made a power of two in size, so a frame that
   grows reuses them rather than making a new one every frame (none is
