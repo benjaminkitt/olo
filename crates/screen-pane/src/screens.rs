@@ -3623,6 +3623,127 @@ mod tests {
     }
 
     #[test]
+    fn recorder_resumes_paint_notifications_after_a_dropped_handshake() {
+        use crate::test_wait::HANG_GUARD;
+        use std::io::Write as _;
+        use std::os::unix::net::UnixListener;
+        use std::sync::mpsc;
+
+        if safety_fixture(concat!(module_path!(), "::recorder_resumes_paint_notifications_after_a_dropped_handshake")) {
+            return;
+        }
+        let session = SafetySession::new("qa");
+        session.publish("qa");
+        std::fs::create_dir_all(crate::history::dir("qa")).unwrap();
+        let listener = UnixListener::bind("test.sock").unwrap();
+        let (done, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _ = done.send(crate::record::run("qa"));
+        });
+        let next = || fixture_request(&listener, Instant::now() + HANG_GUARD).expect("waiting for the recorder");
+        let (mut settings, request) = next();
+        assert_eq!(request, Request::GetSettings);
+        writeln!(settings.get_mut(), "{}", serde_json::to_string(&Reply::Settings { settings: Settings::default() }).unwrap()).unwrap();
+        let (first, request) = next();
+        assert!(matches!(request, Request::SubscribeTo { .. }));
+        drop(first);
+
+        let mut subscription = None;
+        let mut captures = 0;
+        loop {
+            let (mut peer, request) = next();
+            match request {
+                Request::SubscribeTo { events } => {
+                    assert_eq!(events, [olo_protocol::EventKind::Painted]);
+                    writeln!(peer.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+                    let paint = Reply::Event { event: olo_protocol::Event::Painted { output: "fixture".into() } };
+                    writeln!(peer.get_mut(), "{}", serde_json::to_string(&paint).unwrap()).unwrap();
+                    subscription = Some(peer);
+                }
+                Request::Screenshot { path, .. } => {
+                    captures += 1;
+                    assert!(captures <= 3, "the recorder kept asking for the idle screen without restoring notifications");
+                    std::fs::write(path, [1, 0, 0, 0, 1, 0, 0, 0, captures, 2, 3, 255]).unwrap();
+                    writeln!(peer.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+                    if subscription.is_some() {
+                        break;
+                    }
+                }
+                other => panic!("unexpected recorder request: {other:?}"),
+            }
+        }
+        wait_for_saved_frames("qa", captures.into());
+        drop(session);
+        drop(subscription);
+        result.recv_timeout(HANG_GUARD).expect("waiting for recorder exit").unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn recorder_follows_a_restarted_compositor_but_not_a_replacement_screen() {
+        use crate::test_wait::HANG_GUARD;
+        use std::io::Write as _;
+        use std::os::unix::net::UnixListener;
+        use std::sync::mpsc;
+
+        if safety_fixture(concat!(module_path!(), "::recorder_follows_a_restarted_compositor_but_not_a_replacement_screen")) {
+            return;
+        }
+        let session = SafetySession::new("qa");
+        session.publish("qa");
+        std::fs::create_dir_all(crate::history::dir("qa")).unwrap();
+        let listener = UnixListener::bind("test.sock").unwrap();
+        let (done, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _ = done.send(crate::record::run("qa"));
+        });
+        let next = |socket: &UnixListener| {
+            let until = Instant::now() + HANG_GUARD;
+            loop {
+                if let Some(request) = fixture_request(socket, Instant::now() + Duration::from_millis(100)) {
+                    return request;
+                }
+                assert!(!worker.is_finished(), "the recorder exited while the same screen was still running");
+                assert!(Instant::now() < until, "waiting for the recorder to reach the compositor");
+            }
+        };
+        let (mut settings, request) = next(&listener);
+        assert_eq!(request, Request::GetSettings);
+        writeln!(settings.get_mut(), "{}", serde_json::to_string(&Reply::Settings { settings: Settings::default() }).unwrap()).unwrap();
+        let (mut first, request) = next(&listener);
+        assert!(matches!(request, Request::SubscribeTo { .. }));
+        writeln!(first.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+        let picture = |socket: &UnixListener, pixel: u8| {
+            let (peer, request) = next(socket);
+            let Request::Screenshot { path, .. } = request else { panic!("the recorder did not take a picture") };
+            std::fs::write(path, [1, 0, 0, 0, 1, 0, 0, 0, pixel, 2, 3, 255]).unwrap();
+            peer
+        };
+        writeln!(picture(&listener, 1).get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+        wait_for_saved_frames("qa", 1);
+
+        // The session keeps the same socket address across a restart.
+        drop(listener);
+        std::fs::remove_file("test.sock").unwrap();
+        let renewed = UnixListener::bind("test.sock").unwrap();
+        drop(first);
+        let (mut retry, request) = next(&renewed);
+        assert!(matches!(request, Request::SubscribeTo { .. }));
+        // An older compositor keeps providing pictures after it refuses events.
+        let refusal = Reply::Error { message: "unknown event painted".into() };
+        writeln!(retry.get_mut(), "{}", serde_json::to_string(&refusal).unwrap()).unwrap();
+        writeln!(picture(&renewed, 2).get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+        wait_for_saved_frames("qa", 2);
+        let mut last = picture(&renewed, 3);
+        let replacement = SafetySession::new("qa");
+        replacement.publish("qa");
+        writeln!(last.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+        result.recv_timeout(HANG_GUARD).expect("the old recorder followed the replacement screen").unwrap();
+        worker.join().unwrap();
+        assert_eq!(crate::record::index("qa").iter().map(|segment| segment.frames.len()).sum::<usize>(), 2);
+    }
+
+    #[test]
     fn recorder_fix1_unknown_limits_keep_saved_history() {
         use crate::record::{LIMITS_CLOCK, LimitsClock};
         use crate::test_wait::HANG_GUARD;
