@@ -2,9 +2,12 @@
 """The tests an item needs: its changed packages' fast tests, and only the
 changed modules' live ones.
 
-  tools/dev/test-changed [BASE]        (default: HEAD)
-  tools/dev/test-changed --populated-home [BASE]  (extra fast pass under stay-home)
+  tools/dev/test-changed [-j N] [BASE]        (default: HEAD)
+  tools/dev/test-changed --populated-home [-j N] [BASE]  (extra fast pass under stay-home)
   tools/dev/test-changed --self-test   (print commands for a fixture without building)
+
+Pass the same -j N as your build to keep Cargo's NUM_JOBS stable across
+the fast tests, helper builds and live tests.
 
 Group the files in `git diff --name-only BASE`, and the new files git
 doesn't track yet, by Cargo workspace.
@@ -56,6 +59,7 @@ whose release was never at hand read `ok` in every run, 2026-12-08).
 Only count live passes libtest reports. Jato can skip a previous pass.
 The whole suite (`tools/dev/test-budget`) runs before a release, not per item.
 """
+import argparse
 import fcntl
 import json
 import os
@@ -72,9 +76,15 @@ from pathlib import Path
 
 repo = Path(__file__).resolve().parent.parent.parent
 artifacts = runpy.run_path(str(Path(__file__).with_name("dev-artifacts")))
-populated = sys.argv[1:2] == ["--populated-home"]
-args = sys.argv[2:] if populated else sys.argv[1:]
-base = args[0] if args else "HEAD"
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("--populated-home", action="store_true")
+parser.add_argument("--self-test", action="store_true")
+parser.add_argument("-j", "--jobs", type=int, help="use this Cargo job count for every build and test")
+parser.add_argument("base", nargs="?", default="HEAD")
+options = parser.parse_args()
+populated = options.populated_home
+base = options.base
+jobs = [] if options.jobs is None else ["-j", str(options.jobs)]
 
 # List the helpers each module needs as (package, binary) pairs.
 live_helpers = {
@@ -184,7 +194,7 @@ def pam_tests():
     # Use both paths from the same build before another command replaces it.
     home = runpy.run_path(str(repo / "tools/dev/stay-home"))
     try:
-        found = home["programs"](["olo-pam-keyring"], repo)
+        found = home["programs"](["olo-pam-keyring"], repo, jobs=options.jobs)
     except SystemExit as error:
         if error.code != 2:
             raise
@@ -351,7 +361,7 @@ else:
             stub.chmod(0o700)
 
         tool.with_name("stay-home").write_text("""import os, sys
-def programs(packages, repo):
+def programs(packages, repo, jobs=None):
     assert packages == ["olo-pam-keyring"]
     return [("pam", repo, "test", None if os.environ["FAIL"] == "cdylib" else "module.so")]
 
@@ -364,7 +374,7 @@ if __name__ == "__main__":
     print("stay-home", *sys.argv[1:])
 """)
 
-        def check(expected, fail="", extra=False, export=False, custom=False):
+        def check(expected, fail="", extra=False, export=False, custom=False, flags=()):
             env = {"PATH": folder, "CHANGED": "\n".join(changed), "UNTRACKED": "\n".join(untracked), "FAIL": fail,
                    "CARGO_TARGET_DIR": "dev", "TMPDIR": folder, "OLO_LIVE_TARGET": "stale", "EXPORT": "yes" if export else "no",
                    "OLO_TEST_BIN_DIR": "stale", "OLO_TEST_CDYLIB": "stale"}
@@ -374,7 +384,7 @@ if __name__ == "__main__":
             (root / "built.json").unlink(missing_ok=True)
             (root / "calls").write_text("")
             args = ["--populated-home"] if extra else []
-            run = subprocess.run([sys.executable, tool, *args], cwd=root, env=env, capture_output=True, text=True)
+            run = subprocess.run([sys.executable, tool, *args, *flags], cwd=root, env=env, capture_output=True, text=True)
             commands = (root / "calls").read_text().splitlines()
             commands.extend(line for line in run.stdout.splitlines() if line.startswith("stay-home "))
             for i, call in enumerate(expected):
@@ -406,6 +416,8 @@ if __name__ == "__main__":
             sys.exit(f"test-changed self-test: wrong live results\n{report}")
         check(["stay-home --populated olo-crash one",
                "stay-home --populated --manifest-path tools/helper/Cargo.toml helper plugin"], extra=True)
+        check(["stay-home --populated -j 3 olo-crash one",
+               "stay-home --populated -j 3 --manifest-path tools/helper/Cargo.toml helper plugin"], extra=True, flags=["--jobs=3"])
         # The group plugin in the elevation workspace has no Rust test target.
         plugin = root / "tools/helper/plugin"
         with (plugin / "Cargo.toml").open("a") as f:
@@ -436,7 +448,9 @@ if __name__ == "__main__":
         changed.remove("apps/deskbar/src/return_test.rs")
         tests = f"{fast} -p armada -p olo-crash -p one -p phone"
         build = f"{build_prefix} -p olo-armadad -p olo-system --bin olo-armadad --bin phone-standin"
-        report = check([tests, build, tests + live + "another check_armada check_phone", *other])
+        commands = [tests, build, tests + live + "another check_armada check_phone", *other]
+        check([cmd.replace(" --", " -j 3 --", 1) for cmd in commands], flags=["-j3"])
+        report = check(commands)
         if "check_armada: no private host" not in report or "0 live test(s) passed" not in report:
             sys.exit(f"test-changed self-test: wrong helper test results\n{report}")
         changed.append("apps/deskbar/src/return_test.rs")
@@ -614,7 +628,7 @@ echo "test tests::check_sound ... ok" """),
         check([f"{fast} -p olo-crash -p one", f"{fast} -p olo-crash -p one -- --ignored --show-output check_naive check_résumé"])
         print("test-changed self-test: PASS")
 
-if base == "--self-test":
+if options.self_test:
     self_test()
     sys.exit(0)
 
@@ -836,14 +850,14 @@ for root, packages in sorted(workspaces.items()):
     if libraries := check_only.get(root):
         print(f"== check libraries without tests: {', '.join(sorted(libraries))}", flush=True)
         selectors = [word for package in sorted(libraries) for word in ("-p", package)]
-        if subprocess.run([*driver, "check", "--lib", *selectors], cwd=root).returncode:
+        if subprocess.run([*driver, "check", *jobs, "--lib", *selectors], cwd=root).returncode:
             failed.append(f"{relative} library check")
         packages = {name: files for name, files in packages.items() if name not in libraries}
         if not packages:
             continue
     if populated:
         workspace = [] if root == repo else ["--manifest-path", str(relative)]
-        command = [sys.executable, repo / "tools/dev/stay-home", "--populated", *workspace, *sorted(packages)]
+        command = [sys.executable, repo / "tools/dev/stay-home", "--populated", *jobs, *workspace, *sorted(packages)]
         print("== fast tests with a populated home", flush=True)
         if subprocess.run(command, cwd=repo).returncode:
             failed.append(f"{relative} populated home")
@@ -852,13 +866,13 @@ for root, packages in sorted(workspaces.items()):
         print("== fast tests: olo-pam-keyring and its module", flush=True)
         if not pam_tests():
             failed.append("olo-pam-keyring tests")
-        if subprocess.run([*driver, "test", "--doc", "-p", "olo-pam-keyring"], cwd=root).returncode:
+        if subprocess.run([*driver, "test", *jobs, "--doc", "-p", "olo-pam-keyring"], cwd=root).returncode:
             failed.append("olo-pam-keyring doc tests")
         packages.pop("olo-pam-keyring")
         if not packages:
             continue
     selectors = [word for package in sorted(packages) for word in ("-p", package)]
-    command = test_command(["test", "--no-fail-fast", *selectors], cwd=root)
+    command = test_command(["test", *jobs, "--no-fail-fast", *selectors], cwd=root)
     print(f"\n== fast tests: {', '.join(sorted(packages))}", flush=True)
     if subprocess.run(command, cwd=root).returncode:
         failed.append(f"{relative} fast tests (which, above: cargo names each failing test and target)")
@@ -875,7 +889,7 @@ for root, packages in sorted(workspaces.items()):
         runner = []
         live_env = None
         if helpers:
-            build = [*driver, "build"]
+            build = [*driver, "build", *jobs]
             directory = Path(kept).resolve() if kept else None
             destination = directory / "debug" if directory and artifacts["supports_export"]() else None
             if not destination:

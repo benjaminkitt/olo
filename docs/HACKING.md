@@ -10941,11 +10941,17 @@ crashed) is named itself. Any failure fails the run.
 `tools/dev/test-budget --read OUTPUT` judges a kept output the same way
 and does nothing else.
 
-**Selecting tests during development.** `tools/dev/test-changed [BASE]`
+**Selecting tests during development.** `tools/dev/test-changed [-j N] [BASE]`
 looks at the working tree and commits since BASE (default HEAD). It maps
 the changed files to packages and modules. For vendored code, it selects
 the packages that use it. For example, Taffy is outside the workspace,
 so its patch tests live in olo-interface (see vendor/README.md).
+
+If you built with `-j N`, pass the same option to `tools/dev/test-changed`.
+The command forwards it to the fast tests, helper builds, live tests and
+populated home checks. A build may see fewer processors than the shell
+that launched it. Changing Cargo’s job count changes `NUM_JOBS` for
+native build scripts, even across two runs in the same checkout.
 
 Editing only a Rust test module in an OTalk crate selects its package
 and the usual crash check. Changes to implementation files, package data
