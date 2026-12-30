@@ -29622,8 +29622,14 @@ Instalando {} ({}, {} %). Olo pasa a ella cuando termine: tus ventanas siguen ab
 {} is busy: it gets this once it’s free.
 {} está ocupado: lo recibirá en cuanto quede libre.
 
-{} is connected but plays no sound: {}.
-{} está conectado pero no suena: {}.
+{} is connected, but sound is turned off.
+{} está conectado, pero el sonido está desactivado.
+
+{} is connected, but Bluetooth audio is unavailable.
+{} está conectado, pero el audio Bluetooth no está disponible.
+
+{} is connected, but audio playback didn’t start.
+{} está conectado, pero no se inició la reproducción de audio.
 
 {} is cut off (line {}, column {}).
 {} está cortado (línea {}, columna {}).

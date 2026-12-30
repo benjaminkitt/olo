@@ -29622,8 +29622,14 @@ vor {} Stunden
 {} is busy: it gets this once it’s free.
 {} ist beschäftigt: Es erhält dies, sobald es frei ist.
 
-{} is connected but plays no sound: {}.
-{} ist verbunden, spielt aber keinen Ton: {}.
+{} is connected, but sound is turned off.
+{} ist verbunden, aber der Ton ist ausgeschaltet.
+
+{} is connected, but Bluetooth audio is unavailable.
+{} ist verbunden, aber Bluetooth-Audio ist nicht verfügbar.
+
+{} is connected, but audio playback didn’t start.
+{} ist verbunden, aber die Audiowiedergabe wurde nicht gestartet.
 
 {} is cut off (line {}, column {}).
 {} ist abgeschnitten (Zeile {}, Spalte {}).

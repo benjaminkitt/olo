@@ -29622,8 +29622,14 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 {} is busy: it gets this once it’s free.
 {} is bezig: het krijgt dit zodra het vrij is.
 
-{} is connected but plays no sound: {}.
-{} is verbonden maar speelt geen geluid af: {}.
+{} is connected, but sound is turned off.
+{} is verbonden, maar het geluid staat uit.
+
+{} is connected, but Bluetooth audio is unavailable.
+{} is verbonden, maar Bluetooth-audio is niet beschikbaar.
+
+{} is connected, but audio playback didn’t start.
+{} is verbonden, maar het afspelen van geluid is niet gestart.
 
 {} is cut off (line {}, column {}).
 {} is afgebroken (regel {}, kolom {}).

@@ -29622,8 +29622,14 @@ Instalando {} ({}, {}%). O Olo passa a usá-lo ao terminar. Suas janelas continu
 {} is busy: it gets this once it’s free.
 {} está ocupado: recebe isto assim que estiver livre.
 
-{} is connected but plays no sound: {}.
-{} está conectado, mas não reproduz som: {}.
+{} is connected, but sound is turned off.
+{} está conectado, mas o som está desativado.
+
+{} is connected, but Bluetooth audio is unavailable.
+{} está conectado, mas o áudio Bluetooth não está disponível.
+
+{} is connected, but audio playback didn’t start.
+{} está conectado, mas a reprodução de áudio não começou.
 
 {} is cut off (line {}, column {}).
 {} está cortado (linha {}, coluna {}).

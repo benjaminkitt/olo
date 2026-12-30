@@ -29284,8 +29284,14 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is busy: it gets this once it’s free.
 {} 正忙：空闲后就会收到。
 
-{} is connected but plays no sound: {}.
-{} 已连接但不播放声音：{}。
+{} is connected, but sound is turned off.
+{} 已连接，但声音已关闭。
+
+{} is connected, but Bluetooth audio is unavailable.
+{} 已连接，但蓝牙音频不可用。
+
+{} is connected, but audio playback didn’t start.
+{} 已连接，但未能开始播放音频。
 
 {} is cut off (line {}, column {}).
 {} 不完整（第 {} 行，第 {} 列）。

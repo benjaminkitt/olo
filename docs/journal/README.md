@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Sound can try a playback profile
+
+*11:09*
+
+When the card offers a playback profile, Sound offers to switch to it. The test speaker and AirPods are simulated.
+
+![Sound can try a playback profile](2026-12-30/110954-sound-can-try-a-playback-profile.png)
+
+### Sound explains the missing output
+
+*11:09*
+
+With the same microphone and no playback card, Sound explains in German that Bluetooth audio is unavailable.
+
+![Sound explains the missing output](2026-12-30/110953-sound-explains-the-missing-output.png)
+
+### Sound before the fix
+
+*11:09*
+
+The sound server lists an AirPods microphone and no playback card. Sound gives no reason for the missing output.
+
+![Sound before the fix](2026-12-30/110953-sound-before-the-fix.png)
+
 ### Eight cores in the same space
 
 *10:49*

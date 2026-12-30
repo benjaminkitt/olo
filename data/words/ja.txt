@@ -29284,8 +29284,14 @@ Passwordsの{}で、Passwordsがロックされるまで元に戻せます。
 {} is busy: it gets this once it’s free.
 {} は取り込み中です。空き次第受け取ります。
 
-{} is connected but plays no sound: {}.
-{}は接続されていますが、音が出ません：{}。
+{} is connected, but sound is turned off.
+{}は接続されていますが、音声出力がオフです。
+
+{} is connected, but Bluetooth audio is unavailable.
+{}は接続されていますが、Bluetooth オーディオを利用できません。
+
+{} is connected, but audio playback didn’t start.
+{}は接続されていますが、音声の再生が始まりませんでした。
 
 {} is cut off (line {}, column {}).
 {} は途中で切れています（{}行目、{}列目）。

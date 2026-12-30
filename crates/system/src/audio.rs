@@ -156,7 +156,7 @@ impl Conn {
             })
             .collect();
         // A sink's monitor isn't a microphone.
-        let inputs = sources
+        let inputs: Vec<Device> = sources
             .iter()
             .filter(|s| s.monitor_of_sink_index.is_none())
             .map(|s| {
@@ -167,7 +167,7 @@ impl Conn {
             .collect();
         // Bluetooth devices connected with nothing playing through them.
         let cards: protocol::CardInfoList = self.request(&Command::GetCardInfoList)?;
-        let silent = unplayable(
+        let mut silent = unplayable(
             &outputs,
             cards.iter().filter_map(|k| {
                 Some(SilentCard {
@@ -180,6 +180,28 @@ impl Conn {
                 })
             }),
         );
+        // Olo creates the AirPods microphone over a separate link. It can
+        // arrive without a Bluetooth audio card or before the card lists a
+        // playback profile. A phone sending audio here needs no output.
+        for input in &inputs {
+            let Some(node) = input.name.strip_prefix("airpods_mic.") else { continue };
+            let Some(bt) = &input.bluetooth else { continue };
+            let address = &bt.address;
+            if address.len() != 17
+                || !address.split(':').all(|part| part.len() == 2 && part.as_bytes().iter().all(u8::is_ascii_hexdigit))
+                || !node.eq_ignore_ascii_case(&address.replace(':', "_"))
+                || outputs.iter().any(|o| o.bluetooth.as_ref().is_some_and(|b| b.address.eq_ignore_ascii_case(address)))
+                || silent.iter().any(|u| u.address.eq_ignore_ascii_case(address))
+            {
+                continue;
+            }
+            let card = cards.iter().find(|k| prop(&k.props, "api.bluez5.address").is_some_and(|a| a.eq_ignore_ascii_case(address)));
+            let description = card
+                .and_then(|k| prop(&k.props, "device.description"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| input.description.strip_suffix(" Microphone").unwrap_or(&input.description).to_owned());
+            silent.push(Unplayable { card: card.map(|k| k.name.to_string_lossy().into_owned()).unwrap_or_default(), description, address: address.clone(), why: Silence::NoWay, profile: None });
+        }
         Ok(Devices { outputs, inputs, no_output: false, unplayable: silent })
     }
 }
@@ -455,11 +477,10 @@ pub struct Devices {
     pub unplayable: Vec<Unplayable>,
 }
 
-/// A Bluetooth device the sound server has (its card) with no output, and
-/// why.
+/// A Bluetooth playback device with no output and the reason it is missing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Unplayable {
-    /// The card's name (what [`set_card_profile`] takes).
+    /// The card name for [`set_card_profile`], empty if there is no card.
     pub card: String,
     /// "AirPods Pro".
     pub description: String,
@@ -794,6 +815,26 @@ mod tests {
             })
             .collect();
         protocol::SourceInfo { name: CString::new(name).unwrap(), cvolume: ChannelVolume::norm(1), active_port, ports, ..Default::default() }
+    }
+
+    #[test]
+    fn airpods_without_a_playback_card_still_explain_the_missing_output() {
+        let source = |name: &str| {
+            let mut mic = microphone(name, 0, &[]);
+            mic.props.set_bytes(c"api.bluez5.address", "02:00:00:00:a1:01\0");
+            mic.description = Some(c"AirPods Pro Microphone".into());
+            mic
+        };
+        let unrelated = vec![source("phone"), source("airpods_mic.02_00_00_00_A2_02")];
+        assert!(microphone_list(33, unrelated, false).unplayable.is_empty());
+
+        let devices = microphone_list(33, vec![source("airpods_mic.02_00_00_00_A1_01")], false);
+        assert!(devices.outputs.is_empty());
+        assert_eq!(devices.inputs.len(), 1);
+        let [row] = devices.unplayable.as_slice() else { panic!("expected one AirPods explanation, got {:?}", devices.unplayable) };
+        assert_eq!(row.description, "AirPods Pro");
+        assert_eq!(row.why, Silence::NoWay);
+        assert!(row.profile.is_none());
     }
 
     #[test]

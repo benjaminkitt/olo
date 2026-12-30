@@ -29622,8 +29622,14 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 {} is busy: it gets this once it’s free.
 {} व्यस्त है: खाली होते ही उसे यह मिलेगा।
 
-{} is connected but plays no sound: {}.
-{} कनेक्ट है लेकिन आवाज़ नहीं आ रही: {}।
+{} is connected, but sound is turned off.
+{} कनेक्ट है, लेकिन आवाज़ बंद है।
+
+{} is connected, but Bluetooth audio is unavailable.
+{} कनेक्ट है, लेकिन Bluetooth ऑडियो उपलब्ध नहीं है।
+
+{} is connected, but audio playback didn’t start.
+{} कनेक्ट है, लेकिन ऑडियो चलना शुरू नहीं हुआ।
 
 {} is cut off (line {}, column {}).
 {} अधूरी है (पंक्ति {}, स्तंभ {})।

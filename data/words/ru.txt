@@ -30298,8 +30298,14 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is busy: it gets this once it’s free.
 {} занят: получит это, как только освободится.
 
-{} is connected but plays no sound: {}.
-Подключено {}, но звука нет: {}.
+{} is connected, but sound is turned off.
+Устройство «{}» подключено, но звук выключен.
+
+{} is connected, but Bluetooth audio is unavailable.
+Устройство «{}» подключено, но звук по Bluetooth недоступен.
+
+{} is connected, but audio playback didn’t start.
+Устройство «{}» подключено, но воспроизведение звука не началось.
 
 {} is cut off (line {}, column {}).
 {} обрывается (строка {}, столбец {}).

@@ -509,7 +509,11 @@ fn section(ui: &mut Ui, st: &mut State, devices: &Devices, kind: Kind) {
         // named, with why, and their sound turned on where it can be.
         if kind == Kind::Output {
             for u in &devices.unplayable {
-                ui.note(olo_kit::tr!("{} is connected but plays no sound: {}.", u.description, u.why.said()));
+                ui.note(match u.why {
+                    audio::Silence::Off => olo_kit::tr!("{} is connected, but sound is turned off.", u.description),
+                    audio::Silence::NoWay => olo_kit::tr!("{} is connected, but Bluetooth audio is unavailable.", u.description),
+                    audio::Silence::NotStarted => olo_kit::tr!("{} is connected, but audio playback didn’t start.", u.description),
+                });
                 if let Some(profile) = u.profile.clone() {
                     let (tx3, card) = (tx.clone(), u.card.clone());
                     let id = format!("sound-play-{card}");
@@ -590,6 +594,25 @@ mod tests {
         let window = olo_kit::open_window(options, move |cx| PanelView::new(panel, Default::default(), cx));
         let nodes = lint::drawn(&window, |cx| cx.agent_nodes());
         let levels: Vec<_> = nodes.iter().filter(|n| n.role == "Slider").filter_map(|n| n.value.as_ref().map(SharedString::as_str)).collect();
+        for (why, expected, can_play) in [
+            (audio::Silence::Off, "Open ist verbunden, aber der Ton ist ausgeschaltet.", true),
+            (audio::Silence::NoWay, "Open ist verbunden, aber Bluetooth-Audio ist nicht verfügbar.", false),
+            (audio::Silence::NotStarted, "Open ist verbunden, aber die Audiowiedergabe wurde nicht gestartet.", true),
+        ] {
+            let mut devices = test_devices();
+            let silent = &mut devices.unplayable[0];
+            silent.description = "Open".into();
+            silent.why = why;
+            if !can_play {
+                silent.profile = None;
+            }
+            *link(olo_kit::proxy()).devices.lock().unwrap() = Some(Some(devices));
+            window.update(|_, cx| cx.notify());
+            let shown = lint::drawn(&window, |cx| cx.agent_nodes());
+            let has = |role: &str, text: &str| shown.iter().any(|n| n.role == role && n.name.as_ref().is_some_and(|s| s.as_str() == text));
+            assert!(has("Label", expected), "missing {expected:?} in {shown:?}");
+            assert_eq!(has("Button", "Ton darüber abspielen"), can_play);
+        }
         crate::lint::click(&window, "Tab", "Voice");
         let voice = lint::drawn(&window, |cx| cx.agent_nodes());
         // A failed model leaves the microphone and the requested noise

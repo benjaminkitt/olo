@@ -29284,8 +29284,14 @@ Passwords의 {}(으)로 Passwords가 잠길 때까지 되돌릴 수 있습니다
 {} is busy: it gets this once it’s free.
 {}이(가) 바쁩니다. 한가해지면 받습니다.
 
-{} is connected but plays no sound: {}.
-{} 연결됨, 소리가 재생되지 않음: {}.
+{} is connected, but sound is turned off.
+{}에 연결했지만 소리가 꺼져 있습니다.
+
+{} is connected, but Bluetooth audio is unavailable.
+{}에 연결했지만 Bluetooth 오디오를 사용할 수 없습니다.
+
+{} is connected, but audio playback didn’t start.
+{}에 연결했지만 오디오 재생이 시작되지 않았습니다.
 
 {} is cut off (line {}, column {}).
 {}이(가) 중간에 잘렸습니다({}행, {}열).

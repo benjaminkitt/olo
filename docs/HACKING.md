@@ -30178,16 +30178,14 @@ one are always told apart:
   the default, never listed as a device (`Devices::no_output`).
   `olo_protocol::sound::SoundChoice` remembers it, and Deskbar makes it
   again at login (the sound server forgets it).
-- **A Bluetooth device that plays nothing** (Ben's AirPods, 2026-11-04:
-  an input, but no output): `Devices::unplayable` lists each Bluetooth
-  card (`api.bluez5.address`) with no output of its own, why
-  (`Silence`: its profile `off`; no music or call profile available, its
-  Bluetooth audio not connected; or one chosen yet no output) and the
-  profile that plays (an available `a2dp-sink*`, else
-  `headset-head-unit*`). Preferences ▸ Sound names it under Output ("…
-  is connected but plays no sound: its sound is turned off.") with Play
-  Sound Through It (`set_card_profile`). The watcher follows cards too
-  (`SubscriptionMask::CARD`), so it goes as the profile comes up.
+- **A Bluetooth device with no output.** Preferences ▸ Sound
+  explains why a connected card has no output. Play Sound Through It
+  appears only when `set_card_profile` can select a playback profile
+  (prefer `a2dp-sink*`, then `headset-head-unit*`). The card watcher
+  removes the note when playback starts. If the server lists only
+  an AirPods microphone, `Devices::unplayable` checks its node name
+  against `api.bluez5.address` and shows one explanation for that
+  pair. The microphone alone supplies no playback profile.
 - **UI**: Preferences ▸ Sound's Voice Processing box (and what it's
   doing in a line); Deskbar's speaker menu: "Clean Up Microphone Sound"
   and a Voice Processing submenu.
@@ -30272,14 +30270,16 @@ pair connected (a thread each, asleep on it; tried again for a few
 seconds while their profiles come up), and follows the sound server
 (`audio::watch_devices`; a Bluetooth device's address, codec and
 profile come with it, `audio::Bluetooth`, and cards and their profiles,
-`audio::cards`). What it does, by Olo's settings (`airpods.json`,
-`AirPodsSettings`, followed by inotify): pauses what plays (MPRIS,
-`olo_system::media`) when a bud comes out, if the sound is going to
-them, and plays it again when it's back (within ten minutes); turns
-their output down while Conversation Awareness says the wearer speaks,
-and back after; keeps the computer's microphones as the input (an input
-of theirs that has just come and been made the default is undone), so
-they stay at music quality, unless the person chose theirs. It keeps
+`audio::cards`). The service watches `airpods.json` (`AirPodsSettings`)
+with inotify. When sound goes to the AirPods, taking out a bud can
+pause the active players through MPRIS (`olo_system::media`). Each
+player that accepted Pause can resume within ten minutes. The worker
+checks the player's current state before each command. Taking a bud
+out again during Play leaves the other players paused and keeps
+their original deadlines. Conversation Awareness lowers the volume
+while the wearer speaks and restores it afterward. Unless the wearer
+chooses the AirPods microphone, Olo keeps the computer's microphone
+as the input to preserve music quality. It keeps
 their broadcast keys in `~/.local/state/olo/airpods-keys.json` (0600).
 
 Their broadcast (`olo_system::bluetooth::watch_apple`: BlueZ's

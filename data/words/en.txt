@@ -9759,7 +9759,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is back to its own sign-in now.
 {} is being installed ({}, {}%). Olo switches to it when it's done: your windows stay open.
 {} is busy: it gets this once it’s free.
-{} is connected but plays no sound: {}.
+{} is connected, but sound is turned off.
+{} is connected, but Bluetooth audio is unavailable.
+{} is connected, but audio playback didn’t start.
 {} is cut off (line {}, column {}).
 {} is cut off from the daemon
 {} is cut off from the daemon: {}
