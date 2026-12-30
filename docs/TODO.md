@@ -22633,10 +22633,6 @@ spaces when another filter changes. Four tests, each failing on main
     13). Check the entire hit area of a multi-digit tab count
     (`tree-pill.patch`, 14). Recheck the keyboard labels from
     `keys-catalog.patch`.
-  - **Time on a stopped screen** (`stats-labels.patch`, 16).
-    Hover over a minute in the last hour of a screen stopped
-    yesterday. The graph measures the age from the last use,
-    so it can say “now” for an old action.
 - **Calendar: a meeting's context menu, with its RSVP and Delete (Ben, 2026-12-01, CAL-RSVP):** "in calendar i need to be able to right click a meeting and change the rsvp status (and delete)". A right click (and the Menu key) on an event, in every view that shows one (day, week, month, the day list), opens a menu of that event: Going, Maybe, Not Going (the one it stands at checked; only for an event the person is invited to, and sent to its organiser as the editor's Going does), then Delete… (asked first; for a repeating event, this one or all, as the editor asks). The same commands in the Event menu for the event chosen, and for agents through the window's commands. A feature: after the bug fixes (CLAUDE.md, "The order of work").
 
 - **Mail's assistant: a conversation, with the tools to do things, Agent Screens among them (Ben, 2026-11-29, with a picture of the pane: a one-line field, its words scrolled away, and "Ask"):** "the mail app assistant needs work. it should be like the weather app with a proper multi-line text area editor that supports copy/paste, selecting stuff, etc and should be 'Send' not ask it's not a one off question it's a conversation also make sure the assistant has access to all the tools needed to do stuff like apply labels, archive, move between folders, draft/send messages, and so on. it should also have access to olo's agent screens so that i could ask it to e.g. find all newsletters and unsubscribe me and it can use an agent screen to do it". Cut by the lead into four changes (`/var/tmp/olo-hs/mail-assistant/plan.md`): **M1** a conversation's composer in the kit (a multi-line editor that grows, selects, copies and pastes; Return sends; "Send"), used by Mail's, Weather's and Calendar's assistants (brief `m1-brief.md`; Weather's field is the same one-line `TextControl` today); **M2** a tool loop in `crates/ai` (it answers one question with one JSON object now); **M3** Mail's tools: reading at once (search, a place, a conversation, mailboxes and labels), changing by a card the person approves (labels and drafts and a new message are new; archive, move, mark, star, snooze, trash and a reply are there); **M4** unsubscribing: `List-Unsubscribe` one-click and mailto natively first (RFC 8058), an Agent Screen with a browser profile of its own for senders that only link to a page, design first. His rule of 2026-11-17 stands through all four: the assistant "should always ask for approval before making a change or taking a non-read-only action" (a mail's words are someone else's, and can ask for anything).
@@ -22649,14 +22645,12 @@ spaces when another filter changes. Four tests, each failing on main
   mark and the corner of the scroll view in the Kit.
 - **Wave 2's productivity apps: what was cut out of the change, each a change of its own to begin from its patch (2026-11-29; the patches, each with both review rounds' findings on it in the reviewers' words, and the builder's reports, are in `/var/tmp/olo-hs/wave2-patches/productivity/`; reviews `astra-885d4cb182`, `astra-73ff184e0f`, `agyrev-e42555ccbb` and the looks under the builder's `reviews-r2/`):**
   - `todo-caldav-sync.patch` (To-Do kept in step with a CalDAV account): brief written, `/var/tmp/olo-hs/todo-caldav-sync/brief.md`; begins from eight rules (nothing deleted on an absence not established …).
-  - `telegram.patch` (the order of events): Astra R2 10 and 11 open by both reviewers ("a delete before a queued New is handled still brings the message back, and its test passes with the fix removed"), 8 (sign-out putting the old account's history back on disk), 22 and Opus (a failing re-read retried every 5 minutes for the rest of the session; every attachment downloaded again after an upgrade).
   - `todo-behaviour.patch` then `recurrence.patch`: "a batch delete can remove a task in a list the user has left" (Astra R2 1; Opus: "after a Cmd-click, changing place keeps the extra chosen to-dos, so Delete removes ones no longer shown"), moves breaking attachment links and reverting concurrent edits (2), check-off overwriting a reschedule or leaving half a recurrence (3, 4), a snoozed reminder checking off tomorrow's task (5); "moving a repeating to-do's due shifts its whole series" not done (Opus's blocker: `DTSTART`), Astra R2 9 to 12. With them the multi-select pane's controls, the Notes and Repeat marks, and To-Do's lists reusing the calendars' identity colours.
   - `terminal.patch` (the process directory given PID reuse: Astra R2 27; one tab repeating the window, the Tabs menu).
   - `calendar-rest.patch` (watches installed on the UI thread: Astra R2 24; staggered events' styling, the all-day band, the last week cut off, the day list out of sight in some tiles; Go ▸ Back and Forward and the keys for Previous and Next; to-dos due shown in Calendar).
   - `viewer.patch`, `weather.patch` (the forecast off screen in a half and a third, the now marker, hourly icons off their hours), `deskcalc.patch`, `emoji-picker.patch` (with the leaf icon and Flags greyed: Astra R2 31, 32), `styled-edit.patch`, `diskbackup.patch`, `passwords.patch`, `phone.patch`, `disk-usage.patch`.
   - *One wording, "Auto-Approve", everywhere* (**Ben's to say**: the feature's name is his, "Auto Approve" in every menu, in Preferences and in the catalogs today; two looks asked for the hyphen. Not landed in halves, and not at all without his word. If yes: Terminal, Rex, the kit's countdown and marks (`crates/kit/src/agent.rs`, `widgets/banner.rs`, `widgets/agent_marks.rs`), Preferences, and the seven phrases of every catalog in `data/words` renamed with them, in one change; Terminal's half is in `land.patch` as the builder gave it.)
   - *Left out of what landed, by the lead's look:* an overdue date in red on a chosen row measures 3.40:1 light and 3.29:1 dark ("the fix is a theme value, not its file": a red for text on the selection's fill); Underline's new slate mark beside Bold, Italic and Strikeout in the older embossed style (the four redrawn as one family, or none).
-  - *Telegram's least width*: one tile-fit error at 2208 points wide from main's least width of 400 (the builder's report; `telegram.patch` lowered it to 352).
 - **An approval box's identity, and a Stop that is the pane's (found 2026-11-29; builder `box-identity`: three rounds, a rethink, the lead's cut and one confirming review; reviews `astra-bda993da11`, `agyrev-cb4187e87a`, `astra-1d7bf0a9db`, `agyrev-f0e4bf8a47`, `astra-dc8ac7ca08`, `agyrev-b1359e4d5d`, and of the landing `astra-b3ec7c84db`, `agyrev-619a65f89a`):** since `ff91be384` a box that shows no command of its own had nothing of what it asks about in its key; Auto Approve's side of that is fixed on main (`f917723c7`: the key takes what the box asks about; a Stop holds by the key it had before). **The larger change did not land** (the lead, 2026-11-29): "a box's identity is every row it shows, nothing counts down on one not seen whole, a Stop holds while any box stands", with 33 real captures of Claude Code 2.1.332. Asked whether it would answer a box main would not, or let go a Stop main keeps, the confirming review said yes to both, fourteen certain: "A saved Stop depends on the width at the first reading after restart" (the same MCP read at 60 and at 61 columns); "Typing while a box is cut no longer claims it"; "Terminal can discard a valid saved Stop by comparing two different screens"; "The changed leave-list check can turn a refusal into permission" (a fetch's reading now begins `WebFetch:`, so an exception anchored at `^url:` stops matching); "An empty fenced Bash body can still produce a whole command"; "An indented dashed payload row counts as a structural fence"; "Rex can overwrite a newer saved Stop with an older reading"; "The saved Stop can outlive an observed end of the question". Everything is kept in `/var/tmp/olo-hs/wave2-patches/box-identity/` (`land-set-held.patch`: the whole of it against main, the landing lines and the lead's one line in; `service-doors.patch`; `capture-tool/`; the reports; every review whole). What follows from it, each a change of its own:
   - *A Stop is the pane's, not a box's key* (brief `/var/tmp/olo-hs/pane-stop/brief.md`; Rex and Terminal only, the parser untouched): typing or Stop while the pane asks stops the pane, whatever box stands or is read; it ends only when the pane is seen not asking; saved and restored as that state, so no build's key is ever compared again. This is what the lost Stops of all four reviews have in common.
   - *Nothing counts down on a box not seen whole* (the parser's wholeness, from `land-set-held.patch`, with its real captures as test data): after the pane's Stop, and with the confirming review's parser findings answered first (4, 6, 7, 8, 9, 12, 14 of `confirming-astra.md`) and Astra's Round 3 ones ("Argument text can name the wrong tool", "A filename alone cannot bind an edit or write to the change being approved", "Finding a Yes and a No does not establish the last answer", "Folder trust bypasses the timer's new identity and completeness rules"). Rex and Terminal read a box's bottom 30 rows: one taller is then never counted down ("read up to the visible top when needed, both when arming and confirming").
@@ -22732,16 +22726,6 @@ spaces when another filter changes. Four tests, each failing on main
     - Column View parent quiet highlight (Opus #8): "draw `src` with a quiet highlight that doesn't open it, such as the selection fill at half strength, without opening its column or moving the location."
     - Go to File or Folder modal (`crates/kit/src/go_to.rs`, Opus #10, Neon #2, #3, #5): shorten placeholder to `"Path or name"` with centred empty-list hint `"/…    ~/…    rex://host/…"`, inset placeholder 1–2 pt clear of the caret, align `Go`'s outer default-button ring with the right content edge and balanced bottom margin, and match the sunken outer bevel on the focused `Go to:` input.
     - Kit default-button ring on content canvases, dark focus-ring outer bevel & 1× Refresh glyph (Neon #1, #4, #6): draw default-button ring without mismatched grey chrome backing on white/dark content panes; dim/suppress sunken bottom/right highlight when dark focus/error ring is active; pixel-snap the 1× `↻` refresh glyph.
-- **Telegram reactions & scrolled hit-testing non-critical / pre-existing follow-ups (Round 1 & 2 reviews `astra-879a6f28cf`, `astra-35886a5de4`, `astra-9c5ff2ab10`, 2026-11-28/29; reviewers' words):**
-  - *Scroll-report coalescing across button boundaries (`crates/interface/src/stage.rs`, `crates/app/src/latest.rs`):* End scroll-report coalescing at button-event boundaries so a newer scroll step cannot overtake a queued click/release.
-  - *Stationary hover recompute on scroll (`apps/telegram/src/{main,list,conv}.rs`, `crates/interface/src/dispatch.rs`):* Recompute local hovered row/message when content scrolls beneath a stationary pointer.
-  - *History-page & delayed single-message generation ordering (`crates/telegram/src/net.rs`, `apps/telegram/src/store.rs`, Astra R2 #3):* "Give each page a request generation and preserve IDs edited, inserted, or deleted since it began when merging the result. Apply the same merge to the page written to disk. The delayed single-message writers need the same ordering… Reserve the message generation before that wait."
-  - *Evict deleted IDs from last-page disk cache & empty latest page (`crates/telegram/src/net.rs`, `apps/telegram/src/store.rs`, Astra R2 #4):* "Evict deleted IDs from the persisted page and make an authoritative empty latest page clear the thread’s acknowledged messages, preserving pending sends and live arrivals newer than the request."
-  - *Failed re-fetch / accepted-write reconciliation (`crates/telegram/src/net.rs`, Astra R2 #5):* "Keep the key pending for reconciliation on a bounded retry or reconnect. Distinguish an accepted write with an outstanding read-back from a rejected write."
-  - *Tie mutation-to-update ordering to update progress instead of 60s wall clock (`crates/telegram/src/net.rs`, Astra R2 #7):* "Tie the decision to update progress, or re-fetch an edit whose ordering against the local mutation is unknown."
-  - *Key Telegram attachment cache & saved photo paths by Telegram photo/document identity (`apps/telegram/src/pics.rs`, `crates/telegram/src/net.rs`, Astra R2 #11):* "Carry the Telegram photo/document identity through the cache keys and discard completions for the previous identity. Reaction-only refreshes can keep the cached file."
-  - *Clipped-viewport accessibility fallback for bare stickers & service reactions (`apps/telegram/src/bubble.rs`, `apps/telegram/src/conv.rs`, Astra R2 #13):* "Choose the primary rectangle if visible, otherwise a visible timestamp or reaction rectangle, and advertise its clipped portion."
-  - *Preserve known reaction selection across consecutive `min: true` payloads (`crates/telegram/src/net.rs`, Astra R2 #16):* "Carry the flag to the merge and preserve known selections until a full reaction result arrives, or document and test the protocol guarantee on which this read depends."
 - **Rex service findings from the November 2026 helper reviews.**
   The helper launcher has been retired. Check the following in Rex
   itself, using an isolated service.
@@ -33071,6 +33055,49 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Telegram history and sign-out.**~~ A late page keeps new
+  messages and edits in the chat and on disk. A confirmed empty
+  page clears the old messages and keeps pending sends. A late
+  update cannot bring back a deletion or make the chat unread.
+  Signing out stops the previous account’s updates and cache writes.
+- ~~**Telegram reactions and files.**~~ A partial count keeps your
+  reaction, including after a restart. If Telegram accepts an edit,
+  pin or reaction but the next read fails, Olo retries the read up
+  to three times. An edited attachment has its own cache entry.
+  Olo can open an old download offline with its original page and
+  checks the file against Telegram’s hashes before reusing it for
+  a newly identified attachment.
+- ~~**Scrolling and narrow Telegram windows.**~~ A later wheel turn
+  cannot change which row receives a press or release. The highlight
+  follows the row beneath a still pointer. A partly visible sticker
+  or service reaction retains a visible target for agents. At 2×,
+  Telegram fits a vertical third of a 2208 × 1600 display. The list,
+  a group draft and a direct chat fit at 352 points in all 15
+  combinations of scale and appearance.
+- ~~**Telegram voice messages.**~~ At fractional scales the waveform
+  could extend beyond the message or stop too soon. Telegram now
+  counts the bars at the spacing it actually draws. All five scales
+  keep the last bar inside the message in light, dark and night.
+- ~~**Times on a stopped Agent Screen.**~~ In Stats, the graph still
+  shows the last hour of use. Hovering over it shows the local time
+  of that minute and the date for an earlier day. On a running
+  screen the label still says how long ago it was. The action count
+  follows the desktop language.
+- ~~**Open and Save during reload.**~~ When Terminal finishes
+  restoring, a file panel you opened in the meantime stays in
+  front and keeps the keyboard. See `2c24b8c14`.
+- ~~**Saving Telegram after a write fails.**~~ Telegram retries
+  the session and chat cache writes that failed. Signing out
+  prevents the old account from writing a later update.
+- ~~**Two Token Manager upgrades during one turn.**~~ The second
+  handoff waits for the first process and its last reader. The
+  final usage reaches the third copy without replacing a newer
+  sign-in’s state. See `d12d5cc07`.
+- ~~**Codex daemon settings while idle.**~~ Token Manager watches
+  the daemon and settings files. It rechecks the settings after
+  an ownership change or a change during a restart, including
+  when the daemon starts later. See `2ce5c2557`.
 
 - ~~**Rex Host, Account and Server windows.**~~ Host shows its network
   icon. Each confirmation has an alert icon, and the settings table
