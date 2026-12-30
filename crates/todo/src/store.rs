@@ -387,9 +387,68 @@ fn same_file(path: &Path, file: &std::fs::File) -> bool {
     matches!((std::fs::symlink_metadata(path).map(id), file.metadata().map(id)), (Ok(a), Ok(b)) if a == b)
 }
 
+/// A reminder follows an actual rename, never a matching title or UID
+/// alone. Require a birth time too, since an inode can be reused.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct ReminderFile(u64, u64, u64, u32);
+
+impl ReminderFile {
+    const MOVED: &str = "user.olo.todo-move";
+
+    fn of(file: &std::fs::File) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata().ok()?;
+        let born = meta.created().ok()?.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+        (meta.nlink() == 1).then(|| Self(meta.dev(), meta.ino(), born.as_secs(), born.subsec_nanos()))
+    }
+
+    fn from_move(self, file: &std::fs::File) -> Option<Self> {
+        // Two fixed tuples of four numbers each. Copying this attribute
+        // to another file can't make the copy inherit a reminder.
+        let mut bytes = [0; 192];
+        let n = rustix::fs::fgetxattr(file, Self::MOVED, &mut bytes[..]).ok()?;
+        let [old, new]: [Self; 2] = serde_json::from_slice(&bytes[..n]).ok()?;
+        (new == self).then_some(old)
+    }
+
+    /// A change of board position or attachment addresses replaces
+    /// the file during a move. Bridge that rewrite until the service
+    /// sees it, even if the task moves twice in quick succession.
+    fn carry(original: &std::fs::File, task: &ToDo, moving: bool) -> Option<Self> {
+        if !task.open() || task.remind.is_none() {
+            return None;
+        }
+        let old = Self::of(original)?;
+        old.from_move(original).or(moving.then_some(old))
+    }
+
+    fn leave(self, draft: &std::fs::File) {
+        use rustix::fs::{XattrFlags, fsetxattr};
+        let Some(new) = Self::of(draft) else { return };
+        if let Ok(bytes) = serde_json::to_vec(&[self, new]) {
+            let _ = fsetxattr(draft, Self::MOVED, &bytes, XattrFlags::empty());
+        }
+    }
+
+    /// The reminder service takes the current and pre-move identities.
+    /// If either check fails, let the new list alert normally.
+    pub fn take(item: &Item) -> Option<(Self, Self)> {
+        let file = open_task_file(&item.file).ok()?;
+        if item.changed? != file.metadata().ok()?.modified().ok()? || !same_file(&item.file, &file) {
+            return None;
+        }
+        let current = Self::of(&file)?;
+        let old = current.from_move(&file);
+        if old.is_some() {
+            let _ = rustix::fs::fremovexattr(&file, Self::MOVED);
+        }
+        Some((current, old.unwrap_or(current)))
+    }
+}
+
 /// Publish a rewrite of the same file we read, under the same access
 /// rules. Leave an unrelated replacement and its permissions alone.
-fn replace_task(path: &Path, original: &std::fs::File, text: &str) -> io::Result<()> {
+fn replace_task(path: &Path, original: &std::fs::File, text: &str, moved_alarm: Option<ReminderFile>) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
 
@@ -400,6 +459,9 @@ fn replace_task(path: &Path, original: &std::fs::File, text: &str) -> io::Result
         draft.write_all(text.as_bytes())?;
         let access = TaskAccess::read(original)?;
         access.apply(&draft)?;
+        if let Some(origin) = moved_alarm {
+            origin.leave(&draft);
+        }
         let unchanged = || TaskAccess::read(original).is_ok_and(|live| live == access) && same_file(&scratch, &draft) && same_file(path, original);
         if !unchanged() {
             return Err(io::Error::other(Conflict::Changed));
@@ -509,7 +571,7 @@ fn save_edit(item: &Item, todo: &ToDo) -> io::Result<(String, String)> {
     }
     changed.write_into(Some(&now), task, Timestamp::now());
     let new = calendars.iter().map(|c| c.write()).collect::<String>();
-    replace_task(&item.file, &source, &new)?;
+    replace_task(&item.file, &source, &new, ReminderFile::carry(&source, &changed, false))?;
     Ok((text, new))
 }
 
@@ -704,7 +766,7 @@ fn move_task(root: &Path, item: &Item, list: &str, position: Option<(Option<Stri
                 return Err(io::Error::other(Conflict::Changed));
             }
             if let Some(updated) = updated {
-                replace_task(&to, &source, &updated)?;
+                replace_task(&to, &source, &updated, ReminderFile::carry(&source, &now, true))?;
             }
             Ok(())
         };

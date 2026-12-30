@@ -2144,6 +2144,12 @@ pub fn screenshot_label(key: &str) -> Option<&'static str> {
 pub fn relaunch_allowed(desktop_entry: Option<&str>, args: &[String]) -> bool {
     let Some(program) = own_program(desktop_entry) else { return false };
     let Some((first, rest)) = args.split_first() else { return false };
+    let value = |word: &str| !word.is_empty() && !word.starts_with('-') && !word.contains('\0');
+    // An older reminder carries only the UID. A list-qualified one can
+    // open that same view in a named list, with no other option.
+    if let ("olo-todo", "--show", [uid, option, list]) = (program, first.as_str(), rest) {
+        return option == "--list" && value(uid) && value(list) && !list.starts_with('.') && !list.contains('/');
+    }
     RELAUNCHES.iter().any(|&(app, option, words)| {
         if app != program || rest.len() != words {
             return false;
@@ -2151,7 +2157,7 @@ pub fn relaunch_allowed(desktop_entry: Option<&str>, args: &[String]) -> bool {
         if shows_saved(Some(app)) {
             return olo_protocol::notifications::saved_receipt(args).is_some();
         }
-        first == option && rest.iter().all(|w| !w.is_empty() && !w.starts_with('-') && !w.contains('\0'))
+        first == option && rest.iter().all(|w| value(w))
     })
 }
 
@@ -3520,7 +3526,9 @@ mod tests {
     #[test]
     fn reminder_show_still_opens_the_record_after_its_service_restarts() {
         with_banners(|n| {
-            for (id, entry, show) in [(1, "olo-todo", vec!["--show", "todo-1"]), (2, "olo-calendar", vec!["--show", "work.ics", "2026-11-18T14:00:00"])] {
+            for (id, entry, show) in
+                [(1, "olo-todo", vec!["--show", "todo-1"]), (2, "olo-calendar", vec!["--show", "work.ics", "2026-11-18T14:00:00"]), (3, "olo-todo", vec!["--show", "todo-1", "--list", "Home office"])]
+            {
                 let show: Vec<String> = show.into_iter().map(str::to_owned).collect();
                 let reminder = Entry { desktop_entry: Some(entry.into()), show: show.clone(), actions: vec![("show".into(), "Show".into()), ("done".into(), "Done".into())], ..unread(id, 1) };
                 n.show(Note { sender: Some(":1.7".into()), ..reminder.to_note(None) });

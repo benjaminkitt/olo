@@ -435,7 +435,7 @@ pub enum Msg {
     MoveTo(usize),
     Section(usize),
     /// Show the to-do with this UID (a reminder's Show, the palette).
-    Reveal(String),
+    Reveal(TaskId),
     /// Files attached to a to-do (chosen in the panel, dropped on it).
     Attach(TaskId, Vec<PathBuf>),
     /// A link attached to a to-do: its address as typed.
@@ -513,7 +513,7 @@ pub struct ToDoApp {
     pub root: PathBuf,
     pub book: Arc<Book>,
     pub loading: bool,
-    reveal_after_load: Option<String>,
+    reveal_after_load: Option<TaskId>,
     pub settings: Settings,
     pub place: Place,
     /// What the place shows, worked out when anything it goes by changed.
@@ -1380,8 +1380,8 @@ impl View for ToDoApp {
                 }
                 self.watch(cx);
                 self.rework(cx);
-                if let Some(uid) = self.reveal_after_load.take() {
-                    self.message(Msg::Reveal(uid), cx);
+                if let Some(target) = self.reveal_after_load.take() {
+                    self.message(Msg::Reveal(target), cx);
                 }
                 let paths = std::mem::take(&mut self.changed_meanwhile);
                 if !paths.is_empty() {
@@ -1647,12 +1647,12 @@ impl View for ToDoApp {
                 return;
             }
             Msg::Opened => return,
-            Msg::Reveal(uid) => {
+            Msg::Reveal(target) => {
                 if self.loading {
-                    self.reveal_after_load = Some(uid);
+                    self.reveal_after_load = Some(target);
                     return;
                 }
-                let mut matches = self.book.items.iter().filter(|i| i.todo.uid == uid);
+                let mut matches = self.book.items.iter().filter(|i| i.todo.uid == target.uid && (target.list.is_empty() || target.list == i.list));
                 let task = matches.next().filter(|_| matches.next().is_none()).map(|i| (TaskId::of(i), i.todo.open()));
                 let Some((task, open)) = task else {
                     self.select(None, cx);
@@ -1807,7 +1807,7 @@ impl View for ToDoApp {
                     if let Some(task) = self.visible_uid(uid) {
                         self.select(Some(task), cx);
                     } else {
-                        self.message(Msg::Reveal(uid.to_owned()), cx);
+                        self.message(Msg::Reveal(TaskId { uid: uid.to_owned(), list: String::new() }), cx);
                         if self.selected.is_none() && !self.loading {
                             return false;
                         }
@@ -1973,10 +1973,27 @@ pub fn done(uid: &str) -> std::process::ExitCode {
     }
 }
 
-/// The to-do a launch asks to be shown (`--show UID`).
-fn to_reveal(args: &[String]) -> Option<String> {
-    let at = args.iter().position(|a| a == "--show")?;
-    args.get(at + 1).cloned()
+/// A widget or reminder knows the list as well as the UID. Keep
+/// --show UID first so earlier versions still understand the launch.
+fn show_args(uid: &str, list: &str) -> Vec<String> {
+    vec!["--show".into(), uid.into(), "--list".into(), list.into()]
+}
+
+/// --show uses the list's exact folder ID. A bare UID, as in an older
+/// launch or saved selection, needs one match across all lists.
+fn to_reveal(args: &[String]) -> Option<TaskId> {
+    let mut args = args.iter();
+    let mut list = String::new();
+    let mut uid = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--show" if uid.is_none() => uid = Some(args.next()?.clone()),
+            "--list" if list.is_empty() => list = args.next().filter(|s| !s.is_empty())?.clone(),
+            "--show" | "--list" => return None,
+            _ => {}
+        }
+    }
+    Some(TaskId { uid: uid?, list })
 }
 
 fn main() -> std::process::ExitCode {
@@ -2001,15 +2018,15 @@ fn main() -> std::process::ExitCode {
     }
     olo_kit::run(APP_ID, |app| {
         let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100.0, 700.0).min_size(view::MIN_WIDTH, view::MIN_HEIGHT).keep_size("main"), ToDoApp::new);
-        if let Some(uid) = to_reveal(&std::env::args().skip(1).collect::<Vec<_>>()) {
-            window.messenger().send(Msg::Reveal(uid));
+        if let Some(target) = to_reveal(&std::env::args().skip(1).collect::<Vec<_>>()) {
+            window.messenger().send(Msg::Reveal(target));
         }
         instance::listen(APP_ID, olo_kit::proxy());
         olo_kit::message_handler(app, move |message, _| {
             if let Ok(launch) = message.downcast::<Launch>() {
                 olo_kit::raise(Some(&window));
-                if let Some(uid) = to_reveal(&launch.args) {
-                    window.messenger().send(Msg::Reveal(uid));
+                if let Some(target) = to_reveal(&launch.args) {
+                    window.messenger().send(Msg::Reveal(target));
                 }
             }
         });
@@ -2427,12 +2444,49 @@ mod tests {
     }
 
     #[test]
+    fn a_task_launch_stays_with_the_list_that_supplied_it() {
+        private_tasks(|root| {
+            store::create(root, "Work", &ToDo::new("prints", "Send invoice")).unwrap();
+            // A renamed list may even take another list's folder name.
+            std::fs::write(root.join("Home/displayname"), "Work").unwrap();
+            std::fs::write(root.join("Work/displayname"), "Studio").unwrap();
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), |cx| {
+                let mut app = ToDoApp::new(cx);
+                let args = ["--show", "prints", "--list", "Work"].map(str::to_owned);
+                app.message(Msg::Reveal(to_reveal(&args).unwrap()), cx);
+                app
+            });
+            lint::until_drawn(&window, "lists", |app, _| !app.loading);
+            let selected = |name: &str| lint::nodes(&window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(name) && n.selected == Some(true));
+            assert!(selected("Studio") && selected("Send invoice"));
+
+            // Later launches use the running window. A stale link cannot
+            // open a different list's task, even if it is now unique.
+            let open = |args: &[&str]| {
+                let target = to_reveal(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+                window.update(move |app, cx| app.message(Msg::Reveal(target), cx));
+                lint::settle(&window);
+            };
+            open(&["--show", "call", "--list", "Home"]);
+            assert!(!selected("Send invoice") && !selected("Call Alex"));
+            open(&["--list", "Home", "--show", "prints"]);
+            assert!(selected("Work") && selected("Order prints"));
+            open(&["--show", "prints"]);
+            assert!(!selected("Order prints") && !selected("Send invoice"));
+            open(&["--show", "call"]);
+            assert!(selected("Call Alex"));
+            window.close();
+        });
+    }
+
+    #[test]
     fn a_reveal_during_startup_opens_the_tasks_list() {
         private_tasks(|_| {
             let _lint = lint::Lint::new();
             let window = olo_kit::open_window(WindowOptions::new("To-Do", 1100., 700.), |cx| {
                 let mut app = ToDoApp::new(cx);
-                app.message(Msg::Reveal("prints".into()), cx);
+                app.message(Msg::Reveal(to_reveal(&["--show".into(), "prints".into()]).unwrap()), cx);
                 app
             });
             lint::until_drawn(&window, "lists", |app, _| !app.loading);

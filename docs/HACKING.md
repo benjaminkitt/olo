@@ -41748,10 +41748,14 @@ inset from its edge where nothing follows them (`words_end_gap`).
   and without a window: `olo-todo --print [today|upcoming|all|done|LIST]`
   (JSON: uid, title, list, section, done, due, reminder, notes,
   attachments, file), `--add "WHAT [WHEN]" [--list NAME]` (as typed in
-  the window; prints its uid and file), `--done UID`, `--show UID`
-  (opens it in the window, the running one's if there is one). The
-  palette offers "todo …" (or "to-do …") to add one, and finds to-dos by
-  their titles (`apps/palette/src/sources.rs`).
+  the window, printing its UID and filename). `--done UID` marks a
+  task complete and `--show UID` opens it in the current window.
+  Both require an unambiguous UID. Reminders, Deskbar and Palette
+  use `--show UID --list FOLDER` to name the list that supplied the
+  task. FOLDER is the list’s directory name, which stays the same
+  when its display name changes. Palette finds tasks by title and
+  accepts "todo …" and "to-do …" to add one
+  (`apps/palette/src/sources.rs`).
 - **Reminders** (`service.rs`, `olo-todo --service`, started with the
   session): one `olo_kit::clock::Alarm` for the next reminder, the store
   watched; a notification with Done, In an Hour and Show (its title the
@@ -41760,7 +41764,13 @@ inset from its edge where nothing follows them (`words_end_gap`).
   a reminder isn't shown twice across a restart, and one whose time
   passed while the computer slept shows on waking (unless long past:
   `STALE`); a to-do done or gone meanwhile takes its notification with
-  it. When an upgrade comes, the service first sends the reminders it is
+  it. A reminder follows a moved file only when the service can
+  match its device, inode and creation time. When a move rewrites
+  the file, `user.olo.todo-move` can carry the old and new file
+  identities until the service reads them. The marker contains
+  eight integers and is optional. A move still succeeds without
+  it. A copied marker cannot give a different file the snooze.
+  When an upgrade comes, the service first sends the reminders it is
   showing and does what was pressed on them, then becomes the new version
   (`restore::Upgrade`). At rest: 0 wakeups.
 - **Deskbar widgets** (`glance.rs`, `olo-todo --glance`; the `todo`

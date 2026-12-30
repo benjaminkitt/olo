@@ -920,7 +920,7 @@ pub fn todo_items(book: &olo_todo::Book, query: &str, now: &jiff::Zoned, h24: bo
             };
             let said: Vec<&str> = [when.as_str(), list.as_str()].into_iter().filter(|w| !w.is_empty()).collect();
             // (Found by its notes too: it answers to what was typed.)
-            Item::new(Kind::ToDo, i.todo.title.clone(), Action::Spawn(vec!["olo-todo".into(), "--show".into(), i.todo.uid.clone()]))
+            Item::new(Kind::ToDo, i.todo.title.clone(), Action::Spawn(vec!["olo-todo".into(), "--show".into(), i.todo.uid.clone(), "--list".into(), i.list.clone()]))
                 .subtitle(said.join(" · "))
                 .icon("todo")
                 .keywords(format!("{list} {query}"))
@@ -1285,6 +1285,24 @@ mod test_child;
 #[cfg(test)]
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
+
+#[test]
+fn tasks_in_different_lists_open_the_matching_palette_result() {
+    let now = jiff::civil::date(2026, 11, 18).at(10, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+    let mut book = olo_todo::Book::default();
+    let lists = [("home", "Family"), ("work", "Studio")];
+    let hue = olo_todo::store::hue_of("#007AFF").unwrap();
+    for (id, name) in lists {
+        book.lists.push(olo_todo::List { id: id.into(), name: name.into(), hue, sections: vec![] });
+        book.items.push(olo_todo::Item { list: id.into(), file: format!("{id}/call.ics").into(), changed: None, todo: olo_todo::ToDo::new("call", "Call Alex") });
+    }
+    let hits = todo_items(&book, "Alex", &now, true);
+    assert_eq!(hits.len(), 2);
+    for (id, name) in lists {
+        let hit = hits.iter().find(|hit| hit.subtitle == name).unwrap();
+        assert_eq!(hit.action, Action::Spawn(["olo-todo", "--show", "call", "--list", id].map(str::to_owned).to_vec()));
+    }
+}
 
 #[test]
 fn localized_palette_shows_the_due_time_before_adding_a_task() {
