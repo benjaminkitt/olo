@@ -23,6 +23,8 @@ const MOST_BOUNCE: f32 = 0.25;
 /// [`Elastic::offset`]).
 #[derive(Clone, Debug, Default)]
 pub struct Elastic {
+    #[cfg(test)]
+    sample: Option<Instant>,
     axes: [Axis; 2],
     /// Where its ends are (the offset goes from minus this to zero) and
     /// how big its view is, as last laid out.
@@ -45,6 +47,15 @@ struct Axis {
 }
 
 impl Elastic {
+    #[inline]
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(sample) = self.sample {
+            return sample;
+        }
+        Instant::now()
+    }
+
     /// Its ends and view, as laid out this frame.
     pub fn set_extent(&mut self, max: Size<Pixels>, view: Size<Pixels>) {
         self.max = max;
@@ -70,7 +81,7 @@ impl Elastic {
             offset.y = (old.y + delta.y).clamp(-self.max.height.max(px(0.)), px(0.));
             return moved || old != *offset;
         }
-        let now = Instant::now();
+        let now = self.now();
         let (max, view) = ([f32::from(self.max.width), f32::from(self.max.height)], [f32::from(self.view.width), f32::from(self.view.height)]);
         let mut at = [f32::from(offset.x), f32::from(offset.y)];
         let d = [f32::from(delta.x), f32::from(delta.y)];
@@ -180,7 +191,7 @@ impl Elastic {
             self.axes = Default::default();
             return (offset, false);
         }
-        let now = Instant::now();
+        let now = self.now();
         let view = [f32::from(self.view.width), f32::from(self.view.height)];
         let mut out = [f32::from(offset.x), f32::from(offset.y)];
         let mut moving = false;
@@ -345,7 +356,8 @@ mod lift_tests {
 
     #[test]
     fn a_glide_taking_over_from_pulling_fingers_springs_back() {
-        let mut e = Elastic::default();
+        let lifted = Instant::now();
+        let mut e = Elastic { sample: Some(lifted), ..Default::default() };
         e.set_extent(Size { width: px(0.0), height: px(1000.0) }, Size { width: px(400.0), height: px(600.0) });
         let mut o = point(px(0.0), px(0.0));
         e.scroll(&mut o, point(px(0.0), px(300.0)), ScrollKind::Fingers, TouchPhase::Moved);
@@ -359,7 +371,7 @@ mod lift_tests {
         // It comes to rest at the end, the rest of the glide spent.
         e.scroll(&mut o, point(px(0.0), px(30.0)), ScrollKind::Glide, TouchPhase::Moved);
         assert_eq!(o.y, px(0.0));
-        std::thread::sleep(std::time::Duration::from_millis(900));
+        e.sample = Some(lifted + std::time::Duration::from_millis(900));
         let (rest, moving) = e.offset(o);
         assert!(!moving && rest.y == px(0.0), "{rest:?}");
     }
@@ -371,15 +383,29 @@ mod handoff_tests {
 
     #[test]
     fn a_glide_after_the_fingers_lifted_past_an_end_goes_on_from_there() {
-        let mut e = Elastic::default();
+        let lifted = Instant::now();
+        let mut e = Elastic { sample: Some(lifted), ..Default::default() };
         e.set_extent(Size { width: px(0.0), height: px(1000.0) }, Size { width: px(400.0), height: px(600.0) });
         let mut o = point(px(0.0), px(0.0));
         e.scroll(&mut o, point(px(0.0), px(300.0)), ScrollKind::Fingers, TouchPhase::Moved);
         let pulled = e.offset(o).0.y;
         e.scroll(&mut o, point(px(0.0), px(0.0)), ScrollKind::Fingers, TouchPhase::Ended);
-        e.scroll(&mut o, point(px(0.0), px(40.0)), ScrollKind::Glide, TouchPhase::Started);
-        // No jump back to the end: it's still about as far out.
-        let shown = e.offset(o).0.y;
-        assert!((shown - pulled).abs() < px(3.0), "{pulled:?} -> {shown:?}");
+        // Compare at the instant the glide begins. The spring can
+        // already have moved since the fingers lifted.
+        for delay in [0, 30] {
+            let mut glide = e.clone();
+            let mut offset = o;
+            glide.sample = Some(lifted + std::time::Duration::from_millis(delay));
+            let before = glide.offset(offset).0.y;
+            if delay == 0 {
+                assert_eq!(before, pulled);
+            } else {
+                assert!(px(0.0) < before && before < pulled);
+            }
+            glide.scroll(&mut offset, point(px(0.0), px(40.0)), ScrollKind::Glide, TouchPhase::Started);
+            let (shown, moving) = glide.offset(offset);
+            assert!(moving);
+            assert_eq!(shown.y, before, "glide after {delay} ms");
+        }
     }
 }
