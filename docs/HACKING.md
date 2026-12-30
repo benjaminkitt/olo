@@ -49427,8 +49427,16 @@ Rex server, as every Rex client offers its own
     made, so one put in its place meanwhile is somebody's, left and never
     said Olo's; and a lock or a record that can't be had stops `install`
     whole (nothing made or written) and leaves every folder to `remove`,
-    said either way (round 2, 2026-11-29). What stays open: a folder
-    checked and then taken away by its name, and an inode used again.
+    said either way (round 2, 2026-11-29).
+
+    To remove an empty folder, the helper keeps it and its parent
+    open while moving the folder to a temporary name in that parent.
+    It checks the device and inode of what moved. If a different entry
+    moved or a file arrived in the meantime, the helper restores the
+    original name. If someone else has taken that name, the helper
+    keeps both entries and reports the temporary path. Between runs,
+    the file system can reuse an inode for another folder at the same
+    path. The saved `PATH DEV INO` record cannot tell those folders apart.
   - *The bridge's skill where the others look*: Rex puts
     `olo-rex-bridge` in `~/.claude/skills`, which only Claude Code
     reads; Codex and Antigravity read `~/.agents/skills`. Where the
