@@ -53,6 +53,37 @@ pub struct Ask {
     path: PathBuf,
     changes: usize,
 }
+
+impl Ask {
+    fn confirmation(self, tabs: usize, running: &[String]) -> (WindowOptions, Win) {
+        let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let changes = match self.changes {
+            0 => String::new(),
+            n => format!(" {}", olo_kit::words::count(n as u64, "You’ll lose uncommitted changes to 1 item.", "You’ll lose uncommitted changes to {n} items.")),
+        };
+        let tabs = match tabs {
+            0 => String::new(),
+            n => format!(" {}", olo_kit::words::count(n as u64, "Its tab closes.", "Its {n} tabs close.")),
+        };
+        let running = match running {
+            [] => String::new(),
+            [one] => format!(" {}", olo_kit::tr!("“{}” is still running in it, and stops.", one)),
+            [first, rest @ ..] => format!(
+                " {}",
+                olo_kit::words::fill(
+                    &olo_kit::words::count(rest.len() as u64, "“{}” and 1 more are still running in them, and stop.", "“{}” and {n} more are still running in them, and stop."),
+                    &[first]
+                )
+            ),
+        };
+        let question = olo_kit::tr!("Remove the worktree “{}”?", name);
+        let folder = olo_kit::tr!("Terminal will delete the folder “{}” and keep the branch.", tilde(&self.path));
+        let message = format!("{question}\n\n{folder}{changes}{tabs}{running}");
+        let options = WindowOptions::alert("Terminal", &message);
+        (options, Win::ConfirmRemove { main: self.main, path: self.path, message })
+    }
+}
+
 /// A worktree removed (or not).
 pub struct Removed(PathBuf, Result<(), String>);
 
@@ -498,33 +529,12 @@ impl Terminal {
 
     /// Remove Worktree…: what goes, and what stays.
     pub(crate) fn worktree_ask(&mut self, cx: &mut Cx, a: Ask) {
-        let name = a.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let inside = self.tabs_in(&a.path);
         let running: Vec<String> =
             inside.iter().filter_map(|&(win, shell)| self.term(win)?.tabs.iter().find(|x| x.session.id == shell)).filter(|x| x.session.busy()).filter_map(|x| x.session.foreground()).collect();
-        let tabs = inside.len();
-        let changes = match a.changes {
-            0 => String::new(),
-            n => format!(", {}", olo_kit::words::count(n as u64, "with the 1 file changed in it and not committed", "with the {n} files changed in it and not committed")),
-        };
-        let tabs = match tabs {
-            0 => String::new(),
-            n => format!(" {}", olo_kit::words::count(n as u64, "Its tab closes.", "Its {n} tabs close.")),
-        };
-        let running = match running.as_slice() {
-            [] => String::new(),
-            [one] => format!(" {}", olo_kit::tr!("“{}” is still running in it, and stops.", one)),
-            [first, rest @ ..] => format!(
-                " {}",
-                olo_kit::words::fill(
-                    &olo_kit::words::count(rest.len() as u64, "“{}” and 1 more are still running in them, and stop.", "“{}” and {n} more are still running in them, and stop."),
-                    &[first]
-                )
-            ),
-        };
-        let message = format!("Remove the worktree “{name}”?\n\nIts folder, {}, goes{changes}. Its branch stays.{tabs}{running}", tilde(&a.path));
-        let id = cx.open_window(WindowOptions::alert("Terminal", &message));
-        self.windows.insert(id, Win::ConfirmRemove { main: a.main, path: a.path, message });
+        let (options, alert) = a.confirmation(inside.len(), &running);
+        let id = cx.open_window(options);
+        self.windows.insert(id, alert);
     }
 
     /// The tabs in the worktree at `path`.
@@ -620,6 +630,19 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    #[test]
+    fn removing_a_worktree_explains_what_will_be_lost_in_german() {
+        crate::test_language::in_language("de", || {
+            let ask = |changes| Ask { main: "/src/Project".into(), path: "/src/O'Neil".into(), changes };
+            let (_, Win::ConfirmRemove { message, .. }) = ask(0).confirmation(0, &[]) else { panic!() };
+            assert_eq!(message, "Worktree „O'Neil“ entfernen?\n\nTerminal löscht den Ordner „/src/O'Neil“. Der Branch bleibt erhalten.");
+            let (_, Win::ConfirmRemove { message, .. }) = ask(2).confirmation(2, &["Open".into(), "tool".into()]) else { panic!() };
+            assert!(message.contains("Die Änderungen an 2 Objekten sind in keinem Commit enthalten und gehen verloren."), "{message}");
+            assert!(message.contains("Seine 2 Tabs werden geschlossen."), "{message}");
+            assert!(message.contains("„Open“ und 1 weiteres laufen noch darin und werden beendet."), "{message}");
+        });
+    }
 
     /// Ben, 2026-11-09: in a window with a group Terminal made for one
     /// repository (holding, by hand, a tab of another) and his "bugs"

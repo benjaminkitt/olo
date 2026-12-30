@@ -16759,6 +16759,15 @@ Remove Token Manager from {}? Its service stops, and Claude Code and Codex ther
 Remove Worktree…
 移除工作樹…
 
+Remove the worktree “{}”?
+要移除工作樹「{}」嗎？
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal 會刪除檔案夾「{}」並保留分支。
+
+You’ll lose uncommitted changes to {n} items.
+other: {n} 個項目中尚未提交的變更將會遺失。
+
 Remove brush
 移除 brush
 
@@ -28086,6 +28095,21 @@ Olo 無法還原 {} 先前的設定。請檢查顯示器設定。
 
 {} is waiting for you
 {} 正在等您回復
+
+In “{}”.
+在「{}」中。
+
+In “{}”, in {}.
+在「{}」的「{}」檔案夾中。
+
+Approved without asking
+未經詢問就已核准
+
+sudo said no
+sudo 已拒絕指令
+
+{} (in “{}”)
+{}（在「{}」中）
 
 {} is working: it gets this after its current step.
 {} 正在工作：會在目前步驟之後收到。

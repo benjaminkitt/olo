@@ -16861,6 +16861,16 @@ Token Manager van {} verwijderen? Zijn dienst stopt, en Claude Code en Codex daa
 Remove Worktree…
 Werkboom verwijderen…
 
+Remove the worktree “{}”?
+Werkboom ‘{}’ verwijderen?
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal verwijdert de map ‘{}’ en behoudt de branch.
+
+You’ll lose uncommitted changes to {n} items.
+one: Wijzigingen aan {n} onderdeel die nog niet in een commit staan, gaan verloren.
+other: Wijzigingen aan {n} onderdelen die nog niet in een commit staan, gaan verloren.
+
 Remove brush
 brush verwijderen
 
@@ -28390,6 +28400,21 @@ Het quotum voor {} is bij alle accounts op
 
 {} is waiting for you
 {} wacht op u
+
+In “{}”.
+In ‘{}’.
+
+In “{}”, in {}.
+In ‘{}’, in de map ‘{}’.
+
+Approved without asking
+Zonder te vragen goedgekeurd
+
+sudo said no
+sudo heeft de opdracht geweigerd
+
+{} (in “{}”)
+{} (in ‘{}’)
 
 {} is working: it gets this after its current step.
 {} is bezig: het krijgt dit na zijn huidige stap.

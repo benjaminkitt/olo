@@ -16861,6 +16861,16 @@ Remove Token Manager from {}? Its service stops, and Claude Code and Codex ther
 Remove Worktree…
 वर्कट्री हटाएँ…
 
+Remove the worktree “{}”?
+क्या “{}” वर्कट्री हटाएँ?
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal “{}” फ़ोल्डर हटा देगा और ब्रांच रखेगा।
+
+You’ll lose uncommitted changes to {n} items.
+one: {n} आइटम में किए गए वे बदलाव खो जाएँगे जिन्हें कमिट नहीं किया गया है।
+other: {n} आइटम में किए गए वे बदलाव खो जाएँगे जिन्हें कमिट नहीं किया गया है।
+
 Remove brush
 brush हटाएँ
 
@@ -28390,6 +28400,21 @@ Olo, {} की पिछली सेटिंग्स बहाल नही�
 
 {} is waiting for you
 {} आपके जवाब की प्रतीक्षा में है
+
+In “{}”.
+“{}” में।
+
+In “{}”, in {}.
+“{}” में, “{}” फ़ोल्डर में।
+
+Approved without asking
+बिना पूछे अनुमति दी गई
+
+sudo said no
+sudo ने कमांड अस्वीकार की
+
+{} (in “{}”)
+{} (“{}” में)
 
 {} is working: it gets this after its current step.
 {} काम कर रहा है: उसे यह अपने मौजूदा कदम के बाद मिलेगा।

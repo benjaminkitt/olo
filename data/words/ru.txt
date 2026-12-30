@@ -17065,6 +17065,18 @@ Remove Token Manager from {}? Its service stops, and Claude Code and Codex ther
 Remove Worktree…
 Удалить рабочее дерево…
 
+Remove the worktree “{}”?
+Удалить рабочее дерево «{}»?
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal удалит папку «{}» и сохранит ветку.
+
+You’ll lose uncommitted changes to {n} items.
+one: Незафиксированные изменения в {n} объекте будут потеряны.
+few: Незафиксированные изменения в {n} объектах будут потеряны.
+many: Незафиксированные изменения в {n} объектах будут потеряны.
+other: Незафиксированные изменения в {n} объектах будут потеряны.
+
 Remove brush
 Удалить brush
 
@@ -28998,6 +29010,21 @@ Olo не удалось восстановить прежние настройк
 
 {} is waiting for you
 {} ждёт вас
+
+In “{}”.
+В «{}».
+
+In “{}”, in {}.
+В «{}», в папке «{}».
+
+Approved without asking
+Одобрено без запроса
+
+sudo said no
+sudo отклонил команду
+
+{} (in “{}”)
+{} (в «{}»)
 
 {} is working: it gets this after its current step.
 {} работает: получит это после текущего шага.

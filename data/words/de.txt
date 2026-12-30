@@ -16861,6 +16861,16 @@ Token Manager von {} entfernen? Sein Dienst wird beendet, und Claude Code und Co
 Remove Worktree…
 Worktree entfernen …
 
+Remove the worktree “{}”?
+Worktree „{}“ entfernen?
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal löscht den Ordner „{}“. Der Branch bleibt erhalten.
+
+You’ll lose uncommitted changes to {n} items.
+one: Die Änderungen an {n} Objekt sind in keinem Commit enthalten und gehen verloren.
+other: Die Änderungen an {n} Objekten sind in keinem Commit enthalten und gehen verloren.
+
 Remove brush
 brush entfernen
 
@@ -28390,6 +28400,21 @@ Olo konnte die bisherigen Einstellungen für {} nicht wiederherstellen. Prüfen 
 
 {} is waiting for you
 {} wartet auf Sie
+
+In “{}”.
+In „{}“.
+
+In “{}”, in {}.
+In „{}“ im Ordner „{}“.
+
+Approved without asking
+Ohne Nachfrage genehmigt
+
+sudo said no
+sudo hat den Befehl abgelehnt
+
+{} (in “{}”)
+{} (in „{}“)
 
 {} is working: it gets this after its current step.
 {} arbeitet gerade: Es erhält dies nach seinem aktuellen Schritt.

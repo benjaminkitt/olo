@@ -16861,6 +16861,16 @@ Remover o Token Manager de {}? O serviço dele para, e o Claude Code e o Codex l
 Remove Worktree…
 Remover árvore de trabalho…
 
+Remove the worktree “{}”?
+Remover a árvore de trabalho “{}”?
+
+Terminal will delete the folder “{}” and keep the branch.
+O Terminal excluirá a pasta “{}” e manterá o ramo.
+
+You’ll lose uncommitted changes to {n} items.
+one: Você perderá as alterações não confirmadas em {n} item.
+other: Você perderá as alterações não confirmadas em {n} itens.
+
 Remove brush
 Remover o brush
 
@@ -28390,6 +28400,21 @@ A cota de {} se esgotou em todas as contas
 
 {} is waiting for you
 {} aguarda sua resposta
+
+In “{}”.
+Em “{}”.
+
+In “{}”, in {}.
+Em “{}”, na pasta “{}”.
+
+Approved without asking
+Aprovado sem perguntar
+
+sudo said no
+O sudo recusou o comando
+
+{} (in “{}”)
+{} (em “{}”)
 
 {} is working: it gets this after its current step.
 {} está trabalhando: recebe isto após o passo atual.

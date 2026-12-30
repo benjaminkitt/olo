@@ -2699,26 +2699,31 @@ impl Terminal {
             None => tab.title.clone(),
         };
         let folder = tab.session.cwd().and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()));
-        let body = match folder {
-            Some(f) => format!("In “{place}”, in {f}."),
-            None => format!("In “{place}”."),
-        };
-        let (summary, kind) = match state {
-            State::Blocked => (olo_kit::tr!("{} needs your answer", agent.name()), NoteKind::Important),
-            _ => (olo_kit::tr!("{} is waiting for you", agent.name()), NoteKind::Information),
-        };
-        let body = match tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).filter(|_| state == State::Blocked) {
-            Some(p) => olo_kit::tr!("{} Auto Approve answers Yes in {} s.", body, p.due.saturating_duration_since(Instant::now()).as_secs_f32().ceil()),
-            None => body,
-        };
-        // (Shown by a click whenever: while the note is open, its action;
-        // closed since, as the agent went on, or after Terminal or the
-        // notifications centre started again, the centre starts
-        // `olo-terminal --show-shell ID`, which this Terminal takes.)
-        let note = Note::new(summary).body(body).kind(kind).action("default", "Show").shows([SHOW_SHELL.to_owned(), shell.to_string()]);
+        let approve_in = tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).filter(|_| state == State::Blocked).map(|p| p.due.saturating_duration_since(Instant::now()).as_secs_f32().ceil());
+        let note = attention_note(agent, state, shell, &place, folder.as_deref(), approve_in);
         let id = self.notifier.show(self.notes.get(&shell).copied(), note);
         self.notes.insert(shell, id);
     }
+}
+
+fn attention_note(agent: Agent, state: State, shell: u64, place: &str, folder: Option<&str>, approve_in: Option<f32>) -> Note {
+    let body = match folder {
+        Some(f) => olo_kit::tr!("In “{}”, in {}.", place, f),
+        None => olo_kit::tr!("In “{}”.", place),
+    };
+    let (summary, kind) = match state {
+        State::Blocked => (olo_kit::tr!("{} needs your answer", agent.name()), NoteKind::Important),
+        _ => (olo_kit::tr!("{} is waiting for you", agent.name()), NoteKind::Information),
+    };
+    let body = match approve_in {
+        Some(seconds) => olo_kit::tr!("{} Auto Approve answers Yes in {} s.", body, seconds),
+        None => body,
+    };
+    // (Shown by a click whenever: while the note is open, its action;
+    // closed since, as the agent went on, or after Terminal or the
+    // notifications centre started again, the centre starts
+    // `olo-terminal --show-shell ID`, which this Terminal takes.)
+    Note::new(summary).body(body).kind(kind).action("default", olo_kit::words::tr("Show")).shows([SHOW_SHELL.to_owned(), shell.to_string()])
 }
 
 /// What `say_waiting`'s words are made of (each waiting tab's shell, its
@@ -2915,10 +2920,7 @@ impl Terminal {
                         let what = r.summary();
                         tracing::info!(ok, what, "sudo approved without asking: done");
                         // Quietly, so it doesn't pass unseen.
-                        let title = if ok { "Approved without asking" } else { "sudo said no" };
-                        let mut note = Note::new(title).body(what);
-                        note.silent = true;
-                        self.notifier.show(None, note);
+                        self.notifier.show(None, r.result_note(ok));
                     }
                     sudo::Approved::AskPerson if r.quiet => {
                         tracing::warn!(what = r.summary(), "sudo -n approved without asking: the password didn't do");
@@ -4294,6 +4296,31 @@ fn tile_groups_toggled(chosen: &[String], all: &[String], name: &str) -> Vec<Str
         out.clear();
     }
     out
+}
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[test]
+fn terminal_notifications_translate_the_context_and_keep_the_command() {
+    test_language::in_language("de", || {
+        let note = attention_note(Agent::Codex, State::Blocked, 7, "Open", Some("O'Neil"), None);
+        assert_eq!(note.summary, "Codex braucht Ihre Antwort");
+        assert_eq!(note.body, "In „Open“ im Ordner „O'Neil“.");
+        assert_eq!(note.actions, [("default".to_owned(), "Zeigen".to_owned())]);
+        assert_eq!(note.shows, [SHOW_SHELL, "7"]);
+        let idle = attention_note(Agent::Codex, State::Idle, 7, "Open", None, None);
+        assert_eq!(idle.body, "In „Open“.");
+        let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let request = sudo::Request::new(1, stream, &["echo".into(), "Save As".into()], Some(Agent::Codex), Some("Open".into()));
+        assert_eq!(request.summary(), "Codex (in “Open”): sudo echo 'Save As'");
+        let granted = request.result_note(true);
+        assert_eq!(granted.summary, "Ohne Nachfrage genehmigt");
+        assert_eq!(granted.body, "Codex (in „Open“): sudo echo 'Save As'");
+        assert!(granted.silent);
+        assert_eq!(request.result_note(false).summary, "sudo hat den Befehl abgelehnt");
+    });
 }
 
 #[cfg(test)]

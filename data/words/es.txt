@@ -16861,6 +16861,16 @@ Remove Token Manager from {}? Its service stops, and Claude Code and Codex ther
 Remove Worktree…
 Quitar worktree…
 
+Remove the worktree “{}”?
+¿Quitar el worktree «{}»?
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal eliminará la carpeta «{}» y conservará la rama.
+
+You’ll lose uncommitted changes to {n} items.
+one: Se perderán los cambios sin confirmar de {n} elemento.
+other: Se perderán los cambios sin confirmar de {n} elementos.
+
 Remove brush
 Eliminar brush
 
@@ -28390,6 +28400,21 @@ Olo no pudo restaurar los ajustes anteriores de {}. Revisa los ajustes de pantal
 
 {} is waiting for you
 {} te está esperando
+
+In “{}”.
+En «{}».
+
+In “{}”, in {}.
+En «{}», en la carpeta «{}».
+
+Approved without asking
+Aprobado sin preguntar
+
+sudo said no
+sudo rechazó el comando
+
+{} (in “{}”)
+{} (en «{}»)
 
 {} is working: it gets this after its current step.
 {} está trabajando: lo recibirá tras su paso actual.

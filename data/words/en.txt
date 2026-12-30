@@ -5584,6 +5584,9 @@ Remove Tab
 Remove Tab from Group
 Remove Token Manager from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
 Remove Worktree…
+Remove the worktree “{}”?
+Terminal will delete the folder “{}” and keep the branch.
+You’ll lose uncommitted changes to {n} items.
 Remove brush
 Remove files unused for {} days from ~/tmp
 Remove from Group
@@ -9360,6 +9363,11 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} is waiting for a login.
 {} is waiting for a passkey.
 {} is waiting for you
+In “{}”.
+In “{}”, in {}.
+Approved without asking
+sudo said no
+{} (in “{}”)
 {} is working: it gets this after its current step.
 {} is working: it gets this after its current turn.
 {} is {}, {} is {}: programs built for one don’t run on the other.

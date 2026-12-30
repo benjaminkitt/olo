@@ -16759,6 +16759,15 @@ Remove Token Manager from {}? Its service stops, and Claude Code and Codex ther
 Remove Worktree…
 작업 트리 제거…
 
+Remove the worktree “{}”?
+작업 트리 ‘{}’을(를) 제거할까요?
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal이 ‘{}’ 폴더를 삭제하고 브랜치는 유지합니다.
+
+You’ll lose uncommitted changes to {n} items.
+other: 항목 {n}개의 커밋하지 않은 변경 사항이 사라집니다.
+
 Remove brush
 brush 제거
 
@@ -28086,6 +28095,21 @@ Olo가 {}의 이전 설정을 복원하지 못했습니다. 디스플레이 설�
 
 {} is waiting for you
 {}에서 응답을 기다립니다
+
+In “{}”.
+‘{}’에서 대기 중입니다.
+
+In “{}”, in {}.
+‘{}’의 ‘{}’ 폴더에서 대기 중입니다.
+
+Approved without asking
+묻지 않고 승인됨
+
+sudo said no
+sudo가 명령을 거부했습니다
+
+{} (in “{}”)
+{}(‘{}’에서)
 
 {} is working: it gets this after its current step.
 {}이(가) 작업 중입니다. 지금 단계가 끝난 뒤에 받습니다.

@@ -16759,6 +16759,15 @@ Remove Token Manager from {}? Its service stops, and Claude Code and Codex ther
 Remove Worktree…
 ワークツリーを削除…
 
+Remove the worktree “{}”?
+ワークツリー「{}」を削除しますか？
+
+Terminal will delete the folder “{}” and keep the branch.
+Terminal はフォルダ「{}」を削除します。ブランチは残ります。
+
+You’ll lose uncommitted changes to {n} items.
+other: {n}個の項目の未コミットの変更が失われます。
+
 Remove brush
 brush を削除
 
@@ -28086,6 +28095,21 @@ Olo は {} の設定を元に戻せませんでした。ディスプレイの設
 
 {} is waiting for you
 {}が応答を待っています
+
+In “{}”.
+「{}」で待機中です。
+
+In “{}”, in {}.
+「{}」のフォルダ「{}」で待機中です。
+
+Approved without asking
+確認せずに承認しました
+
+sudo said no
+sudo がコマンドを拒否しました
+
+{} (in “{}”)
+{}（「{}」内）
 
 {} is working: it gets this after its current step.
 {} は作業中です。現在のステップの後に受け取ります。
