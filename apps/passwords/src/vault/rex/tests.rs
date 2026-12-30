@@ -123,3 +123,46 @@ fn a_remembered_picker_requires_this_installation_and_each_selected_field() {
     assert!(matches!(v.rex_reply(&selected(scope, vec![chosen]), None), Response::Declined));
     assert_eq!(entries(&v, &refresh, false).1.len(), 1);
 }
+
+#[test]
+fn a_replacement_login_cannot_inherit_a_link_or_a_pending_selection() {
+    use crate::vault::Change;
+    use olo_keychain::rex::LinkScope;
+
+    let dir = crate::test_dir::TestDir::new("reused-login");
+    let open = || Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
+    let mut v = open();
+    let mut item = login(&mut v, "Work");
+    let rev = v.entry(&item.id).unwrap().rev;
+    item.version = 1;
+    v.apply(vec![Change::Pushed { local_id: item.id.clone(), rev, item: Box::new(item.clone()), state: ItemState::Active }]).unwrap();
+
+    let scope = LinkScope { installation: [1; 16], epoch: 1 };
+    let owner = "rex/test".to_owned();
+    let Response::Vault { reply: Reply::Choices(ref selected) } = v.rex_reply(&Query::List, None) else { panic!("no choices") };
+    let link = |proof| Query::Link { owner: owner.clone(), app: "rex".into(), scope: Some(scope), selected: selected.clone(), proof };
+    let Response::Vault { reply: Reply::Entries { ref records, receipt: Some(ref receipt), .. } } = v.rex_reply(&link(None), Some(true)) else { panic!("no link") };
+    let refresh = Query::Refresh { owner: owner.clone(), approved: vec![records[0].approved.clone()] };
+    let pick = Query::Approved { owner: owner.clone(), app: "rex".into(), scope, receipt: receipt.clone(), selected: selected.clone() };
+    let Response::Vault { reply: Reply::Selected(ref proof) } = v.rex_reply(&pick, None) else { panic!("no selection") };
+
+    // The name, username, vault and field still look identical in the picker.
+    item.created_at += chrono::Duration::seconds(30);
+    item.updated_at = item.created_at;
+    item.version += 1;
+    item.field_mut("password").unwrap().value = "different".into();
+    v.apply(vec![Change::Fetched { item: Box::new(item), state: ItemState::Active }]).unwrap();
+    assert!(matches!(v.rex_reply(&pick, None), Response::Declined));
+    assert!(matches!(v.rex_reply(&link(Some(proof.clone())), None), Response::Declined));
+    assert!(matches!(v.rex_reply(&link(None), Some(false)), Response::Declined));
+
+    drop(v);
+    let v = open();
+    let (records, removed) = entries(&v, &refresh, false);
+    assert!(records.is_empty());
+    assert_eq!(removed, [selected[0].id.clone()]);
+    let Response::Vault { reply: Reply::Choices(ref current) } = v.rex_reply(&Query::List, None) else { panic!("no choices") };
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].name, selected[0].name);
+    assert_ne!(current[0].id, selected[0].id);
+}

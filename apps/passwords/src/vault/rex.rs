@@ -74,7 +74,9 @@ impl Vault {
             let username = public_username(item);
             let account = self.data.vault_account.get(&item.vault_id);
             let mut add = |kind: Kind<'_>, label: &str, value: &'a str| {
-                let encoded = serde_json::to_vec(&(account, item.category, kind)).ok()?;
+                // Sync can replace a login at the same address. Keep its
+                // creation time in the selection and the saved link.
+                let encoded = serde_json::to_vec(&(account, item.created_at, item.category, kind)).ok()?;
                 let field = Field { vault: item.vault_id.clone(), item: item.id.clone(), field: B64.encode(Sha256::digest(encoded)) };
                 let name = if label.is_empty() { item.title.clone() } else { format!("{} · {}", item.title, label) };
                 if !plain(&name) || value.is_empty() || value.len() > MAX_VALUE || result.contains_key(&field) {
