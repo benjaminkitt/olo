@@ -1867,9 +1867,9 @@ impl Window {
         // Leave the controls under the pointer in place. The menu bar
         // folds its last titles into » when the message needs their room.
         let label = match notice {
-            Some(olo_kit::SessionEnd::LogOut) => olo_kit::tr!("Log out cancelled"),
-            Some(olo_kit::SessionEnd::Restart) => olo_kit::tr!("Restart cancelled"),
-            Some(olo_kit::SessionEnd::ShutDown) => olo_kit::tr!("Shut down cancelled"),
+            Some(olo_kit::SessionEnd::LogOut) => olo_kit::tr!("Log out canceled"),
+            Some(olo_kit::SessionEnd::Restart) => olo_kit::tr!("Restart canceled"),
+            Some(olo_kit::SessionEnd::ShutDown) => olo_kit::tr!("Shut down canceled"),
             None => waiting.unwrap_or(if self.revision.is_some() { "Updating this window…" } else { "Working…" }),
         };
         let cancel = if notice.is_some() {

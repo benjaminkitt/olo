@@ -230,7 +230,14 @@ impl Bar {
         }
         let (offset, _, _) = self.offsets();
         let at = if geo.max > 0.0 { (offset / geo.max).clamp(0.0, 1.0).abs() } else { 0.0 };
-        g.agent(agent::Node { role: "ScrollBar", name: Some("Scroll Bar".into()), value: Some(SharedString::from(format!("{at:.2}"))), bounds: geo.track, enabled, ..Default::default() });
+        g.agent(agent::Node {
+            role: "ScrollBar",
+            name: Some(crate::words::tr("Scroll Bar").into()),
+            value: Some(SharedString::from(format!("{at:.2}"))),
+            bounds: geo.track,
+            enabled,
+            ..Default::default()
+        });
     }
 
     fn measured(&self, forward: bool, page: bool, scale: f32) -> Option<f32> {
@@ -400,10 +407,10 @@ enum Arrow {
 impl Arrow {
     fn name(self) -> &'static str {
         match self {
-            Arrow::Up => "Scroll Up",
-            Arrow::Down => "Scroll Down",
-            Arrow::Left => "Scroll Left",
-            Arrow::Right => "Scroll Right",
+            Arrow::Up => crate::words::tr("Scroll Up"),
+            Arrow::Down => crate::words::tr("Scroll Down"),
+            Arrow::Left => crate::words::tr("Scroll Left"),
+            Arrow::Right => crate::words::tr("Scroll Right"),
         }
     }
 }
@@ -495,6 +502,7 @@ pub struct ScrollView {
     horizontal: bool,
     /// The vertical bar only while the content overflows.
     auto_hide: bool,
+    grows: bool,
     vertical_bar_gap: f32,
     border: bool,
     focused: bool,
@@ -519,6 +527,7 @@ impl ScrollView {
             vertical: true,
             horizontal: false,
             auto_hide: false,
+            grows: false,
             vertical_bar_gap: 0.0,
             border: true,
             focused: false,
@@ -569,6 +578,16 @@ impl ScrollView {
     /// of lists side by side, where bars on every one would be heavy.
     pub fn auto_hide(mut self, on: bool) -> Self {
         self.auto_hide = on;
+        self
+    }
+
+    /// In a fitted column, take the height of the children up to the
+    /// space the column leaves. For example, cap the column at
+    /// `screen_room()` and keep its title and buttons outside this list.
+    /// A sticky header, a clipped footer or self-scrolling content
+    /// still needs a viewport sized by the parent.
+    pub fn grows(mut self) -> Self {
+        self.grows = true;
         self
     }
 
@@ -670,7 +689,12 @@ impl IntoElement for ScrollView {
         };
         let clip = self.sticky.is_some() || self.clip_bottom.is_some();
         let trim = self.clip_bottom.unwrap_or_default();
-        let mut content = if clip {
+        let grows = self.grows && !clip && !self.own;
+        let mut content = if grows {
+            // Keep the scroller in flow so its children contribute to
+            // the column's natural height before flex shrinks it.
+            div().w_full().min_h_0().flex_auto()
+        } else if clip {
             div().absolute().left(px(0.0)).top(px(-cut)).right(px(0.0)).bottom(px(-trim))
         } else {
             div().absolute().left(px(inset)).top(px(inset + above)).right(px(right)).bottom(px(bottom + below))
@@ -734,7 +758,9 @@ impl IntoElement for ScrollView {
         .inset_0();
         let content = content.children(self.children);
         let content = if clip { div().absolute().left(px(inset)).top(px(inset + cut + above)).right(px(right)).bottom(px(bottom + below + trim)).overflow_hidden().child(content) } else { content };
-        let mut root = div().relative().size_full().child(backdrop).child(content);
+        let frame_box =
+            if grows { div().relative().w_full().min_h_0().flex().flex_col().pl(px(inset)).pr(px(right)).pt(px(inset + above)).pb(px(bottom + below)) } else { div().relative().size_full() };
+        let mut root = frame_box.child(backdrop).child(content);
         if let Some((_, height, header)) = self.sticky
             && sticking
         {

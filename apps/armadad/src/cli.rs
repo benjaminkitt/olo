@@ -93,15 +93,15 @@ DAEMON & IDENTITY:
 
 PROJECTS (every agent and terminal is in one; `oa` calls a project a tree, and TREE is its id):
   oa project list                                The host's projects: name, id, agents running, lead,
-                                                 accent colour (where one has one), folder.
+                                                 accent color (where one has one), folder.
                                                  To an agent its own; to a lead every one, with the lead
                                                  it may write to (oa tell TREE/LEAD), never another's folder
-  oa project create NAME --folder DIR [--make-folder] [--accent COLOUR]
+  oa project create NAME --folder DIR [--make-folder] [--accent COLOR]
                                                  Make a project (a person's alone): its id is made from
                                                  its name; --make-folder makes a folder that isn't there
   oa project rename TREE NAME                    Rename a project
   oa project folder TREE DIR [--make-folder]     Give a project another folder (what runs stays where it is)
-  oa project accent TREE COLOUR|none             Set or clear a project's accent colour (teal, purple, pink or none)
+  oa project accent TREE COLOR|none             Set or clear a project's accent color (teal, purple, pink or none)
 
 PERSISTENT AGENT TREE (a project by its manifest):
   The project's named lead can rename it, change its folder and apply its
@@ -321,7 +321,7 @@ SLOTS, LOCKS AND JOBS (the skill says when to use which, with a worked line for 
                                                  where it failed and its log's last 4 KB say a model
                                                  provider had no room (503, overloaded)
   oa job wait JOB_ID... [--timeout S]            Exits with the job's code: 124 still running when the
-                                                 time is up, 125 cancelled, 1 couldn't start
+                                                 time is up, 125 canceled, 1 couldn't start
   oa job show JOB_ID | oa job cancel JOB_ID
   oa job rerun JOB_ID                            A person's: the job run again as it was asked (an
                                                  agent's in its sandbox, still its), once it has
@@ -482,9 +482,9 @@ FILES BOTH WAYS (send a file to the person; a file the person pasted):
         A file the person pasted or dropped into your terminal is in your own folder, read-only,
         its path typed at your prompt (…/agents/ID/files/NAME): read it there, copy it to change it;
         it goes once older than the tree's retention_days, so copy what you need longer than that
-  oa file pasted TREE HANDLE [--rm NAME… | --all]
-                                                 A person's: what was pasted into an agent (name,
-        size, when), and removing it (the folder holds 4 GB)
+  oa file pasted TREE HANDLE [--rm [--] NAME… | --all]
+        List or remove files pasted into an agent’s folder (people only, 4 GB).
+        For names that start with --, put -- after --rm, as in --rm -- --draft
 
 REMOTE TOKEN MANAGER & AGENT SCREENS:
   oa pool status                                 Show accounts, quota and usage (people only)
@@ -733,8 +733,10 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
         let rest: Vec<String> = args[2..].iter().filter(|a| *a != "--json").cloned().collect();
         return crate::pin_file_cmd::run(&rest, json);
     }
-    // An MCP server can take its own --json after the separator.
-    let options = if args[0] == "mcp" { before_flags(&args).0.len() } else { args.len() };
+    // After the separator, --json can be a pasted filename or an MCP server's option.
+    let mut command = args.iter().map(String::as_str).filter(|arg| *arg != "--json");
+    let pasted = command.next() == Some("file") && command.next() == Some("pasted");
+    let options = if args[0] == "mcp" || pasted { before_flags(&args).0.len() } else { args.len() };
     let json_out = args[..options].iter().any(|a| a == "--json");
     let clean: Vec<String> = args.into_iter().enumerate().filter_map(|(i, a)| (i >= options || a != "--json").then_some(a)).collect();
     if clean.is_empty() {
@@ -810,7 +812,7 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
 
     // (`--allow-sudo` of `oa agent add`, `lead launch` and `assist`, before ARMADA-HOST-15
     // (2026-12-08): taken, and said to do nothing.)
-    if clean[0] != "daemon" && clean.iter().any(|w| w == "--allow-sudo") {
+    if clean[0] != "daemon" && !pasted && clean.iter().any(|w| w == "--allow-sudo") {
         eprintln!("note: --allow-sudo does nothing now: an agent may use sudo as the host account may");
     }
     let guarded_fill = clean[0] == "screen" && matches!(clean.get(1).map(String::as_str), Some("fill" | "paste-secret"));
@@ -1047,7 +1049,7 @@ fn project_lines(data: Option<ResponseData>) -> Vec<String> {
     };
     if let Some(t) = made.as_ref().and_then(|id| trees.iter().find(|t| &t.tree_id == id)) {
         return vec![match &t.accent {
-            Some(colour) => format!("project “{}”: its id, for oa, is {}; its folder {}; its accent colour {colour}", t.name, t.tree_id, t.root_cwd),
+            Some(colour) => format!("project “{}”: its id, for oa, is {}; its folder {}; its accent color {colour}", t.name, t.tree_id, t.root_cwd),
             None => format!("project “{}”: its id, for oa, is {}; its folder {}", t.name, t.tree_id, t.root_cwd),
         }];
     }
@@ -1319,7 +1321,7 @@ fn send_with_files(sock: &Path, env: &RpcEnvelope, put: Vec<String>, put_in: Opt
                 return Ok(olo_armada_proto::RpcReply::err(env.id, "host_too_old", olo_armada_proto::ports::UPDATE));
             }
         } else if asks_accent && !host.project_accents {
-            return Ok(olo_armada_proto::RpcReply::err(env.id, "host_too_old", "This host’s Armada is older than accent colours. Update Olo Agent Armada on the host and try again."));
+            return Ok(olo_armada_proto::RpcReply::err(env.id, "host_too_old", "This host’s Armada is older than accent colors. Update Olo Agent Armada on the host and try again."));
         }
         if needs_update && host.wire < olo_armada_proto::ASTRA_EFFORTS_WIRE {
             return Ok(olo_armada_proto::RpcReply::err(
@@ -2016,7 +2018,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             _ => Err("usage: oa daemon start|status|hold|unhold|scrollback|setup-host".into()),
         },
         Some("project") => {
-            const USAGE: &str = "usage: oa project list | create NAME --folder DIR [--make-folder] [--accent COLOUR] | rename TREE NAME | folder TREE DIR [--make-folder] | accent TREE COLOUR|none";
+            const USAGE: &str = "usage: oa project list | create NAME --folder DIR [--make-folder] [--accent COLOR] | rename TREE NAME | folder TREE DIR [--make-folder] | accent TREE COLOR|none";
             let named = |i: usize| a(i).filter(|w| !w.starts_with("--")).map(str::to_owned).ok_or(USAGE);
             // (The words after a command's own, read in order: each option of `takes` once,
             // with its value where it takes one. Anything else is refused here, before
@@ -2038,9 +2040,9 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 }
                 let accent = match accents.as_slice() {
                     [] => None,
-                    _ if accents.contains(&None) => return Err("--accent takes a colour: teal, purple, pink or none".to_owned()),
+                    _ if accents.contains(&None) => return Err("--accent takes a color: teal, purple, pink or none".to_owned()),
                     [Some(one)] => Some((*one).to_owned()),
-                    many => return Err(format!("--accent was given more than once ({}). Give one colour.", many.iter().flatten().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(" and "))),
+                    many => return Err(format!("--accent was given more than once ({}). Give one color.", many.iter().flatten().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(" and "))),
                 };
                 Ok((folder, make_folder, accent))
             };
@@ -2463,17 +2465,16 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 Some("rm") if args.len() > 3 => Ok(Request::DeliveryRemove { tree_id, item_ids: args[3..].to_vec() }),
                 Some("pasted") => {
                     let handle = a(3).filter(|h| !h.starts_with("--")).map(str::to_owned).ok_or("missing HANDLE")?;
-                    let all = args.iter().any(|x| x == "--all");
-                    let names: Vec<String> = args.iter().skip_while(|x| *x != "--rm").skip(1).take_while(|x| !x.starts_with("--")).cloned().collect();
-                    let rm = args.iter().any(|x| x == "--rm");
-                    match (rm, all) {
-                        (false, false) => Ok(Request::PastedList { tree_id, handle }),
-                        (true, false) if !names.is_empty() => Ok(Request::PastedRemove { tree_id, handle, agent_id: None, names, all: false }),
-                        (false, true) => Ok(Request::PastedRemove { tree_id, handle, agent_id: None, names: Vec::new(), all: true }),
-                        _ => Err("usage: oa file pasted TREE HANDLE [--rm NAME… | --all]".into()),
-                    }
+                    let (names, all) = match &args[4..] {
+                        [] => return Ok(Request::PastedList { tree_id, handle }),
+                        [all] if all == "--all" => (Vec::new(), true),
+                        [rm, sep, names @ ..] if rm == "--rm" && sep == "--" && !names.is_empty() => (names.to_vec(), false),
+                        [rm, names @ ..] if rm == "--rm" && !names.is_empty() && names.iter().all(|name| !name.starts_with("--")) => (names.to_vec(), false),
+                        _ => return Err("usage: oa file pasted TREE HANDLE [--rm [--] NAME… | --all]".into()),
+                    };
+                    Ok(Request::PastedRemove { tree_id, handle, agent_id: None, names, all })
                 }
-                _ => Err("usage: oa file send PATH… [--note TEXT] | oa file list TREE | oa file rm TREE ITEM… | oa file pasted TREE HANDLE [--rm NAME… | --all]".into()),
+                _ => Err("usage: oa file send PATH… [--note TEXT] | oa file list TREE | oa file rm TREE ITEM… | oa file pasted TREE HANDLE [--rm [--] NAME… | --all]".into()),
             }
         }
         Some("activity") => {
@@ -4069,7 +4070,7 @@ fn vault_options(verb: &str, flags: &[String]) -> Result<VaultOptions, String> {
                 options.key_use = Some(match value()?.as_str() {
                     "inactive" => VaultKeyUse::Inactive,
                     "ssh" => VaultKeyUse::Ssh,
-                    name => VaultKeyUse::Signing(release_role(name)?),
+                    name => VaultKeyUse::Signing(release_role(name).map_err(|_| "For --use, choose inactive, ssh, crx, ed25519 or ml-dsa-87.")?),
                 });
             }
             "--private" if verb != "edit" => options.sharing = Some(VaultSharing::Off),
@@ -4294,7 +4295,7 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
     match ask(Request::AgyLoginCancel { login_id: login_id.clone() }) {
         Ok(s) if s.login_id == login_id && matches!(s.state, AgyLoginState::Completed | AgyLoginState::Failed) => return signed_in(s),
         Ok(s) if s.login_id == login_id && s.state == AgyLoginState::Cancelled => {
-            println!("Cancelled. Existing account unchanged.");
+            println!("Canceled. Existing account unchanged.");
         }
         Ok(_) => eprintln!("error: the host didn’t confirm cancellation. Check the account in Providers."),
         Err(e) => eprintln!("error: {e}"),
@@ -4552,6 +4553,19 @@ mod tests {
         assert!(parse(&["vault", "add", "web", "Build", "--use"]).is_err());
         assert!(parse(&["vault", "edit", "web", "key", "--use", "ssh", "--use", "crx"]).is_err());
         assert!(parse(&["vault", "answer", "web", "question", "yes"]).is_err());
+    }
+
+    #[test]
+    fn vault_edit_lists_every_key_use_without_offering_ssh_for_release_signing() {
+        let edit = |key_use: &str| parse(&["vault", "edit", "web", "key", "--use", key_use]);
+        let why = edit("other").unwrap_err();
+        for key_use in ["inactive", "ssh", "crx", "ed25519", "ml-dsa-87"] {
+            assert!(edit(key_use).is_ok() && why.contains(key_use), "{key_use}: {why}");
+        }
+        for key_use in ["inactive", "ssh"] {
+            let why = parse(&["vault", "reserve", "web", "key", key_use]).unwrap_err();
+            assert!(!why.contains(key_use), "{why}");
+        }
     }
 
     #[test]
@@ -4981,16 +4995,16 @@ mod tests {
             let (answer, asked) = ask(false, request);
             assert_eq!(
                 (answer.error_code.as_deref(), answer.error.as_deref()),
-                (Some("host_too_old"), Some("This host’s Armada is older than accent colours. Update Olo Agent Armada on the host and try again."))
+                (Some("host_too_old"), Some("This host’s Armada is older than accent colors. Update Olo Agent Armada on the host and try again."))
             );
             assert!(matches!(asked[..], [Request::DaemonStatus]), "sent to an older host: {asked:?}");
         }
         let (_, asked) = ask(false, manifest(Some("None")));
         assert!(matches!(&asked[..], [Request::TreeCreate { manifest }] if manifest.accent.as_deref() == Some("None")), "a manifest's none, held back: {asked:?}");
         let (_, asked) = ask(false, manifest(None));
-        assert!(matches!(&asked[..], [Request::TreeCreate { manifest }] if manifest.accent.is_none()), "a manifest with no colour, held back: {asked:?}");
+        assert!(matches!(&asked[..], [Request::TreeCreate { manifest }] if manifest.accent.is_none()), "a manifest with no color, held back: {asked:?}");
         let (_, asked) = ask(false, line("project create Shop --folder /srv/shop --make-folder"));
-        assert!(matches!(&asked[..], [Request::ProjectCreate { make_folder: true, accent: None, .. }]), "a project with no colour, held back: {asked:?}");
+        assert!(matches!(&asked[..], [Request::ProjectCreate { make_folder: true, accent: None, .. }]), "a project with no color, held back: {asked:?}");
         let (_, asked) = ask(true, line("project accent shop teal"));
         assert!(
             matches!(&asked[..], [Request::DaemonStatus, Request::ProjectEdit { tree_id, name: None, root_cwd: None, accent: Some(accent), .. }] if tree_id == "shop" && accent == "teal"),
@@ -5022,9 +5036,9 @@ mod tests {
             assert!(parse(line).is_err(), "{line} was taken");
         }
         for (line, said) in [
-            ("project create Shop --folder /srv/shop --make-folder --accent", "--accent takes a colour: teal, purple, pink or none"),
-            ("project create Shop --accent --folder /srv/shop", "--accent takes a colour: teal, purple, pink or none"),
-            ("project create Shop --folder /srv/shop --accent teal --accent mauve", "--accent was given more than once (`teal` and `mauve`). Give one colour."),
+            ("project create Shop --folder /srv/shop --make-folder --accent", "--accent takes a color: teal, purple, pink or none"),
+            ("project create Shop --accent --folder /srv/shop", "--accent takes a color: teal, purple, pink or none"),
+            ("project create Shop --folder /srv/shop --accent teal --accent mauve", "--accent was given more than once (`teal` and `mauve`). Give one color."),
         ] {
             assert_eq!(parse(line).err().as_deref(), Some(said), "{line}");
         }
@@ -5060,7 +5074,7 @@ mod tests {
             ]
         );
         let changed = |id: &str| project_lines(Some(ResponseData::Project { tree_id: id.into(), trees: coloured.clone() }));
-        assert_eq!(changed("shop"), ["project “Shop”: its id, for oa, is shop; its folder /srv/shop; its accent colour teal"]);
+        assert_eq!(changed("shop"), ["project “Shop”: its id, for oa, is shop; its folder /srv/shop; its accent color teal"]);
         assert_eq!(changed("docs-site"), ["project “Docs”: its id, for oa, is docs-site; its folder /srv/docs-site"]);
     }
 

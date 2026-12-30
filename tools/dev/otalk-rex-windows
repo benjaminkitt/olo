@@ -171,7 +171,7 @@ def exercise_windows(session, title, target, intent, *, check, wait_for, save_re
     session.gone("Close Tab")
     unchanged()
     session.ipc("activate", id=second)
-    wait_for("the original workspace after cancelling", lambda: active(second))
+    wait_for("the original workspace after canceling", lambda: active(second))
     check(action("client.window.close") is None, "Close Window did not finish.")
     wait_for("only the first workspace", lambda: set(windows()) == {first})
     session.ipc("activate", id=first)

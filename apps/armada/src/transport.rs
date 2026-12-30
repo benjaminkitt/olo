@@ -1337,9 +1337,10 @@ impl ArmadaConn {
         }
     }
 
-    pub fn open_login(&self, ticket: String, program: olo_armada_proto::CliKind) -> Result<std::os::unix::net::UnixStream, String> {
-        use olo_armada_proto::account_login::{HEADER, Open, VERSION};
-        let open = Open { version: VERSION, ticket, program, user: self.user().clone() };
+    pub fn open_login(&self, ticket: String, program: olo_armada_proto::CliKind, supported: Option<u8>) -> Result<std::os::unix::net::UnixStream, String> {
+        use olo_armada_proto::account_login::{HEADER, Open, VERSION, WITH_REASON};
+        let version = if supported.is_some_and(|v| v >= WITH_REASON) { WITH_REASON } else { VERSION };
+        let open = Open { version, ticket, program, user: self.user().clone() };
         let header = serde_json::to_string(&open).map_err(|e| e.to_string())?;
         match self {
             Self::LocalUnix { sock_path, .. } => local_stream(sock_path, format!("{HEADER} {header}\n")),
@@ -3458,6 +3459,23 @@ fn upload_time(bytes: &[u8]) -> Duration {
     Duration::from_secs(bytes.len() as u64 / 20_000)
 }
 
+struct CommandDeadline {
+    at: tokio::time::Instant,
+    limit: tokio::time::Instant,
+    idle: Duration,
+    total: Duration,
+}
+
+impl CommandDeadline {
+    fn timed_out(&self) -> String {
+        if self.at == self.limit && self.total > self.idle {
+            olo_kit::en!("the command didn’t end in {} s", self.total.as_secs())
+        } else {
+            olo_kit::en!("remote command timed out after {}s", self.idle.as_secs())
+        }
+    }
+}
+
 /// Keep the command timeout for opening the channel and for a stalled
 /// write. Each completed chunk can renew the wait, up to the allowance
 /// for sending the whole input. Leave at most one timeout for the reply.
@@ -3468,25 +3486,25 @@ async fn start_ssh_command(
     path: LinePath,
     stdin_bytes: Option<&[u8]>,
     timeout: Duration,
-) -> Result<(Closing, tokio::time::Instant), String> {
+) -> Result<(Closing, CommandDeadline), String> {
     use tokio::time::{Instant, timeout_at};
-    let timed_out = |_| olo_kit::en!("remote command timed out after {}s", timeout.as_secs());
-    let mut deadline = Instant::now() + timeout;
+    let at = Instant::now() + timeout;
+    let extra = stdin_bytes.map_or(Duration::ZERO, upload_time);
+    let mut deadline = CommandDeadline { at, limit: at + extra, idle: timeout, total: timeout + extra };
     let line = carried(what, command, path)?;
-    let channel = timeout_at(deadline, async {
+    let channel = timeout_at(deadline.at, async {
         let channel = Closing::new(handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
         exec_line(&channel, line).await?;
         Ok::<_, String>(channel)
     })
     .await
-    .map_err(timed_out)??;
+    .map_err(|_| deadline.timed_out())??;
     if let Some(bytes) = stdin_bytes {
-        let limit = deadline + upload_time(bytes);
         for chunk in bytes.chunks(32 * 1024) {
-            timeout_at(deadline, channel.data(chunk)).await.map_err(timed_out)?.map_err(|e| format!("SSH stdin write: {e}"))?;
-            deadline = limit.min(Instant::now() + timeout);
+            timeout_at(deadline.at, channel.data(chunk)).await.map_err(|_| deadline.timed_out())?.map_err(|e| format!("SSH stdin write: {e}"))?;
+            deadline.at = deadline.limit.min(Instant::now() + timeout);
         }
-        timeout_at(deadline, channel.eof()).await.map_err(timed_out)?.map_err(|e| format!("SSH stdin eof: {e}"))?;
+        timeout_at(deadline.at, channel.eof()).await.map_err(|_| deadline.timed_out())?.map_err(|e| format!("SSH stdin eof: {e}"))?;
     }
     Ok((channel, deadline))
 }
@@ -3508,10 +3526,10 @@ async fn ssh_run(
 
     loop {
         let now = tokio::time::Instant::now();
-        if now >= deadline {
-            return Err(olo_kit::en!("remote command timed out after {}s", timeout.as_secs()));
+        if now >= deadline.at {
+            return Err(deadline.timed_out());
         }
-        match tokio::time::timeout(deadline - now, channel.wait()).await {
+        match tokio::time::timeout(deadline.at - now, channel.wait()).await {
             Ok(Some(russh::ChannelMsg::Data { data })) => stdout.report(&data, &mut on_line),
             Ok(Some(russh::ChannelMsg::ExtendedData { data, .. })) => stderr.report(&data, &mut on_line),
             Ok(Some(russh::ChannelMsg::ExitStatus { exit_status })) => {
@@ -3519,7 +3537,7 @@ async fn ssh_run(
             }
             Ok(None) => break,
             Ok(_) => {}
-            Err(_) => return Err(olo_kit::en!("remote command timed out after {}s", timeout.as_secs())),
+            Err(_) => return Err(deadline.timed_out()),
         }
     }
     let stdout = stdout.finish(&mut on_line);
@@ -4218,6 +4236,38 @@ pub fn unanswered(said: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_account_causes_require_a_supported_login_version() {
+        use olo_armada_proto::{
+            account_login::{HEADER, Open},
+            provider_accounts::Snapshot,
+        };
+        use std::{
+            io::{BufRead, BufReader},
+            os::unix::net::UnixListener,
+        };
+        let dir = crate::test_dir::TestDir::new("login-version");
+        let path = dir.join("daemon.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let conn = crate::activity_tab::tests::file_control_conn(path);
+        for (advertised, expected) in [(None, 1), (Some(1), 1), (Some(2), 2), (Some(3), 2)] {
+            let mut listing = serde_json::json!({"revision": 1, "programs": []});
+            if let Some(v) = advertised {
+                listing["login_version"] = v.into();
+            }
+            let listing: Snapshot = serde_json::from_value(listing).unwrap();
+            let _stream = conn.open_login("fixture".into(), olo_armada_proto::CliKind::Claude, listing.login_version).unwrap();
+            let (peer, _) = listener.accept().unwrap();
+            peer.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+            let mut line = String::new();
+            BufReader::new(peer).read_line(&mut line).unwrap();
+            let (header, open) = line.split_once(' ').unwrap();
+            assert_eq!(header, HEADER);
+            assert_eq!(serde_json::from_str::<Open>(open).unwrap().version, expected);
+        }
+    }
 
     /// A probe counted every ping but an answered one as the host lost: one not sent yet,
     /// during a key exchange, and one whose answer waited behind what SSH's road was
@@ -6303,6 +6353,32 @@ pub(crate) mod test_rpc {
     }
 
     #[test]
+    fn ssh_setup_reports_the_full_upload_budget_when_it_runs_out() {
+        let host = MockRpcController::new();
+        let conn = ssh_conn(host.clone());
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+        host.set_keep_commands_open(true);
+        let (open, held) = tokio::sync::oneshot::channel();
+        *host.hold_open.lock().unwrap() = Some(held);
+        let input = vec![b'x'; 32 * 1024];
+        rt.block_on(async {
+            // Opening consumes more than the one extra second granted
+            // for these bytes. The upload completes, and the command
+            // remains open until the total four seconds run out.
+            let upload = ssh_exec_to_end(ssh, "upload", "cat", LinePath::SystemFirst, Some(&input), Duration::from_secs(3), |_| {});
+            let release = async {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                open.send(()).unwrap();
+            };
+            let both = async { tokio::join!(upload, release) };
+            let (answer, ()) = tokio::time::timeout(ANSWER_WAIT, both).await.expect("the SSH command never finished");
+            assert_eq!(host.ssh_received.load(std::sync::atomic::Ordering::SeqCst), input.len());
+            let error = answer.unwrap_err();
+            assert!(unanswered(&error) && (error.contains("4 s") || error.contains("4s")), "reported the idle wait after using the full allowance: {error}");
+        });
+    }
+
+    #[test]
     fn ssh_setup_can_outlast_the_reply_timeout_while_uploading() {
         let host = MockRpcController::new();
         // Two 32 KiB writes fill the window. The host grants credit as it
@@ -6852,7 +6928,7 @@ pub(crate) mod test_rpc {
             }
         });
 
-        let mut stream = conn.open_login("tk-1".into(), olo_armada_proto::CliKind::Claude).unwrap();
+        let mut stream = conn.open_login("tk-1".into(), olo_armada_proto::CliKind::Claude, None).unwrap();
         hdr_seen_rx.recv_timeout(HANG).expect("ACCOUNT_LOGIN header reached QUIC server");
         Kind::Start.send(&mut stream, &[]).unwrap();
         Kind::Input.send(&mut stream, &vec![b'x'; 1024]).unwrap();
@@ -6913,7 +6989,7 @@ pub(crate) mod test_rpc {
             }
         });
 
-        let mut reader = conn.open_login("tk-1".into(), olo_armada_proto::CliKind::Claude).unwrap();
+        let mut reader = conn.open_login("tk-1".into(), olo_armada_proto::CliKind::Claude, None).unwrap();
         // Keep the local write half open, as keys_channel, file_manager, and presence do.
         let _keep_writer_open = reader.try_clone().unwrap();
         reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();

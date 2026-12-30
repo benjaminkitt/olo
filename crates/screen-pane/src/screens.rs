@@ -201,7 +201,7 @@ pub(crate) fn keep_in_test_folders(root: PathBuf) {
 
 /// Where screens are listed (and their logs and settings kept).
 pub fn dir() -> PathBuf {
-    olo_xdg::legacy::runtime_file(&runtime_dir(), "olo-screens")
+    olo_xdg::screens_runtime_dir(&runtime_dir())
 }
 
 /// Read at most `max_bytes` from a verified regular file without following
@@ -726,9 +726,9 @@ fn is_session_of(cmdline: &[u8], environ: &[u8], name: &str) -> bool {
 }
 
 /// Whether a session with this environment is one of the screens listed
-/// in `here` (this olo-screen's runtime folder): it was started under
-/// that folder (`XDG_RUNTIME_DIR`, which a screen's session takes from
-/// the olo-screen that starts it and keeps). One started under another
+/// in `here` (this olo-screen's runtime folder). The session keeps
+/// `XDG_RUNTIME_DIR` and any private registry a test desktop gave it
+/// when olo-screen started it. One started under another
 /// folder is listed there, and nothing here can call it a stray: a tool
 /// that keeps its screens in a runtime folder of its own
 /// (tools/dev/readme-shots) saw every other running screen as one, and
@@ -742,12 +742,15 @@ fn listed_in(environ: &[u8], here: &Path) -> bool {
 
 fn runtime_from_environ(environ: &[u8]) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStrExt as _;
-    environ.split(|b| *b == 0).find_map(|v| v.strip_prefix(b"XDG_RUNTIME_DIR=")).filter(|d| !d.is_empty()).map(|d| PathBuf::from(std::ffi::OsStr::from_bytes(d)))
+    let path = |key: &[u8]| environ.split(|b| *b == 0).find_map(|v| v.strip_prefix(key)).filter(|d| !d.is_empty()).map(|d| Path::new(std::ffi::OsStr::from_bytes(d)));
+    let runtime = path(b"XDG_RUNTIME_DIR=")?;
+    let test = path(b"OLO_TEST_SCREENS_RUNTIME=").filter(|p| p.is_absolute() && path(b"OLO_TEST_SCREENS_RUNTIME_FOR=") == Some(runtime));
+    Some(test.unwrap_or(runtime).to_owned())
 }
 
 /// Shared session identity check scoped to `rt_screens_dir`: true iff `pid` is
 /// a live `olo-session` (or `tabula-session`) process whose environment
-/// declares the screen name and an `XDG_RUNTIME_DIR` matching `rt_screens_dir`'s
+/// declares the screen name and a registry matching `rt_screens_dir`'s
 /// runtime root, and whose `/proc/PID/stat` start ticks match `expected_start_ticks`
 /// when supplied (Astra #2: prevents cross-runtime and same-runtime PID reuse).
 pub fn is_screen_session_alive_in(rt_screens_dir: &Path, pid: i32, name: &str, expected_start_ticks: Option<u64>) -> bool {
@@ -1736,7 +1739,7 @@ fn forget_commands(rt: &Path, name: &str) -> Result<(), String> {
 pub fn delete(name: &str) -> Result<(), String> {
     let rt_dir = dir();
     let state_root = crate::history::root_dir();
-    let _life = lock_lifecycle_in(&rt_dir, name)?;
+    let mut life = Some(lock_lifecycle_in(&rt_dir, name)?);
     if !all().iter().any(|(n, _)| n == name) {
         return Err(format!("there's no screen {name:?} (olo-screen list)"));
     }
@@ -1749,7 +1752,7 @@ pub fn delete(name: &str) -> Result<(), String> {
         InspectScreen::Error(error) => return Err(error),
         InspectScreen::Stopped => None,
     };
-    purge_stopped_history(&rt_dir, &state_root, name, None)?;
+    purge_stopped_history(&rt_dir, &state_root, name, None, &mut life)?;
     forget_commands(&rt_dir, name)?;
     crate::history::trash_in(&state_root, name)?;
     let _ = std::fs::remove_file(rt_dir.join(format!("{name}.owner.json")));
@@ -1837,7 +1840,7 @@ pub(crate) fn delete_if_stopped_in(rt_dir: &Path, state_root: &Path, name: &str)
 }
 
 pub(crate) fn delete_if_stopped_expected_in(rt_dir: &Path, state_root: &Path, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>) -> Result<(), String> {
-    let _life = lock_lifecycle_in(rt_dir, name)?;
+    let mut life = Some(lock_lifecycle_in(rt_dir, name)?);
     match inspect_screen_in(rt_dir, name) {
         InspectScreen::Running(_) => return Err(format!("{name} was started again since you asked")),
         InspectScreen::Error(e) => return Err(e),
@@ -1852,7 +1855,7 @@ pub(crate) fn delete_if_stopped_expected_in(rt_dir: &Path, state_root: &Path, na
     if !crate::history::has_screen_marker_in(state_root, name)? {
         return Err(format!("there's no screen {name:?} (olo-screen list)"));
     }
-    purge_stopped_history(rt_dir, state_root, name, expected_last_used)?;
+    purge_stopped_history(rt_dir, state_root, name, expected_last_used, &mut life)?;
     forget_commands(rt_dir, name)?;
     crate::history::trash_in(state_root, name)?;
     let _ = std::fs::remove_file(rt_dir.join(format!("{name}.owner.json")));
@@ -1878,7 +1881,7 @@ pub(crate) fn clear_history_if_stopped_in(rt_dir: &Path, state_root: &Path, name
 }
 
 pub(crate) fn clear_history_if_stopped_expected_in(rt_dir: &Path, state_root: &Path, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>) -> Result<(), String> {
-    let _life = lock_lifecycle_in(rt_dir, name)?;
+    let mut life = Some(lock_lifecycle_in(rt_dir, name)?);
     match inspect_screen_in(rt_dir, name) {
         InspectScreen::Running(screen) if expected_started.is_none() || (expected_started != Some(0) && expected_started == Some(screen.started)) => {
             return Err(olo_screen_codec::history_files::STOP_TO_CLEAR.into());
@@ -1892,10 +1895,10 @@ pub(crate) fn clear_history_if_stopped_expected_in(rt_dir: &Path, state_root: &P
     {
         return Err(format!("{name} was started again since you asked"));
     }
-    purge_stopped_history(rt_dir, state_root, name, expected_last_used)
+    purge_stopped_history(rt_dir, state_root, name, expected_last_used, &mut life)
 }
 
-fn purge_stopped_history(rt_dir: &Path, state_root: &Path, name: &str, expected_last_used: Option<u64>) -> Result<(), String> {
+fn purge_stopped_history(rt_dir: &Path, state_root: &Path, name: &str, expected_last_used: Option<u64>, life: &mut Option<LifecycleLock>) -> Result<(), String> {
     use olo_screen_codec::history_files::{self, ClearError};
     use std::os::{fd::AsFd as _, unix::fs::OpenOptionsExt as _};
     let runtime =
@@ -1905,8 +1908,20 @@ fn purge_stopped_history(rt_dir: &Path, state_root: &Path, name: &str, expected_
         check_expected_last_used(state_root, name, expected_last_used)?;
         return clean_runtime().map_err(|e| format!("couldn't clear {name}'s runtime pictures: {e}"));
     };
-    let _recorder = history_files::lock_recorder(screen.as_fd())
+    let (_recorder, before) = history_files::lock_stopped_recorder(screen.as_fd(), Instant::now() + Duration::from_secs(2), || drop(life.take()))
         .map_err(|e| if e.kind() == std::io::ErrorKind::WouldBlock { "The screen's recorder is still stopping. Try again.".to_owned() } else { format!("couldn't lock {name}'s recorder: {e}") })?;
+    if let Some(before) = before {
+        *life = Some(try_lock_lifecycle_in(rt_dir, name)?);
+        match inspect_screen_in(rt_dir, name) {
+            InspectScreen::Running(_) => return Err(format!("{name} was started again since you asked")),
+            InspectScreen::Error(e) => return Err(e),
+            InspectScreen::Stopped => {}
+        }
+        let current = crate::history::open_screen_dir_fd(state_root, name)?;
+        if !before.unchanged(current.as_fd()).map_err(|e| format!("couldn't check {name}'s history: {e}"))? {
+            return Err(format!("{name} changed since you asked"));
+        }
+    }
     let stamp = history_files::action_stamp(screen.as_fd()).map_err(|e| format!("couldn't check {name}'s activity: {e}"))?;
     check_expected_last_used(state_root, name, expected_last_used)?;
     history_files::clear(screen.as_fd(), stamp, || {}, clean_runtime).map_err(|e| match e {
@@ -2196,7 +2211,18 @@ pub fn start(name: &str, opts: &Options) -> Result<Screen, String> {
     let (pw, ph) = ((opts.width as f64 * opts.scale).round() as i32, (opts.height as f64 * opts.scale).round() as i32);
     // Use the desktop's accessibility bus when there is one. On a
     // headless host, publish AT-SPI on the screen's own session bus.
-    let bus = format!("unix:path={}", dir.join(format!("{name}.bus")).display());
+    let mut launch_token = [0; 16];
+    getrandom::fill(&mut launch_token).map_err(|e| format!("the screen couldn't be started: {e}"))?;
+    let mut socket = dir.join(format!("{name}.bus"));
+    // A test desktop can have a long name of its own. Keep even a
+    // 40-byte screen name within the space tsession reserves for sockets.
+    if socket.as_os_str().len() > 107
+        && let Some(root) = dir.parent().filter(|root| std::env::var_os("OLO_TEST_SCREENS_RUNTIME").as_deref() == Some(root.as_os_str()))
+    {
+        let id = u64::from_ne_bytes(launch_token[..8].try_into().unwrap());
+        socket = root.join(format!("s{id:016x}"));
+    }
+    let bus = format!("unix:path={}", socket.display());
     let desktop_a11y = person_a11y_bus();
     let mut cmd = Command::new(session);
     cmd.arg("--headless")
@@ -2229,8 +2255,6 @@ pub fn start(name: &str, opts: &Options) -> Result<Screen, String> {
     }
     use std::os::unix::process::CommandExt;
     cmd.process_group(0);
-    let mut launch_token = [0; 16];
-    getrandom::fill(&mut launch_token).map_err(|e| format!("the screen couldn't be started: {e}"))?;
     let child = StartingSession::spawn(cmd).map_err(|e| format!("the screen couldn't be started: {e}"))?;
     let pid = child.pid();
     #[cfg(test)]
@@ -4460,6 +4484,50 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    #[test]
+    fn delete_waits_for_a_stopped_recorder_without_deleting_a_replacement() {
+        if safety_fixture(concat!(module_path!(), "::delete_waits_for_a_stopped_recorder_without_deleting_a_replacement")) {
+            return;
+        }
+        use crate::test_wait::HANG_GUARD;
+        use std::sync::mpsc;
+
+        for replace in [false, true] {
+            let folder = crate::history::dir("qa");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("screen.json"), "{}").unwrap();
+            let recorder = take_recorder_lock("qa").unwrap();
+            // A failed lock attempt closes its write handle. Only then does
+            // the outgoing recorder finish its last frame and let go.
+            let (attempt, tried) = mpsc::channel();
+            let _watch = olo_kit::watch::watch([recorder_lock("qa")], move |_| {
+                let _ = attempt.send(());
+            })
+            .unwrap();
+            let (send, result) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                let _ = send.send(delete_if_stopped_expected("qa", Some(0), Some(0)));
+            });
+            tried.recv_timeout(HANG_GUARD).expect("Delete never checked the recorder");
+            if replace {
+                let _lifecycle = try_lock_lifecycle_in(&dir(), "qa").expect("Delete held up another launch while waiting");
+                std::fs::rename(&folder, folder.with_file_name("previous")).unwrap();
+                std::fs::create_dir(&folder).unwrap();
+                std::fs::write(folder.join("screen.json"), "replacement").unwrap();
+            }
+            drop(recorder);
+            let deleted = result.recv_timeout(HANG_GUARD).expect("Delete did not finish");
+            worker.join().unwrap();
+            if replace {
+                assert!(deleted.is_err());
+                assert_eq!(std::fs::read(folder.join("screen.json")).unwrap(), b"replacement");
+            } else {
+                deleted.unwrap();
+                assert!(!folder.exists());
+            }
+        }
     }
 
     #[test]

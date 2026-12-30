@@ -304,6 +304,12 @@ pub fn link_ink(palette: &Palette, surface: Rgba) -> Hsla {
     c(olo_theme::readable(palette.hue(olo_theme::Hue::Blue), surface, 4.5))
 }
 
+/// Use the palette's failure red for words, adjusting it only when
+/// the contrast on `surface` falls below 4.5 to 1. Marks keep their own colour.
+pub fn failure_ink(palette: &Palette, surface: Rgba) -> Hsla {
+    c(olo_theme::readable(palette.failure, surface, 4.5))
+}
+
 /// The BeOS sunken well of text fields, lists and scroll views: a dark
 /// and light outer bevel and a darker inner line on top and left (the
 /// keyboard's colour all round when focused). In a light look the outer

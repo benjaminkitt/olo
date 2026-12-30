@@ -184,9 +184,17 @@ impl ArmadaApp {
     pub(super) fn location_field(&self, w: f32, cx: &Cx<Self>) -> Element {
         let (places, hosts) = self.location_places();
         let id = self.config.active_host_id.as_deref();
-        let host = self.config.hosts.iter().find(|h| Some(h.id.as_str()) == id).map(|h| h.shown_label()).unwrap_or_default();
+        let host = self.config.hosts.iter().find(|h| Some(h.id.as_str()) == id);
+        let local = host.is_some_and(|h| h.is_this_computer());
+        let host = host.map_or("", |h| h.label.as_str());
         let project = self.shown_project().map(projects::name).map(str::to_owned).or_else(|| self.last_project_label()).unwrap_or_else(|| tr("No Project").to_owned());
-        let here = if host.is_empty() { project.clone() } else { olo_kit::tr!("{} on {}", project, host) };
+        let here = if local {
+            olo_kit::tr!("{} on this computer", project)
+        } else if host.is_empty() {
+            project.clone()
+        } else {
+            olo_kit::tr!("{} on {}", project, host)
+        };
         let tree = self.active_tree.as_deref();
         let selected = if self.helm.active {
             Some(0)
@@ -204,7 +212,7 @@ impl ArmadaApp {
         let picks: Rc<[Choice]> = places.iter().map(|p| p.pick.clone()).collect();
         // (What agents read of where the window is: its colour too, where the field shows its chip.)
         let colour = selected.and_then(|i| places.get(i)).and_then(|p| p.chip.as_ref()).map(|(_, name)| name.clone()).filter(|_| !self.helm.active);
-        let read = colour.map(|colour| if host.is_empty() { olo_kit::tr!("{}, {}", project, colour) } else { olo_kit::tr!("{} on {}, {}", project, host, colour) });
+        let read = colour.map(|colour| if local || host.is_empty() { olo_kit::tr!("{}, {}", here, colour) } else { olo_kit::tr!("{} on {}, {}", project, host, colour) });
         let swatches = places.iter().map(|p| p.chip.clone()).collect();
         let elsewhere = projects::others_need(places.iter().enumerate().filter(|(i, _)| Some(*i) != selected).map(|(_, p)| (p.name.as_ref(), p.needs)));
         let mut field = MenuField::new("location", places.iter().map(|p| p.name.clone()).collect(), selected.unwrap_or(usize::MAX))

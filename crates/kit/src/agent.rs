@@ -185,6 +185,9 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
     let size = cx.viewport_size();
     let (w, h) = (f32::from(size.width), f32::from(size.height));
     let title = cx.window_title().to_string();
+    // A resize can reach the looper while the new frame is still held.
+    // Agents can read the controls, but their new positions aren't on screen yet.
+    let held = cx.commit_is_held();
     let mut nodes = vec![UiNode { id: 1, role: "Window".into(), name: Some(title.clone()), width: w, height: h, enabled: true, ..Default::default() }];
     // Text cut short to fit is read whole: a node named by what shows of
     // it ("Quarterly rep…") has its whole name, and one no node names is
@@ -196,7 +199,7 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
         // which stays).
         let at = n.bounds;
         let shown = n.clip.map_or(at, |c| at.intersect(&c));
-        let offscreen = !n.bounds.is_empty() && !shown.has_device_pixels(cx.scale_factor());
+        let offscreen = held || (!n.bounds.is_empty() && !shown.has_device_pixels(cx.scale_factor()));
         let b = if offscreen { at } else { shown };
         // A clipped password must not come back as a separate full label.
         let password = n.role == "PasswordInput";
@@ -251,6 +254,7 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
             y: f32::from(b.origin.y),
             width: f32::from(b.size.width),
             height: f32::from(b.size.height),
+            offscreen: held,
             enabled: true,
             ..Default::default()
         });
@@ -290,7 +294,9 @@ fn trees_within(wait: Duration) -> Vec<WindowTree> {
         cx.flush_then(move |cx| {
             if !protected(cx) {
                 let tree = tree(cx);
-                if let Some(extend) = cx.window_state::<Shown>().extend.clone() {
+                if !cx.commit_is_held()
+                    && let Some(extend) = cx.window_state::<Shown>().extend.clone()
+                {
                     let privacy = cx.window_state::<Privacy>().clone();
                     extend(cx, TreeReply { tree, send: reply, epoch: privacy.epoch.get(), privacy });
                 } else {

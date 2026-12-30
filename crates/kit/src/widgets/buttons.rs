@@ -736,6 +736,10 @@ impl IntoElement for GlyphButton {
                     f(&ClickEvent::Keyboard(KeyboardClickEvent { bounds: cx.listener_bounds(), ..Default::default() }), cx);
                 }
             });
+        } else if self.enabled {
+            // An ordinary × has no Tab stop to keep the keyboard in
+            // the field, as when dismissing a reply in Armada.
+            element = element.keeps_focus();
         }
         let element = crate::tip::on(element, self.id, self.name);
         if self.flush { element.ml(px(-glyph_inset(glyph))) } else { element }

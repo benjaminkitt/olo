@@ -22,7 +22,7 @@ const RECORD: &str = "Couldn’t start the recorder.";
 const MAX_PIXELS: u64 = 40 * 1024 * 1024;
 
 fn running(closed: &AtomicBool) -> Result<()> {
-    if closed.load(Ordering::Acquire) { Err("Cancelled") } else { Ok(()) }
+    if closed.load(Ordering::Acquire) { Err("Canceled") } else { Ok(()) }
 }
 
 fn connect() -> Result<Client> {
@@ -110,7 +110,7 @@ impl Picture {
 }
 
 pub(super) fn take(surface: u32, settings: Settings, closed: &AtomicBool, remembered: &RememberedAccess, epoch: u64) -> Result<Arc<Picture>> {
-    let check = || if remembered.epoch(PREVIEW) == epoch { running(closed) } else { Err("Cancelled") };
+    let check = || if remembered.epoch(PREVIEW) == epoch { running(closed) } else { Err("Canceled") };
     check()?;
     let dir = tempfile::Builder::new().prefix("otalk-shot-").permissions(Permissions::from_mode(0o700)).tempdir_in(olo_protocol::runtime_dir()).map_err(|_| CAPTURE)?;
     let path = dir.path().join("picture.png");
@@ -515,7 +515,7 @@ mod tests {
             client.read_line(&mut line).unwrap();
             if revoke {
                 assert!(line.is_empty(), "app_server got a request after revocation: {line}");
-                assert_eq!(worker.join().unwrap(), Err("Cancelled"));
+                assert_eq!(worker.join().unwrap(), Err("Canceled"));
             } else {
                 let Request::Screenshot { path, .. } = serde_json::from_str(&line).unwrap() else { panic!("expected a screenshot request") };
                 assert!(Path::new(&path).starts_with(&home));

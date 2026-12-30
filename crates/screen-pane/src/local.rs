@@ -462,7 +462,7 @@ impl LocalScreenSource {
         let (input_tx, input_join) = spawn_bound_input_worker(self.id.name.clone(), pinned, timeout).map_err(|e| format!("couldn’t start screen input: {e}"))?;
         let mut slot = self.control.lock().unwrap_or_else(|e| e.into_inner());
         if !slot.can_install(attempt) {
-            return Err("Take Control was cancelled.".into());
+            return Err("Take Control was canceled.".into());
         }
         slot.acquiring = None;
         slot.active = Some(ControlSession { attempt, lock: Some(lock), wayland_display, input_tx, _input_join: input_join });
@@ -1143,7 +1143,7 @@ impl LocalScreenSource {
                 return binding.launch.ok_or_else(unverified);
             }
             if !slot.can_install(attempt) {
-                return Err("Take Control was cancelled.".into());
+                return Err("Take Control was canceled.".into());
             }
             (slot.pending_release.clone(), slot.acquiring.map_or(binding, |(_, expected)| expected))
         };
@@ -1154,7 +1154,7 @@ impl LocalScreenSource {
             self.wait_release_gate(&gate, RELEASE_WAIT)?;
         }
         if !self.control.lock().unwrap_or_else(|e| e.into_inner()).can_install(attempt) {
-            return Err("Take Control was cancelled.".into());
+            return Err("Take Control was canceled.".into());
         }
         // A reserved request runs on the Take Control worker. Keep direct
         // callers nonblocking.
@@ -1165,7 +1165,7 @@ impl LocalScreenSource {
             (None, screens::try_lock_lifecycle_in(rt_dir, name)?)
         };
         if !self.control.lock().unwrap_or_else(|e| e.into_inner()).can_install(attempt) {
-            return Err("Take Control was cancelled.".into());
+            return Err("Take Control was canceled.".into());
         }
         let screen = screens::get_in(rt_dir, name)?;
         let binding = *self.session.lock().unwrap_or_else(|e| e.into_inner());

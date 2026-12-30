@@ -12,7 +12,7 @@ When you follow a link from an open page, the address bar keeps that
 page's address until the next page takes over. If you choose Stop while
 the other site is still responding, Reload returns to the page you kept.
 The address bar also follows a page that updates its own address as
-you read. Cancelling “Leave this page?” keeps the draft and its address.
+you read. Canceling “Leave this page?” keeps the draft and its address.
 
 To open an HTML file from this computer, choose File > Open File… or
 type its path in the address bar. Browser takes a full path, a path from
@@ -122,7 +122,7 @@ On a dark desktop, Browser asks sites for their dark version. By
 default it also darkens light pages. To stop that, open Preferences >
 Browser > Appearance and clear **Darken light pages when the desktop
 is dark**. Sites with their own dark version still follow the desktop.
-If a dark page declares no colour scheme, Browser still darkens its
+If a dark page declares no color scheme, Browser still darkens its
 light panels and dims bright accent borders. Pages that require
 `color-scheme: only light` stay light. Browser leaves PDFs and printed
 pages alone.
@@ -133,7 +133,7 @@ with Mac keys, Ctrl+Shift+D with Windows keys and Alt+Shift+D with BeOS
 keys. The change applies to open pages without a reload. It covers
 the host in the address bar, including its frames, on every port.
 `shop.example` and `www.shop.example` have separate choices.
-An external SVG in a dark colour can keep its colour and lose contrast
+An external SVG in a dark color can keep its color and lose contrast
 on a darkened page, so uncheck **Darken This Site** if a logo is hard
 to see. In Preferences, select a site and click **Remove** to darken
 it again.
@@ -487,7 +487,7 @@ still there before filling.
 After a sign-in, use **Save Login** or **Update Password** below the
 address bar. You can read the new page while the offer is open.
 On a two-factor setup page, Passwords can read the setup image
-and ask whether to add or replace the authenticator. Cancelling keeps
+and ask whether to add or replace the authenticator. Canceling keeps
 the previous setting. Browser skips these Passwords features in a
 private window or on an Agent Screen.
 

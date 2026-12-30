@@ -378,6 +378,12 @@ pub enum FolderMsg {
     Reload(bool),
     /// These, selected (as their listing brings them in).
     Select(Vec<PathBuf>),
+    /// A Rex file link must check this source again, even for an open folder.
+    RevealFrom {
+        folder: PathBuf,
+        host: String,
+        files: Vec<PathBuf>,
+    },
     /// A rename was refused: the item's name field again, with what was
     /// typed in it.
     EditNameAgain(PathBuf, String),
@@ -675,6 +681,12 @@ pub fn mods(m: &Modifiers) -> Mods {
 
 impl FolderWin {
     pub fn new(id: u64, path: PathBuf, view: ViewMode, hidden: bool, cx: &mut Cx<Self>) -> Self {
+        Self::new_for_reveal(id, path, view, hidden, None, cx)
+    }
+
+    /// A file link from Rex can name the connection for the initial
+    /// listing. Keep only the ordinary path in the window and its history.
+    pub fn new_for_reveal(id: u64, path: PathBuf, view: ViewMode, hidden: bool, source: Option<(String, Vec<PathBuf>)>, cx: &mut Cx<Self>) -> Self {
         let loader = Loader { to: cx.messenger() };
         let path_resolver = PathResolver::new(cx.messenger());
         let list_model = ListModel::new(true);
@@ -742,7 +754,7 @@ impl FolderWin {
             pane: None,
             hosted: None,
         };
-        w.reload(hidden);
+        w.request_from(None, source);
         w
     }
 
@@ -801,7 +813,7 @@ impl FolderWin {
             .enabled(changes && has_sel && !in_trash)
             .separator();
         menu = if in_trash {
-            menu.item("Restore", c("restore")).enabled(changes && has_sel && trash_top).item("Empty Trash…", c("empty-trash")).enabled(changes)
+            menu.item("Restore", c("restore")).enabled(changes && has_sel && trash_top).item("Empty Trash…", c("empty-trash")).enabled(changes && olo_kit::tracker::can_empty_trash())
         } else {
             menu.item("Move to Trash", c("trash")).enabled(changes && has_sel)
         };
@@ -1617,7 +1629,11 @@ impl FolderWin {
             file.separator().item("Move to Trash", "trash").key("t").enabled(has_sel && !in_trash && editing_path.is_none())
         };
         if in_trash {
-            file = file.item("Restore", "restore").enabled(has_sel && dir == fs::trash_files() && editing_path.is_none()).item("Empty Trash", "empty-trash").enabled(!fs::trash_is_empty());
+            file = file
+                .item("Restore", "restore")
+                .enabled(has_sel && dir == fs::trash_files() && editing_path.is_none())
+                .item("Empty Trash", "empty-trash")
+                .enabled(olo_kit::tracker::can_empty_trash() && !fs::trash_is_empty());
         }
         let file = file.close_quit();
         let edit = if let Some(pe) = editing_path {
@@ -1829,7 +1845,7 @@ impl FolderWin {
             .checked(self.view == ViewMode::Columns)
             .enabled(!self.fixed_view())
             .separator();
-        if in_trash { menu.item("Empty Trash…", "empty-trash") } else { menu.item("Upload…", "upload").keyed_as("files.upload") }
+        if in_trash { menu.item("Empty Trash…", "empty-trash").enabled(olo_kit::tracker::can_empty_trash()) } else { menu.item("Upload…", "upload").keyed_as("files.upload") }
     }
 
     /// What a pane that changes nothing offers on a right click: opening what is selected,
@@ -3366,6 +3382,9 @@ impl FolderWin {
         if self.fixed_view() && matches!(cmd, "view-list" | "view-icons" | "view-mini" | "view-columns") {
             return;
         }
+        if cmd == "empty-trash" && !olo_kit::tracker::can_empty_trash() {
+            return;
+        }
         // While editing the inline Navigator address bar, route Edit commands
         // to the address TextField so clicking Edit ▸ Copy/Paste/Undo/Select All
         // operates on the path text instead of folder files.
@@ -4029,7 +4048,7 @@ impl View for FolderWin {
                         self.select_paths(std::slice::from_ref(&item));
                     }
                     AddressOutcome::HiddenFile(name) => {
-                        self.set_path_edit_error(olo_kit::tr!("“{}” is hidden — turn on View ▸ Show Hidden Files.", name), cx);
+                        self.set_path_edit_error(olo_kit::tr!("“{}” is hidden. Turn on View ▸ Show Hidden Files.", name), cx);
                     }
                     AddressOutcome::MissingLocal(target) => {
                         self.set_path_edit_error(olo_kit::tr!("There’s nothing at {}.", fs::display_path(&target)), cx);
@@ -4069,6 +4088,11 @@ impl View for FolderWin {
                 }
             }
             FolderMsg::Select(paths) => self.select_paths(&paths),
+            FolderMsg::RevealFrom { folder, host, files } => {
+                if self.path == folder {
+                    self.request_from(None, Some((host, files)));
+                }
+            }
             FolderMsg::EditNameAgain(path, typed) => {
                 self.edit_name(&path, cx);
                 if let Some(r) = self.editing.as_ref().filter(|r| r.path == path) {

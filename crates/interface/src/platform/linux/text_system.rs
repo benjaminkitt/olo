@@ -241,6 +241,14 @@ fn fixed_width(font: &FontRef<'_>, location: &Location) -> bool {
     true
 }
 
+/// The file a face is in, and its place there.
+fn face_file(face: &fontdb::FaceInfo) -> Option<(&std::path::Path, u32)> {
+    match &face.source {
+        fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => Some((path.as_path(), face.index)),
+        fontdb::Source::Binary(_) => None,
+    }
+}
+
 fn regular_key((i, face): &(usize, &fontdb::FaceInfo)) -> (usize, bool, u16) {
     (*i, face.style != fontdb::Style::Normal, face.weight.0.abs_diff(400))
 }
@@ -381,10 +389,16 @@ impl PlatformTextSystem for OloTextSystem {
 
     fn monospaced_font_styles(&self, family: &str) -> Result<crate::FontFamilyStyles> {
         self.preload_system_fonts();
-        let databases: Vec<_> = {
+        let read = || -> Vec<_> {
             let state = self.0.read();
             std::iter::once(state.own.clone()).chain(state.system.iter().cloned()).collect()
         };
+        let mut databases = read();
+        if !databases.iter().any(|db| db.faces().any(|face| face.families.iter().any(|(name, _)| name == family))) {
+            // It may have been installed since the system's fonts were read.
+            FontAccess(self.0.write()).add_new_system_faces();
+            databases = read();
+        }
         // A saved setting can name a family the picker would reject.
         // Inspect only that family, in the same order as find_style.
         let faces: Vec<_> = databases.iter().enumerate().flat_map(|(i, db)| db.faces().filter(|face| face.families.iter().any(|(name, _)| name == family)).map(move |face| (i, face))).collect();
@@ -665,6 +679,31 @@ impl FontAccess<'_> {
             });
             self.system.get_or_insert(db);
         }
+    }
+
+    /// Reads the system's fonts again and adds the faces installed since.
+    /// Those already known keep their IDs, which `source_ids` goes by: a
+    /// new database would give the same IDs to other faces.
+    fn add_new_system_faces(&mut self) {
+        let found = RwLockWriteGuard::unlocked(&mut self.0, || {
+            let mut db = fontdb::Database::new();
+            db.load_system_fonts();
+            db
+        });
+        let mut system = self.system.clone().unwrap_or_default();
+        let known: FxHashSet<_> = system.faces().filter_map(face_file).collect();
+        let new: Vec<_> = found.faces().filter(|face| face_file(face).is_some_and(|file| !known.contains(&file))).cloned().collect();
+        if new.is_empty() {
+            return;
+        }
+        let db = Arc::make_mut(&mut system);
+        for face in new {
+            db.push_face_info(face);
+        }
+        self.system = Some(system);
+        // What was looked for and not found may be there now.
+        self.font_ids.clear();
+        self.last_resort.retain(|_, found| found.is_some());
     }
 
     /// The best face of the first of `names` there is, Olo's own first.

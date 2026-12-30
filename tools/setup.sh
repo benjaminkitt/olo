@@ -471,7 +471,7 @@ say "Sign-in and unlocking"
 if command -v fprintd-list > /dev/null 2>&1 && fprintd-list "$(id -un)" 2>/dev/null | grep -q 'finger'; then
     ok "fingerprints enrolled: the lock screen takes them"
 else
-    todo "no fingerprints enrolled: Preferences ▸ Touch ID enrols them once you're in"
+    todo "no fingerprints enrolled: Preferences ▸ Touch ID enrolls them once you're in"
 fi
 echo
 if [ $CHECK = 1 ]; then

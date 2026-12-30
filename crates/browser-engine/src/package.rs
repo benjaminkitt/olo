@@ -105,7 +105,7 @@ impl<'a> Scan<'a> {
     fn progress(&mut self, read: u64) -> io::Result<()> {
         self.done = self.done.saturating_add(read);
         if !(self.update)(self.done, self.total) {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "Browser package check cancelled"));
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "Browser package check canceled"));
         }
         Ok(())
     }

@@ -39,7 +39,7 @@ impl DownloadCheck {
             let outcome = if let [id] = &*exit.approved {
                 match item(id).map(|d| d.status) {
                     Some(2) => words::tr("Download complete"),
-                    Some(3) => words::tr("Cancelled"),
+                    Some(3) => words::tr("Canceled"),
                     Some(_) => words::tr("Download failed"),
                     None => words::tr("Stopped"),
                 }

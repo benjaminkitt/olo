@@ -79,7 +79,7 @@ fn workspace_session_checks_preserve_an_edit_after_agreement_even_if_access_is_l
     on(&second, |w, cx| w.message(Message::Offline(w.generation), cx));
     lint::until_drawn(&second, "the access panel", |w, _| w.access.shown());
     assert_eq!(ask(&mut hub, 12), (restart, SessionEndAnswer::Refused));
-    assert!(lint::drawn(&second, |cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some(olo_kit::tr!("Restart cancelled")))));
+    assert!(lint::drawn(&second, |cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some(olo_kit::tr!("Restart canceled")))));
     assert!(first.is_open() && second.is_open());
     assert_eq!(fs::read_to_string(&file)?, "1\n");
     on(&second, |w, cx| w.check_access(false, cx));

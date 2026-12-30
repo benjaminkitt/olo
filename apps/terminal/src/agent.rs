@@ -13,9 +13,9 @@ use alacritty_terminal::{
     grid::Dimensions,
     index::{Column, Line},
     sync::FairMutex,
-    term::Term,
+    term::{Term, cell::Flags},
 };
-pub use olo_agent_screen::{Agent, Ask, State, approvable_for, at_prompt, classify, fingerprint};
+pub use olo_agent_screen::{Agent, Ask, State, approvable_for, classify, fingerprint};
 use olo_agent_screen::{identify, shared_server};
 use olo_kit_base::Proxy;
 
@@ -48,22 +48,57 @@ pub fn serves_every_session(pid: i32) -> bool {
     shared_server(comm.trim(), &exe, &args)
 }
 
-/// How many lines from the bottom of the screen are read.
+/// How many rows to read before checking for a longer question.
 const LOOK: usize = 30;
 
-/// The bottom of `term`'s screen (where an agent's prompt, dialogs and
-/// status line are), as text.
-pub fn screen_text(term: &Term<Listener>) -> String {
+pub fn screen_text(agent: Agent, term: &Term<Listener>) -> String {
+    let rows = term.screen_lines();
+    let mut top = rows.saturating_sub(LOOK);
+    let mut text = rows_text(term, top..rows, false);
+    // Read only the missing rows. The terminal stays locked until the
+    // whole question and its footer come from the same frame.
+    while top > 0 && olo_agent_screen::question_above(agent, &text) {
+        let first = top.saturating_sub(rows - top);
+        let mut more = rows_text(term, first..top, false);
+        more.push_str(&text);
+        text = more;
+        top = first;
+    }
+    text
+}
+
+fn rows_text(term: &Term<Listener>, lines: std::ops::Range<usize>, omit_dim: bool) -> String {
     let grid = term.grid();
-    let (rows, cols) = (term.screen_lines(), term.columns());
+    let cols = term.columns();
     let mut text = String::new();
-    for l in rows.saturating_sub(LOOK)..rows {
+    for l in lines {
         let row = &grid[Line(l as i32)];
-        let line: String = (0..cols).map(|c| row[Column(c)].c).collect();
+        let line: String = (0..cols)
+            .map(|c| {
+                let cell = &row[Column(c)];
+                if omit_dim && cell.flags.contains(Flags::DIM) { ' ' } else { cell.c }
+            })
+            .collect();
         text.push_str(line.trim_end());
         text.push('\n');
     }
     text
+}
+
+pub fn visible_text(term: &Term<Listener>) -> String {
+    rows_text(term, 0..term.screen_lines(), false)
+}
+
+/// Return the screen that authorized the message so the delayed Return
+/// can check it again. Claude draws its suggestions in dim text.
+pub fn continuation_prompt(agent: Agent, term: &Term<Listener>) -> Option<String> {
+    let screen = visible_text(term);
+    if classify(agent, &screen) != State::Idle {
+        return None;
+    }
+    let empty =
+        if agent == Agent::Claude { olo_agent_screen::field_empty_drawn(agent, &screen, &rows_text(term, 0..term.screen_lines(), true)) } else { olo_agent_screen::field_empty(agent, &screen) };
+    empty.then_some(screen)
 }
 
 /// A change: shell `.0` now runs `.1` (or no agent).
@@ -131,7 +166,7 @@ impl Watcher {
                     let (Some(term), Some(shared)) = (w.term.upgrade(), w.shared.upgrade()) else { continue };
                     let (mut print, mut ask) = (None, None);
                     let now = shared.foreground().filter(|&p| Some(p) != shared.shell()).and_then(which).map(|agent| {
-                        let text = screen_text(&term.lock());
+                        let text = screen_text(agent, &term.lock());
                         print = Some(fingerprint(&text));
                         let state = classify(agent, &text);
                         // (Only on a question: nothing more read otherwise.)

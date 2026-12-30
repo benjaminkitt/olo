@@ -2,17 +2,22 @@
 //! host, and what the Olo desktop runs there to follow it. It finds
 //! the service's socket (starting the service where none answers),
 //! sends one request and prints the answer as the command's own output
-//! and status. No Rex client, no desktop: a socket of this account's.
+//! and status. A reference with a host name goes through the connected
+//! desktop so that only that host can receive it.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::os::fd::{AsFd as _, AsRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use olo_rex_link::agents::wire::{PROTO, Paths, Request, Response, server_socket};
+pub(super) mod bridge;
+
+use olo_rex_link::agents::AgentTell;
+use olo_rex_link::agents::wire::{PROTO, Paths, Request, Response, WATCH_HELLO_WITHIN, WATCH_RECEIVED, WATCH_RELAY, WATCH_REPLY_MAX, WATCH_REQUEST_MAX, WatchDelivery, server_socket};
 use serde_json::{Value, json};
 
-const USAGE: &str = "usage: olo agent <start|run|list|status|read|watch|send|tell|approve|mind|escalate|stop|prune|focus> [ARGS…]\n\nA message to any agent on this host, by the reference Copy Reference gives in Olo Rex Client's Activity:\n  olo agent tell 'rex-agent://HOST/block:ID?name=NAME' \"TEXT\"   (or --file PATH; --wait SECS; --json)";
+const USAGE: &str = "usage: olo agent <start|run|list|status|read|watch|send|tell|targets|approve|mind|escalate|stop|prune|focus> [ARGS…]\n\nList connected hosts, sessions and agent references with olo agent targets [--json].\nSend a message by a reference from Rex Activity or by block:ID on this server:\n  olo agent tell 'rex-agent://HOST/block:ID?name=NAME' \"TEXT\"   (or --file PATH; --wait SECS; --json)";
 
 /// 69: what can't be done from here (no Rex server, no service); 75:
 /// try again (the service ended while it answered).
@@ -39,7 +44,13 @@ pub fn run(mut args: Vec<String>) -> i32 {
     match sub.as_str() {
         // (What this build's service speaks: asked by `olo` before it relies on one.)
         "--protocol" | "protocol" => {
-            println!("{PROTO}");
+            if rest.first().is_some_and(|s| s == "tell") {
+                println!("routed-tell");
+            } else if rest.first().is_some_and(|s| s == WATCH_RELAY) {
+                println!("{WATCH_RELAY}");
+            } else {
+                println!("{PROTO}");
+            }
             return 0;
         }
         "-h" | "--help" | "help" => {
@@ -83,37 +94,14 @@ pub fn run(mut args: Vec<String>) -> i32 {
         // (`--escalations`: each escalation too, a line of its own beside the
         // frames, `wire::Told`. A helper of before passes the word over.)
         "follow" => follow(&server, &paths, rest.iter().any(|a| a == "--escalations"), rest.iter().any(|a| a == "--tabs")),
-        "request" => {
-            // The desktop's: one request as JSON on the input, its answer as JSON.
-            let mut text = String::new();
-            let _ = std::io::stdin().read_to_string(&mut text);
-            let Ok(mut req) = serde_json::from_str::<Request>(text.trim()) else {
-                println!("{}", json!({ "ok": false, "stderr": "olo agent: a request that isn't one\n", "code": 2 }));
-                return 2;
-            };
-            req.proto = PROTO;
-            // (Asked through the desktop: answered as such askings were
-            // before `Request::caps`, standing prompts caught up; and a
-            // delivery kept until this helper has read it whole.)
-            for cap in caps() {
-                if !req.caps.contains(&cap) {
-                    req.caps.push(cap);
-                }
-            }
-            // (Its receipt given only once the answer is on this helper's
-            // output, flushed: given as it was read, an answer this helper
-            // never passed on was taken to have reached the desktop, and
-            // its standing prompt was never told again. Astra, round 1.)
-            let (answer, receipt) = ask_held(&server, &paths, &req, retriable(&req.op));
-            let line = serde_json::to_string(&answer).unwrap_or_default() + "\n";
-            let mut out = std::io::stdout().lock();
-            if out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_ok()
-                && let Some(receipt) = receipt
-            {
-                receipt.give();
-            }
-            0
+        "request" if rest == [WATCH_RELAY] => {
+            // Use unbuffered descriptors. Each wait on the desktop
+            // has its own deadline, including a partial receipt line.
+            let (Ok(input), Ok(output)) = (std::io::stdin().as_fd().try_clone_to_owned(), std::io::stdout().as_fd().try_clone_to_owned()) else { return UNAVAILABLE };
+            let result = watch_proxy(std::fs::File::from(input), std::fs::File::from(output), |req| ask_held(&server, &paths, req, false));
+            if result.is_some() { 0 } else { UNAVAILABLE }
         }
+        "request" => plain_request(std::io::stdin().lock(), std::io::stdout().lock(), |req| ask_held(&server, &paths, req, retriable(&req.op))),
         "adopt" => {
             let mut text = String::new();
             let _ = std::io::stdin().read_to_string(&mut text);
@@ -177,6 +165,21 @@ pub fn run(mut args: Vec<String>) -> i32 {
             let env = |name: &str| std::env::var(name).unwrap_or_default();
             let cwd = Some(env("PWD")).filter(|p| p.starts_with('/')).or_else(|| std::env::current_dir().ok().map(|p| p.display().to_string())).unwrap_or_default();
             let req = Request { proto: PROTO, op: sub.clone(), args, obj: None, cwd, block: env("REX_BLOCK"), session: env("REX_SESSION"), inherit: inherited(), caps: caps(), ..Default::default() };
+            if sub == "targets" {
+                if !req.args.is_empty() && !matches!(req.args.as_slice(), [flag] if flag == "--json") {
+                    return print_answer(Response::err("targets", "usage: olo agent targets [--json]", 2));
+                }
+                return print_answer(bridge::perform(&server, &req, "olo.targets", json!({"json": !req.args.is_empty()})));
+            }
+            if matches!(sub.as_str(), "tell" | "message") {
+                let message = match AgentTell::parse(&req.args) {
+                    Ok(message) => message,
+                    Err(why) => return print_answer(Response::err("tell", why, 2)),
+                };
+                if message.target.host.is_some() {
+                    return print_answer(bridge::perform(&server, &req, "olo.tell", json!(message)));
+                }
+            }
             // Two commands are several askings, made here: one agent for
             // one prompt, start to finish; and a watch that goes on.
             let asked = |op: &str, args: Vec<String>| ask(&server, &paths, &Request { op: op.to_owned(), args, ..req.clone() }, retriable(op));
@@ -192,8 +195,7 @@ pub fn run(mut args: Vec<String>) -> i32 {
             let has_wait_flag = req.args.iter().take_while(|a| a.as_str() != "--").any(|a| a == "--wait");
             match sub.as_str() {
                 "run" => one_shot(req.args.clone(), &asked, &asked_turn_watch),
-                "send" if req.args.first().is_some_and(|a| a == "--all-errored") => send_to_all_errored(req.args[1..].to_vec(), &asked),
-                "send" if has_wait_flag => send_and_wait(req.args.clone(), &asked_send_wait, &asked, &asked_turn_watch),
+                "send" if !bulk && has_wait_flag => send_and_wait(req.args.clone(), &asked_send_wait, &asked, &asked_turn_watch),
                 "watch" | "wait" if req.args.iter().any(|a| a == "--follow") => follow_watch(req.args.clone(), &asked, &asked_watch),
                 _ => {
                     let (answer, receipt) = ask_held(&server, &paths, &req, retriable(&sub));
@@ -202,121 +204,6 @@ pub fn run(mut args: Vec<String>) -> i32 {
             }
         }
     }
-}
-
-/// `olo agent send --all-errored TEXT… [--enter] [--json]`: the same
-/// message to every child of the asking tab whose turn ended in an error
-/// and that still runs, each as `send NAME …` would send it (the ShiftUp
-/// lead's item 49, 2026-11-27, after an outage ended every child's turn
-/// at once: "one command that says 'continue' to every child of mine
-/// that ended that way"). Says which it sent to and how each went; 0
-/// where all went (or none had failed), 1 where any didn't.
-fn send_to_all_errored(rest: Vec<String>, asked: &dyn Fn(&str, Vec<String>) -> Response) -> i32 {
-    // What to send, and how: a message and `--enter`, `--paste`,
-    // `--json`, nothing else (not `--ctrl=c`, not a file made into
-    // text on the way here); after `--` everything is the message.
-    let (mut text, mut flags, mut as_json, mut literal) = (Vec::new(), Vec::new(), false, false);
-    for word in &rest {
-        match word.as_str() {
-            _ if literal => text.push(word.clone()),
-            "--" => literal = true,
-            "--json" => as_json = true,
-            "--enter" | "--paste" => flags.push(word.clone()),
-            other if other.starts_with('-') => {
-                eprintln!("olo agent send --all-errored: only a message, with --enter, --paste, --json (not `{other}`): each child is watched as any other");
-                return 2;
-            }
-            _ => text.push(word.clone()),
-        }
-    }
-    let text = text.join(" ");
-    // (As it would be typed: a message of control bytes alone is none,
-    // and its `--enter` would be a bare Return to every child.)
-    if olo_rex_link::agents::spec::sanitize_paste_text(&text).trim().is_empty() {
-        eprintln!("usage: olo agent send --all-errored TEXT… [--enter] [--paste] [--json]: what to send is missing");
-        return 2;
-    }
-    // (Submitted, each is seen to be taken before it is said to be.)
-    let submits = flags.iter().any(|f| f == "--enter");
-    if submits {
-        flags.push("--verify".into());
-    }
-    // From a tab's own pane: whose children they are is that tab's to
-    // say, never the tab that happens to be in front.
-    if std::env::var("REX_BLOCK").map_or(true, |b| b.trim().is_empty()) {
-        eprintln!("olo agent send --all-errored: only from a tab's own pane (REX_BLOCK): whose children they are must be certain");
-        return 2;
-    }
-    let listed = asked("list", vec!["--json".into()]);
-    if !listed.ok {
-        return print_answer(listed);
-    }
-    // (And the pane must be one the service knows: for one it doesn't, a
-    // pane closed since, it answers for the tab in front, which may be
-    // another lead's. The confirming review.)
-    if listed.data["parent_certain"] != true {
-        eprintln!("olo agent send --all-errored: the agents service doesn't know this pane (REX_BLOCK), so whose children these are isn't certain: nothing sent");
-        return 2;
-    }
-    // The asking tab's own children: its direct ones, and those minded
-    // for it under a minder of its own; not a child's children (theirs
-    // to look after), and no minder.
-    let rows: Vec<&Value> = listed.data["subagents"].as_array().into_iter().flatten().collect();
-    let depth = |c: &Value| c["depth"].as_u64().unwrap_or(0);
-    let is_minder = |c: &Value| c["shared_minder"] == true || !c["minds"].is_null();
-    let my_minders: Vec<&str> = rows.iter().filter(|c| depth(c) == 1 && is_minder(c)).filter_map(|c| c["id"].as_str()).collect();
-    let mine = |c: &&&Value| !is_minder(c) && (depth(c) == 1 || (depth(c) == 2 && c["minded_by"].as_str().is_some_and(|m| my_minders.contains(&m))));
-    let failed: Vec<(String, String)> =
-        rows.iter().filter(mine).filter(|c| c["state"] == "error").filter_map(|c| Some((c["id"].as_str()?.to_owned(), c["name"].as_str().unwrap_or_default().to_owned()))).collect();
-    let mut sent = Vec::new();
-    let mut all_went = true;
-    for (id, name) in failed {
-        // (As it stands now: one that has gone on meanwhile, by itself or
-        // by somebody's hand, is not told to go on in the middle of it.)
-        let now = asked("status", vec![id.clone(), "--json".into()]);
-        // (A check that failed is not a child that recovered.)
-        if !now.ok {
-            all_went = false;
-            sent.push(json!({ "id": id, "name": name, "ok": false, "error": format!("its state couldn't be read ({}): not sent", now.stderr.trim()) }));
-            continue;
-        }
-        if now.data["state"] != "error" {
-            sent.push(json!({ "id": id, "name": name, "ok": true, "skipped": "no longer at an error", "state": now.data["state"] }));
-            continue;
-        }
-        let was = now.data["error"].as_str().or(now.data["summary"].as_str()).map(str::to_owned);
-        let mut args = vec![id.clone()];
-        args.extend(flags.iter().cloned());
-        args.extend(["--json".to_owned(), "--".to_owned(), text.clone()]);
-        let answer = asked("send", args);
-        // (Sent, and taken: text left in its field unsubmitted is not, and
-        // an answer that doesn't say is not a yes.)
-        let went = answer.ok && if submits { answer.data["delivered"] == true } else { answer.data["delivered"] != false };
-        all_went &= went;
-        sent.push(json!({
-            "id": id, "name": name, "was": was, "error_kind": now.data["error_kind"], "error_status": now.data["error_status"],
-            "ok": went, "delivered": answer.data["delivered"], "submitted": submits, "cursor": answer.data["cursor"],
-            "error": (!went).then(|| if answer.ok { "sent, and not seen to be taken: look at it".to_owned() } else { answer.stderr.trim().to_owned() }),
-        }));
-    }
-    let told = sent.iter().filter(|one| one["skipped"].is_null() && one["ok"] == true).count();
-    if as_json {
-        println!("{}", json!({ "ok": all_went, "count": told, "sent": sent }));
-    } else if sent.is_empty() {
-        println!("no child of this tab stands at an error");
-    } else {
-        for one in &sent {
-            let who = one["name"].as_str().filter(|n| !n.is_empty()).or(one["id"].as_str()).unwrap_or_default();
-            match (one["skipped"].as_str(), one["error"].as_str()) {
-                (Some(why), _) => println!("{who}: {why}"),
-                (None, Some(why)) => println!("{who}: not sent ({why})"),
-                (None, None) if one["submitted"] == false => println!("{who}: typed into its field, not submitted (no --enter)"),
-                (None, None) => println!("{who}: sent"),
-            }
-        }
-    }
-    let _ = std::io::stdout().flush();
-    i32::from(!all_went)
 }
 
 pub const RUN_USAGE: &str = "usage: olo agent run <claude|codex|agy> --model MODEL --effort EFFORT (--prompt TEXT | --prompt-file FILE) [--name NAME] [--out FILE] [--keep-tab] [--timeout SECS] [--json] [what `olo agent start` takes: --cwd, --trust, --env, --minder … --rules …]\n\nOne agent for one prompt: starts it, waits for the prompt's own turn to end, prints its whole last message (and writes it to --out), and stops its tab (unless --keep-tab).\nStatus: 0 its turn ended; 1 it failed or exited before that; 3 it stands on a question or asks leave (its tab is kept: answer it, or look); 124 --timeout passed (its tab is kept).";
@@ -922,7 +809,13 @@ fn with_files(sub: &str, args: Vec<String>) -> Result<Vec<String>, Refused> {
                 arg.strip_prefix(flag).and_then(|rest| rest.strip_prefix('=')).map(str::to_owned)
             };
             let Some(path) = path else { continue };
-            let body = std::fs::read(&path).map_err(|e| Refused(format!("couldn't read {what} file {path}: {e}"), 1))?;
+            let body = if *what == "tell" {
+                let mut bytes = Vec::new();
+                std::fs::File::open(&path).and_then(|file| file.take(AgentTell::LIMIT as u64 + 1).read_to_end(&mut bytes)).map_err(|e| Refused(format!("couldn't read tell file {path}: {e}"), 1))?;
+                bytes
+            } else {
+                std::fs::read(&path).map_err(|e| Refused(format!("couldn't read {what} file {path}: {e}"), 1))?
+            };
             out.extend(before.iter().map(|s| (*s).to_owned()));
             out.push(String::from_utf8_lossy(&body).into_owned());
             out.extend(after.iter().map(|s| (*s).to_owned()));
@@ -952,6 +845,123 @@ fn print_held(answer: Response, receipt: Option<Receipt>) -> i32 {
     print_answer(Response { stdout: String::new(), ..answer })
 }
 
+/// Earlier desktops close their input after a single JSON request.
+/// They have no return channel for receipts.
+fn plain_request(mut input: impl std::io::Read, mut out: impl std::io::Write, ask: impl FnOnce(&Request) -> (Response, Option<Receipt>)) -> i32 {
+    let mut text = String::new();
+    let _ = input.read_to_string(&mut text);
+    let Ok(mut req) = serde_json::from_str::<Request>(text.trim()) else {
+        let _ = writeln!(out, "{}", json!({ "ok": false, "stderr": "olo agent: a request that isn't one\n", "code": 2 }));
+        return 2;
+    };
+    req.proto = PROTO;
+    for cap in caps() {
+        if !req.caps.contains(&cap) {
+            req.caps.push(cap);
+        }
+    }
+    let (answer, receipt) = ask(&req);
+    let line = serde_json::to_string(&answer).unwrap_or_default() + "\n";
+    if out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_ok()
+        && let Some(receipt) = receipt
+    {
+        receipt.give();
+    }
+    0
+}
+
+fn ready(fd: i32, events: i16, by: Instant) -> Option<()> {
+    let mut item = libc::pollfd { fd, events, revents: 0 };
+    loop {
+        let left = by.checked_duration_since(Instant::now())?;
+        let ms = left.as_millis().clamp(1, i32::MAX as u128) as i32;
+        // SAFETY: the caller still owns this descriptor. Poll writes
+        // the returned flags into the one entry supplied here.
+        let n = unsafe { libc::poll(&mut item, 1, ms) };
+        if n >= 0 {
+            return (n == 1 && item.revents & events != 0).then_some(());
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return None;
+        }
+    }
+}
+
+fn desktop_line(input: &mut (impl std::io::Read + AsRawFd), limit: usize, by: Instant) -> Option<Vec<u8>> {
+    let mut line = Vec::new();
+    let mut buf = [0; 8192];
+    while line.len() < limit {
+        ready(input.as_raw_fd(), libc::POLLIN, by)?;
+        let room = (limit - line.len()).min(buf.len());
+        let n = input.read(&mut buf[..room]).ok()?;
+        if n == 0 {
+            break;
+        }
+        line.extend_from_slice(&buf[..n]);
+        if buf[..n].contains(&b'\n') {
+            return (line.iter().position(|&b| b == b'\n') == Some(line.len() - 1)).then_some(line);
+        }
+    }
+    None
+}
+
+fn desktop_write(out: &mut (impl std::io::Write + AsRawFd), mut bytes: &[u8], by: Instant) -> Option<()> {
+    while !bytes.is_empty() {
+        ready(out.as_raw_fd(), libc::POLLOUT, by)?;
+        // A writable pipe has room for an atomic write. A full answer
+        // may be much larger, so check the deadline between chunks.
+        let n = out.write(&bytes[..bytes.len().min(libc::PIPE_BUF)]).ok()?;
+        if n == 0 {
+            return None;
+        }
+        bytes = &bytes[n..];
+    }
+    out.flush().ok()
+}
+
+fn watch_proxy(mut input: impl std::io::Read + AsRawFd, mut output: impl std::io::Write + AsRawFd, ask: impl FnOnce(&Request) -> (Response, Option<Receipt>)) -> Option<()> {
+    let by = Instant::now() + WATCH_HELLO_WITHIN;
+    let request = desktop_line(&mut input, WATCH_REQUEST_MAX, by)?;
+    let json = request.strip_prefix(WATCH_RELAY.as_bytes())?.strip_prefix(b" ")?;
+    let mut req: Request = serde_json::from_slice(json).ok()?;
+    if !matches!(req.op.as_str(), "watch" | "wait") {
+        return None;
+    }
+    req.proto = PROTO;
+    req.caps = caps();
+    desktop_write(&mut output, format!("{WATCH_RELAY}\n").as_bytes(), by)?;
+    let (answer, receipt) = ask(&req);
+    // The service allows five seconds for a held reply. Give back
+    // its token only after the desktop has read and parsed the line.
+    let by = Instant::now() + Duration::from_secs(4);
+    let mut bytes = serde_json::to_vec(&WatchDelivery { held: receipt.is_some(), answer }).ok()?;
+    bytes.push(b'\n');
+    if bytes.len() > WATCH_REPLY_MAX {
+        return None;
+    }
+    desktop_write(&mut output, &bytes, by)?;
+    if let Some(receipt) = receipt {
+        if desktop_line(&mut input, WATCH_RECEIVED.len() + 1, by)? != WATCH_RECEIVED {
+            return None;
+        }
+        receipt.give();
+    }
+    Some(())
+}
+
+#[cfg(test)]
+pub(super) fn forward_watch_on(stream: UnixStream, desktop: UnixStream) {
+    let limit = Duration::from_secs(3);
+    desktop.set_write_timeout(Some(limit)).unwrap();
+    desktop.set_read_timeout(Some(limit)).unwrap();
+    stream.set_write_timeout(Some(limit)).unwrap();
+    let _ = watch_proxy(desktop.try_clone().unwrap(), desktop, |req| match exchange_within(stream, req, limit) {
+        Asked::Held(answer, receipt) => (answer, Some(receipt)),
+        Asked::Answer(answer) => (answer, None),
+        _ => panic!("private service never answered the watch"),
+    });
+}
+
 fn print_answer(answer: Response) -> i32 {
     let _ = std::io::stdout().write_all(answer.stdout.as_bytes());
     let _ = std::io::stdout().flush();
@@ -977,6 +987,7 @@ struct Receipt {
 
 impl Receipt {
     fn give(mut self) {
+        let _ = self.stream.set_write_timeout(Some(WATCH_HELLO_WITHIN));
         if self.stream.write_all(format!("{} {}\n", olo_rex_link::agents::wire::RECEIPT_ACK, self.token).as_bytes()).is_ok() {
             let _ = self.stream.flush();
             // Wait (bounded) for the service to finish persisting the watermark
@@ -1037,9 +1048,30 @@ fn answer_within(req: &Request) -> Duration {
     Duration::from_secs(named.unwrap_or(600).min(3600) + 30)
 }
 
-fn exchange_within(mut stream: UnixStream, req: &Request, within: Duration) -> Asked {
-    let Ok(mut line) = serde_json::to_string(req) else { return Asked::NotTaken };
+fn exchange_within(stream: UnixStream, req: &Request, within: Duration) -> Asked {
+    exchange_from(stream, req, within, option_env!("OLO_RELEASE_TAG"))
+}
+
+/// Stamp both ordinary requests and follow subscriptions here, after
+/// decoding any request forwarded by the desktop. The borrowed request
+/// can contain several MiB of prompt text.
+fn service_line(req: &Request, release: Option<&str>) -> serde_json::Result<String> {
+    #[derive(serde::Serialize)]
+    struct Outgoing<'a> {
+        #[serde(flatten)]
+        request: &'a Request,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        release_tag: Option<&'a str>,
+    }
+    serde_json::to_string(&Outgoing { request: req, release_tag: release })
+}
+
+fn exchange_from(mut stream: UnixStream, req: &Request, within: Duration, release: Option<&str>) -> Asked {
+    let Ok(mut line) = service_line(req, release) else { return Asked::NotTaken };
     line.push('\n');
+    if matches!(req.op.as_str(), "watch" | "wait") && stream.set_write_timeout(Some(within.min(WATCH_HELLO_WITHIN))).is_err() {
+        return Asked::NotTaken;
+    }
     if stream.write_all(line.as_bytes()).is_err() {
         return Asked::NotTaken;
     }
@@ -1047,7 +1079,8 @@ fn exchange_within(mut stream: UnixStream, req: &Request, within: Duration) -> A
     let late = |e: &std::io::Error| matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
     let mut lines = BufReader::new(stream);
     let mut taken = String::new();
-    match lines.read_line(&mut taken) {
+    let limit = if matches!(req.op.as_str(), "watch" | "wait") { WATCH_REPLY_MAX as u64 } else { u64::MAX };
+    match (&mut lines).take(limit).read_line(&mut taken) {
         Ok(0) => return Asked::NotTaken,
         Ok(_) => {}
         Err(e) if late(&e) => return Asked::Late(within.as_secs()),
@@ -1056,7 +1089,7 @@ fn exchange_within(mut stream: UnixStream, req: &Request, within: Duration) -> A
     let mut answer = String::new();
     // (A service from before the mark answers at once.)
     let said = if taken.trim().is_empty() {
-        match lines.read_line(&mut answer) {
+        match (&mut lines).take(limit).read_line(&mut answer) {
             Ok(_) => answer.as_str(),
             Err(e) if late(&e) => return Asked::Late(within.as_secs()),
             Err(_) => "",
@@ -1064,7 +1097,17 @@ fn exchange_within(mut stream: UnixStream, req: &Request, within: Duration) -> A
     } else {
         taken.as_str()
     };
+    if said.len() as u64 == limit && !said.ends_with('\n') {
+        return Asked::Lost;
+    }
     match serde_json::from_str::<Response>(said.trim()) {
+        Ok(answer)
+            if req.op == "adopt"
+                && answer.ok
+                && (answer.code != 0 || !said.ends_with('\n') || !req.obj.as_ref().is_some_and(|batch| olo_rex_link::agents::SubagentRegistry::adoption_confirmed(batch, &answer.data))) =>
+        {
+            Asked::Answer(Response::err("adopt", "the host did not confirm saving every child. Keep the local records and retry after the service updates.", 69))
+        }
         Ok(mut answer) => match answer.data["receipt"].as_u64() {
             // (A delivery the service keeps for this asker until it is
             // known to have arrived, its line not ended: not known to be
@@ -1480,7 +1523,7 @@ fn follow(server: &Path, paths: &Paths, escalations: bool, tabs: bool) -> i32 {
         caps.push(olo_rex_link::agents::wire::CAP_TABS.to_owned());
     }
     let req = Request { proto: PROTO, op: "follow".into(), block: env("REX_BLOCK"), session: env("REX_SESSION"), caps, ..Default::default() };
-    let Ok(mut line) = serde_json::to_string(&req) else { return 1 };
+    let Ok(mut line) = service_line(&req, option_env!("OLO_RELEASE_TAG")) else { return 1 };
     line.push('\n');
     for _ in 0..6 {
         let (stream, sock_id, peer) = match connected(server, paths) {
@@ -1555,6 +1598,92 @@ fn follow(server: &Path, paths: &Paths, escalations: bool, tabs: bool) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_watch_with_an_older_desktop_or_service_keeps_its_original_reply() {
+        use std::net::Shutdown;
+
+        let request = r#"{"proto":1,"op":"watch","args":["worker"]}"#;
+        let payload = json!({"id":"sa-w","event":"approval","cursor":7});
+        let answer = || Response::ok(String::new(), payload.clone());
+        let mut plain = Vec::new();
+        let (held, mut witness) = UnixStream::pair().unwrap();
+        witness.shutdown(Shutdown::Write).unwrap();
+        witness.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let status = plain_request(request.as_bytes(), &mut plain, |_| (answer(), Some(Receipt { stream: held, token: 17 })));
+        assert_eq!(status, 0);
+        assert_eq!(serde_json::from_slice::<Response>(&plain).unwrap().data, payload);
+        let mut received = String::new();
+        witness.read_to_string(&mut received).unwrap();
+        assert_eq!(received, "ack 17\n");
+
+        let marked = format!("{WATCH_RELAY} {request}\n");
+        assert_eq!(plain_request(marked.as_bytes(), Vec::new(), |_| panic!("a plain helper submitted a framed watch")), 2);
+        let (mut older, stream) = UnixStream::pair().unwrap();
+        writeln!(older, "{}", serde_json::to_string(&answer()).unwrap()).unwrap();
+        let (mut desktop, helper) = UnixStream::pair().unwrap();
+        desktop.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        desktop.write_all(marked.as_bytes()).unwrap();
+        desktop.shutdown(Shutdown::Write).unwrap();
+        forward_watch_on(stream, helper);
+        let mut response = String::new();
+        desktop.read_to_string(&mut response).unwrap();
+        let delivery: WatchDelivery = serde_json::from_str(response.strip_prefix(&format!("{WATCH_RELAY}\n")).unwrap()).unwrap();
+        assert!(!delivery.held);
+        assert_eq!(delivery.answer.data, payload);
+    }
+
+    #[test]
+    fn the_watch_relay_rejects_other_actions_and_an_incomplete_receipt() {
+        use std::net::Shutdown;
+
+        for op in ["send", "wait"] {
+            let (mut desktop, pipe) = UnixStream::pair().unwrap();
+            let (held, mut witness) = UnixStream::pair().unwrap();
+            witness.shutdown(Shutdown::Write).unwrap();
+            witness.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            writeln!(desktop, "{WATCH_RELAY} {}", json!({"proto":1,"op":op})).unwrap();
+            let forwarded = watch_proxy(pipe.try_clone().unwrap(), pipe, |_| {
+                assert_eq!(op, "wait");
+                desktop.write_all(b"received").unwrap();
+                desktop.shutdown(Shutdown::Write).unwrap();
+                (Response::ok(String::new(), json!({"id":"sa-w","event":"done","cursor":8})), Some(Receipt { stream: held, token: 8 }))
+            });
+            assert!(forwarded.is_none());
+            let mut received = Vec::new();
+            witness.read_to_end(&mut received).unwrap();
+            assert!(received.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_forwarded_request_carries_the_running_helpers_release() {
+        let req: Request = serde_json::from_value(json!({"op":"ping","proto":PROTO,"release_tag":"v2099.12.31"})).unwrap();
+        for release in [Some("v2026.12.29.10"), None] {
+            let (ours, mut peer) = UnixStream::pair().unwrap();
+            writeln!(peer, "\n{}", serde_json::to_string(&Response::ok(String::new(), json!({}))).unwrap()).unwrap();
+            assert!(matches!(exchange_from(ours, &req, Duration::from_secs(2), release), Asked::Answer(_)));
+            let mut line = String::new();
+            BufReader::new(peer).read_line(&mut line).unwrap();
+            let sent: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(sent["release_tag"].as_str(), release);
+        }
+    }
+
+    #[test]
+    fn an_adoption_needs_a_durable_reply_even_for_duplicates() {
+        let req = Request { op: "adopt".into(), obj: Some(json!({"agents": [{"id": "sa-old"}]})), ..Default::default() };
+        for (data, accepted) in
+            [(json!({"ok": true, "adopted": 0}), false), (json!({"ok": true, "adopted": 0, "durable_ids": ["sa-other"]}), false), (json!({"ok": true, "adopted": 0, "durable_ids": ["sa-old"]}), true)]
+        {
+            let (ours, mut peer) = UnixStream::pair().unwrap();
+            let reply = Response::ok("Took over 0 child record(s).\n".into(), data);
+            writeln!(peer, "\n{}", serde_json::to_string(&reply).unwrap()).unwrap();
+            let Asked::Answer(answer) = exchange_within(ours, &req, Duration::from_secs(2)) else { panic!("expected a reply") };
+            assert_eq!(answer.ok, accepted, "{answer:?}");
+            assert_eq!(answer.stdout.contains("Took over"), accepted);
+        }
+    }
 
     /// The held build is started through the very file that was checked: a
     /// file put over its name after the look is never the one started

@@ -107,7 +107,7 @@ struct Reservation {
 }
 
 fn running(cancel: &AtomicBool) -> Result<()> {
-    ensure!(!cancel.load(Ordering::Acquire), "The new app request was cancelled.");
+    ensure!(!cancel.load(Ordering::Acquire), "The new app request was canceled.");
     Ok(())
 }
 

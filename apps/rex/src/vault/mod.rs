@@ -181,7 +181,7 @@ impl Failure {
             Self::Vault(Missing | Conflict) => "The selection changed. Review it and try again.",
             Self::Vault(Duplicate) => "That entry is already in the vault.",
             Self::Vault(Linked) => "Edit this entry in Passwords.",
-            Self::Vault(Cancelled) => "Cancelled",
+            Self::Vault(Cancelled) => "Canceled",
             Self::Vault(Denied) | Self::Refused => "The vault refused this request.",
             Self::Vault(Unavailable) => "Couldn’t open or save the vault.",
             Self::Vault(Corrupt) => "Couldn’t verify the encrypted vault.",

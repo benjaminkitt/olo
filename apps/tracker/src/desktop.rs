@@ -274,6 +274,8 @@ fn refresh_launchers(launchers: &mut HashMap<PathBuf, Entry>, items: &mut [Item]
 
 /// What the desktop is told: by the app, by itself later.
 pub enum DesktopMsg {
+    /// The first listing, taken after watch registration.
+    First(Box<FirstListing>),
     /// Changes seen on disk.
     Changed(Arc<Vec<watch::Change>>),
     Reload,
@@ -305,6 +307,7 @@ pub enum DesktopMsg {
 pub struct Desktop {
     /// The app's number for this window.
     id: u64,
+    opening: Option<Opening>,
     items: Vec<Item>,
     /// Trash starts in the bottom right and can be dragged elsewhere.
     trash: Item,
@@ -683,20 +686,52 @@ fn desktop_selection<'a>(visible: impl Iterator<Item = &'a PathBuf>, selected: &
     indices
 }
 
+struct Opening {
+    selected: Vec<PathBuf>,
+    pending: Vec<DesktopMsg>,
+}
+
+struct Listing {
+    fixed: Vec<Item>,
+    files: Option<Vec<Entry>>,
+    trash: Item,
+}
+
+impl Listing {
+    fn read() -> Self {
+        let mut fixed = Vec::new();
+        for (label, path, icon) in fs::volumes() {
+            if let Some(entry) = fs::entry(&path) {
+                fixed.push(Item { entry, label, icon: icon.into() });
+            }
+        }
+        if let Some(entry) = fs::entry(&fs::home()) {
+            fixed.push(Item { entry, label: "Home".into(), icon: "home".into() });
+        }
+        Self { fixed, files: fs::list_quick(&desktop_dir(), false).ok(), trash: trash_item() }
+    }
+}
+
+pub struct FirstListing(Places, Listing);
+
+pub fn first_listing() -> DesktopMsg {
+    let _ = std::fs::create_dir_all(desktop_dir());
+    DesktopMsg::First(Box::new(FirstListing(Places::load(), Listing::read())))
+}
+
 impl Desktop {
     pub fn new(id: u64, selected: Vec<PathBuf>, cx: &mut Cx<Self>) -> Self {
-        // Made up front so it can be watched from the start.
-        let _ = std::fs::create_dir_all(desktop_dir());
-        let mut d = Desktop {
+        Desktop {
             id,
+            opening: Some(Opening { selected, pending: Vec::new() }),
             items: Vec::new(),
-            trash: trash_item(),
+            trash: trash_icon(None, "trash-empty"),
             selected: BTreeSet::new(),
             waiting: BTreeSet::new(),
             band: None,
             editing: None,
             focus_after_edit: false,
-            places: Places::load(),
+            places: Places::default(),
             pending_drops: HashMap::new(),
             screen: Bounds::default(),
             laid_deskbar: None,
@@ -714,25 +749,16 @@ impl Desktop {
             launchers: HashMap::new(),
             launcher_generation: olo_xdg::experimental::generation(),
             reading: BTreeSet::new(),
-        };
-        d.reload();
-        d.places.recover_names(d.items.iter().map(|it| &it.entry.path).chain(&d.reading));
-        d.select_paths(&selected);
-        d
+        }
     }
 
     pub fn reload(&mut self) {
+        self.listed(Listing::read());
+    }
+
+    fn listed(&mut self, Listing { fixed: mut items, files, trash }: Listing) {
         let selected = self.selected_paths();
-        let mut items = Vec::new();
-        for (label, path, icon) in fs::volumes() {
-            if let Some(entry) = fs::entry(&path) {
-                items.push(Item { entry, label, icon: icon.into() });
-            }
-        }
-        if let Some(entry) = fs::entry(&fs::home()) {
-            items.push(Item { entry, label: "Home".into(), icon: "home".into() });
-        }
-        if let Ok(list) = fs::list_quick(&desktop_dir(), false) {
+        if let Some(list) = files {
             let mut unread = Vec::new();
             let present: std::collections::HashSet<_> = list.iter().map(|e| &e.path).collect();
             self.launchers.retain(|p, _| present.contains(p));
@@ -756,7 +782,7 @@ impl Desktop {
             }
         }
         self.items = items;
-        self.trash = trash_item();
+        self.trash = trash;
         self.items_changed(&selected);
     }
 
@@ -988,6 +1014,9 @@ impl Desktop {
     }
 
     pub fn selected_paths(&self) -> Vec<PathBuf> {
+        if let Some(opening) = &self.opening {
+            return opening.selected.clone();
+        }
         self.selected_entries().into_iter().map(|e| e.path).collect()
     }
 
@@ -1324,7 +1353,7 @@ impl Desktop {
     /// Clean Up, as Tracker's does.
     fn menu(&self, hit: Option<usize>, shift: bool) -> Menu {
         match hit {
-            Some(i) if i == self.items.len() => Menu::new("").item("Open", "open").key("o").item("Empty Trash", "empty-trash").enabled(!fs::trash_is_empty()),
+            Some(i) if i == self.items.len() => Menu::new("").item("Open", "open").key("o").item("Empty Trash", "empty-trash").enabled(olo_kit::tracker::can_empty_trash() && !fs::trash_is_empty()),
             Some(i) => {
                 let mut m = launchers::action_items(Menu::new("").item("Open", "open").key("o"), &self.selected_entries());
                 // A running app of ours can open another window.
@@ -1605,7 +1634,30 @@ impl View for Desktop {
     type Message = DesktopMsg;
 
     fn message(&mut self, message: DesktopMsg, cx: &mut Cx<Self>) {
+        if let Some(opening) = &mut self.opening
+            && !matches!(message, DesktopMsg::First(_))
+        {
+            match message {
+                DesktopMsg::Select(paths) => opening.selected = paths,
+                // The watch thread sends the listing before it reads
+                // any changes that came during or after that listing.
+                DesktopMsg::Changed(_) | DesktopMsg::Refresh => {}
+                other => opening.pending.push(other),
+            }
+            return;
+        }
         match message {
+            DesktopMsg::First(first) => {
+                let Some(opening) = self.opening.take() else { return };
+                let FirstListing(places, listing) = *first;
+                self.places = places;
+                self.listed(listing);
+                self.places.recover_names(self.items.iter().map(|it| &it.entry.path).chain(&self.reading));
+                self.select_paths(&opening.selected);
+                for pending in opening.pending {
+                    self.message(pending, cx);
+                }
+            }
             DesktopMsg::Changed(changes) => {
                 if !self.apply(&changes) {
                     return;
@@ -1649,6 +1701,9 @@ impl View for Desktop {
     }
 
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        if self.opening.is_some() {
+            return false;
+        }
         Desktop::command(self, command, cx);
         true
     }
@@ -1672,7 +1727,7 @@ impl View for Desktop {
     }
 
     fn takes_drops(&self) -> bool {
-        true
+        self.opening.is_none()
     }
 
     fn drop_over(&mut self, offer: Option<&DropOffer>, at: Point<Pixels>, cx: &mut Cx<Self>) -> Option<DropAccept> {
@@ -1783,6 +1838,9 @@ impl View for Desktop {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        if self.opening.is_some() {
+            return div().size_full().into_any_element();
+        }
         let generation = olo_xdg::experimental::generation();
         if self.launcher_generation != generation {
             self.launcher_generation = generation;
@@ -1869,8 +1927,12 @@ fn trash_item() -> Item {
     let path = fs::trash_files();
     let _ = std::fs::create_dir_all(&path);
     let icon = if fs::trash_is_empty() { "trash-empty" } else { "trash-full" };
-    let entry = fs::entry(&path).unwrap_or(Entry {
-        path: path.clone(),
+    trash_icon(fs::entry(&path), icon)
+}
+
+fn trash_icon(entry: Option<Entry>, icon: &str) -> Item {
+    let entry = entry.unwrap_or_else(|| Entry {
+        path: fs::trash_files(),
         name: "Trash".into(),
         is_dir: true,
         is_link: false,
@@ -2339,8 +2401,10 @@ mod tests {
             });
         });
         prepare();
-        let window = olo_kit::open_window(WindowOptions::new("Desktop", 1280., 800.), |cx| {
+        let first = first_listing();
+        let window = olo_kit::open_window(WindowOptions::new("Desktop", 1280., 800.), move |cx| {
             let mut d = Desktop::new(1, vec![], cx);
+            d.message(first, cx);
             d.items.retain(|it| it.entry.path.parent() == Some(&desktop_dir()));
             d
         });
@@ -2368,6 +2432,84 @@ mod tests {
         let path = desktop_dir().join(name);
         std::fs::create_dir(&path).unwrap();
         arrived(fs::entry(&path).unwrap())
+    }
+
+    #[test]
+    fn desktop_and_trash_include_changes_before_their_watches_start() {
+        check_first_listing(false);
+    }
+
+    #[test]
+    fn desktop_still_opens_when_the_trash_watch_is_refused() {
+        check_first_listing(true);
+    }
+
+    fn check_first_listing(refuse_trash: bool) {
+        use std::{fs as disk, sync::mpsc};
+        let home = crate::test_dir::new("tracker-registration-");
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let root = home.path();
+            child.env_clear().env("HOME", root).env("TMPDIR", root).env("XDG_DATA_HOME", root.join("data")).env("XDG_RUNTIME_DIR", root).current_dir(root);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        olo_folder_view::set_holder(crate::holder::Tracker { hosted: false });
+        let [desk, trash] = watched();
+        disk::create_dir_all(&desk).unwrap();
+        disk::create_dir_all(&trash).unwrap();
+        disk::write(desk.join("Old.txt"), "old").unwrap();
+        let new = desk.join("Friday.txt");
+        // Hold the watch thread on an earlier registration until the
+        // desktop has drawn its first frame.
+        let marker = fs::home().join("Hold");
+        disk::create_dir(&marker).unwrap();
+        let (send, events) = mpsc::channel();
+        let (release, held) = mpsc::channel();
+        let block = marker.clone();
+        let mut watcher = watch::Watcher::new(move |batch| {
+            if !batch.iter().any(|c| matches!(c, watch::Change::Watched(_))) {
+                return;
+            }
+            let wait = batch.iter().any(|c| matches!(c, watch::Change::Watched(d) if d == &block));
+            let _ = send.send(batch);
+            if wait {
+                held.recv_timeout(GUARD).unwrap();
+            }
+        })
+        .unwrap();
+        watcher.set([marker].into());
+        events.recv_timeout(GUARD).unwrap();
+        let mut hub = crate::Hub::new(Default::default(), Some(watcher), crate::Notifier::unconnected());
+        hub.open_desktop(vec![new.clone()]);
+        let window = hub.desktop().unwrap();
+        olo_kit::lint::settle(window);
+        disk::remove_file(desk.join("Old.txt")).unwrap();
+        disk::write(&new, "Friday").unwrap();
+        if refuse_trash {
+            disk::remove_dir(&trash).unwrap();
+            // IN_ONLYDIR refuses a regular file.
+            disk::write(&trash, "not a folder").unwrap();
+        } else {
+            disk::write(trash.join("Notes"), "notes").unwrap();
+        }
+        release.send(()).unwrap();
+        let batch = events.recv_timeout(GUARD).unwrap();
+        assert!(batch.iter().any(|c| matches!(c, watch::Change::Watched(d) if d == &desk)));
+        assert_eq!(batch.iter().any(|c| matches!(c, watch::Change::Watched(d) if d == &trash)), !refuse_trash);
+        let (shown, icon, selected) = on_desktop(window, move |d, cx| {
+            d.message(DesktopMsg::Changed(batch.into()), cx);
+            let shown = d.items.iter().filter(|it| it.entry.path.parent() == Some(&desk)).map(|it| it.entry.path.clone()).collect::<Vec<_>>();
+            (shown, d.trash.icon.clone(), d.selected_paths())
+        });
+        window.close();
+        assert_eq!(shown, [new.clone()]);
+        if !refuse_trash {
+            assert_eq!(icon, "trash-full");
+        }
+        assert_eq!(selected, [new]);
     }
 
     #[test]

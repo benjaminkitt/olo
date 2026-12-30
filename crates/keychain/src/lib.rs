@@ -250,6 +250,12 @@ pub enum CliQuery {
     /// `op://` references' values, in order.
     Resolve {
         references: Vec<String>,
+        /// A local lookup can leave missing references for the connected
+        /// desktop. Only a miss gives JSON null. A local attachment gives
+        /// `{"attachment":true}` so `op read` can ask FileGet for its bytes.
+        /// Older callers expect strings or a single error for the batch.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        local_first: bool,
     },
     /// `op item create`: an item made in `vault` (else where new items
     /// go), or what it would be (`dry_run`), answered as `Item` is. Olo's

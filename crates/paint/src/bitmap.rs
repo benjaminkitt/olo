@@ -29,7 +29,7 @@ static SHARED: LazyLock<[Arc<Tile>; FILLS.len()]> = LazyLock::new(|| FILLS.map(|
 const TILE_BYTES: usize = SIDE * SIDE * 4;
 const MAX_SIDE: usize = 4096;
 pub const TOO_LARGE: &str = "Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.";
-pub const CANCELLED: &str = "Cancelled";
+pub const CANCELLED: &str = "Canceled";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Dot(pub usize, pub usize);

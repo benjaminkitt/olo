@@ -141,6 +141,7 @@ impl Pane {
                     return Err(CHANGED.into());
                 }
                 pane.permit.begin()?;
+                pane.before_input();
                 if pane.supports("input") {
                     let part = olo_rex_client::InputPart::Paste(input);
                     pane.ctrl.terminal_input(&k.session_id, &k.block_id, &[part]).await.map_err(message)?;

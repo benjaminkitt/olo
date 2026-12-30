@@ -378,9 +378,7 @@ fn nav(v: &mut Calendar, width: f32, folded: bool, cx: &mut Cx<Calendar>) -> (El
         })))
         .children(folded.then(|| {
             let at = Mode::ALL.iter().position(|mode| *mode == v.settings.mode).unwrap_or(2);
-            // (Nothing to view with no calendars yet.)
-            let any = v.loading || !v.sources.is_empty();
-            MenuField::new("calendar-mode", modes, at).name("View").width(mode_w).enabled(any).on_change(cx.msg_with(|i: &usize| Msg::Mode(Mode::ALL[(*i).min(3)]))).into_element()
+            MenuField::new("calendar-mode", modes, at).name("View").width(mode_w).enabled(v.can_view()).on_change(cx.msg_with(|i: &usize| Msg::Mode(Mode::ALL[(*i).min(3)]))).into_element()
         }));
     let title = div().w(px(title_w)).flex_shrink_0().child(StringView::new(title).size(style::LEAD_SIZE).bold(true).cut(true).height(m::CONTROL_HEIGHT).beside(style::PLAIN_SIZE));
     let status = div().flex_1().min_w_0().flex().justify_end().children(shows.then_some(said));
@@ -651,7 +649,7 @@ fn views(v: &mut Calendar, folded: bool, room: f32, cx: &mut Cx<Calendar>) -> El
     let at = Mode::ALL.iter().position(|mode| *mode == v.settings.mode).unwrap_or(2);
     let p = theme::palette();
     let e = edge(cx);
-    let content = if !v.loading && v.sources.is_empty() {
+    let content = if !v.can_view() {
         // (Folded, a window a third of a screen high or at its least: no
         // icon, so its button fits; with too little room for its detail
         // too, its line and its button, clear of the well's foot.)
@@ -683,6 +681,7 @@ fn views(v: &mut Calendar, folded: bool, room: f32, cx: &mut Cx<Calendar>) -> El
         return div().size_full().child(well(e, style::c(p.document_background), content)).into_element();
     }
     TabView::new("calendar-mode", tabs, at)
+        .enabled(v.can_view())
         .on_select(cx.msg_with(|i: &usize| Msg::Mode(Mode::ALL[(*i).min(3)])))
         .child(div().size_full().child(well(e, style::c(p.document_background), content)))
         .into_element()

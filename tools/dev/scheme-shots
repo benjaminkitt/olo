@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Every theme at a look: one headless session, a few apps in it
-(Tracker on a sample home, Terminal showing its sixteen colours and some
+(Tracker on a sample home, Terminal showing its sixteen colors and some
 text, Preferences ▸ Themes), and a picture of the screen in each theme
 (`olo_theme::looks::THEMES`), light and dark. The pictures go in OUT
 (THEME-MODE.png), with sheets of them at half size, three themes a

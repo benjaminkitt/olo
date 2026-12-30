@@ -350,7 +350,7 @@ def exercise(desk, server, dest, large):
     temp = until(lambda: partial("survey"))
     desk.button("Downloads")
     desk.button("Cancel")
-    until(lambda: not temp.exists() and contains("Cancelled"))
+    until(lambda: not temp.exists() and contains("Canceled"))
     assert not (directory / "survey (1).dat").exists()
     desk.button("Close")
     click(4)

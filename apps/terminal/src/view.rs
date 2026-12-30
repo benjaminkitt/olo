@@ -2726,6 +2726,133 @@ mod tests {
         assert_eq!(terminal.find_shell(shell), Some((WindowId(100), 0)));
     }
 
+    #[test]
+    fn a_tall_question_at_the_foot_of_a_sixty_row_tab_can_be_approved() {
+        use crate::agent::{self, Agent, State};
+
+        let (link, sent) = Link::test_recording();
+        let size = Size { cols: 90, rows: 60 };
+        let session = Session::start(olo_kit_base::Proxy::new(|_| {}), &link, size, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+        let mut feed = crate::io::Feeder::default();
+        let question = format!(
+            "\x1b[23;1H Bash command\r\n   ls\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. Yes, and don't ask again for:\r\n{}   3. No, and tell Claude what to do differently\r\n{}\r\n Esc to cancel · Tab to amend",
+            "     allow this line of the quoted script\r\n".repeat(16),
+            "     more lines of the quoted script\r\n".repeat(14)
+        );
+        feed.feed(&mut session.term.lock(), &session.shared, question.as_bytes(), &mut Vec::new());
+        let screen = agent::screen_text(Agent::Claude, &session.term.lock());
+        assert_eq!(agent::classify(Agent::Claude, &screen), State::Blocked);
+        let ask = agent::approvable_for(Agent::Claude, &screen).expect("the question 35 rows above the footer");
+        assert_eq!(ask.question, "Do you want to proceed?");
+        let shell = session.id;
+        let mut tab = Tab::new(session);
+        tab.auto_approve = Some(crate::AutoApprove { pending: None, approved: 0, theirs: None });
+        let mut terminal = terminal_for_undo(link);
+        terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
+        terminal.auto_approve_asking(&mut Cx, agent::Asking(shell, Some(ask)));
+        let Some(Win::Term(window)) = terminal.windows.get(&WindowId(100)) else { unreachable!() };
+        assert_eq!(window.tabs[0].auto_approve.as_ref().unwrap().pending.as_ref().unwrap().question, "Do you want to proceed?");
+        assert!(sent.drain().is_empty(), "the question must wait its turn");
+    }
+
+    #[test]
+    fn keep_it_going_rechecks_the_same_agent_before_return() {
+        use crate::agent::{Agent, State};
+        use olo_kit::lint;
+
+        let home = crate::test_dir::new("terminal-return-");
+        if lint::own_program_with("view::tests::keep_it_going_rechecks_the_same_agent_before_return", |cmd| {
+            cmd.env_clear().env("OLO_HEADLESS", "1");
+            for var in ["HOME", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
+                cmd.env(var, home.path());
+            }
+            if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+                cmd.env("LD_LIBRARY_PATH", path);
+            }
+        })
+        .is_some()
+        {
+            return;
+        }
+        let (tx, timers) = mpsc::channel();
+        let ended = lint::program_that_ends(move |app| {
+            olo_kit::stay_resident();
+            olo_kit::message_handler(app, move |message, _| {
+                if let Ok(timer) = message.downcast::<crate::ui::Later>() {
+                    tx.send(timer).unwrap();
+                }
+            });
+        });
+        let rule = "─".repeat(40);
+        let field = |text: &str| format!("{rule}\r\n❯ {text}\r\n{rule}\r\n  ? for shortcuts");
+        let says = "2 checks remain";
+        let draft = format!("  1 to review · 2 to send · 0 to dismiss\r\n{}", field(says));
+        let chooser = "Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel".to_owned();
+        let mut outcomes = Vec::new();
+        for (next, typed) in [(draft, ""), (chooser, ""), (field("my new draft"), ""), (format!("Which project?\r\n{}", field("")), ""), (field(""), "my key"), (field(""), ""), (field(says), "")] {
+            let (link, sent) = Link::test_recording();
+            let size = Size { cols: 90, rows: 40 };
+            let session = Session::start(olo_kit_base::Proxy::new(|_| {}), &link, size, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+            let shell = session.id;
+            let mut feed = crate::io::Feeder::default();
+            feed.feed(&mut session.term.lock(), &session.shared, field("").as_bytes(), &mut Vec::new());
+            let mut tab = Tab::new(session);
+            tab.agent = Some((Agent::Claude, State::Idle));
+            tab.keep_going = Some(crate::KeepGoing { since: std::time::Instant::now() - crate::keep_going_quiet(), said: None, _timer: crate::ui::Timer::none() });
+            let mut terminal = terminal_for_undo(link);
+            terminal.remembering = true;
+            terminal.keep_going_says = says.into();
+            terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
+            terminal.keep_going_turn(&mut Cx, shell);
+            assert_eq!(sent.drain(), says.as_bytes());
+            let mut timer = timers.recv_timeout(Duration::from_secs(3)).unwrap();
+            let Some(Win::Term(window)) = terminal.windows.get(&WindowId(100)) else { unreachable!() };
+            let session = &window.tabs[0].session;
+            feed.feed(&mut session.term.lock(), &session.shared, format!("\x1b[2J\x1b[H{next}").as_bytes(), &mut Vec::new());
+            // A key may be waiting at the terminal before any echo.
+            text(session, typed);
+            assert_eq!(sent.drain(), typed.as_bytes());
+            (timer.then)(&mut terminal, &mut Cx);
+            outcomes.push(sent.drain());
+        }
+        olo_kit::quit();
+        ended.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(outcomes, [vec![], vec![], vec![], vec![], vec![], b"\r".to_vec(), b"\r".to_vec()]);
+    }
+
+    #[test]
+    fn keep_it_going_leaves_drafts_alone_and_can_type_over_a_faint_hint() {
+        use crate::agent::{Agent, State};
+
+        let rule = "─".repeat(40);
+        let claude = |field: &str| format!("{rule}\r\n❯ {field}\r\n{rule}\r\n  ? for shortcuts");
+        let keys = "  1 to review · 2 to send · 0 to dismiss";
+        let run = |agent, screen: &str| {
+            let (link, sent) = Link::test_recording();
+            let size = Size { cols: 80, rows: 31 };
+            let session = Session::start(olo_kit_base::Proxy::new(|_| {}), &link, size, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+            let shell = session.id;
+            crate::io::Feeder::default().feed(&mut session.term.lock(), &session.shared, screen.as_bytes(), &mut Vec::new());
+            let mut tab = Tab::new(session);
+            tab.agent = Some((agent, State::Idle));
+            tab.keep_going = Some(crate::KeepGoing { since: std::time::Instant::now() - crate::keep_going_quiet(), said: None, _timer: crate::ui::Timer::none() });
+            let mut terminal = terminal_for_undo(link);
+            terminal.keep_going_says = "2 checks remain".into();
+            terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
+            terminal.keep_going_turn(&mut Cx, shell);
+            sent.drain()
+        };
+        let agy = |field: &str| format!("\x1b[28;1H{rule}\r\n> {field}\r\n{rule}\r\n? for shortcuts        accept-edits · gemini-4-neon");
+        let sent = [
+            run(Agent::Antigravity, &agy("Plan mode")),
+            run(Agent::Claude, &claude("\x1b[2mReview the change\x1b[22m")),
+            run(Agent::Antigravity, &agy("Draft for later")),
+            run(Agent::Claude, &format!("\r\n{}", claude("Review the change"))),
+            run(Agent::Claude, &format!("{keys}\r\n{}", claude(""))),
+        ];
+        assert_eq!(sent, [b"2 checks remain".to_vec(), b"2 checks remain".to_vec(), vec![], vec![], vec![]]);
+    }
+
     fn terminal_for_undo(link: Link) -> Terminal {
         Terminal {
             link,

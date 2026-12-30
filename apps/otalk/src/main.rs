@@ -79,7 +79,7 @@ const HELP: &str = "\
   layer APP adopt PATH CHOICES_JSON   Resolve an incoming revision
   setting APP NAME JSON       Set a value, or use null for the default
   rollback APP [REVISION] | enable APP | disable APP
-  plan-removal APP            List dependants, retained data and export commands
+  plan-removal APP            List dependents, retained data and export commands
   remove APP                  Remove registration and keep the profile’s data
   export APP FILE | export-layer APP ID FILE | export-rule APP RULE FILE
   inspect-layer PATH | pack-layer PATH FILE

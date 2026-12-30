@@ -283,7 +283,7 @@ fn list(choices: &Choices, here: Arc<Place>, usage: bool) -> Checked<Page> {
     let mut found = Vec::new();
     let totals = Scan::new(&choices.cancel.stop, usage).walk(&here.held, 0, Some(&mut found))?;
     if choices.cancel.stop.load(Ordering::Relaxed) {
-        return Err("The folder scan was cancelled.");
+        return Err("The folder scan was canceled.");
     }
     let mut page = Page { cursor: here.token.clone(), parent: here.parent.as_ref().map(|p| p.token.clone()).unwrap_or_default(), name: here.name(), totals, ..Page::default() };
     let mut rows = HashMap::new();
@@ -295,7 +295,7 @@ fn list(choices: &Choices, here: Arc<Place>, usage: bool) -> Checked<Page> {
     }
     here.check()?;
     if choices.cancel.stop.load(Ordering::Relaxed) {
-        return Err("The folder scan was cancelled.");
+        return Err("The folder scan was canceled.");
     }
     let listing = Arc::new(Listing { usage, here, rows });
     let old = choices.folders.lock().map_err(|_| STALE)?.current.replace(listing);

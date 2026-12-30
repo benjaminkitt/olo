@@ -1749,6 +1749,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     fn place_on_first_content(&mut self, surface: &WlSurface, window: &WindowElement) {
         let first = surface_initial_mapped(surface);
         self.place_first_content(surface, window);
+        // Asked for with a handed-over token before it was placed: its
+        // app's workspace may have taken it out of sight. Not if a window
+        // or workspace was chosen while the program was starting.
+        if window.meta().placed.get()
+            && let Some(at) = window.meta().asked_for.take()
+            && !self.shows(window)
+            && !self.chose_since(at)
+        {
+            self.restore(window);
+        }
         // A new toplevel can take focus before it sets its app id.
         if first && self.focused_window().as_ref() == Some(window) {
             self.finish_launch(window);

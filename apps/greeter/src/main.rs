@@ -610,7 +610,7 @@ impl Greeter {
                     let said = self.said.take().filter(|(_, error)| *error);
                     let detail = match said {
                         Some((said, _)) => said,
-                        None if reason == "the login was given up" => olo_kit::tr!("Cancelled").into(),
+                        None if reason == "the login was given up" => olo_kit::tr!("Canceled").into(),
                         None => reason.strip_prefix("the login couldn't start: ").unwrap_or(&reason).to_owned(),
                     };
                     format!("{}\n{detail}", olo_kit::tr!("Can’t sign in"))

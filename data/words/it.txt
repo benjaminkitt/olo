@@ -571,6 +571,9 @@ Ogni controllo, voce di menu e finestra, Deskbar inclusa, riceve una lettera. Di
 A little room
 Poco spazio
 
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+Il server di accesso assegna a ogni persona un server Rex eseguito con il proprio account. Per configurarlo servono privilegi di root.
+
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 Guardando la fotocamera a infrarossi puoi autorizzare sudo in Terminal, le richieste di amministratore e Passwords, oltre a sbloccare lo schermo. Il sensore usa solo gli infrarossi: una foto su uno schermo non basta.
 
@@ -661,6 +664,9 @@ Una porta viene inoltrata da un host diverso da questo computer, tramite una ses
 A process needs at least one core.
 Al processo serve almeno un core.
 
+A program from a closed tab is still running.
+Un programma di una scheda chiusa è ancora in esecuzione.
+
 A program is given your words alone: files go with a message to an agent.
 Un programma riceve solo le tue parole: i file vanno con un messaggio a un agente.
 
@@ -669,6 +675,15 @@ Un programma che ne chiede di più può averne quanti ne consentono le impostazi
 
 A project needs a folder on the host.
 Un progetto ha bisogno di una cartella sull’host.
+
+A project needs a name.
+Il progetto deve avere un nome.
+
+A project’s name can’t hold a control character.
+Il nome del progetto non può contenere caratteri di controllo.
+
+A project’s name is at most {} letters.
+Il nome del progetto può contenere al massimo {} caratteri.
 
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 È già in corso una registrazione.\n\nOlo fa una registrazione alla volta. Per avviarne un’altra, apri prima il menu Registra… e scegli Interrompi registrazione.
@@ -1041,6 +1056,9 @@ Aggiungi alla Cassaforte
 Add to the Vault…
 Aggiungi alla cassaforte…
 
+Add {} to the rex group
+Aggiungi {} al gruppo rex
+
 Add “{}” to Favorites
 Aggiungi “{}” ai preferiti
 
@@ -1116,10 +1134,10 @@ Dopo
 After BeOS: glossy, bright and friendly.
 Ispirato a BeOS: lucido, luminoso e accogliente.
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 Ispirato a BeOS: lucido, luminoso e accogliente. Grigio cielo di giorno e blu oceano di notte.
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 Ispirato a Mac OS 9: contorni neri e grigi dalle sfumature lilla.
 
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
@@ -1142,7 +1160,7 @@ After {n} seconds
 one: Dopo {n} secondo
 other: Dopo {n} secondi
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 Dopo, {} viene fermato; i suoi file restano dove sono.
 
 Again
@@ -1174,6 +1192,9 @@ Registri degli schermi agente
 
 Agent Screen “{}” is waiting for a code
 Lo schermo agente “{}” attende un codice
+
+Agent Screens Control menu
+Controllo
 
 Agent Screens
 Schermi agente
@@ -1442,8 +1463,14 @@ Consentire a {} di spostare “{}” da {} a {}?
 Allow {} to move “{}” to the Archive?
 Consentire a {} di spostare “{}” nell’archivio?
 
+Allow {} to sign in
+Consenti a {} di accedere
+
 Allow {} to sign in to your hosts with your SSH keys?
 Consentire a {} di accedere ai tuoi host con le tue chiavi SSH?
+
+Allow {}’s programs to keep running
+Consenti ai programmi di {} di restare in esecuzione
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Consentire a “{}” di usare {}{}? Con Sempre avrà accesso a ogni richiesta finché non revochi il permesso in File ▸ App autorizzate….
@@ -1486,6 +1513,12 @@ Anche per i sotto-agenti seguiti da un minder
 
 Also from the Deskbar: click the cup.
 Puoi anche fare clic sulla tazza nella Deskbar.
+
+Also give Brush to the {} accounts already on {}
+Assegna Brush anche ai {} account già presenti su {}
+
+Also give Brush to {}, the account already on {}
+Assegna Brush anche all’account {} già presente su {}
 
 Also here: {}
 Qui anche: {}
@@ -1743,10 +1776,10 @@ Un altro programma sta usando {}.
 Another program set the fans’ curves
 Un altro programma ha impostato le curve delle ventole
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 La foto di un altro programma è stata annullata perché la finestra di Fotocamera non era visibile.
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 Il video di un altro programma è stato annullato perché la finestra di Fotocamera non era visibile.
 
 Another skill of this name is there
@@ -2062,7 +2095,7 @@ Disposizione
 Arrived out of order
 Ricevuti fuori ordine
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 Come le icone di BeOS R5: superfici piatte nei suoi colori a 8 bit e contorni neri.
 
 As Board
@@ -2245,6 +2278,9 @@ Richiesta all’host…
 Asking whether {} can use sudo
 Verifica che {} possa usare sudo
 
+Asking {} about its backup service…
+Verifica del servizio di backup di {}…
+
 Asking {} for its mail settings…
 Richiesta a {} delle sue impostazioni di posta…
 
@@ -2320,7 +2356,7 @@ All’inizio
 At the time it's due
 All’ora della scadenza
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 A questa densità, l’hinting allinea i tratti e la linea di base del testo a pixel interi. Il testo rimane nitido e senza frange colorate.
 
 At {}
@@ -2332,7 +2368,7 @@ A {} pixel per pollice, le strisce rossa, verde e blu di ogni pixel vengono dise
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 A {} pixel per pollice i singoli pixel sono troppo piccoli per essere visibili. Il testo viene disegnato come è stato progettato, come sugli schermi Retina di macOS.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 A {} pixel per pollice, l’hinting allinea i tratti e la linea di base del testo a pixel interi. Il testo rimane nitido e senza frange colorate.
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2341,7 +2377,7 @@ A {} pixel per pollice, l’hinting allinea i tratti e la linea di base del test
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 A {} pixel per pollice, l’hinting allinea i tratti e la linea di base del testo a pixel interi. I pixel non hanno strisce da disegnare separatamente.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 A {} pixel per pollice, l’hinting allinea i tratti e la linea di base del testo a pixel interi. L’ordine delle strisce di colore non è noto, quindi non vengono disegnate separatamente.
 
 At {}. Give it the code from {}?
@@ -2684,6 +2720,12 @@ other: {n} password e accessi
 one: Dopo il salvataggio delle impostazioni è stato creato {n} file. Il backup precedente non può ripristinarne il contenuto originale.
 other: Dopo il salvataggio delle impostazioni sono stati creati {n} file. Il backup precedente non può ripristinarne il contenuto originale.
 
+Backup Service Stopped
+Servizio di backup arrestato
+
+Backup Service Update Required
+Aggiorna il servizio di backup
+
 Backup didn’t finish
 Backup incompleto
 
@@ -2816,10 +2858,10 @@ Non è stato possibile attivare o disattivare il Bluetooth.
 Bluetooth couldn’t open the phone’s messages ({}).
 Bluetooth non è riuscito ad aprire i messaggi del telefono ({}).
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 I dispositivi Bluetooth e le impronte Touch ID sono specifici di ciascun computer. Ripeti qui l’abbinamento e la registrazione.
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 I dispositivi Bluetooth, le reti Wi-Fi e le impronte Touch ID sono specifici di ciascun computer. Abbina di nuovo i dispositivi, collegati alle reti e registra le impronte qui.
 
 Bluetooth is off.
@@ -3178,13 +3220,13 @@ Cancel {n} jobs?
 one: Annullare {n} job?
 other: Annullare {n} job?
 
-Cancelled
+Canceled
 Annullato
 
-Cancelled the job {}.
+Canceled the job {}.
 Job {} annullato.
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 one: {n} job annullato.
 other: {n} job annullati.
 
@@ -3214,6 +3256,9 @@ Impossibile spostare {} su {}
 
 Can’t reach {}
 Impossibile raggiungere {}
+
+Can’t run
+Avvio impossibile
 
 Can’t sign in
 Accesso non riuscito
@@ -3449,6 +3494,9 @@ Controllo di programmi, servizi, dispositivi e impostazioni di Olo.
 Checking sudo on {}…
 Verifica di sudo su {}…
 
+Checking the agent list…
+Verifica dell’elenco degli agenti…
+
 Checking the backup
 Verifica del backup
 
@@ -3484,6 +3532,9 @@ Seleziona tutto
 
 Choose Another Folder…
 Scegli un’altra cartella…
+
+Choose Another Host…
+Scegli un altro host…
 
 Choose Conversation…
 Scegli conversazione…
@@ -3982,6 +4033,21 @@ Comprimi tutto
 Collapse All Pins
 Comprimi tutti i pin
 
+Collapse Screens
+Comprimi schermi
+
+Collapse Subagents
+Comprimi sotto-agenti
+
+Collapse screens
+Comprimi schermi
+
+Collapse subagents
+Comprimi sotto-agenti
+
+Collapse {}
+Comprimi {}
+
 Collection:
 Raccolta:
 
@@ -4003,16 +4069,13 @@ Colori
 Colors in:
 Colori in:
 
-Colour
-Colore
-
-Colour:
+Color:
 Colore:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 Il colore indica l’utilizzo: verde se libero, rosso se esaurito.
 
-Colours:
+Colors:
 Colori:
 
 Column View
@@ -4171,6 +4234,12 @@ Connetti host remoto…
 Connect a camera, and it shows here.
 Collega una fotocamera e comparirà qui.
 
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+Connettiti con il tuo account. Rex chiede i privilegi di root solo per configurare il server.
+
+Connect as your own account, not as root.
+Connettiti con il tuo account anziché come root.
+
 Connect automatically when you put them in near this computer
 Connetti quando indossi gli AirPods vicino al computer
 
@@ -4206,6 +4275,12 @@ Collegati a un host prima di accedere a un fornitore.
 
 Connect to this host to see its files.
 Connettiti a questo host per vederne i file.
+
+Connect to {} to see how it is set.
+Connettiti a {} per vedere le impostazioni.
+
+Connect to {} to set up or manage its backups.
+Connettiti a {} per configurare o gestire i backup.
 
 Connect when Olo Rex Client starts
 Connetti all’avvio di Olo Rex Client
@@ -5384,7 +5459,7 @@ Scrivania (Preferenze)
 Desktop Background
 Sfondo della scrivania
 
-Desktop Colour
+Desktop Color
 Colore della scrivania
 
 Destination
@@ -5475,7 +5550,10 @@ Scambio del codice di autorizzazione con {}…
 Existing {} account was left untouched.
 L’account {} attuale è rimasto invariato.
 
-Sign-in cancelled. Existing {} account unchanged.
+A new sign-in replaced this one.
+Un nuovo accesso ha sostituito questo.
+
+Sign-in canceled. Existing {} account unchanged.
 Accesso annullato. L’account {} attuale è rimasto invariato.
 
 {} sign-in timed out after 10 minutes.
@@ -5501,6 +5579,12 @@ Antigravity chiede quale piano usare per questo account Google. Qui non puoi anc
 
 The host couldn’t start sign-in. Try again in a moment.
 L’host non ha potuto avviare l’accesso. Riprova tra poco.
+
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+Questa procedura configura Rex su Linux. Quel computer usa un altro sistema. Consulta la documentazione di Rex.
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+Questa procedura configura Rex su Linux. Su quel computer è in uso {}. Consulta la documentazione di Rex per quel sistema.
 
 This sign-in is no longer available. Start a new sign-in.
 Questo accesso non è più disponibile. Accedi di nuovo.
@@ -5540,6 +5624,9 @@ L’host non ha potuto verificare il file di accesso di {}. Accedi di nuovo.
 
 Direct sign-in
 Accesso diretto
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+I backup diretti richiedono SSH. Olo raggiunge {} in un altro modo.
 
 Direct host sign-in ({})
 Accesso diretto all’host ({})
@@ -6449,6 +6536,12 @@ Uniforma il volume della voce
 Even With the Lid Closed
 Anche a coperchio chiuso
 
+Even after {} logs out, which {} couldn’t allow alone here.
+I programmi continueranno a funzionare dopo la disconnessione di {}. L’account {} non ha potuto autorizzarlo da solo.
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+I programmi continueranno a funzionare dopo la disconnessione di {}. Su questo computer manca polkit, quindi l’account {} non può autorizzarlo da solo.
+
 Even out the tiles
 Uniforma i riquadri
 
@@ -6550,6 +6643,9 @@ Ogni programma avviato da Olo Agent Armada ha ~/tmp come cartella temporanea (TM
 
 Every regular account
 Tutti gli account normali
+
+Every session open on the shared server ends.
+Tutte le sessioni aperte sul server condiviso verranno chiuse.
 
 Every step ran, and it still needs: {}.
 Tutti i passaggi sono stati eseguiti, ma manca ancora: {}.
@@ -6659,6 +6755,21 @@ Espandi tutto
 Expand All Pins
 Espandi tutti i pin
 
+Expand Screens
+Espandi schermi
+
+Expand Subagents
+Espandi sotto-agenti
+
+Expand screens
+Espandi schermi
+
+Expand subagents
+Espandi sotto-agenti
+
+Expand {}
+Espandi {}
+
 Export
 Esporta
 
@@ -6674,7 +6785,7 @@ Esporta video
 Export Video…
 Esporta video…
 
-Export cancelled.
+Export canceled.
 Esportazione annullata.
 
 Exporting… {}%
@@ -6848,10 +6959,10 @@ Fastmail ha rifiutato l’indirizzo e la password per l’app: {}
 Favorites
 Preferiti
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 Favorisci l’app in primo piano dopo ogni tasto e clic
 
-Favoured
+Favored
 Prioritario
 
 Feb
@@ -6965,7 +7076,7 @@ Compila il campo
 Fill Password…
 Inserisci password…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 Riempi la scheda scelta con il colore del suo gruppo
 
 Filter
@@ -7301,6 +7412,9 @@ Per {}.
 For:
 Per:
 
+Force Close Tab
+Forza chiusura scheda
+
 Force End
 Forza arresto
 
@@ -7607,6 +7721,9 @@ Assegna un account alla cassaforte per proteggere i file di password e chiavi.
 Give the item a title.
 Dai un titolo all’elemento.
 
+Give the rex account a shell
+Assegna una shell all’account rex
+
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 Concedi le tue chiavi SSH e gli appunti solo a\nun host di cui ti fidi quanto di questo computer.
 
@@ -7898,6 +8015,9 @@ Non risponde da oltre {} minuti
 Hasn’t answered for {} seconds
 Non risponde da {} secondi
 
+Have {}’s Rex server start by itself
+Avvia automaticamente il server Rex di {}
+
 Header & Footer…
 Intestazione e piè di pagina…
 
@@ -8150,7 +8270,7 @@ Velocità attuale
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 Il livello del microfono si misura durante una chiamata o scegliendo Prova.
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 Quante sono in scadenza oggi e le prime di esse, prima quelle scadute, ciascuna nel colore del suo elenco.
 
 How the host knew them isn’t kept with this
@@ -8295,6 +8415,9 @@ Se il numero corrisponde, conferma qui e sul telefono.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Se il touchpad non rileva nulla, la manica non lo tocca. Premi Spazio per saltare questo passaggio.
 
+If the machine loses power, up to a minute of what was just written can be lost.
+In caso di interruzione della corrente, i dati scritti nell’ultimo minuto potrebbero andare persi.
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 Se aspetti, Schermi agente si aggiornerà da solo quando gli schermi si fermeranno.
 
@@ -8371,7 +8494,7 @@ Importazione di {} su {}…
 Import…
 Importa…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 In una tonalità attenuata, così la scheda scelta risalta con i colori scuri. Una scheda senza gruppo mantiene i colori del terminale.
 
 In Downloads ▸ Rex ▸ {}.
@@ -8442,6 +8565,12 @@ Nel blocco appunti
 
 In the Tray
 Nell’area di notifica
+
+The archive is damaged or isn’t in the expected format. {}
+L’archivio è danneggiato o non è nel formato previsto. {}
+
+Olo can’t read this archive.
+Olo non può leggere questo archivio.
 
 In the archive
 Nell’archivio
@@ -8564,7 +8693,7 @@ File indice (Btrfs)
 Info and Above
 Info e superiori
 
-Ink Colour
+Ink Color
 Colore dell’inchiostro
 
 Input
@@ -8623,6 +8752,12 @@ Installa il bridge di Olo
 
 Install Olo’s Skill for Agents
 Installa la skill di Olo per gli agenti
+
+Install Rex for your account
+Installa Rex per il tuo account
+
+Install Rex’s package
+Installa il pacchetto di Rex
 
 Install Skills
 Installa skill
@@ -8722,6 +8857,9 @@ Installa l’helper host di Olo per {} in ~/.local/share/olo/rex-link come {} (v
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Installa l’helper host di Olo in ~/.local/share/olo/rex-link come {} (verificato con SHA-256).
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+Installa una shell di accesso veloce e compatibile con bash per i nuovi account.
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 Installa il servizio systemd (KillMode=process, aggiornamento a caldo con SIGURG), lo avvia e attende che il daemon risponda.
@@ -8900,14 +9038,23 @@ Servono almeno tre tocchi del palmo e tre delle dita. Ripeti l’addestramento s
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 Suona al 25% del volume massimo, salvo quando l’audio è disattivato.
 
+It reads its accounts again.
+Il server rilegge l’elenco degli account.
+
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 Sostituirà {}. Olo lo scaricherà (circa {} MB), lo installerà e si riavvierà sul posto. Le impostazioni restano invariate; le novità aggiunte da allora non saranno presenti fino al prossimo aggiornamento.
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Rex non riconosce questa distribuzione Linux. Rex si configura automaticamente su Ubuntu e Fedora. La documentazione di Rex spiega come configurarlo a mano sugli altri sistemi.
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 Esegue il server Rex di questo computer. Aprilo per consentire agli altri tuoi dispositivi di raggiungere queste sessioni.
 
 It runs with no terminal: nothing reads what is typed.
 Gira senza terminale: nulla legge ciò che viene digitato.
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Su quel computer è in uso {}. Rex si configura automaticamente su Ubuntu e Fedora. La documentazione di Rex spiega come configurarlo a mano sugli altri sistemi.
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 Invia {}. Fotocamera legge MJPEG, YUYV e NV12.
@@ -8920,6 +9067,12 @@ Ora è nelle colonne.
 
 It starts when {} starts.
 Si avvia all’avvio di {}.
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+Si avvia all’accensione del computer o alla prima connessione di Rex e resta attivo dopo la disconnessione di {}.
+
+It starts with the machine, or when Rex first connects.
+Si avvia all’accensione del computer o alla prima connessione di Rex.
 
 It stopped before it was done.
 Si è interrotto prima della fine.
@@ -9133,6 +9286,12 @@ Non consegnato: {} è un comando e non riceve messaggi
 
 Not saved: choose which “{}” to keep.
 Non salvato: scegli quale “{}” mantenere.
+
+A hidden copy may remain at “{}”.
+Potrebbe esserci ancora una copia nascosta in «{}».
+
+Not shown. Agents can’t sign in through SSH with it.
+Non mostrata. Gli agenti non possono usarla per accedere tramite SSH.
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 Non mostrata. Gli agenti potranno usarla per accedere tramite SSH quando sarà condivisa.
@@ -9399,6 +9558,9 @@ Premuto da solo:
 That camera isn’t connected.
 Quella fotocamera non è collegata.
 
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+Su quel computer mancano sia curl sia wget. Prima installa uno dei due per scaricare il programma di installazione di Rex.
+
 That message is archived, or the host no longer has it.
 Quel messaggio è archiviato, oppure l’host non lo ha più.
 
@@ -9522,6 +9684,9 @@ Dettagli della cassaforte
 Video
 Video
 
+Remove the other copy of Rex
+Rimuovi l’altra copia di Rex
+
 Remove the partial files from {n} interrupted downloads.
 one: Viene rimosso ciò che ha lasciato {n} download interrotto.
 other: Viene rimosso ciò che hanno lasciato {n} download interrotti.
@@ -9546,6 +9711,9 @@ Scrivi un commento…
 
 Your account can’t read {}.
 Il tuo account non può leggere {}.
+
+Your own Rex server there, as your account. No root needed.
+Il tuo server Rex viene eseguito con il tuo account su quell’host. Non servono privilegi di root.
 
 another app was in use
 era in uso un’altra app
@@ -9748,6 +9916,12 @@ Questi pacchetti hanno bisogno di qualcosa che non si trova: {}. Il resto si pu�
 
 Don’t Update
 Non aggiornare
+
+Update once the running screens below are stopped.
+Arresta gli schermi attivi elencati sotto prima di aggiornare.
+
+Update once they are stopped.
+Aggiorna dopo averli arrestati.
 
 Update the Rest
 Aggiorna il resto
@@ -9976,7 +10150,7 @@ I job selezionati erano già terminati.
 The job had already ended.
 Il job era già terminato.
 
-Job {} was cancelled
+Job {} was canceled
 Job {} annullato
 
 Jobs
@@ -10159,6 +10333,9 @@ Evita che le attività in background rallentino ciò che usi.
 Keeps other apps’ passwords, unlocked as you log in.
 Conserva le password delle altre app e si sblocca all’accesso.
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+Mantiene su disco i file temporanei dei programmi quando /tmp è in memoria.
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 Mantiene contenuta la latenza di lettura quando scritture sincrone o discard intensi saturano un’unità NVMe, mentre il valore predefinito "none" di Linux limita solo la scrittura differita in background (queue/scheduler).
 
@@ -10270,10 +10447,10 @@ Tasti e digitazione
 Key’s PIN:
 PIN della chiave:
 
-Kilometres
+Kilometers
 Chilometri
 
-Kilometres an Hour
+Kilometers an Hour
 Chilometri orari
 
 Kind
@@ -10546,6 +10723,9 @@ other: {} ha inviato {n} risposte
 {}, can’t be changed
 {}, non modificabile
 
+{}, {} after Rex restarts
+{}, {} dopo il riavvio di Rex
+
 {}: keyboards there use {} too.
 {}: anche lì le tastiere usano {}.
 
@@ -10576,11 +10756,17 @@ Olo è impostato su Inglese (USA).
 Keep English (US)
 Mantieni Inglese (USA)
 
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+Il servizio di backup di {} proviene da una versione precedente di Olo. Aggiornalo per gestire i backup qui. Impostazioni e backup resteranno invariati.
+
 {}’s replies show here.
 Le risposte di {} compaiono qui.
 
 “Release keyboard capture” always needs keys. It still has {}.
 “Rilascia la tastiera” ha sempre bisogno di tasti. Resta {}.
+
+“{}” is still open on the host.
+“{}” è ancora aperto sull’host.
 
 “{}” uses these keys on this layout.
 “{}” usa questi tasti con questa disposizione.
@@ -10732,11 +10918,17 @@ Consenti a {} di eseguire container
 Let {} use Token Manager?
 Consentire a {} di usare il Token Manager?
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+Permette più schede, riquadri e sessioni. Il limite predefinito di Rex è 64 schede.
+
 Lets a build’s many small writes reach the disk together.
 Consente di raggruppare su disco le tante piccole scritture di una build.
 
 Lets agents there use your accounts, even with this computer off.
 Consente agli agenti lì di usare i tuoi account, anche a computer spento.
+
+Lets builds and agents open many files and start many tasks at once.
+Permette a build e agenti di aprire molti file e avviare molte attività insieme.
 
 Lets coding agents title their Terminal tab.
 Consente agli agenti di programmazione di dare un titolo alla loro scheda di Terminal.
@@ -11454,6 +11646,9 @@ Cartella clinica
 Medium
 Medio
 
+Members of the rex group may use the shared server.
+I membri del gruppo rex possono usare il server condiviso.
+
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 I membri del gruppo rex usano il server condiviso, in cui ogni terminale viene eseguito come account rex. Le modifiche hanno effetto al prossimo accesso.
 
@@ -11532,10 +11727,10 @@ Messaggio…
 Meter
 Indicatore
 
-Metres
+Meters
 Metri
 
-Metres a Second
+Meters a Second
 Metri al secondo
 
 Mice
@@ -11556,7 +11751,7 @@ Miglia
 Miles an Hour
 Miglia orarie
 
-Millimetres
+Millimeters
 Millimetri
 
 Mini Icon View
@@ -11997,6 +12192,9 @@ Nome o contenuto
 Name or text
 Nome o testo
 
+Name the account to connect as: ssh://you@host
+Indica l’account con cui connetterti, ad esempio ssh://you@host
+
 Name, vault, username or address
 Nome, cassaforte, nome utente o indirizzo
 
@@ -12182,6 +12380,37 @@ Nuovo link di accesso
 
 New Signature…
 Nuova firma…
+
+Close {}
+Chiudi {}
+
+Child tabs of {} ({})
+Schede secondarie di {} ({})
+
+Group {}
+Gruppo {}
+
+Tab Width
+Larghezza delle schede
+
+Scroll Bar
+Barra di scorrimento
+
+Scroll Up
+Scorri verso l’alto
+
+Scroll Down
+Scorri verso il basso
+
+Scroll Left
+Scorri a sinistra
+
+Scroll Right
+Scorri a destra
+
+{n} child tabs
+one: {n} scheda secondaria
+other: {n} schede secondarie
 
 New Tab
 Nuova scheda
@@ -12786,6 +13015,9 @@ No, esci
 No: it did no better ({}), so the weights before stay
 Nessun miglioramento ({}). I pesi precedenti restano in uso
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+Nessuno potrà accedere tramite questo server finché non verrà riavviato. Le sessioni aperte resteranno attive.
+
 Nobody holds it.
 Nessuno lo tiene.
 
@@ -13047,7 +13279,13 @@ Non incollato: è più di quanto un terminale accetti in una volta ({}).
 Not raised: no sudo here
 Non alzati: qui niente sudo
 
-Not recognised. Try again
+Not reached over SSH
+Nessuna connessione SSH
+
+Not read
+Non ancora lette
+
+Not recognized. Try again
 Non riconosciuto. Riprova
 
 Software updates and Reload Olo need an Olo session.
@@ -13398,6 +13636,9 @@ Ora muovi il puntatore o tocca con un dito dell’altra mano: ancora {}.
 Now {}{}: the processors {} at up to {}%, {}.
 Ora {}{}: i processori {} fino al {}%, {}.
 
+Now, and whenever the machine starts.
+Ora e a ogni avvio del computer.
+
 Now:
 Ora:
 
@@ -13578,6 +13819,9 @@ Preferenze di Olo Rex Client…
 Olo Rex Client Settings…
 Impostazioni di Olo Rex Client…
 
+Only a host reached over SSH (ssh://you@host) is set up from here.
+Qui puoi configurare solo gli host raggiungibili tramite SSH (ssh://you@host).
+
 Only accounts in {} can sign in. Rex keeps any existing default account.
 Possono accedere solo gli account elencati in {}. Rex mantiene l’eventuale account predefinito.
 
@@ -13596,11 +13840,20 @@ Olo Rex Client e Preferenze sono di versioni diverse. Chiudili entrambi e riapri
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client e Preferenze sono di versioni diverse: riaprili entrambi
 
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client cambia le impostazioni come root tramite SSH. Olo raggiunge {} in un altro modo.
+
 Olo Rex Client changes {} as {}:
 Olo Rex Client modifica {} come {}:
 
 Olo Rex Client connects to a host once it has an address.
 Olo Rex Client si connette a un host appena ha un indirizzo.
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client non ha potuto chiedere all’host di chiudere “{}”.
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client non ha potuto confermare quali schede sono state chiuse.
 
 Olo Rex Client has no such window for this host.
 Olo Rex Client non ha una finestra del genere per questo host.
@@ -13995,6 +14248,9 @@ Attivo: fornisce pacchetti
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
 Una volta configurato, ciascuno può sostituire la tua password ovunque venga chiesta: in Passwords, sudo in Terminal e richieste di amministratore, e con il volto o un dito anche nelle schermate di blocco e di accesso. Conta quello che usi per primo.
 
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+I membri del gruppo rex condividono un server Rex eseguito con l’account rex. Per configurarlo servono privilegi di root.
+
 One a day for:
 Uno al giorno per:
 
@@ -14019,7 +14275,7 @@ Un file potrebbe essere ancora nella cartella di {}: Agente ▸ Rimuovi file inc
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Se app, titolo e testo coincidono, la nuova notifica sostituisce quella ancora visibile o da leggere.
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 Uno dei colori che distinguono etichette, grafici, gruppi di schede e {} di Terminal.
 
 One of {}'s quotas
@@ -15506,6 +15762,9 @@ Porta il limite flessibile al massimo
 Raise the limits on open files and file watches
 Alza i limiti su file aperti e osservazioni di file
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+Aumenta i limiti del kernel raggiunti dai programmi grandi e da quelli che monitorano i file.
+
 Ran for
 In esecuzione per
 
@@ -15542,6 +15801,9 @@ Letto
 
 Read Quota Now
 Leggi quota ora
+
+Read Settings
+Leggi impostazioni
 
 Read and set the clipboard
 Leggi e modifica gli appunti
@@ -15584,6 +15846,9 @@ Lettura del progetto…
 
 Reading Your Password Store
 Lettura del tuo archivio password
+
+Reading backup settings from {}…
+Lettura delle impostazioni di backup di {}…
 
 Reading battery…
 Lettura della batteria…
@@ -15858,6 +16123,9 @@ Ricarica configurazione server
 Reload Without the Cache
 Ricarica senza cache
 
+Reload the login server
+Ricarica il server di accesso
+
 Reloading…
 Ricaricamento…
 
@@ -16090,6 +16358,9 @@ Rimuove /etc/sudoers.d/olo-agent-armada dove l’ha scritto una configurazione, 
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
 Rimuove il wrapper del bridge QUIC e il collegamento simbolico «oa», senza toccare ~/.local/bin/olo.
 
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+Rimuove la copia in /usr/local/bin per eseguire solo la versione di Rex del pacchetto.
+
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Rimuove il drop-in sudoers dedicato di Olo Agent Armada.
 
@@ -16321,6 +16592,12 @@ Chiedi prima di riavviare
 Restarted Codex service (pid {}).
 Servizio Codex riavviato (pid {}).
 
+Restarting ends every tab’s program. To restart:
+Il riavvio chiude i programmi di ogni scheda. Usa
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+Il riavvio chiude i programmi in tutte le schede. Per riavviare, apri la {}.
+
 Restarting or stopping it ends every session.
 Riavviarlo o interromperlo termina tutte le sessioni.
 
@@ -16474,11 +16751,23 @@ Rex e Olo lì:
 Rex isn’t installed
 Rex non è installato
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex legge le impostazioni di {} come root. Non cambia nulla finché non scegli un’azione.
+
 Rex server
 Server Rex
 
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Il programma di installazione di Rex aggiunge il suo repository al gestore di pacchetti del sistema e installa il pacchetto rex. Rex si aggiornerà insieme al sistema.
+
+Rex’s own installer puts it in ~/.local/bin.
+Il programma di installazione di Rex lo salva in ~/.local/bin.
+
 Rex’s own server. It can’t be disconnected or removed.
 Il server di Rex. Non può essere disconnesso né rimosso.
+
+Rex’s service changed after these limits were set. Apply them again.
+Il servizio Rex è cambiato da quando hai impostato questi limiti. Applicali di nuovo.
 
 Rich Text (RTF)…
 Testo formattato (RTF)…
@@ -17270,6 +17559,9 @@ Server
 
 Server delivers at
 Velocità di invio del server
+
+Server window
+finestra Server
 
 Server:
 Server:
@@ -18090,7 +18382,7 @@ Lento
 Slower
 Più lento
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 Più lento, fresco e silenzioso: i processori privilegiano il risparmio energetico e il firmware abbassa i limiti di potenza. Offre la massima autonomia.
 
 Slowest
@@ -18174,7 +18466,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 Alcuni account collegati non hanno autorizzato Google Drive. Accedi di nuovo a quegli account e consenti l’accesso.
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 Non è stato possibile etichettare alcuni file per SELinux: {}
 
 Some items are left out…
@@ -18191,6 +18483,12 @@ Parte del contenuto è stata rimossa.
 
 Some room
 Un po’ di spazio
+
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+Alcune schede sono state chiuse. Olo Rex Client non ha potuto confermare la chiusura delle altre.
+
+Some tabs closed. Others stayed open.
+Alcune schede sono state chiuse. Altre sono rimaste aperte.
 
 Some waiting
 Alcuni in attesa
@@ -18335,6 +18633,12 @@ Avvia agente
 
 Start the agent before elevating it.
 Avvia l’agente prima di elevarne i privilegi.
+
+Start the login server
+Avvia il server di accesso
+
+Start the shared server
+Avvia il server condiviso
 
 Start this step over
 Ricomincia questo passaggio
@@ -18497,6 +18801,12 @@ Interrompi eliminazione
 Stop Ignoring
 Smetti di ignorare
 
+Stop Minder & Its Subagents…
+Ferma minder e relativi sotto-agenti…
+
+Stop Minder…
+Ferma minder…
+
 Stop Process
 Ferma processo
 
@@ -18530,6 +18840,9 @@ Interrompi salvataggio
 Stop Scanning
 Interrompi analisi
 
+Stop Server and Set Up
+Arresta il server e configura
+
 Stop Screen
 Arresta schermo
 
@@ -18538,6 +18851,12 @@ Arresta schermo…
 
 Stop Sharing
 Interrompi condivisione
+
+Stop Subagent
+Ferma sotto-agente
+
+Stop Subagent & Children
+Ferma sotto-agente e relativi sotto-agenti
 
 Stop Tidying
 Interrompi pulizia
@@ -18575,6 +18894,9 @@ Interrompere la sincronizzazione con {}? Gli elementi dell’account e le modifi
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 Interrompere la sincronizzazione con {}? Gli elementi degli account e le modifiche locali non ancora inviate verranno rimossi da questo computer. I dati in 1Password resteranno intatti.
 
+Stop the shared server
+Arresta il server condiviso
+
 Stop the upload: what came of it is taken away on the host.
 Ferma il caricamento: quello che è già arrivato viene tolto dall’host.
 
@@ -18600,8 +18922,42 @@ Arresta {} per aggiornare Schermi agente senza interrompere le sessioni attive.
 Stop “{}” updating itself?
 Interrompere gli aggiornamenti automatici di «{}»?
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-Fermare «{}»{}? I programmi dell’agente si chiuderanno e il lavoro non salvato andrà perso. Avvia schermo lo riapre con la cronologia.
+Stop the login server
+Arresta il server di accesso
+
+Stop the screen {}?
+Arrestare lo schermo {}?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+I programmi dell’agente si chiuderanno e il lavoro non salvato andrà perso. «Avvia schermo» riapre lo schermo con la sua cronologia.
+
+Stop {n} screens?
+one: Arrestare {n} schermo?
+other: Arrestare {n} schermi?
+
+The agent list is out of date.
+L’elenco degli agenti non è aggiornato.
+
+The agent list is unavailable.
+L’elenco degli agenti non è disponibile.
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+I programmi degli agenti si chiuderanno e il lavoro non salvato andrà perso. «Avvia schermo» riapre ogni schermo con la sua cronologia.
+
+{} will keep running because its history can’t be read.
+{} resterà attivo perché non è possibile leggerne la cronologia.
+
+{} and {} will keep running because their histories can’t be read.
+{} e {} resteranno attivi perché non è possibile leggerne le cronologie.
+
+{} and {} more will keep running because their histories can’t be read.
+{} e altri {} schermi resteranno attivi perché non è possibile leggerne le cronologie.
+
+{} will keep running because its session start time is unknown.
+{} resterà attivo perché l’ora di inizio della sessione è sconosciuta.
+
+{} will keep running because their session start times are unknown.
+{} resteranno attivi perché le ore di inizio delle sessioni sono sconosciute.
 
 Stopped
 Interrotto
@@ -18626,6 +18982,9 @@ Interrotto prima della fine, {}
 
 Stopped the screen {}.
 Schermo {} arrestato.
+
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Si arrestano anche Rex, gli agenti, i servizi, i timer e crontab. SSH resta attivo.
 
 Stopped {n} screens.
 one: {n} schermo arrestato.
@@ -19141,6 +19500,9 @@ Terminal mostra la pull request su GitHub per ogni scheda e l’esito delle veri
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 Le shell di Terminal su questo schermo terminano insieme allo schermo. Per conservare il lavoro, apri Terminal nella tua sessione
 
+Terminals on the shared server run as rex, which the package makes without one.
+I terminali del server condiviso usano l’account rex, che il pacchetto crea senza shell.
+
 Terra 6.1
 Terra 6.1
 
@@ -19212,6 +19574,9 @@ Valore non valido.
 
 That isn't one of the repository's worktrees.
 Non è un albero di lavoro di questo repository.
+
+That isn’t an SSH address: ssh://you@host
+Indirizzo SSH non valido. Usa il formato ssh://you@host
 
 That isn’t the backup’s password.
 La password del backup non è corretta.
@@ -19433,6 +19798,9 @@ Il backup riprenderà automaticamente dal punto raggiunto quando la destinazione
 The backup is damaged.
 Il backup è danneggiato.
 
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+Il servizio di backup di {} è fermo. Avvialo per riprendere i backup pianificati e gestire le impostazioni qui.
+
 The backup {} didn’t finish: {}
 Il backup {} non è terminato: {}
 
@@ -19637,6 +20005,12 @@ L’host attendeva una scelta. Avvia di nuovo il caricamento.
 The host expected the list of files to upload. Start the upload again.
 L’host attendeva l’elenco dei file. Avvia di nuovo il caricamento.
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+L’host non ha traccia di questa scheda. Puoi comunque scegliere “Forza chiusura scheda”.
+
+The host helper is turned off.
+L’assistente dell’host è disattivato.
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 L’host sta ancora leggendo la cronologia meno recente, una volta dopo un aggiornamento. Al termine, questa ricerca verrà ripetuta.
 
@@ -19648,6 +20022,12 @@ L’host l’ha eseguito di nuovo, ma non ha detto con quale job.
 
 The host reads its history once after an update, to list it here: {}% read.
 L’host legge la sua cronologia una volta dopo un aggiornamento, per elencarla qui: {}% letto.
+
+The host refused the stop request.
+L’host ha rifiutato la richiesta di arresto.
+
+The host refused to close “{}”.
+L’host ha rifiutato di chiudere “{}”.
 
 The host release changed. Check Agent Screens again.
 La versione dell’host è cambiata. Controlla di nuovo Schermi agente.
@@ -19751,6 +20131,9 @@ Ultimo backup integro: {}
 The latest is below; {} lists the rest.
 L’ultimo è qui sotto; {} elenca gli altri.
 
+The list changed. Open the menu again.
+L’elenco è cambiato. Riapri il menu.
+
 The list of Google accounts couldn’t be saved ({}).
 Impossibile salvare l’elenco degli account Google ({}).
 
@@ -19765,6 +20148,12 @@ Impossibile leggere il portachiavi di accesso: {}
 
 The login server isn’t running.
 Il server di accesso non è in esecuzione.
+
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Il server di accesso richiede systemd, che non è in esecuzione sul computer. La documentazione di Rex spiega come configurarlo con OpenRC.
+
+The login server takes its place.
+Il server di accesso lo sostituisce.
 
 The look of every icon, window and control, in every app, and a wallpaper to match.
 L’aspetto di icone, finestre e controlli in tutte le app, con uno sfondo abbinato.
@@ -20043,6 +20432,12 @@ La sessione non ha risposto: {}
 The shared server isn’t running.
 Il server condiviso non è in esecuzione.
 
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Il server condiviso richiede systemd, che non è in esecuzione sul computer. La documentazione di Rex spiega come configurarlo con OpenRC.
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Rex elimina da /run/rex i file lasciati dal server di accesso e lo sostituisce con il server condiviso. I server personali degli account restano attivi.
+
 The shell has ended.
 La shell è terminata.
 
@@ -20084,6 +20479,9 @@ I servizi di sistema, come aggiornamenti e indicizzazione, possono ancora usare 
 
 The system’s services are kept off it too.
 Anche i servizi di sistema vengono esclusi da quel core.
+
+The tabs closed.
+Le schede sono state chiuse.
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 Il terminale ha copiato {}: più di quanto possa essere una copia da un terminale ({}), quindi gli appunti sono rimasti com’erano.
@@ -20432,6 +20830,9 @@ Questa conversazione appartiene a {}. {} non può riprenderla.
 
 This display reports no modes.
 Lo schermo non segnala modalità disponibili.
+
+This ends every session on the shared server, and every program running in them.
+Verranno terminati tutti i programmi in esecuzione e tutte le sessioni sul server condiviso.
 
 This event
 Questo evento
@@ -20871,6 +21272,9 @@ Per usarlo, attiva l’assistente di digitazione di Olo in Preferenze ▸ Olo 
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 Per seguire un agente del progetto, apri Schermi agente in Olo Agent Armada.
 
+To watch this screen live on “{}”, choose {}.
+Per vedere in diretta questo schermo su «{}», scegli «{}».
+
 To {}
 In {}
 
@@ -20972,6 +21376,306 @@ Token Manager è in esecuzione su “{}”, con {} account. Fai clic per aprirlo
 
 Token Manager is running on “{}”. Click to open it.
 Token Manager è in esecuzione su “{}”. Fai clic per aprirlo.
+
+That account left Token Manager while its sign-in was read.
+L’account è stato rimosso da Token Manager durante la lettura dei dati di accesso.
+
+That account isn’t in Token Manager any more.
+Questo account non è più in Token Manager.
+
+The sign-in couldn’t be imported.
+Impossibile importare i dati di accesso.
+
+The keyring is locked. Nothing was imported.
+Il portachiavi è bloccato. Nessun dato importato.
+
+An API key can’t be imported as a subscription.
+Una chiave API non si può importare come abbonamento.
+
+The sign-in timed out. Nothing was imported.
+Tempo scaduto per l’accesso. Nessun dato importato.
+
+The sign-in ended. Nothing was imported.
+Accesso terminato. Nessun dato importato.
+
+There’s no sign-in there: sign in first.
+Non ci sono dati di accesso. Prima accedi.
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Code usa una chiave API anziché un abbonamento.
+
+Codex is signed in with an API key, not ChatGPT.
+Codex usa una chiave API anziché ChatGPT.
+
+{} isn’t a sign-in this version understands.
+Questa versione non riconosce i dati di accesso in {}.
+
+{} is too big to be a sign-in.
+{} è troppo grande per essere un file di accesso.
+
+{} isn’t a file.
+{} non è un file.
+
+Token Manager doesn’t serve {}.
+Token Manager non supporta {}.
+
+A newer sign-in for that account was taken meanwhile.
+Nel frattempo sono stati importati dati di accesso più recenti per questo account.
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+La lettura di {} è riuscita, ma il salvataggio non è ancora possibile ({}). Il tentativo verrà ripetuto automaticamente.
+
+An account needs a name.
+Assegna un nome all’account.
+
+It’s answering a request now; pause it and try again when that’s done.
+L’account sta elaborando una richiesta. Mettilo in pausa e riprova quando avrà terminato.
+
+Token Manager’s accounts aren’t open yet.
+Token Manager non ha ancora aperto gli account.
+
+Token Manager’s accounts aren’t open.
+Gli account di Token Manager non sono aperti.
+
+Token Manager’s gateway isn’t running yet.
+Il gateway di Token Manager non è ancora attivo.
+
+Token Manager’s saver has stopped.
+Il servizio di salvataggio di Token Manager si è arrestato.
+
+Saving Token Manager’s accounts is taking longer than it should.
+Il salvataggio degli account di Token Manager richiede più tempo del previsto.
+
+Couldn’t acquire the shared pool store lock.
+Impossibile bloccare l’archivio condiviso del gruppo di account.
+
+This copy of Token Manager has handed over.
+Questa copia di Token Manager ha passato il controllo a un’altra.
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager ha ripristinato gli account da una copia di backup e li ha riaperti.
+
+Token Manager’s folder can’t be read: {}
+Impossibile leggere la cartella di Token Manager ({}).
+
+Couldn’t read Token Manager’s accounts: {}
+Impossibile leggere gli account di Token Manager ({}).
+
+Couldn’t save Token Manager’s accounts: {}
+Impossibile salvare gli account di Token Manager ({}).
+
+Couldn’t sync Token Manager’s folder: {}
+Impossibile sincronizzare la cartella di Token Manager ({}).
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+Nel portachiavi di accesso manca la chiave di Token Manager. Impossibile aprire gli account.
+
+Token Manager’s key is damaged.
+La chiave di Token Manager è danneggiata.
+
+Token Manager’s file is damaged.
+Il file di Token Manager è danneggiato.
+
+Token Manager’s file can’t be opened with its key.
+La chiave di Token Manager non apre il relativo file.
+
+No such account.
+Questo account non esiste.
+
+Its sign-in isn’t saved yet.
+I dati di accesso non sono ancora stati salvati.
+
+Its sign-in is kept on {}’s Token Manager.
+I dati di accesso sono conservati in Token Manager su {}.
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+Su {}, Token Manager conserva i dati di accesso e usa i crediti di rinnovo.
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{} usa i crediti di rinnovo dell’account e ne conserva i dati di accesso.
+
+A previous reset claim still needs to be reconciled.
+Resta da verificare l’esito di una precedente richiesta di rinnovo.
+
+This account is unavailable.
+Questo account non è disponibile.
+
+No reset credit to use for it now.
+Al momento non ci sono crediti di rinnovo per questo account.
+
+It was signed in as another account as its reset was claimed.
+Durante la richiesta di rinnovo è stato effettuato l’accesso con un altro account.
+
+This account's Claude organization isn't known: sign in again.
+L’organizzazione Claude di questo account è sconosciuta. Accedi di nuovo.
+
+The claim is taking longer than it should; look again in a minute.
+La richiesta richiede più tempo del previsto. Ricontrolla tra un minuto.
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager non ha potuto salvare la richiesta prima di inviarla ({}).
+
+One of those accounts isn’t in Token Manager any more.
+Uno di questi account non è più in Token Manager.
+
+One of those accounts left Token Manager meanwhile.
+Nel frattempo uno di questi account è stato rimosso da Token Manager.
+
+{}’s sign-in is kept on {}.
+I dati di accesso di {} sono conservati su {}.
+
+{} is signed out here: sign in to it first.
+Qui la sessione di {} è chiusa. Prima accedi a questo account.
+
+A reset credit is being claimed for {}. Try again in a minute.
+È in corso l’uso di un credito di rinnovo per {}. Riprova tra un minuto.
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+I dati di accesso di {} non sono ancora salvati qui. Riprova tra poco.
+
+{} has no sign-in here that another pool could keep.
+Qui non ci sono dati di accesso di {} che un altro gruppo di account possa conservare.
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+Non è stato possibile registrare il trasferimento qui ({}). Nessun account trasferito.
+
+This Token Manager doesn’t serve {}.
+Questo Token Manager non supporta {}.
+
+{} came with no sign-in.
+È arrivato {} senza dati di accesso.
+
+They couldn’t be saved here ({}), so nothing was taken.
+Non è stato possibile salvare gli account qui ({}). Nessun account importato.
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager non ha risposto in tempo. Nessun account trasferito.
+
+Another sign-in to {} began on this computer, and took this one’s place.
+Un nuovo accesso a {} su questo computer ha sostituito quello in corso.
+
+The sign-in timed out: nothing came back from the browser.
+Tempo scaduto per l’accesso. Il browser non ha risposto.
+
+The sign-in to {} was declined in the browser.
+L’accesso a {} è stato rifiutato nel browser.
+
+{}’s sign-in page said: {}
+La pagina di accesso di {} ha segnalato “{}”.
+
+The sign-in page couldn’t be opened in your browser: {}
+Impossibile aprire la pagina di accesso nel browser ({}).
+
+{}’s sign-in came back with no token.
+L’accesso a {} non ha restituito alcun token.
+
+{}’s sign-in came back with nothing to renew it by.
+L’accesso a {} non ha restituito un token di rinnovo.
+
+Paste the authorization code or callback URL first.
+Prima incolla il codice di autorizzazione o l’URL di richiamata.
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+L’URL di richiamata proviene da un altro link di accesso. Copia il link qui sopra e usalo per accedere.
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+L’URL non contiene un codice di autorizzazione. Incolla l’indirizzo di richiamata completo dal browser o il codice stesso.
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+Il codice proviene da un altro link di accesso. Copia il link qui sopra e usalo per accedere.
+
+That doesn’t contain an authorization code before ‘#’.
+Non c’è un codice di autorizzazione prima di “#”.
+
+That doesn’t look like an authorization code or callback URL.
+Il testo non sembra un codice di autorizzazione né un URL di richiamata.
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+In {} hai effettuato l’accesso come {}, che in Token Manager corrisponde a {} anziché a {} ({}). Accedi a {} come {} e scegli “Accedi di nuovo”.
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+In {} hai effettuato l’accesso come {} anziché come {}. Accedi a {} come {} e scegli “Accedi di nuovo” per {}. Oppure scegli “Aggiungi account” per aggiungere {}.
+
+The {} sign-in timed out.
+Tempo scaduto per l’accesso a {}.
+
+{} ended in Terminal before it was signed in.
+{} si è chiuso in Terminale prima di completare l’accesso.
+
+The sign-in’s folder is gone: sign in again.
+La cartella di accesso non esiste più. Accedi di nuovo.
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager non ha potuto seguire l’accesso a {}.
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager non ha potuto seguire l’accesso ({}).
+
+Couldn’t wait for the sign-in: {}
+Impossibile attendere l’accesso ({}).
+
+Couldn’t wait for the sign-in on this computer: {}
+Impossibile attendere l’accesso su questo computer ({}).
+
+Couldn’t finish the sign-in: {}
+Impossibile completare l’accesso ({}).
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codex attende la risposta di accesso sulla porta {} di questo computer. Chiudi il programma che la sta usando, poi accedi di nuovo. Spesso si tratta di un accesso a Codex in attesa in un terminale.
+
+The sign-in was declined. Nothing was imported.
+Accesso rifiutato. Nessun dato importato.
+
+Couldn’t read {}: {}
+Impossibile leggere {} ({}).
+
+Sign In to {} Again
+Accedi di nuovo a {}
+
+Sign In to {} with Link
+Accedi a {} con link
+
+Sign In to {} with Link…
+Accedi a {} con link…
+
+Paste code (code#state) or callback URL
+Incolla il codice (code#state) o l’URL di richiamata
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+Incolla l’URL di richiamata (http://127.0.0.1:1455/…) o il codice
+
+Paste authorization code or callback URL
+Incolla il codice di autorizzazione o l’URL di richiamata
+
+Authorization code
+Codice di autorizzazione
+
+Signing In…
+Accesso in corso…
+
+You can’t sign in with the sample accounts in this preview.
+Non puoi accedere con gli account di esempio di questa anteprima.
+
+Sign in to {} on {}
+Accedi a {} su {}
+
+Sign in to {}
+Accedi a {}
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. Copia il link e aprilo in un browser per accedere. Puoi usare una finestra privata o un altro profilo.
+
+2. After you sign in, paste the code shown in the browser.
+2. Dopo l’accesso, incolla il codice mostrato nel browser.
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. Dopo l’accesso, il browser apre un indirizzo locale che non si caricherà. Incolla l’URL completo dalla barra degli indirizzi o il codice contenuto nell’URL.
+
+2. After you sign in, paste the authorization code or callback URL.
+2. Dopo l’accesso, incolla il codice di autorizzazione o l’URL di richiamata.
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+Token Manager potrebbe arrestarsi quando esci. Per mantenerlo attivo, chiedi a un amministratore di eseguire {} come root.
 
 Token Manager is stopping.
 Token Manager si sta arrestando.
@@ -21669,6 +22373,9 @@ Aggiorna Schermi agente (→ {})
 Update Agent Screens now?
 Aggiornare Schermi agente adesso?
 
+Update All
+Aggiorna tutto
+
 Update Interval
 Intervallo di aggiornamento
 
@@ -21795,6 +22502,9 @@ Aggiornamento disponibile
 Update every:
 Aggiorna ogni:
 
+Update failed
+Aggiornamento non riuscito
+
 Update failed: {} ({})
 Aggiornamento non riuscito: {} ({})
 
@@ -21854,6 +22564,9 @@ Aggiorna Token Manager su questo host a {} come {} con passaggio a caldo così l
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 Gli aggiornamenti sono stati scaricati. Verranno installati al riavvio del computer.
+
+Updates automatically next time you connect.
+Si aggiorna automaticamente alla prossima connessione.
 
 Update…
 Aggiorna…
@@ -22256,6 +22969,9 @@ I backup vengono cifrati prima di lasciare {}. La chiave “DiskBackup Key” sa
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 Disconnettere {} da Google Drive ({})? I backup si fermeranno e i dati di accesso verranno rimossi da {}. I backup su Drive resteranno intatti. Riconnettiti per riprenderli o ripristinarli.
+
+Backup service is installed on {}.
+Il servizio di backup è installato su {}.
 
 Backup service isn’t running
 Il servizio di backup non è in esecuzione
@@ -22782,7 +23498,7 @@ Ciò che scade dopo oggi, prima le più vicine, ciascuna con il suo giorno.
 What's due today, and anything overdue, shows here.
 Qui trovi le attività scadute e quelle in scadenza oggi.
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 I contenuti sRGB, cioè quasi tutti, mantengono i colori originali. La gamma più ampia è usata solo dai contenuti che la prevedono.
 
 What's next (or on now): when, what and where, and what comes after it.
@@ -22791,7 +23507,7 @@ L’evento successivo o quello in corso: orario, titolo, luogo e appuntamento se
 What's on the Clipboard
 Contenuto degli appunti
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 Gli eventi ancora in programma oggi, in ordine e nel colore del loro calendario. Seguono i giorni successivi.
 
 What's unread and what waits in apps, as cards to work through.
@@ -23359,7 +24075,7 @@ I backup vengono cifrati prima di lasciare questo computer. La chiave è in Pass
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 Il tuo browser aveva l’accesso con quell’account. Prima esci da lì, oppure scegli Account ▸ Copia link di accesso quando la pagina si apre e incollalo in una finestra privata.
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 Volto non riconosciuto. Digita la password.
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -23733,13 +24449,13 @@ ha suonato la campana
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} viene scaricato dal suo progetto su GitHub, confrontato con la build che Olo conosce e provato prima di darlo all’account. La shell del tuo account non viene cambiata.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 brush mostra in grigio un suggerimento dopo il testo digitato, usando un piccolo modello dei tuoi comandi su questo computer. Ora usi {}: Olo Doctor può impostare brush come shell.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 brush suggerisce in grigio come completare il comando. Il suo piccolo modello locale considera ciò che digiti, la cartella, i comandi precedenti, l’ora e il giorno, e impara mentre lo usi.
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 suggerimenti in grigio di brush, basati su un piccolo modello dei tuoi comandi
 
 built most, the last 24 hours
@@ -23757,20 +24473,23 @@ da {}, {}
 bypassing Token Manager
 aggira Token Manager
 
-cancelled
+canceled
 annullato
 
-cancelled before it started
+canceled before it started
 annullato prima di avviarsi
 
-cancelled by {}
+canceled by {}
 annullato da {}
 
-cancelled by {} before it started
+canceled by {} before it started
 annullato da {} prima di avviarsi
 
 cannot connect to {}: {}
 impossibile connettersi a {}: {}
+
+can’t apply here
+non applicabile qui
 
 can’t be offered to SSH: {}
 non può essere offerta a SSH: {}
@@ -23933,6 +24652,9 @@ every {n} minutes
 one: ogni {n} minuto
 other: ogni {n} minuti
 
+excluding
+esclusi
+
 exit code {}
 codice di uscita {}
 
@@ -24058,6 +24780,9 @@ in «{}»
 install {n} packages
 one: installare {n} pacchetto
 other: installare {n} pacchetti
+
+installed, not what new accounts are given
+installata, ma non predefinita per i nuovi account
 
 installing
 installazione
@@ -24197,6 +24922,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 proprio ora
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/s
+
+{} µs
+{} µs
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} giri/min
+
+{} fps
+{} fps
+
+{}k
+{}k
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+Nelle ultime 24 ore Kache ha riutilizzato il risultato del {} delle compilazioni memorizzabili nella cache
+
+Kache had no compilations to cache in the last 24 hours
+Nelle ultime 24 ore Kache non ha avuto compilazioni da memorizzare nella cache
+
+{} in its store
+{} nella cache
+
 kache is stopped
 kache è fermo
 
@@ -24296,6 +25066,9 @@ medio
 minimum and maximum both {}%
 minimo e massimo entrambi al {}%
 
+mirrored
+con mirroring
+
 misses, the last 24 hours
 mancati riscontri nelle ultime 24 ore
 
@@ -24338,8 +25111,23 @@ nessuna porta video
 no limit
 nessun limite
 
+no limit on blocks
+nessun limite di blocchi
+
+no limit on panes
+nessun limite di riquadri
+
+no limit on sessions
+nessun limite di sessioni
+
+no limit on tabs
+nessun limite di schede
+
 no limit to its space
 nessun limite di spazio
+
+no longer applied
+non più applicato
 
 no network: it goes on once there’s one
 rete assente: riprende alla riconnessione
@@ -24452,6 +25240,12 @@ di {} · {} di swap usata
 
 offline: sent when back
 offline: verrà inviato alla riconnessione
+
+older build in use
+versione precedente in uso
+
+older build on host
+versione precedente sull’host
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada e /home/olo-agent-armada conservati, come richiesto
@@ -24673,6 +25467,9 @@ processo {}
 
 pull request #{} {}{}
 pull request #{} {}{}
+
+put back
+ripristinato
 
 putting it in place
 installazione
@@ -25079,6 +25876,12 @@ pulizia
 timed out connecting to SSH at {}:{}
 tempo scaduto durante la connessione SSH a {}:{}
 
+to push from here.
+per inviare da qui.
+
+to sync edits both ways, or
+per sincronizzare in entrambe le direzioni o
+
 today
 oggi
 
@@ -25123,6 +25926,9 @@ troppo grande; non letto
 
 took {} ms
 durata {} ms
+
+top level only
+solo primo livello
 
 turned off
 disattivato
@@ -25269,6 +26075,9 @@ senza {}
 
 without {}, {} and {} more
 senza {}, {} e altri {}
+
+work, family
+lavoro, famiglia
 
 working
 al lavoro
@@ -25418,6 +26227,10 @@ other: {n} ripristini in riserva
 one: {n} bloccato
 other: {n} bloccati
 
+{n} blocks
+one: {n} blocco
+other: {n} blocchi
+
 {n} can’t sign in
 one: {n} non può accedere
 other: {n} non possono accedere
@@ -25433,6 +26246,10 @@ other: {n} clonati
 {n} coming up
 one: {n} in programma
 other: {n} in programma
+
+{n} conflict copies
+one: {n} copia in conflitto
+other: {n} copie in conflitto
 
 {n} conversations
 one: {n} conversazione
@@ -26156,6 +26973,9 @@ al massimo {}
 {} bytes
 {} byte
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} non potrà più accedere tramite il server di accesso. Le sue sessioni aperte resteranno attive fino alla chiusura.
+
 {} can use passwordless sudo on this computer.
 {} può usare sudo senza password su questo computer.
 
@@ -26296,6 +27116,9 @@ Impossibile scrivere {}: {}
 
 {} didn’t download: {}
 Download di {} non riuscito: {}
+
+{} didn’t say how it is set.
+{} non ha comunicato le sue impostazioni.
 
 {} didn’t say how its limits stand.
 {} non ha comunicato i propri limiti.
@@ -27660,7 +28483,7 @@ Comando di {}, non un job
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 La conversazione di {} si sceglie qui quando l’host avrà questa versione di Olo Agent Armada.
 
-{}’s data centre
+{}’s data center
 centro dati di {}
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -27903,6 +28726,9 @@ Impossibile mettere “{}” al suo posto: {} La copia è in “{}” e non è s
 
 “{}” is disconnected.
 “{}” è disconnesso.
+
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+“{}” è nascosto. Attiva Vista ▸ Mostra file nascosti.
 
 “{}” is imported.
 “{}” importato.
@@ -28385,10 +29211,10 @@ Strisce BGR verticali
 None (no stripes to use)
 Nessuna striscia utilizzabile
 
-Grey-scale, hinted
+Grayscale, hinted
 Scala di grigi con hinting
 
-Grey-scale, as designed
+Grayscale, as designed
 Scala di grigi fedele al disegno
 
 Dry
@@ -29558,7 +30384,7 @@ Versioni
 Installed as
 Motivo
 
-Licence
+License
 Licenza
 
 Home page
@@ -30225,6 +31051,15 @@ Inserisci la password
 Signing in
 Accesso in corso
 
+Sign-in timed out after 10 minutes.
+Sono scaduti i 10 minuti per l’accesso.
+
+The scheduler stopped sign-in.
+Lo scheduler ha interrotto l’accesso.
+
+The sign-in program couldn’t start.
+Il programma di accesso non si è avviato.
+
 No account added
 Nessun account aggiunto
 
@@ -30312,10 +31147,10 @@ Scorri il dito o inserisci la password
 Touch ID or enter your password
 Usa Touch ID o inserisci la password
 
-Fingerprint not recognised
+Fingerprint not recognized
 Impronta non riconosciuta
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 Il volto non è stato riconosciuto.
 
 This computer is locked.
@@ -30639,7 +31474,7 @@ Impossibile disegnare la schermata di avvio di Olo.
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
 Impossibile impostare Olo come sessione ({}). Sceglilo dall’ingranaggio nella schermata di accesso.
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Leggi la licenza di Olo. Per installare Olo devi accettarla.
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -31009,7 +31844,7 @@ Servizio energia di GNOME ({})
 GNOME's XSettings daemon ({})
 Servizio XSettings di GNOME ({})
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 Servizio colore di GNOME ({})
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -31752,7 +32587,7 @@ Il programma riceve un avviso per ogni modifica ai file monitorati. Se si accumu
 Only {} files may be open at once on this computer
 Su questo computer possono restare aperti solo {} file alla volta
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 I file aperti da tutti i programmi contano per il limite di {} file del computer. Raggiunto il limite, nessun programma può aprirne altri.
 
 Olo's limits on following files are an older Olo's
@@ -31959,7 +32794,7 @@ L’impostazione della delega di sessione è installata
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 Questa sessione non è divisa perché è iniziata prima della modifica o la schermata di accesso ha saltato la divisione. Accedi di nuovo dalla schermata di Olo. Se non cambia nulla consulta il registro (journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 La schermata di accesso di Olo può separare il desktop dal lavoro in background. I programmi in background usano così la CPU libera e cedono memoria per primi quando scarseggia ({}, «{}»). La correzione scrive l’impostazione che serve a systemd per rispettare la divisione nelle nuove sessioni. Accedi di nuovo o riavvia.
 
 Background programs can't be kept apart from the desktop
@@ -32325,13 +33160,13 @@ Il pacchetto del driver NVIDIA ({}) è installato. Riavvia il computer. Se la sc
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 Secure Boot è attivo. Verifica che il kernel consideri attendibile la chiave usata per firmare il modulo.
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 La correzione installa il driver NVIDIA ({} dai repository di sistema) e gli header del kernel per compilarlo per questo kernel. Al termine riavvia il computer. Registra la chiave di firma del driver quando il computer te lo chiede (Secure Boot).
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 La correzione installa il driver NVIDIA ({} dai repository di sistema) e gli header del kernel per compilarlo per questo kernel. Al termine riavvia il computer.
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 La correzione installa il driver NVIDIA compilato per questo kernel ({} dal repository NVIDIA del sistema). Al termine riavvia il computer. Registra la chiave di firma del driver quando il computer te lo chiede (Secure Boot).
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -32358,7 +33193,7 @@ Il driver video Intel è installato. La GPU Intel riproduce H.264, HEVC, VP9 e A
 Intel graphics can't decode videos
 La grafica Intel non riesce a decodificare i video
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Il driver video Intel ({}) non è installato. I video vengono decodificati dal processore (un intero core per il 4K a 60 fotogrammi al secondo) o riattivando la scheda NVIDIA. La correzione installa il driver dai repository di sistema. La GPU Intel decodificherà i video aperti in seguito usando un quarto di core.
 
 Install the Video Driver
@@ -32373,10 +33208,10 @@ Per motivi di brevetti, il driver Intel di Fedora non include H.264 e HEVC. Ques
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 Aggiungi i repository “free” e “nonfree” di RPM Fusion e installa {} come indicato su rpmfusion.org.
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 La correzione installa il driver ({} da RPM Fusion). I video aperti in seguito lo useranno.
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 La correzione aggiunge i repository di RPM Fusion con i pacchetti di rilascio indicati su rpmfusion.org e installa il driver ({}). I video aperti in seguito lo useranno.
 
 Install the Full Video Driver
@@ -33047,7 +33882,7 @@ Per spostare Browser, chiudi le finestre private.
 Browser can be moved once the windows of its other profiles are closed.
 Per spostare Browser, chiudi le finestre degli altri profili.
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 Browser ha annullato la richiesta perché la finestra non era visibile.
 
 Browser cannot grant this permission.
@@ -34225,6 +35060,18 @@ Le modifiche saranno attive al prossimo avvio degli agenti.
 Choose a shared Vault field.
 Scegli un campo condiviso della cassaforte.
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+Scegli una cartella della skill leggibile che contenga SKILL.md e file normali, senza collegamenti.
+
+Olo already provides a skill with this name.
+Olo include già una skill con questo nome.
+
+That name is already in use in this scope.
+Questo nome è già in uso in questo ambito.
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada non ha potuto scrivere nella cartella skills dell’host. Controlla i permessi e lo spazio libero.
+
 Choose the folder on the host that contains SKILL.md.
 Scegli la cartella sull’host che contiene SKILL.md.
 
@@ -35360,7 +36207,7 @@ Affiancamento automatico
 Banners and Deskbar
 Banner e Deskbar
 
-Bell count colour:
+Bell count color:
 Colore del contatore sulla campana:
 
 Between windows
@@ -35921,6 +36768,18 @@ Riprova…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 Il plugin di Claude salvato è cambiato. Controlla la cartella skills/bundles sull’host.
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Usa un percorso assoluto per la cartella home di Codex. Scegli una cartella esterna a quella dell’agente e senza una voce .git.
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada non ha potuto configurare i collegamenti alle abilità di Codex. Controlla skills/olo-armada-managed nella cartella home di Codex.
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada non ha potuto leggere le impostazioni di Codex. Controlla config.toml nella cartella home di Codex e nella cartella .codex del progetto.
+
+Check the skills.config list in the Codex settings and startup options.
+Controlla l’elenco skills.config nelle impostazioni e nelle opzioni di avvio di Codex.
+
 Updating Olo’s skills…
 Aggiornamento delle abilità di Olo…
 
@@ -36281,6 +37140,12 @@ Scegli almeno un progetto.
 
 Select the projects for this shared entry.
 Seleziona i progetti per questa voce condivisa.
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+Inizia il nome della skill con una lettera o una cifra. Usa fino a 64 lettere ASCII, cifre, trattini o trattini bassi.
+
+The skill or its projects changed. Refresh the skill list and try again.
+La skill o i suoi progetti sono cambiati. Aggiorna l’elenco delle skill e riprova.
 
 The saved skill has changed. Import it again.
 La skill salvata è cambiata. Importala di nuovo.
@@ -37365,7 +38230,7 @@ app_server non ha ancora segnalato gli schermi o questa sessione non ha schermi 
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 Per ogni fotogramma perso, app_server registra il tempo di disegno totale e per fase, il ritardo dopo il vblank e le altre cause di attesa. Apri Logs e filtra per “frames”. La registrazione continua fino al riavvio di app_server.
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 Un piccolo modello locale dei tuoi comandi può fornire i suggerimenti grigi di brush. Considera ciò che scrivi, la cartella, i comandi precedenti nella shell, l’ora e il giorno. Attivalo in Preferenze ▸ Terminal.
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
@@ -37542,7 +38407,7 @@ La cassaforte è cambiata. Riapri l’elemento.
 This signing request expired.
 Questa richiesta di firma è scaduta.
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 La richiesta di firma ha ricevuto risposta o è stata annullata.
 
 {n} signing requests
@@ -37889,6 +38754,15 @@ Alcune finestre non hanno raggiunto {}. Sono sulla scrivania.
 
 The windows couldn’t be moved.
 Non è stato possibile spostare le finestre.
+
+There are no windows to move on this screen.
+Non ci sono finestre da spostare su questo schermo.
+
+The selected workspace is no longer available.
+L’area di lavoro selezionata non è più disponibile.
+
+The window server sent an unexpected reply.
+Il server delle finestre ha inviato una risposta inattesa.
 
 Account Details
 Dettagli account
@@ -38763,6 +39637,9 @@ Salvato
 Not saved
 Non salvato
 
+“{}” isn’t a folder.
+“{}” non è una cartella.
+
 There isn’t enough room on the disk for “{}”.
 Spazio insufficiente sul disco per “{}”.
 
@@ -38848,28 +39725,28 @@ Annulla spegnimento
 {} isn’t answering.
 {} non risponde.
 
-Log out cancelled
+Log out canceled
 Chiusura della sessione annullata
 
-Restart cancelled
+Restart canceled
 Riavvio annullato
 
-Shut down cancelled
+Shut down canceled
 Spegnimento annullato
 
 {} stopped before it answered.
 {} si è chiuso prima di rispondere.
 
-Accent Colour
+Accent Color
 Colore di risalto
 
-Accent colour:
+Accent color:
 Colore di risalto:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 Il colore di risalto del progetto non è stato cambiato: {}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 Il colore di risalto di «{}» non è stato cambiato: {}
 
 {} on {}, {}
@@ -38881,10 +39758,10 @@ Il colore di risalto di «{}» non è stato cambiato: {}
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 Usa “{}” solo su una rete di cui ti fidi. Un altro dispositivo su quella rete potrebbe rispondere al suo posto e ricevere ciò che riproduci o mostri.
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} ha cambiato il colore di risalto del progetto «{}» in {}
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} ha rimosso il colore di risalto del progetto «{}»
 
 Rich Text (RTF)
@@ -38896,7 +39773,7 @@ caratteri
 text sizes
 dimensioni del testo
 
-colours
+colors
 colori
 
 underline
@@ -39971,7 +40848,7 @@ Colori vivaci per il grassetto
 Cancel Update Review
 Annulla verifica dell’aggiornamento
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Operazione annullata prima di modificare Rex.
 
 Change Channel
@@ -41075,10 +41952,10 @@ Crea un invito e confronta i codici sui due dispositivi prima di accettare.
 Display P3 when available
 Display P3 quando disponibile
 
-Forward selection cancelled.
+Forward selection canceled.
 Selezione dell’inoltro annullata.
 
-Host selection cancelled.
+Host selection canceled.
 Selezione dell’host annullata.
 
 Hosts ({}/{})
@@ -41165,7 +42042,7 @@ Il servizio gestito non ha confermato il riavvio. Controlla la finestra Server.
 The proxy returned an incomplete HTTP response.
 Il proxy ha inviato una risposta HTTP incompleta.
 
-The request was cancelled.
+The request was canceled.
 La richiesta è stata annullata.
 
 The selected host is unavailable.
@@ -41831,7 +42708,7 @@ Inserisci in scheda
 Place the prompt, then press Return in the terminal to send it.
 Inserisci il prompt e premi Invio nel terminale per inviarlo.
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 Inserimento del prompt annullato.
 
 Prompt
@@ -42062,7 +42939,7 @@ Apertura di Rex…
 Opening app…
 Apertura dell’app…
 
-Opening cancelled.
+Opening canceled.
 Apertura annullata.
 
 Opening preview…
@@ -42095,7 +42972,7 @@ Riprendi l’ultima
 Review failed
 Verifica non riuscita
 
-Saving cancelled.
+Saving canceled.
 Salvataggio annullato.
 
 Switch…
@@ -42236,7 +43113,7 @@ Apri riquadro
 Open Split starts the agent on the right. You choose when to send the prompt.
 “Apri riquadro” avvia l’agente a destra. Decidi tu quando inviare il prompt.
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 Apertura dell’agente annullata.
 
 Opening {} on the right…
@@ -42320,7 +43197,7 @@ Modalità copia chiusa.
 Copy Pane Link
 Copia link del riquadro
 
-Copy movement cancelled.
+Copy movement canceled.
 Spostamento annullato in modalità copia.
 
 Could not attach to the destination. {}
@@ -42445,6 +43322,9 @@ Rex ha confermato {} chiusure su {}. Controlla cosa è ancora aperto prima di ri
 
 Rex could not verify the latest move.
 Rex non ha potuto verificare l’ultimo spostamento.
+
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex non ha potuto inviare ciò che hai digitato alla nuova scheda. Controlla quale scheda è aperta prima di digitarlo di nuovo.
 
 Rex couldn’t paste the text.
 Rex non ha potuto incollare il testo.
@@ -42632,7 +43512,7 @@ Questa finestra si sta già chiudendo.
 Too many file transfers are in progress.
 Ci sono troppi trasferimenti di file in corso.
 
-Transfer cancelled.
+Transfer canceled.
 Trasferimento annullato.
 
 Unknown program
@@ -42896,10 +43776,10 @@ Nessun visualizzatore disponibile può aprire questa selezione.
 No file block was created.
 Non è stato creato alcun blocco di file.
 
-Opening the link was cancelled.
+Opening the link was canceled.
 Apertura del link annullata.
 
-Paste cancelled.
+Paste canceled.
 Comando Incolla annullato.
 
 Return to the shell prompt before changing folders.
@@ -43411,6 +44291,183 @@ Consenti…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwords non ha chiavi SSH da offrire
+
+Adding {} to the rex group
+Aggiunta di {} al gruppo rex
+
+Allowing {} to sign in
+Autorizzazione all’accesso per {}
+
+Apply the suggested settings
+Applica le impostazioni suggerite
+
+Apply “{}”
+Applica «{}»
+
+Applying the suggested settings
+Applicazione delle impostazioni suggerite
+
+Applying “{}”
+Applicazione di «{}»
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo scarica Brush dal progetto su GitHub, lo confronta con la versione conosciuta e lo prova prima di assegnarlo a un account.
+
+Brush is then taken off.
+Brush viene poi disinstallato.
+
+Brush stays installed: {} still use it.
+Brush resta installato perché {} lo usano ancora.
+
+Brush stays installed: {} still uses it.
+Brush resta installato perché {} lo usa ancora.
+
+Connections already open aren’t touched.
+Le connessioni aperte restano attive.
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+Le impostazioni restano valide dopo il riavvio. Puoi recuperare le precedenti con «Ripristina…» in Ottimizzazioni. I valori già superiori non vengono ridotti.
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+Con «Ripristina…» in Ottimizzazioni puoi ripristinare la shell precedente per i nuovi account e quella di ciascun account modificato da Rex.
+
+It starts now, and whenever the machine starts.
+Il server si avvia ora e a ogni avvio del computer.
+
+It stays stopped, even when the machine restarts, until you start it here.
+Il server rimane fermo anche dopo il riavvio del computer finché non lo avvii qui.
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+I nuovi account tornano alla shell precedente e ogni account modificato da Rex recupera la propria.
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo rimuove il proprio file. Il server Rex tornerà ai propri limiti al prossimo avvio. Il server non viene riavviato.
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo rimuove il proprio file. Il server Rex condiviso tornerà ai propri limiti al prossimo avvio. Il server non viene riavviato.
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo rimuove il proprio file e ripristina le impostazioni dell’host.
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo rimuove i propri file e ripristina le impostazioni dell’host.
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Cambia solo il tuo server Rex su questo host. Gli altri account restano invariati. I nuovi limiti valgono dal prossimo avvio. Puoi recuperare i limiti precedenti con «Ripristina…» in Ottimizzazioni. Il riavvio chiude i programmi di tutte le schede.
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Olo rimuove solo il tuo file dei limiti. Gli altri account restano invariati. Il tuo server Rex tornerà ai propri limiti al prossimo avvio. Il server non viene riavviato.
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Cambia solo il server Rex di {} su questo host. Gli altri account restano invariati. I nuovi limiti valgono dal prossimo avvio. Puoi recuperare i limiti precedenti con «Ripristina…» in Ottimizzazioni. Il riavvio chiude i programmi di tutte le schede.
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Olo rimuove solo il file dei limiti di {}. Gli altri account restano invariati. Il server Rex di {} tornerà ai propri limiti al prossimo avvio. Il server non viene riavviato.
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+Le impostazioni per i file aperti e temporanei valgono per ogni programma dal prossimo accesso o avvio.
+
+Open sessions keep running.
+Le sessioni aperte restano attive.
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+I programmi useranno /var/tmp dal prossimo accesso o avvio. Al riavvio del computer viene svuotata /tmp, ma non /var/tmp.
+
+Programs use /tmp again, from their next sign-in or start.
+I programmi torneranno a usare /tmp al prossimo accesso o avvio.
+
+Put back “{}”
+Ripristina «{}»
+
+Putting back “{}”
+Ripristino di «{}»
+
+Removing {}
+Rimozione di «{}»
+
+Restart the login server
+Riavvia il server di accesso
+
+Restart the shared server
+Riavvia il server condiviso
+
+Restarting the login server
+Riavvio del server di accesso
+
+Restarting the shared server
+Riavvio del server condiviso
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Il server Rex userà i nuovi limiti al prossimo avvio. Olo non lo riavvia perché si chiuderebbero i programmi di tutte le schede.
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+Il server Rex condiviso su {} userà i nuovi limiti al prossimo avvio. Olo non lo riavvia perché si chiuderebbero i programmi nelle schede di tutti gli utenti.
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Il servizio Rex è cambiato. Olo ricrea il file dei limiti in base al nuovo servizio e conserva i tuoi valori. La modifica si applica al server Rex condiviso su {} dal prossimo avvio. Il riavvio chiude i programmi di tutte le schede. Riavvialo dalla finestra Server quando sei pronto.
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Il servizio Rex è cambiato. Olo ricrea il tuo file dei limiti e conserva i tuoi valori. Cambia solo il tuo server Rex su questo host. Gli altri account restano invariati. Il riavvio chiude i programmi di tutte le schede.
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Il servizio Rex è cambiato. Olo ricrea il file dei limiti di {} e conserva i tuoi valori. Cambia solo il server Rex di {} su questo host. Gli altri account restano invariati. Il riavvio chiude i programmi di tutte le schede.
+
+Starting the login server
+Avvio del server di accesso
+
+Starting the shared server
+Avvio del server condiviso
+
+Stopping the login server
+Arresto del server di accesso
+
+Stopping the shared server
+Arresto del server condiviso
+
+Take {} out of the rex group
+Rimuovi {} dal gruppo rex
+
+Taking {} out of the rex group
+Rimozione di {} dal gruppo rex
+
+The SSH server reads its settings again; open connections stay.
+Il server SSH rilegge le impostazioni. Le connessioni restano aperte.
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+I nuovi valori restano validi dopo il riavvio. Puoi recuperare i precedenti con «Ripristina…» in Ottimizzazioni.
+
+The shared server’s limit file ({}) stays as it is.
+Il file dei limiti del server condiviso ({}) resta invariato.
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+La tabella mostra i valori per il prossimo avvio. Il server in esecuzione usa ancora i limiti precedenti.
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+Dal prossimo accesso, {} potrà usare il server condiviso. Tutti i terminali del server usano l’account rex.
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+I nuovi limiti si applicano al server Rex condiviso su {} dal prossimo avvio. Il riavvio chiude i programmi di tutte le schede. Riavvialo dalla finestra Server quando sei pronto. Puoi recuperare i limiti precedenti con «Ripristina…» in Ottimizzazioni.
+
+Updating Rex
+Aggiornamento di Rex
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Il tuo server Rex userà i nuovi limiti al prossimo avvio. Olo non lo riavvia perché si chiuderebbero i programmi di tutte le schede.
+
+Your own Rex server keeps its limits.
+Il tuo server Rex personale conserva i propri limiti.
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+Al prossimo accesso {} non potrà più usare il server condiviso. Le sue sessioni aperte resteranno attive fino alla chiusura.
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Il server Rex di {} userà i nuovi limiti al prossimo avvio. Olo non lo riavvia perché si chiuderebbero i programmi di tutte le schede.
+
+{}’s own Rex server keeps its limits.
+Il server Rex personale di {} conserva i propri limiti.
+
+“{}” is removed from “accounts” and “defaults”.
+«{}» viene rimosso da «accounts» e «defaults».
 
 Computer:
 Computer:
@@ -44176,9 +45233,6 @@ Dim. sinistra
 
 Left…
 Sinistra…
-
-License
-Licenza
 
 Line Width
 Spessore linea
@@ -48395,7 +49449,7 @@ Ripristinare la versione {} e i suoi livelli in tutte le finestre? I documenti r
 Restoring the previous version…
 Ripristino della versione precedente…
 
-Review cancelled.
+Review canceled.
 Verifica annullata.
 
 Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
@@ -48752,7 +49806,7 @@ Leggi documenti
 Read {}
 Leggi {}
 
-Review cancelled. Access is unchanged.
+Review canceled. Access is unchanged.
 Verifica annullata. L’accesso resta invariato.
 
 Revoke
@@ -49056,6 +50110,15 @@ I tuoi record e le tue note non sono inclusi nel prompt.
 No reply yet. Your request is saved here.
 Ancora nessuna risposta. La tua richiesta è salvata qui.
 
+Edit canceled.
+Modifica annullata.
+
+Request cleared.
+Richiesta cancellata.
+
+Request saved.
+Richiesta salvata.
+
 Request saved here.
 Richiesta salvata qui.
 
@@ -49086,7 +50149,7 @@ Impossibile aprire Rex. La tua richiesta è salvata qui.
 Request not saved. {}
 Richiesta non salvata. {}
 
-Check cancelled.
+Check canceled.
 Verifica annullata.
 
 The review is still open.
@@ -49110,7 +50173,7 @@ Applicazione della risposta…
 The reply is no longer available.
 La risposta non è più disponibile.
 
-Apply cancelled.
+Apply canceled.
 Applicazione delle modifiche annullata.
 
 Stop Preview
@@ -49128,7 +50191,7 @@ Anteprima aperta
 Preview closed.
 Anteprima chiusa.
 
-Preview cancelled.
+Preview canceled.
 Anteprima annullata.
 
 Couldn’t open the preview windows. {}
@@ -49191,137 +50254,8 @@ Condiviso
 Login server mode
 Accesso
 
-Your own Rex server there, as your account. No root needed.
-Il tuo server Rex viene eseguito con il tuo account su quell’host. Non servono privilegi di root.
-
-One Rex server run as the rex account, for the people in its group. Setting it up needs root.
-I membri del gruppo rex condividono un server Rex eseguito con l’account rex. Per configurarlo servono privilegi di root.
-
-A login server gives each person a Rex server of their own account. Setting it up needs root.
-Il server di accesso assegna a ogni persona un server Rex eseguito con il proprio account. Per configurarlo servono privilegi di root.
-
-Only a host reached over SSH (ssh://you@host) is set up from here.
-Qui puoi configurare solo host raggiungibili tramite SSH (ssh://you@host).
-
-That isn’t an SSH address: ssh://you@host
-Indirizzo SSH non valido. Usa il formato ssh://you@host
-
-Name the account to connect as: ssh://you@host
-Indica l’account con cui connetterti, ad esempio ssh://you@host
-
-Connect as your own account, not as root.
-Connettiti con il tuo account anziché come root.
-
-Stop Server and Set Up
-Ferma il server e configura
-
-Every session open on the shared server ends.
-Tutte le sessioni aperte sul server condiviso verranno terminate.
-
-Allow {}’s programs to keep running
-Consenti ai programmi di {} di restare in esecuzione
-
-Even after {} logs out, which {} couldn’t allow alone here.
-Resteranno attivi dopo la disconnessione di {}. L’account {} non aveva i permessi per abilitarlo.
-
-Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
-Resteranno attivi dopo la disconnessione di {}. Su questo computer manca polkit, quindi {} non può abilitarlo autonomamente.
-
-Have {}’s Rex server start by itself
-Avvia automaticamente il server Rex di {}
-
-It starts with the machine, or when Rex first connects.
-Si avvia all’accensione del computer o alla prima connessione di Rex.
-
-It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
-Si avvia all’accensione del computer o alla prima connessione di Rex e resta attivo dopo la disconnessione di {}.
-
-Install Rex for your account
-Installa Rex per il tuo account
-
-Rex’s own installer puts it in ~/.local/bin.
-Il programma di installazione di Rex lo salva in ~/.local/bin.
-
-Install Rex’s package
-Installa il pacchetto di Rex
-
-Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
-Il programma di installazione di Rex aggiunge il suo repository al gestore di pacchetti del sistema e installa il pacchetto rex. Rex si aggiornerà insieme al sistema.
-
-Remove the other copy of Rex
-Rimuovi l’altra copia di Rex
-
-Removes the copy in /usr/local/bin, so only the package’s Rex runs.
-Rimuove la copia in /usr/local/bin per eseguire solo il Rex del pacchetto.
-
-Allow {} to sign in
-Consenti l’accesso a {}
-
 The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
 Il server di accesso accetta solo gli account elencati nel suo file. Queste voci verranno aggiunte a /etc/rex/accounts.jsonc:
-
-Stop the shared server
-Ferma il server condiviso
-
-The login server takes its place.
-Il server di accesso lo sostituisce.
-
-Start the login server
-Avvia il server di accesso
-
-Now, and whenever the machine starts.
-Ora e a ogni avvio del computer.
-
-Reload the login server
-Ricarica il server di accesso
-
-It reads its accounts again.
-Rilegge l’elenco degli account.
-
-Give the rex account a shell
-Assegna una shell all’account rex
-
-Terminals on the shared server run as rex, which the package makes without one.
-I terminali del server condiviso usano l’account rex, che il pacchetto crea senza shell.
-
-Stop the login server
-Ferma il server di accesso
-
-The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
-I file lasciati dal server di accesso in /run/rex vengono rimossi e il server condiviso ne prende il posto. I server dei singoli account restano attivi.
-
-Start the shared server
-Avvia il server condiviso
-
-Add {} to the rex group
-Aggiungi {} al gruppo rex
-
-Members of the rex group may use the shared server.
-I membri del gruppo rex possono usare il server condiviso.
-
-This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
-Questa configurazione di Rex è per Linux. Il computer usa {}. Consulta le istruzioni nella documentazione di Rex.
-
-This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
-Questa configurazione di Rex è per Linux. Il computer usa un altro sistema. Consulta la documentazione di Rex.
-
-It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-Il computer usa {}. Rex si configura automaticamente su Ubuntu e Fedora. Per gli altri sistemi, consulta le istruzioni di configurazione manuale nella documentazione di Rex.
-
-Connect as an account of your own, not as root: root is asked for only to set the server up.
-Connettiti con il tuo account. I privilegi di root vengono richiesti solo per configurare il server.
-
-That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
-Sul computer mancano sia curl che wget per scaricare il programma di installazione di Rex. Installa prima uno dei due.
-
-The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-Il server condiviso richiede systemd, che non è in esecuzione sul computer. La documentazione di Rex spiega come configurarlo con OpenRC.
-
-It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-Il computer usa una distribuzione Linux non riconosciuta da Rex. Rex si configura automaticamente su Ubuntu e Fedora. Per gli altri sistemi, consulta le istruzioni di configurazione manuale nella documentazione di Rex.
-
-The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-Il server di accesso richiede systemd, che non è in esecuzione sul computer. La documentazione di Rex spiega come configurarlo con OpenRC.
 
 Set Up Account Items {}
 Configura {}
@@ -49334,93 +50268,17 @@ other: {n} scelte salvate
 one: {n} conflitto
 other: {n} conflitti
 
-Restart the login server
-Riavvia il server di accesso
-
-Take {} out of the rex group
-Rimuovi {} dal gruppo rex
-
-Starting the login server
-Avvio del server di accesso
-
-Stopping the login server
-Arresto del server di accesso
-
-Restarting the login server
-Riavvio del server di accesso
-
-Allowing {} to sign in
-Autorizzazione all’accesso per {}
-
-Removing {}
-Rimozione di {}
-
-Adding {} to the rex group
-Aggiunta di {} al gruppo rex
-
-Taking {} out of the rex group
-Rimozione di {} dal gruppo rex
-
-It starts now, and whenever the machine starts.
-Si avvia ora e a ogni avvio del computer.
-
-It stays stopped, even when the machine restarts, until you start it here.
-Rimane fermo anche dopo il riavvio del computer finché non lo avvii da qui.
-
-Open sessions keep running.
-Le sessioni aperte restano attive.
-
 Their sessions will run as {}, with that account’s own files and rights.
 Le sessioni useranno l’account {}, con i file e i permessi di quell’account.
 
-Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
-Al prossimo accesso {} potrà usare il server condiviso. Tutti i terminali del server usano l’account rex.
-
-{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
-Al prossimo accesso {} non potrà più usare il server condiviso. Le sue sessioni aperte resteranno attive fino alla chiusura.
-
-Restart the shared server
-Riavvia il server condiviso
-
-Starting the shared server
-Avvio del server condiviso
-
-Stopping the shared server
-Arresto del server condiviso
-
-Restarting the shared server
-Riavvio del server condiviso
-
-This ends every session on the shared server, and every program running in them.
-Verranno terminati tutti i programmi in esecuzione e tutte le sessioni sul server condiviso.
-
-Nobody can sign in through it until it is started again. Open sessions keep running.
-Nessuno potrà accedere tramite questo server finché non verrà riavviato. Le sessioni aperte resteranno attive.
-
-{} can no longer sign in through the login server. Their open sessions keep running until they end.
-{} non potrà più accedere tramite il server di accesso. Le sue sessioni aperte resteranno attive fino alla chiusura.
-
 "{}" is taken out of "accounts" and "defaults"
 “{}” viene rimosso da “accounts” e “defaults”
-
-{n} child tabs
-one: {n} scheda secondaria
-other: {n} schede secondarie
-
-Child tabs of {} ({})
-Schede secondarie di {} ({})
-
-Close {}
-Chiudi {}
 
 Rex Sidebar
 Barra laterale di Rex
 
 Olo’s bridge
 Bridge di Olo
-
-Tab Width
-Larghezza delle schede
 
 “{}” was written for version {}. Ask the agent to check it with version {}.
 Il livello “{}” è stato creato per la versione {}. Chiedi all’agente di verificarlo con la versione {}.

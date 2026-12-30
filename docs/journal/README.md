@@ -6,6 +6,206 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Armada in a horizontal third
+
+*17:26*
+
+New Project and Hosts line up with Open Project. The project menu has room below the header.
+
+![Armada in a horizontal third](2026-12-29/172607-armada-in-a-horizontal-third.png)
+
+### A folder named ~ inside a home folder
+
+*17:26*
+
+Tracker shows the actual folder name in the tab and its path in the window. The file named note�.txt keeps its own address.
+
+![A folder named ~ inside a home folder](2026-12-29/172607-a-folder-named-inside-a-home-folder.png)
+
+### Adding an SSH key in German
+
+*17:26*
+
+The key lines up with the title. Passwords keeps the required field name and leaves the previous item unselected.
+
+![Adding an SSH key in German](2026-12-29/172607-adding-an-ssh-key-in-german.png)
+
+### A field with keyboard focus in Passwords
+
+*17:26*
+
+Tab reaches the username. Space copies it. Available attachments have their own keyboard stops.
+
+![A field with keyboard focus in Passwords](2026-12-29/172607-a-field-with-keyboard-focus-in-passwords.png)
+
+### Control on a German Agent Screen
+
+*16:50*
+
+The menu says “Steuerung”. The keyboard shortcut label for the Control key remains “Strg”.
+
+![Control on a German Agent Screen](2026-12-29/165026-control-on-a-german-agent-screen.png)
+
+### A new tab waiting for an image
+
+*16:50*
+
+Browser already shows the page address and lets you go back while the image loads.
+
+![A new tab waiting for an image](2026-12-29/165026-a-new-tab-waiting-for-an-image.png)
+
+### A voice message at 1.5×
+
+*16:35*
+
+Telegram keeps the waveform inside the message, even in a narrow chat.
+
+![A voice message at 1.5×](2026-12-29/163558-a-voice-message-at-1-5.png)
+
+### When a stopped Agent Screen ran
+
+*16:35*
+
+The graph shows the screen’s last hour of use. The pointer marks three actions at 3:52 PM on December 27.
+
+![When a stopped Agent Screen ran](2026-12-29/163558-when-a-stopped-agent-screen-ran.png)
+
+### Opening a file during a reload
+
+*16:35*
+
+Terminal has finished restoring behind the Open panel. The panel still has the keyboard.
+
+![Opening a file during a reload](2026-12-29/163558-opening-a-file-during-a-reload.png)
+
+### Six and twelve hours of Kache builds
+
+*15:48*
+
+The twelve-hour widget uses two rows. Each count sits above its own bar, with the earliest hour at the top left. The hit rate and title share a baseline.
+
+![Six and twelve hours of Kache builds](2026-12-29/154822-six-and-twelve-hours-of-kache-builds.png)
+
+### Network limits in French
+
+*15:48*
+
+The Network panel labels incoming and outgoing traffic separately. Each row names the limit and its unit without a trailing separator.
+
+![Network limits in French](2026-12-29/154822-network-limits-in-french.png)
+
+### An empty project name in Armada
+
+*15:48*
+
+The German dialog keeps the name field in focus and explains why Armada needs a name. The folder field and both buttons stay visible.
+
+![An empty project name in Armada](2026-12-29/154822-an-empty-project-name-in-armada.png)
+
+### Delete two stopped Agent Screens
+
+*15:48*
+
+Armada shows the same selection count in the panel and the footer. Stop stays disabled because both screens have already stopped.
+
+![Delete two stopped Agent Screens](2026-12-29/154822-delete-two-stopped-agent-screens.png)
+
+### The dialog shrinks when the list goes away
+
+*15:03*
+
+Choose Global and the dialog gives back the space the project rows used. Import Skill and Edit Server resize the same way.
+
+![The dialog shrinks when the list goes away](2026-12-29/150333-the-dialog-shrinks-when-the-list-goes-away.png)
+
+### Choose projects for an MCP server
+
+*15:03*
+
+The German Add MCP Server dialog makes room for the project list. Changing the scope keeps the URL and sign-in settings in view.
+
+![Choose projects for an MCP server](2026-12-29/150333-choose-projects-for-an-mcp-server.png)
+
+### Editing an end date clears the old warning
+
+*14:54*
+
+End Vault Share removes the previous warning as you type. Set checks the revised date before changing the share.
+
+![Editing an end date clears the old warning](2026-12-29/145406-editing-an-end-date-clears-the-old-warning.png)
+
+### Armada shows both MCP server errors
+
+*14:54*
+
+The project is unavailable and the host is busy. Each list has its own line above the table, so you can see why both failed.
+
+![Armada shows both MCP server errors](2026-12-29/145406-armada-shows-both-mcp-server-errors.png)
+
+### Activity reports a refused stop in its own window
+
+*14:36*
+
+The host has no record of this tab. The message wraps below the list in a 300-point Activity window and leaves the choice of Force Close with the person.
+
+![Activity reports a refused stop in its own window](2026-12-29/143637-activity-reports-a-refused-stop-in-its-own-windo.png)
+
+### Quick Look returns to the requested size
+
+*14:36*
+
+After the scale changed to 1.25×, Quick Look accepted the same size again. The matching 45 and the first visible line both fit.
+
+![Quick Look returns to the requested size](2026-12-29/143637-quick-look-returns-to-the-requested-size.png)
+
+### File Actions below a KWrite window
+
+*14:36*
+
+On an Agent Screen, choosing File Actions by name opened the submenu below a 400-point window. The same menu used to lose its bottom rows.
+
+![File Actions below a KWrite window](2026-12-29/143635-file-actions-below-a-kwrite-window.png)
+
+### DeskCalc remembers the sum on this screen
+
+*14:36*
+
+Atlas reopened with 17 + 6 and the basic keypad. Briar kept 24 + 3 with the keypad hidden. Neither screen replaced the desktop’s calculation.
+
+![DeskCalc remembers the sum on this screen](2026-12-29/143630-deskcalc-remembers-the-sum-on-this-screen.png)
+
+### Error text on AmigaOS panels and menus
+
+*13:51*
+
+The password message and the Failed status each use the colour of the surface beneath them to keep contrast at 4.5 to 1 or higher.
+
+![Error text on AmigaOS panels and menus](2026-12-29/135126-error-text-on-amigaos-panels-and-menus.png)
+
+### Show opens Calendar on its assigned workspace
+
+*13:51*
+
+A reminder’s activation token switched the private desktop to Workspace 3. A quiet launch left Workspace 1 in view.
+
+![Show opens Calendar on its assigned workspace](2026-12-29/135126-show-opens-calendar-on-its-assigned-workspace.png)
+
+### Terminal finds a newly installed font
+
+*13:51*
+
+This Terminal window picked up Bold after the test installed the font family. The fallback had shown the same sample in Regular.
+
+![Terminal finds a newly installed font](2026-12-29/135126-terminal-finds-a-newly-installed-font.png)
+
+### Search suggestions stay above the table
+
+*13:51*
+
+The list follows the search field as the Albums pane scrolls. Choosing Sequim selects the two photos from that place.
+
+![Search suggestions stay above the table](2026-12-29/135126-search-suggestions-stay-above-the-table.png)
+
 ### Sent messages in Phone
 
 *11:32*

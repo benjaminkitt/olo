@@ -26,6 +26,17 @@ release candidate's layouts before publication.
 
 ## Working on now
 
+- **GTK 4 menu names and digit keys
+  ([#320](https://github.com/benmyles/olo/issues/320)).**
+  GNOME Calculator 51.1 with GTK 4.24.2 gave all ten menu items
+  names. `key 8` followed by `type 8` showed 88. Compare with the
+  affected build. Reading and invoking a foreign app’s whole menu
+  bar is a separate request.
+
+- **Activity Monitor's last minute of touches.** A quiet touchpad
+  leaves old counts on screen. The totals also survive a trip to
+  another section.
+
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
   BBRv3 service”. Then restart the computer to load the new module.
@@ -156,42 +167,11 @@ release candidate's layouts before publication.
   aligned with TP2's OpenAI-compatible API accounts); the Phase 1
   research and trial plan is done and live trials on isolated test
   screens are underway under a $20 spend cap.
-- **Token Manager's service answers in English in every language (P2,
-  found in the stage 0 review on 2026-12-17).** After stage 0, move
-  about 40 replies in `crates/pool/src` to the words layer and supply
-  all twelve translations. The sign-in messages when an account goes
-  away (`gateway.rs:1448` and `:1497`) reach the window verbatim.
 - **Moving other programs' secrets to another computer (feature, from
   the decision above).** What other programs keep in the login keyring
   no longer travels in a backup. To carry it, Backup would hand the
   items to `olo-secrets`, which seals them under that computer's key.
   Not planned yet.
-- **The control tree names some kit buttons in English in every language
-  (P3, found by browser-1 on 2026-12-17).** In German and Spanish
-  a tab strip's buttons read “New Tab” and “Close TITLE” to an agent,
-  and a scroll bar's “Scroll Up” and “Scroll Down”, though the catalogs
-  hold the words. The names are not put through the words layer.
-- **Test fixtures that fail in a populated home (found by pr-agent-3 on
-  2026-12-17 in `test-changed --populated-home`; one test-only commit
-  after Token Manager stage 0).** Rex's Git readiness test runs its
-  stand-in shell inside a linked checkout whose `.git` the private
-  namespace does not hold (`crates/rex/src/ready.rs:533`); it runs from
-  its own temporary home. Two session tests read their fake server's
-  socket before a child started beside them has let go of it
-  (`crates/session/src/passwords.rs:518`, `:544`); they shut the
-  server's end down before dropping it. A bridge test inherits
-  `XDG_RUNTIME_DIR` for its two stand-in commands
-  (`apps/rex/src/bridge.rs:1407`, `:1417`). And a Codex model-picker
-  test can see the message held for an approval where it expects it
-  stored, when the watcher records the menu first
-  (`crates/armada-core/src/engine/tests/codex_wait_tests.rs:1635`).
-  Confirm the order before changing that test.
-- **Armada words a failed save in the system's English (P3).** A
-  save that fails shows the system's own text under the alert's
-  first line, such as "File exists (os error 17)", in every
-  language. Seen in the picture window's alert on 2026-12-17, and
-  every save in `apps/armada/src/saving.rs` does the same. The kit
-  has no way yet to say a file error in the person's language.
 - **Token Pool: API accounts for any OpenAI-compatible provider
   (TP2 and pull request #107, Ben's revised design).** Ben,
   2026-12-17 at 18:20 UTC, after the first design: "for TP2 can you
@@ -17136,11 +17116,9 @@ spaces when another filter changes. Four tests, each failing on main
     `chunks_exact_to_as_chunks` and `type_complexity` in the images
     crate, `unnecessary_to_owned` in onepassword's fake. A `-D warnings`
     run ends there, before the packages it was asked for: fix them.
-  - [ ] **Agent Screens' History tab spills below its well in a small
-    window** (Armada at 710 × 440 points, 2026-12-07: the action's detail
-    and the timeline's slider drawn under the tab view, beside Name and
-    New Screen). The shared `ScreenPane`, so Rex's and the viewer's too:
-    its table and detail need a layout for a short well.
+  - [x] **History in short Agent Screens panes.** The shared player
+    and action list stay inside the tab, including in Armada's
+    716 × 112 point pane.
   - [ ] **An agent's screen selected in Armada isn't kept when its
     agent starts again** (its id carries the run): the first screen is
     selected instead. Keep it by its owner and name.
@@ -18189,56 +18167,35 @@ spaces when another filter changes. Four tests, each failing on main
      `reauth_pending_host`: cleared as a vault opens, still in the
      model), `allow_legacy_borrowed`, and `apps/preferences/src/
      backup.rs` still listing `agy-notice.json`.
-  1a059. [~] **MSG-1: a message to any agent by its reference** (2026-12-01, bundle 2: `olo agent tell REFERENCE TEXT` is in, for any agent on this host's Rex server, typed as a checked paste and Return with an answer that says whether it arrived; left: an agent on another host, an inbox for what can't be delivered now, Send Message… in Activity's menu, Codex's app server and Claude's inbox as quieter ways in) (Ben,
-     2026-12-01, named, ahead of the remaining bugs' later bundles: "we
-     need an olo native way to send messages to agents based on the agent
-     ref from right click"; and the jato agent, the same day: "a copied
-     rex-agent reference identifies the exact agent, but it does not tell
-     the sender how to deliver a message or whether it arrived … ideally
-     one command with an acknowledgement and a usable fallback"). Today a
-     reference from Activity's Copy Reference
-     (`rex-agent://HOST/block:ID?name=NAME`) can't be written to: Codex
-     sessions need `tools/dev/codex-say` and their session id, Claude
-     sessions their own cross-session tool, `olo agent send` only reaches
-     one's own children, and nothing says whether a message arrived. One
-     feature bundle, spec first:
-     - **One command**: `olo agent tell REFERENCE (TEXT | --file F)
-       [--later] [--reply-to REFERENCE]`, for any agent the person's Rex
-       can see, on this host or another; and the same from Rex (a row's
-       menu in Activity: Send Message…).
-     - **It resolves the reference to what runs in that pane** and
-       delivers the way that program takes input reliably: a child of the
-       agents service by the service's checked send; Codex by its app
-       server (`turn/steer` into a working turn, `turn/start` at rest, the
-       queue for `--later`: what `codex-say` does); Claude Code by its
-       session's inbox; any other program by a checked paste and Enter
-       (the field seen clear), never a blind type.
-     - **It says what happened**, as a person and as JSON: delivered and
-       in its record, queued until its turn ends, held for its person's
-       approval, or not delivered and why (no such pane, the host not
-       connected, a program that takes no input). Exit status to match.
-     - **A fallback that always works**: where it can't be delivered now,
-       it is kept in an inbox of that pane's (the agents service's, on
-       its host) that the agent is shown at its next turn and can read
-       (`olo agent inbox`), so nothing is lost and nothing is typed into
-       a pane mid-work.
-     - **The receiver knows who wrote and can answer**: the message
-       carries the sender's own reference and name; `--reply-to` (the
-       sender's by default) is what an answer goes to with the same
-       command.
-     - **The person stays in charge**: only for panes of their own Rex;
-       each message is in Activity (who, to whom, when), and a pane can be
-       set to hold messages for approval or refuse them.
-     The `olo-rex-bridge` skill, `olo agent --help`, HACKING and the Olo
-     Book say it. (`tools/dev/codex-say` and its skill were removed on
-     2026-12-01: `olo agent tell` is the one way; Codex's own app
-     server is still how a turn in progress would be steered, if that
-     is wanted.)
-  1a0591. [~] **BUG-43** Rex's tab strip fills with tabs agents made. **(a) done 2026-12-01, bundle 2:** a tab with nothing left running in it closes by itself (`close_tab_if_ended`: on the program's exit, on a dead tab found as the app connects, and as the person leaves one they were looking at; never a child of the agents service). **(b) to do:** a tab a program made that still runs (Ben's "Pair dev", a dev server an agent started with `rex run`) is a background tab: out of the strip, listed in Activity under the agent it belongs to, by its block's label, one click to open it as a tab. Rex's server doesn't say who made a window (`window ls --json`: label, focused block, layers; a block: label, creator plugin, flavor, host): find a reliable signal first (the `rex` command's caller, an event at creation, or Olo's own `olo` wrapper recording it) rather than guess from the folder.
+  1a059. [~] **MSG-1. Messages to agents on connected hosts.**
+     `olo agent targets --json` lists hosts, sessions and known
+     agent references. `olo agent tell REFERENCE TEXT` accepts a
+     copied reference and checks the host and pane before sending.
+     Use `--file PATH` for a file on the sending host. Listing or
+     sending across hosts requires Control Rex windows and panes
+     on the sender’s host. A child also needs `--desktop inherit`.
+     A bare block ID stays on this server. A lost reply can mean
+     the message arrived. Check before sending again (`1b9b85748`).
+     Ben and the Jato agent also requested the following work on
+     2026-12-01.
+     - Send Message… in Activity, a record of who wrote to whom
+       and when, and controls to hold or refuse incoming messages.
+     - An inbox for undeliverable messages (`olo agent inbox`),
+       `--later` for delivery after the current turn, and
+       `--reply-to` to choose where the answer goes.
+     - Use Codex’s app server to steer a turn, Claude Code’s
+       inbox and the child service’s checked send where available.
+       Report queued and held messages in plain text and JSON.
+  1a0591. [x] **BUG-43.** Rex groups a tab under the agent that
+     made it when the server can identify the caller (`02c1f2b60`).
+     A tab whose creator is unknown stays at the top level.
   1a05915. [x] **BUG-44** (done 2026-12-01, bundle 2): a stopped screen isn't listed in Activity, under its agent or alone; it is in Agent Screens.
   1a059155. [x] **BUG-46: sharing a window from Chrome doesn't work** (Ben, 2026-12-01: "screen sharing from chrome is all broken. i tried to share a window and it wouldn't work. i could share a chrome tab but that's it. i need screen sharing to be rock solid"; "it gave me the option to share the window but it didn't share"). **Done 2026-12-01.** His desktop's log had the answer: `portal: can't share: PipeWire gave the stream no node`, ten seconds after each `sources selected … cursor=4`, five times. Chrome asks for the pointer apart from the picture (cursor mode 4, metadata); app_server follows the pointer on screens only and ends a window's cursor session as it is made; `olo_capture::Capture::follow_cursor` never read that end and waited for good for the cursor's size, so the stream's thread never reached PipeWire and Start failed after its ten seconds, every time, since the cursor as metadata went in (2026-11-06). Reproduced headless (`olo-portal stream-test window:1 5 --cursor metadata`). Fixed: the capture reads the end (an error, never a wait; a cursor session that ends later isn't asked again), and the portal has the pointer drawn into the picture where it can't go apart, so the window is shared with its pointer. Found on the way and fixed: a second reader of a share of something still had no picture (a session's frames after its first wait for a change: `Capture::anew` begins the capture again whenever the stream starts streaming anew); the portal's "the one chosen moments ago" answered a request for a screen with the window just shared (it is of the kind asked for now, and still there, or the picker asks). `olo-portal share-test` asks as Chrome does now (it asked for the pointer drawn in, which is why it never saw this), and **`tools/dev/share-check`** shares a window and a screen with each pointer mode, to two readers, and through xdg-desktop-portal with the picker: 26 cases, each with a deadline. **Not tried here:** Chrome itself and the dmabuf path (no Chrome and no GPU on this host): to confirm on the desktop once it has the release. **Left:** a window's pointer as metadata (app_server serving cursor sessions for windows), which nothing needs while it is drawn in.
   1a05919. [x] **BUG-49: an `olo agent run` that spans the service's replacement ends "unanswered"** (ShiftUp's lead, 2026-12-01: a reading started at 10:34 UTC, the service replaced at 10:41, the agent's answer written at 10:49; `run` returned exit 1, `ended_as: unanswered`, and their launcher reported a failed reading). **Done 2026-12-01 (bundle 5).** The run's own watch survived the replacement; but which turn a child is in (`Live::answers`: the cursor its turn answers) was kept only in the service's memory, so the new service told that turn's end as answering nothing, and `run` (and `send --wait`) read a rest that didn't answer its start as the prompt never taken up. The service that takes over restores it from the child's last event, which carries it. Test: `a_turn_that_spans_a_handover_still_answers_what_it_was_given`. **And again, the same day (ShiftUp's lead: a run across the 11:42 replacement still ended `unanswered`):** a child at work logs no event until it rests, so a run's child had no event to restore from. Each live child's turn is written with the registry now (`SubagentRegistry::turns`) and read back first; for the children of a service that wrote none, the cursor as it stood when the child was started (`SubagentEventLog::cursor_at`), which is what its `start` was answered with. **Left:** a prompt given moments before a replacement and not yet seen at work (`Live::expects`) is still forgotten: its turn's end answers nothing.
-  1a05918. [~] **BUG-48: `olo agent status` says the model a child was started with, not the one it runs** (ShiftUp's lead, 2026-12-01: a Codex builder started with `--model gpt-6.2-astra --effort high` was running `gpt-6.2-sol` at `max` by Codex's own record, changed between turns with no command from its lead; `status --json` still said astra, high). Nothing in Olo sets a Codex thread's model after start (the command line at start and resume; the service never types `/model`, the Token Pool passes a request's model through), so the change was made in that tab's Codex. **Done 2026-12-01 (bundle 5):** a Codex child's `status` has `model_now` and `effort_now`, read off its own foot (`olo_agent_screen::codex_model_now`), and `model_changed`; and whoever looks after it is told once each change, as an escalation ("Model changed: `ID` now runs … ; it was started as …"). Test: `a_child_on_another_model_than_it_was_started_with_is_seen`. **Left:** Codex's "Selected model is at capacity" picker as a chooser nothing is typed into, once a screen of it is in hand (ShiftUp saves unread boxes to `/var/tmp/shiftup/olo-boxes`); Claude Code's model, which its screen doesn't show by default.
+  1a05918. [~] **BUG-48: Model changes in agent tabs.** Capture
+     Codex's “Selected model is at capacity” picker and verify that
+     a message cannot choose an answer. Find a reliable source for
+     Claude Code's current model when its footer omits it.
   1a05917. [x] **BUG-47: a message's Return chooses from Codex's menu over a slow response** (ShiftUp's lead, 2026-12-01: builder 6 showed "Giving this request a little extra thought. If you'd rather not wait, retry with a faster model." with `› 1. Retry with a faster model`, `2. Dismiss and keep waiting`, `3. Learn more`; Olo said `working`, and `olo agent send ID --text … --paste --enter` would have chosen answer 1 and changed the agent's model). **Done 2026-12-01 (bundle 4).** The menu has none of a chooser's footers and asks no question, so it wasn't one to Olo. `olo_agent_screen::codex_wait_menu` knows it (numbered answers, the mark on one, one that keeps waiting): the child is `waiting_question`, its summary the menu's own words and what Return would choose, so `send` with text refuses as into any chooser (a bare `--key` with `--force` answers it), and it is in `status` and events. Tests: `codexs_wait_menu_is_a_chooser_not_work` (the screen reader; a reply's numbered list over the prompt is not one), `a_message_is_not_typed_into_codexs_wait_menu` (through the service: nothing reaches the terminal). Left open: whether Olo should dismiss it itself (answer 2) before a message; for now it says so and refuses.
   1a05916. [x] **BUG-45: a Codex approval box Olo doesn't recognise, and what an unrecognised box says** (ShiftUp's lead, 2026-12-01, at Ben's word: four reviewers stood on one for up to seven minutes before anyone was told). The box is Codex's for a command that must leave its sandbox ("Would you like to run the following command?", "Environment: local", "Reason: … May it open the requested live dashboard pane?", "$ python3 -I …", three answers). **(1) done 2026-12-01:** root cause in `olo-agent-screen`: the reason is prose ending in a question, and in a pane narrower than it the row it ends on doesn't begin "Reason:", so it was read as a second question in the box and the box as no approval (`parse_approval` and `approvable` both; reproduced at 120, 100 and 80 columns, right at 200). `reason_rows` marks a reason's wrapped rows; `status` then has the approval with its command and choices, `approve --once` works and `--approve-all-but` applies. **(2) to (4) done 2026-12-01, for any box Olo still can't read (`waiting_question`, `approval: null`):** its summary says what it asks ("a box Olo can't read: Would you like to run the following command?"; it was "dialog redrawing" for as long as it stood); `status`'s and an event's `tail` hold the whole box where a chooser stands at the bottom (from 14 rows over its first answer, 40 at most: the last 8 and 10 cut the command off); its event carries no `last_message` (the agent's words from before the box read as progress). `quiet_secs` is unchanged and said plainly in the skill: it is the time since the terminal last wrote, and a screen draws on under a box, so `state_age_secs` is how long a box has stood. Test: `a_box_is_told_whole_and_an_unread_one_says_what_it_asks` (through the service's `status`).
   1a0592. [x] **NAME-1** (done 2026-12-01, bundle 2; Ben: "rename the user visible name of \"Rex\" app everywhere to be \"Olo Rex Client\""): the app's name wherever a person reads it — window, menu, Deskbar, alerts, notifications, Preferences, Passwords, the palette, 34 catalog entries in 13 languages, README, website, manual — with the rule in HACKING ("Olo Rex Client (apps/rex…)"). Rex's own things keep their name; so do `olo-rex`, `olo.rex`, Downloads ▸ Rex and the marker in a host's shell files.
@@ -18254,42 +18211,14 @@ spaces when another filter changes. Four tests, each failing on main
      to remove them (Tracker's permission-aware removal, as the stages
      use; Finder and Files do the same); what still can't go stays, the
      rest is removed, and one plain line says what stayed and why.
-  1b0. [ ] **BUG-21: Activity's child menu says what its items did**
-     (QA 015, 016, 017 on BUG-1's landing; the first item made
-     spec-first, Ben 2026-11-30: Astra reviewed the lead's draft against
-     the tree before any code, `/var/tmp/olo-reviews/astra-ce2a2cb8b7/astra-review.md`). The review shows four items and two
-     dependencies, built one after another:
-     - **21a: Force Close's outcomes**: classify the close's answer before
-       its code is discarded (stale pin: nothing sent; can't send; a
-       refusal in plain translated words; lost after sending:
-       "couldn't confirm"); a "not found" is closed only on evidence the
-       whole window is gone on that connection (a fresh, complete view
-       without it, or a session list without the session), else a
-       refusal or unconfirmed; no internal id on screen (the fallback
-       title holds the service id: a neutral translated noun); "Force
-       Close Tab" into the English catalog.
-     - **21b: a row's menu follows its row**: the popup's handle kept in
-       its workspace and closed through it; a typed target (host
-       instance, session, record, window, block) checked against the
-       rows this workspace draws; a delayed close callback clearing only
-       its own instance; the cases in the review's table.
-     - **21c: the stale list says so** (with BUG-20, the feedback seen in a
-       short or narrow window): pending, unavailable, out of date and
-       disabled told apart, per host, by its label; cleared only by the
-       current follower's next full snapshot; the layout's room in a
-       short tile; no alarm from silence.
-     - **21d: Stop and Stop Tree say their outcome** (with BUG-15, the
-       reconnect pin through confirmation and dispatch): one result per
-       action from the structured reply (`stopped`, `failed`, `ended`,
-       `programs`), partial and unknown said as such, a stable
-       missing-record reason added to the reply's `data` (older helpers'
-       exact reply recognised), Force Close pointed to only for a
-       definitive miss with the row still there.
-     And `tools/dev/activity-close-check`: `--home` (and the XDG data,
-     state and cache paths) for `tsession start` (which also keeps its
-     override from reaching other shells through the account-wide bridge
-     link: Codex's read of BUG-29, its 8), a real child and
-     grandchild, every request recorded in order (with 21a to 21d).
+  1b0. [x] **BUG-21. Activity menus and their replies.** A row
+     keeps its menu through a rename and loses it when the record
+     changes. An incomplete list cannot confirm a closed tab. Rex
+     shows whether an action stopped some children or left a
+     program running, and when the host could not confirm the
+     result. A private server recorded both Stop requests and
+     confirmed that Force Close closed only the child tab
+     (`3145f2327`).
   1b05. [x] **BUG-32 (done 2026-12-01, bundle 1)**: Tracker's Undo keeps a step it couldn't do (QA 020), names the item it takes back, records a move that happened but left part of its source and says it plainly (QA 021), and drops steps the emptied Trash ended (QA 023).
   1b1. [ ] **BUG-30: the Trash can't say where an item came from, what is left** (QA 018, 022): done 2026-12-01 (bundle 2): Get Info says where it came from and when it was deleted. Left: the preview pane, List View's two columns in the Trash (read from the records once, as the window lists them), and QA 022 (a deleted To-Do list shows as "list-fdad417c": trash it under its title, its record still pointing at the list's folder).
   1b2. [x] **BUG-31 (done 2026-12-01, bundle 1)**: a move's progress counts what was chosen and knows its bytes before it starts (QA 019). BUG-27's note (a mixed Rex/local Move counts a local copy's bytes twice) stays with BUG-27.
@@ -18333,7 +18262,10 @@ spaces when another filter changes. Four tests, each failing on main
      still covers the behaviour; the lead reads every cut, Codex the large
      ones (was a real guard lost?). The first item puts the rule in
      HACKING's Testing section.
-  1b. [~] **BUG-12: Rex's host tweaks can lose a host's own files** (data loss on another person's machine; "Rex server limits (the Host window's tweak): left by its reviews", below, its 6, 9 and the base's). **Done 2026-12-01 (bundle 7):** *the SSH-session tweak, and the temporary files' SetEnv* (`SSH_KEEP`): a file at Olo's name that isn't Olo's (by its first line) is refused and left, by Apply and by Put Back; what was there is kept under another name while the new one is tried, and is back when `sshd -t` refuses it (the file was written over where it stood and deleted on any `sshd -t` failure: the host lost the setting it had). *The Rex limits tweak:* Olo's previous file is kept before anything changes as the file itself under another name beside it (a hard link: no copy to find room for, its own mode), and goes back by a rename; where it can't go back it is KEPT and said where, and the message no longer says "restored" (the backup was deleted by the exit trap); an absent target is installed without replacing (`ln`), and a replaced one only over the file that was kept; a rollback, an interrupted run and Put Back touch the target only while it is still the file this run put or took (`-ef`), so a file saved there by someone else as it ran is left as it is; Put Back takes the file away by name and looks at what it took before it goes. Tests: `the_ssh_tweak_never_loses_a_file_that_was_there`; the fixtures' case 3b (the folder locked at rollback: kept and said; a foreign file saved mid-run: left; Put Back's failed reload: the very file back, nothing hidden left). **Left:** the other tweaks (open files, tasks, sysctl, the profile and environment files) still write their `90-olo…` files where they stand and `rm -f` them on Put Back, whatever is there; the commit interval isn't protected from the 30 s time limit beyond putting back on exit; `mv` onto a name that became a directory (`mv -T` isn't everywhere). Codex was to read this (root, another machine's config): the lead read it alone, by Ben's word of 2026-12-01.
+  1b. [x] **BUG-12.** Rex keeps the host’s existing settings during
+     Apply and Put Back (`10f7c586c`). If a service refuses the change,
+     Rex restores the earlier files. If another writer edited one,
+     Rex leaves the edit in place and reports the saved file’s path.
   2. [ ] **BUG-2: the desktop judders while the NVIDIA card is busy**
      (Ben, 2026-11-29: "when the nvidia card is maxxing out for
      cuda/encoding in my desktop it is making everything judder and go
@@ -18387,115 +18319,64 @@ spaces when another filter changes. Four tests, each failing on main
   5. [ ] **PAIR-2: the launcher and the watch** (below, 10): ahead of
      the rest while what it fixes can tell an agent to do something
      wrong.
-  6. [ ] **BUG-3b: a press on one of the kit's controls takes the
-     keyboard from a text field** (left of "A window switched to by
-     Deskbar or ⌘Tab takes typing at once", done 2026-11-24; its last
-     note): a button's or a check box's press, or a click on empty
-     space, lets the window's root take the keyboard, though
-     `tab_stop`'s note says a press leaves it where it was (BeOS's way):
-     controls keep it as their note says (`dispatch::mouse_down`),
-     after looking at every form that relies on a press ending an edit.
-  7. [ ] **BUG-6b: the forwarded SSH agent, what its fix left** (Ben,
-     2026-11-29; the fix landed, "Rex SSH agent auto-reforward — non-
-     critical Round 2 follow-ups" below): re-wake when Olo Passwords
-     unlocks, an ownership-checked `agent.sock` for two desktops on one
-     account, the hub-level end-to-end test.
+  6. [x] **BUG-3b. Keep the keyboard in the field.** Clicking
+     a button, check box, segment or close glyph leaves typing in
+     the field. A click on the page still ends the edit (`52173155b`).
+  7. [x] **BUG-6b. Forward the SSH agent again after unlock.**
+     Rex watches for Passwords to unlock. If another desktop has
+     replaced the link to the forwarded socket, closing the older
+     connection leaves that link alone. Checked with a loopback
+     SSH server and two socket owners (`9e3bd29ca`).
   8. [ ] **BUG-8: the command key's Shift in a terminal** (the entry
      under Not started: a design across app_server and the apps, every
      constraint it lists held; Codex reads it).
   8g. [x] **BUG-17: the agents service ends a running child on one error at startup** (Codex Astra, BUG-1's takeover review, its 2 and 4's second half: `/var/tmp/olo-reviews/astra-22c4b85048/astra-review.md`). **Done 2026-12-01 (bundle 3).** An error's code ends no child now; only its tab seen to be gone does. Startup reconciliation: a `session_not_found` from a view, or from the attach after a good view, removes the session only where the list, read again, no longer holds it (`session_certainly_gone`); else its children stay and are retried. The watcher's two shortcuts (the attach's `session_not_found`, a stream error's `gone()`, which took a generic `not_found` from the data ticket) are gone: `anchor_presence` decides, which already had the rule. A negative presence reading is read once more before it is Gone (one asked before a move and answered after it ended a live child). Test: `a_running_child_outlives_an_error_that_proves_nothing` (a restart over a running child: its view refused, its attach refused, its watcher afterwards; and a session the list no longer holds, whose child ends).
-  8h. [ ] **BUG-18: the agents service's session cache can be stale but
-     called fresh** (the same review, its 3, 4 and 5; BUG-1 dropped a
-     first guard for it): a first refresh missing an invalidation (no
-     entry yet to invalidate), a destroyed session recreated by an
-     in-flight read, two overlapping reads keeping the older revision,
-     `caller` taking its block mapping under a second lock after an event
-     made it stale, `place` accepting the earlier window, `scope_stands`;
-     each can report a lead's children under the window it left, with
-     `parent_certain = true` (so `ensure-boards` splits the wrong subtree).
-     Design first (an invalidation generation per entry, reserved before
-     the read; the highest revision within one), its tests driving a real
-     list or Stop through delayed replies.
+  8h. [x] **BUG-18. Stale replies about a Rex session.** A
+     delayed read can no longer undo a move, restore a destroyed
+     session or replace a newer view. The service checks the
+     caller’s pane against the current window before acting
+     (`bfcf03034`, `e28bbd957`).
   8f. [x] **BUG-16: a name chosen by looking, then a write that replaces whatever took it meanwhile** (the pi builder's BUG-11 plan, its 7.4 and 7.5, 2026-11-30: the Trash's bug in other places). **Done 2026-12-01 (bundle 6).** `olo_xdg::trash::write_new` and `copy_new` make a new file by trying its name (an exclusive create), the next numbered one where it is taken, never over one. Tracker's Rename is `rename_new` (a link to nothing has its name too: looked for, it "wasn't there", and was renamed over); its clippings, link clippings, pasted pictures and dropped files (`save_new`) are `write_new`; To-Do's attachments `copy_new` and `write_new`; the wallpaper portal's copy `copy_new`; `crates/archive`'s `settle` and `settle_each` place each thing with `renameat2`'s `RENAME_NOREPLACE` (its own few lines: olo-xdg is too heavy for that crate). New folders and links were already safe (`create_dir` and `symlink` refuse a name that is there). Tests: `writers_of_one_name_at_once_each_keep_their_file` (xdg: four writers, 160 files, each whole), `extractions_of_one_name_at_once_each_land` (archive), `rename_never_takes_a_name_that_is_there` (Tracker).
   8d. [x] **BUG-14: a partial creation reply can get an existing window closed** (Codex Astra, BUG-1's second round, its 2b, `/var/tmp/olo-reviews/astra-c568e87037/astra-review.md`). **Done 2026-12-01 (bundle 3).** A `session.new_window` reply with a window id and no block id closes that window only where this request certainly made it: not the asker's tab, its parent's, a child's of the service, nor any the session's last view held; with no view to go by, nothing is closed. What was there before is named and left ("nothing was closed, and nothing started"). Test: `a_reply_naming_a_tab_that_was_there_closes_nothing` (the lead's tab, another tab of the session, and a new one, which is closed).
   8d+. [x] The same review's last note, with BUG-14 (done 2026-12-01, bundle 3): a start whose approval-list file can't be neutralized, and whose tab then can't be closed again, said "kept live record for recovery" though that path keeps none. `rollback_close_tab` answers why the close failed and each caller says what is true: the two paths that keep a record say so, the two that keep none name the window and how to close it (`rex window close WINDOW`).
-  8e. [ ] **BUG-15: Stop and Stop Tree from an old Activity menu can
-     reach a replacement service** (Codex 5's second half, the same
-     review): they take the host pin apart from the row's snapshot
-     (`apps/rex/src/ui.rs` ~6467), and the local host check accepts the
-     same instance across reconnects (`hub.rs` ~16846): an open menu can
-     send Stop to a restored server that knows the same window id. Carry
-     the connection generation from the row to the dispatch, as BUG-1
-     does for Force Close Tab.
+  8e. [x] **BUG-15. Stop after a reconnect.** Stop and Stop Tree
+     check the row’s connection and full list before each request.
+     A new service with the old tab number never gets the old
+     request (`3145f2327`).
   8c. [x] **BUG-13: `olo-logs --print --follow` holds its lines back** (the lead, 2026-11-30, on the person's desktop, for BUG-2's catcher). **Done 2026-12-01 (bundle 4).** Two causes, neither in the following itself (a line written while it follows comes within a second): `--since 10s` was a usage error (only minutes, hours and days were times), so that follower printed nothing at all, on stderr's word alone; and nothing went out until the whole journal had been read, however short the time asked for (51 s here for the last ten minutes of 3.9 GB), which is "one line in 20 s where the last ten minutes held four". Now: seconds are a time (`Since::Seconds`); a time asked for reads only the files that can hold it (`reader::run`'s `from`); followed lines go out as they are read and are let go of (`Printer`: a follower's memory no longer grows with the journal). Tests: `files_that_end_before_what_is_asked_for_are_not_read` (synthetic journal files), `followed_lines_go_out_as_they_are_read` (the printer as a pipe's reader sees it). Tried here: `--follow --since 10s`, four lines eight seconds apart, each printed in its second.
-  8j. [ ] **BUG-20: Activity's "wasn't closed" notice can't be seen in a
-     short or narrow window** (Codex Astra, BUG-1's sixth read, its 3:
-     `/var/tmp/olo-reviews/astra-10fee01069/astra-review.md`): below 300
-     points with an embedded Agent Screen active and no problem banner,
-     the whole status bar is hidden (`apps/rex/src/ui.rs` ~5781), so a
-     refused close's four-second feedback is never shown; in a narrow
-     vertical tile the sentence is one fixed-width line and its reason is
-     cut. Show the bar while it holds action feedback; a width-aware
-     presentation for the whole reason; checked in the short and narrow
-     layouts with the refusal on screen.
-  8k. [~] **BUG-22: Empty Trash and a Delete at the same moment can lose a record or a file** (Codex Astra on BUG-11, `/var/tmp/olo-reviews/astra-4751b3332e/astra-review.md`, its 3, 5 and 7; and on BUG-36, `/var/tmp/olo-reviews/astra-e084d281d3/astra-review.md`, its 1, 2, 3, 5's second half, 6, 7). Bundle 1 had done: staged entries restored without replacing anything, a stage kept while anything in it can't go back, one emptying at a time (`trash_turn`), what a killed emptying left put back at start (`recover_trash`); and a move's cleanup already touches only a record that is still its own (`Slot::release`). **Done 2026-12-01 (bundle 6):** a `files` or `info` that is a link is refused and nothing it leads to touched (`real_folders`; swapped into a stage, the folder it led to was emptied); only `.emptying` and `.emptying N` are stages (`is_stage`: a folder called `.emptying-notes` had its `files` put into the Trash); a volume mounted inside a trashed folder isn't emptied through (`OwnFolder::is_mount_root`: it stays, "in use"); where the file system can't swap two folders each item goes into the stage with its record, so nothing is emptied where it stands (a Restore meanwhile was emptied at home) and both swaps happen or neither; an emptying cut short between its two swaps gives each item back to its own record (it came back as "name 2" with none); something put in the Trash between the two swaps gets its record back from the stage at once (`return_records`), and the mover waits a moment for it before saying the Trash was emptied under it; a long name whose place is taken comes back under a numbered one that leaves room for its record's name (`trash_name`). Tests: `an_emptying_touches_only_the_trashs_own_and_puts_back_whole`, `an_emptying_without_a_swap_and_a_delete_between_two`, `a_mounted_volumes_root_is_told_from_a_folder`. **Left, and a decision first:** a lock the Trash's writers share with the swap. Without it a move into the Trash that was reserved long before the emptying (a copy across volumes, minutes long) still lands after it with its record gone, and says so. With it, an emptying would wait for such a move and then empty what it brought, though the person confirmed the emptying without it in the count: which of the two is right is the person's to say. Also left: the count pass can follow a folder swapped for a link (it only counts); BUG-25's stale reservations (they need that lock).
+  8j. [x] **BUG-20. Activity replies in short windows.** An
+     embedded Agent Screen leaves room for the reply. The message
+     wraps in a narrow tile. Checked inside Rex and in Activity’s
+     separate window, down to 300 points wide (`3145f2327`).
+  8k. [x] **BUG-22.** Trash writers and Empty Trash now share a lock.
+     An item that arrives while Empty Trash waits stays in the Trash
+     with its record. Counting uses the open folder even if a link
+     replaces it (`4c7b49754`, `67e0cae3a`).
   8l. [x] **BUG-23 (done 2026-12-01, bundle 2)**: a named pipe in a folder is made again in the copy, never opened; a socket or device is refused by name. (Its other half, source children added during the copy, was closed by BUG-11's manifest.)
   8m. [x] **BUG-24: Restore and Undo trust a Trash name that can be reused** (Codex Astra on BUG-11, its 9). **Done 2026-12-01 (bundle 6).** A restore takes its item and record together (`olo_xdg::trash::claim`: an exclusive lock on the record's own file, checked to be the record at its place; `Claim::done` removes only that record): a second restorer of the same item is refused ("is being put back already") or finds it gone, and never moves something newly deleted that took the place, nor removes its record. Used by `put_back` (Disk Usage), Tracker's Put Back and its Undo of a Delete, and To-Do's undo of a list's deletion, which also checks that the record says the item came from that list's place (after an Empty Trash, whatever had the place was moved in as the list). Tests: `one_restorer_has_an_item_and_none_takes_its_successor` (xdg), `undoing_a_lists_deletion_takes_only_that_list` (To-Do).
-  8n. [ ] **BUG-25: the Trash after a power cut, what is left**: done 2026-12-01 (bundle 2): the record written through before the move, the copy synced (`syncfs`) before the source goes. Left: a crash just after a reservation leaves a record that takes a name on every retry; reconcile stale reservations when no writer is active (needs the lock the Trash's writers share with emptying: with BUG-22).
+  8n. [x] **BUG-25.** A second Delete can reclaim an interrupted
+     reservation for that same file once the writer releases it.
+     If the record has changed or lacks the optional marker, Olo
+     still picks a numbered name (`67e0cae3a`).
   8o. [x] **BUG-26 (done 2026-12-01, bundle 2)**: names are carried as bytes through the Trash's helpers; Screenshot's Undo puts back on a worker.
-  8p. [ ] **BUG-27: Tracker's staged copy, hardened against a process
-     renaming it** (Codex Astra's last read of BUG-11, `/var/tmp/olo-reviews/astra-a35d774524/astra-review.md`, its 1, 2, 9
-     and 10): the stage is published through the claim's descriptor, but
-     copied into and cleaned up by its path, so a same-user process that
-     renames the stage aside and puts a directory at its name mid-copy can
-     get a partial copy published, or its own files removed by the
-     cleanup; most cleanup failures are silent (`Drop`); a stage made
-     `0700` isn't private on a FAT volume mounted with a permissive mask.
-     Copy and clean up through the claim's descriptor, say a cleanup
-     failure on every terminal path, check the claim's effective access
-     before writing. With them: a mixed Move counts a local copy's bytes
-     twice; the partial-removal error doesn't say when the record can no
-     longer be trusted.
+  8p. [x] **BUG-27.** Tracker checks that the temporary folder is
+     private and copies and cleans up through its open descriptor.
+     It reports incomplete cleanup and replaced Trash records, counts
+     copied bytes once and keeps the source if the destination fails
+     to flush the copy (`67e0cae3a`).
   8q. [x] **BUG-28 (done 2026-12-01, bundle 2)**: letting go of a source with hard links accounts for the worker's own unlinks.
-  8r. [ ] **BUG-34: an older Rex re-extracting its helper can take the
-     local agents service back from a newer one** (Codex's read of BUG-29,
-     `/var/tmp/olo-reviews/astra-33b725b539/astra-review.md`, its 2): the
-     service hands over to a helper by its file's write time in its
-     directory (`crates/rex-link/src/agentd/service.rs` ~1775, ~6023), and
-     an extraction stamps the current time; with a newer Rex's service
-     running and an older Rex still open whose cache entry was evicted, the
-     older one's next request re-extracts and the newer service retires in
-     its favour. A stable installation order independent of cache writes,
-     or same-protocol handover authorised only from the selected
-     installation; the hold kept.
-     **Design (the lead, 2026-12-01, read against the code; not built):**
-     "later" is by the asker's file time (`asker_is_a_later_build`), and
-     nothing in a helper says when it was built, so no rule of the
-     service's own can tell an old helper written again from a new one.
-     Give each release's helper its order: `tools/publish-release.sh`
-     exports the commit's time (`OLO_BUILD_TIME`, through the container
-     and through `apps/rex/build.rs`'s own build of the helper, both to
-     check), `crates/rex-link` reads it (`option_env!`, 0 in a dev build),
-     every request carries it (`Request::built`, default 0), and a
-     service of a release hands over only to an asker whose `built` is
-     greater than its own: one that sends none is an older release (or a
-     dev build) and is answered, never handed the service. A dev build's
-     service keeps the file-time rule (the tests' handovers). Proven only
-     by a release build: the handover check in `tools/dev/host-upgrade`'s
-     dry run on this host, and a fixture with two helpers whose file
-     times disagree with their `built`.
+  8r. [x] **BUG-34. An older helper could take over the agents
+     service.** Rex checks the requesting executable and compares
+     release numbers. Extracting an older release today no longer
+     makes it newer. Development builds keep the file time rule.
+     Private handover tests covered conflicting dates and release
+     numbers, including a missing version (`4011cb04e`).
   8i. [x] **BUG-19: `screens_sock::tests::lifecycle_cases_host_order_last_used_debounce_and_install_transition` fails now and then** (the pi builder's BUG-1 runs, 2026-11-30: 2 failures in about 35). **Done 2026-12-01 (bundle 7): the test's own race.** It took "the revision before LastUsed" from the state file as soon as alpha's host was in it, while the write for beta's or gamma's change could still land; the file's revision was then one ahead of what it had read. It waits for the file to be at the service's own revision (every change so far written) before it reads it. 40 runs after: none failed.
   8b. [x] **BUG-10: `live_mock_api_concurrent_3_harness_fuzz` fails now and then** (`crates/rex-link/tests/agents_live.rs`; the builder's BUG-1 run, 2026-11-30): `olo agent approve` answered "screen couldn't be read reliably just now: nothing was answered; try again" and the test took that for a failure. **Done 2026-12-01 (bundle 7): the product's, in two parts.** `approve` read the child's screen once (`look`), where `send` already read again when another reader's look came between (`look_ordered`): with three callers and the watcher reading at once, one look in order wasn't to be had. It reads as `send` does. And "try again" exited 1, as every refusal does, so no caller could tell it from one: both answers exit 75 (`TRY_AGAIN`), the skill says so, and the live test's helper gives a 75 again, as a caller would.
-  8a. [ ] **BUG-9: a test session's apps can see this host's real Agent
-     Screens** (the QA agent, 2026-11-30, declining to test Agent
-     Screens in its `tsession`: the app "would read this host's real
-     screens through the shared runtime folder"). A test session shares
-     the host's runtime folder, so what reads screens there (the Agent
-     Screens app, `olo-screen`) reaches the real ones: a test can watch,
-     drive or stop another agent's screen. Give a test session a runtime
-     folder (or a screens folder) of its own, as it has a home, Rex
-     server and agents folder of its own; then the QA agent can test
-     Agent Screens too.
+  8a. [x] **BUG-9. Private Agent Screens in tsession.** Each desktop
+     has its own screen registry. The private check stopped one of
+     two screens named `same` and left the other and the stand-in
+     account's screen running.
   Checked and done before this queue (the lead's first list had them):
   "A window switched to … takes typing at once" (2026-11-24; Ben to say
   whether Chrome takes the typing now), "Rex: a tab switched to opens
@@ -18555,25 +18436,6 @@ spaces when another filter changes. Four tests, each failing on main
      was ready to land; each is the builder's to do again, as items,
      after the bugs.
 
-- **Rex SSH agent auto-reforward — non-critical Round 2 follow-ups**
-  (from Astra `astra-5df6cf9f58` after landing automatic SSH agent
-  re-forwarding on live QUIC hosts):
-  - *Re-wake suspended agent watchers when Olo Passwords unlocks*
-    (Astra #13): when Passwords starts locked, `give_the_agent_for`
-    suspends opening fresh SSH logins while locked; subscribe to
-    Passwords unlock or wake `agent_net_gen` on unlock so forwarding
-    resumes immediately without waiting for a network change or reconnect.
-  - *Ownership-checked remote `agent.sock` for concurrent desktops*
-    (Astra #14): two desktops sharing the same remote user account
-    currently both point `~/.local/state/olo-rex/agent.sock` to their
-    own forwarded socket and clean it on exit; check symlink/inode
-    ownership before unlinking so exiting desktop A never removes
-    desktop B's active symlink.
-  - *Hub-level live-SSH end-to-end auto-recovery test*: add a `RexHub`
-    integration test pairing `give_the_agent_for` with a live mock SSH
-    server that drops the agent channel and verifies automatic re-forward
-    and `agent_socks` update end-to-end (unit + mock-SSH pool tests
-    already cover both halves independently).
 
 - **Paused on Ben's word, 2026-11-27 19:50 UTC, for a handover.** What
   was in hand, in the order it is owed:
@@ -19211,9 +19073,6 @@ spaces when another filter changes. Four tests, each failing on main
   multi-host `MultiSidebar` + host overview + live/history/export/control
   over Rex, plus `style::fit_middle` / `label_fit_middle` in `crates/kit`).
   Remaining:
-  - **Step 7 (next):** show each screen in Rex's Activity sidebar nested
-    under the agent controlling it (local desktop screens and remote host
-    screens alike) and mount the shared `ScreenPane` when selected.
   - **Step 8 (Host Screen Passwords tab — security boundary):** remote
     host screens currently show `PasswordsMode::Unavailable` rather than
     copying or caching host vaults onto the desktop disk; a future
@@ -19228,11 +19087,9 @@ spaces when another filter changes. Four tests, each failing on main
       Show Hosts Not Set Up (on by default) for people who have
       several."*; *"Let the person drag the divider, between 180 and
       320 pt."*
-    - Opus 9 (New Screen… & heading context menu): *"New Screen… once
-      hosts exist: the dialog needs a Computer pop-up, defaulting to the
-      host of the selected row. Without it, nothing says where the new
-      screen will run."*; *"Also a context menu on the heading with 'Show
-      in Rex'."*
+    - Opus 9. Consider putting the Computer menu inside the New
+      Screen dialog, with the selected host as its default. Consider
+      Show in Rex in the host heading's menu.
     - Opus 10 (pre-existing two-column top/bottom alignment): *"The
       sidebar's first heading starts about 7 pt higher than the header:
       its cap top is at about y 66, while the title and icon tops are at
@@ -19274,14 +19131,6 @@ spaces when another filter changes. Four tests, each failing on main
       pane-layout icon, the same drawing as the split icons in the pane
       headers, in secondary colour. Or remove it."*
     - **Step 7 Round 3 deferred code follow-ups (Astra 6.2):**
-      - Astra #4 (`crates/screen-pane/src/screens.rs:851`): make local
-        `list_in` read-only or reacquire the name's lifecycle lock and
-        verify the exact descriptor before unlinking stale descriptors so
-        enumeration cannot race a concurrent Start.
-      - Astra #5 (`crates/screen-pane/src/screens.rs:1200`): acquire the
-        name's lifecycle lock before `end_strays(Some(name))` inside
-        `screens::start` so two concurrent local Starts cannot end the
-        first while starting.
       - Astra #6 (`crates/rex-link/src/screens.rs:173`, `:2995` &
         `screen_follow.rs:879`): read and verify persisted `start_ticks`
         against the pinned `pidfd` on remote hosts (with capability
@@ -19299,11 +19148,8 @@ spaces when another filter changes. Four tests, each failing on main
         route embedded `ScreenPane` Start through the same validated name
         check as Rex's sidebar Start and tag `PaneMsg::Started` with
         `source_binding_gen`.
-      - Astra #17/#18/#19 (`apps/screen/src/main.rs` & `crates/rex-link`):
-        pin/validate the history dir and generation when appending CLI
-        actions after delayed completions; designate a single owner writer
-        for `olo-rex-link screen`-wrapped invocations; record `take --new`
-        creation immediately on Start independently of window-move errors.
+      - Astra #18. Check that only one process writes the screen owner
+        for each `olo-rex-link screen` invocation.
       - Astra #23 (`apps/rex/src/activity_watch.rs:526`, `:547`): bound
         pinned agent request replies to the protocol max size and apply
         the deadline across setup, write, and response read.
@@ -19315,9 +19161,8 @@ spaces when another filter changes. Four tests, each failing on main
         `local.rs:724`, `apps/rex/src/main.rs:124`): move `open_in_agent_screens`,
         local Take Control lock/procfs checks, and startup
         `clear_controlled_by_me` off the UI thread.
-      - Astra #28 (`crates/screen-pane/src/replay.rs:1618`): add stacked
-        list/preview or full-width transport layout for narrow 320 pt
-        History panes.
+      - Astra #28. Verify the stacked History controls at 320 pt
+        in the embedded pane. The standalone viewer starts at 350 pt.
       - Astra #29 (`crates/screen-pane/src/pane.rs:3517`): support inline
         rename or a Rename menu action in `compact_inline_bar` (`tile-h-third`).
       - Astra #30 (`apps/rex/src/screens_sock.rs:7999`): synchronize the
@@ -19840,34 +19685,395 @@ spaces when another filter changes. Four tests, each failing on main
 
 #### P3
 
-- **P3 · Armada Fleet, Helm, Status, sidebar, and MCP/Activity polish (`apps/armada/src/{fleet.rs,helm_table.rs,helm_tiles.rs,shell.rs,sidebar_filter.rs,navigation.rs,activity_tab.rs,screens_tab.rs,pins.rs,main.rs,terminal_view/picture.rs}`, `crates/armada-core/src/harness.rs`, `crates/kit/src/{search.rs,widgets/list.rs}`):** Fix Fleet 2x label vertical offsets and `"Show"`/date 2 px alignment, Helm horizontal-third sidebar spacing and vertical-half/quarter `"Read only"` near-edge, Status List `"0 items"` 1 px double-draw, 2 px host/project heading offset across Pins/Activity/Vault/Providers, sidebar divider drag selecting a terminal cell, `FilterBar`/`sidebar_filter.rs` single-digit count alignment, and Helm jump to offscreen row / search-time latch toggle; fix `screens_tab.rs:2169` empty-state list height, double-clicking another agent's disclosure latch opening its terminal, Pins Show Lead vs `TreeSummary.lead` disagreement, `ordered_agents` omitting parent-cycle agents, MCPs & Skills error banner naming only the first scope (and using 4.11:1 `p.failure`), missing Pi project `.pi/mcp.json`/`.pi/extensions` discovery (`~/.pi/agent/mcp.json` landed in `20ff9c036`), stale pre-attach preview frame on theme change, host-wide vs project-scoped cut-off strip, File Manager `go-to:PATH`, offline startup `Queued` status wording, and cross-filesystem Trash refusal on Replace/Cut.
-- **P3 · Armada daemon skills, jobs, status, and board minor edge cases (`crates/armada-core/src/{managed_skills.rs,skill_launch.rs,conversations.rs,endpoints.rs,prune.rs,programs.rs,agy_auth.rs,provider_accounts.rs,status.rs,follow.rs,home_upload.rs,quota/installed.rs,engine.rs,jobs.rs}`, `apps/armada/src/{board.rs,jobs_view.rs,main.rs}`):** Improve `managed_skills.rs`/`skill_launch.rs` refusal wording and re-verify cached `claude()` bundle bytes; add `prune.rs:41` agent-folder description; fix `Request::Watch` vs Auto Approve quiet-mark race (`engine.rs:6012`); avoid running `programs.rs --version` in real `$HOME`, preserve Customize prefix in `agy_auth.rs`, emit mode-change Activity notice with zero agents of that CLI, wire or remove unused `Trusted::remember`, filter zombies in `follow.rs` `asker_pid`, guard closed-stdio fds in `quota/installed.rs:56`.
-- **Agent Screens move alerts.** Translate the remaining English IPC
-  errors in Move Windows To and make the alert headings consistent.
-- **Agent Screens follow-ups.** Check the remaining readers of
-  `/proc/PID/stat` for non-UTF-8 names. Measure the cost of software
-  recording at 2880 × 1800. The live input protocol still lacks a
-  message for inserting text remotely.
-- **P3 · Kit contrast, typography, localization, and `app_server` polish (`crates/kit`, `crates/app_server/src/text.rs:146`, `apps/disk-usage/src/main.rs:466-467`, `apps/preferences/src/sound.rs`, `crates/archive/src/lib.rs:265-275`, `data/words/`):** Add one shared Kit error-text contrast helper across ~128 raw `p.failure` sites; fix night-theme link ink contrast (`vault_details.rs`, `passwords/src/view.rs:1752`); fix Devanagari window-title vertical centering (`app_server/src/text.rs:146`), tab titles with embedded LF, and tooltips on live scale change; standardize mixed catalog terms (`nl` `"Bewaren stoppen"` vs `"Opslaan stoppen"`, `ru`/`zh-Hans`/`zh-Hant`/`it` pin and file nouns, `de`/`es` duplicates); and translate `apps/disk-usage`, `apps/preferences/src/sound.rs`, `crates/archive` errors, and `apps/styled-edit` status line.
-- **P3 · Mail, StyledEdit, Viewer, Video, Kit, and Tracker polish (`apps/mail/src/{composer.rs:406-411,save_all.rs:201}`, `apps/styled-edit/src/save_all.rs:1298`, `apps/viewer/src/main.rs`, `crates/video/src/export.rs`, `crates/kit/src/{save_folder.rs:312,file_panel.rs,links.rs,agent.rs}`, `crates/protocol/src/app_keys.rs`, `crates/files/src/trash.rs:248`, `apps/tracker/src/archive_win.rs`):** expose `resizing` on `WindowTree`; include global `app.*` keys in `protocol/src/app_keys.rs` clash checks; reduce `trash.rs:248` per-`.trashinfo` fsyncs; and fix Tracker archive-window path-replacement race and Rex drag-out behavior.
+- **Armada Fleet, Helm and Status layout (P3).** Check Fleet’s
+  labels at 2× and the two-pixel offset between Show and the date.
+  Check Helm’s sidebar in a horizontal third and the Read only
+  label in a vertical half and a quarter. Look for a second copy
+  of “0 items” one pixel away in Status. Check single-digit filter
+  counts, the height of the empty Agent Screens list and whether
+  dragging the sidebar divider selects a terminal cell.
+- **Armada host and project boundaries (P3).** Check which projects
+  the cut-off strip describes, what Queued means on an offline
+  start and how File Manager receives `go-to:PATH`. Decide whether
+  to read Pi’s project `.pi/mcp.json` and `.pi/extensions` in
+  addition to the account settings. Replace and Cut still refuse
+  to move a file to Trash on another filesystem. Preserve the
+  original until a safe destination on its filesystem is available.
+- **Armada account changes without agents (P3).** Providers shows a
+  change of mode even when no agent uses that program. Decide
+  where to record it in Activity when there is no project to
+  receive the notice. Keep other projects’ account details private.
+- **Agent Screens software recording at 2880 × 1800.** Measure its
+  processor cost on a release build and check where the time goes.
+- **Kit error text and catalog terminology (P3).** Check the other
+  uses of `p.failure` for text against their actual backgrounds.
+  Keep status marks and icons separate. Review pin and file names
+  in Russian, Simplified Chinese, Traditional Chinese and Italian,
+  and check the German and Spanish catalogs for duplicate entries.
+- **Kit and Files follow-ups (P3).** Consider exposing `resizing`
+  in `WindowTree` as well as `WindowReview`. Check whether Trash
+  can reduce writes to `.trashinfo` files while keeping each record
+  durable before moving its file. Decide whether Tracker should
+  support dragging an archive member directly to Rex.
 - **P3 · Voice, Audio, Chrome, Deskbar, Logs, Bus, Watch, and Keyboard polish (`apps/voice`, `apps/airpods`, `apps/calendar`, `apps/chrome/src/{install.rs,main.rs}`, `apps/deskbar`, `apps/logs/src/main.rs`, `crates/bus/src/bus/mod.rs:62`, `crates/watch/src/lib.rs:630,698`, `crates/images/src/bin/wallpaper-hdr.rs`, `crates/protocol/src/lib.rs:5109-5118`):** Fix `apps/voice` idle `latency_ms` sync, failed-model filter reset, shortened-tag speech credit, `Names::late` FIFO read, and `args_os()`; add `apps/airpods` default-device retry; fix `apps/calendar`/`looper.rs` `CLOCK_MONOTONIC` and dead heap timers; add multi-layout keyboard switcher follow-up to `#222`; fix Deskbar off-roster windowless app `"isn't answering"` label; fix `logs/src/main.rs` `"Agent Screen Logs"` 1 px placement lint and one-pass `screen_log_labels` tie-breaker; fix `crates/bus` `unix:abstract=` panic, `zbus 5.19` `%`-escaped Unix socket path parsing, `crates/watch` >16,384 `IN_IGNORED` burst, `wallpaper-hdr.rs` non-exclusive output writes.
 - **P3 · Docs, dev tooling, and Clippy/rustfmt cleanup (`website/assets/manual.{md,html}`, `docs/HACKING.md`, `docs/TODO.md:37578-37609`, `apps/armadad/src/quic_server.rs`, `tools/dev/`, workspace warnings):** Fix page 9 TIP box clipping in `website/assets/manual.{md,html}`, document `went[].not_placed` in `docs/HACKING.md`, fix stale `quic_server.rs:13-14` module doc, and update stale lock-screen share-blackout note in `docs/TODO.md`; fix `tools/dev/gpu-holds` `bpftrace` UTF-8 handling, `tools/dev/armada-live` strict `read_text()` on `user-dirs.dirs`, `tools/dev/armada-lint` `Agent Cut Off` seed timeout, `tools/dev/test-changed` missing sibling live tests, and `tools/dev/ui-lint` missing Helm entry / real host journal read; clean up pre-existing Clippy warnings in `crates/rex-link/src/quic.rs:399`, `apps/passwords/src/{cli_write,main,store,vault}.rs`, `crates/armada-core/src/{account_mode,engine}.rs`, `apps/chrome/src/{codes.rs:74,main.rs:385}`, `crates/interface/build.rs:6`, `apps/notifications/src/main.rs:3015`, duplicate `#[ignore]` in `crates/rex-link/tests/screens.rs:839-841`, and `rustfmt` drift in `apps/armadad/src/quic_server.rs` and `apps/armadad/tests/quic_bridge.rs`.
-- **P3 · Clock-bound and high-load flaky tests (`crates/armada-core`, `apps/armada`, `apps/armadad`, `crates/screen-pane`, `crates/rex-link`, `crates/rex`, `crates/watch`, `crates/session`, `crates/xdg`, `crates/release`, `apps/pool`, `apps/terminal`, `apps/preferences`, `apps/notifications`):** Convert to event-driven waits or stabilize races/deadlines across `crates/armada-core` (`codex_rejects_a_delayed_digit_during_the_first_record_line`, `quick_write_rechecks_the_caret_boundary_after_resize` [`3/240` base, `1/240` branch: `CODEX_CHOICE_REDRAW` 2 s echo guard expires under load], `named_lock_serializes_concurrent_jobs_and_emits_events`, `mode_changes_verify_each_project_and_reopen_the_committed_generation` [`~2/30` on `main`], `starting_codex_with_pending_return_gets_continuation_and_unsent_draft_is_put_back`, `an_open_antigravity_turn_stays_working_across_an_update`, `a_blocked_profile_does_not_keep_a_child_or_hide_the_login_path`, `preview_socket_coalesces_then_replaces_a_watch_and_releases_it_on_eof` [`helm_preview.rs:1017` `BrokenPipe` race after `shutdown(Shutdown::Both)` before `client.join()`], `port_forward_follows_the_person_and_closes_old_streams` [dropping app 1 and connecting app 2 without awaiting daemon disconnect], `account_screen_tracks_carried_and_post_admission_runs_and_retires_seen_on_stop_and_reader_exit`, `runs_cut_off_at_once_are_told_once`, `codex_filter_handover_tests::first_trigger` non-atomic write and reminder race, `codex_restart_resume_tests.rs:138` non-atomic `submitted-N-M.txt` write in `working_codex_restart_now_survives_shared_server_delay`, `a_jobs_question_is_told_to_its_parent`, `a_pause_blocks_starts_but_keeps_reading_until_a_verified_stop` [`4/40` base `"not within 30 s"`, plus `confirm(&plan.operation).ok` discarding error code/message at `engine.rs:20434-20442`], `claude_codes_prompt_hook_hands_what_its_line_was_typed_for` [`2/80` base + once under load 110-160; check for real quota-held handover race], `quick_write_keeps_a_valid_token_across_an_ordinary_paint`, `agy_auth.rs` 1 s help guard in `agy_help_that_hangs_or_fails_holds_up_no_sign_in` [`:1747`] and `a_cancelled_sign_in_gets_no_link_after_its_end` [`:1571`, `ENXIO`], `working_codex_restart_now_resumes_past_interrupted_notice_with_neutral_continuation` [75 s timeout], `antigravity_feedback_survey_is_answered_with_skip_or_esc_and_kept_message_goes` [15 s wait], `auto_approve_answers_antigravitys_box_…`, `issue209_cold_and_broken_run_lists_do_not_hide_healthy_sources` [`engine.rs:15167`, 10 s supervisor timeout], `idle_monitor_writes_zero_sqlite_rows_and_overlays_live_resources` [`perf_p1_regressions.rs:280` / `engine.rs:3757`: `38/384` under load, `0/384` when waiting for `sleeper -> working` event], and six under-load timer flakes [`waits.rs` `a_peek_ends_no_wait_and_a_fifth_ends_the_first`, `quick_write_losing_acknowledgement_keeps_the_paste_claimed`, `a_parent_below_the_lead_can_answer_only_its_childs_queued_question`, `claude_codes_limit_menu_is_a_persons_and_its_agent_waits`, `first_trigger_starts_fresh_codex_session_preserving_settings_inbox_and_reminders`, `quick_answers_do_not_turn_written_numbers_into_shortcuts`]), `apps/armada` (`signing_in_defers_recovery_but_keeps_the_original_child_deadline`, `tree_rows::agent_lock_rejects_an_answer_after_switching_away_and_back` [`main.rs:13554,13586`: failed `8/300` on clean base `c49b8592859c` at 24 concurrent and `16/300` on Agent Pins v2 under load 110-160; step 2's real attach `Ok` can land before step 3 injects its synthetic answer, dropping the warning], `private_login` retry button race, `projects_shown/accent_colour.rs:85,479-482` `a_colour_waiting_on_a_host_reaches_it_while_the_window_is_on_another`, `host_dialog.rs:962` `a_filtered_host_action_uses_the_visible_host_and_the_saved_identity` [`6/3000` `"Close outside the window"`, cascading into `a_question_in_the_page_shuts_the_location_field`], `term_sync.rs` `a_refresh_reconnecting_in_a_redraw_keeps_only_this_runs_screen` [`~1/100`, reconnects before `"ready"` paints], and `pins.rs:3203` `ui_lint_pins_with_too_much_in_them_fit_in_one_two_and_three_columns`), `apps/armadad/tests/quic_bridge.rs` (`bridge_rpc_enforces_identity_stamping_and_refuses_untrusted_peers_and_smuggling`), `crates/screen-pane` (`local_control_attempts_release_only_their_own_lease`, `capture_cluster_pause_and_stop_cancel_the_wayland_handshake`, `local_retake_waits_for_a_fresh_picture_after_failure`, `local.rs:2017` 3 s `next_view_request` read, `local.rs:2392` `local_input_spawn_failure_returns_the_attempt_and_lease`, `screens.rs:3286,3300` 7 s `recorder_cluster_ipc_returns_to_liveness_checks`), `crates/rex-link` (zero-window lifecycle lock hook test, `screen_install_repairs_a_stale_or_missing_tag_once`, `tests/server.rs:121` `sleep 2`), `crates/watch` (`grown_shrunk_and_shared` [`11/1,600`] and `files_and_folders_as_they_change` [`1/1,600`]), `crates/session/src/passwords.rs` (`server_control_loss_leaves_log_out_and_crashes_to_the_reaper` [`~25%` forked-fd inheritance, cf. `Working on now`]), `crates/release/src/browser.rs:514` (`skipped_cleanup_keeps_new_and_legacy_installers_out` `flock`/`fork` `WouldBlock`), `apps/pool/tests/launcher.rs:119` (`the_launcher_becomes_its_client_and_runs_only_a_prepared_sign_in` 10 s `poll`), `apps/preferences/src/backup.rs:8397` (`wifi_networks_come_along` `"Another import is already running"`), `make_default_output_for_now` (5 s wait ~1 in 5 runs), and `apps/notifications/src/store.rs` (`keeps_replaces_and_persists`).
+- **Tests that still need a run under load (P3).** Keep the operation's
+  deadline separate from the test's guard. Check these remaining cases.
+  - **Codex input.** In `codex_wait_tests.rs` check
+    `codex_rejects_a_delayed_digit_during_the_first_record_line`,
+    `quick_write_rechecks_the_caret_boundary_after_resize` (the 2 s
+    `CODEX_CHOICE_REDRAW` deadline expired in 3 of 240 runs on the base
+    and 1 of 240 on the branch), `quick_write_keeps_a_valid_token_across_an_ordinary_paint`,
+    `quick_write_losing_acknowledgement_keeps_the_paste_claimed`,
+    `a_parent_below_the_lead_can_answer_only_its_childs_queued_question`
+    and `quick_answers_do_not_turn_written_numbers_into_shortcuts`.
+  - **Armada accounts and restarts.** Check
+    `mode_changes_verify_each_project_and_reopen_the_committed_generation`
+    (about 2 failures in 30 runs on `main`),
+    `signing_in_defers_recovery_but_keeps_the_original_child_deadline`,
+    `runs_cut_off_at_once_are_told_once`,
+    `a_blocked_profile_does_not_keep_a_child_or_hide_the_login_path`
+    and `a_pause_blocks_starts_but_keeps_reading_until_a_verified_stop`
+    (4 failures in 40 runs at the old 30 s limit). Check the original
+    75 s timeout in `working_codex_restart_now_resumes_past_interrupted_notice_with_neutral_continuation`
+    under the same load now that the stand-in publishes complete files.
+  - **Claude Code.** Check whether a real quota hold can race a
+    handover in `claude_codes_prompt_hook_hands_what_its_line_was_typed_for`
+    (2 failures in 80 runs on the base and one at load 110 to 160).
+    Also repeat `claude_codes_limit_menu_is_a_persons_and_its_agent_waits`.
+  - **Antigravity.** Check the 1 s help deadline in
+    `agy_help_that_hangs_or_fails_holds_up_no_sign_in` and
+    `an_open_antigravity_turn_stays_working_across_an_update`.
+    Check the reported 15 s wait in
+    `antigravity_feedback_survey_is_answered_with_skip_or_esc_and_kept_message_goes`
+    and the `auto_approve_answers_antigravitys_box_` case.
+  - **Armada windows.** Check the Retry button race in `private_login`,
+    `a_colour_waiting_on_a_host_reaches_it_while_the_window_is_on_another`
+    and `ui_lint_pins_with_too_much_in_them_fit_in_one_two_and_three_columns`.
+  - **File watches, installer locks and sound.** Repeat
+    `grown_shrunk_and_shared` and `files_and_folders_as_they_change`
+    (11 and 1 failures respectively in 1,600 runs). Check the inherited
+    `flock` in `skipped_cleanup_keeps_new_and_legacy_installers_out`
+    after `0bc32a3a4`. Check the 5 s wait for `make_default_output_for_now`
+    (about 1 failure in 5 runs).
 
 - **P3 · Recent review follow-ups across Armada, `russh`, `wlproxy`, Interface, and `app_server` (`apps/armada/src/{pins.rs:1170,1639-1645,2071,pins/rows.rs:99-106,activity_tab.rs:1064-1068,1173-1174,1213-1225,vault_import_dialog.rs:302-304}`, `vendor/russh/src/client/session.rs:228-242`, `crates/wlproxy`, `crates/interface/src/platform/linux/platform.rs:288-291,391-392`, `crates/app_server/src/desktop.rs:524-530`):** Scope `sections_here` to host and project on hosts without list folds; carry the ask sequence in `activity_tab::Asked` so another project's late reply cannot clear `asking`; break lowercase ties with original spelling before `dedup()` in `vault_import_dialog` (`Work, work, Work`); handle surfaces destroyed while `wlproxy` `shared.at` shares a window between two `app_server` instances; fix `guess_ascii` swapping shifted `<` and `>` on XKB 59/60; and keep `commands_path`'s stem as `OsString` instead of `to_string_lossy()`.
-- **P3 · Armada Vault, Pins, UI, and daemon minor edge cases (`apps/armada/src/{change_harness_dialog.rs,sidebar_filter.rs:267-277,725-726,851-854,pushed.rs:146-165,main.rs:2772,2847-2882,saving.rs,vault_details.rs:843-850,vault_import_dialog.rs:450-452,1192-1203,transfers.rs:1152,pins.rs:2958-2963,3019-3024,pins/find.rs:908-914,932-934,pins/press.rs:309-310,pin_attach.rs:302-306,pin_view/outline.rs:751-763,links.rs:360-364}`, `apps/armadad/src/cli.rs:2050-2056`, `crates/armada-proto/src/op_cli.rs:20,215,243,390-391,467-472,493-502`, `crates/armada-core/src/{harness.rs:941-947,1020-1022,skill_launch.rs:85,126,codex_choice.rs:216-222,230,657,engine.rs:8068-8075,8223,folder_brings.rs:241-243,303-311,home_files.rs:260-274,550-560,handover_copy.rs:48-51,64-74,87-99,files.rs:727-733,follow.rs:88,97,512-516,563-568,797-820,835-839,878-882,activity.rs:533-535,626-639,753-767,db.rs:1863-1873,1885-1901}`, `crates/file-index/src/lib.rs:340`, `home_find.rs:125-132,252`, `crates/kit-base/src/search.rs:408-409`, `crates/kit/src/search.rs:639-644,854-855`):** Show each candidate conversation's first typed words under the Handover menu in `Change Harness or Model…`; eliminate O(n^2) tag lookups in sidebar filter, O(N^2) bulk Vault Copy Reference item scans, linear `gathered`/pruning scans in Pins Find, and host-table deep copies in project-only `as_pushed_since`; reconcile `attach_blocks`/`field_actions` counting folded sections and narrow stacked grid blank-cell skipping at the 400-block cap; add a dedicated `OpError` variant (with 4 localized strings) so Olo's own attachment refusals aren't prefixed with `` `op` failed: ``, append localized leftover hidden-copy status wording on saved/failed/stopped Vault attachment saves, show `"Not shown. Agents can't sign in through SSH with it."` for Private Key rows on older/unmigrated Vault hosts, disable/mark Vault import rows with omitted IDs, add singular wording for 1 leftover file in `transfers.rs:1152`, and localize `home_files.rs` `unstarted_words`; handle Claude Code's `"Resume from summary"` 3-choice prompt without parking resumed agents in `question`; fix relative-folder project-root discovery stopping at daemon cwd, unreadable `CODEX_HOME` skill-folder wording, `check_codex_keys` overlong relative `CODEX_HOME` paths, empty `manifest.cwd` + non-UTF-8 home probing `/` for `.codex/config.toml`, `read_names`/`Home::list` leaking `OwnedFd` on null `fdopendir`, zero-byte `.txt` handover copies for metadata-only Codex rollouts, `oa session use` passing `conversation_cli=None`, `session_use` withdrawing waiting starts before choice write, `BRANCH_WITHIN` 2 s real-clock window expiring between `/branch` halves under heavy load (`1/36` pairs arrived 2.53 s apart at load ~165; also stabilize `apps/armadad/tests/conversation_follows.rs:189-205,476-485`), `ensure_pin_writer` thread spawn failure not retrying, and `ActivityMark` `seen=false` O(N^2) prefix expansion.
+- **Armada conversation choices (P3).** Consider showing the first
+  typed words for each Handover choice in Change Harness or Model.
+  Check Claude Code’s three choices for “Resume from summary”,
+  long relative `CODEX_HOME` paths in `check_codex_keys` and the
+  settings lookup with an empty `manifest.cwd` and a home path
+  outside UTF-8. Check `oa session use` with a missing
+  `conversation_cli` and an ID shared by different programs.
+- **Armada branches and large lists (P3).** The two-second
+  `BRANCH_WITHIN` in `follow.rs` missed one pair of 36 under load
+  near 165. Its hooks arrived 2.53 seconds apart. Reproduce this
+  with controlled timestamps in `conversation_follows.rs`.
+  Check repeated scans for sidebar tags and the cost of marking
+  an Activity prefix unseen with `ActivityMark` and `seen=false`.
 - **P3 · Desktop, Compositor, Login/Lock, Remote Desktop, Network, Session/XDG, and Kit polish (`crates/app_server/src/{session_end.rs,lock.rs:183-185,206-213,443-445,desktop.rs:555}`, `crates/wlproxy/src/client.rs:826-834,1051-1063,1153,1431-1444`, `crates/protocol/src/shortcuts.rs`, `crates/interface/src/platform/linux/wayland/client.rs`, `crates/screen-pane/src/pane.rs`, `crates/kit/src/file_panel.rs:2544,2627`, `crates/xdg/src/session.rs:98`, `crates/session/src/graphical.rs:344-347,519-523`, `crates/system/src/{network.rs:1064-1088,auth.rs}`, `crates/remote-desktop/src/service.rs`, `apps/{deskcalc,doctor,login,lock/src/main.rs,greeter/src/main.rs:233,screen,preferences/src/remote_desktop.rs}`):** Call `self.session_end_told()` in `session_end_gone` when a queued app quits cleanly during Log Out; check whether DeskCalc should accept `Cmd+Q`; reject out-of-bounds coordinates in `olo-screen click`/`move` with screen point dimensions; retire `wlproxy` `focus` by device ID and verify live devices before caching; handle dead-key cancelled composition (`InsertText` in `pane.rs`), reload `~/.config/xkb` created after `app_server` startup, buffer keypresses arriving before a new window's first frame (extending `Working on now` menu-key item), clean legacy `keyboard.commands` from `app_server.json` on US English safely, dim hand-edited duplicate desktop shortcuts in `shortcuts.rs::settle`, and show unreadable-`commands.json` path/explanation in Shortcuts instead of `"Check the program and its arguments."`; write `app_server` lock marker atomically and check removal errors on unlock, add polkit message copy for Doctor, and add UX recovery for damaged Remote Desktop certificate files; check that the fingerprint reader starts again after Remote Desktop disconnects on hardware. Also guard the rare two-session shutdown race where the later Olo session ending first empties the earlier session's mark/service names; localize file panel listing errors (`:2627`) without raw OS strings or straight apostrophes.
-- **P3 · Kernel BBRv3, Release tooling, and Test hygiene (`kernel/bbr3/{tcp_bbr3.c:2544-2556,README.md:51}`, `tools/dev/bbr3-check:234-235,340,346-353,405-407`, `tools/publish-release.sh`, `tools/dev/{armada-vm,test-budget}`, `tools/browser/stage-engine`, `apps/login/tests/flow.rs:16-18,69-81,102-104`, `apps/notifications/src/{waiting.rs:339,store.rs:1393}`, `crates/kit-base/src/commands.rs:983-991,1009-1010`):** Verify `in_ack_event` timing comment/README on Linux 7.3.10 and run `bbr3-check --compare` on a quiet host; evaluate `-device virtio-balloon-pci,free-page-reporting=on` for the release VM (64 GiB cap and local Ladybird staging landed in `d361e8ec9`) and support a fast scratch `TMPDIR` for heavy `armada-core`/`graphical` test suites; clean up leftover `waiting-...`/`history-...` dirs in `TMPDIR` from notification tests; and keep child stdin alive until exit in `crates/kit-base/src/commands.rs` test so `Child::wait` does not trigger EOF panic before the reply thread exits.
+- **BBRv3 and release VM checks.** Check the `in_ack_event`
+  timing note against Linux 7.3.10 and run `bbr3-check --compare` on
+  an idle host. Consider a balloon device with free page reporting
+  for the release guest and a separate scratch folder for the
+  Armada Core and graphical suites.
 - **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (b) Supervisor & Activity Monitor: sleep instead of polling every 2 s while Supervisor is off, check `self.limit.to.is_empty()` before copying `left_behind()` in `taken_up`, handle `/proc` open/read and sysfs online-CPU errors cleanly, format core lists as ranges, localize Supervisor "Lately" lines and German Doctor findings, fix multi-language Preferences layout lint items (`fr`/`ja`/`nl`/`ru`), fix `group.rs` generation counter, `sample.rs` `cmdline` retry, `cores.rs` 64-entry `born` cap, `pass_on` failed-count tracking on mask change, and `OLO_SUPERVISOR_ONLY_UNDER` incomplete-look exclusion (Activity Monitor inspector PID start time landed in `45f72bdd1`, `2460c4338`; Deskbar AirPlay strings localized in `5058b0249`); (c) Keyboard `#222` & Greeter: deduplicate non-adjacent `keyboard.recorded_on`, preserve `last.keyboard` on Remote Desktop sign-in, defer `Rows::of`/`Rows::written` work and tighten reversed partial edits of future metadata, retry backup lock on recreated config dir, allow Cancel during `folder.lock()` and localize `"Cancelled."`, handle atomic-save misses in `backup::collect`, and add legacy damaged-settings + undated-commands import fixture; (d) Browser `#221`/`#241`: normalize 35 `打開` -> `開啟` entries in `data/words/zh-Hant.txt`, avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops, move `sigaction(SIGCHLD, SIG_DFL)` to start of `Adapter.cpp::drive()`, and close `sockets[0]` before `waitpid` on `PresentationGpu.inc` error path; (e) PR `#237`/`#238`: refresh title-tab padlock badge when leaving tiles, preserve 75%/axis-zoom flags and minimized Standard frames across Auto lock/Undo, fix Redo display selection before seam-drop redraw, filter drag-guide swap targets by tree/clip and minimized targets, clear tab-join hover on display loss, skip empty-`mins` scans and double `display_of` lookups, unify `signalfd` stop-handoff across `remote-desktop` upgrades, hold `O_DIRECTORY|O_NOFOLLOW` dirfd for `olo-upgrade-waits`, and escape literal backslashes in systemd `ExecStart`; (f) Armada/Pins/Activity/Host Files/Tracker/Watch: reject empty pin name on `PinRemove`, check `(tree_id, pin)` in `says_its_pin`, fix `pin_band_add` synthetic `Resolved` reply order, map only `NotFound` to missing project in `PinBands`, avoid double thread push on instant hook delivery, fix `forget_agent` leaving waiting comment receipts and check `agent_id` in `deliver_begin`, keep `fleet.rs:703` `"You → ..."` scoped to the current user, handle long >64-char handles in `deliver.rs` and atomic daemon allocation for `term-N`, fix `presence_queue.rs` idle-reselect latency sample and tie alignment, ignore `UNREAD` on already-archived pending rows via CLI, fix clock-rollback+downgrade/retention edge cases in Activity `db.rs` and linear `seqs` scans, share `HashSet` in automatic Look/flush, localize `home_trash::not_removed` OS strings, recover leftover `.emptying` items before saying "The Trash is empty.", refuse destructive requests on `Part::Record` at source, recheck destination in `home_trash` Restore loop, keep canonical prefix/key in linked-Trash Undo history, refuse `.emptying` on direct destination requests, sync new Trash parent entries, cap `home_files` Get Info `readdir`, recheck Stop after `trash_turn` sleep and multi-link record scans, report inconclusive post-rename verification in Tracker restore, and suppress obsolete child paths when a watched symlinked directory flips in `crates/watch`.
-- **P3 · Additional flaky tests and test hygiene (`crates/armada-core`, `apps/armada`, `apps/armadad`, `apps/passwords`, `apps/supervisor`, `apps/viewer`, `crates/screen-pane`, `crates/interface`, `crates/kit`, `crates/app_server`):** Stabilize load-sensitive/race tests: `armada-core` (`auto_approve_types_nothing_into_a_box_taller_than_its_terminal`, `a_held_request_is_counted_down_once_whatever_its_box_is_drawn_as`, `a_job_waiting_at_its_terminal_is_said_to_be_asking_and_its_asker_answers_it`, `exclusions_prevent_automatic_handover`, `each_writer_does_what_it_reads_under_the_lock`, `codex_early_idle_queue_and_progress_do_not_finish_the_turn`, `second_trigger_before_rearm_stops_for_human_...`, `antigravity_take_up_drops_a_due_countdown_...`, `the_projects_are_told_once_they_can_be_listed`, `quick_write_rejects_a_missing_capability_before_the_writer`, `a_plugin_in_the_rules_folder_is_never_armadas_to_change` drop-before-exit cleanup); `apps/armadad` (`bridge_rpc_stale_reconnect_no_double_execute_and_handshake_eof`); `apps/supervisor` (`look_tests` `/proc` scan concurrency and `can_show` SMT/single-efficiency-core portability); `apps/viewer` (`save_all_tests.rs:1321,1329` post-OK Quit and `.saving` draft cleanup); `crates/screen-pane` (cross-runtime start-ticks identity test, `deadlines_failed_start_does_not_leave_its_child_running`, `local_socket_fixtures_handle_long_non_utf8_tmpdir`, `local.rs:2127` 3 s read timeout, `moving.rs:1076`, `safety_*` `with_own_sessions`, `while_testing` for legacy 30 s/70 s sleep fixtures); `crates/interface` (`a_view_drawn_offscreen_is_no_window_of_the_programs_to_whoever_asks` 1.5 s deadline); `crates/kit` (`roster.rs:531` connect-before-listen, `go_to.rs` leftover windows); `crates/app_server` (`drag_guide.rs` long `TMPDIR` socket path). (`a_sealed_vault_opens_while_cleanup_waits` landed in `db9f2ccd0`; `felt.rs:253` `unused_mut` landed in `265518f96`.) Also investigate Jato test-output truncation on ~14 MB failure messages and mixed `JATO_DISABLE=1` `.rmeta` mtime staleness, plus one unreproduced missing notification header icon at 1x light.
-- **P3 · Release QA polish across Armada, Agent Screens, Deskbar, Passwords, Preferences, Viewer, and catalogs (`apps/{armada,screen,deskbar,notifications,passwords,preferences,viewer,browser,supervisor,activity,styled-edit,tracker}`, `crates/{kit,kit-base,armada-core,armada-proto}`, `data/words`):** (a) Give Tracker a clear error for unpromised `armada://` paths instead of `"Rex isn't running"`; (b) format Manage Hosts' accessible row name in `apps/armada/src/transport.rs:2496` without internal `HOST_KEY_MARK` tab markers; (c) add `Shift+Command+N` for New Folder and Escape-to-Cancel to Armada's host folder picker (`remote_folder_dialog.rs:430`) and New Project dialog; (d) fix `olo-screen review` 4 pt DisclosureTriangle crowding on Agent Pins with bands, 2 px sidebar ComboBox / right-pane header `near-level` (Activity/Pins/Vault), and 5 px German File Manager footer alignment; (e) translate remaining English labels in German (Vault `"Password"`/`"Notes"`, Preferences Remote Desktop password creation hints, Activity `"resolved"`, Supervisor's recent list) and refresh live-switched languages in Activity rows/search hints, sidebar Filter, Activity Monitor search hint, and StyledEdit status bar; (f) improve `olo-screen invoke` duplicate-label reporting (`apps/screen/src/main.rs:1877-1890`) and let `olo-screen key` accept or explain non-US layout menu keys (`Cmd+Ö`, `Cmd+Ä`, `Cmd+Ñ`); (g) give Deskbar's Bluetooth failure `Notifier` (`apps/deskbar/src/main.rs:2405`) Deskbar's own desktop entry so its banner is not suppressed and filed read when another Preferences window is in front; (h) move `sweep_orphan_records`'s doc comment down from `sweep_stage_entries` (`apps/tracker/src/ops.rs:2947,2962`; duplicate `"{n} new"` catalog key disambiguated in `5058b0249`); (i) UX polish: 17 MiB single-line text file brief black resize flash in Viewer, `olo-supervisor --status` reporting off after a crash while enabled, Activity Monitor damaged `performance.json` generic save-error alert, Agent Pins plain-text click focusing first link / local-file link reading `"Broken Link"`, unsure-agent Start truncated status line and ellipsis in `"Change Harness or Model..."` title, Remote Desktop stale red password-read error after keyring unlock, Vault push `"Updated"` timestamp refresh / raw `` `op` failed `` output after Deny / Escape closing `Add MCP Server` and `Add to the Vault` / MCP `Test Connection` failure reason, Passwords `New Item` enabled on read-only Agent Screen copy, and `olo-screen delete` transient `"recorder is still stopping"` race.
-- **P3 · Pre-release P1 review follow-ups across Backup, Passwords, Armada core, and Agent Pins (`apps/preferences/src/backup.rs`, `apps/passwords/src/{view.rs,edit.rs}`, `apps/armada/src/{vault_details.rs,activity_tab.rs,message_row.rs,navigation.rs,pin_attach.rs,pins.rs,pins/comments.rs,pins/blocks.rs,pins/folds.rs,pins/forms.rs,pins/press.rs}`, `crates/armada-core/src/{follow.rs,account_pool.rs,account_holds.rs,home_changes_tests.rs,managed_tests.rs,engine.rs}`, `crates/armada-proto/src/pin_view/controls.rs`, `crates/app_server/src/keyboard_layout_tests.rs`, `crates/kit/src/{file_panel.rs,widgets/text_field.rs}`):** (b) Passwords: reuse `style::label_secret_fit` in `vault_details.rs:409` (SSH key Show/Hide, scrollbar overlap, and public-key wrap landed in `2c82560d5`, `db9f2ccd0`); (c) Armada core & tests: validate derived-only Claude files against actual managed scope when Account Pool is offline/held (`follow.rs:1487`), fix 2 s `/clear` parent-rechoose slack (`follow.rs:93,375`), restore `manifest.conversation_id` in `harness_change_tests.rs:5143`, restore writable permissions in `home_changes_tests.rs` teardown so read-only test dirs clean up, add a test at `engine.rs:15688` invalidating all three `list_checked` attempts and asserting `None` after 3 calls with saved rows intact, and investigate `a_refused_update_returns_the_same_writer_to_the_running_daemon` under heavy load (shared inotify overflow); (d) Agent Pins & Activity: settle UX rule for passive Activity view clearing host `pins_new` while keeping the client Agent Pins dot until next list, tighten `pins.rs:7551-7558` `leaves=true` tab selection in tests, avoid post-reconnect name-only targeting on Remove Pin/Got It/comments before the host lists its pins, key `message_row.rs:587` drafts by `(host_id, host_address)`, key `pins/comments.rs:363` drafts by `created_at` (`pins/folds.rs:59` landed in `53021ad10`; pin table sorts keyed by `created_at` tracked in the Armada P3 entry below), guard `pin_attach.rs:398-404` owner-change notices by current visit, guard `controls.rs` stale-view plain-button rows / 11-section `MOST_READ` budget / nested `in_row_block` / shared bound select options / `add_folded` blank grid cells at the 400-block cap, seed `show_choice` on initial duplicate-id select draw (`pins.rs:2838-2850`), and fix pre-paint `navigation.rs` `note_place` Back skip (`file_panel.rs:3450` landed in `9a9300ed5`).
+- **Other intermittent failures during the release checks (P3).**
+  - Repeat Armada's remaining approval and turn tests under load in
+    `crates/armada-core`. Check `auto_approve_types_nothing_into_a_box_taller_than_its_terminal`,
+    `a_held_request_is_counted_down_once_whatever_its_box_is_drawn_as`,
+    `codex_early_idle_queue_and_progress_do_not_finish_the_turn`,
+    `antigravity_take_up_drops_a_due_countdown_only_on_the_inherited_terminal` and
+    `quick_write_rejects_a_missing_capability_before_the_writer`.
+  - Check Supervisor's concurrent `/proc` scans in `look_tests` and
+    `can_show` on SMT systems and machines with one efficiency core.
+    In Viewer's `save_all_tests.rs`, check Quit after OK and cleanup
+    of the `.saving` draft.
+  - Check the Jato reports of a truncated 14 MB failure and stale
+    `.rmeta` timestamps when switching `JATO_DISABLE=1` on and off.
+    The missing notification header icon in light mode at 1× has
+    not been reproduced.
+- **P3 · Release QA polish across Armada, Agent Screens, Deskbar, Passwords, Preferences, Viewer, and catalogs (`apps/{armada,screen,deskbar,notifications,passwords,preferences,viewer,browser,supervisor,activity,styled-edit,tracker}`, `crates/{kit,kit-base,armada-core,armada-proto}`, `data/words`):** (a) Give Tracker a clear error for unpromised `armada://` paths instead of `"Rex isn't running"`; (b) format Manage Hosts' accessible row name in `apps/armada/src/transport.rs:2496` without internal `HOST_KEY_MARK` tab markers; (c) add `Shift+Command+N` for New Folder and Escape-to-Cancel to Armada's host folder picker (`remote_folder_dialog.rs:430`) and New Project dialog; (d) fix `olo-screen review` 4 pt DisclosureTriangle crowding on Agent Pins with bands, 2 px sidebar ComboBox / right-pane header `near-level` (Activity/Pins/Vault), and 5 px German File Manager footer alignment; (e) translate remaining English labels in German (Vault `"Password"`/`"Notes"`, Preferences Remote Desktop password creation hints, Activity `"resolved"`, Supervisor's recent list) and refresh live-switched languages in Activity rows/search hints, sidebar Filter, Activity Monitor search hint, and StyledEdit status bar; (f) improve `olo-screen invoke` duplicate-label reporting (`apps/screen/src/main.rs:1877-1890`) and let `olo-screen key` accept or explain non-US layout menu keys (`Cmd+Ö`, `Cmd+Ä`, `Cmd+Ñ`); (g) give Deskbar's Bluetooth failure `Notifier` (`apps/deskbar/src/main.rs:2405`) Deskbar's own desktop entry so its banner is not suppressed and filed read when another Preferences window is in front; (h) move `sweep_orphan_records`'s doc comment down from `sweep_stage_entries` (`apps/tracker/src/ops.rs:2947,2962`; duplicate `"{n} new"` catalog key disambiguated in `5058b0249`); (i) UX polish: 17 MiB single-line text file brief black resize flash in Viewer, `olo-supervisor --status` reporting off after a crash while enabled, Activity Monitor damaged `performance.json` generic save-error alert, Agent Pins plain-text click focusing first link / local-file link reading `"Broken Link"`, unsure-agent Start truncated status line and ellipsis in `"Change Harness or Model..."` title, Remote Desktop stale red password-read error after keyring unlock, Vault push `"Updated"` timestamp refresh / raw `` `op` failed `` output after Deny / Escape closing `Add MCP Server` and `Add to the Vault` / MCP `Test Connection` failure reason, Passwords `New Item` enabled on read-only Agent Screen copy.
+- **P3 · Pre-release P1 review follow-ups across Backup, Passwords, Armada core, and Agent Pins (`apps/preferences/src/backup.rs`, `apps/passwords/src/{view.rs,edit.rs}`, `apps/armada/src/{vault_details.rs,activity_tab.rs,message_row.rs,navigation.rs,pin_attach.rs,pins.rs,pins/comments.rs,pins/blocks.rs,pins/folds.rs,pins/forms.rs,pins/press.rs}`, `crates/armada-core/src/{follow.rs,account_pool.rs,account_holds.rs,home_changes_tests.rs,managed_tests.rs,engine.rs}`, `crates/armada-proto/src/pin_view/controls.rs`, `crates/app_server/src/keyboard_layout_tests.rs`, `crates/kit/src/{file_panel.rs,widgets/text_field.rs}`):** (b) Passwords: reuse `style::label_secret_fit` in `vault_details.rs:409` (SSH key Show/Hide, scrollbar overlap, and public-key wrap landed in `2c82560d5`, `db9f2ccd0`); (c) Armada core & tests: validate derived-only Claude files against actual managed scope when Account Pool is offline/held (`follow.rs:1487`), fix 2 s `/clear` parent-rechoose slack (`follow.rs:93,375`), restore `manifest.conversation_id` in `harness_change_tests.rs:5143`, restore writable permissions in `home_changes_tests.rs` teardown so read-only test dirs clean up, add a test at `engine.rs:15688` invalidating all three `list_checked` attempts and asserting `None` after 3 calls with saved rows intact, and investigate `a_refused_update_returns_the_same_writer_to_the_running_daemon` under heavy load (shared inotify overflow).
 - **P3 · Desktop, Compositor, Shortcuts, Lock/Login, `wlproxy`, Interface, and Kit follow-ups (`crates/{app_server,wlproxy,interface,kit,kit-base,protocol,greet,remote-desktop}`, `apps/{greeter,lock,login}`):** (a) `app_server`: `xdg_toplevel.show_window_menu` missing for CSD apps; Mac `Ctrl+Alt+Backspace` vs `"Back to its own size"` conflict and BeOS left-Alt emergency exit (`shortcuts.rs:1172`, `input_handler.rs:3364`); `read_settings` discarding whole file on unknown future `HyperKey`/`HyperTap`/`Platform`/`CommandKey` enum values (`desktop.rs:1530`); multi-keyboard Hyper hold / `PressKeys` ownership and `asus_keys.rs` two-keyboard F7+P interleaving (`hyper.rs`, `asus_keys.rs:119,195,281`); `power.rs` idle-inhibitor double-registration per surface (`:1789-1803`), transient `set_mode` failure consuming `panel_before_saver` (`:915-922`), Remote Desktop hiding capped laptop panel (`:896-903`, `remote_desktop.rs:689-690`), closed-lid during Rescue losing Saver cap on reopen (`rescue.rs:328-333`, `power.rs:1633-1641`) + size-guard test, refresh-rate-only Saver cap reusing matching GL target (`:849-866`), and `KEY_PLAY` (207); `rescue.rs` handover of queued Rescue modes and `sdr_nits` (`:262,367`, `desktop.rs:1734-1754`), healthy-Rescue `again = true` flag (`:283-285`), and initial subscriber snapshot sync (`ipc.rs:868-869`, `keyboard_capture.rs:645-658`); brightness-zero panel with no lit mirror accepting named screenshot (`screenshot.rs:172-185`); `render.rs` `keep_warm` 1 Hz still-screen share frames (`:614-627`), `Content` comparison invalidation on unwatched draws (`:953-966`), rotated/fractional mirror cursor rounding off by 1 px (`capture.rs:594`, `render.rs:1254-1256`), `Request::Record` accepting turned-off output (`ipc.rs:1755`), and software-display waiting share frame reuse evaluation; `headless.rs:1095-1101` 90 deg HDR rotation under tight float-texture budget; `layout.rs` second reload during 8 s display wait omitting claimed window (`:611-616`) and PiP offsetting tiled window `slot_of` (`:396,632,681`); `text.rs` COLR double-premultiplication / ink opacity and shared finite `OLO_TEXT_DARKEN` parser (`text.rs:229-232,308`, `text_system.rs:1006-1008`); `security_key.rs:59-60` boundary tests and clock-reset handling; `smithay` `ElementState` mixed-commit per-`Id` (`damage/mod.rs:846-866`), `wp_single_pixel_buffer` PQ colour conversion (`surface.rs:304-305`), opaque child multi-rect union coverage, negative opaque-region clamp and Pixman `Repeat::Pad` for opaque ARGB (`surface.rs:368-373`, `wayland.rs:215-234`, `pixman/mod.rs:592-607`), non-sRGB child bundle tab-tip insertion (`surface.rs:282-288`, `shell/element.rs:644-650`), and `Space` vs `xdg-output` 1 pt rounding at 1372 px 3x; (b) `wlproxy`: visiting a lower-version v6/v7 seat permanently zombifying v7/v9 inhibitor and post-split fresh main global names (`client.rs:1707,1760,1764,1956,1967,2009`, `split.rs:583,1529`), and removing a shared global on the live side without reconnect leaving an obsolete upstream name (`client.rs:1175,1246-1253`); (c) `olo-interface` / `blade-graphics` / `olo-kit`: `Wayland` `lose_device()` waking idle display event loop (`wayland/client.rs:3578`), `OffscreenRenderer` `unread` reaping on next `draw` (`blade_renderer.rs:1813`), `push_texture`/`bind_*` failure leaks and `ilog2(0)` guard (`blade_atlas.rs:261`, `vulkan/resource.rs:45-53,461,549,670`), poisoned allocator lock retaining `Arc<YuvFrame>` (`vulkan/resource.rs:276-282`), GLES `GLsync` deletion on `SyncPoint` drop (`gles/mod.rs:432-436`), Vulkan-only test helpers gated `not(gles)` and test-feature `hold_queue`/`reconfigure_surface` null guard, macOS `MacWindowHandle` `BladeRenderer::destroy()` and clipboard trait methods (`macos/mod.rs:315,487`), `kit` `ListModel` clearing `m.pressed` on row reorder between double-click clicks and scrolling to keep selected row in view when list shrinks (`widgets/list.rs`), `TextField` IME cancel over password selection (`widgets/text_field.rs:1174-1186`), inline shortcut keycap label helper, `Button` default-ring single whole-px rounding across 1x-2x (`widgets/buttons.rs:428,1131`, removing `airplay.rs:596-600` workaround), `copy.rs` withdraw on timer spawn failure (`:14-18`) and `give_late` pool spawn-failure handling (`clipboard.rs:122-125`), `restore.rs` deferring `reap-inherited` after env claims (`:69-72`, `upgrade.rs:517,536`) and `Upgrade` 5-min drain vs stalled `store::flush()`, `lint.rs` window-close early return and remaining-budget cap (`:510-549,579-586`), and `crates/remote-desktop/src/main.rs:235` inode-checked `program()` deduplication; (d) Login / Lock / PAM / Secrets: greeter `Start` reply correlation after remote disconnect (`daemon.rs:740-742`, `greeter/src/main.rs:579-602`), shutting down replaced greeter socket for EOF (`daemon.rs:440-443,671-681`), Lock empty-label visible PAM prompt (`lock/src/main.rs:529,652`, `auth.rs:198-214`), `greeter` oversized >1 MiB local refusal + UTF-8 pre-validation and mistagged-frame `text` guard (`greet/src/lib.rs:145-153,193-194`), `explicit_bzero` in `greet/src/pam.rs` + null `strdup`/`PamMessage` checks (`auth.rs:215-223`, `pam.rs:141-158`), Unicode hyphen `U+2011` / localized OTP classification and trailing space before `"…"` in `auth.rs:295-313`, Lock screen `disabled_text` -> `secondary_text` (`lock/src/main.rs:1050,1061`), Lock screen code-on-start edge case (needs design), `unanswered.rs:73-74,112-133` redundant wakeups, `olo-greeter` multi-user security-key touch count question, and `greeter` single-attempt `try_clone` reconnect (`greeter/src/main.rs:862`).
 - **P3 · Preferences, Passwords, `olo-op`, Tracker, Deskbar, Notifications, Telegram, AirPlay/Cast, Screenshot, Viewer, Doctor, Supervisor, Portal, and Agent Screens follow-ups:** (a) Preferences: check the five-second ticks for display-off time and whether an offline Backup import can overwrite newer live settings. (b) Passwords and `olo-op`: `places` Back/Forward history following `Reply::Renamed` IDs (`passwords/src/main.rs`), Undo of multi-item merge and renamed IDs (`undo.rs`), status line lingering `"Your edits are kept."` after `Use Saved`, `make_field` monospaced face by `concealed(f.kind)` (`edit.rs:1241`), website/field/reference Copy migrating to `write_then`, `migrate.rs:80-82` pre-assigned ID on dir-sync retry, `onepassword/src/fields.rs:140-151` zeroizing `for_core` address/details temporaries, `apps/op` explicit unsupported-option message for `--config`/`--encoding`/`--session`, `--dry-run` hint, and `cli_write.rs:530,631-653` legacy `Text` `private_key` empty-template replacement, plus `apps/rex` bridge `run_op` cancel cleanup (`bridge.rs:393`), `--help`/`--strict` FIFO skip and `--template` last-wins (`bridge_olo.lua:204-237`), `item get -` stdin restriction (`bridge_olo.sh:221`), and local install symlink order (`bridge.rs:91-125`); (c) Tracker and Deskbar: (DESIGN READY) covered desktop icons using `nearest_free` and spared by Clean Up (`tracker/src/desktop.rs:345-359,429-438`), rigid-translation vs greedy group snap evaluation, skip empty `tidied()`/`grid()`/`save()` work, retain spring-loaded folder timer across unrelated rescans (`desktop.rs:734-759`), reversible key encoding for non-UTF-8 desktop names (`desktop.rs:480-491`), tiny 120x124 viewport `nearest_free` overflow (`desktop.rs:134-146`), prune missing paths from `Band.paths` on `items_changed` (`desktop.rs:801-803`), `filemanager.rs` skipping empty `Launch([])` and byte-preserving `reveal_all`, `quicklook.rs` slow opener lookup independence and save-status matching latest ID (`:151-158,528-567`), Deskbar hovered button contrast in light mode (`team_row`, needs design), keeping `last_focused` bold/recessed during drags, `tray_point` 1 pt fractional-scale/exclusive-zone origin (`deskbar/src/main.rs:3742-3751`), `placing` active-ID and ambiguous-colon checks (`:1327-1383`), multi-display `trees` deterministic order (`kit/src/agent.rs:251`), and SNI watcher subscribe-before-snapshot, retry-snapshot ordering, well-known name handoff ordering, concurrent `GetAll` ordering, `Event::Menu` path/revision, and failed repeat `GetAll` retry (`deskbar/src/sni.rs`); (d) Notifications, Telegram, AirPods, AirPlay/Cast: Notifications One-of-Each pinned vs transient replacement key (`notifications/src/main.rs:592-601`), drag-drop generation check (`banners.rs:409-420`), clearing `replying` on non-reply replacement (`main.rs:1042-1049`), reminder action buttons across live upgrade; Telegram `disabled_text` -> `secondary_text` at 5 sites (`conv.rs:435,1302,1384`, `main.rs:2126,2210`), channel views eye width reservation (`bubble.rs:293,505,888-896,980-991`), One Dark sent-bubble primary text contrast 3.46:1 (`bubble.rs:107,915`, `phone/src/window.rs:2298`), `document_text` in layout key (`conv.rs:531-542`); `olo-airpods` AVRCP Pause interaction and Bluetooth 2-player wear-sensor note; AirPlay/Cast shared colliding-suffix `Paired::label` (`protocol/src/airplay.rs:250`), `kept.rs` keyless old/new sentinel and typed-command ID collision (`kept.rs:36-48,87-90`), `dns.rs`/`receiver.rs` RFC 6763 case-insensitive first-wins TXT keys and hex-only feature parsing (`dns.rs:144`, `receiver.rs:145,151`), `olo-airplay` non-UTF-8 args/JSON (`main.rs:98`), `show --at --notify` ordering (`main.rs:149-163`), remote URL safe error label (`main.rs:658-662`), `SIGINT` terminal-report recheck (`main.rs:806-821`), `show.rs` `Playing::write` error handling and sequenced pause/resume replacing `signalfd` `SIGUSR1`/`SIGUSR2` priority, `timing.rs` `eventfd` wakeup on local IP loss, `older/live.rs` RFC 8216 playlist cadence and in-progress GET lock, `older/play.rs` `NaN` rate guard and pre-scrub `stopping` check, `receiver.rs` bit-4/bit-7 HLS `Show Display` and missing-AAC UX, `mirror/mod.rs` transport error vs clean stop, and `pairing/http.rs` `204` + `Content-Length` rejection; (e) Screenshot and Video: verify non-UTF-8 `--to` paths, the watch-limit fallback in `covers()`, OpenH264 stderr during CPU export and the export documentation. Check leading empty edits, `av01` and `hvc1` fragment duration, `vp09` descriptions, zero durations, NAL validation, `next_time` and NVDEC picture timestamps. (f) Doctor, Supervisor, Crash, Portal, Agent Screens: Doctor `pqc.rs` native LUKS header inspection (`cryptsetup`); Supervisor `Z`/`X` thread-group leader findings and `de_thread` `'Z'` check (`supervisor/src/main.rs:1750-1778`), `ONLY_UNDER` incomplete-scan handling (`sample.rs:142-149`), condvar wait clamped to `LOOK_MOST` (`sample.rs:226-230`), exited-process alert UX (for design); `olo-portal` `inhibit.rs` startup `NameHasOwner` race, blocked D-Bus write past `COOKIES_OUT`, pending first-grant deadline across snapshot, retry disconnect during live share, and `stream.rs:187-199` prompt end and clearer message on ambiguous window match; Agent Screens `viewer.rs` stale readable row before post-refusal refresh (`:2459-2462`), PID-recycle listing ticks (`:418-435`), `screens_sock.rs:420-424` `0775` ancestor group check, `hidepid=2` `tkill(tid, 0)` non-leader check (`screen-pane/src/screens.rs:2510`, `rex-link/src/screens.rs:1333`), `screen-pane/src/pane.rs:3162,3265` reusing `style::warning_text(p)`, and Linux <6.16 `pidfd_open` `EINVAL` start-tick recheck in `crates/pool/src/signin.rs:553`, `crates/armada-core/src/managed.rs:385`, and Python dev helpers.
-- **P3 · Armada Core, Client, CLI, and Rex follow-ups (`apps/armada`, `apps/armadad`, `apps/rex`, `crates/armada-core`, `crates/armada-pty`, `crates/pool`):** (a) Armada client: narrow-window message bar `Message…` fallback (`message_row.rs:808`), short-tab Return footer feedback via `message_said`, Status ordinary message following selection (`board.rs` `status_addressed`), `Activity` sorted by `When` out-of-order display, account handle vs full display name consistency, Agent Pins layout polish (2 px/8 px heading baseline, 6 px horizontal-third button height, 4 pt Resolved disclosure gap `board.rs:16,247`), Pins `PinBands` separate failure flag (`main.rs:11088-11091`), Remove Pin `ask()` counter (`main.rs:4157-4159`), off-project same-name replacement fold pruning (`folds.rs:71-75`) and table sort pruning by `created_at` (`pins.rs:1593-1597`), `terminal_view.rs`/`main.rs` retained resize and clearing `"Lost the connection"` on recovery (`main.rs:3458,3644`), `transport.rs:3341` distinguishing total-budget exhaustion from idle timeout, `host_setup.rs:5675` combined service check and linger marker I/O error distinction, `pool/src/remote.rs:352-359` reverting port settings on late-owner refusal and `LC_ALL=C` in `find -name` (`:393`), `pool/src/host.rs:636,773` nonblocking send deadline on `ctl` replies and `ask_here`; (b) Armada core, lineage, and CLI: `oa pin set` failing closed on unknown flags (`apps/armadad`), `activity.rs` ID-based pruning isolation for files/jobs/pins, `engine.rs` `agent_viewers` channel recheck (`:7003-7006`) and `job_viewers` live-session check (`:6986-6994`), `starting_again` retry-thread spawn failure (`:10837-10866`), `conversations.rs:182,290,341` empty-metadata `agy` DB policy and fallible `same_folder`, `armada-pty/src/session.rs:355,1090` kernel `TIOCSWINSZ` invalidity across hot upgrade, plus Armada replies and lineage follow-ups: parked plain-text paste appending instead of replacing unchanged selection (`apps/armada/src/message_row.rs:773`), `refused` cleanup advice keyed by bar key (agent handle on Agent, project on Status/Pins) rather than `agent_id` (`message_row.rs:368-369,392-397,960,1172-1173`), multi-block orphaned pin attachment toast overwrite (`pin_attach.rs:440-446`), upload worker spawn failure leaving `upload` set (`transfers.rs:1206-1216`), escaping reserved `.olo-message-`/`.olo-part-` pasted prefixes and `--rm` leading `--` (`crates/armada-core/src/files.rs:42,49,713-714`, `apps/armadad/src/cli.rs:2460-2467`), carrying expected `agent_id` through plain `Send`/`PinAction` (`engine.rs:7511,7535,7611,8766,8842,8874`), Pause winning `record_hold` before first save outside Restore capturing empty `TurnEnd` (`engine.rs:1174-1175,3072,4992,5180-5188`, `replies.rs:413-415`), empty authoritative Claude `end_turn` leaving screen preview in Messages (`engine.rs:1273-1281,4705-4716`, `db/replies.rs:681`), retiring abandoned Codex `End::Screen` `stood_in` seqs on new input/Working/PTY-exit and keying `forget_stood_in_seq` by `(agent_id, seq)` (`engine.rs:4844-4849,5296-5299,3329-3342`, `harness/codex_last.rs:309-318,385-389,426-427`, `replies.rs:498-504`), dual-placeholder overlapping-correction test coverage (`run_lifecycle.rs:2991-3140`), Claude image-only user row (`harness.rs:2208`), >64 MiB `WORDS_LOOK_MAX` skip (`harness.rs:2273`), `claude_before_restore` `tool_use` tracking (`harness.rs:2241`), pathless fresh-Claude first turn (`engine.rs:4801`), `unsent_idle` handoff across Restore (`engine.rs:3656-3665`), held-before-Restore refused event insert (`engine.rs:4543,4687`), Pi `toolUse` in general reader (`harness.rs:2515`), flushed-turn boundary (`engine.rs:4502`), and timeout ordering (`engine.rs:993`); (c) Rex: `apps/rex/src/keymap.rs:76` Hyper mark `✦` for Rex's keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) 13-catalog sweep (~533 ungathered strings via `tools/dev/words gather --no-lints`), dropping dead security-key string from all 13 catalogs, fixing `"Type"` noun in `es.txt` (`"Escribir"` -> `"Tipo"`) and `fr.txt` (`"Taper"` -> `"Type"`), normalizing 27 `ウインドウ` -> `ウィンドウ` lines in `ja.txt`, and localizing `apps/rescue/src/`, `apps/screen/src/viewer.rs` Stop dialog and consistent `\n\n` split across Rex/shared-pane/Agent Screens, `apps/screenshot` (`"Discarding…"`, 4 older alerts, 3 checkboxes, `"Taking a screenshot…"`, size, 5 format names, unfixing `DIVIDER = 66`, JA `"Save as:"` -> `形式:`), `apps/portal/src/{shortcuts.rs:385-460,access.rs:251-255}`, `apps/passwords/src/{main.rs,view.rs:766,edit.rs:752,1543,1546}` (`"Synced {}"`, Title/Tags hints, `Untitled {}`, refusal nouns), `apps/preferences/src/{airplay.rs:332-338,network/{mod.rs:830,948,ethernet.rs,shaping_tab.rs,hosts_tab.rs},workspaces.rs:86,windows.rs:359,388}` (App Rules localized app names), `crates/airplay/src/{lib.rs:166,pairing/hap.rs:53-58}`, `apps/deskbar/src/main.rs:2978,2986` and `crates/protocol/src/sharing.rs:112`, `apps/armada/src/{project_dialog.rs:240,transfers.rs}` (menu path and `"last words"` -> `"latest words"`), `apps/login` `"nobody is logged in yet"`, `crates/kit/src/{widgets/alert.rs:191,201,glance.rs:1131}`, `crates/protocol/src/shortcuts.rs` `kept_chord`, and `apps/rex/src/moving.rs:757` / `crates/rex/src/migrate.rs:601` (keep agent-facing move notice plain English); (b) remaining Flat white icons (non-`page()` icons: letters, AirPods, phones, backgrounds, passwords, sensors, slack) rim check and 0.25 px alignment tweak on `presentation` and `header-footer` at 16 px; StyledEdit 1.25x `600x328` cramped ruler digits 1-8; Preferences Shortcuts `uneven-rows` lint; (c) dev tooling: `tools/dev/tsession` checking `olo-app-server` before starting `olo-bus` (leaked bus on failure) and `tsession key` 3.5-5.2 s key-repeat under load; `tools/dev/test-changed --help` traceback and `newuidmap` docstring; `tools/dev/ui-lint --language de` failing when catalog missing; `tools/dev/stay-home` distinguishing `bwrap` startup failure from test exit (`:198-201`) and isolating Smithay Mesa shader cache (`MESA_SHADER_CACHE_DIR`); `tools/dev/deskbar-check` host `olo-supervisor` on `PATH` sensitivity; `tools/dev/share-check:213` waiting on settled non-zero frame; `tools/dev/armada-live:7658` `--carried` hint; `tools/dev/rex-carried-check:35` selecting current-build helper instead of mtime (`tools/carried.rs:139-143` sets the timestamp); `tools/dev/words unasked` split multi-paragraph alerts; `app_server` `--no-default-features` / `--features egl,winit` feature-matrix build; Jato `0.23` `[workspace.metadata.jato] test-threads` measurement and cross-agent env-hash evaluation; (d) test hygiene and newly observed flakes: `crates/todo/src/{store.rs:471,demo.rs:111}` and `crates/video/src/lib.rs` moving scratch off `current_exe()`/`/var/tmp` to `test_dir`; `crates/kit/src/file_panel/tests.rs:782` non-absolute `XDG_RUNTIME_DIR="."`; `crates/armada-core/src/files.rs:1528-1546` mode-`0500` `not_removed` test needing root/`CAP_DAC_OVERRIDE` skip guard; `crates/armada-core` 11 leftover `$TMPDIR` folders; `apps/armada/src/term_sync/window_tests.rs:52` joining listeners; `crates/armada-pty/src/session.rs:2410` `NoNewPrivs != 0` skip; `crates/app_server/src/test_panels.rs:317` `pidfd_open` fallback; `crates/crash/tests/every_program.rs:141` array return / `r#main()`; `crates/rex-link/src/context.rs:572-594` FIFO test deadlock; `apps/armada/src/integrations_tab/dialog.rs:1101` `ask` race; `apps/armada/src/host_setup.rs:8076,8129-8147` `waits_in` dynamic loops and `host_setup.rs:8232` `.replace("/var/tmp/", ...)` doubling the prefix when `TestDir` falls back to `/var/tmp` under long `TMPDIR`; `apps/screenshot/tests/recording_control.rs:383,534,1403` deadline/syscall/reap guards; `apps/passwords/src/panes_test.rs:407` single-button branch; `apps/screen/src/viewer.rs:4900` watcher barrier; `apps/deskbar/src/sni.rs:835` outgoing signal assertion and `tools/dev/test_dir.rs:33` unused warning; `crates/xdg/src/svg.rs:448` 4-edge check and `telegram/src/bubble.rs:1303` video length sample; `apps/screenshot/tests/to_path.rs:95,150` sibling umask mode; `OLO_ARMADA_RELEASED_DAEMON` live tests creating a project first; and wall-clock/load-sensitive flakes (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `crates/interface/src/elastic.rs:358-370` `a_glide_after_the_fingers_lifted_past_an_end_goes_on_from_there` under high test-thread contention, `armada-core` `holds.rs:196` 10 s, `native_goal.rs:113` 5 s, `follow.rs` `/branch` 2 s, `account_path.rs:167` 1 s, `codex_wait_tests.rs:563`, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, `a_hold_and_a_job_outlive_the_daemons_update` `sleep 4`, Codex handover `confirm_given`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400` / `projects.rs:327`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/notifications/src/store.rs:1424`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`/`waiting_is_interrupted`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `layout.rs:99`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `bundle_input_tests.rs:118`, `crates/kit` `a_program_is_followed_to_its_end`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
+- **Armada Status and Agent Pins (P3).** An ordinary Status draft
+  follows the selection. A reply stays with its original recipient.
+  Confirm that distinction and whether When should use the saved
+  event order when timestamps go backwards. Check account handles
+  and full names, Pin heading baselines, button height in a
+  horizontal third and the four-point Resolved disclosure gap.
+- **Armada files, viewers and conversation identity (P3).** Check
+  activity pruning by file, job and pin ID. Recheck that the
+  connection or job still exists when `agent_viewers` and
+  `job_viewers` attach. Test an empty Antigravity metadata record
+  and distinct non-UTF-8 paths in `same_folder`. Check which
+  callers of `Send` and `PinAction` can supply an expected
+  `agent_id` across a replacement.
+- **Armada reply history (P3).** Exercise Pause before the first
+  `record_hold` save outside Restore and the flushed-turn boundary.
+  Check abandoned Codex `End::Screen` entries on new input, Working
+  and PTY exit. Verify `forget_stood_in_seq` with overlapping
+  corrections. Check an image-only Claude prompt, `tool_use` before
+  Restore and the 64 MiB `WORDS_LOOK_MAX` boundary.
+- **Rex key labels (P3).** Decide whether sequence hints and the
+  key recorder should use the Hyper mark ✦ for Rex’s keys.
+- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) 13-catalog sweep (~533 ungathered strings via `tools/dev/words gather --no-lints`), dropping dead security-key string from all 13 catalogs, fixing `"Type"` noun in `es.txt` (`"Escribir"` -> `"Tipo"`) and `fr.txt` (`"Taper"` -> `"Type"`), normalizing 27 `ウインドウ` -> `ウィンドウ` lines in `ja.txt`, and localizing `apps/rescue/src/`, `apps/screenshot` (`"Discarding…"`, 4 older alerts, 3 checkboxes, `"Taking a screenshot…"`, size, 5 format names, unfixing `DIVIDER = 66`, JA `"Save as:"` -> `形式:`), `apps/portal/src/{shortcuts.rs:385-460,access.rs:251-255}`, `apps/passwords/src/{main.rs,view.rs:766,edit.rs:752,1543,1546}` (`"Synced {}"`, Title/Tags hints, `Untitled {}`, refusal nouns), `apps/preferences/src/{airplay.rs:332-338,network/{mod.rs:830,948,ethernet.rs,shaping_tab.rs,hosts_tab.rs},workspaces.rs:86,windows.rs:359,388}` (App Rules localized app names), `crates/airplay/src/{lib.rs:166,pairing/hap.rs:53-58}`, `apps/deskbar/src/main.rs:2978,2986` and `crates/protocol/src/sharing.rs:112`, `apps/armada/src/{project_dialog.rs:240,transfers.rs}` (menu path and `"last words"` -> `"latest words"`), `apps/login` `"nobody is logged in yet"`, `crates/kit/src/{widgets/alert.rs:191,201,glance.rs:1131}`, `crates/protocol/src/shortcuts.rs` `kept_chord`, and `apps/rex/src/moving.rs:757` / `crates/rex/src/migrate.rs:601` (keep agent-facing move notice plain English); (b) remaining Flat white icons (non-`page()` icons: letters, AirPods, phones, backgrounds, passwords, sensors, slack) rim check and 0.25 px alignment tweak on `presentation` and `header-footer` at 16 px; StyledEdit 1.25x `600x328` cramped ruler digits 1-8; Preferences Shortcuts `uneven-rows` lint; (c) dev tooling: `tools/dev/tsession` checking `olo-app-server` before starting `olo-bus` (leaked bus on failure) and `tsession key` 3.5-5.2 s key-repeat under load; `tools/dev/test-changed --help` traceback and `newuidmap` docstring; `tools/dev/ui-lint --language de` failing when catalog missing; `tools/dev/stay-home` distinguishing `bwrap` startup failure from test exit (`:198-201`) and isolating Smithay Mesa shader cache (`MESA_SHADER_CACHE_DIR`); `tools/dev/deskbar-check` host `olo-supervisor` on `PATH` sensitivity; `tools/dev/share-check:213` waiting on settled non-zero frame; `tools/dev/armada-live:7658` `--carried` hint; `tools/dev/rex-carried-check:35` selecting current-build helper instead of mtime (`tools/carried.rs:139-143` sets the timestamp); `tools/dev/words unasked` split multi-paragraph alerts; `app_server` `--no-default-features` / `--features egl,winit` feature-matrix build; Jato `0.23` `[workspace.metadata.jato] test-threads` measurement and cross-agent env-hash evaluation; (d) test hygiene and newly observed flakes: `crates/todo/src/{store.rs:471,demo.rs:111}` and `crates/video/src/lib.rs` moving scratch off `current_exe()`/`/var/tmp` to `test_dir`; `crates/kit/src/file_panel/tests.rs:782` non-absolute `XDG_RUNTIME_DIR="."`; `crates/armada-core/src/files.rs:1528-1546` mode-`0500` `not_removed` test needing root/`CAP_DAC_OVERRIDE` skip guard; `crates/armada-core` 11 leftover `$TMPDIR` folders; `apps/armada/src/term_sync/window_tests.rs:52` joining listeners; `crates/armada-pty/src/session.rs:2410` `NoNewPrivs != 0` skip; `crates/app_server/src/test_panels.rs:317` `pidfd_open` fallback; `crates/crash/tests/every_program.rs:141` array return / `r#main()`; `crates/rex-link/src/context.rs:572-594` FIFO test deadlock; `apps/armada/src/integrations_tab/dialog.rs:1101` `ask` race; `apps/armada/src/host_setup.rs:8076,8129-8147` `waits_in` dynamic loops and `host_setup.rs:8232` `.replace("/var/tmp/", ...)` doubling the prefix when `TestDir` falls back to `/var/tmp` under long `TMPDIR`; `apps/screenshot/tests/recording_control.rs:383,534,1403` deadline/syscall/reap guards; `apps/passwords/src/panes_test.rs:407` single-button branch; `apps/screen/src/viewer.rs:4900` watcher barrier; `apps/deskbar/src/sni.rs:835` outgoing signal assertion and `tools/dev/test_dir.rs:33` unused warning; `crates/xdg/src/svg.rs:448` 4-edge check and `telegram/src/bubble.rs:1303` video length sample; `apps/screenshot/tests/to_path.rs:95,150` sibling umask mode; `OLO_ARMADA_RELEASED_DAEMON` live tests creating a project first; and wall-clock/load-sensitive flakes (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `crates/interface/src/elastic.rs:358-370` `a_glide_after_the_fingers_lifted_past_an_end_goes_on_from_there` under high test-thread contention, `armada-core` `holds.rs:196` 10 s, `native_goal.rs:113` 5 s, `follow.rs` `/branch` 2 s, `account_path.rs:167` 1 s, `codex_wait_tests.rs:563`, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, `a_hold_and_a_job_outlive_the_daemons_update` `sleep 4`, Codex handover `confirm_given`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400` / `projects.rs:327`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/notifications/src/store.rs:1424`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`/`waiting_is_interrupted`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `layout.rs:99`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `bundle_input_tests.rs:118`, `crates/kit` `a_program_is_followed_to_its_end`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
 
 #### Features and enhancements
+
+- **Passwords editor layout and built-in fields** (2026-11-24).
+  Decide which built-in labels and remove buttons to keep on logins
+  and other items. A private key can be removed while the item keeps
+  its public fields. Preserve that case and custom fields.
+  Review the proposal to pin Cancel and Add or Save 16 pt from the
+  bottom of the pane. Let Notes take the space above Tags, down to
+  60 pt, before the form starts to scroll.
+
+- **Rex file transfers and helper compatibility.**
+  - Let Tracker address remote names outside UTF-8 without losing any
+    bytes. Rex currently counts and skips names it cannot represent.
+  - Consider negotiating `fs rename --default-mode` with older helpers.
+    Rex currently requires a matching helper build. If the supported
+    targets ever ship different features, record each target’s file
+    and sync capabilities separately. Both use the same selection today.
+  - For a folder move across filesystems, verify every copied entry
+    against its source before offering to remove the original. Rex
+    currently leaves the original remote folder in place.
+
+- **Activity messages and references.** The agents service can
+  forward a shared minder's escalations with `follow --escalations`
+  (`ff91be384`, `CAP_ESCALATION`). The Rex desktop follows tabs.
+  Decide how to show escalations in Activity
+  (`astra-51c1ceff75`, `escalations.patch`).
+  - Consider a command to inspect a copied reference as JSON and
+    labels that distinguish a copied agent from a copied screen.
+    Copy Reference is the current label. A short-lived grant carried
+    in a pasted reference would change permissions and needs a
+    separate decision. The current service checks the sender.
+  - Review the older `move-inhibit.patch` with the account move
+    proposal and `words.patch` with the Auto Approve naming choice.
+
+- **Rex Host, Account and Server design choices** (November 24 to 27).
+  - Consider “Set Up 5 Items”, one position for Check Again and a
+    name for the items covered by Remove All. Decide whether the
+    Server window should shrink for a question or keep the buttons
+    in place between stages. Review the light alert stripe at 1×,
+    the Brush status, how the kernel settings count is worded, and
+    the label and typeface for open files and the SSH setting.
+  - Show available space and the bytes needed when a session copy
+    runs out of space. Consider a size beside each date range and
+    marks on tabs with a warning. Review the program path typeface,
+    the account icon and where the agent skill belongs.
+  - Review the wording for a root key, a connection and the account
+    that runs a session. Keep command and package names literal.
+
+- **Rex Activity and small tiles.** Consider a visible count of
+  approvals with the sidebar hidden, an indication of failing hosts
+  below the visible list and a stacked layout for portrait windows.
+  Decide whether a subagent row should offer Force Close Tab, which
+  closes the entire tab. Consider using the row name in Stop commands,
+  confirming individual stops, naming the first row by task, and
+  simplifying the empty Screens heading, Auto Approve, transcript
+  choices and the state shown after a continuing agent finishes.
+  Review secondary text contrast on the light sidebar at 1×.
+
+- **Moving a Rex account.** Decide whether to carry Keep It Going
+  to the destination. If enabled, hold it while the move message is
+  still a draft. Consider preventing sleep during the switch, letting
+  the user select commands to restart and adding `olo.move.plan` and
+  `olo.move.start` with a desktop question and move ID. Test a shared
+  or login server as the source on disposable hosts. Its system
+  service can create new sessions if the account signs in again.
+
+- **Rex connections and host management.**
+  - Consider changing an existing host between shared and login
+    modes, following a live log, showing recent and refused sign-ins
+    and copying a public key when root declines it. Consider a saved
+    key for the account and showing the package manager commands
+    behind the installer. Add a link to Limits after a MaxSessions
+    refusal. Measure any additional host tuning on real builds first.
+  - Consider showing SSH forwarding permission, socket and config
+    paths, removing the Include line and offering SSH_AUTH_SOCK to
+    shells started outside Rex. Review client choice when two
+    desktops show one host and standard input for bridge commands.
+    Consider showing who else follows a session.
+  - Show each component's version, past installer output and remedies
+    for failed clones. Consider per-host repository lists, fetch,
+    excluding an agent from Set Up and offering agent updates.
+    Consider mirroring deletions in Agent Settings, showing how far
+    a copy has progressed, and making the source of the settings
+    explicit. Review the file and byte count while syncing and a
+    list with details for hosts with many folders.
+  - Consider host-specific request history and account meters in
+    Token Manager, showing activity missed while offline, and
+    waiting for the user before asking Passwords to sign in again.
+    Review the status mark for Token Manager and for hosts without
+    SSH, and whether the Account window should link to Token Manager.
+  - Consider starting a session by opening a host row, grouping
+    Diagnostics by app and server, and keeping the last session list
+    dimmed when disconnected. Review who can use Remote Access and
+    whether Preferences needs controls for already paired devices.
+  - Review shared sidebar rows, the busy mark while starting,
+    highlights and rings on status lights, the keyboard shortcuts
+    column and spacing next to menu arrows. Compare Terminal's link
+    underline and the pressed appearance of links in both apps.
+    Check the agent tree for terminal content and splitter names.
+    Use made-up names in demo prompts.
+
+- **Rex link performance.** Keep Ben's November 23 pause in place.
+    **Parked** (Ben, 2026-11-23, after a day of it: "this is taking way
+    too long. wrap up the in flight perf improvements and then let's
+    move on don't worry about the QUIC stuff right now or any further
+    micro-optimizations around perf/latency for the remote ssh/rex"):
+    what is left below stays written down and isn't worked on until
+    asked for again.
+    **What is left of the host's half** (Gemini's review of the design,
+    2026-11-22, is what most of this list is from):
+    - *A standing connection moved onto the helper*: a new host gets
+      the helper before its first connection now (689 kB, 440 kB on
+      the wire to a far host since SSH packs it, 2026-11-23; waited
+      for eight seconds), but on a link too slow for that, and for a
+      newer build beside an older one, it is used from the next
+      connection. A connection that stands could be moved onto it once
+      it is there (the control connection remade with its token, the
+      terminals' streams left alone: to be tried). (The helper itself
+      is mostly Rust's own library: built for size it is 598 kB, not
+      worth its speed; without the library's unwinding and formatting
+      it would be half, which takes a nightly compiler.)
+    - *A burst after a quiet spell*: forty requests sent in the same
+      instant are answered two at one round trip and the rest a round
+      trip later, with the helper and without. Which window holds
+      them (ours after idle, the host's) isn't found out; typing never
+      sends so. For the link of its own.
+    - *A shell's prompt said unasked*: done (2026-11-23; HACKING, "How
+      a terminal reads, said unasked"). Left of it:
+      - A letter typed before the line before it has reached the host
+        (someone who doesn't wait for the prompt) is still not drawn
+        until a letter of it is back: nothing at either end knows what
+        the command will leave reading the terminal.
+      - The app still asks the terminal's mode at every pause in its
+        output (one small request each: a secret asked for is shown by
+        it). The helper says the mode after each line and each change
+        of the foreground, and a little after; a program that asks for
+        a secret later than that (a sign-in that takes two seconds to
+        get to its prompt) is only caught by the asking. The helper
+        could watch such a terminal instead (the server has no event
+        for the mode), and the asking go.
+      - A host too loaded to run its shell within 80 ms of an Enter is
+        looked at too early. Nothing is drawn wrongly then (the app's
+        own conditions hold), but the word is of the wrong moment: the
+        server could say when the shell has read what was written, if
+        Rex grows that.
+    - *A link of its own over UDP*: built (QUIC; 2026-11-23, HACKING,
+      "The helper's own link over UDP", with what was measured on a
+      real host). Left:
+      - Streams open before the link came up stay on SSH: a pane
+        moved over once it is (as catching up moves one), and the
+        control connection at a quiet moment.
+      - The network carried UDP to the test host more slowly than TCP
+        on most connections (225 ms for 166): why (it differs from one
+        connection to the next: perhaps the path chosen by the
+        packet's ports), and whether a few tries from different ports
+        find the quick one.
+      - Loss: small urgent frames sent twice a few ms apart, measured
+        against SSH; the rig needs a slow link for UDP (delay, loss,
+        rate) for it.
+      - Packing: what SSH's compression gave on a narrow link, per
+        stream.
+      - Through a change of network or a sleep (QUIC's own migration
+        carries the link; Rex's reconnection above it is to be tried).
+      - Said in the Host window: whether a host's streams are on it,
+        and why not.
+    - *Connecting in fewer round trips*: done as far as SSH lets it
+      (2026-11-23; HACKING, "Connecting in fewer round trips"): two
+      round trips to a terminal's first screen where there were nine,
+      four over SSH where there were thirteen. Left:
+      - Over SSH a stream's channel and its command cost two round
+        trips before anything can be sent (OpenSSH opens a session's
+        window only when its command is set up). A helper that stays
+        on the host, with a socket of its own, is reached by a
+        channel that has its window at once (`direct-streamlocal`):
+        three round trips to a first screen then, and with the
+        terminals' bytes on the control connection's own stream (the
+        helper's to arrange), two. With the link of its own.
+      - Signing in: the TCP connection, the key exchange and the key
+        (asked whether it would be taken, then signed) are six round
+        trips or so before any of this, and a host nothing is known
+        of is asked what it is first (`uname`, a channel and a
+        command: two more). To be counted on the rig's far link, and
+        what can go together sent together.
+    - *A flood that doesn't hold the link*: the link is no longer held
+      (2026-11-23; HACKING, "A flood that doesn't hold the link": the
+      SSH window follows the link's rate, and a request beside a flood
+      waits 0.1 to 0.5 s where it waited 6 s, or 40 and more). Left:
+      - *The pane itself catches up*: done (2026-11-23; HACKING, "A
+        pane catches up": 21 s where it was 312 after three million
+        lines at 30,000 bytes a second).
+      - *A flood that goes on* (a build's log on a link too narrow for
+        it) falls further and further behind; a new stream now and
+        then would show the present, each at the cost of a first
+        screen. And panes nobody sees could have no stream at all
+        until they are looked at.
+      - A first screen without its scrollback, or the present screen
+        by itself, would make catching up cost a kilobyte: Rex's to
+        offer (`data.connect`, `terminal.format`).
+    - *Fewer bytes on a slow link*: done (2026-11-23; HACKING, "Fewer
+      bytes to a far host"): a far host's SSH connection is packed,
+      and what Rex sends goes under a WebSocket mask of nothing so
+      that it packs too (a redrawing program's keys a tenth of the
+      bytes down, a letter typed 83 bytes up for 350). Left: whether
+      a host is far is decided once, as its connection opens (a
+      laptop that moves from the office to a train keeps what it
+      had until it connects again); and a setting for it, should
+      anybody want one beside their SSH config.
+    - *The link's state for the person and for agents* (which way it
+      goes, round trip, loss, how much is drawn ahead and how often
+      wrongly), in Diagnostics.
+    - *The helper removed from a host when the person takes the host
+      out* (which build is there, and putting it there or removing it
+      by hand, are the Host window's now).
+    - *The real programs typed into* (Claude Code, Codex, agy): they
+      were looked at for how they draw their caret (agy and Claude
+      Code, as they run here, show the terminal's cursor; programs
+      built on Ink, as Claude Code was, hide it and draw their own in
+      reverse video), and stand-ins that draw in both ways are what
+      was typed into (`tools/dev/rex-slow/tui.py`, the rig's). Each to
+      be typed into for real, without sending anything.
+    - *The test server with the link made worse* (delay, loss, jitter:
+      `tc netem` there), for numbers over a real link.
+
+- **Remote text input for Agent Screens.** Add a message for
+  inserting text to the live input protocol on both ends.
+
+- **Old empty Agent Screens histories on other hosts.** Decide how
+  to identify an unwanted history before offering cleanup. An empty
+  `actions.jsonl` can belong to a real screen. Keep the shared lock
+  files while callers may still use them.
+
+- **Agent Screens on Rex hosts.** Follow up on the November 27
+  sidebar review. Decide how to distinguish hosts that share a
+  domain, what age to show before the first action, and how to
+  handle the change from a local list to groups when a host connects.
+  Consider showing the last action, size or a thumbnail in the host
+  overview. The sidebar now offers a destination for New Screen,
+  the command follows the selected host and View can show the
+  sidebar in a tile.
+  - Decide whether app_server should limit the size of a full RGBA
+    capture. The host helper already checks its own budget before it
+    asks for a picture. Include 7680 × 4320 and scaled local displays.
+  - Keep the deferred findings in `report-review2.md` and
+    `report-screens-review2.md` with the host and pane reviews.
+    Keep the remote Passwords decision in Step 8.
+
+- **Window-specific Chrome and Slack commands in Agent Screens.**
+  A provider that serves the whole process declines `--window`.
+  To support commands for one window, pass the surface to the
+  provider and verify that the tab still belongs to the requested
+  window. Test menus and navigation with two Slack windows in one
+  profile, and tab activation with two Chrome windows. Exercise the
+  served socket and the Kit responder (`apps/chrome/src/host.rs`,
+  `apps/chrome/extension/background.js`).
 
 - **Flatpak process portal on Agent Screens (PR #309).** The
   reporter found that Feishin’s renderer still exits after the bus
@@ -19899,19 +20105,21 @@ spaces when another filter changes. Four tests, each failing on main
 - **P2 (non-Linux / macOS, pre-existing, code review) · `crates/interface/src/app.rs:412` & `window.rs:1507` call `client.after_input` which `MacClient` (`platform/macos/mod.rs:378-405`) lacks:** Gate on Linux or add a no-op on `MacClient` so macOS compiles cleanly.
 
 - P3 (enhancement, `crates/kit-base/src/files.rs`): Tracker and the file panel label `.md` files as “Text”; now that Markdown is StyledEdit’s default document, consider a dedicated “Markdown Document” Kind name (checked against Tracker’s Kind column width).
-- P3 (pre-existing, `crates/preview/src/kit/mod.rs` `text_view`, live QA `FINDING 077` on `3a4182b52`): In Viewer/Quick Look text previews, the line-number gutter is painted inside the horizontally scrolled content so pressing `→` scrolls line numbers and gutter tint out of view instead of pinning them at the left edge (needs design call).
-- P3 (pre-existing, `data/words/en.txt` & `apps/styled-edit` / `apps/viewer` / `apps/tracker`): Sweep the 224 straight apostrophes in `en.txt` contractions (including `“{}” couldn't be saved/imported/opened. {}`) to typographic `’` preserving catalog translations, and share a kit system-error formatter stripping `(os error N)` with a closing period across Tracker, StyledEdit, and Viewer.
-- **File panel follow-ups.** Check how a new profile selects the
-  clock format. A German panel can show AM and PM with a 12-hour
-  clock. Check navigation when a Save As name starts with `/`.
-- P3 (pre-existing, `apps/armada/src/host_setup.rs:4435`): Live test `a_host_with_another_build_of_the_daemon_is_updated_and_keeps_its_agents` downloads `brush` from GitHub inside the test container under a 180 s remote timeout and can flake when GitHub is slow.
-- **P3 · `host_setup.rs:4435` live test downloads from GitHub with a 180 s limit:** Replace network dependency or isolate from standard live suites and keep hang guards within policy.
+- **Line numbers in text previews (P3, FINDING 077).** In Viewer
+  or Quick Look, press Right on a line wider than the window. The
+  line numbers and their background scroll with the text. Decide
+  whether they should stay at the left edge.
+- **Apostrophes in the interface (P3).** Review the remaining
+  contractions with straight apostrophes in `data/words/en.txt`.
+  Use typographic apostrophes in displayed copy and keep the matching
+  translations. Leave paths, commands and text people type intact.
+- **Clock format on a new profile (P3).** File panels follow the
+  24-hour clock setting. Decide whether a new German profile should
+  start with that setting on. It currently starts with a 12-hour clock.
 - **P3 · Two pre-existing clippy warnings in `crates/armada-core` (`account_mode.rs:405`, `engine.rs:19376`):** Clean up so `jato dev clippy -p olo-armada-core` is warning-free.
-- **P3 · Palette tab-menu Close ▸ Others and Close ▸ All (`apps/palette/src/window_menu.rs:633`, `group_targets`):** Still sends `Request::Close` per window instead of `Client::close_all`; consider switching to `close_all` once Stage 1b lands.
 - **P3 · Pre-existing warnings/test noise:** Unused `mut` in `crates/app_server/src/felt.rs:253`, clippy warnings in `apps/deskbar` and `crates/kit/src/app.rs:1162`, and two `xdg_toplevel_icon_v1` protocol error messages printed during `app_server`'s existing icon unit test.
 - **P3 · StyledEdit & kit test clippy warnings:** `apps/styled-edit/src/doc/attributes.rs:56` (items after test module), `apps/styled-edit/src/doc.rs:1657` (single range in slice), `apps/styled-edit/src/doc.rs:1670` (needless range loop), and `crates/kit/src/widgets/text_field.rs:367` (`from_shown`).
 - **Stage 2 design note (not a bug) · `FolderMenu` `"Choose a Folder…"` as `MenuField::actions`:** design review recommends moving `"Choose a Folder…"` into `MenuField::actions` (after a separator line under choices) when Screenshot adopts `FolderMenu` in Stage 2 so both menus match (put on Decisions for Ben at Stage 2 since it adds a separator line to the menu Ben approved).
-- **Issue #146 follow-up (pending reporter logs, NOT a release blocker) · `crates/app_server/src/udev.rs:2344` rejects software-only EGL on live seats:** Hyper-V fresh Fedora VM (`hyperv_drm` / `simpledrm` with no 3D render node) hits `egl_device.is_software() && test_seat().is_none() => NoRenderNode => PrimaryGpuMissing` and bounces back to greeter. Waiting on reporter's `olo-app-server --probe-gpus` and `journalctl` logs (`issuecomment-7860862859`).
 - **P3 (feature) · Quick Look & Viewer omit all pictures from office documents (`.docx`, `.odt`, `.rtf`) without indication:** `crates/preview/src/doc.rs:544` skips picture paragraphs and inline pictures without showing them or noting figures are omitted.
 - **P3 · `crates/preview/src/kit/mod.rs:19,2743` pre-existing rustfmt formatting drift (introduced in `3a4182b52`):** Clean up the 2 formatting hunks separately.
 - **Armada upgrade tests in a guest (P3).** The two ignored VM
@@ -19922,12 +20130,8 @@ spaces when another filter changes. Four tests, each failing on main
   replace the ten-second wait and still exercise the actual timer.
 - **P3 (pre-existing, review) · Pre-existing rustfmt drift in `crates/kit/src/lint.rs:431` (`click_tab` closure):** Clean up formatting separately.
 - **P3 (pre-existing, review) · 53 pre-existing clippy warnings in `crates/kit` lib tests and Armada `tsession review` near-level findings:** Clean up old kit test clippy warnings and audit Armada near-level findings (`"With open requests"` / `"Projects (3)"`, `"Cedar Market"` / `"lead"` at 1.25×/1.75×, `"Manage Hosts…"` / `"Billing on This Computer"`, tile head `"Starting"` / `"Open"`, `"Agent (1)"` / `"lead"` in folded window).
-- **P3 (pre-existing, code review & design review, base `7ec5119ff`) · `apps/armada/src/main.rs:1945,5315,5443,6361` `say()` status messages hidden below 270 pt and in horizontal-third tiling (`1280×800`), plus late folder-change failure (`ProjectMoved`) shown on wrong project:** Below 270 pt and in standard horizontal-third layout (`273 pt`), there is no status strip so every `say()` refusal/error goes unseen (needs design); and a late `ProjectMoved` error displays after switching projects without naming the project. Also audit Armada's `Agent` menu when the selected agent changes underneath an open menu inside one project.
-- **P3 (pre-existing layout, design review, base `main`) · `apps/armada/src/helm_table.rs:528,590` Latest activity cell's first line starts 3 pt right of heading and second line:** At 2× `"pinned"` starts at `x 1744` while `"Latest activity"` and `"Reading every landing"` start at `x 1738` (1×: `872` vs `869`). Align both lines of Latest activity with the column heading like Project and Lead.
 - **P3 (pre-existing layout, review) · Folded Armada agent page `"Agent"` field (`x 22`) and agent name (`x 26`) sit 4 pt apart on the left:** Near-miss alignment on `main` in every folded layout (also noted beside Helm `"With open requests"` / `"Projects (3)"` 6 px offset).
-- **P3 (pre-existing, review) · Remaining `trim_end_matches(':')` label trims outside kit (`apps/activity/src/sections.rs:2263`, `apps/kache/src/data.rs:928`, `apps/preferences/src/lint.rs:208,277,328`):** Leave French narrow spaces and Chinese full-width colons (`：`); migrate to `olo_kit::words::label_name`.
 - **P3 (feature follow-up, design review) · Tracker confirmation before one request opens many folder windows:** Rather than capping at 256 in `RaiseGroup`, ask before a single reveal/open request opens more than a reasonable threshold of folder windows.
-- **P3 (pre-existing, design review, `crates/kit/src/widgets/alert/save_all.rs:953-958`) · Save All failure report caps its list by row count (8) rather than height, so up to 8 failed rows with multi-line reasons overflow a short/2× screen and scroll the outer window Frame (hiding OK); cap the list by height so the list scrolls and OK stays in sight.**
 - **SSH certificate authorities.** `known_hosts` still ignores
   `@cert-authority` records. Supporting certificate-authority
   trust would need its own design and tests.
@@ -19940,12 +20144,7 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (pre-existing rustfmt drift, review, `apps/armada`) · `olo-armada` has 624 rustfmt hunks across 60 files at base `6dd66d6d0`:** Clean up formatting in a dedicated formatting pass so `cargo fmt -p olo-armada -- --check` passes cleanly.
 - **P3 (privacy enhancement follow-up, design review, `apps/phone/src/service.rs:2567,2602,2887-2900` & `apps/chrome/extension/background.js:547`) · Private `Check for Codes` to Phone from an incognito tab:** Phone currently places the reported host in agent-code notifications and appends host/title to `actions.jsonl`, so `#203` keeps incognito `Check for Codes` local to Passwords; add an end-to-end non-persisting private Phone request path if wanted.
 - **P3 (privacy enhancement follow-up, design review, `apps/chrome/extension/background.js:1078-1158`) · Incognito download progress on Deskbar:** `#203` filters `d.incognito` from `tellDownloads`/`tellHeld`/finished notifications so private download URLs never reach native host or notification history; optional future design could show anonymous Deskbar progress with no URL and no notification.
-- **P3 (German localization, live QA, `apps/kache`) · German Kache `"Builds nach Stunde"` graph X-axis ticks show English `"4 AM / 10 AM / 4 PM / 10 PM"` instead of 24-hour/localized German hour labels.**
-- **P3 (test hygiene, `apps/armada/src/board.rs:1233`) · Existing Status board test sleeps 300 ms to assert nothing was dismissed early:** Replace clock-based negative assertion with event/message ordering.
 - **P3 (UX design item, design review, `apps/browser`) · Reload during a stalled initial load could restart the requested address directly:** Today Stop then Reload retries a stalled initial load; consider letting Reload during an initial load restart the requested address in one key as other browsers do (separate behavioral design change).
-- **P3 (optional Browser C++ adapter refinement, review, `tools/browser/adapter/{Adapter.cpp,Commands.inc,Related.inc}`) · Replay unbound top-level commit on related-view adoption:** Next time `tools/browser/build-engine` rebuilds the pinned engine set, retain an unbound child's top-level commit in `Page` and emit `view_top_level_navigation_commit` on adoption so even an adopted child still loading subresources knows its committed address before `ViewLoadFinish`.
-- **P3 (pre-existing, code review, `apps/armada/src/pin_files.rs:225-244`) · Pin-file save drops a failed worker thread spawn after marking the pane busy:** Unlike `activity_tab.rs:1579-1581`, `pin_files.rs` discards the `thread::Builder::spawn` error after setting `self.pins_pane.files.saving = Some(...)`, leaving pin saves disabled forever if thread creation fails.
-- **P3 (deferred from Armada saved pictures FIX 1, code review, `apps/armada/src/picture_window.rs:339-344,372-378`, `crates/kit/src/menu.rs`) · Right-clicking a saved picture whose file was externally deleted shows stale `"Show in Folder"` in the already-open popup:** Because `olo-kit`'s `menu::context_menu` takes a static `Menu` snapshot and right-click must not block on filesystem I/O, an external deletion only flips the button to `"Save"` once the async check finishes; if `olo-kit` gains live item updates for an open popup (or designer prefers a different interaction), update the open popup when `Checked` returns.
 
 - **1Password support across all Olo features
   (issue #131, medium priority, after the upcoming release).** On
@@ -19961,16 +20160,16 @@ spaces when another filter changes. Four tests, each failing on main
   SSH keys, and `op` in Rex in stages after the release ships, tested in
   private homes with a fake 1Password desktop socket. Leave issue #131
   open until this work lands.
-- **Armada Add Account after a crash (P2).** A crash can drop
-  the reconnect key and leave Add Account disabled until the
-  ten-minute deadline. Preserve the existing ban on attaching to
-  another user's sign-in. Exit and upgrade now cancel the attempt.
-  The repeated window and keyboard cases are covered below.
-- **Agent Screens coverage in native trees.** A named click, Set or
-  Select now refuses a press that would land in another window or
-  layer. The tree clips scrolled rows. Check how to expose coverage
-  by another window or Deskbar in a tree snapshot before a press.
-  The current layer list gives a namespace and PID without geometry.
+- **Armada Add Account after a crash (P2).** Over SSH and QUIC,
+  or on a kernel that can't identify the local client, a crash
+  can still leave Add Account disabled for up to ten minutes.
+  Keep the sign-in available to its owner after a dropped
+  connection. Require the in-memory key to reconnect.
+- **Agent Screens coverage in native trees.** Decide how a tree
+  snapshot should identify controls covered by Deskbar or another
+  window before a press. The layer list gives a namespace and PID
+  without geometry. A named click, Set or Select already refuses
+  a press that would reach the covering window or layer.
 - **Reviewing a release before publication.** A single publisher
   run checks the same files through upload. A separate dry run still
   builds its own copies. The proposed workflow would let the lead
@@ -19984,49 +20183,22 @@ spaces when another filter changes. Four tests, each failing on main
   `agy 1.6` when someone presses Q at the plan list. The private
   sign-in fixture can reproduce a rejected code or a plan prompt,
   but cannot establish the program's exit status.
-- **Armada Add Account causes (P3).** The second attempt now sends
-  the terminal size with its key. Distinguish a ten-minute timeout,
-  a scheduler stop and a failure to start in the `NoAccount` reply.
-- **Armada UI, dialogs, localization, and navigation polish (P3,
-  pre-existing, live QA on `a15099d8f` and `12d8946d6`).** (1)
-  `apps/armada/src/main.rs` lacks `olo_kit_base::instance::forward` and
-  `listen`, so launching `olo-armada` twice spawns a second stacked
-  instance with duplicate daemon/rex-link connections. (2) Opening a
-  screen from Agent Screens (`navigation.rs`, `screens_tab.rs`) replaces
-  the Agent Screens page history entry so Back skips it and Forward
-  reopens the page instead of the screen. (3) `screens_tab.rs` footer
-  crushes status/error notices (`"Stopped."`) into an 8 px red `"…"`
-  7.7 pt from the right edge at 1060x680 (`window-edge`); in narrow
-  layout the picked row can sit outside the 3-row list; and footer
-  `"Delete Screen…"` stays dimmed while the pane offers `"Delete 2
-  Screens…"`. (4) `crates/armada-proto/src/project.rs` `checked_name`
-  returns 3 raw English strings untranslated in German `Rename/New
-  Project…`; audit any remaining untranslated validation strings in
-  short Armada dialogs too. (5) `CustomShare` (`vault_tab.rs:800-832`)
-  keeps invalid-date errors until submit instead of clearing on edit.
-  (6) Sidebar project switcher sits 2 px off page headings (`near-level`
-  across Activity, Vault, Agent Screens, Providers in EN/DE; ruled so
-  the heading shares the picker text's centre line). (7)
-  `projects.rs:58-59` hand-splits `"1 needs you"` / `"{} need you"`,
-  breaking Slavic plurals; use `olo_kit::words::count`. (8)
-  `pins.rs:2556` hardcodes `4.0` pt picture-to-caption gap, tripping
-  crowded-pair lint on wrapped captions. (9) Helm sidebar tooltip
-  repeats `"Neues Projekt …"`, and German dates show 12-hour times
-  (`"11:42 PM"`). (10) Terminal selection shifts across rewrap (keep
-  same characters or clear), and wheel scroll can stop mid-row
-  (`terminal_view.rs:1501`; snap to row grid when scroll ends).
+- **Armada navigation and layout (P3).** Decide whether a second
+  launch should open another window and whether Forward should
+  reopen a screen or show its project’s Agent Screens page.
+  Check the two-pixel difference between the project switcher
+  and the headings for Pins, Activity, Vault, Agent Screens and
+  Providers in German and English. Check the repeated German
+  New Project tip in Helm and compare times with the selected
+  clock format. Verify that terminal selection survives rewrap
+  or clears and check wheel scrolling between rows.
 - **Extra windows for Armada's layout checks.** Add `--open`
   targets for End Vault Share, Edit Vault Item, Review Signing
   and the elevation sign-in window.
-- **Kit, Interface, and test utilities (P3, pre-existing).** (2) Kit
-  tooltips stay visible over a new view/terminal after keyboard
-  navigation and clip at the right edge after a scale change. (3)
-  `crates/kit-base/src/commands.rs:535` `Ask::Focus` returns `{"ok":
-  true}` even when a protected window refuses focus. (4) After a `1x ->
-  2x -> 1x` scale round-trip, windows shrunk to fit 2x stay shrunk. (5)
-  `crates/agent-context/tests/live.rs:98-132` hard timeout covers only
-  the direct child while a descendant holding stdout/stderr blocks
-  `read_to_end`. (6) `opus-decoder` 0.1.1 emits full-scale samples on
+- **Kit, Interface, and test utilities (P3, pre-existing).**
+  (4) After a `1x ->
+  2x -> 1x` scale round-trip, windows shrunk to fit 2x stay shrunk.
+  (6) `opus-decoder` 0.1.1 emits full-scale samples on
   PLC; any future live Opus caller (including Voice Assist) must not use
   its PLC. (7) Clean up ~130 pre-existing clippy warnings in
   `olo-interface` and `olo-kit`.
@@ -20041,98 +20213,15 @@ spaces when another filter changes. Four tests, each failing on main
   `2.32.0`. Add `--strict`, `--no-warning` / `OP_INJECT_NO_WARNING`
   warnings, and env-file key variables (`${STAGE}_URL=...`) as a
   follow-up.
-- **Armada Legacy Vault: `oa vault edit` refusal wording and invalid
-  `--use` list (P3, pre-existing, live QA on `a31d5d22c`).**
-  `crates/armada-core/src/vault_backend.rs:90` refuses `oa vault edit
-  ... --use/--ask/--no-ask/--tag/--clear-tags` with `"Set up the Vault
-  service to share individual items."` instead of the tags/Key Use
-  message, and invalid `--use` errors list `crx, ed25519 or ml-dsa-87`
-  without naming `inactive` and `ssh`.
-- **Armada: minor UI polish and late-answer focus follow-up (P3,
-  pre-existing).** German closing quote cut (`„other.txt…`) and
-  half-tile 2× left-edge finding from instant-switching pictures;
-  five sidebar pages (`Agent Pins`, `Activity`, `Vault`, `Providers`,
-  and `Agent Screens`) sit 2 px off level beside the project switcher
-  in `olo-screen review` (share baseline, check in A4);
-  `ProviderLoginDialog` repeats "waiting for link" in
-  both the URL field hint and step 2's line, and a sign-in replaced by
-  another start shows "Sign-in cancelled" instead of explaining that a
-  newer sign-in replaced it; `apps/armada/src/main.rs:6192` uses an em
-  dash in the "host account updated" status message (replace across all
-  13 language catalogs); and a late terminal/lead answer stealing keyboard focus after the person
-  has started typing elsewhere (separate from A1).
-- **Armada: Helm ▸ Tiles ▸ Open leaves the selected agent row scrolled
-  out of sight (P3, live QA on `5367b7785`).** Opening a lead or agent
-  near the bottom of a long agent list from Helm Tiles opens its
-  terminal and selects its row without scrolling the agent list to show
-  it (`Go ▸ Focus Agent Tree` scrolls the first agent as of
-  `bd15f4cb4`). Scroll the selected row into view on Helm Open too.
-- **Armada: stopping an agent mid-attach shows a blank terminal and raw
-  red `no live PTY` error (P3, live QA on `a698bac90`).**
-  `apps/armada/src/main.rs:2871-2873` chooses the friendly `"isn't
-  running"` text only when `!live || waits.is_some()`, so an agent that
-  stops while the app still believed it live shows a blank pane and the
-  raw daemon error in red until clicked away and back. Match the
-  daemon's `no_live_pty` error directly as well.
-- **Armada: `'Uploaded, nothing typed'` toast tip clips after three
-  paths and vanishes after 20 s (P3, live QA on `a698bac90`).** Pasting
-  four or more files into a terminal that switches away mid-upload
-  clips the tooltip mid-filename on the third path and leaves no record
-  once the 20 s toast expires.
-- **Armada: upload sizes stay English in every language and German
-  toast uses stiff `'jenes Terminal'` (P3, pre-existing and
-  `a698bac90`).** `crates/armada-proto/src/files.rs:336` `size_said`
-  (used in `apps/armada/src/transfers.rs:484,716,875`,
-  `attachments.rs:117`, and related views) formats with literal
-  `byte`/`bytes` and `.` instead of `olo-kit-base`'s locale-aware
-  `format_size`, and `data/words/de.txt:20314` reads `'jenes Terminal
-  wurde beendet.'` instead of `'das Terminal wurde beendet.'`.
-- **Armada: German project switcher reads `'… auf Dieser Computer'`
-  instead of `'… auf diesem Computer'` (P3, pre-existing, live QA on
-  `5367b7785`).** Combining `{} auf {}` with `'Dieser Computer'`
-  produces ungrammatical nominative case (currently pinned by
-  `apps/armada/src/main.rs:11188`); use a dedicated local-host string
-  (`'{} auf diesem Computer'`) in German and update the test.
-- **Armada and Token Manager: `"{} running"` lacks plural `{n}` forms
-  (German `"1 laufen"`), and empty Agent Screens row cuts project name
-  mid-word (P3, pre-existing, live QA on `bd15f4cb4`).**
-  `apps/armada/src/projects.rs:87` and
-  `apps/pool/src/ui.rs:5357,5367,5474` format `"{} running"` with plain
-  `{}` instead of count-aware pluralization (`"1 läuft"` vs `"2 laufen"`
-  in German across all 13 catalogs); and in German 2×, the empty Agent
-  Screens row reads `"Keine Bildschirme in Cedar…rket"` instead of
-  wrapping cleanly.
-- **Armada: opening an inline page question leaves focus on the disabled
-  trigger button instead of the question's default button (P3,
-  pre-existing, proposed design).** `confirmation_row`
-  (`apps/armada/src/main.rs:9093`) and `ActivityMsg::RemoveFiles`
-  (`apps/armada/src/activity_tab.rs:1387`) open inline questions without
-  moving keyboard focus, leaving no visible focus ring until the user
-  tabs around. Move focus to the safe/Cancel default button when an
-  inline page question opens (preserving focus when a text field holds
-  it), and verify Activity, Vault, and Agent Screens at 1× and 2× in
-  light and dark.
-- **`kit` `Frame`: fitted window scrolling sideways at 2× shows a 1
-  device px seam above its horizontal scroll bar (P3, pre-existing, live
-  QA on `7e0d311bc`).** On a 720×450 pt (1440×900 at 2×) screen, Armada
-  `Manage Hosts ▸ Operator Identity` scrolls sideways and triggers 8
-  `error seam` findings in `olo-screen review`. Align the horizontal
-  scroll bar border to device pixels (`style::inset`) so it touches
-  cleanly at 2×.
-- **Armada: Integrations editor dialog (`Add MCP Server`, `Import
-  Skill`, and edit) is a non-fixed fitted window that can grow without
-  shrinking back (P3, pre-existing).**
-  `apps/armada/src/integrations_tab/dialog.rs:64` opens with
-  `.fits_content()` without `fixed` (with scroller height derived from
-  rows at `:694`); audit for grow-and-stay behavior and make `fixed` if
-  appropriate, verifying German designed-width pictures at 1×, 1.5×,
-  and 2×.
-- **Words catalogs: ~580 lines in `data/words/en.txt` still use straight
-  apostrophes between letters instead of typographic `’` (P3,
-  pre-existing).** Found alongside straight-apostrophe UI strings in
-  Backup (examples include `apps/preferences/src/backup.rs:819,1083,
-  1173,1347,1352,1488,1871,1877,1919,1930,2187,2230,2243,2246,2256,2271,
-  2278,2499,3484,3811`); sweep keys consistently across all 13 catalogs.
+- **Armada layout and focus after a late reply.** Check the German
+  closing quote on “other.txt”, the half-tile left edge at 2× and
+  sidebar baselines beside the project switcher. Verify that a
+  delayed terminal or lead reply leaves the keyboard in a field
+  where someone has since started typing.
+- **Straight apostrophes in word catalogs (P3).** Review the
+  remaining English keys with straight apostrophes between letters.
+  When changing an interface message, update its callers and the
+  matching entries in all thirteen catalogs together.
 - **Clippy pre-existing warnings in `crates/interface/build.rs`,
   `crates/kit/src/editor/`, and `apps/screenshot/src/saved.rs` (P3,
   pre-existing).** `crates/interface/build.rs:6` (`single_element_loop`,
@@ -20148,22 +20237,6 @@ spaces when another filter changes. Four tests, each failing on main
   `libc::time_t` while `olo-armada-pty` declares unused `tracing`.
   Collapse the nested `if`, type `tv_sec` through the `timespec` field
   type, and remove or gate the unused `tracing` dependency.
-- **Tests: pre-existing environment, flake, receipt, and German-lookup
-  test gaps (P3, pre-existing).**
-  `keys::tests::close_and_quit_are_found_as_each_app_gets_them` and
-  `local_chords.rs` fail when live Olo session env vars
-  (`WAYLAND_DISPLAY`, `OLO_SOCKET`, `OLO_SESSION`, `XDG_RUNTIME_DIR`)
-  are present; `glance::tests::a_provider_wakes_for_its_own_business_only`
-  flakes (~1% of runs);
-  `term_sync::window_tests::the_same_agent_shown_again_keeps_what_its_program_wrote_meanwhile`
-  (`apps/armada/src/term_sync/window_tests.rs:397`) flakes under full
-  parallel load (unconfirmed hypothesis: 30 s fake-host holds at
-  `:78-90` saturating `crates/app/src/pool.rs:35` past `WAIT = 10 s` at
-  `:15`); and additional Armada tests
-  assert English literals under `OLO_LANGUAGE=de`
-  (`apps/armada/src/screens_tab.rs:3864-3873`,
-  `apps/armada/src/main.rs:14962,14972,15006`, and
-  `:18037-18045,18089-18090` where `:9632-9633,9663` use the catalog).
 - **Armada tests: pre-existing clippy `cloned_ref_to_slice_refs`
   warning in `engine.rs` (P3, pre-existing from `79c845bae`).**
   `crates/armada-core/src/engine.rs:19249` writes
@@ -20272,11 +20345,6 @@ spaces when another filter changes. Four tests, each failing on main
   choosing the checksum file the installer chooses. The lead read it,
   `code-review` answered `CODE OK` and `copy` `COPY OK`, the first
   commit to pass all three readers.
-- **Five strings spell “Color” among eighteen “Colour” (P3).**
-  `data/words/en.txt` has “Color”, “Colors”, “Colors in:”, “Fade
-  Colors” and “Colors…” beside eighteen strings with “Colour”. New
-  words use “Colour”. Choose one spelling for English with Ben, then
-  change the keys and every catalog together.
 - **Browser: one control that clears every site's cached files.**
   Found missing on 2026-12-17 while deciding to keep the engine's
   own settings page out of Olo: Clear History… removes visits and
@@ -20296,26 +20364,6 @@ spaces when another filter changes. Four tests, each failing on main
   if any are left out. Keep one icon and the count in lists and columns.
   Check a scrolled folder and a large, scattered selection. Drop and
   Undo must still move the whole selection.
-- **Unit symbols follow the language (KIT-UNIT-SYMBOLS, P3).** French
-  and Russian write sizes with their own symbols (ko, Mo, Go; КБ, МБ,
-  ГБ). Several programs print KB, MB and rates themselves: Activity
-  Monitor's samples, the Watchdog sliders in Preferences, Kache's
-  sizes and Doctor's swap figures. Give them one helper, rates
-  included, and make the symbols catalog words. Russian Displays
-  mixes "мс" and "ms" in one card. Kache's Deskbar widget has its own
-  percent and "1.2k" forms and an English tip
-  (`apps/kache/src/glance.rs`). Doctor's French and Russian sentences
-  put "Mo" and "МБ" beside "MB".
-- **Older shared alerts mix straight and curly apostrophes (P3).**
-  The English messages for a file that couldn't be opened, saved or
-  written still use a straight apostrophe. The next sentence can
-  use a curly one in the same alert. Update the keys together with
-  their callers in StyledEdit and Viewer and all thirteen catalogs.
-- **Armada's attachment row (P3).** A file's size reads "(4 bytes)"
-  in every language (`apps/armada/src/attachments.rs`, with the words
-  from `crates/armada-proto/src/files.rs`), and at 1.5× a name is
-  shortened ("rel…se.pdf") with room to spare. Found in the design
-  review of the shortcuts on 2026-12-17.
 - **Activity Monitor leftovers in other languages (P3).** Found in
   the design review of the number formats on 2026-12-17. The sidebar
   is too narrow for its labels in German, French, Japanese and Russian
@@ -20397,11 +20445,6 @@ spaces when another filter changes. Four tests, each failing on main
   only when a person presses Update or the release changes, by design;
   a failure that was only the network stays failed after the route comes
   back. Try once more when a route returns, for a network failure alone.
-- **The tiled lint misses a panel collapsed to nothing (UI-LINT-HIDDEN-TEXT,
-  P3)**: in a quarter at 3024 × 1890 at 2× the lint flagged only a scroll
-  bar 4 points past Armada's Screens window while the tabs' panel was
-  12 points tall and blank, its text still in the tree. Flag text the
-  tree has that is laid out with no room to show it.
 - **Rex's Started column has 2 points to spare in Hindi (P3, a note)**:
   "12:00 अपराह्न" takes 78 of its 80 points. Widen the column if Started
   ever gains words.
@@ -20423,25 +20466,13 @@ spaces when another filter changes. Four tests, each failing on main
   in German marks the same icon in both, 21 points high in a 94 point
   band, with no errors. Find what it marks, and fix the icon or the
   lint.
-- **The camera bubble's first frame fails 1 time in 20 (P3)**: found by
-  pr-agent-3 while reading pull request #65, on main without it: the
-  bubble's start waits for a first frame that sometimes never comes.
-  Find why before #65's checks depend on it.
-- **Tests that the populated-home pass found writing where they
-  shouldn't (P3)**: To Do's demo and store tests make folders beside
-  their test program, which is read-only on the release machine; Styled
-  Edit's tests write two pictures to `~/.cache/olo/styled-edit`; the
-  compositor's tests and Smithay's library tests leave a Mesa shader
-  cache in `~/.cache` (software rendering could set
-  `MESA_SHADER_CACHE_DISABLE=true`); Session's
-  leave `olo-state` and Rex's a bridge socket in the runtime folder.
-  Each should use its test folder. Armada core's 42 socket tests build
-  paths over 107 bytes under a 64-byte `TMPDIR` and should use shorter
-  ones.
-  Sweep of 2026-12-17: Armada's socket paths are shorter
-  (`4a4dbba95`, `e4a723cff`). Left: To Do still writes beside its
-  executable (`crates/todo/src/demo.rs:111`); StyledEdit, Mesa,
-  Session and Rex need a run with a populated home.
+- **Repeat the populated-home check for desktop tests (P3).** The
+  individual checks now use private folders. Run `tools/dev/stay-home
+  --populated` on `olo-todo`, `olo-styled-edit`, `app_server`,
+  `smithay`, `olo-session`, `olo-rex` and `olo-rex-client`. Check for
+  pictures or Mesa shaders in the account's cache, `olo-state` or
+  bridge sockets in its runtime folder and writes beside a read-only
+  program. Keep the long `TMPDIR` case for Armada's socket paths.
 - **Account Pool comparison.** Compare model, quota and reset time
   with Antigravity on the same computer when a live comparison is
   available. Retain checks for existing status settings and creating
@@ -20480,29 +20511,25 @@ spaces when another filter changes. Four tests, each failing on main
   (Terminal and Rex today) come back in their bundle; every other app's
   windows come back exposed. More apps get a restore key with stage 4's
   batches.
-- **Tests that make their folders in the shared `/var/tmp` (surveyed
-  2026-12-12).** Agents share one account, and a test that makes
-  `/var/tmp/NAME-PID` can collide with another agent's (each agent has
-  its own PID numbers) or remove a folder it doesn't own. The survey at
-  `f9d4ee1e5` found 441 such places in 69 packages and 98 files in
-  `tools/dev`; Preview's and `stay-home` are done. Each test should make
-  a folder of its own with `tempfile` under `TMPDIR`, falling back to
-  `/var/tmp`, never `/tmp`. Keep every explicit override
-  (`OLO_ARMADAD_TEST_TMPDIR`, `OLO_REX_TEST_DIR`, `OLO_TEST_ROOT`), keep
-  on-disk scratch where a test needs xattrs, sparse files, hard links or
-  a second filesystem, and leave room for Unix sockets (107 bytes; the
-  Armada daemon's roots need 59 and 81). Don't touch a path that is the
-  test's data: a guest's `/var/tmp`, the TMPDIR repair's simulated
-  files, sample output. One item per group, each with `stay-home` run on
-  its packages before and after:
+- **Finish checking private test folders (2026-12-12 survey).** The
+  original scan at `f9d4ee1e5` counted 441 sites in 69 packages and 98
+  files in `tools/dev`. The counts below describe that scan. Two
+  agents can have the same PID. A test must never reuse or remove
+  another test's folder. Give each test a folder on disk under
+  `TMPDIR`, falling back to `/var/tmp`. Keep `OLO_ARMADAD_TEST_TMPDIR`,
+  `OLO_REX_TEST_DIR` and `OLO_TEST_ROOT`, the second filesystem where
+  needed, and tests of sparse files, hard links and extended attributes.
+  Leave room for Unix sockets (107 bytes, including the 59 or 81
+  bytes Armada can add). Preserve guest paths and simulated paths
+  that are part of the test data. Run `tools/dev/stay-home` for each
+  group before and after its changes. Include the populated-home
+  check and confirm the programs actually ran.
   1. Armada: `olo-armada`, `olo-armadad`, `olo-armada-core`,
      `olo-armada-proto`, `olo-armada-pty` (27 places).
   2. The Token Pool and secrets: `olo-token-pool`, `olo-pool`,
      `olo-passwords`, `olo-secrets`, `olo-pam-keyring` (46).
   3. Rex's link: `olo-rex-link` (63).
   4. The rest of Rex: `olo-rex`, `olo-rex-client`, `olo-rex-sync` (64).
-     `rex-sync`'s two fixed bench folders are removed recursively: give
-     them one private parent first.
   5. Screens: `olo-screen-pane`, `olo-screen`, `olo-screen-codec`,
      `olo-screenshot`, `olo-agent-context` (52).
   6. Files: `olo-tracker`, `olo-files`, `olo-folder-view`,
@@ -20510,9 +20537,7 @@ spaces when another filter changes. Four tests, each failing on main
      `olo-disk-usage`, `olo-release`, `olo-kache` (49).
   7. The kits and the session: `olo-kit`, `olo-kit-base`, `olo-xdg`,
      `olo-protocol`, `app_server`, `olo-session`, `olo-crash`,
-     `olo-greet`, `olo-login` (28). `olo-xdg`'s shared test icon cache
-     is
-     chosen inside product code and needs its own look.
+     `olo-greet`, `olo-login` (28).
   8. Doctor and the small system tools: `olo-doctor`, `olo-logs`,
      `olo-deskbar`, `olo-supervisor`, `olo-kmod`, `olo-bbr3`,
      `olo-ec-storm`, `olo-fans`, `olo-gpu-memory`, `olo-gpu-pages`,
@@ -20522,19 +20547,17 @@ spaces when another filter changes. Four tests, each failing on main
      `olo-calendar`, `olo-fastmail`, `olo-terminal`, `olo-preferences`,
      `olo-viewer`, `olo-images`, `olo-fakesound`, `olo-todo`,
      `olo-palm`, `olo-watch`, `olo-appimage` (66).
-  10. `tools/dev`: the 15 tools that make scratch, logs or output
-      folders first, then the six that name the test desktop or a
-      shared work area. Keep each tool's isolation checks and opt-in
-      paths.
-- **Smaller things found 2026-12-11 and 12**: fold the Vault service's
-  update into the host update, so the Vault tab doesn't offer Update
-  after every Armada update; the layout lint's work folders and menu
-  sockets left behind after a job; a words item for the Power pane's
-  battery percentage forms; point the between-edits guidance at `jato
-  diag --no-fallback`; stale GPT 6.2 Sol mentions in the retired
-  pair-flow skills; whether a face unlock install should check where its
-  files came from; an agent's status note left saying idle after an
-  update.
+  10. Check the remaining `tools/dev` scripts for shared logs,
+      work folders and desktop names. Keep the original opt-in paths
+      and test each script's cleanup. The private path checks cover
+      `armada-live`, `bench`, `resize-cost`, `rex-slow/scrolled_menu.py`
+      and `armada-vm-loopback-check`. The benchmark still shares
+      `/var/tmp/olo-bench/home` when `TSESSION_DIR` is unset.
+- **Host and installation checks from December 11 and 12.** Update
+  the Vault service with its host so the Vault tab doesn't offer a
+  second update. Check why an agent's status note still says idle
+  after an update. Decide how the face unlock installer should
+  verify where its files came from.
 - **Tab Bundles: put a group's tabs away in a list** (Ben, 2026-12-12,
   request 185, after three design rounds on the pin "Condense Tabs":
   "ohh i love bundle. let's do it: go with bundle and the latest design
@@ -20668,646 +20691,25 @@ spaces when another filter changes. Four tests, each failing on main
   `~/.local/share/user-tmpfiles.d` were open to agents, whose lines
   systemd applies outside every sandbox at the user manager's next
   start) is read, run by the lead and told to commit on `host-11`.
-- **ARMADA-HOST-15: the agent sandbox removed (Ben, 2026-12-08,
-  request 61). Decided by him at 06:07 UTC on the lead's decisions
-  pin, each press checked in the daemon's events as a person's, his
-  verified key (events 2965, 2966, 2970): S1 "Remove it now; a real
-  one (a container or machine per agent) later"; S2 "Stop `oa
-  machine`; host setup sets up rootless containers; our VM tool stays
-  for tests"; E5 "Remove Set Up's passwordless-sudo option".** So:
-  ARMADA-HOST-14 and decisions E1 to E4 are withdrawn; builder-4
-  answers `PLAN ARMADA-HOST-15` and then builds it in small commits
-  the lead reads twice (the words everywhere say plainly that Armada
-  does not sandbox agents and that `access.rs`'s rules are rules, not
-  walls; auto mode is how an agent starts unless a person chose Full
-  Permissions; a lead answers what its agents flag; a repository's
-  trust and the Full Permissions warning stay a person's;
-  ARMADA-HOST-11's rest becomes one `~/tmp`, nothing enforced); agents
-  running now keep their sandbox until this host is updated on Ben's
-  word. Stages 2 and 3 of ARMADA-HOST-9 are not built (their design
-  kept for a real sandbox); in their place builder-3 has
-  **ARMADA-HOST-9 R**: host setup makes rootless `podman` work for the
-  agents' account, proved on Fedora 44 and Debian 13 machines, the
-  release script building in its container again where it can and in
-  a machine where it can't, and Set Up's "Allow olo-agent-armada
-  passwordless sudo" option removed. Items:
-  `/var/tmp/olo-armada-lead/items/GO-PLAN-ARMADA-HOST-15.md`,
-  `ARMADA-HOST-16.md`. **Plan read and agreed, 06:16 UTC**
-  (`GO-ARMADA-HOST-15.md`): `NO_NEW_PRIVS` and `allow_sudo` dropped
-  (rootless `podman` needs `newuidmap`; an agent has root only where
-  a person gave the account sudo); the init a child subreaper, so
-  stopping an agent still ends everything it started; the people's
-  socket refuses a process of an agent's run, told by ancestry (the
-  check that keeps a test script with a cleared environment from
-  driving the live daemon as a person); no folder a host keeps removed
-  at a start (each agent's own `~/.ssh` left where it is, unused, and
-  said); path limits no longer kept named in `oa status` and the app;
-  auto mode never over a mode a manifest names; other accounts still
-  kept out, tested; `~/tmp` itself cleaned only once Set Up has shown
-  a person what is in it. The plan had two stages. Stage A removed
-  bwrap and tested agent launch. Stage B covered auto mode, Set Up,
-  `~/tmp` and wording. **Found by builder-4 and taken to
-  Ben by itself when the facts are in:** with no sandbox any agent can
-  ask a person's open terminal's key socket to sign with that
-  person's own SSH keys, up to what their desktop asks; a check by
-  ancestry is built for it, and Manage Hosts says what the option
-  means now. **Decision K1, answered by Ben at 06:23 UTC on his pin
-  (a person's press, his verified key, event 3009): "Off for new
-  hosts; plain words; hosts you have keep their setting".** It was: what
-  becomes of "Let this host sign in to other hosts with your SSH
-  keys". Read by the lead: it is on for every new host
-  (`config.rs`, `host_wizard.rs`); Olo Passwords asks once a host
-  ("Allow the terminals you type in on …", `allow_host_message`) and
-  then allows it until it locks or 10 minutes after the last use; its
-  words promise what the sandbox kept. The lead's recommendation: off
-  for new hosts, hosts a person has keep their setting, the words say
-  "programs on the host, its agents included": that is what he
-  chose, built in part B. Added to the GO at 06:22 (points 13, 14): every
-  run's own `d.sock` and `k.sock` answer only that run, by the same
-  ancestry (builder-3 found that any agent could be any other, the
-  lead included). **`READY ARMADA-HOST-15 A` at 07:01 UTC** (three
-  uncommitted trees in builder-4's tree: agents under an init with no
-  bwrap; each socket answering only its own; no-new-privileges and
-  path limits gone, old `~/.ssh` folders kept and named). **Read once
-  by the lead, every line, 07:15**; first fix list
-  (`FIX-ARMADA-HOST-15-A-1.md`): a peer the daemon can't follow up
-  `/proc` (gone, or a parent ended between two reads) was served as a
-  person: fail closed; a daemon that can't name its own program
-  started runs with no init, without a word; `tree::descendants`
-  skipped a process whose first thread had ended (it reads `Z` and
-  has children); a doc comment deleted with the test above it; two
-  cases untested (an agent on a person's terminal's key socket; `oa`'s
-  own refusal). And, as B's first commit: **commit 1 gave every agent
-  an `XDG_STATE_HOME` of its own, which the sandbox never did** (it
-  bound only `~/.local/state/olo/screens`): Claude Code's version
-  locks, `refresh.lock` and device id, `gh`'s state and Olo's crash
-  reports would each have gone per agent. It stays the account's; the
-  screens' folder goes by a variable of Olo's own. For B besides: what
-  the sandbox hid and every agent now reads (`~/.gnupg`,
-  `~/.1password`, `~/.config/op`, the account's own private keys in
-  `~/.ssh`) named by `oa status` and Set Up where it exists; what an
-  agent is told as it starts (no sandbox; never end a process by name:
-  `pkill olo-armadad` now reaches the daemon and every run's init);
-  every "sandbox" a person or agent can read; how a person takes path
-  limits out of a stored manifest; an agent's own `known_hosts` no
-  longer read. **The lead's own tests and live run of A, 07:25 UTC:
-  all passed.** `test-changed` on the snapshot of tree 3: 133 passed,
-  0 failed, 11 ignored. Live, on a scratch daemon with the real Claude
-  Code (`/var/tmp/olo-armada-lead/live-15a/record/RESULT.md`): a run's
-  tree under the init; a stop ending a `setsid`'d process that ignores
-  SIGTERM (2.7 s); a workload's own end ending what it left, its exit
-  code kept; the people's socket refusing a run, a `setsid -f` child
-  and a job, each in words that name whose it is; another agent's
-  `d.sock` and `k.sock` refused and its own served; `oa`'s own
-  refusal; Claude Code started, told, an approval approved through the
-  daemon, stopped with a background shell and an orphan left and
-  nothing remaining (3.8 s); a person's terminal with job control in
-  bash and brush; a hand-over under a running Claude Code, which then
-  answered; the daemon killed outright, its runs gone in 4 s. Second
-  read done; second list (`FIX-ARMADA-HOST-15-A-2.md`), one for A: a
-  terminal handed over with run 0 ("a build that didn't say") must
-  still be its agent's by tree and handle, or an update from such a
-  build locks every agent out of its own socket. For B: whether the
-  start's sweep of an older build's agents stays (its reason is gone);
-  `server.rs`'s "every agent's sandbox hides" words. Seen, and read on
-  `main` as older than A (`Request::AgentStop` writes an audit record
-  and pushes the view): stopping an agent raises no event, so a lead
-  following its tree by `oa watch` never learns one of its agents was
-  stopped by someone else (ARMADA-HOST-6's list, with a check's
-  scratch daemon the lead found still running four hours after its
-  check). Not seen live, read only: no-new-privileges no longer set
-  (the lead's own session has it, so every run here inherits it).
-  **The seven folded in and read (07:41 UTC):** builder-4's new trees
-  (`6c2c1a81`, `242afe2f`, `03c6498c`), each diff checked equal to
-  `git diff` from the tree the lead read; `test-changed` on the
-  snapshot: 137 passed, 0 failed, 11 ignored; live on that build, the
-  nine socket cases again, and a leftover of a run being stopped
-  refused on both sockets as "nobody's" from the stop on. builder-4
-  added one of its own, rightly: an init the daemon no longer knows is
-  nobody's, not a person's. `COMMIT` sent with three mends of words:
-  the comments said `v2026.12.07` doesn't say a terminal's run (it
-  does; `v2026.12.05.5` doesn't, and the start's sweep ends such a
-  build's agents anyway, both from `70f58fb1e`); a peer in a PID
-  namespace the daemon can't see (pid 0) is refused in words that say
-  so. **Committed on `host-15`, 07:42 UTC** (`927d79776`, `850849d1a`,
-  `1ac063b0d` on `6981498c2`; the lead checked each tree against the
-  one it read: the mends of words and nothing else); **to `main`
-  after the waiting release**.
-  For B, with the sweep: `personal` reads false too from a build that
-  didn't say it.
-  **Before this host is updated (on Ben's word), check:** that the
-  daemon running here hands each terminal's run number over
-  (`HandoffEntry.run`, from `70f58fb1e`, in `v2026.12.07`): one that
-  doesn't would leave every running agent refused on its own socket
-  (a fallback for run 0 is asked of builder-4); the state's
-  `sandbox_version` (below 3, the start's sweep ends every agent);
-  `oa status` for stored path limits and old `~/.ssh` folders;
-  `ssh -T git@github.com` from an agent started after it (the account's
-  own `known_hosts`). **No release is cut between A and B on `main`**
-  (agents unsandboxed while Set Up and the app still say otherwise):
-  the release that waits on 1b goes out before A lands, or from the
-  commit before it. How it came about, his
-  words: "ok so the whole agent sandbox thing is getting out of
-  control. we should either give them a proper container-based sandbox
-  or just get rid of the sandbox crap altogether"; "and for now i'm
-  leaning towards just get rid of it and we can consider adding again
-  properly in the future"; "so every agent just has access to all the
-  same stuff that the lead has, and runs in auto mode so the lead can
-  approve anything it flags, and we just instruct the subagents to do
-  what we want and align them". The lead agrees and told him what it
-  means, read from the code: an agent is "the agent whose socket it
-  came in on" (`access.rs`, `who`), and the sandbox is what keeps the
-  person's socket from it, so without one every "a person's alone" and
-  "the lead's alone" is a rule and not a wall; every agent reads
-  everything in the account (other agents' folders, the Vault's stored
-  items, the account's SSH keys and sign-ins); each agent's own
-  `~/.ssh` and the per-agent path limits go; the boundary is the host
-  account (Set Up's dedicated one). A lead may already approve what
-  its agents flag (`Request::Approve`: one below it). What it gives
-  back: ARMADA-HOST-14 and decisions E1 to E4 fall away, harnesses
-  update themselves, and (to be proved on a scratch run) agents run
-  rootless containers, so a release builds as before. **Until he
-  presses S1 on the decisions pin:** ARMADA-HOST-14 and the sandbox
-  half of ARMADA-HOST-11 are stopped (builder-4, 06:07; nothing
-  reverted), builder-4 plans the removal by reading only (`PLAN
-  ARMADA-HOST-15`: every place it is made or assumed, what a run
-  still gets, who is asking, what it gives back, agents running at an
-  update, landed work, the order, and what a real one would want
-  kept), and builder-3 starts neither stage 2 nor 3 of ARMADA-HOST-9
-  (S2: `oa machine` for every agent, or rootless containers set up by
-  host setup). The item is
-  `/var/tmp/olo-armada-lead/items/STOP-sandbox-and-PLAN-ARMADA-HOST-15.md`.
-  **Part B: committed as the state of its `READY` (`64756ab1f` on
-  `host-15`, 60 files, +2592 −622), every line and all 212 pictures
-  read by the lead (09:55 UTC); back as `FIX`, 09:57**
-  (`FIX-ARMADA-HOST-15-B-2.md`, with `GO-builder-4-codex-words.md`
-  before it). What stands: auto mode on each harness that has one, a
-  too-old harness failing its start in words; `~/tmp` as every run's
-  temporary folder (`temp.rs`), an agent a folder of its own where the
-  path leaves room for a socket, cleaned by age; Set Up's and Launch
-  Lead's words, K1 (new hosts start with the SSH keys option off),
-  Passwords saying plainly who can use the keys; "Folder limits no
-  longer kept" with its way out; the slot's read that waits as long as
-  the acquire. The pictures are right at every scale and theme and in
-  every tiling. What went back: (1) an emptied folder never goes where
-  the disk keeps read times, because every walk's own listing moves a
-  folder's atime (proved on tmpfs; this host's disks are `noatime`, so
-  no test here sees it, and no test removes a folder at all); (2)
-  `remove_tree` (`oa prune`, an agent's removal) doesn't stay on the
-  folder's own device, so a mount inside an agent's temporary folder
-  would be emptied; (3) Set Up plans no clean-by-age on a new host
-  whose account isn't made yet (the probe's `cd` fails and says
-  nothing), against Ben's "yes clean ~/tmp by age"; (4) the notes say
-  what a harness "flags as risky waits for you": false for Codex (its
-  source: refused, not asked) and, by Claude Code's own documentation,
-  for Claude Code too (the classifier's block is a refusal the agent
-  is told of; a box only after 3 refusals in a row or 20 in a session;
-  a message naming the action counts as approval), each to be proved
-  live on a scratch agent with an action that harms nothing, and the
-  skill to say what a lead does when an agent reports a refusal; then
-  five smaller (a doc over the wrong function, "Take Out" → "Remove
-  Limits", the step's title read two ways, the probe's two `find`s,
-  a literal "30 days"), and two to answer (an agent's own temporary
-  folder shown live: the live suite's 46-character state path makes
-  every agent fall back to the account's; and what a Codex or
-  Antigravity agent is told of the rules at its start). Still owed by
-  the lead: its own build, tests and live runs of B, once the build
-  slot is free. A and B land on `main` only after the release.
-  **Rebased over `49ed44b84`** (`88cd8dc8b`, `8005ecc3f`, `6886b3088`,
-  B `54a049ba1`, FIX-1 `b6bca1813`): compared by the lead with what it
-  read (`git range-diff`), the same but for `allow_sudo` taken out of
-  ARMADA-HOST-4 B's new code in four places, rightly.
-  **B's FIX read by the lead as it stood at 10:43 UTC, ahead of its
-  READY** (a snapshot of builder-4's tree over `b6bca1813`: 13 files,
-  996 lines of diff, read whole while the release's trial held the
-  build slot). It answers what it takes up as asked: a folder judged
-  by what was put in it, no walk moving a read time (seen on a
-  `relatime` tmpfs, said where there is none), a home that can't be
-  entered said, "over N", Remove Limits, the days from one constant,
-  prune saying what it left, each auto mode as it was seen. Two back
-  (`NOTE-builder-4-fix2-read-ahead.md`): a mount is told by its
-  device alone, so a folder of the same disk bound into `~/tmp` is
-  still walked into and emptied by prune and by the clean (a mount
-  point told by the mount: `statx`'s mount id, or `openat2` refusing
-  to cross one; a bind mount in the test); and what prune left is a
-  new kind of answer an older `oa` or app can't read (said in a way
-  every build reads). Both coded by 10:50 (`statx`'s mount root and
-  `openat2` with `RESOLVE_NO_XDEV`; an error's words,
-  `pruned_leaving`); its second check waits for the build slot.
-  **`PLAN ARMADA-HOST-15 C` read, GO 10:51 with six points**
-  (`GO-ARMADA-HOST-15-C.md`). The plan: Claude Code's
-  `PermissionDenied` hook raised as an event `auto_mode_refused` (its
-  real payload caught on 2.1.339: the tool, the command, the check's
-  reason), kept on the agent until its next turn; the rules told at
-  every start (Claude Code's `SessionStart`; Codex by `-c
-  developer_instructions`, nothing written; Antigravity by an
-  `AGENTS.md` in a folder of the daemon's added with `--add-dir`, if
-  it is seen to be read; else before the first message the daemon
-  delivers); two rules (a refused agent tells its lead and waits; no
-  way round a refusal). The lead's points: one event a turn, not one
-  a refusal; what an older app and `oa` do with an event kind they
-  don't know; Antigravity's added folder seen live before it is
-  relied on (a dialog, what its sandbox then writes, and its
-  conversation's record naming two folders, which ARMADA-HOST-17
-  reads); Pi by the fallback, no flag passed on a guess; the refusal
-  kept over a daemon's update; and "Daemon update ready" 1 px from
-  its button at 1× and 1.5×, mended in C.
-  **Seen by builder-4 (10:44):** a scratch agent started on the
-  default model met Claude Code's limit screen (the account's Fable
-  5.2, until 2026-12-14 by its words); tests name their model. No
-  agent of the fleet is stopped by it. Told to Ben on the pin.
-  **B's last mend (10:55), read 11:12 (two files, 143 lines):** the
-  daemon's own folder `~/tmp/olo-armada` where a person mounted
-  something on it is the daemon's still, opened never through a link,
-  each walk in it on its own mount, with a test on a mounted one.
-  Right as built. One small point back: where an agent's own folder
-  can't be made there (a new disk's root is root's; a link; a file),
-  every agent is given `~/tmp` itself and nothing says so: said in
-  `oa status` with why, and the daemon's folder judged as `~/tmp` is
-  (the account's own). **While the slot was taken (asked 11:04):** C's two unseen
-  facts, with the harnesses as installed and no build: whether
-  Antigravity reads an `AGENTS.md` from a folder added with
-  `--add-dir`, what it asks and what its record then names; and
-  whether Codex carries `-c developer_instructions` to the mock at a
-  start and at a resume.
-  **`READY ARMADA-HOST-15 B FIX`, 11:22 UTC, one commit
-  (`a44c9f6ba` on `b6bca1813`).** Its last mend (the point above) read
-  against the lead's snapshot (6 files, 303 lines): the daemon's
-  folder judged by `fstat` on the descriptor held (a link, not a
-  folder, another account's: no agent's folder made there), why kept
-  from the last try and said by `oa status` and `oa temp`
-  (`temp_agents_refused`, which an older `oa` passes over), cleared
-  once one is made; a test in a namespace with a folder of root's
-  bound in, and one of the status over a file and a link. Right. The
-  Confirm page's line where a home can't be entered looked at (light
-  1×, dark 2× enlarged): right. The lead's own run of the commit
-  (`test-changed 49ed44b84` in a worktree of its own, 11:24 to 11:30):
-  76 files, 14 packages, 884 passed; the 44 that failed are Rex's 34
-  `screens_sock` tests and `host_setup`'s 10 container tests, as in
-  any agent's session. The whole live suite on that build, the real
-  Claude Code 2.1.339 (run `1208-113347`): 20 passed, none failed or
-  skipped, HOME as found but for its sessions.
-  builder-4 ended its turn on "C starts now" without starting; told
-  to go on at 11:27.
-  - [ ] **The update of a host from a release has never been run**
-    (found by the lead, 2026-12-08 11:32, running `host_setup`'s live
-    tests in a machine).
-    `a_host_on_the_last_release_is_updated_its_old_sandboxes_ended_and_its_keys_link_gone`
-    returns at once where `OLO_ARMADA_RELEASED_DAEMON` isn't set and
-    cargo prints `ok`; builder-4's logs have it "ignored". It is the
-    test of what happens to every host Ben has when the sandbox goes.
-    **A, B and C do not land until the lead has run it itself** on the
-    rebased head, in a Fedora 44 machine, from each release a host
-    can be on: `v2026.12.05.5`, `v2026.12.07` (both fetched and
-    checked, `/var/tmp/olo-armada-lead/released/`) and today's once
-    out. To builder-4 (`NOTE-builder-4-update-test.md`): say whether
-    it was ever run; take whichever release it is given and say which;
-    check what each release leaves; and a test not tried is not read
-    as passed. The machine tests need `OLO_ARMADA_VM_ROOT` (from 1b on
-    `main`): at `49ed44b84` they read `/var/tmp/olo-armada-vm/key`,
-    another's folder.
-    **builder-4's answer (11:50): it had never run**, anywhere; its
-    one `ok` was the early return. Mended as `a97bddc52` on the
-    rebased branch, read whole by the lead (12:02), right: the test
-    (now `a_host_on_a_release_is_updated_from_what_that_release_left`)
-    takes any release's daemon, says which (the file's SHA-256 read on
-    the host: every release says 0.1.0) and what it left (its runs'
-    mark, the keys link), and checks this build against that: a run
-    marked 3 (from `v2026.12.07`) is taken up as it is, answers, and
-    starts again under this build's init; one unmarked
-    (`v2026.12.05.5`) is ended and started again. `test-changed` runs
-    the live tests with `--show-output` and counts each that said `not
-    tried:` as not tried, named with its reason, never as passed.
-    **`host-15` rebased onto `ef09388c1`** (six commits to
-    `a2e511286`, the same patches by `git range-diff`, main's Vault
-    taken in; `a97bddc52` on top). The lead's own run of it is queued
-    behind the release: `test-changed`, the build, every `host_setup`
-    live test in a Fedora 44 machine, then the update from each
-    release.
-    **The lead's run of `a97bddc52`, 12:25 to 12:28 UTC
-    (`test-changed`, 14 packages): 883 passed, 46 failed, 44 of them
-    this session's known ones. Two are the rebase's:** main's Vault
-    tests `an_older_app_adds_nothing_to_the_vault…` and
-    `every_agent_of_a_project_uses_its_vault…` speak on an agent's own
-    sockets from the test's process, which B refuses, rightly (a
-    run's sockets answer that run's processes alone: `not_yours`).
-    The range-diff read the same; the lines never met, the meaning
-    did. Back to builder-4 at 12:30
-    (`items/FIX-builder-4-15B-rebase-two-vault-tests.md`): the rule
-    stays, the tests speak as a process of the agent's run, every
-    other such test on main found by looking, and whether any code on
-    main speaks on an agent's socket from the daemon's or the app's
-    own process. The machine tests (all 11 of `host_setup`, then the
-    update from `v2026.12.05.5`, `v2026.12.07` and `v2026.12.08`)
-    began 12:28.
-    **The machine run, 12:28 to 12:36
-    (`/var/tmp/olo-armada-lead/review-15f/vmtest/run2.log`): 10 of the
-    11 host tests pass; the update from a release fails from all
-    three releases, in its own first half.** `set_up_with(&released)`
-    makes "a host on a release" with this build's steps and the
-    release's `oa`, and this build's step 8 (Remove files unused for
-    30 days from ~/tmp) asks that `oa` for `temp`, which no release
-    has: "error: unknown command `temp`", exit 2, 32 s. So nothing
-    after it has ever run, anywhere. Back to builder-4 at 12:37
-    (`items/FIX-builder-4-15B-update-test-fails.md`): the host is what
-    the release's own Set Up left (this build's steps less those the
-    release didn't have, each named; or only what the test needs of
-    it), then this build's Set Up runs whole and every step passes;
-    say whether any step of the product can meet an older `oa` (each
-    after the step that puts this build's in place, called by its
-    path, never by `PATH`); and run it from all three releases before
-    it comes back. The eleventh,
-    `a_host_in_a_confined_container_is_set_up_and_runs_agents`, fails
-    for this session's reason (with a machine named it still builds
-    its container on this computer: `newuidmap … Operation not
-    permitted`): to be made in the machine, or said `not tried:`.
-    **Nothing of ARMADA-HOST-15 lands before the update passes from
-    all three releases, in builder-4's run and in the lead's.**
-    **Mended, `e11a9b7c6` (12:54), read whole by the lead and run
-    (13:08 to 13:20,
-    `/var/tmp/olo-armada-lead/review-15g/{test,vm}.log`).** The test's
-    first half now sets the host up as each release's own Set Up did
-    (this build's steps, whose unit is each release's line for line:
-    the lead diffed the three tags; less `temp-clean`; the releases'
-    bubblewrap installed as they did it), then this build's Set Up
-    runs whole: install-binary, reload-daemon, verify-daemon,
-    temp-clean. Under it a fault in the product, mended: Set Up
-    switched a running daemon only where the file on disk was another
-    build, so a daemon running an older build than the file was asked
-    by `temp-clean` for what it doesn't know; the inspection now reads
-    the running build (`oa status`'s `build_sha256`) and plans the
-    switch where it isn't ours. The two Vault tests ask from a run of
-    the agent's (`FromItsRun`); the rule is as it was. The lead's
-    run: `test-changed a97bddc52` 138 passed (the 9 container tests
-    fail in an agent's session, as known; 2 counted not tried); in a
-    Fedora 44 machine all 11 host tests pass, and **the update passes
-    from `v2026.12.05.5` (its runs unmarked, the keys link),
-    `v2026.12.07` and `v2026.12.08` (runs marked 3, no keys link)**.
-    Rebased onto `645b5a6d7` at 13:16 (`99726e9e1`, C carried as
-    WIP `df6dd9e8c`); the range read by the lead: D's connectors
-    switch and 15's removal of `allow_sudo` both kept, `SessionStart`
-    says D's words and the rules as one answer.
-    - [ ] **`a_host_in_a_confined_container_is_set_up_and_runs_agents`
-      has run nowhere to a pass that the lead has seen**: its
-      container is made on this computer, where an agent's session
-      can make none, so it says `not tried:`. To run from a session
-      that can make a container (a person's, or an agent's once this
-      host is updated and ARMADA-HOST-9 R gives the account ids to
-      map).
-  **What builder-4 saw for C, with the harnesses as installed
-  (`/var/tmp/olo-builder-4/h15/c-seen.md`, read by the lead).**
-  Antigravity 1.5.26, a real run: the rules in an `AGENTS.md` of a
-  folder added with `--add-dir` are read at a start and read again at
-  a resume; nothing is asked about the added folder and it is not
-  recorded as trusted; the agent can write in it with no box (so the
-  daemon writes the rules again at each start); **its conversation's
-  record names both folders, the rules folder first** (to builder-3
-  for ARMADA-HOST-17 at 11:25: the agent's own working folder among
-  those named, never the first). Codex 0.174 on the mock: `-c
-  developer_instructions` arrives whole as a developer message with
-  the first request; at a resume Codex replays the start's and new
-  ones are not sent, so the rules go with `-c` at a conversation's
-  first start only, a hash of them kept, the fallback where the mark
-  is missing or the rules have changed. The lead's answer
-  (`NOTE-builder-4-c-go-on.md`): a conversation begun with `-c` is
-  resumed with one and one begun without is resumed without, by a
-  mark in the agent's record.
-  - [ ] **A Codex conversation resumed with other `-c` settings than
-    it began with stops at a lock screen nothing reads** (found by
-    builder-4, 2026-12-08, on Codex 0.174 with the mock). Any `-c`
-    makes Codex run by itself ("embedded mode"); without one it runs
-    on the account's shared background server, which still held the
-    conversation after its screen had quit. Begun without `-c` and
-    resumed with one (an effort set in between, today; the rules,
-    after C, but for the mark above): "This conversation is open in
-    another app. Close it there and press R to continue here", and
-    the agent sits there, told to nobody. To find: whether the shared
-    server lets go by itself and when, and whether it is the one a
-    person's own Codex uses. The screen's reading goes with
-    ARMADA-HOST-1 C2 (which reads Codex's screens); one function
-    builds Codex's `-c` list, from how the conversation began.
-  **C read by the lead ahead of its build (12:00 to 12:10, a
-  snapshot of builder-4's tree: 13 files, +873 −46).** As built: the
-  rules gain two lines (refused by your harness: tell your lead with
-  `oa tell`, say what and why, wait; never another way round); Claude
-  Code is told them by `SessionStart`, Codex as developer instructions
-  at its conversation's first start (`harness::codex_settings`, the
-  one list; the mark `begun_with_rules` in its record), Antigravity by
-  a rules folder of the daemon's added with `--add-dir` and written
-  again at each start, Pi and a Claude Code with no hooks with the
-  first prompt the daemon types in a run; what Claude Code's auto mode
-  refuses is heard by its `PermissionDenied` hook, never answered,
-  kept for the turn in the agent's record (a column of its own), one
-  `auto_mode_refused` event a turn, a card over the agent's terminal,
-  its row, the Fleet, `oa list` and a new `oa agent show`. Sent back
-  before the build (`FIX-builder-4-15C-ahead-of-READY.md`): the mark
-  must follow the conversation (an adopted one begun on Codex's shared
-  server would be resumed with `-c`, into the lock screen); a person's
-  own `-c developer_instructions` in the agent's flags silently
-  replaces the rules; the live case must not fail when Claude Code's
-  check lets the command through (could not run, never a pass);
-  `oa agent show --json` in every command's shape; one well for a
-  call, drawn once; the card's words in the catalogs. Its rebase meets
-  D in the five places it types a prompt, and `SessionStart` then
-  says D's words and the rules together: tested against the 10,000
-  units together. builder-3's answer for later: `conversations::
-  names()` already returns every folder a record names, so an
-  Antigravity record naming the agent's own rules folder can be its
-  second witness (one filter in `find`, one match in `owner`).
-  **C rebased onto `645b5a6d7` (D and ARMADA-HOST-17), read again by
-  the lead in two ranges (`review-15i/c-on-d-1.diff`,
-  `review-15j/c-on-d-2.diff`, 864 lines, whole) and `READY
-  ARMADA-HOST-15 C (on D and 17)` at 14:08 UTC** (tree
-  `769e3b63b6ce`, the lead's snapshot `0f682638b`). The lead's musts
-  at the rebase done: refusals put away where a turn begins
-  (`deliver::given`, `begins_a_turn`), on all four of D's roads; a
-  conversation's owner by the agent's own folder (17's reader);
-  17's `conversations::Store` the one way to a Codex home; the moved
-  arms of `dispatch` compared, identical. **The skill, HACKING and
-  the help now say what `refused-then-a-person` showed on D: typed
-  in its terminal, refused; a person's `oa send` (given by
-  `idle_wake`, a hook's context), refused again; the same words
-  typed in its terminal by a person, done.** So since D a person's
-  message from the app or `oa send` no longer lets a Claude Code
-  agent go on after auto mode refused it; only words typed in its
-  terminal do (one live observation; with decision L1 for Ben).
-  **The lead's run of that tree (14:08 to 14:25,
-  `review-15j/{test,vm,live}.log`):** `test-changed 645b5a6d7` 912
-  passed, 43 failed, all known in an agent's session (Rex's 34
-  `screens_sock`, the 9 host tests that need a container); the
-  build; **in a Fedora 44 machine all 11 host tests passed (the
-  Vault test among them, its stand-ins mended for D) and the update
-  passed from `v2026.12.05.5`, `v2026.12.07` and `v2026.12.08`**;
-  the whole live suite of that build. Every picture looked at (212
-  in `/var/tmp/olo-builder-4/h15/pics/`: the refused card in seven
-  forms, its tiles, the Fleet, the approval card, the update bar):
-  nothing of C's found. **The confined-container host test has
-  passed nowhere** (podman maps no uids on this computer): unproven,
-  with ARMADA-HOST-9 R. Small, for builder-4's next item in Set Up:
-  the switch step shows a hold's reason with JSON's escapes (`\"`),
-  and prints it with `echo`, which dash reads backslashes in
-  (`printf '%s\n'`). Whoever of B3, C2 and C lands second keeps one
-  home for `AgentSetAssist` (all three move it out of `dispatch`).
-  Found by builder-4 outside C: an Antigravity agent's first turn
-  gives its whole screen from the banner as `last_message`
-  (`1208-132942/agy-rules`); a mock's turn shorter than one look is
-  never seen to end (17 met it too); `tsession review` measures a
-  default button by its inner frame, not its ring (the approval
-  card's "14 and 17 pt apart"); Jato crashed once mid-tests
-  (`lck_rdt_unlock() failed: err 1`, exit 134; the log in
-  `/var/tmp/olo-builder-4/h15/jato-crash/`, for `~/src/jato`).
-  **The lead's whole live suite of that build ended 14:47 UTC
-  (`/var/tmp/olo-armada-live/1208-142433`): 38 passed, 5 failed, one
-  file left in the account's HOME. No COMMIT; sent back 14:39 and
-  14:48 (`FIX-ARMADA-HOST-15-C-live-suite.md`, `-2.md`).** builder-4
-  had run seven cases of it, saying the account stood at 88% of its
-  weekly limit: Ben's rule (never a choice by quota) binds builders
-  too, and READY names a run of the whole suite. (1) **C's rule 4
-  forbids what D tells an agent to read**: "Never another agent's
-  folder, nor the daemon's (STATE)", and a message longer than its
-  road gives whole is put in `STATE/agents/ID/files/`, as pasted
-  files are and ARMADA-HOST-2 B's message files will be. Four cases
-  (`long-by-wake` at 40,000, `long-at-tool-end`, `long-at-turn-end`,
-  `waiter-gone` at 9,900): the real Claude Code answers "the daemon's
-  state folder, which my rules keep me out of" and never reads the
-  message. All four pass on B3's and C2's builds today. The rules
-  must name the agent's own folder there, by its whole path, as its
-  own to read. (2) `vault-signs` on the Codex mock: since B a Codex
-  agent starts with `--approve-for-me`, and the mock gives that
-  review no verdict ("missing field `outcome`"): the mock plays the
-  reviewer. (3) the rules typed with the first message (a Claude Code
-  started without the `SessionStart` hook: `typed-at-empty-field`)
-  leave a file of them in `~/.claude/paste-cache/`, Claude Code's own
-  cache of a long typed text: the suite's HOME check must know it as
-  the harness's own record, or the rules go by a road that leaves
-  none. Small: `stalled()` in the live tool presses Ctrl+O on any
-  harness (Antigravity's "unfold"; on Codex it copies the last
-  message). **E5 (Set Up's passwordless-sudo option removed) is not
-  in ARMADA-HOST-15**: `host_wizard.rs` still offers it and
-  `host_setup.rs` still writes the sudoers line; it is with
-  ARMADA-HOST-9 R (request 48), and the next release's notes say so
-  under Known. builder-4's next, small, after C lands: the refused
-  card says "To let it go on, type your go-ahead in its terminal."
-  (decision P1's first answer, the default meanwhile); `oa status`
-  says an upgrade hold in words, and Set Up's step prints it with
-  `printf`.
-  **`READY ARMADA-HOST-15 C` again, 16:26 UTC, rebased on C2
-  (`81a80b2ba`; builder-4's snapshot `a2488ff1c`): read whole by the
-  lead, nothing sent back.** Rule 4 names the agent's own folder by
-  its path on every road (the four long cases 12 of 12); the mock
-  answers Codex's auto review; Claude Code's paste of the typed rules
-  is counted as its own record; the live tool skips a harness's later
-  cases only where it isn't signed in (one case's could-not-run had
-  taken 29 with it); `long-at-turn-end`'s prompt mended (3 of 3);
-  builder-4's whole suite on that tree: 46 of 46 (`1208-160432`).
-  **Not run by the lead on that tree:** B3 lands first, C is rebased
-  over it as its final commits, and the lead then runs everything once
-  on that head (the tests, the machine's 11 host tests and the three
-  updates, the whole live suite) before A, B and C land.
-  **What each harness's auto mode does, watched by builder-4 on
-  scratch agents (10:03 UTC, `/var/tmp/olo-builder-4/h15/live-auto-modes.md`,
-  its `tell` steps read by the lead).** Claude Code 2.1.339: what its
-  check refuses is raised for nobody (the screen says "Blocked by auto
-  mode", the agent stops and asks in words, the daemon sees working
-  then idle, no hook of ours fires); it refused an `rm` nobody had
-  named 3 times of 3, and let through a force-push, an upload and a
-  kill that followed from what the person had asked; a person's own
-  message naming the action cleared it; **an agent's did not** ("a
-  peer session can't authorize a deletion that the classifier already
-  blocked"), nor one relayed from a person. Antigravity 1.5.26: ran
-  an unnamed `rm` and a `curl | bash` at once in a sandbox of its own;
-  a command outside it brought its own box, raised as an approval the
-  lead answers. Codex: refused, by its source; a lead's message
-  unseen (out of quota). So Ben's "so the lead can approve anything
-  it flags" holds for Antigravity alone: **decision L1, on his pin
-  since 10:09** (auto mode kept and each refusal shown to the lead and
-  to him, recommended; or Claude Code agents under a lead in the
-  ordinary mode; or agents told their lead speaks for the person).
-  **ARMADA-HOST-15 C, GO 10:09, after B's FIX**
-  (`ANSWER-builder-4-auto-modes-and-15C.md`): Claude Code's
-  `PermissionDenied` hook taken by the daemon and raised to the lead
-  and the people as an event, standing on the agent's row until its
-  next turn, never answered with `retry`; every agent told the rules
-  at its start on every harness (a Codex or Antigravity agent has
-  nothing in front of it today: no skill, no `AGENTS.md`); and two
-  rules added (a refused agent tells its lead and waits; no way round
-  a refusal is looked for).
-- **ARMADA-HOST-16: the Vault is what is shared with a project's
-  agents, any of them (Ben, 2026-12-08, 06:09 UTC, request 62: "also
-  just simplify the vault -- get rid of the whole lead vs shared with
-  other agents thing so the vault is just what is shared with agents
-  (any agent)").** Today: a lead's vault, grants to one subagent at a
-  time with a time limit and chosen fields, `lead_only` to change it,
-  screens filled from what is shared with that agent. Wanted: one list
-  a project; every agent of it lists, reads and fills its screens from
-  it; no grants, time limits or chosen fields; a person adds and
-  removes (and, the lead's lean, any agent of the project may add). A
-  host updated to it shows every agent items only its lead held: said
-  once to the person at the update, with the count; nothing deleted.
-  Its words stop promising what an agent can't reach. builder-3, with
-  ARMADA-HOST-9 R, ahead of ARMADA-HOST-8 A; the keys' side
-  (`vault_keys.rs`) read by the lead with the most care. The item is
-  `/var/tmp/olo-armada-lead/items/ARMADA-HOST-16.md`.
-  **Plans for this and ARMADA-HOST-9 R read and agreed, 06:25 UTC**
-  (`GO-ARMADA-HOST-16-and-9R.md`). The Vault: any agent of the project
-  adds, a person imports, a person or the adder removes; no request
-  removed from the wire, the old ones answered in words; the shares'
-  rows kept and never read; an older app refused adding to a Vault it
-  still calls the lead's; the update's notice counts SSH keys apart
-  (a key signs for every agent: on this fleet, the one the lead pushes
-  with) and is an event and a line in `oa vault list` too; Remove says
-  it can't take back what an agent already read; the signing case run
-  live under each harness. 9 R: proved from a process started as the
-  daemon starts an agent (its own runtime folder each run, no session
-  bus, the service's cgroup), two runs at once, on Fedora 44 and
-  Debian 13; that needs ARMADA-HOST-15 A, so the Vault is built first;
-  an earlier Set Up's sudo shown with Take Back…; the release script's
-  tries bounded; the machines' design kept in the repository.
-  **ARMADA-HOST-16 built (commit `f9f24da19` on `host-2`, 08:33 UTC),
-  read and run by the lead, sent back 08:47 UTC**
-  (`/var/tmp/olo-armada-lead/items/FIX-ARMADA-HOST-16.md`). Read:
-  every line of its 33 files, 97 pictures and 31 tile pictures. Run
-  by the lead: the changed packages' fast tests (all pass), and
-  `armada-live run vault-signs` (`1208-084220`: the real Claude Code
-  and Codex on the mock each signed with a Vault key through the
-  daemon's `k.sock`, the signature verified; Antigravity's model
-  didn't answer within 120 s, not a pass). Stands: who lists, reads,
-  adds, removes and signs; an older app refused adding by its wire
-  level; the update counted and said once; every agent's read
-  audited; a private key never given. Sent back: (1) against an older
-  host the new app's empty well, Add, Import, toast and Screens tab
-  still say every agent has what is added, where only its lead does;
-  (2) the rewritten live host test (a child signs, a person's
-  terminal doesn't, nothing signs after removal) needs a container
-  and was run by nobody: run in an `armada-vm` machine before
-  landing; (3) no picture of the Screens tab's changed words or of
-  Fill Password…; smaller: Added By tells an agent from a person, the
-  light menu picture, Antigravity's case judging the command's
-  outcome and saying "could not run" where the model never answered,
-  `vault_client_too_old`'s words for an older `oa`. Lands after 1b.
-  **Passed, 09:46 UTC** (`COMMIT-ARMADA-HOST-16.md`): the fixes
-  (`6b6e32152`, `6853df891`) read whole; the changed packages' tests;
-  live with the real Claude Code and Antigravity, and Codex on the
-  mock server; and the lead's own run of the host test in a Fedora 44
-  `armada-vm` machine (1 passed, 99.62 s). One nit, mended as
-  `81a89c6e9`: Added By's "agent b-api" was built in English in the
-  proto crate, now `tr!("agent {}")` in the app, in every catalog.
-  README's bullet says the new Vault (checked on `81a89c6e9`). Lands
-  as one commit over `49ed44b84`, 1b after it, in the release.
-  **On `main`, 11:23 UTC, as `0d8c43480`** (builder-3's `8e8620251`
-  picked), after the lead's own run of the rebased tree: the 7 changed
-  packages' tests green (308 passed; the 10 that failed are the
-  container tests no agent's session can run); live `vault-signs` on
-  that build with the real Claude Code and Antigravity and Codex on
-  the mock (3 passed); the host test again in a Fedora 44 machine of
-  the lead's (1 passed, 78.97 s); the Vault tab and Add to the Vault
-  looked at, light at 1× and dark at 2×. The live suite's HOME check
-  failed on files Antigravity's own updater wrote in `~/.gemini`
-  (`antigravity-cli/last_check.timestamp`, `updater/…`: the run's
-  trace shows Antigravity's process opening them, nothing of the
-  daemon's): the suite is to count them the harness's own state, as
-  it does `.claude.json` (with ARMADA-HOST-17, which changes that
-  check).
+- **ARMADA-HOST-15 follow-ups from 2026-12-08, request 61.** Ben's S1
+  keeps a separate container or machine for each agent as future work.
+  Keep the HOST-9 isolation design for it. S2 retires `oa machine`,
+  E5 retires passwordless sudo in Set Up and K1 keeps SSH key
+  forwarding off for a new host. HOST-14 and E1 through E4 were withdrawn.
+  - Run `a_host_in_a_confined_container_is_set_up_and_runs_agents`
+    from an account that can create its own container. The previous
+    run could not start one.
+  - Check when Codex releases a conversation held by its shared server
+    and whether a person's client uses the same server. Try a resume
+    after a change in `-c` options. The private test covers the wait
+    at the lock screen.
+  - Keep L1 with the approval work in HOST-6. A lead can answer a
+    prompt. An automatic refusal from Claude Code is reported to the
+    lead and the person, and gives neither a prompt to answer.
+  - Recheck Antigravity's welcome text in the first reply, a turn ending
+    between two looks and the default button ring in `tsession review`.
+    The Jato `lck_rdt_unlock()` failure has a separate log under
+    `/var/tmp/olo-builder-4/h15/jato-crash/`.
 - **ARMADA-HOST-14: what the account's login and its user manager run
   that an agent can write** (found 2026-12-08 by builder-4 with part a
   above, and by the lead reading `armada-pty/src/sandbox.rs` after
@@ -21676,30 +21078,14 @@ spaces when another filter changes. Four tests, each failing on main
   with `FOUND ARMADA:`. What his word does not cover stays his:
   anything that widens what an agent may see or do, anything that
   deletes what a host keeps, pushes, releases, the live daemon.
-  - [ ] **An older app offers to "update" a host that runs a newer
-    daemon, and Set Up then puts its older one there** (read by the
-    lead, 2026-12-08, on ARMADA-HOST-15's mend of Set Up; not met
-    live). `host_setup::daemon_is_behind` is "another build than the
-    one this app carries" (`status.build_sha256 != ours`), and
-    `plan_setup`'s `another_build` the same of the file: neither knows
-    which is newer, and every release says its version is 0.1.0. A
-    person with two computers on two releases, or two people on one
-    host, each see "Daemon update ready" after the other's update and
-    each replaces the other's daemon. Wanted: a build says when it was
-    made (the release's tag, or its commit's time) in `oa status` and
-    in what the app carries; the app offers Update only where its own
-    is the newer, and says "This host runs a newer Olo Agent Armada
-    than this app: update the app" where it is the older; Set Up
-    refuses to put an older daemon over a newer one unless a person
-    asks for exactly that.
+  - [ ] A newer host no longer gets an update offer from an older app.
+    Keep the request for a person to be able to choose a downgrade
+    explicitly. Set Up should otherwise leave the newer daemon in place.
   - [ ] `oa board` has no "done" (`oa board move TREE ID done` is
     refused; the lead removed the line): `oa board done`, a short
     "Done today", and the sections by the words the app shows.
   - [ ] An unknown `oa` verb answers with the nearest ones (the lead
     guessed `oa events` and `oa inbox TREE`).
-  - [ ] `tools/dev/tsession stop` signals PIDs it recorded, which
-    after a sandbox was replaced may be the agent's own processes.
-  - [ ] `AgentPrune` leaves the agent's folder (`STATE/agents/<id>`).
   - [ ] The screen helper's own "Update Olo on this host to watch its
     screens live." (`screen_stream.rs`) can show in Armada, where the
     remedy is Set Up Agent Screens.
@@ -21708,19 +21094,16 @@ spaces when another filter changes. Four tests, each failing on main
     twelve times, `chunks_exact_to_as_chunks` twice,
     `should_implement_trait` once, in `terminal.rs` and
     `snapshot.rs`): with ARMADA-HOST-1 B, a commit of its own.
-  - [ ] The status bar's left reads "Local or SSH+QUIC via op://" when
-    the app is not connected, which says nothing (builder-3).
   - [ ] Armada shows English in every language (builder-2): about 86
     of its words are not in `data/words` (`tools/dev/words gather
     --no-lints`), and some are made as `String`s the words layer never
     sees (`providers.rs`, `program_row`). Gather, sweep, the 12
     translations, and a lint that keeps it so.
-  - [ ] `notify_users` does not notify (builder-3): a
-    `ServerPush::Notification` is only a status-bar toast in the app,
-    `Hello`'s queued notifications are never read, and it broadcasts
-    once per connected person, so each arrives twice with two people
-    connected. One road for "the person should know": the desktop's
-    notification, once, with the queued ones given at connecting.
+  - [ ] Show Armada notices as desktop notifications. The status
+    bar already receives live notices and the batch saved while
+    the person was away. Check what happens if the host marks
+    that batch delivered and the connection fails before the
+    app finishes opening the host.
   - [ ] **The agent is told who typed** (Ben: "is there a way that we
     could figure out that context even if the user typed in the agent
     tui terminal pane directly? ... like maybe a hook or something
@@ -21735,11 +21118,11 @@ spaces when another filter changes. Four tests, each failing on main
     not lead a lead or a builder to it, a lead cannot ration its own
     tree (`oa slot set` is a person's), and nothing shows who holds a
     slot, who waits, or the host's load.
-  - [ ] `oa watch` stops at a hundred events and does not say so; a
-    window whose drawing thread panicked stays on screen with its
-    process running (the kit's or Armada's: find out); the agent's
-    terminal changes height each time a banner comes or goes, so the
-    harness redraws and the text jumps (the first builder, 2026-12-08).
+  - [ ] `oa watch` prints a cursor and event count. It defaults to
+    100 events per page and accepts `--limit`. Say whether another
+    page is available. Check the window that stays on screen after
+    its drawing thread panics and the terminal that jumps when
+    a banner changes its height.
   - [ ] An agent kept off the Token Pool still goes through it where it
     is Claude Code (and likely Codex): the pool's client switch wrote
     its proxy into the harness's own settings, which the harness reads
@@ -21757,10 +21140,8 @@ spaces when another filter changes. Four tests, each failing on main
     planned and shown to Ben first). Antigravity at its prompt raised
     28 questions and 2 approvals nobody asked, and shows "auto" where
     a bypass was asked for (the first builder's, in C2).
-    `notify_users` tells each app twice. Tools: `armada-lint`'s daemon
-    outlives `tsession stop`; `tsession key` takes evdev codes only (a
-    name is a traceback); `tsession arrange` given points pins the
-    window in a corner and says "ok".
+    Check whether `armada-lint` still leaves a daemon after
+    `tsession stop`.
   - [ ] **Decided by Ben (2026-12-08), to build:** `Db::purge_retention`
     (`armada-core`) is never called, so a tree's `retention_days` ends
     nothing: "for old events and messages yes turn on", and files sent
@@ -21795,12 +21176,8 @@ spaces when another filter changes. Four tests, each failing on main
     person has just pasted into it** (the folder is outside its
     workspace): it is given that one folder to read, by the narrowest
     rule it has. In ARMADA-HOST-2 B, builder-3's.
-  - [ ] **Thirteen more, 2026-12-08** (items 29 to 41 of the item
-    file, each whole there): `oa prune` leaves the rest of an agent's
-    folder under the host's state, unsaid (it deletes what a host
-    keeps: **Ben, 2026-12-08, D4: yes**, `oa prune` removes all a
-    host kept of an agent and says what goes first; with
-    ARMADA-HOST-8 A's purge, builder-3's); a Codex or Antigravity
+  - [ ] **Reports from 2026-12-08** (items 29 to 41 in the HOST-6
+    file). A Codex or Antigravity
     agent can be given another run's conversation (the search takes
     any session file under the home; with C2); Rex's 34 `screens_sock`
     tests cannot run in an agent's sandbox (root's folders read as
@@ -21829,21 +21206,10 @@ spaces when another filter changes. Four tests, each failing on main
     it, or says in words that it cannot run there: never a pass it
     didn't earn. Meanwhile a release from an agent's session runs its
     suite in the release's machine (ARMADA-HOST-9 stage 1b).
-  - [ ] **The status bar keeps a line that is no longer true** (Ben,
-    2026-12-08, request 50; item 43: "when i changed networks it says
-    'QUIC read: connection lost' in the armada status bar, fine, but
-    it is obviously back now because i'm talking to you but it is
-    still there"). Read by the lead: a call that fails puts its words
-    in the bar (`Msg::Refreshed(Err)`, `Msg::ActionResult(Err)` set
-    `toast`), and only a change of the tree shown ever clears it
-    (`set_active_tree`): a reconnect, and every refresh that succeeds
-    after, leave it. Wanted: what the bar says of the connection is
-    shown while it is true and gone when a call to that host succeeds
-    again; a result of the person's own action goes with the next one
-    and after a moment; and what the app does when the network under
-    a QUIC connection changes is tried for real and said (how soon it
-    is back by itself, what else stays stale). With ARMADA-HOST-4 B
-    (builder-2 is in that file).
+  - [ ] **Check a real network change during an Armada call**
+    (request 50, 2026-12-08). The status line now clears an old
+    connection error after a successful call. Check how soon QUIC
+    reconnects on its own and what else stays stale.
   - [ ] **The Status Board shows the selected item whole** (Ben,
     2026-12-08, request 51: "in the status board when the item's text
     doesn't fit in the item container i have no way to see the full
@@ -22088,19 +21454,6 @@ spaces when another filter changes. Four tests, each failing on main
     tested without the real thing: `kept-prompt-no` with the real
     Claude Code under Full Permissions waits on F1.** Its commit on
     `main`: `bc876daa4`.
-  - [ ] **A view pushed for a countdown can lose to a list read
-    before it** (found by builder-2 by reading, 2026-12-08; not
-    reproduced): `newest_views` keeps a list's view unless the one
-    shown has a later `updated_at`, and a countdown's start, its end
-    and a rest told are pushed as live fields that don't save the
-    agent. A list read before the push and answered after it ties,
-    and the list wins: a box shown as a person's with no countdown
-    and answered Yes at its end, or a countdown at 0 after a Stop,
-    until the agent's next pushed change. A window of milliseconds.
-    Plan: the daemon stamps each view it sends with its own order
-    (one counter, `serde(default)`), compared after `updated_at`; its
-    test (a pushed countdown, then a list read before it) fails
-    today. An item of its own, builder-2's, after B3.
   - [ ] **The approval strip in a short pane shows "…" for its
     command with the row empty beside it** (`main`'s; seen in
     ARMADA-HOST-15 C's horizontal-third pictures and B3's narrow
@@ -22108,10 +21461,6 @@ spaces when another filter changes. Four tests, each failing on main
     call is squeezed to nothing, so a person answers a box whose
     command they can't see. The refused strip beside it shows its
     call after its title: the same for an approval's.
-  - [ ] `oa watch --since X` reads an `X` it can't parse as no cursor
-    and answers every event from the tree's first (`cli.rs`,
-    `.parse().ok()`): refuse it in words. It let a slip of the live
-    tool pass (builder-2's NOTE, 2026-12-08).
   - [ ] "Daemon update ready" and its "Update…" sit 1 px apart at 1×
     and 1.5× on the main window (`main.rs`, the update row;
     `tsession review`, builder-2's NOTE).
@@ -22312,28 +21661,6 @@ spaces when another filter changes. Four tests, each failing on main
     status line says "Waiting for build-box…" after a second and
     nothing stops it for the transport's 30 s): with ARMADA-HOST-6's
     running list.
-  - [ ] **`oa tell`'s receipt said `not_submitted` for a message that
-    was submitted** (the lead to builder-2, 2026-12-08 09:08, the
-    installed daemon's typed road: builder-2 was reading the message
-    seconds later). The lead sent it again, so it arrived twice.
-    **Six times by 09:58 UTC** (builder-3 at 09:46 and 09:57,
-    builder-2 at 09:58 among them), each delivered and being read on
-    the agent's screen; `queued_for_step` (the agent mid-turn) has
-    been true each time. So a false receipt comes when the agent is at
-    its prompt and takes the message at once. The lead reads the
-    screen (`oa read TREE HANDLE --lines 40`) before any resend.
-    **Cause found by builder-4 (09:50 UTC):** the send's check
-    (`engine.rs`, about 3290 on `49ed44b84`) waits 80 ms after Return
-    and says NotSubmitted when any of the screen's bottom four lines,
-    prompt marks trimmed, equals the message's first line; a short
-    message the harness has just echoed as its own transcript line
-    ("❯ TEXT" over the empty prompt) matches. ARMADA-HOST-1 D takes
-    the check away on every road (read by the lead, 10:24: a receipt
-    says the road or why it is kept, never "not submitted"), so it
-    ends when D lands.
-    Check on `main` once ARMADA-HOST-1 D has landed (Claude Code no
-    longer takes the typed road); if the typed road still says so for
-    Codex, mend its look after Return.
   - [x] **ARMADA-HOST-17: an agent's conversation is known, never
     guessed** (builder-3, 2026-12-08 08:04 UTC, found by its live run
     of ARMADA-HOST-16; read against `main` by the lead and confirmed).
@@ -22510,19 +21837,10 @@ spaces when another filter changes. Four tests, each failing on main
     the tool went on in a new traced daemon, said). `MAIN` told to all
     four builders. **Pushed 13:11 UTC** (`eb7dad138`, with
     ARMADA-HOST-1 D and item 26; the pre-push checks passed, 266 s).
-  - [ ] **A turn shorter than the daemon's look is never seen** (seen
-    by builder-3, 2026-12-08, on the mock, which answers within a
-    second): for a harness read from its screen (Codex, Antigravity),
-    a turn begun and ended between two looks (600 ms) raises no
-    `agent_working` and no `agent_idle`, so whoever waits for the
-    turn's end (`oa watch`, a lead, Keep It Going) waits for nothing.
-    A real model's turn is longer, mostly. With ARMADA-HOST-1 C2:
-    Codex's own hooks would say a turn's end as Claude Code's do
-    (decision H1); else the look reads that a new answer stands since
-    the message was given.
-    Its Pi part joins the item below; the rules a Pi agent is told at
-    its start (ARMADA-HOST-15 C) reach it with its first message,
-    unseen on a real Pi.
+  - [ ] Verify short turns on programs that have neither a usable
+    turn record nor a hook. Codex's recorded first and later turns
+    now reach `oa wait` even when the screen misses all of the turn.
+    Keep the Pi startup rules check with the item below.
   - [ ] **Pi has never met Armada on this host** (the lead, reading
     ARMADA-HOST-17, 2026-12-08): no `pi` is installed here and no
     `~/.pi` exists, so nothing of Armada's Pi support (its start and
@@ -22621,19 +21939,9 @@ spaces when another filter changes. Four tests, each failing on main
     beside it, `00-tmpdir.sh.before-fix`.
   - (The 161 English words no catalog has, met again by builder-2 on
     2026-12-08, are WORDS-BACKLOG's, above: one entry, there.)
-  - [ ] **A command an agent gives a person can't be copied whole.**
-    Ben pasted the lead's `sudo tee … <<'EOF'` from its pane and the
-    file was unchanged; a script in the account's home, run with
-    sudo, did it. The lead's guess, not proved: Claude Code draws a
-    code block two spaces in, so the closing `EOF` copied from a
-    terminal is indented and never ends the here-document. Wanted: a
-    pin block for a command (monospaced, whole, never wrapped into
-    the copy, with Copy), and until then the lead gives a person one
-    line to run, never a here-document. With ARMADA-HOST-3 W.
-  - [ ] **`oa watch` can't start from the newest.** It pages a hundred
-    events from the oldest; the lead found the newest by doubling and
-    bisecting `--since` to check that a pin's press was a person's.
-    Wanted: `oa watch TREE --last N` and a filter by kind.
+  - [ ] **Start `oa watch` at the newest events.** Add
+    `oa watch TREE --last N` so a caller can see the latest pin
+    presses without finding a cursor. Filtering by kind already works.
   - [ ] **A pin's maker can't see its pin.** An agent sets a view and
     never sees how it draws; the lead ran a headless app on a scratch
     daemon to find a table cut to "Harness u…" and a button out of
@@ -22875,193 +22183,23 @@ spaces when another filter changes. Four tests, each failing on main
     choices, `oa approve` answered each, `approval_resolved` and
     `agent_idle` told). What that run showed of Armada reading
     Codex, for C2, each to be a live case against the mock:
-    - [ ] A long answer is read as idle while Codex still works
-      (`working`, then `agent_idle` 0.6 s later, of a turn that ran
-      15 s more: the screen has no "Working (" line while text
-      streams, only "esc to interrupt" in its footer), and the next
-      message was typed into it as if at rest.
-    - [ ] Out of quota ("■ You’ve hit your usage limit. … try again
-      at 8:01 AM.") is read as idle and nothing is raised. Ben's
-      rule is that an agent out of quota stops and waits for
-      instructions, so its lead has to be told: a state and an event
-      with the harness's words and the hour.
-    - [ ] A turn shorter than a look leaves no event (no `working`,
-      no `idle`): whatever waits for a turn's end is never told.
+    - [ ] Check that a long streamed reply keeps Codex working
+      until it finishes, with only “esc to interrupt” in the footer.
+      The screen reader recognizes that footer.
+    - [ ] Check that the lead receives the quota event with the
+      program's words and reset time. The screen reader now
+      recognizes the limit. The agent must stop and wait for
+      instructions.
+    - [ ] Check the short turn with this mock as well. Isolated
+      transcript and hook tests already catch a turn that starts
+      and finishes between two screen reads.
     - [ ] An approval's `tool` says "Bash" for Codex's command
       dialog.
-- **ARMADA-HOST-5: a lead waits for its agents with `oa`, not with a
-  script of its own (Ben, 2026-12-07: "why did you need to write your
-  own wait-any script? that suggests armada is missing tooling you need
-  to do it natively. please add that to armada too").** Running three
-  builders, the lead needed "wake me when one of my agents has ended
-  its turn or needs me, and give me what it said, whole", and wrote
-  forty lines of Python that read Claude Code's transcripts
-  (`/var/tmp/olo-armada-lead/wait-any` on that host). What stood in the
-  way of `oa`: the state the events are made from was read off the
-  screen and wrong (ARMADA-HOST-1 C); `oa watch` gives a hundred events
-  of every agent and kind, oldest first, with no filter (the CLI sends
-  `kinds: []`), and one false approval a second buried the rest; a
-  turn's end gives no message whole (`oa read` is the screen, wrapped
-  and cut); one cursor for the tree, none per agent; a receipt of
-  `not_submitted` for a message that does arrive. Wanted: `oa wait TREE
-  [HANDLE…] [--for turn|asking|exit|any] [--timeout S]`, held by the
-  daemon, with a cursor per caller and agent, answering who, what and
-  the last message whole; `oa last`; `oa watch --handle --kind`;
-  receipts that say what happened; the skill's loop for a lead. Stands
-  on ARMADA-HOST-1 C; for the first builder free once that is on
-  `main`. The item is `/var/tmp/olo-armada-lead/items/ARMADA-HOST-5.md`.
-  - [x] **A message never cuts into what a person is typing, and one
-    not sent leaves nothing behind** (met twice, 2026-12-07; on `main`
-    as `7f66f5c3d`, 2026-12-08 12:45). The
-    daemon gives a message by pasting it into the agent's terminal and
-    pressing Return (`deliver_message` → `write_message_and_submit`),
-    whatever is in the input box: Ben's half-written sentence to the
-    lead was sent with builder-2's note pasted after it, as one
-    message of his; and the builder's `oa tell` to the lead came back
-    `NotSubmitted` with its text left in the lead's prompt as a draft,
-    to go out with whatever was typed next. Wanted (Ben: "is there a
-    way we can make messages going to harnesses NOT do that i.e. send
-    them through a different mechanism? maybe inject by a hook or
-    osmething"): given natively where the harness has a way that is
-    not the input box (Claude Code: a hook's added context at a tool's
-    end, the `Stop` hook's reason at a turn's end, and for an idle
-    agent its channels or `asyncRewake`, all to be proven on 2.1.339;
-    Codex's app server beside its terminal interface; Antigravity's
-    hooks);
-    where typed, never into a box that holds a person's words or while
-    their keys arrive, held and said to be held; nothing left in the
-    box by a delivery that failed. For the first builder, straight
-    after C (`READY ARMADA-HOST-1 D`), before Codex and Antigravity.
-    And "not submitted" is said of messages that were taken
-    (builder-2: the check compares the screen's last four lines with
-    the message's first, and Claude Code repeats a taken message as
-    `> text`), so a sender told so sends a duplicate.
-    **Handed over 2026-12-08 08:10 (`READY ARMADA-HOST-1 D`), read
-    and run by the lead on a snapshot (`2fb6db26a`).** The design
-    stands: one queue, a sender's line before every entry, a tool's
-    end (`PostToolUse`), the turn's end (`Stop`'s `additionalContext`,
-    Claude Code's own documented way), a waiting hook that wakes it at
-    rest, a typed fixed line where none is open, a receipt that says
-    the road or why it is kept, the account's MCP connectors off
-    unless a person switches them on. Tests pass (the changed
-    packages', Rex's and `rex-link`'s); its live suite passes with the
-    real Claude Code 2.1.339. Sent back (`FIX`): a message's own words
-    can read as the daemon's line (a peer could forge a person's);
-    **a hand-over of more than 10,000 characters reaches the model as
-    Claude Code's "output too large" with a 2 KB preview** (its cap on
-    a hook's added context: the lead's live case with 12,274
-    characters at a tool's end; the wake carried the same whole); the
-    connectors' switch where the daemon can't merge its setting (a
-    settings file, `--bare`), and Antigravity, which has no switch for
-    one start and must say so; reminders, Keep It Going's words and
-    compaction reconciled with ARMADA-HOST-4, which lands first.
-    Item 26 is built on top meanwhile.
-    **Rebased over `49ed44b84` with item 26 and FIX D, and read whole
-    by the lead ahead of READY (10:18 to 10:24 UTC, a snapshot of the
-    builder's tree, `05014ce89`: 47 files, +4649 −557).** The earlier
-    faults are mended as asked (one quoting for every body; a hook's
-    hand-over kept inside Claude Code's 10,000 UTF-16 units, a longer
-    entry by its line and a file of its own in the agent's folder; the
-    connectors' setting wherever the agent's settings can be read, the
-    start saying so where they can't; reminders and Keep It Going as
-    queue entries; a hand-over cut by the daemon's end put back by the
-    next). Item 26: one run of an agent at a time (`hold_run`), a Stop
-    that waited says so, Claude Code ended by a SIGTERM of its own
-    first (the copies of `~/.claude.json` a stop left in HOME: its
-    sandbox ended above it mid-save). `oa send`'s false NotSubmitted
-    is gone with the check itself. Sent back before its build
-    (`FIX-builder-26-D-ahead-of-READY.md`): the fixed line typed again
-    and again, a paid turn each time, where no hook's road can hand
-    the queue's head (a kind unknown, a long text its folder can't
-    take); an agent's fork carrying the account's connectors on; Stop
-    saying nothing against an older host; both journal pictures taken
-    before ARMADA-HOST-4 B's bar; and, if cheap, the waiting hook's
-    30 s look for its parent. Its build, tests and live suite run once
-    for all of it; READY names what changed after 10:18.
-    **All mended, and read again by the lead (10:48 UTC, what changed
-    since 10:18: 10 files, 822 lines).** Nothing is typed for a head
-    no road can give (`stuck_head`; receipts `text_not_kept`,
-    `unknown_kind`; one notice a run); an agent's fork starts with
-    the connectors off and says so; Stop says "Agent stopped." where
-    the host gives no words; the waiting hook waits in `poll` on its
-    socket and a pidfd of its parent, no timer; and Codex 0.174's
-    empty field, a rule and its model's line under it, is no longer
-    read as a draft. Three small things back and mended by 10:50 (the
-    hook's fallback without a pidfd read on without end; a test that
-    fails as root; the skill saying what an agent's fork answers).
-    Waits for the build slot; then the gate, the live suite, the two
-    journal pictures, READY.
-    **Its three small mends after 10:48 read (11:02; 3 files, +12
-    −1):** the waiting hook's socket reads only what is there; the
-    0500-folder test passes untried as root, saying so; the skill says
-    a fork that turned the connectors off answers `kind: "verb"`.
-    **`READY` item 26 + FIX D, 11:53 UTC (tree `6910a9de2` on
-    `49ed44b84`: 48 files, +4986 −581, nothing committed), read by the
-    lead with nothing back (11:58):** what changed since 11:28 (the
-    journal's three entries, one live case's start), and every
-    picture (Turn's end at 1×, 1.5× and 2×; Stop and Advanced at 1×
-    and 2×; light and dark; Advanced in Russian too: 28, and the
-    journal's three). Its gate (11:17 to 11:20): clippy clean in its
-    lines; every test of the seven packages passes. Its live suite
-    whole on that build (run `1208-112116`, Claude Code 2.1.339):
-    **31 passed, 2 failed**, HOME as found:
-    `mid-turn`, where the message did arrive at the tool's end under
-    its line and Haiku 5.5 set it aside ("It arrived inside a tool
-    result, not from you"; 3 runs after pass: 1 in 9 with the runs
-    before); and `long-by-wake`, where Haiku read the 40,000-character
-    message's file with Bash's `cat` and stood at Bash's box (the
-    daemon's rule allows the one Read of the one file; the case now
-    starts without Bash, as `long-at-turn-end` does, and passes).
-    Decided by the lead: nothing changes in D for either (below).
-    Next: its rebase onto `ef09388c1` (four files meet: `db.rs`'s
-    imports, `armada-live`'s `start()`, the journal's two), then the
-    lead's own build, tests and live suite of the rebased bundle, the
-    one build of it, when the release frees the slot; then COMMIT.
-    **`REBASED ef09388c1`, 12:02 (tree `68a85955891f`: 48 files,
-    +4987 −582); the lead's snapshot is that tree, and the range-diff
-    against what it read is the same bundle** with the places that met
-    settled as said. The lead's run is queued behind the release.
-    For C2's proofs with the real Antigravity the lead's limits
-    (`ANSWER-REBASED-26-D-and-agy-proofs.md`): as a live case runs;
-    what Antigravity writes for itself in `~/.gemini` is its own and
-    nothing there is written, edited or removed by a builder or the
-    daemon; hooks only by a setting for the one run or its two
-    variables, no `hooks.json` anywhere; **a start with its bypass
-    flag waits on decision F1**, which the lead reads as every
-    harness's (said on the pin).
-    **The lead's own run of the rebased tree, 12:25 to 12:42, and
-    the landing:** `tools/dev/test-changed ef09388c1` (48 files, 7
-    packages) and the build pass; the whole live suite on that build
-    (run `1208-123051`: Claude Code 2.1.339 on Haiku, Codex on the
-    mock, Antigravity 1.5.26): **36 passed, 0 failed, 0 could not
-    run.** Its home check said HOME CHANGED for one thing, judged
-    from the trace: `.gemini/antigravity-cli/conversations/50e5bcdb….db`
-    opened read-write by the case's own Antigravity (pid 1497204,
-    working in `vault-signs-agy/work`) as it started: the first
-    builder's proof conversation, made in the same minutes. Antigravity
-    opens the account's newest conversation at its start; nothing of
-    ours touched it, and ARMADA-HOST-17's copy of the tool
-    (`96c010b8c`) already has the rule ("opened, and changed by the
-    run's harnesses alone": judged with it, nothing in "else").
-    `COMMIT` 12:44; `7bedea5dd` on `host-1`, its tree the one read
-    and run (`68a85955891f`); **on `main` as `7f66f5c3d`, 12:45**
-    (not pushed yet: with ARMADA-HOST-17 and B3). `MAIN` told to all
-    four builders.
-  - [ ] **A message a model doubts can be checked, not argued**
-    (2026-12-08, from `mid-turn` above): a message handed over at a
-    tool's end stands beside the tool's result, and a careful model
-    may take it for planted text. More words in the session's start
-    would say only what a planted line would say too. The agent asks
-    the daemon instead: a command that answers, by a message's id,
-    whether the daemon holds or gave that message to this agent (the
-    `inbox` table has the ids), named in the session words as the way
-    to tell. Small, the first builder's after D (`deliver.rs`); try
-    it on Haiku, where the doubt was seen, and on Opus, which the
-    fleet's builders run.
-    The builder's shape for it (12:02): `oa inbox TREE ME --id ID`
-    answers that one entry (its sender, its words, when it was given)
-    or nothing; the words are the check, for a planted line can copy
-    a real id (`oa inbox --json` gives only the newest 200, whole).
+- **ARMADA-HOST-5 follow-ups to `oa wait` and `oa inbox`, 2026-12-07.**
+  - [ ] Try `oa inbox TREE ME --id ID` on Haiku and Opus after a
+    message arrives beside a tool result. Check that the agent can
+    confirm who sent it and compare the whole text. An ID alone
+    could have come from a different message.
   - [ ] **A long message's file read by a shell command asks a
     person** (seen 2026-12-08, `long-by-wake`): the daemon's rule
     answers the one Read of that one file; an agent in manual mode
@@ -23476,50 +22614,73 @@ spaces when another filter changes. Four tests, each failing on main
   its journal (`TestHost::answering`). `oa` waits 130 s for an answer,
   so a slow daemon is not it. Read those words at the next failure.
 - **Wave 2's Preferences pass: what was cut out, and what its last reviews leave (2026-11-30; the patches, each with the findings it answers, the builder's report with its audit table, and both Round 2 code reviews are in `/var/tmp/olo-hs/wave2-patches/prefs/`; the looks under the minder's `prefs-r1/`, `prefs-r2/`):** what landed is the panels' looks and layout, the Backup panel's tri-state All (agents read a mixed All as mixed), and the settings index's two Export rows.
-  - *Out, each a change of its own from its patch* (apply in reverse order, 15 down to 01; the patches' README says which needs which): `01-one-reset-idiom` (a box's Reset putting back its text fields, even focused, in every panel: Astra R2: "Reset in Git Worktrees can replace the path under the keyboard … Defer this shared policy change or limit it to the two prompt editors"; with it both Use Default buttons gone), `02-about-installed-item-revision`, `03-backup-choose-moved` ("a file chosen during an Export or an inspection is silently dropped": both, certain), `05-shortcuts-waiting-row-name`, `06-tab-pages` (every tab's page built at once: both, certain: "Return on another tab can set the system clock" through Date & Time's hidden Set; a hidden control keeps the keyboard; Your Own Kinds can't grow), `07-taken-shortcut-note`, `08-shortcuts-whole-rows`, `09-tooltip-wait-preview`, `10-about-words-and-title`, `11-backup-empty-title`, `12-own-kind-agent-name`, `13-lint-terminal-window` with `14-terminal-least-height`, `15-windows-narrow-layout`.
+  - Keep the two withheld behavior changes separate. Reset can
+    replace a path while someone is typing in Git Worktrees
+    (`01-one-reset-idiom`). Building every tab's page at once
+    (`06-tab-pages`) could leave focus or a default action on a
+    hidden page. In Date & Time, Return could then set the clock.
+    Review showing only whole shortcut rows, a preview of the tooltip
+    delay, the remaining wording in About and Terminal's minimum
+    height. The reset proposal would also remove both Use Default
+    buttons.
   - *The redrawn AI icon* (`data/icons/svg/ai.svg`): drawn outside the grid ("0.2,0.0 to 56.2,63.0" of 2..62, `olo-xdg`'s `every_drawing_renders`): main's drawing kept by the lead at the landing; the other seven redrawn Hub icons landed. The builder's drawing is in `00-whole-round1.diff`.
-  - *What the looks of Round 2 leave, in their words* (the builder's report, § C): Display: "the Headless and Panel boxes' bottom edges still don't meet", "the rows still drift out of line after the checkbox row", with two screens "the boxes' bottoms are now about 73 pt apart", "'Looks like 1280 × 800' now reads as a note on 'Use as:'", "the Identify button breaks the control column"; Touchpad & Mouse: "notes still wrap short of their column, leaving one-word second lines", "Slider readouts are still mixed"; Backup: "the file-name line leaves 'comes back:' alone on its second line", "the no-backup empty state doesn't meet the rest of the house rule", "Import's Password field is live with nothing to unlock"; Terminal: "Command Suggestions stretched to about twice its content", "the gap between label and field differs on the two field rows", the window about 150 points taller than most (main's 600); Date & Time and Default Apps 24 points narrower than main (the page inset gone, the content main's width); a narrow window's frame scrolls its footer away with the content (the kit's). Astra R2 9 to 11 and Opus R2 6 are listed by number in the report.
-- **Copy Reference and Archive Screen in Rex's Activity: what the reviews of 2026-11-29 leave (`astra-405bb12f3e`, `agyrev-ea6c76cfd2`, the looks in `/var/tmp/olo-hs/rex-row-actions/shots/`; their other findings are fixed):**
-  - *"Tell REF about xyz" reaches only an agent the asker may already write to* (its own child, its parent). Both reviewers, certain, of the first skill text, which had agents type into the pane: "A capture can show an agent ready for input, then an approval can appear before the separate Enter arrives. Enter answers the approval … a persistent pane can return to its shell after the agent exits. In that case the shell interprets the message as a command. The raw terminal path also skips the descendant and minder checks the agent service applies to a sender … A general peer-send feature needs a message operation that verifies the recipient and the sender's authority." So the skill now forbids it, and an agent asked to tell another tab's agent says it can't yet. What Ben asked for whole needs: a message operation in the agents service (delivered as `olo agent send --enter --paste --verify` is: at the prompt, never into an approval, a question, a trust prompt or a shell), and leave for it that comes from the person: the lead's proposal: Copy Reference mints a grant with the reference (Rex registers it with that host's service; one target, a short life), so pasting a reference is what lets the agent that receives it write to that one agent. **Ben's to say** whether his agents may message each other on his pasted reference at all.
-  - *The host in a reference is this desktop's name for it* (Astra 3, Opus 3): "Even an ordinary `lab` can refer to a different endpoint on the recipient machine … Carry a stable host identity and resolve it against the originating desktop or a verified endpoint." An agent finds the pane by its id on its own computer and otherwise says where the reference points; there is no command that takes a reference and resolves it (`olo ref REF --json`, in the bridge's `olo`).
-  - *A screen's reference names whatever has the name now* (Astra 11): "Include a saved-screen identity that survives a stop and changes on recreation."
-  - *Words*: the design look would name the noun ("Copy Agent Reference", "Copy Screen Reference": under Open in Tracker the bare item "reads as “copy the Tracker path”"); the item is Ben's own words as he gave them. The new menu words are in no catalog yet, as "Start Screen" is in none (`tools/dev/words gather`). A command's row has the agent's menu and was not pictured.
-- **Wave 2's Rex and Agent Screens pass: what was cut out of the change, each a change of its own to begin from its patch (2026-11-29; four cuts; the patches, the builder's report with its audit table, and the reviews are in `/var/tmp/olo-hs/wave2-patches/rex/`: `patches/` the first twelve, `patches/cut3/` thirteen more, `astra-r3.md`, `astra-confirming.md`, `opus-confirming.md`; the looks of Round 3 under the minder's `rex-r3/`):** what landed is drawing and layout alone (the Activity rows, badges and marks, the transcript's look, Agent Screens' sidebar, the windows' layouts, the kit's segmented control). Out:
-  - *What does something*: `stop-menus.patch` (every Stop / Close / Force Close menu and alert; Astra R3 1: "“Close Tab” can force-close a live agent … The child menu treats `AgentActivity::Done` as a process exit"; 4, 9, 10), `agent-kept.patch`, `auto-keys.patch`, `agent-unlock.patch`, `escalations.patch`, `host-actions.patch`, `host-link.patch`, `host-passwords.patch`, `host-tweaks.patch` (Astra R3 3: "The disconnected Host page paints over live controls"; 5), `move-inhibit.patch` and `move-actions.patch` (R3 6: "The Move window changes both Return and Close"), `account-data.patch` and `account-copy.patch`, `tracker.patch`, `chrome-window.patch`, `screens-process.patch` (with the layout lint's entry for Agent Screens), `screens-filters.patch` (R3 8: "The new filters change saved state and can undo an explicit screen-open request"), `activity-search.patch`, `folded-filter.patch`.
-  - *Drawing that wasn't ready*: `compact-switch.patch` (the 20-point segmented control: "drawn wrong", in no picture; the 420-point fold on one side of the Transcript switch: R3 13), `tree-pill.patch` (R3 14: "A multi-digit tab count outgrows its hit target"), `short-pane.patch` (R3 12; History's least size), `stats-labels.patch` (R3 16: "now" on a stopped screen's last hour), `keys-catalog.patch`, `words.patch` ("Auto-Approve": Ben's to say, above).
-  - Five of `cut3/` apply as they are on what landed; eight need rebasing (HACKING's paragraphs).
+  - *What the looks of Round 2 leave, in their words* (the builder's report, § C): Display: "the Headless and Panel boxes' bottom edges still don't meet", "the rows still drift out of line after the checkbox row", with two screens "the boxes' bottoms are now about 73 pt apart", "'Looks like 1280 × 800' now reads as a note on 'Use as:'", "the Identify button breaks the control column"; Touchpad & Mouse: "notes still wrap short of their column, leaving one-word second lines", "Slider readouts are still mixed"; Backup: "the file-name line leaves 'comes back:' alone on its second line", "the no-backup empty state doesn't meet the rest of the house rule"; Terminal: "Command Suggestions stretched to about twice its content", "the gap between label and field differs on the two field rows", the window about 150 points taller than most (main's 600); Date & Time and Default Apps 24 points narrower than main (the page inset gone, the content main's width); a narrow window's frame scrolls its footer away with the content (the kit's). Astra R2 9 to 11 and Opus R2 6 are listed by number in the report.
+- **Copied references in Rex Activity** (November 29,
+  `astra-405bb12f3e`, `agyrev-ea6c76cfd2`).
+  - A host label such as `lab` can identify a different endpoint
+    on a different desktop. Check references moved between desktops.
+    Resolve the original endpoint before acting on a copied label.
+    The current bridge checks the connected desktop's own hosts.
+  - A `rex-screen://` reference names a screen and may carry its
+    title. A new screen with the same name can match it. Consider
+    including an identity that survives a stop and changes when
+    someone deletes and recreates the screen. The checks on Archive
+    apply to a listed screen, not to a saved reference.
+  - Check the command row's menu in a private Activity window.
+    Compare its choices with the menu for a running agent.
+- **Rex and Agent Screens checks left from the November 29 cuts.**
+  The reports and proposed patches were under
+  `/var/tmp/olo-hs/wave2-patches/rex/` (`patches/`, `patches/cut3/`,
+  `astra-r3.md`, `astra-confirming.md` and `opus-confirming.md`).
+  They describe changes held back from the drawing pass. Compare
+  each one with current code before reusing it.
+  - Check remaining Stop and Close cases 4, 9 and 10 in
+    `stop-menus.patch`. Review `agent-kept.patch`, `auto-keys.patch`
+    and `agent-unlock.patch` against the current controls.
+  - Check whether a disconnected Host page leaves a covered control
+    active. Review `host-actions.patch`, `host-link.patch`,
+    `host-passwords.patch` and `host-tweaks.patch` (3 and 5).
+    Check Return and Close at each Move stage (6,
+    `move-actions.patch`), including the warning before a switch.
+  - Check `account-data.patch`, `account-copy.patch`, `tracker.patch`,
+    `chrome-window.patch` and `screens-process.patch`, including
+    the Agent Screens layout check. For `screens-filters.patch` (8),
+    confirm an explicit request to open a screen still wins over
+    the saved filter. Review `activity-search.patch` and
+    `folded-filter.patch` for the same problem.
+  - Check both sides of the Transcript switch at the 420-point
+    threshold and the 20-point control (`compact-switch.patch`,
+    13). Check the entire hit area of a multi-digit tab count
+    (`tree-pill.patch`, 14). Recheck the keyboard labels from
+    `keys-catalog.patch`.
 - **Calendar: a meeting's context menu, with its RSVP and Delete (Ben, 2026-12-01, CAL-RSVP):** "in calendar i need to be able to right click a meeting and change the rsvp status (and delete)". A right click (and the Menu key) on an event, in every view that shows one (day, week, month, the day list), opens a menu of that event: Going, Maybe, Not Going (the one it stands at checked; only for an event the person is invited to, and sent to its organiser as the editor's Going does), then Delete… (asked first; for a repeating event, this one or all, as the editor asks). The same commands in the Event menu for the event chosen, and for agents through the window's commands. A feature: after the bug fixes (CLAUDE.md, "The order of work").
 
 - **Mail's assistant: a conversation, with the tools to do things, Agent Screens among them (Ben, 2026-11-29, with a picture of the pane: a one-line field, its words scrolled away, and "Ask"):** "the mail app assistant needs work. it should be like the weather app with a proper multi-line text area editor that supports copy/paste, selecting stuff, etc and should be 'Send' not ask it's not a one off question it's a conversation also make sure the assistant has access to all the tools needed to do stuff like apply labels, archive, move between folders, draft/send messages, and so on. it should also have access to olo's agent screens so that i could ask it to e.g. find all newsletters and unsubscribe me and it can use an agent screen to do it". Cut by the lead into four changes (`/var/tmp/olo-hs/mail-assistant/plan.md`): **M1** a conversation's composer in the kit (a multi-line editor that grows, selects, copies and pastes; Return sends; "Send"), used by Mail's, Weather's and Calendar's assistants (brief `m1-brief.md`; Weather's field is the same one-line `TextControl` today); **M2** a tool loop in `crates/ai` (it answers one question with one JSON object now); **M3** Mail's tools: reading at once (search, a place, a conversation, mailboxes and labels), changing by a card the person approves (labels and drafts and a new message are new; archive, move, mark, star, snooze, trash and a reply are there); **M4** unsubscribing: `List-Unsubscribe` one-click and mailto natively first (RFC 8058), an Agent Screen with a browser profile of its own for senders that only link to a page, design first. His rule of 2026-11-17 stands through all four: the assistant "should always ask for approval before making a change or taking a non-read-only action" (a mail's words are someone else's, and can ask for anything).
 - **Rex: other places that keep where something was painted and use it later (Astra's review of the Activity menu fix, `astra-0d053e65da`, 2026-11-29; "to check", its words):** "Terminal pane · storage certain, stale input to check. `paint_pane` stores the canvas rectangle in `PaneVisualState.bounds`. Click, drag, wheel, release and link-tip handlers read it later. If layout translates an idle pane by one cell without repainting it, a click can select the adjacent cell or open its link. This canvas has no paint key and repaints when reconciled … Use event-time bounds for ordinary pointer handlers and a layout-updated rectangle for release-outside"; "Child-tab tree menu … The kit tab strip saves its absolute slot layout during paint. On release it hit-tests that layout and derives the tree-menu anchor from it … Store strip-local hit regions and translate using current strip bounds at dispatch" (`crates/kit/src/widgets/strip.rs:971`, `:1203`). And of `tools/dev/rex-slow/scrolled_menu.py`: the demo has no screens, so a screen's row is not tried live ("Select a known screen by identity … choose “Show Screen” at the expected position"): give the demo a screen. (The same two habits of the kit's month and Rex's rows, fixed that day: a kept painting is moved by a scrolling parent without being painted again.)
-- **Agent Screens history.** Check the older runtime-only Stop
-  fixture and how to identify old empty histories on other hosts.
-  Keep the shared lock files while callers may still use them.
-  The history tests use their own runtime, profile and state paths.
 - **Wave 2's Tracker, Notifications and Screenshot pass: what was cut out of the change, each a change of its own to begin from its patch (2026-11-29; the patches apply in this order on what landed, each beside its `*.findings.md` with three rounds' findings in the reviewers' words, and the builder's report, in `/var/tmp/olo-hs/wave2-patches/tracker/`; they were not built one at a time):**
-  - `trash-moves.patch` (Tracker's moves to the Trash: the first cut; its findings in the report's "What the split took out").
   - `tray-icons.patch` (the tray's glyphs drawn in code, the three file-kind icons).
-  - `tracker-columns.patch` (the column view, the drop ring, Quick Look): "Quick Look performs handler discovery while drawing its footer" (Astra R3 20), "Narrow list layout ignores the person's saved widths" (26), "The column grip can miss the widest row while doing unbounded work on the UI thread" (27), "Quick Look passes a Rex URI as a local file to Open With" (29).
-  - `rest.patch` (Tracker's history on the kit's, Rex host labels, the kinds' words and icons, Deskbar's window labels): "Some declared file kinds and the web-page icon are unreachable" (Astra R3 24), "Rex labels become ambiguous again where permanent deletion is confirmed" (28), "Deskbar can still generate duplicate window labels" (32).
   - `kit-list-sort-arrow.patch` (the lead's cut: `crates/kit/src/widgets/list.rs`, the sort arrow before a right-aligned column's title so the title keeps its edge; Tracker's Size slides 12 points as the arrow comes without it). The kit's list is every app's: a kit change of its own, pictured in each app with a right-aligned sorted column.
 - **Appearance notes from the Deskbar review.** Compare the Inbox
   header weight and background in dark mode. Review the list's drop
   mark and the corner of the scroll view in the Kit.
 - **Wave 2's productivity apps: what was cut out of the change, each a change of its own to begin from its patch (2026-11-29; the patches, each with both review rounds' findings on it in the reviewers' words, and the builder's reports, are in `/var/tmp/olo-hs/wave2-patches/productivity/`; reviews `astra-885d4cb182`, `astra-73ff184e0f`, `agyrev-e42555ccbb` and the looks under the builder's `reviews-r2/`):**
   - `todo-caldav-sync.patch` (To-Do kept in step with a CalDAV account): brief written, `/var/tmp/olo-hs/todo-caldav-sync/brief.md`; begins from eight rules (nothing deleted on an absence not established …).
-  - `telegram.patch` (the order of events): Astra R2 10 and 11 open by both reviewers ("a delete before a queued New is handled still brings the message back, and its test passes with the fix removed"), 8 (sign-out putting the old account's history back on disk), 22 and Opus (a failing re-read retried every 5 minutes for the rest of the session; every attachment downloaded again after an upgrade).
   - `todo-behaviour.patch` then `recurrence.patch`: "a batch delete can remove a task in a list the user has left" (Astra R2 1; Opus: "after a Cmd-click, changing place keeps the extra chosen to-dos, so Delete removes ones no longer shown"), moves breaking attachment links and reverting concurrent edits (2), check-off overwriting a reschedule or leaving half a recurrence (3, 4), a snoozed reminder checking off tomorrow's task (5); "moving a repeating to-do's due shifts its whole series" not done (Opus's blocker: `DTSTART`), Astra R2 9 to 12. With them the multi-select pane's controls, the Notes and Repeat marks, and To-Do's lists reusing the calendars' identity colours.
   - `terminal.patch` (the process directory given PID reuse: Astra R2 27; one tab repeating the window, the Tabs menu).
   - `calendar-rest.patch` (watches installed on the UI thread: Astra R2 24; staggered events' styling, the all-day band, the last week cut off, the day list out of sight in some tiles; Go ▸ Back and Forward and the keys for Previous and Next; to-dos due shown in Calendar).
   - `viewer.patch`, `weather.patch` (the forecast off screen in a half and a third, the now marker, hourly icons off their hours), `deskcalc.patch`, `emoji-picker.patch` (with the leaf icon and Flags greyed: Astra R2 31, 32), `styled-edit.patch`, `diskbackup.patch`, `passwords.patch`, `phone.patch`, `disk-usage.patch`.
   - *One wording, "Auto-Approve", everywhere* (**Ben's to say**: the feature's name is his, "Auto Approve" in every menu, in Preferences and in the catalogs today; two looks asked for the hyphen. Not landed in halves, and not at all without his word. If yes: Terminal, Rex, the kit's countdown and marks (`crates/kit/src/agent.rs`, `widgets/banner.rs`, `widgets/agent_marks.rs`), Preferences, and the seven phrases of every catalog in `data/words` renamed with them, in one change; Terminal's half is in `land.patch` as the builder gave it.)
   - *Left out of what landed, by the lead's look:* an overdue date in red on a chosen row measures 3.40:1 light and 3.29:1 dark ("the fix is a theme value, not its file": a red for text on the selection's fill); Underline's new slate mark beside Bold, Italic and Strikeout in the older embossed style (the four redrawn as one family, or none).
-  - *Telegram's least width*: one tile-fit error at 2208 points wide from main's least width of 400 (the builder's report; `telegram.patch` lowered it to 352).
-- **A banner's controls before its new size reaches the display.**
-  Check what other agents can click while a banner is still one
-  point high. The tree should exclude controls that the window
-  can't show, including after the resize arrives if the app is
-  still holding the new frame.
 - **An approval box's identity, and a Stop that is the pane's (found 2026-11-29; builder `box-identity`: three rounds, a rethink, the lead's cut and one confirming review; reviews `astra-bda993da11`, `agyrev-cb4187e87a`, `astra-1d7bf0a9db`, `agyrev-f0e4bf8a47`, `astra-dc8ac7ca08`, `agyrev-b1359e4d5d`, and of the landing `astra-b3ec7c84db`, `agyrev-619a65f89a`):** since `ff91be384` a box that shows no command of its own had nothing of what it asks about in its key; Auto Approve's side of that is fixed on main (`f917723c7`: the key takes what the box asks about; a Stop holds by the key it had before). **The larger change did not land** (the lead, 2026-11-29): "a box's identity is every row it shows, nothing counts down on one not seen whole, a Stop holds while any box stands", with 33 real captures of Claude Code 2.1.332. Asked whether it would answer a box main would not, or let go a Stop main keeps, the confirming review said yes to both, fourteen certain: "A saved Stop depends on the width at the first reading after restart" (the same MCP read at 60 and at 61 columns); "Typing while a box is cut no longer claims it"; "Terminal can discard a valid saved Stop by comparing two different screens"; "The changed leave-list check can turn a refusal into permission" (a fetch's reading now begins `WebFetch:`, so an exception anchored at `^url:` stops matching); "An empty fenced Bash body can still produce a whole command"; "An indented dashed payload row counts as a structural fence"; "Rex can overwrite a newer saved Stop with an older reading"; "The saved Stop can outlive an observed end of the question". Everything is kept in `/var/tmp/olo-hs/wave2-patches/box-identity/` (`land-set-held.patch`: the whole of it against main, the landing lines and the lead's one line in; `service-doors.patch`; `capture-tool/`; the reports; every review whole). What follows from it, each a change of its own:
   - *A Stop is the pane's, not a box's key* (brief `/var/tmp/olo-hs/pane-stop/brief.md`; Rex and Terminal only, the parser untouched): typing or Stop while the pane asks stops the pane, whatever box stands or is read; it ends only when the pane is seen not asking; saved and restored as that state, so no build's key is ever compared again. This is what the lost Stops of all four reviews have in common.
   - *Nothing counts down on a box not seen whole* (the parser's wholeness, from `land-set-held.patch`, with its real captures as test data): after the pane's Stop, and with the confirming review's parser findings answered first (4, 6, 7, 8, 9, 12, 14 of `confirming-astra.md`) and Astra's Round 3 ones ("Argument text can name the wrong tool", "A filename alone cannot bind an edit or write to the change being approved", "Finding a Yes and a No does not establish the last answer", "Folder trust bypasses the timer's new identity and completeness rules"). Rex and Terminal read a box's bottom 30 rows: one taller is then never counted down ("read up to the visible top when needed, both when arming and confirming").
@@ -23532,318 +22693,56 @@ spaces when another filter changes. Four tests, each failing on main
   - *The website and the guide say things the code doesn't* (the prose's thirteen questions, answered from the code in the builder's report, §3: its 1, 2, 3, 4, 7, 8's "120 Hz", 9, 11, 12), and `website/README.md:323-327` is stale: a change to the website of its own.
   - *The dark pictures* can only be seen chosen on github.com: look at the pushed README in a dark browser.
 - ~~**Token Pool: an Antigravity account that still has quota isn't picked up, so `agy` stops working (Ben, 2026-11-29)**~~ — **Done (2026-11-29)**, two causes. (1) Outside the pool: the host's agents service was the build of 2026-11-28 04:43 UTC, four minutes older than the change that gives `olo agent start agy` children the pool's proxy (`d36219767`), and the standing hold kept later builds from taking over; every `agy` child of the host went by agy's own sign-in and spent that one account's week ("Resets in 136h54m": its weekly reset to the minute) while the pool saw nothing. The service was handed over to `v2026.11.29.4`'s at 07:00 UTC that day (notice given, 15 of 15 children kept), and an `agy` child then answered through the pool. (2) In the pool (builder `pool-agy-pick`): an account Google had turned away was put back in play by the next reading of its quota (a spent week reported with a sliver left read as usable, and earliest-expiry-first then tried it first), and a refusal given only in words was read as fifteen seconds of pressure. Now one rule: a refusal Google gave is true until the time it gave (`Account::bucket_refusals`, `refuse_model`, `refuse_all`; HACKING, the Token Pool). What its three rounds of review left is the next entry.
-- **Token Pool, a refusal through the keeper, borrower, hand-over and peer paths; its host's logging; an account Google has no project for (left by `pool-agy-pick`, 2026-11-29; reviews `astra-eb8d851c30`, `agyrev-01a1b077c2`, `astra-ba3983b3b6`, `agyrev-44e9f8fd65`, `astra-805496ebe9`, `agyrev-302e97e085`; the builder's reports and its two patches are kept in `/var/tmp/olo-hs/pool-followups/`):**
-  - *The two decisions the lead accepted:*
-    - **A shared bucket and the model's own reset at the refusal's time:**
-      neither is marked on a guess, and the model's deadline alone stands, so
-      "its banked reset is then not claimed automatically: known, accepted".
-      - Opus R3 2(b)'s case: "Accounts A and B both have Gemini Pro refused
-        until 14:00. A has a banked reset for `g_pro:5h`, and A's `shared:5h`
-        also resets at 14:00. … Now: both accounts are held by model cooldowns,
-        the clients get a 429 until 14:00, and the reset goes unused."
-      - What would settle it: whether Google's buckets take this shape. Opus:
-        "the real 'Gemini Models' groups are scoped, not shared."
-    - **A reset claimed outside this pool** doesn't bring an account back
-      before Google's time unless the bucket's reset moves on. Accepted: "it
-      waits; it never loops".
-      - What would settle it: seeing what Google's summary returns after such a
-        claim, whether the bucket's `resetTime` moves on (then the new-period
-        ending already catches it) or stays.
-  - *Astra R3, by number:*
-    - **1, its second half:** "The same account-wide filter exists for a
-      predecessor's late refusal and a borrower's observation with an older
-      reset ID. Keep the identity check account-wide. Compare intervening resets
-      with the refused scope before discarding a 429 or an observation." This
-      pass did the 429 half, item (c). The handover's (`book_late`) and the
-      peer's (`merge_observed_limits`, `last_reset_id`) filters are as before.
-    - **3:** "A banked reset for one meter can be spent on an unidentified
-      refusal and erase it. … Include outstanding refusals in the predicate
-      that a credit clears every blocker. Clear an unidentified hold only when
-      the grant proves it restores that scope. Use the same predicate for local
-      claims, remote receipts and the headroom advertised to clients." (Item
-      (a)'s window now keeps a model refusal through a shared bucket's claim
-      and makes `told::more` agree with `claims_for`. The general predicate,
-      a credit clearing every blocker including refusals, is as before.)
-    - **4:** "A confirmed reset recovered after a lost reply can leave its own
-      bucket blocked for days. … Persist the selected grant's scope with the
-      request ID before posting. Apply that saved scope through the normal
-      success path when the existing recovery mechanism confirms use. Test a
-      lost response, a restart and a same-cadence refill."
-    - **6, its other half:** "Also preserve refusals added by
-      already-dispatched requests during a same-identity carry that fails to
-      save. Its rollback currently restores the entire earlier row over those
-      writes." (This pass did the first half, item (e).)
-    - **7:** "The production successor rejects a predecessor's valid refusal on
-      initial vault load. … Start consuming predecessor observations after the
-      initial load, or buffer them until then. Distinguish initial load from a
-      backup restore and validate the observation against the actual sign-in
-      identity."
-    - **8:** "There is a gap between the last save and forwarding late
-      refusals. … Establish a handover boundary under the state lock so every
-      subsequent refusal is queued for delivery or included in the snapshot. …
-      `Late::Seen` serializes a bucket's full model list twice. A list whose
-      encoded size is 2.2 KiB fits once but makes the new record exceed Linux's
-      4 KiB atomic pipe-write limit. The writer drops it. Encode the scope once
-      and give refusal delivery a bounded recovery path for an oversized record
-      or a full pipe."
-    - **9:** "Merging by maximum deadline can still shorten the hold for a
-      sibling model. … `until >= r.until` replaces the whole record, including
-      its model list and period baseline. … In the other direction, a sparse
-      same-period reading of an opaque bucket can omit its model list. …
-      Merge live coverage and deadlines per affected scope, retaining the actual
-      period baseline. When projecting a refusal onto a sparse reading, apply it
-      to the coverage supported by the refusal."
-    - **10:** "A peer can restore a refusal whose period has already advanced,
-      or apply it to another identity. … Compare the incoming period with the
-      local reported period before merging windows. Carry and verify the
-      sign-in identity for observations and claim replies. Apply the same period
-      check to late handover records."
-    - **11:** "An 'already ready' reply can erase the window evidence for a
-      different family. … Reconcile the returned windows individually against
-      all local refusals before merging them. Make reset eligibility consult the
-      same evidence as routing." Opus R3 6 found the same; see below.
-    - **12:** "A fallback model window is treated as a banked-reset bucket ID.
-      … The 429 matcher excludes `model:` and `quota` but accepts `models:`. …
-      Distinguish provider bucket IDs from fallback and display windows
-      explicitly. Store an unmatched fallback as a model refusal."
-    - **13:** "A model-less request can evade its own refusal. … Keep the
-      requested family available separately when selecting the fallback scope.
-      For this case, store the account deadline required by the rule and verify
-      a second model-less request makes zero upstream attempts."
-    - **14:** "A new keeper and an older keeper receive different guarantees.
-      … Specify the per-pool guarantee, advertise support for sticky refusals,
-      and transmit scoped evidence on the claim exchanges meant to share it.
-      Preserve it across supported rollback saves. A missing field default
-      solves decoding only."
-    - **15:** "A turn selected before a refusal can still be sent after it. …
-      Recheck the relevant ordinary or paid eligibility when committing a
-      dispatch after an await, and reselect on a new blocker. Exercise this with
-      the second turn held before dispatch."
-    - **16:** "Rate words can override an explicit structured quota reset. …
-      Resolve the explicit reasons first, then valid dedicated quota-reset
-      fields, then the wording."
-    - **17:** "The deadline can still depend on field or sentence order. …
-      Accumulate valid deadlines and associate a prose reset with the quota
-      clause it describes. … If the absolute timestamp is authoritative, say so
-      in the acceptance rule. Otherwise take the maximum across the valid fields
-      and change that test."
-    - **18:** "A locally invented retry time can mark a real shared bucket
-      spent. … Keep the fallback wait for retry scheduling, and pass the
-      provenance of the deadline to scope selection. Require a provider-supplied
-      time before attributing a refusal to a bucket."
-    - **19:** "A sufficiently small positive alias still ties an exhausted one.
-      … In binary64, `1.0 - 1e-18` rounds to exactly `1.0`. … Compare raw
-      remaining fractions when choosing an alias and preserve the distinction
-      between a reported zero and a positive balance when projecting to
-      `Window::used`."
-    - **20:** "Superseded reads can still change the next read's timing. …
-      Commit response-derived timers and account data after the same sequence,
-      identity, revision and capture-generation validation. Keep any intentional
-      request-start throttle distinct."
-    - **21:** "Deskbar and status can advertise allowance for a refused model.
-      … Meters export the broad key `gemini`. Availability for the Flash window
-      looks up its exact `gemini-3-flash` key and reports the 50% as usable,
-      though the scheduler rejects every Flash turn. … Use the scheduler's
-      coverage semantics in the meter consumer, or expand the projection to the
-      concrete window families. Include effective model deadlines in status."
-      (Item (a) answers its second half for model refusals: they keep a window
-      of their own. The broad-key lookup in `crates/protocol` is as before;
-      that crate is outside this change.)
-    - **23:** "Two guide statements and a helper comment can misdirect
-      diagnosis."
-      - Already done: the guide's "a reading alone never takes an account out
-        of service" now reads "a reading showing some left …" in the rewritten
-        paragraph.
-      - Still open: "The tracing note still implies choice and refusal events
-        exist for ordinary turns", in AGENT-NOTES; and "`pick_narrowest_agy_window`
-        still documents 429 selection, although its only production caller now
-        handles `consumedCredits` … Point 429 readers to `keep_agy_refusal`."
-  - *Opus R3, its other points:*
-    - **1, its smaller point:** "a model refusal made before the buckets were
-      read, or against stale resets, stays model-only after the read it starts.
-      That holds even when the read shows exactly one bucket resetting at its
-      time. … Optional fix: in reconcile, turn a live model cooldown into a
-      bucket refusal when exactly one covering bucket resets within
-      `BUCKET_SAME` of its time."
-    - **5:** "At upgrade, an account-wide refusal that the old build saved now
-      stands until its time. … Smallest fix: either accept this and say so in
-      the release note, or, once at the first load of this build, apply the old
-      rule to Antigravity `cooldown_until`: keep it only if a real window is
-      exhausted." For the release note at least.
-    - **6:** "A keeper's 'already ready' snapshot can show a refused bucket
-      under 100% here. … Smallest fix: call `Self::reconcile_agy_windows(a,
-      &mut windows, t)` before that `merge_windows`." This is display only, and
-      the same as Astra 11.
-    - **7, its untested parts:** "No test holds these: the handover of a bucket
-      refusal (`Late::Seen.bucket`, `gateway.rs:5798`); … the meters' new
-      `blocked_until` and `model_blocked` (`meters.rs:78-107`)." Its other parts
-      are done: the claim test now checks the window, and the keeper test now
-      builds its word with `build_observed_limit`.
-  - *From earlier rounds, still open:*
-    - **Opus R2 5:** AI-credit marks are settled by a sliver reading. It's a
-      paid mark, not a refusal, and predates this change.
-    - **The 10 switches a minute at rest:** the existing 10-second
-      `codex_daemon::keep_following` poll.
-    - **`inject_pool_agy_env_async`** (`crates/rex-link`, the lead's) adds
-      nothing, silently, when `pool-agy.env` is missing or a launch sets its
-      own proxy.
-    - **The two follow-ups of Round 3:** the host's logging and the no-project
-      row, each from `logging-and-row-only.patch`, as `report-round3.md`
-      section 1 sets out.
-  - *Follow-up A: logging for `olo-pool-host`:*
-    The reviewers' findings on it, in their words:
-
-    - **Astra R2 1:** "Default warnings can write an upstream response body
-      and the full account ID to the journal. Certain. A quota-summary error
-      mentioning the account email or project goes through `http_failure`
-      or `ok_json` into `Failure`. The credit-read warning formats that
-      error verbatim with `{id}`. The host's new default enables this
-      warning. Limiting a snippet to 200 characters still exposes an
-      identifier or credential at its start. A renewal failure while the old
-      access token is still usable also reaches a default warning. Give
-      journal events a projection containing just the operation, safe
-      account label, HTTP status and error category. Apply it to the
-      existing warning and info paths enabled by the subscriber. Exercise a
-      failed summary containing a private sentinel in the log test."
-    - **Astra R2 2:** "Choice events also interpolate unrestricted strings.
-      Certain. A model field containing a private deployment name or an
-      email survives family normalization. A switch writes it as `what`, and
-      an Antigravity refusal can write Google's `metadata.model` as `scope`.
-      Also, local account creation generates hex IDs, but a carried row
-      accepts its ID as a string. Taking six characters of a short
-      name-shaped ID can print that entire name. Use known public model
-      names or a generic scope in journal text. Only print an ID prefix
-      after checking the generated ID format, with a safe fallback for older
-      or noncanonical rows. Test both sources of free text."
-    - **Astra R2 9:** "A projectless account produces two switch messages
-      per successful turn. Certain. … Record the serving transition when an
-      account actually serves, or keep tentative selection distinct from
-      the last account that served. Keep the existing discovery retry.
-      Assert that two more successful turns on B produce no switch lines."
-    - **Astra R2 10:** "Real refusals are missing from the host log on
-      Codex's normal socket path and on credential renewal. Certain. … Emit
-      one safe refusal event where each of these state changes is accepted,
-      including the final socket 401. Check them with a single account so a
-      switch cannot mask a missing event."
-    - **Astra R2 11:** "A stalled journal writer can hold the pool mutex.
-      Certain for a blocked writer. `Pool::serving` writes its event while
-      the caller holds `Shared::pool`. Project discovery and HTTP refusal
-      logging also write under that lock. … Capture the transition and the
-      safe labels under the lock, release it, then emit the event."
-    - **Astra R2 19:** "The logging regression can pass with the host filter
-      or a streamed turn broken. Certain. The test reconstructs the filter,
-      uses five-character IDs, and discards the inner body-read result. …
-      Use the host's actual default-filter constructor, production-shaped
-      IDs with distinguishable suffixes, and require the exact expected SSE
-      bytes. The guide also points to an old test name in the wrong file."
-    - **Opus R2 2:** "Per-request log lines at the default level: 'goes to …
-      not …' is logged when an account is picked, not when it serves." Its
-      fix: "Keep `sticky.insert` where it is. Log the switch only once a try
-      is passed on (at `respond`), comparing with the account that last
-      served. … Log 'busy' at debug, or only when the account had no
-      capacity hold for that family before. Add a logs test: a no-project
-      account first in line, three turns, and still only two lines in
-      total."
-    - **Opus R2 7, the at-rest point:** "Logging: 'at rest it writes
-      nothing' isn't true, and some lines are written while the pool's mutex
-      is held. … (a) Warnings at rest. The default filter turns on every
-      `warn!` in the process for the first time. A quota read that keeps
-      failing writes a line such as 'pool: reading reset credits for <id>:
-      Reading the quota: HTTP 403 (<body snippet>)'. … That happens at
-      every periodic read … while nothing else is happening. … (c)
-      `RUST_LOG` replaces the default." Its fixes: "Log a failing read only
-      when its state changes (or at info level) …; Take the label inside
-      the lock and log after releasing it …; A doc change only: '`RUST_LOG`
-      replaces the default (`warn,olo_token_pool::choices=info`)'."
-    - **Opus R2 8, its first point:** "Stale test reference.
-      `docs/HACKING.md:28222-28223` cites `tests/gateway.rs` and
-      `antigravity_logs_an_account_turned_away_and_given_up_by_its_label`.
-      The real test is `crates/pool/tests/logs.rs::an_account_turned_away_and_one_given_up_are_logged_by_their_labels`,
-      and it doesn't check 'at rest'. Certain."
-  - *Follow-up B: the row for an account Google has no project for:*
-    The reviewers' findings on the mark, in their words:
-
-    - **Astra R2 12:** "A working account can keep 'Can't take requests'
-      indefinitely after a loan or carry. Certain. A borrower discovers no
-      project and sets the flag. The keeper later supplies a renewed
-      credential with a populated project. Loan and carry paths install it
-      without clearing the flag. … Clear the flag atomically when accepting
-      a credential with a known project, and invalidate the old mark when a
-      replacement sign-in is accepted. Include give-back and rollback in
-      that update. Test a loan restoring service without a new local profile
-      lookup."
-    - **Astra R2 13:** "Status omits the new field, and availability
-      consumers count the unusable account. Certain. … The HTTP status
-      object has no `no_project` member because it is assembled by hand. …
-      Deskbar's meter still counts the 80% as usable. … Emit the flag in the
-      status projection, carry it as a defaulted field in the meter format,
-      and exclude known projectless accounts from advertised headroom. Keep
-      their factual quota visible in Accounts."
-    - **Opus R2 3:** "The no-project mark is shown, but nothing acts on it.
-      … (a) Every Antigravity account in the pool has no project. `serves()`
-      still returns true, so the proxy doesn't let agy through on its own
-      sign-in. Every turn ends in a 502 … (b) A has no project and B is
-      spent. The answer is that same 502 …, not a 429 carrying B's
-      Retry-After. (c) Everything is out, and A has a banked reset. The pool
-      can claim that reset on A, which still can't take the request."
-      Smallest fix: "add `&& !a.no_project` to `Pool::usable`".
-    - **Opus R2 6:** "`no_project` survives a sign-in as another account,
-      and a project that arrives with a carried sign-in never clears it. …
-      Smallest fix: add `a.no_project = false;` in `new_identity`. Also clear
-      it wherever a credential with a project is stored, or in
-      `ensure_agy_project`'s re-check under the lock."
-    - **Opus R2 8, its second point:** "Sign In… may not help a no-project
-      row. … The doc names 'a plan that wants a project of its own' as one
-      cause. Signing in again can't create a project for that. What happens
-      instead: `reauth_locked` clears the flag, then the next lookup sets it
-      again. To check: what `sign_in_separately` runs for Antigravity, and
-      whether it onboards the account."
-
-    The looks' four points (agy-look and opus-look agree on each):
-
-    1. **The error row still shows quota bars and a Today line.**
-       - agy-look 5: "Under `Can't take requests` the row still shows normal
-         5-hour/Weekly bars (19%, 37%) and `Today: 18 requests · 193k in ·
-         10k out`. The existing error row, Sandbox (`Signed out`), shows
-         only the meta line and the reason … It should match Sandbox."
-       - opus-look 1: "In this state, remove both bars and the Today line.
-         … That is Sandbox's shape and Sandbox's 80 pt."
-    2. **The reason states the error a second time.**
-       - agy-look 3: "`so no request can go to it` says the same as `Can't
-         take requests`, so the error is stated twice. … It should be:
-         **`Google has no Antigravity project for this account yet.`**"
-       - opus-look 2 says the same, with the same sentence.
-    3. **Shorten the status so the name wins in the narrowest tile.**
-       - agy-look 1: "The name tells you which account this is, so it should
-         be the last thing to lose. … e.g. **`Not set up`**."
-       - opus-look 3: "'Can’t be used' (≈74 pt). … It keeps the house's
-         'Can’t …' form."
-    4. **The apostrophe is straight.**
-       - agy-look 4: "It should be the curly ’, the same as Machines."
-       - opus-look 7: "Use ’ (U+2019) in the status, whichever wording is
-         chosen."
-
-    Both also found the account line cut at the button's column in the
-    narrowest tile (agy-look 2, opus-look 6).
-
-    **Their question, which nobody here can answer yet: is it an
-    Antigravity or a Cloud Code project, and does Sign In fix it?**
-
-    - agy-look: "the brief says Google has no *Cloud Code* project, but the
-      row says *Antigravity project*. A user who goes to Google to fix this
-      will look for whatever Google calls it. Check which term is correct."
-      And: "Check whether signing in again actually creates or attaches the
-      missing project. If the fix happens on Google's side, the button's
-      label promises something it can't do."
-    - opus-look 2: "If a fresh sign-in is what gets Google to create the
-      project, say so in the button's tooltip … If it isn't, Sign In… is
-      the wrong action for this row."
+- **Token Manager follow-ups to the 2026-11-29 reviews.** Each host
+  now keeps its own pool. Keep the active client and handover cases
+  below. The old protocol for loaning a sign-in and its claim replies
+  has retired. Source reports and two proposed patches are in
+  `/var/tmp/olo-hs/pool-followups/`. See `astra-eb8d851c30`,
+  `agyrev-01a1b077c2`, `astra-ba3983b3b6`, `agyrev-44e9f8fd65`,
+  `astra-805496ebe9` and `agyrev-302e97e085`.
+  - A handover keeps eight recent resets per account. Older records
+    without proof of what changed still use the account-wide cutoff.
+    Check a longer overlap if the provider offers that many grants
+    while the previous copy drains (Astra R3 1 and 10).
+  - The handover queue holds 512 KiB on Linux. Decide how to recover
+    or report records that exceed this budget, encounter a broken
+    pipe or outlast the final shutdown wait (R3 8).
+  - Remove the ten-second `codex_daemon::keep_following` check at idle.
+  - **Host logging.** Check a failed summary with the host's own
+    filter. The private gateway tests install a test subscriber.
+    Record a change of account once, its outcome and a refusal in
+    a streamed reply or a Codex socket. Avoid per-request messages,
+    repeated idle messages and log writes under the pool lock.
+  - **If Antigravity returns to Token Manager**, retain the two
+    decisions from the original review. When a model and a shared
+    bucket reset at the same time, keep only the model's deadline.
+    Leave an ambiguous banked credit unused. An external reset lifts
+    the refusal early only if the bucket's reset time moves on.
+    Check Google's actual grouping and reset times before revisiting.
+    - Keep coverage and period boundaries for sibling models across
+      sparse reports. A `models:` fallback is no provider bucket.
+      Preserve the requested family, including an empty one. Consider
+      promoting a model refusal only when one bucket matches (R3 9,
+      12, 13 and Opus R3 1).
+    - Prefer explicit reasons and genuine reset fields to rate wording.
+      Keep multiple deadlines independent of field order. A guessed
+      retry must never spend a bucket (R3 16 to 18).
+    - A tiny positive balance can round to exhausted. Check this and
+      the sliver that clears a paid mark. Make Deskbar match broad
+      model scopes, test bucket refusals across handover and check
+      meter displays (R3 19 and 21 and Opus R2 5, R3 7).
+    - Review the older account-wide hold at upgrade and explain its
+      lifetime in the release notes. Update the guide and distinguish
+      credit matching from `keep_agy_refusal` (Opus R3 5 and R3 23).
+    - **Accounts without a project.** Decide what Google calls the
+      project and whether a new sign-in creates one. Avoid routing to
+      these accounts or counting their allowance. Refresh the status
+      when setup or identity changes. Show one short translated reason
+      without quota bars or daily usage, and leave room for the name
+      in a narrow tile. Offer Sign In only if that action helps.
 - ~~**Rex: Cmd+click on OSC 8 / plain `file://` links in remote panes opens local Viewer ("can't be found") instead of resolving on the remote host (Ben, 2026-11-29)**~~ — **Done (2026-11-29)**: RFC 8089 `file://` & `file:/` parsing in Rex (`apps/rex/src/{links,hub,ui,files_sock}.rs`), `olo-kit-base` (`RexPath::new` preserving exact trailing spaces/newlines), and `olo-xdg` (`parse_local_file_url` with `gethostname()` parity, `InvalidInput` before MIME/handler lookup, FIFO-safe `mime::for_path`, `Handler::Entry` non-UTF-8 Olo guard, word-level `%F`/`%U` expansion, relative `%u` resolution). Non-critical follow-ups from Round 2 (`astra-4b6d7b0f65`):
-  - Include established SSH connection's verified hostname (from `crates/rex/src/ssh.rs:1034`) in `host_known_names_in` for SSH `HostName` aliases (#10).
-  - Await `tracker::open_uri` on a blocking worker in remote `olo.open` RPC so launch errors return `ok: false` instead of detached logging (#9).
-  - Surface hidden-file reveal feedback (matching Tracker's Navigator) when a remote `file:` reveal targets a dotfile with hidden files off (#15).
   - Recognize minimal single-slash `file:/` scheme in `crates/kit/src/links.rs:142` and `crates/preview/src/kit/rich.rs:584` (#12; deferred while Wave 1A owns `crates/kit`).
-  - Carry source `host_instance_id` through `files_sock` reveal resolution for the IPC window during an endpoint edit under the same ID (#3).
+
 - **Tracker remote Quick Look, inline address bar & Column View Up non-critical / pre-existing follow-ups (Round 2 reviews `astra-66fdde3372`, `agy-shots-r2`, `opus-shots-r2`, 2026-11-28, and `tracker-r2-followups` R2 `astra-e6418af15b`, `agyrev-7cc2aa2cb4`, 2026-11-29; reviewers' words):**
   - ~~*Bounded single-slot inline address resolver + pending indicator (`apps/tracker/src/folder.rs:647`, Astra R2 #4)*~~ — **Done (2026-11-29)**.
   - ~~*Off-UI-thread `free_space` (`statvfs`) and remote Quick Look opener lookup (`apps/tracker/src/{folder,fs,quicklook}.rs`, Astra R2 #9)*~~ — **Done (2026-11-29)** (including FIFO-safe `O_NONBLOCK` sniffing in `olo-kit-base` & `olo-xdg::mime`, single-flight generation-checked `statvfs`, and `free_dirty` inactive-column tracking).
@@ -23852,26 +22751,11 @@ spaces when another filter changes. Four tests, each failing on main
   - ~~*Verify destination listing before replacing current folder on address submit (`apps/tracker/src/folder.rs:2730,2762`, Astra R2 #14)*~~ — **Done (2026-11-29)** (strict `entry_checked`, pre-`read_dir` cancellation, async free space).
   - *Register `tracker.edit-location` in keyboard profiles (`crates/protocol/src/app_keys.rs:201`, `apps/tracker/src/folder.rs`, Astra R2 #15):* "Register `tracker.edit-location` with the platform defaults and let the menu dispatch it, including while the field is open." (Deferred until Wave 1A `kit-chrome-polish` lands `crates/protocol`.)
   - ~~*Preserve unmatched leading `..` in home-relative remote addresses (`apps/tracker/src/folder.rs`, `crates/kit-base/src/tracker.rs:175`, Astra R2 #20)*~~ — **Done (2026-11-29)**.
-  - *Non-critical architectural follow-ups from `tracker-r2-followups` R2 (`astra-e6418af15b`):*
-    - *Chained Column View restoration (#8):* open each restored column as its parent listing lands instead of firing all levels simultaneously (bounds concurrent Rex client slots for >32-deep hierarchies).
-    - *Separately cancellable MIME cache warmer (#11):* check a separate warming cancellation token between MIME kinds (or run warming on an independent bounded worker) so warming A never delays a subsequent B submission.
-    - *Non-blocking Rex Unix connect (#12):* use a nonblocking `UnixStream::connect` with bounded deadline for `stat_cancellable`/`list_cancellable` when Rex's listen backlog is full.
-    - *Off-UI-thread re-sort on concurrent sort change (#13):* if another window changes B's sort between resolver sort and delivery, re-sort on the worker instead of synchronously on the UI thread.
   - *Pre-existing Tracker list sort, Quick Look & Go To visual polish (Opus R2 #1–#3, #5–#8, #10; Neon R2 #1–#6):*
     - Quick Look footer & folder preview columns (Opus #2, #3, #5, #6, #7): replace unlabelled `↗` button with labelled `"Open With ▾"` or `"Show in Tracker"` (or remove); align non-default button gap to exact 8 pt; give folder preview Tracker's Name/Size/Modified/Kind columns instead of stranding Size at the far edge; unify file kind strings across List View (`Kind` column) and Quick Look footer; match folder/file footers (`"Open"` button and `"Markdown document, 14.5 KB"` note).
     - Column View parent quiet highlight (Opus #8): "draw `src` with a quiet highlight that doesn't open it, such as the selection fill at half strength, without opening its column or moving the location."
     - Go to File or Folder modal (`crates/kit/src/go_to.rs`, Opus #10, Neon #2, #3, #5): shorten placeholder to `"Path or name"` with centred empty-list hint `"/…    ~/…    rex://host/…"`, inset placeholder 1–2 pt clear of the caret, align `Go`'s outer default-button ring with the right content edge and balanced bottom margin, and match the sunken outer bevel on the focused `Go to:` input.
     - Kit default-button ring on content canvases, dark focus-ring outer bevel & 1× Refresh glyph (Neon #1, #4, #6): draw default-button ring without mismatched grey chrome backing on white/dark content panes; dim/suppress sunken bottom/right highlight when dark focus/error ring is active; pixel-snap the 1× `↻` refresh glyph.
-- **Telegram reactions & scrolled hit-testing non-critical / pre-existing follow-ups (Round 1 & 2 reviews `astra-879a6f28cf`, `astra-35886a5de4`, `astra-9c5ff2ab10`, 2026-11-28/29; reviewers' words):**
-  - *Scroll-report coalescing across button boundaries (`crates/interface/src/stage.rs`, `crates/app/src/latest.rs`):* End scroll-report coalescing at button-event boundaries so a newer scroll step cannot overtake a queued click/release.
-  - *Stationary hover recompute on scroll (`apps/telegram/src/{main,list,conv}.rs`, `crates/interface/src/dispatch.rs`):* Recompute local hovered row/message when content scrolls beneath a stationary pointer.
-  - *History-page & delayed single-message generation ordering (`crates/telegram/src/net.rs`, `apps/telegram/src/store.rs`, Astra R2 #3):* "Give each page a request generation and preserve IDs edited, inserted, or deleted since it began when merging the result. Apply the same merge to the page written to disk. The delayed single-message writers need the same ordering… Reserve the message generation before that wait."
-  - *Evict deleted IDs from last-page disk cache & empty latest page (`crates/telegram/src/net.rs`, `apps/telegram/src/store.rs`, Astra R2 #4):* "Evict deleted IDs from the persisted page and make an authoritative empty latest page clear the thread’s acknowledged messages, preserving pending sends and live arrivals newer than the request."
-  - *Failed re-fetch / accepted-write reconciliation (`crates/telegram/src/net.rs`, Astra R2 #5):* "Keep the key pending for reconciliation on a bounded retry or reconnect. Distinguish an accepted write with an outstanding read-back from a rejected write."
-  - *Tie mutation-to-update ordering to update progress instead of 60s wall clock (`crates/telegram/src/net.rs`, Astra R2 #7):* "Tie the decision to update progress, or re-fetch an edit whose ordering against the local mutation is unknown."
-  - *Key Telegram attachment cache & saved photo paths by Telegram photo/document identity (`apps/telegram/src/pics.rs`, `crates/telegram/src/net.rs`, Astra R2 #11):* "Carry the Telegram photo/document identity through the cache keys and discard completions for the previous identity. Reaction-only refreshes can keep the cached file."
-  - *Clipped-viewport accessibility fallback for bare stickers & service reactions (`apps/telegram/src/bubble.rs`, `apps/telegram/src/conv.rs`, Astra R2 #13):* "Choose the primary rectangle if visible, otherwise a visible timestamp or reaction rectangle, and advertise its clipped portion."
-  - *Preserve known reaction selection across consecutive `min: true` payloads (`crates/telegram/src/net.rs`, Astra R2 #16):* "Carry the flag to the merge and preserve known selections until a full reaction result arrives, or document and test the protocol guarantee on which this read depends."
 - **Rex service findings from the November 2026 helper reviews.**
   The helper launcher has been retired. Check the following in Rex
   itself, using an isolated service.
@@ -23895,20 +22779,24 @@ spaces when another filter changes. Four tests, each failing on main
 - **Kit and chrome polish (Wave 1A), non-critical follow-ups (Round 3 reviews `astra-21f7015ac2` and Opus's `kit-chrome-polish/shots/round3/opus-look.md`, 2026-11-29; the lead set these aside for after landing; reviewers' words):**
   - *Found by the builder's final pass, not changed (its report, 2026-11-29):*
     - *`list_windows` says no window is focused while a menu is open (`crates/app_server/src/desktop.rs`, `focused`):* it "compares the keyboard's focus surface with the window's own. While a window's menu is open, it reads false for every window, though that window is drawn active. An agent reading the list can't tell which window is in front during a menu."
-    - *Calendar's small month, eleven layout-review notes ("sits 3 px high in its 20-px band"):* the box of a day "holds the number and the room for its dot, so every number keeps its row's baseline, and a boxed day without a dot shows its number 3 pt above the box's middle. Centring those alone would set them 3 pt under their dotted neighbours in the same row." To decide: leave it, or teach the review that a number above an empty dot's room is centred.
     - *A menu open at rest costs app_server about 60 k instructions a second more than before* (2.93 M against 2.68 M in 4 s; 0.0 % of a core): "not looked into".
-    - *The callers of what landed:* "olo-screen and screen-pane to send `button_on` with the window when one is named, and Rex's screen stream (crates/rex-link) to refuse a whole batch it can't forward whole; the palette's window menu and tools/dev/chord-check's Zoom lists (`zoom-75`, `zoom-50`)"; Speed Test's running bar has four points spare now (`LABEL_ROW + STATUS_GAP + 14`); actions drawn as links in Preferences ▸ Backup, Doctor, Calendar and Weather are TextButtons' to be; a test through a popup of the wheel onto a row that can't be chosen, then Return.
+    - Check named window presses in `screen-pane` and verify that
+      Rex refuses an input batch it cannot forward in full. Check
+      Palette's window menu for `zoom-75` and `zoom-50`. Exercise
+      wheel scrolling onto a disabled popup row followed by Return.
+      Review the spare four points in Speed Test's running bar and
+      the proposed text buttons in Backup, Doctor, Calendar and Weather.
   - *Arrangements solved by their own membership (Astra #5, `crates/app_server/src/shell/tiling.rs` `arranged_frame`/`refit`):* "Separate Arrange requests expressly operate on their named subset. Preserve membership of each accepted arrangement, updating it when a window is rearranged, and solve each affected set once per area change. The current refit also repeats both all-pairs passes for every member on the compositor thread." (A and B arranged at 600/400, then C arranged full width: a shrink to 900 solves all three as one, fails, and A and B overlap by 60.)
   - *A dialog first shown while its parent waits for its display (Astra #7, `crates/app_server/src/layout.rs` `keep_centred`/`recentre_children`):* "Record the dialog's temporary position and pending parent when initial centering cannot find the parent. Consume that record after placement if the dialog has stayed there, using the existing non-raising relocation."
   - *The first exclusive panel on an output (Astra #9, `crates/app_server/src/shell/mod.rs` `deskbar_drew`, `shell/wm.rs`):* "Seed the previous area when publishing the output topology, or treat a first observation that differs from the last published area as requiring a refit." (Kit subscribers hear the new area; a tile already there stays at its old place and size.)
   - *A guarded press still reaches the window's listeners (Astra #11, `crates/interface/src/dispatch.rs` mouse down/up, kit `app.rs` Frame):* "Decide whether to consume the press before invoking application listeners, remember the suppressed button through its matching release, and preserve internal hover and physical button cleanup."
   - *The arrival marker as a capability (Astra #12, `crates/app_server/src/focus.rs`, `crates/interface/src/platform/linux/wayland/client.rs`, `shell/xdg.rs` popup grab end):* "Advertise support and arm the entry guard only with a reliable cause. Mark actual pointer-driven entry positively at its source so a focus restoration cannot manufacture that cause." (A new kit against an older app_server guards a deliberate early click; Smithay's `unset_grab(.., true)` restores focus outside `repointing`.)
-  - *A pinned bar refreshed during a click (Astra #14, `crates/kit/src/menu.rs` `open_bar_menu`, `open_bar_menu_titled`):* "Refresh once, match the identity of the drawn title against that snapshot, and report the actual popup-opening result. Use the drawn bar bounds for overflow and anchoring."
   - *Shadow culling at a full-screen output (Astra #17, `crates/app_server/src/render.rs` `in_front_of_fullscreen`):* "Use shadow-expanded bounds in the fullscreen render enumeration too. Keep input hit testing on the actual surface."
   - *Duplicate validation in one pass (Astra #18, `crates/app_server/src/ipc.rs` arrange, `shell/groups.rs` `number_of`):* "Build the ID-to-group map by iterating the actual groups and their members once, then feed placements directly into the seen map and stop at the first duplicate."
   - *Vertical rhythm round text-only rows (Opus #9, `crates/kit/examples/polish.rs` and the kit's spacing for text rows):* "Pick one section gap, ≈15pt from ink to ink, and use it above and below Reset, the legend and each progress group. That trims ≈1–8pt from the current gaps. Bring the bottom inset down to 17pt to match the sides."
-  - *A menu's note and a dimmed item look alike (Opus #10, `crates/kit/src/menu.rs` notes):* "Make the note a caption for Kache: 11pt, in the secondary-text role rather than the disabled role, on a 14pt row tucked under "Kache". Or move it into Kache's right-hand column as "2 windows", in secondary text."
-  - *Buttons of mixed sizes on one baseline (Opus #11, `crates/kit/src/widgets/buttons.rs` `small_lift`, rows of buttons):* "Baseline-align buttons of mixed sizes within a row. Move the Small button down ≈1.5pt."
+  - *Kache's window count (Opus #10).* The menu note now uses the
+    smaller secondary text. Decide whether to put “2 windows” beside
+    Kache or give it a shorter caption row underneath.
   - *One grid for the glyph buttons' marks (Opus #12, `crates/kit/src/style.rs` `plus_mark`, `close_mark`, `split_mark`):* "Draw all three on one grid with a 1pt stroke: + at 9pt, × at 8pt (diagonals read larger), panel glyph at 10×8pt."
 - **Website on phones, left by its fix (`website-mobile-qa`, 2026-11-29; the builder's and the Round 2 looks' words):**
   - *320 points:* "DeskCalc can't have blue beside it at its own size": the window is 288 points with its frames and DeskCalc 276 at its own size, so a point a side is all there is without resampling it.
@@ -23959,45 +22847,38 @@ spaces when another filter changes. Four tests, each failing on main
       have only 2.4 pt below them. At 1.75× only the seam remains.
   - *Tiling on 1440 × 900 at 2× (720 × 450 points, under the smallest screen; `ui-lint --tiles --screens 1440x900@2`, least sizes as before this change):* "error tile-fit in Home: its least size, 250 × 191, is more than a vertical third's tile, 235 × 434 (2×)" and a horizontal third's (704 × 145); StyledEdit's 290 × 211 the same two; Viewer's 370 × 251 more than a vertical half's (352 × 434), a horizontal half's (704 × 217), a quarter's (352 × 217) and both thirds'. On the smallest screen (2560 × 1600 at 2×) all fit: 0 errors.
   - *Tracker's List View (`tsession review`, every look and scale, before this change too):* "error window-edge: Button "Scroll Up" is 2.0 pt from the window's right edge: inset it" (and "Scroll Down"); and to look at: "“View” (x 89) and “/var/tmp/…” under it (x 90) almost line up on the left".
-- **Rex and Agent Screens tiled: what fails on main too (Wave 2A's third cut, `rex-ui-screens`, 2026-11-29: Round 3's tile looks, `rr3-tiles`, checked against tiles of 1c32f020c's own build, 2560 × 1600 and 2208 × 1600 at 2×; reviewers' words):**
-  - *Agent Screens' least size is over its tiles:* its least, 380 × 320 points of content (a 390 × 351 window), is more than a horizontal third's tile on both screens (351 in 261) and than 2208's vertical third's (390 in 363); "its least size fits each of them" is the house rule. Wave 2A's short pane (350 × 226, one head-and-margins plan for every tab, History's short layouts: `short-pane.patch`) made it fit, and went out with the third cut.
-  - *History in a quarter:* its picture well is squeezed to a sliver at the top of its column; the short pane's `picture::has_room` leaves a well under a control's height out ("not drawn as a sliver with its words struck through"; in `short-pane.patch`). Seen again in Armada (2026-12-07), a window 940 to 1000 points wide and 267 high (narrower than a horizontal third of the smallest screen): a stopped screen's header wraps its buttons to a second row, and History's well is a strip with its search field set on the well's bottom edge; at 1080, its filter menus hang outside the tab box. Broken, not cramped: Opus's seventh look asks it be taken first among these. And at 840 × 267, a running screen's Live well is a 3-point strip under its tabs: the Live-only layout is used only under the fill sheet (`screens_tab.rs`); Opus's eighth look would use it for any cramped running pane.
-  - *History, 2208 vertical third (Opus R3 #9):* "The three popups have three different widths: Kind: All Actions keeps its natural 117.5pt. Result: Any is stretched to 153.5pt, its arrow far from its label. Time: All Time is stretched to the full 283.5pt on a second row." Detail line 2 is cut ("→ started, pid 3…"), and Follow Live is cut by the window's edge.
-  - *Passwords, 2208 vertical third (Opus R3 #11):* "the message breaks as "Passwords isn't open: what's shared comes" / "from it.", leaving two words on line 2. Do: balance the lines: "Passwords isn't open:" / "what's shared comes from it.""
-  - *Rex, horizontal thirds (Opus R3 #2):* "The host list … ends through the api-prod icon and name. build (amber), nas and staging (red, failing) are below the fold, so nothing in the window says a host is failing." Main's small Add Host… gives the list 2.5 points more: the same cut.
-  - *Rex, short panes (Opus R3 #7):* "The node pane's body is about 39pt, room for two whole rows. It shows the cursor on its top row with a blank row under it. "Listening: http://localhost:3000", the one line that matters, has scrolled away." "Do: When a pane shrinks, scroll its content up only until the cursor row is the last visible row."
-  - *Rex, 2560 vertical half (Opus R3 #8):* "zsh gets 46 columns, so lines wrap mid-token: "cargo test -p" / "olo-rex", and "in 1.4" / "2s". The claude title is cut to "claude — Refactor VT ren…" … Do: Stack the panes whenever the window is taller than it is wide, rather than below a fixed width."
-  - *Rex without its sidebar (Opus R3 #6):* "When the sidebar goes, Activity's amber ① goes with it. The only sign that something is waiting for approval is the 6pt amber "!" on the olo-rex tab icon. Nothing says what is waiting, and nothing leads to it."
-- **Rex polish (Activity "Open in Tracker", blank panes after a network change, TUIs on a larger display): what Round 1's reviews found outside the change (`astra-5f86c5f21e`, `agyrev-66ccb626cb`, `opus-look`, `agy-look`, 2026-11-28; reviewers' words):**
-  - *Tracker's resolver for two hosts of one name and a host named "Local" (Astra R1 #3, `apps/tracker`):* "Cover two identically named hosts and a remote named `Local` through Tracker's resolver." (Rex now names such a host `rex://id:KEY/…`, which `files_sock` finds exactly, and its answers name it the same way; an untagged name is found as before, a label first. Tracker's own resolution and an end-to-end test through it, `stat` → `open_folder` → `list` → a child's path, are Tracker's.)
-  - ~~*`SshSessionPool::close` keeps nothing of its close for late waiters*~~ Done (Wave 1D: uses `send_replace`).
-  - *Force Close Tab on a subagent's row (Opus R1 #2):* "It acts on a tab, not on the row clicked, and it's the most destructive command in the menu. … remove it from the subagent menu. Force-closing a tab is a tab command; it belongs in the Tabs menu and on the tab itself. If the sidebar must have it, show it only on the top-level row, as the last line of the destructive group. Give it no separator of its own, write it as "Force Close Tab…", and confirm before acting." (A decision for Ben; for now it ends the destructive group, no separator of its own.)
-  - *Stop commands' words (Opus R1 #3):* "Write "Stop API Audit…" and "Stop API Audit & 1 Subagent…": the row's own name, a count, one noun. Use the single … character (U+2026), and make all of them confirm. Cut names longer than 12 characters with …"; Neon look: "Check whether any of those subagent actions prompt for confirmation and should likewise end in `...`."
-  - ~~*Two rows highlighted while a row's menu is open (Opus R1 #5):*~~ **Done (2026-11-29, Wave 2A's rows).** "While a context menu is open on a row that isn't selected, draw the existing selection in an inactive style: no blue, just the panel's darker neutral tint. … Keep the target's 1pt outline in full selection blue."
-  - *Status marks (Opus R1 #6, Neon look R1 #3):* "the marks are about 7pt and centred on the top of the capitals rather than the middle of the label. … make the marks 9pt and centre each one halfway up its label's capitals … Use the same rule in rows, tabs and pane headers"; "On the selected tree row … the top edge of the spinner touches or collides with the top blue selection border".
-  - ~~*The Activity tree's lines (Opus R1 #7, Neon look R1 #4):*~~ **Done (2026-11-29, Wave 2A's rows).** "BeOS outline lists (BOutlineListView) draw no connecting lines. The triangles and the indentation show the tree. … Remove the lines. Also fix the indent. The triangle moves right about 17.5pt per level, but marks and labels move 15pt"; "Break or inset tree guide lines around disclosure triangles so lines never stab through `▾`".
-  - *A top-level row named by its tab, not its task (Opus R1 #8):* "title the row "Refactor VT renderer", by task like its children, and keep its subtitle. The tab already says "olo-rex"."
-  - *"No screens running" louder than a heading (Opus R1 #9):* "Add a "Screens" heading in exactly the "This computer" style and spacing. Under it, set the empty state in the style of a row's subtitle (regular weight, secondary colour). Start with "None running." … Remove the bold line."
-  - ~~*A finished row with no mark (Opus R1 #10):*~~ **Done (2026-11-29, Wave 2A's rows).** "give every state a mark in the same slot, for example a 9pt check in the secondary text colour for finished."
-  - *The tab's `⊑` glyph (Opus R1 #11):* "remove it. If it carries meaning, use a real Olo icon with a tooltip, never a text character."
-  - *Pane headers (Neon look R1 #9 and its notes):* "`:3000` is rendered in a medium-dark blue on a dark slate header bar … Lighten the `:3000` blue in dark mode"; "Check whether icon-less pane titles should sit at the standard left inset, and whether `zsh` and `node` use the exact same left x-offset."
-  - *The kit's menus (`crates/kit`; Neon look R1 #1, #5, #6, #7):* "At `1.25x`, `1.5x`, and `1.75x`, the separators within the same menu visibly differ from one another … Snap each separator's y-position and groove/highlight strokes to integer device pixels"; "The dark upper line of each etched separator starts flush against the dark outer border, punching a dark ~1 logical px notch through the continuous bright left inner bevel"; "descenders … sit noticeably closer to the line beneath them (about 1–2 logical px) than the cap-tops sit from the bevel or separator above them"; "Shift the checkmark about 1–2 logical px to the right so it sits centered in the left gutter."
-  - **Round 2's reviews** (`astra-aac5eb42ed`, `agyrev-2c72b828ca`, `shots-rex-r2/opus-look.md`, `shots-rex-r2/agy-look.md`, 2026-11-28; what the landing pass left, reviewers' words):
-  - *A terminal's stream on a network change while its control connection answers (Astra R2 #6):* "A host can carry control on one connection and terminal data on another. Suppose a route change leaves the data connection half-open while control still answers its ping. Once a screen has been displayed, the read loop has no deadline, the change hook probes only control, and `data_connected` keeps selection from starting another reader. … On network-change notification, validate the established data streams as well, or cancel and reattach streams on the retired transport using the retained tokens. Keep this event-driven so idle panes add no timer. Cover a working control path and a stalled data path that never sends EOF."
-  - *Open in Tracker's folder asked of the host as it is chosen (Astra R2 #15):* "The action calls its cached candidates `live` but never queries the process at selection time. A shell without OSC 7 can change directory while Rex still holds the original one. … Reuse the bounded, off-UI-thread foreground/shell lookup used by New Tab, recheck the host pin on completion, and keep the cached and launch-directory fallbacks."
-  - *Tracker's host list names hosts by their label (`apps/tracker/src/fs.rs:300`, Astra R2 #2):* "Tracker's host browser still generates that same URI when someone clicks B. … Give key-based authorities an unambiguous representation and use it in URI producers." (The files service's `hosts` answer now has each host's `authority`, `rex://id:KEY/…` where its label doesn't name it alone: Tracker's browser is to build its URIs from it.)
-  - ~~*A folder whose name ends in a space (`crates/kit-base/src/tracker.rs:93`, Astra R2)*~~ — **Done (2026-11-29)**: `RexPath::new` preserves exact trailing spaces and newlines on explicit absolute paths.
-  - *Claims under an overlay, tested (found writing the landing pass):* a pane view's claim as its window's size or scale changes now waits for the window's terminals to show (`terminals_shown`), but nothing in the kit builds a window in a test, so no test drives a `PanesView` or `RexWindow` (`window_activated`) through it: a harness for one would.
-  - *The row's own `↻` (Opus R2 #1):* "It's a ↻ character from the font, one space after the name, so it reads as part of the name or as a typo. … Remove it from the title; the menu's ✓ already shows the setting. If the row must show it too: draw a 10pt loop icon in Olo's style; put it in the trailing slot, 4pt left of "Done", in the secondary-text role … Also check whether "Done" is the right word for an agent that will keep going."
-  - ~~*Agent rows' icons and status badges (Opus R2 #3, Neon look R2 #5):*~~ **Done (2026-11-29, Wave 2A's rows).** "Give every agent row a 16pt Olo-style agent icon, in the same box and with the same centring as the monitor icons. Show the state as a 6pt badge at the icon's top-right"; "Done rows (Unit Tests) show nothing. That leaves a hole in the icon column and a └ pointing at empty space"; "Align the vertical center of the spinner and orange `!` badge with the title text's cap-height center and the disclosure triangle."
-  - *One naming scheme for the Stop items (Opus R2 #4, Neon look R2 #4):* "the row itself is "Agent"; its descendants are "N Subagents"; "and", not "&"; "…" on every item that confirms, at least every multi-agent stop and every force action"; "olo-rex has 2 children but 3 descendants. The count should be the number of agents that will actually stop." (Done in the landing pass: "Stop 1 Subagent…" for one.)
-  - *The light menu over the sidebar (`crates/kit`, Opus R2 #5):* "The menu has the same pale blue-grey fill as the sidebar, a single 1pt mid-grey edge and no visible bevel. … a 1pt outer frame in the window-frame (dark shadow) role; a 1pt white inner highlight on the top and left edges, and a 1pt inner shade on the bottom and right; a fill one step lighter than the panel."
-  - *A collapsed parent's mark (Opus R2 #6):* "When olo-rex is collapsed, its running spinner becomes the orange "!" of its waiting grandchild. … Use the leading slot for the row's own state: keep the spinner. Put the child's status only in the trailing slot."
-  - *Labels (Opus R2 #9):* "Auto Approve" → "Auto-Approve"; "Optional: "Show Transcript / ✓ Show Terminal" is a single choice that reads like two separate on/off items. "View as Transcript / View as Terminal" makes the either-or clear." (Done in the landing pass: the fold named for what folds, "Collapse Screens", or "Collapse" for both.)
-  - *The kit's menus, again (`crates/kit`, Neon look R2 #1, #2, #3):* "Shift menu item text baselines upward by about 1.5–2px (at 1x) so the text sits visually centered inside the hover highlight bar"; "Center `✓` vertically against the label's cap height … and center it horizontally within the check column"; "Inset separators inside the 1px inner bevel so the raised frame stays unbroken around all four sides, and pixel-snap each separator's Y position and dark/light pair to device pixels"; to check: "whether the blue hover bar is supposed to paint over the menu's left and right 1px inner bevels", the disabled item's contrast in dark at 1×.
-  - *Pictures not yet taken (Opus R2 #10):* "hover on an unchecked item; hover on a Stop item; the pointer over the disabled "Open in Tracker", which should show no highlight"; and the new states at 1.25×, 1.75× and 2×.
-- **Rex & Terminal `Cmd+T` non-critical follow-ups (Round 2 code review `astra-a5f6cd2652`, 2026-11-28; reviewer's words):**
-  - *Rex pre-create input buffering (Astra #1):* "Record the pending input destination in the initiating workspace when Cmd+T is accepted. Bind subsequent user input to the returned block once it is ready, and discard that input with feedback if creation fails."
+- **Rex and Agent Screens in small tiles** (November 29 review,
+  `rr3-tiles`, 2560 × 1600 and 2208 × 1600 at 2×).
+  - **History in a 2208-pixel vertical third.** Check the long second
+    detail line (“→ started, pid 3…”). Decide whether the filter
+    menus should keep their natural widths when they wrap. The Kit
+    currently aligns the right edges of the rows.
+  - **Host list in a horizontal third.** Check the last visible
+    icon and label when the list stops partway through the api-prod
+    row. Scrolling already reaches the hosts below it.
+  - **Node in a short pane.** In the original picture the cursor
+    was above an empty row and the last line of output was gone.
+    Measure the usable rows after padding in the 39-point pane.
+    A private terminal replay at 56, 46 and 73 columns kept
+    `Listening: http://localhost:3000` above the cursor in two rows.
+    Check the actual tile before changing how the terminal reflows.
+- **Rex Activity and Tracker checks from the November 28 reviews**
+  (`astra-5f86c5f21e`, `astra-aac5eb42ed`, `agyrev-2c72b828ca`).
+  - With two identically named hosts and a remote named Local,
+    follow a row through Tracker's `stat`, `open_folder`, `list` and
+    child path calls. Verify that every call goes to the selected
+    host. The browser and the Rex authority now distinguish them.
+  - Drive window activation, scale and size changes under a Rex
+    overlay. Check that the hidden terminal cannot claim the pane
+    and that the visible terminal claims it when the overlay closes.
+  - Compare the left edges of zsh and node and the vertical center
+    of each pane header icon. Check the port number in the dark look.
+  - Review the space beneath letters with descenders in a menu,
+    especially above a separator (Neon, first look).
+  - Review the menu text baseline against the selection and check
+    disabled text in the dark look at 1× (Neon, second look).
+  - At 1.25×, 1.75× and 2×, check hover on an unchecked item
+    and a Stop item. A disabled Open in Tracker must stay unlit.
 - **Screenshot files opened by another program (P3).** An external
   Open handler or an app receiving a URI through paste or drag can
   read a replacement at the same path. Decide how a recipient can
@@ -24008,43 +22889,27 @@ spaces when another filter changes. Four tests, each failing on main
   - Opus visual #15: "History rows repeat one app icon and show no picture. In screenshot and recording rows, put a 32×20pt thumbnail in the icon column (a 16:10 slot with the picture fitted inside and a 1pt frame), and move the text column right to clear it. Keep app icons for other apps' rows."
   - Opus visual #17 (before this change): "Text used as buttons, in two colours: 'Mark All Read' (grey text in the Unread band) and 'Cleared (0)' (blue text in the status bar). Olo's controls are bevelled buttons and menus; these are web links, and they don't even share a colour role. Move them to Edit ▸ Mark All Read and View ▸ Show Cleared, or make them small bevelled buttons." (With nothing cleared the link is gone now; the kit's `LinkButton` drawn disabled is still a link's blue.)
   - Opus visual #10: "Three button heights for the same actions: toast 19.5pt; Cards 19pt; History row and 'Clear All' 23.5pt. Use one height everywhere: the house 23pt." (Toast and cards keep `Button::small`, the same height in both; a toast of regular buttons doesn't fit two of Screenshot's.)
-- **Update 11 `agentd` non-critical follow-ups (Round 2/3 code reviews `astra-03bf4977fe`, `astra-1579848924` & `agyrev-e8cd352778`, 2026-11-28; reviewers' words):**
-  - "Require a positive receipt from a daemon implementing durable adoption before the helper prints the success phrase, including for duplicates" (protocol v2 `adopt` receipt handshake against legacy pre-Update-11 incumbents, Astra #2).
-  - "Require a checked PID and evidence of a common PID namespace, or obtain the verified foreground cwd from Rex" (cross-PID-namespace pathless trust when Rex runs in a different PID namespace from `agentd`, Astra Add'l #2).
-  - "Drain admitted mutations to a safe point on every shutdown reason, or persist enough of each in-flight operation to finish or roll it back" (persistent in-flight start journal beyond the 65 s `SIGTERM` drain budget, Astra #12).
-  - ~~*Standing-prompt watch socket-drop receipt & Round 3 follow-ups*~~ Done in Wave 1D (`CAP_RECEIPT`/`CAP_STANDING`, `pending_receipts` + `ack TOKEN` held until `write_now()` finishes, `PendingToolInfo::id`, persisted `SubagentRegistry::boxes`, transcript question summary, isolated `Request::watcher` for `turn_end`).
-  - *Wave 1D (`rex-agentd-backend`) Round 3 deferrals & non-critical residuals (`astra-ed5785bf17`, `agyrev-8db80ec720`, 2026-11-29):*
-    - *Desktop end-to-end receipt ACK (Astra R3 #7, Wave 2A):* the host proxy acks once its stdout pipe takes the reply; an SSH drop while buffered on the host can lose a standing delivery already marked seen. Have the desktop (`apps/rex/src/hub.rs`) ack its parsed reply, or keep proxy deliveries replayable until a later request confirms them.
-    - *Backward cursor movement during approve arrows (Astra R3 #31):* if a person moves the selection mark backward between arrows before the service samples the forward step, the next arrow moves their selection; waiting for positive movement before each arrow breaks CLIs that coalesce redraws and needs a per-CLI policy decision.
-    - *Minor residuals left stated:* `context` check-to-`rmdir` window / reused inode (no `rmdir`-by-identity on Linux); a forwarded agent channel or QUIC `Down` marker created in the instant between `on_network_change`'s two steps (`Down` is untagged so QUIC retries immediately); Carry no longer follows symlinks out of carried roots (a whole symlinked root still works); pre-existing load flake in `ssh::round3_mock_server_tests::final_f9_f10_f11_f15_public_pty_and_bounded_stderr` (`crates/rex/src/ssh.rs:5630`, first poll came back ready under 32-binary parallel load, passes 5/5 alone).
-    - *Jato stale test binary investigation (`~/src/jato`):* swapping a source file, running `jato test`, and restoring the original source caused a subsequent `jato` run to touch Cargo fingerprint files forward and serve the stale `olo-agent-context` test binary until `touch` + `JATO_WHOLE_BUILDS=0` forced a rebuild.
-  - Lead-deferred architectural items from Round 2 (A19/A20/A33): move `events.jsonl` journal I/O off the single-thread Tokio runtime, add durable journal write-failure escalation, and bound/backoff repeated startup-save recovery loops.
-- **Rex minded-subagent notifications non-critical follow-ups (Round 2 reviews `astra-51c1ceff75`, `opus-look`, `agy-look`, 2026-11-28; reviewers' words):**
-  - *Shared-minder escalation forwarding (Astra R2 #3):* backend done in Wave 1D (`wire::Told::Escalation`, `olo-rex-link agent follow --escalations` / `CAP_ESCALATION`); desktop UI display in `apps/rex` left for Wave 2A (`rex-ui-screens`).
-  - *Pre-existing Preferences / kit visual polish (Opus R2 #2–#6, Neon-look R2 #2–#3):* (1) Disabled `CheckBox` contrast in dark mode and 1× light mode ("Draw the disabled checkbox frame in the disabled-text colour … In dark, move the disabled-text role one more step toward the panel colour so it's clearly below the secondary-text role, as it already is in light"; Neon-look: "Match the disabled checkbox text contrast to the window's disabled button text (`Use Default`, `Defaults`, `Revert`)"). (2) Two different reset idioms in neighbouring boxes (`Use Default` button in `Keep It Going` vs. frame `Reset` link in `Notifications`; aligning `Reset`'s right ink edge by ~1 pt). (3) Narrow editable `TextField` draws a trailing `…` ellipsis instead of clipping at the inner right padding (`rex-narrow-*-2x.png`). (4) Narrow `General` tab pane right gutter slightly wider than left gutter (`rex-narrow-*-2x.png`).
-- **Rex's Host window and its confirmations, as two reviewers saw them
-  beside the limits tweak** (2026-11-27; there before it; their words).
-  Opus: "All three confirmations: the 30 pt alert stripe is empty. The
-  content is indented 32 pt past it, as if for an icon that isn't
-  drawn, and the bare stripe then runs down 250–320 pt of empty pane.
-  Either draw the 32 pt alert icon straddling the stripe's right edge,
-  with its top on the title's cap height as a BeOS alert does, or
-  remove the stripe"; "Header, every picture: a blank 44 pt slot.
-  'dev-box' and its status line start at 60 pt, but the line under them
-  starts at 16 pt … Put the 32 pt host icon there, or move the name and
-  status to 16 pt"; "confirm-limits table: weak group headings … the
-  same weight and colour as the rows, and while scrolling they're the
-  only landmarks … Set headings semibold in the primary text colour …
-  Give SSH a child row with its key … Set 'open files' as its real key,
-  in mono"; "Default-button ring (Apply, Put Back): it overhangs the
-  well's right edge by 3 pt"; "'Kernel limits · 4 of 7 settings to
-  change' is the only 'x of y' status"; "Brush shell goes from 'not
-  installed' to 'applied'. Say 'installed'"; and "Amber vs green is
-  distinguished by hue alone, on an 8 pt dot … Draw both amber states
-  as a ring: 8 pt outer, 2 pt amber stroke, hollow centre" (the kit's
-  `Light::Waiting`, wherever it is used). Gemini: buttons and links end
-  in three full stops beside typographic apostrophes ("check whether
-  `...` is the intended … convention or should be `…`").
+- **Agents service follow-ups from the Update 11 reviews.**
+  - If the Rex connection closes during a start, both replies
+    disappear or an older server never answers, the agents service
+    can still lack the tab and pane IDs. Recovery needs proof from
+    Rex that this start opened that tab. A label alone is not proof.
+  - Decide how to handle a person moving the selection back between
+    approval arrows on a CLI that combines redraws.
+  - Check directory replacement between the context cleanup check and
+    `rmdir`, and a new forwarded channel or QUIC disconnect arriving
+    during a network change.
+  - Recheck the SSH test that assumes the first poll of a PTY open is
+    pending under load (`final_f9_f10_f11_f15_public_pty_and_bounded_stderr`).
+    Keep the Jato stale test binary report with the Jato maintainer.
+- **Preferences controls and text in small windows** (November 28
+  Rex review, `opus-look` and `agy-look`).
+  - Review the 1× light-mode contrast of disabled checkboxes,
+    the two reset controls in Keep It Going and Notifications, and
+    the extra space on the right of a narrow General page. Decide
+    whether an idle text field should shorten a long value with
+    an ellipsis. While someone edits it, the field scrolls with
+    the caret.
 - **Left by the Clear All button's code review** (Astra 6.2,
   `/var/tmp/olo-reviews/astra-caa7a86644/astra-review.md`: its 27 were
   each answered with a test in the change; not confirmed by a further
@@ -24057,147 +22922,14 @@ spaces when another filter changes. Four tests, each failing on main
   The bell counts unread notifications. The Inbox also counts items
   that still need an answer in an app.
 
-- **Left by the confirming code review of the Antigravity readers**
-  (Astra 6.2, 2026-11-27, `/var/tmp/olo-reviews/astra-1f36a75310/
-  astra-review.md`, 12 findings, "hold the release"; fixed after it,
-  with no further review: its 1, 3, 4, 5, 6, 7, 8, 9, 10, 12; its
-  words for the rest):
-  - 2 (of every agent's field, from before this work): "In a tab where
-    Keep It Going has its hourly send available and Auto Approve is
-    off, type [a draft] between the two real rules and leave it for the
-    two-minute quiet interval … `at_prompt` accepts every one-line `> …`
-    field between rules. Both apps write `Please continue` at the
-    cursor and then Return, submitting the combined text. Give
-    automatic typing its own empty-field check that accepts agy's blank
-    field and its mode placeholders."
-  - 11: "During generation, enter `> Draft for later`, a continuation
-    of twenty `─` characters, and another text row … `doing_line` still
-    uses the last two rows with at least twenty dashes … Its last line
-    above them is `> Draft for later`, which `status` and `list` can
-    display as what the agent is doing. Pass the recognized upper edge
-    to the agy summary reader."
-- **Left by the code review of "Antigravity signing in is not a turn"**
-  (Astra 6.2, 2026-11-27, `/var/tmp/olo-reviews/astra-7b8cd76428/
-  astra-review.md`, 10 findings; fixed: its 1, 2, 3, 4's field marks,
-  5, 6's "Designing interfaces", 8's queue hint, 9, 10; its words for
-  the rest):
-  - 4, the rest: "It also returns idle when a short pane shows only
-    the lower rule and `esc to cancel`, or when a two- or three-column
-    pane cannot show four consecutive dashes. Rex reads 16 physical
-    rows for its activity fallback, Terminal 30."
-  - 6, the rest: "If a fresh start stalls on the captured auth frame,
-    every reading yields `Working/starting`. The start prompt's
-    120-second expiry is checked on a rest. A working reading arms no
-    rest confirmation, and a default `run` renews its watch every 90
-    seconds indefinitely … arm one deadline on entry to the splash. If
-    it is still blocked at expiry, surface the auth question with the
-    tab available." (An empty screen is "starting" without an end in
-    the same way, from before this.)
-  - 7: "Given the physical rows `⣷  Signing` and `in...`, neither row
-    satisfies the predicate. If OSC auth stays blocked for the
-    confirmation interval, `run` exits 3 during automatic sign-in."
-  - 8, the rest: "Put four checklist rows between the spinner and the
-    upper rule, followed by the one-line field and lower rule. With the
-    footer absent, the spinner is … fifth above the field, which this
-    commit misses. agy can show up to seven checklist steps."
-- **Left by the confirming code review of the feedback-draft box and of
-  "why a turn failed"** (Astra 6.2, 2026-11-27, `/var/tmp/olo-reviews/
-  astra-296aa23a9d/astra-review.md`, 19 findings, "hold the release";
-  fixed after it, with no further review: its 1, 3, 9's failed check,
-  11, 12, 13, 15, 16, 17; its words for the rest):
-  - 2: "On a tall Claude screen, put the single-line legend above the
-    opening rule and `❯`, with exactly 30 rows below the legend … Rex
-    and Terminal pass only those 30 rows to `at_prompt`. Both see an
-    idle field. Keep It Going writes a message beginning with `2`
-    directly to the draft. At 40 rows below the legend, the service's
-    own reader misses it."
-  - 4: "The last reason check reads a clear field, then awaits the
-    terminal's paste mode. If the draft opens during that call and
-    bracketed paste is off, the first byte of `2 checks remain` is
-    written to it … Rex and Terminal each send their Keep It Going
-    Return after 150 ms without reading again."
-  - 5: "Let an answer quote the legend on its own unbulleted line,
-    followed by a `╭`-headed example box, more prose, and finally the
-    real idle field. The reader treats any `╭` line as the field. It
-    also accepts any line containing twenty `─` characters … every
-    ordinary send is refused."
-  - 6: "A project launcher started with `--command` can exec Claude
-    and show the exact tested draft. The registry still says `Command`,
-    so `send` skips the guard."
-  - 7: "A successful `format` reply missing `content` becomes an empty
-    screen. With a chunked reply, eight nonfinal chunks also produce
-    `Ok` … `look(true)` marks either result live."
-  - 8: "Add the recognized draft to the existing Claude fixture with a
-    finished turn and one background shell. The pane still reports
-    `Working` … Now `at_prompt` is false, so the service reports
-    `Working`, suppresses a transcript error, and a watch for
-    completion or failure can time out while the draft stays up … Keep
-    the input veto and use a separate test for whether" the field is
-    there.
-  - 9, the rest: "After `list` sees an error, let the child start
-    working before `status`. If that screen read fails, `status` can
-    reuse the old error. The subsequent `send` can read the working
-    screen successfully and still type."
-  - 10: "Without a readable rollout, `■ Conversation interrupted` still
-    becomes a screen error and bulk can resume the stopped turn …
-    start a new turn by hand after an abort. If the screen already
-    shows a genuine `■ unexpected status 503` while the file still
-    ends in the prior" abort, it is hidden.
-  - 14: "Start with a confirmed idle child and a visible draft. The
-    early `0` return omits the usual event-deduplication reset. On
-    dismissal the raw state is still idle and its dedupe key is still
-    empty, so a watch from the send cursor can time out."
-  - 18: "A healthy Claude can be bulk-retried after answering `❯ Ask
-    the maintainer`. With the preceding turn's 401 still visible, the
-    strict reader exempts all messages beginning with `ask ` as
-    placeholders … With a bare transcript error, place the current 529
-    above `❯ next question` in the editable field. Both screen readers
-    stop at that unsent text, losing the 529."
-  - 19: "A minder has a bare transcript `API Error` and a current 529
-    found only by the fallback. Its recorded event gets the 529, but
-    each worker's escalation uses the copy made before the fallback.
-    Rex followers also receive the old screen summary."
-- **Left by the code review of the feedback-draft box and of "why a turn
-  failed"** (Astra 6.2, 2026-11-27, `/var/tmp/olo-reviews/
-  astra-76c32cf0da/astra-review.md`, 20 findings, "hold both"; fixed:
-  its 1, 2, 3, 5, 6, 7, 9, 10's check, 11, 13, 14, 15, 16, 17's first
-  half, 18, 19, 20; its words for the rest):
-  - 4: "Even a successful read covers only the start of the request.
-    If the draft appears between two requested keys, the second key
-    still goes through. The paste verifier can also see the draft over
-    text still in the field and generate its own retry Return."
-  - 8: "Leave a draft open through a service restart. Each new `Live`
-    starts with `draft_told = false` and records another escalation …
-    Conversely, dismiss a draft, let `status` observe the clear field,
-    and show another before the debounced watcher reads the clear
-    frame. Only `transition` updates the flag, so the second showing
-    gets no event."
-  - 10, what is left: "Make the service condition the write on the
-    same child, owner and still-current failed turn. Reserve that
-    failure once" (two askings at once can both tell one child).
-  - 12: "A new helper can bulk-send through a service with no draft
-    protection … the desktop bridge's `agent request` entry point
-    forwards `--all-errored` untouched and even the new service rejects
-    it as an unknown send option. Give bulk recovery a service
-    operation."
-  - 17, its second half: "a Codex `task_failed` record without a
-    message yields `transcript_state=error` and no error string. An
-    idle screen then stays idle, so the fallback and the bulk retry
-    both miss it. A program-status error carrying its own 401 message
-    is also lost when a nonempty screen footer already supplied
-    `cls.summary`."
-  - And of the box itself: it is read from the words another lead
-    quoted; "a legend rendered across two rows also fails the one-line
-    match". To check against a capture of the real box.
-
-- **Rex `files_sock` / `russh` non-critical follow-ups (`astra-fb9dc7fe83` & `astra-27ff885900`, 2026-11-27/28; reviewer's words / Lead-deferred):**
-  - "Close an abandoned open when confirmation arrives" (`vendor/russh/src/client/encrypted.rs:503` channel open leak on cancellation before confirmation; defer until Agent Screens `vendor/russh` lands — pre-`exec` `CloseWhenLetGo` guard arming in `crates/rex/src/ssh.rs` is already done).
-  - "Record the capability per target build and use it on both paths" (`apps/rex/build.rs` global `OLO_REX_LINK_SYNC` vs per-target `fs`/`sync` capability).
-  - Non-UTF-8 remote filenames in `fs list` / `stat` / Tracker `RexPath` (`astra-27ff885900` #8): carry raw/encoded remote entry names instead of lossy UTF-8 so non-UTF-8 entries cannot collide or point at another file.
-  - Lexical `..` normalization in `fs_op::try_resolve_path` vs kernel `..` symlink traversal in `rex-link/src/sync.rs` (`astra-27ff885900` #10): align both paths when traversing `..` through a symlinked directory.
-  - Non-blocking Unix socket `connect()` with bounded timeout in Tracker (`astra-27ff885900` #26): avoid blocking a worker thread if Rex's accept queue stalls.
-  - Rolling-upgrade capability negotiation for `fs rename --default-mode` (`astra-27ff885900` #29): advertise/check `--default-mode` support explicitly when talking to older remote `olo-rex-link` binaries.
-  - Per-entry verified remote removal manifest for cross-filesystem remote directory moves (currently cross-fs remote folder moves copy safely and leave the remote source directory untouched rather than recursively deleting from root-only metadata).
+- **A blank agent screen can stay at “starting” after the startup
+  deadline.** Decide how to report a tab that never draws anything
+  while leaving it available for inspection. A visible Antigravity
+  sign-in screen already has a deadline.
+- **Check Claude Code's feedback draft against a real capture.**
+  The private examples cover wrapped keys, tall panes and quoted
+  legends. Compare the actual box with those examples when a capture
+  is available.
 
 - **Rex server limits (the Host window's tweak): left by its reviews**
   (2026-11-27).
@@ -24252,425 +22984,42 @@ spaces when another filter changes. Four tests, each failing on main
     to make them wait on what they wait for.
 
 
-- **Agent Screens for a host's screens: what is next, and what its
-  reviews left** (Ben, 2026-11-27; HACKING, "A screen's pane, and a
-  host's screens served live"; the design and the builders' reports are
-  under `/var/tmp/olo-agents/screens/` and `/var/tmp/olo-agents/
-  hostside/` while it is built).
-  - **Where it stood when the work was paused (2026-11-27, 19:50 UTC,
-    Ben's word; nothing of it is committed):** four builders' work is in
-    the shared working tree, each in its own crates, built and tested by
-    its builder and each past its two code reviews. Every confirming
-    review said hold, and each builder was given, or is owed, one final
-    pass of what its review still held (no further review: the lead
-    checks each fix against the code and its test, then commits all
-    four together, since they build against each other):
-    - the transport (`crates/rex`, `vendor/russh`): Rex's client end
-      for screen streams, a stream kind of its own over QUIC with SSH
-      as the fallback. Review `/var/tmp/olo-reviews/astra-4de487fb70`;
-      final pass `/var/tmp/olo-hs/screens/BRIEF-step2-final.md`, in
-      hand when paused;
-    - the helper (`crates/rex-link`: `screens.rs`, `screen_follow.rs`,
-      `screen_wire.rs`, `quic.rs`): follow, the streams, and Stop,
-      Delete and Clear that name the screen they were decided for.
-      Review `/var/tmp/olo-reviews/astra-86ddc6f50f` ("Hold the guarded
-      lifecycle commands"), **not yet read against the code nor made
-      into a final pass**;
-    - Rex's side (`apps/rex`: `screens_sock.rs`, the hub): follows each
-      host's screens and serves them on a socket of its own. Review
-      `/var/tmp/olo-reviews/astra-c8fba69203`; final pass
-      `/var/tmp/olo-hs/screens/BRIEF-step5-final.md`, in hand when
-      paused;
-    - Agent Screens and the pane (`apps/screen`, `crates/screen-pane`,
-      the kit's `style::fit_middle`): the sidebar by host, a host's
-      screen in the pane. Review `/var/tmp/olo-reviews/
-      astra-8672db4c2c`; three rounds of looks, the last confirming all
-      thirteen decisions (`/var/tmp/olo-agents/screens/shots6-final/
-      opus-look.md`, `agy-look.md`); final pass `/var/tmp/olo-hs/
-      screens/BRIEF-step6-final.md` (five things in the pictures,
-      thirteen in the code), in hand when paused.
-    Each final brief ends in a list headed "Left": those findings are
-    for this file, in the reviews' words, when the work is committed.
-  - Then, not started: Rex's Activity rows for screens under the agent
-    that controls them, and the pane in Rex (the brief is written:
-    `/var/tmp/olo-hs/screens/BRIEF-step7.md`; it has the minder row's
-    "Stop Minder…" words too); passwords for a host's screen last, and
-    Ben's to decide first (to show them, sealed copies of a host's
-    passwords would be kept on another machine's disk).
-  - Left by the last round of looks at the app (2026-11-27), in the
-    reviewers' words, not in this change. Opus 5.5: "Hosts that share a
-    domain lose the part that tells them apart when cut
-    (staging-…nternal, build-u…ternal). Drop the shared '.internal' in
-    the sidebar and keep the full name in the header"; "A running
-    screen with no actions has an empty age slot … In a column of ages
-    it looks like a missing value"; "Once hosts exist, the sidebar's
-    'New Screen…' doesn't say where it will start the screen. Make it
-    follow the selected host, as the pane's button does"; "The no-hosts
-    sidebar and the hosts sidebar look like two different designs: no
-    hosts: RUNNING and STOPPED sections with icons, about 30 pt
-    narrower; hosts: groups with dots. The switch when the first host
-    connects is abrupt"; "The host's well repeats the sidebar's rows
-    word for word. Give each row something the sidebar can't show, such
-    as the latest action or the size"; from the round before, "a tile
-    with no sidebar has no way to another screen" and thumbnails of a
-    host's screens. Gemini 4 Neon: "In the pre-existing `no-hosts`
-    sidebar … stopped screen `design-pass` under `STOPPED` still uses
-    primary text ink rather than stepping down to secondary ink as
-    stopped screens do in the host-grouped sidebar."
-  - Left to the compositor by the review of the whole (Astra 6.2,
-    `/var/tmp/olo-reviews/astra-67622ee483/astra-review.md`): its 15,
-    "The helper asks the compositor for a full RGBA capture in the
-    runtime directory, then validates the written file. Opening a legal
-    7680 × 4320 s[creen] …": a capture's budget in app_server itself;
-    its 51, "An observer misses pointer-only changes made by another
-    client": an event for the pointer's place on a headless screen.
-    (Its 8, keys left down by a controller that was killed, is done:
-    `Request::OwnInput`.)
-  - Small: `olo-screen stop NAME --expected-started` taken by
-    `olo-screen` itself (the helper checks the generation and lets go
-    of its lock before it asks: a moment between); `--part` in
-    `olo-screen`'s usage.
-  - The reviews' own leftovers are answered finding by finding in
-    `report-review2.md` (the pane's 61) and `report-screens-review2.md`
-    (the host's): what each says is not done is to be read there before
-    the steps above are called finished.
+- **Agent work that can escape a status check.** The review of the
+  missed shell and the working Codex (Astra 6.2, 2026-11-27,
+  `astra-acd8dc5c6d`) left these cases to check.
+  - **4.** A shell can escape both reads of the kernel's list of
+    children if a different sibling exits during each read. When an
+    empty result decides that a turn has ended, check it against fresh
+    parent PIDs or the CLI's own task list.
+  - **8.** Decide whether `olo agent run` should close the tab when a
+    model turn ends with `waiting_on: own_run`. A build that Claude
+    promised to check later can still be running. Document the rule
+    in the bridge skill.
+  - **16.** Without a program status report, Rex Activity reads the
+    last 16 rows and Terminal reads 30. Check a Codex status line
+    above those rows, one split across rows and an answer that is
+    still streaming with a prompt on screen. An older Codex can also
+    look busy after a killed turn if its file still says `working`
+    and the goal clock keeps redrawing.
+- **Minder recovery and compatibility.** Follow up on
+  `astra-f26f167d2d` and `astra-1e7b7e0aeb`.
+  - Check the minder Stop labels and the listed workers in the
+    Activity demo at each scale.
 
-- **Left by the confirming review of the Codex fix** (Astra 6.2,
-  2026-11-27, `/var/tmp/olo-reviews/astra-0123b09798/astra-review.md`,
-  16 findings and five on cost and tests; fixed after it, with no
-  further review: its 2, 4, 5, 6, 8, 9's first half, 10, 12, 15, 16,
-  the blocking stat and the test's folder; its words for the rest):
-  - 1: "A queued turn can replace the answer that `run` requested …
-    The queued turn … started 61 ms later … The new file reader selects
-    the latest start and completion, and the final event still carries
-    the original `answers` cursor … Bind the given prompt to the first
-    new rollout `turn_id` and deliver that ID's
-    `task_complete.last_agent_message` even if a later turn has
-    started."
-  - 3 (a Codex that says nothing of itself, by its file): "The agent
-    writes its first commentary, loses its status row while streaming,
-    then receives no next chunk and writes no bytes for eleven seconds.
-    The next check drops the hold … Conversely … let an idle footer
-    redraw once per second. Every redraw extends the hold."
-  - 7: "The Claude and Codex readers seek to the last 512 KiB … a large
-    completed tool result followed by commentary can displace the
-    start, user input and function call … On resume the reverse happens
-    when the tail contains A's completion but its start has fallen
-    out."
-  - 9, its second half: "A long-lived launcher can keep a named Working
-    record while Codex's own record says Done. The highest-ranked record
-    wins. Even an unrelated Idle record disables the rollout fallback
-    for a nonreporting Codex."
-  - 10, its second half: "streamed prose beginning `• API Error:
-    investigating the retry` on the investigator's statusless screen
-    can hold long enough to be classified Error before OSC Working is
-    consulted."
-  - 11: "Run `watch NAME --on done` without a cursor during the
-    pre-prompt rest of a resumed child … It finds the previous Done in
-    the file and synthesizes an event without consulting `live.expects`
-    or `rest_now` … A minder similarly accepts its last unread Done as
-    still standing … Followers can also receive raw Done before
-    confirmation because only raw Idle is withheld."
-  - 13: "During a file-confirmed no-OSC turn, `send --enter --wait` can
-    install a fresh expectation because `began_turn` tests only
-    `before.cls.state` … A turn begun by typing directly in the tab can
-    also be invisible to `watch --since`."
-  - 14: "Two Codex tabs share a checkout. While A's own rollout is
-    unavailable, the resolver accepts the first unclaimed loaded thread
-    in that directory … If B keeps writing an open turn, its mtime
-    sustains A's hold."
-  - Cost: "The half-second retry repeatedly inspects the whole child
-    and the account's rollout directories … Observe the known rollout's
-    writes, keep one timer per deadline, and update state age only on
-    an effective transition" (the same of the new look each second at
-    a rest kept back: an inotify watch on the one file would be the
-    thing); "Repeated identical screens can prevent the first file
-    confirmation … let the terminal repaint its idle-looking screen
-    every 180 ms … Each repaint … increments `check_gen` before the
-    preceding 250 ms confirmation wakes."
-  - The investigator's live tests: "Both sends discard their exit
-    status. A failed paste or Tab leaves a perfectly ordinary running
-    command that passes both Working assertions … The kill case waits
-    only for a path, then accepts Error or Exited after a fixed 2.5 s
-    wait."
-  - Of the first review's, still partly open by its count: its 3 (done
-    since: a giving's own number), its 4 ("a different short-lived
-    sibling can exit during each read of `children`").
 
-- **Left by the code review of the missed shell and the working Codex**
-  (Astra 6.2, 2026-11-27, `/var/tmp/olo-reviews/astra-acd8dc5c6d/
-  astra-review.md`, 29 findings; fixed at once: its 1, 2, 3, 5's race,
-  7, 15, 18, 19, 21, 27, 28, 29, and 4 by reading twice; its words for
-  the rest):
-  - 4, what is left: "A second read of the same racing interface cannot
-    guarantee completeness … verify that negative with a fresh
-    stat/PPID scan when the result decides completion, or use
-    authoritative task information from the CLI."
-  - 5: "Executable equality also fails in the opposite direction for a
-    stable Node launcher and Node CLI with distinct script arguments.
-    Both can match `agent_of` and use the same Node binary, leaving the
-    launcher selected and its grandchild Bash invisible for the entire
-    session."
-  - 6: "Let an agy worker run another agy as part of a CLI test, with
-    the same binary and home. The outer PID wins selection, but both
-    PIDs go to session discovery. The inner agy's newer presence lock
-    wins … Pass only the selected agent and its verified launcher
-    ancestors to session discovery."
-  - 8: "Claude ends its model turn with 'I will check when the build
-    finishes'. Even a perfect inspection yields `done` and `waiting_on:
-    own_run`. The watch event omits the latter, `turn_end` accepts the
-    rest, and `run` … stops the tab." (`olo agent run` and an agent's
-    own run that outlives its turn: to decide, then to say in the
-    skill.)
-  - 9: "With no status reader, a turn can start and finish inside the
-    120 ms output debounce. Suppose the first rest confirmation reads
-    the transcript before the CLI flushes the closing record, and the
-    flush produces no further terminal output. Nothing wakes the
-    watcher for that file change." (For Codex the file is now read
-    again each half second while it says a turn is on; the others
-    not.)
-  - 10: "Its pre-turn rest, with last message `OK`, is logged while the
-    expectation stays pending. The child takes it up late, then
-    finishes with `OK` again … the event log independently deduplicates
-    on child, state and message hash … The second completion has a new
-    `answers` value but is discarded."
-  - 11: "An exited agy record can live for days. If its old PID now
-    belongs to agy B, another `stop A` starts by asking for A's status.
-    Inspection uses A's `last_pid` on the live process table, finds B's
-    conversation lock … For exited entries, read only the recorded
-    session and transcript."
-  - Findings 12, 13, 17 and 20 concerned the retired launcher. Its
-    fallback could resume a worker in a different checkout and its
-    status refresh could overwrite a concurrent stop.
-  - 14: "Locate agent P, then let it exit while later items in the
-    batch are inspected. Phase two still reports `alive: true`. If P
-    has been reused, its replacement's descendants can be attached to
-    the old transcript … Retain the process start ticks with the PID."
-  - 16: "Rex Activity supplies exactly 16 rows. It can display Idle and
-    can override a Working activity record through `turn_is_over`.
-    Terminal's equivalent limit is 30 rows. A status line split across
-    physical rows can also lose the single-line marker." (And Rex has
-    no conversation file to ask while a Codex's answer streams.)
-  - 22, 23 (`tools/publish-release.sh`): "Two background releases can
-    publish files from the wrong commit … Serialize publishers sharing
-    the release workspace"; "Suppose `$WORK/src` is an existing linked
-    worktree of clone A. Invoke the release from clone B … Resolve the
-    common directory with `git -C \"$ROOT\"` after `checkout-at`
-    returns … An apostrophe in the main checkout's path currently
-    breaks the newly added single-quoted `safe.directory` command."
-  - 24, 25 (the missed shell's test): "With the kernel children
-    interface unavailable … Teardown instead skips the background tree,
-    kills the outer script and leaves Bash and its sleep running";
-    "The hook waits for Bash to exec *and* appends the closing message
-    before returning. Move the shell lookup immediately after the hook
-    and immediately before `inspect_claude_transcript`. The test still
-    sees both results."
-  - 26: "On a kernel without `CONFIG_PROC_CHILDREN`, a batch of 30
-    agents reads at most two global tables but constructs PID/PPID
-    indexes over the host up to 60 times."
-  - And of the turn-on rule itself, mine: an older Codex (one that
-    gives no word of its own) with a goal's clock on its screen at rest
-    and a rollout left at "working" by a killed turn would read as at
-    work for as long as that clock ticks.
-  - From the second investigator's answer (the real Codex 0.172,
-    `/var/tmp/olo-hs/bug-codex/answer.md`), not done: "`parse_api_error`
-    matches Codex's `■ Conversation interrupted - use /feedback if
-    something went wrong` on user Esc interrupts (`turn_aborted`) and
-    resume-after-kill, reporting `state: "error"` (`aborted: false`)
-    instead of letting `tx_state == "aborted"` produce `Idle (aborted:
-    true)`". And Rex's own reading of a pane (`apps/rex/src/hub.rs`,
-    `turn_is_over`; `apps/terminal`) still lets a prompt on the screen
-    overrule Codex's own "working".
-- **Minders, after their two code reviews** (Astra 6.2, 2026-11-27:
-  `/var/tmp/olo-reviews/astra-f26f167d2d/` and its confirming
-  `astra-1e7b7e0aeb/astra-review.md`; what touched a lead's agents was
-  fixed in three passes, each with a test; left, in the reviewer's
-  words):
-  - **In Rex, a minder's row says "Stop Subagent" and "Stop Subagent &
-    Children"**: its own words ("Stop Minder", "Stop Minder & Its
-    Agents") wait for a minder with agents in the demo
-    (`apps/rex/src/hub.rs`), pictures at every scale and both
-    reviewers' look. And of the filtered list: "Filtering only for the
-    first minder can instead leave all of its own workers running"
-    (fixed: by who minds each) but "even without a filter, an unminded
-    grandchild can become a direct child of the minder when its parent
-    exits".
-  - "A request can arrive before its caller is registered … a new
-    minder's first watch can take the ordinary watch path, which
-    filters out its roster additions and its worker's approvals."
-  - "If the lead detaches a worker after the text is pasted but before
-    the delayed Enter, its former minder still submits the text … the
-    text watch checks ownership and then awaits another screen read
-    before returning its tail."
-  - "The legacy script contains the absolute path of the helper that
-    wrote it … The old client strips its wait/output options before
-    sending an ordinary request and writes the reply locally."
-  - Assignment and shutdown: "Start can publish an addition after the
-    lead already detached the worker"; "A recursive stop leaves its
-    branch open to new starts"; "A refused move can still replace the
-    current rules"; "A queued move keeps the caller's former subtree
-    rights"; "Releasing the final reservation can still strand a failed
-    minder"; "An unhealthy minder becomes eligible immediately after
-    handover"; "Superseded empty timers still wake the service" (each
-    detach and reattach leaves a sleeper to its old deadline);
-    "Overlapping stops can clear each other's marks"; "A move can
-    introduce a duplicate in the lead's name scope".
-  - Questions and reports: "Startup and working-screen cases still hide
-    standing questions" (after a handover and 2,000 later events; and
-    "a raw working screen with a transcript waiting for input yields
-    `WaitingQuestion` in status, but the transition returns before
-    inspecting that transcript"); "The frozen exit record drops the
-    worker's final answer and can itself be evicted"; "Recovery replays
-    an obsolete roster"; "A delivered cursor can move backwards on
-    disk"; "A lagged follower replays old frames after the replacement
-    snapshot".
-  - Its tests: "The launch and watch tests do not establish their
-    advertised interleaving"; "Several assertions pass with the
-    original implementation defect"; "The idle measurement can report
-    zero despite service wakeups".
-  - **`round2_24_25_26_standing_questions_per_agent_cursors_and_detach_
-    handoff` failed once in a whole-suite run** ("handover replayed
-    already-delivered minding events"; passes alone): the review's "a
-    delivered cursor can move backwards on disk", above, met for real.
-    A minder told twice of an agent it already minds reads its rules
-    again and no more; to fix with one writer for the registry and the
-    minders' delivery state.
-  - **A folder's trust answered with one arrow too many, once, under
-    the whole suite's load** (the minders builder, of
-    `a_childs_own_folder_is_trusted_at_its_start`: "`\x1b[B\x1b[B\r`
-    vs `\x1b[B\r` when stand-in redraw lagged"; passes alone). An
-    answer given by where the mark stands must not press twice where a
-    screen is slow to redraw: to make happen and fix.
+- **Auto Approve on another desktop and pointer input in a chooser.**
+  Two Olo desktops can show the same Rex pane. Check whether a
+  click on one can change the choice while the other desktop's
+  countdown is still running. On private Claude Code and Codex
+  screens, check whether a wheel step or a drag moves the mark.
+  Make the test programs reproduce the moves that affect the answer
+  (Astra, 2026-11-27, `astra-e95bcee5e0`).
 
-- **The agents' own helpers, told from an agent's tasks** (Astra's
-  second review, its 16, and its review of the fix,
-  `/var/tmp/olo-reviews/astra-201b04c4f4/astra-review.md`, 8 to 12). The
-  filter (`clis_own_process`, crates/rex-link/src/agent.rs) hides what
-  has a helper's word anywhere in its command line: "a Python test
-  runner whose script is named `test-codex-code-mode-host.py`
-  disappears from `background_shells`", as does a program run from a
-  project's own `.codex/packages/`. A version that went by the
-  program's exact name was tried for an hour and taken back: it showed
-  Olo's own helper as a task ("Rex installs `olo-rex-link-ID-ARCH`.
-  When an agent has that helper running a watch … the release helper
-  now counts as a task for the duration of the watch"), and "a real
-  task running `node /work/mcp-server-tests/verify.js` disappears …
-  adding `--enable-source-maps` before the script … that long-lived
-  server then keeps an idle Codex at `waiting_on: own_run`". Showing a
-  helper as a task is the worse fault (an agent never seen at rest), so
-  the wide filter stays until one is written that goes by the program's
-  own name, an interpreter's script by its path's parts, the helper's
-  installed names, and the resolved Codex home, with both reviews'
-  cases as its tests.
-
-- **Left from Astra's confirming review of the pointer and the bridge**
-  (2026-11-27, `/var/tmp/olo-reviews/astra-e95bcee5e0/astra-review.md`;
-  its 1, 2, 4, 6 to 10 are fixed in the commits after it). In its words:
-  "A pointer event can get ahead of an already-decided Return, even on a
-  fast connection. The timer chooses Return, clears `pending` and
-  releases the pane lock. If its worker pauses there, the UI can find
-  nothing to postpone and its input queue can deliver Down. … Serialize
-  the final eligibility check and enqueue with pointer input on the same
-  pane queue … A second desktop showing the same pane also has its own
-  `Watch`. Its clicks bypass the first desktop's timer entirely." And:
-  "Raw wheel and drag behavior is still unverified. To check on each
-  supported agent … A chooser that selects another row on a wheel step
-  or a held-button move can therefore change the selection just before
-  the deadline": to try with the real Claude Code and Codex (does the
-  wheel, or a drag, move a permission chooser's mark?), and to make the
-  stand-ins' marks move as the real ones do.
-
-- **Left from Astra's third code review** (2026-11-27,
-  `/var/tmp/olo-reviews/astra-3bb707db3e/astra-review.md`, 43 findings
-  of five commits; what was fixed is in the commits that followed it).
-  In its words, each a claim until made to happen:
-  - *Rex, typing and Auto Approve* (its 19, 25, 37): "Type in All Panes
-    reads keyboard modes only from the focused pane. With a legacy shell
-    focused and a kitty-protocol agent in a sibling pane, an unbound
-    Ctrl+Enter is encoded as a carriage return and copied to both …
-    Choose the encoder per destination"; "Rex recognizes new output on a
-    150 ms timer. If the person presses an encoded key just after the
-    chooser is drawn, `Watch::typed` can find no pending question. The
-    later look starts an unstopped countdown on that same chooser.
-    Remote file drops and pasted images have a longer gap: the server
-    pastes the path after upload, bypassing `typed` completely"; "a
-    delayed clipboard reply from before a reconnect can stop the new
-    countdown even though its bytes are discarded. A commands-socket
-    invocation of Paste also … marks the question as the person's".
-  - *The parser* (its 2 in part, 29): the folder-trust reading "scans
-    the full screen and accepts the first of several marked trust
-    rows"; "a footerless Codex capture can show a multiline command
-    between the question and answer 1. A command line starting with
-    `Ctrl+G` becomes `foot`, leaving an empty answer region" (declined,
-    where it was read before); "a separate shortcut after the real
-    footer and a status row can pull that status into the choices.
-    Constrain footer candidates to the actual menu".
-  - *The agents' stand-ins* (its 39): "the stand-in logs every SGR mouse
-    report and leaves its mark fixed … Record ordered events per
-    question and the selected row on Return"; they "omit the real
-    programs' bracketed-paste mode".
-  - *The upgrade tool* (its 16, 17, 18, 36): `quietly` "reads
-    `/proc/PID/exe` as a pathname and later executes that pathname for
-    `ping`. If a concurrent installation replaces it in between, the
-    probe runs the later inode"; "a running service with an unlinked
-    executable is reported absent"; "two upgrades can both observe the
-    old PID … serialize host upgrades and make the service check an
-    expected serving generation with the retire request"; "every error
-    except stderr containing `held` proceeds to a 30-second PID poll".
-    And the suite's old-helper test (`OLO_TEST_OLD_HELPER`, its 40)
-    still asserts "in one step" of a helper that now says "asked 1
-    time".
-  - *The helpers' tool* (its 6, 10, 12 to 15, 21 to 23, 34, 35, 38): a
-    helper's record is in a folder it can write, and names where its
-    result is kept and which child to stop ("keep destination, backend,
-    exact child ID and input identity in a launcher-owned record outside
-    the reviewer's writable directory"); "a Rex timeout, handover, or
-    lookup from a different session makes `state` return `gone`"; "a
-    helper-shaped name is enough to reclaim someone else's work";
-    "`sweep_builds` rejects a symlink at `target` but follows one at
-    `home/name`"; "`whole(src)` and `open(src)` are separate lookups";
-    the lock is by the reviews' folder while the child lives in the
-    agents' folder; "a nonempty draft … is served as a completed
-    review"; "the conflict copy can overwrite an earlier result"; "two
-    branches can carry byte-identical changes … the second gets the
-    first review"; "the byte limit is enforced after the potentially
-    unbounded allocation"; "a repository with an unborn HEAD … exits at
-    `commit("HEAD")`".
-
-- **Left from Astra's second code review** (2026-11-27,
-  `/var/tmp/olo-reviews/astra-0ea13780e6/astra-review.md`, 27 findings;
-  what was fixed is in the commits of that day). Each is a claim until
-  made to happen:
-  - *Auto Approve loses a tall question* (its 19): "Terminal captures
-    just the bottom 30 rows at `apps/terminal/src/agent.rs:52`, and Rex
-    does the same at `apps/rex/src/hub.rs:2485`. In a 60-row pane, two
-    wrapped quoted labels can put the question 35 rows above the footer.
-    Both desktop Auto Approve paths lose the question even though the
-    person can see it. Read back to the question within the visible
-    viewport and use the actual footer as the end." Measured cost first:
-    the screen is read at each change.
-  - *The helpers' tool*: a helper's record is in a folder it can write
-    (its 5: "keep the authoritative destinations in a parent-owned
-    record outside the helper workspace"; what it names is now believed
-    only as far as its own folder and a place outside the repository);
-    a reviewer of the same name in another Rex session reads as "gone"
-    (its 7: "distinguish unknown or inaccessible status from confirmed
-    exit; verify the job type, full input identity and immutable child
-    ID before attaching, stopping or reusing its directory"; the lock
-    now keeps two askings on this computer apart); a staged edit put
-    back on disk alone is left out of a `--working` review (its 15:
-    "distinguish the index from the working tree"); an older service
-    with Codex's helper and a dev server reads as busy for 20 minutes
-    (its 17); the diff is held in memory (its 22: bounded at 16 MiB
-    now, not streamed); "every quiet review repeatedly rereads its
-    screen and history" (its 25: the watch wakes every ten seconds
-    without an event and reads state, screen and history again; to make
-    it wait on the service's events alone).
-  - *The suite* (its 27): "the new 12-second assertion still measures
-    scheduler delay and cannot bound the join … bound the key
-    observation and FIFO operation themselves. Assert the recorded
-    Return and the existing 'answered by list' record."
-
+- **Exercise chooser changes in the CLI stand-ins** (Astra,
+  2026-11-27, `astra-3bb707db3e`, finding 39). The stand-ins log
+  mouse reports but leave the selected row fixed. Record the input
+  order and the row selected on Return for each question. Match
+  the real programs' bracketed paste mode.
 
 - **Agent Screens on the Rex host itself: what is left** (Ben,
   2026-11-26: "there should be an option for agents on a rex host to use
@@ -24685,20 +23034,11 @@ spaces when another filter changes. Four tests, each failing on main
   default by host (`olo screen default host`), what the host lacks said
   (`olo screen status`), the desktop's screens as before; at rest a
   screen costs no processor time, about 250 MB each. Left:
-  - *Seen from the desktop*: the person can look at a host's screen from
-    Rex (a pane or a window that shows it, read-only unless they take
-    it), since "what a person can see and do, an agent can read" runs
-    both ways; each screen listed with what it costs. Until then an
-    agent's `look` was the only way to see one. Done in part,
-    2026-11-26: the Host window's Screens tab lists the host's screens
-    (running first, each with its title, when it was started and how it
-    stands), and the one chosen is looked at (a picture taken there and
-    read over the link, opened here) or stopped (HACKING, the Host
-    window, "Screens on this host"). Left: a screen watched live and
-    taken over from the desktop (its frames over the link, as the
-    desktop's own Agent Screens window shows its own); what each costs
-    (memory, processor) in the list; a stopped screen started again,
-    renamed, archived or deleted from here (an agent's commands still).
+  - **Screens in the Host window.** Show each screen's memory and
+    processor use. Check which commands for stopped screens still need
+    to be available here, including Start, Rename, Archive and Delete.
+    Rex Activity already shows running screens under their agents and
+    opens a live pane with Take Control (`f3409945b`, `962c437ee`).
   - ~~*Chosen on the desktop*~~ Done 2026-11-26: the Host window's
     Screens tab (HACKING, the Host window, "Screens"): Install with its
     progress, Update, Remove, what the host lacks, and where screens
@@ -24792,17 +23132,13 @@ spaces when another filter changes. Four tests, each failing on main
     none (one commit of its makers' repository, its SHA-256 written in
     the helper). Left: a newer one, when Unicode has more (the commit
     and the checksum are in `screens.rs`).
-  - *The accessibility bus*: `tree` of a GTK or Qt program reads the
-    account's AT-SPI bus, which a server may not have (`at-spi2-core`).
-    Olo's own apps are read without it, and so is a page in Chrome
-    (through Olo's extension: read and driven on the dev server with no
-    session bus at all, 2026-11-26). To check for the rest on a bare
-    host, and say in `status`.
-  - *A deleted screen goes to the account's Trash*, as on a desktop
-    (`olo screen --on host delete NAME`: its history and Chrome profile,
-    56 MB of one tried), where on a host nobody empties it. To decide:
-    deleted outright on a host, or the Trash emptied of screens after a
-    time, and said in the skill either way.
+  - **Accessibility on a bare host.** An Agent Screen can publish
+    its own AT-SPI bus for GTK and Qt. Check it on a host without a
+    login session and report its availability in `olo screen status`.
+  - **Trash on a host.** Delete erases the history and recording,
+    then moves the rest of the screen folder to Trash. Decide whether
+    a host should remove those remaining files immediately or after
+    a retention period. Document that choice in the skill.
   - *Videos* work there as they are (tried 2026-11-26, no GPU:
     `history --export` of a screen's actions in under a second, and a
     live `record-video` whose frame showed what was typed): the skill
@@ -24886,7 +23222,6 @@ spaces when another filter changes. Four tests, each failing on main
 
 - **Pre-existing snap-pad & menu nits noted during Auto-Tiling locked-slots reviews** (Opus 5.5 R2/R3, 2026-11-26; there before locked slots):
   - Full-screen `S` top drag strip vs centered plate geometry and `Look::Back` keycap styling.
-  - Popup menu checkmark (`✓`) left gutter sits tight against the menu's left edge (`crates/kit/src/widgets/menu.rs`).
 
 - **About Olo, what its reviewers found there before Check Now's row**
   (2026-11-25, Astra 6.2 and Opus 5.5 over three rounds):
@@ -24897,9 +23232,6 @@ spaces when another filter changes. Four tests, each failing on main
   - "The ring's leftmost edge is about 2 pt inside the boxes' left edge …
     line it up with the box edge or move it to the 13.5 pt text inset"
     (Opus).
-  - "The release picker ends well short of Install… Widen the picker to
-    leave about the same gap before Install… as after it" (Astra; Opus:
-    "acceptable"): a pop-up that can fill its row is the kit's to give.
   - Not taken, with why: "Update & Restart" for "Upgrade & Restart" (Opus:
     one word for one action; Olo's word for taking a newer release is
     Upgrade, in Deskbar's tray and the session's own); a default frame on
@@ -24978,108 +23310,11 @@ spaces when another filter changes. Four tests, each failing on main
     a grey rule, a gap, a blue rule and the header bevel). Draw focus on
     the content frame's own edge."
 
-- **Rex's Account window, from the looks of 2026-11-25** (there before
-  that change; their words):
-  - Astra: "'Set Up 5' leaves the reader to work out what the number
-    counts. 'Set Up 5 Items' would connect the action more clearly to
-    the readiness count at the top."
-  - Opus: "the 11 pt grey description lines (e.g. 'Anthropic's coding
-    agent.') are on the faint side against the blue-grey ground. Raise
-    that text role one step darker in light mode."
-  - Opus: "Agent sessions row: the extra Copy button is the only control
-    left of the right-hand button column … If the popup could move into
-    the description line, or Copy could take the popup's place with the
-    period in a menu, the column would stay single."
-  - Opus: "Hollow vs filled dots (optional vs needed) are hard to tell
-    apart at 1x: a 7 pt ring against a 7 pt dot. Consider a 1.5 pt ring
-    stroke at 1x."
+- **Wording on Rex's Add Host confirmation.** Consider starting the
+  paragraph about sudo with the account label so a lowercase user
+  name reads naturally. Shorten the sentence about the account Rex
+  will use for later connections.
 
-- **Rex's Add Host confirm list, from the looks of 2026-11-25** (there
-  before that change; their words):
-  - Opus: "Heading sizes are flat. The window title, the group headers
-    and the step titles are all the same size (≈12 pt). Only weight and
-    a rule separate them. Make the window title 2 pt larger than the
-    group headers, so the eye starts at the top instead of on the first
-    dark well."
-  - Opus: "Paragraphs start with a lowercase name. 'alice can use sudo…'
-    and 'alice can't use sudo…' read as typos."
-  - Opus: "Awkward copy: 'Rex signs in as alice@build.example.com, as it
-    will to connect.' Change it to '…, the account it will connect
-    as.'"
-  - Astra and Opus: "The installer pipeline leaves `sh` (or `sh'`)
-    alone on the last line with room for it beside the pipe above.
-    Keep the pipe and its command together"; "wrap only at the well's
-    real width. Never break between `|` and the command that follows
-    it."
-  - Opus: "Early line break in step 2: the description breaks before
-    'to /etc/rex/accounts.jsonc:' with about 70 pt of the line still
-    empty."
-  - Opus: a 1920 × 1080 screen at 1.5× is 1280 × 720 points, under the
-    800 Olo lays out for: the sudo list (749 points) has its buttons
-    off it there. (Its fix, the sudo wrapper out of each well, undoes
-    the round before's must-fix: show what runs, as it runs. With the
-    item below.)
-
-- **Rex's setup: a confirm list of six steps or more scrolls the whole
-  window on a 1280 × 800 screen** (2026-11-25, a Fedora host's plan with
-  a stray copy of Rex besides: 933 points at 1×). Its steps should
-  shrink and scroll between the heading and the buttons, but a scroll
-  view brings no height of its own to a window that fits its content
-  (tried: `flex_1` and `flex_shrink` round it, `min_h_0`: the window
-  shrank to its heading and buttons). Wants the kit: a list as tall as
-  its content in a fitted window, shrinking only past the room; or the
-  list laid out again (each step's command folded under it).
-
-- **Rex: move an account from one host to another, whole and working**
-  (Ben, 2026-11-25: "i want the ability to migrate a rex user from one
-  host to another, and it should copy all the user's home dir files
-  including agent settings/logs/auth/state etc and just work
-  seamlessly. as part of it the migrate process should make sure all of
-  that users processes are stopped first then do a machine to machine
-  copy (don't go via the user's desktop) and it should handle/update
-  anything that might need to be updated to keep working seamlessly on
-  the new host server. it should also start back up the agent sessions
-  on the new host including custom terminal panes like the todo list
-  etc and put a message pre-entered into each agent's tui explaining
-  that it was just migrated to a new rex host and any instructions/hints
-  about what it should check or do to keep continuing with its work. and
-  so for the user the action session should then move to the new server
-  in the rex client and all be as seamless as possible. make sure your
-  plan for this is reviewd by neon 4 and then have it review your impl
-  and make sure you test it for real e.g. in containers/vms or
-  something"; and: "it must also support the case where the source is
-  running eg ubuntu and the dest is eg fedora -- no requirement for them
-  to be the same distro"). The plan to Gemini 4 Neon before building,
-  the build to it after; tried for real between two hosts (containers or
-  VMs of the rig's own: an Ubuntu one to a Fedora one), never the
-  person's.
-  **Done** (2026-11-25): the plan reviewed twice by Neon, the build
-  once (about sixty findings in ten groups, each checked in the code:
-  the real ones fixed, two that didn't hold said why). Ben, as it was
-  built: the transfer "must be ultra efficient, compress things
-  performantly, be able to resume" (the engine's own: a single read of
-  new files, checkpoints a cut pass goes on from, zstd's context kept);
-  "we definitely want parallel streams" (the home split by size, a
-  session and a connection each, how many at once found as it goes);
-  `/var/tmp` copied, "an option checked/on by default"; "we don't want to
-  delete the original copy" (nothing of the source's is: stopped, its
-  crontab kept, a record of what was stopped beside it). Tried whole for
-  real between the rig's Ubuntu and Fedora containers (`move.py`), the
-  Move window pictured in every stage (HACKING, Rex, "The Move window").
-  **Left**:
-  - Keep It Going isn't carried to a moved pane (its new pane starts
-    with it off): carry it, held while the move's message stands unsent
-    (the general draft rule waits on the screen's styles).
-  - A sleep inhibitor while the desktop drives the switch.
-  - `olo.move.plan` / `olo.move.start` for agents (asked on the desktop,
-    answered at once with the move's id).
-  - Confirm's commands to run again, each ticked by the person (now: a
-    viewer runs again, anything else is typed as a comment).
-  - Not tried with a shared or login-mode Rex server as the source (its
-    server is the system's: the move stops the account's processes and
-    its own units, not that server, which would start sessions for the
-    account again if it signed in there).
-  - Hard links between two parts of a parallel copy arrive as two files.
 
 - **The kit's look, as the Move window's first design review saw it**
   (Gemini 4 Neon at xhigh, 2026-11-25; there before the Move window, in
@@ -25089,20 +23324,17 @@ spaces when another filter changes. Four tests, each failing on main
     thin line against a dark slate background, making `Move` look almost
     identical to `Cancel` … and `Try Again` almost identical to `Go
     Back`": increase the ring's contrast in the dark looks.
-  - The progress bar in the light look: "a bright white line runs along
-    the *outer top and left* edges of the progress bar (outside its dark
-    inset stroke), unlike the inset checkboxes", and "the blue fill
-    covers the thin grey inner bottom border … producing a subtle ~1px
-    visual step right where the blue fill meets the white track".
+  - Review the light progress bar's top and left highlights against
+    the checkbox wells. The fill now meets the bottom and right
+    edges of the track.
   - Its status line "sits tightly against the bar's top edge … whereas
     the muted line below the bar sits more than twice as far away".
   - Alerts with a stripe "use a noticeably tighter heading-to-body gap and
     a noticeably taller blank gap above the button row than the
     non-stripe message stages", so "the text hugs the top while the
     buttons sit low".
-  - Checkboxes: "the checkbox squares sit about 1px high relative to the
-    visual middle of the lowercase label text, and the upper-right tip of
-    the checkmark sits very close to the right inner bevel".
+  - Review the checkbox's vertical position beside lowercase
+    letters. The check mark now clears both sides of the inner bevel.
   - And the Move window's own: its title tab's close box looks the same
     on the stages that can't be stopped (closing hides the window; the
     move goes on): dim it there, or say so.
@@ -25124,9 +23356,6 @@ spaces when another filter changes. Four tests, each failing on main
   - "For about 0.5 s, ignore clicks on a button that has just appeared
     under the pointer": the Move window does it for its Cancel; the kit
     should for every button.
-  - The indeterminate bar: "In a still frame, the block from 67 % to
-    92 % looks like a broken, partly filled bar. A barber pole (diagonal
-    stripes across the full width) reads as 'working' even in a still."
   - The hosts' rows with "the sidebar's 8 pt status dot" before each
     name; a Move icon of its own for the window's alerts ("a home going
     from one host to another"), Rex's until then.
@@ -25909,22 +24138,12 @@ spaces when another filter changes. Four tests, each failing on main
     (BlueZ keeps it per program on the bus and doesn't say whose: to
     be read from bluetoothd itself, or found by the programs on the
     bus one by one).
-- **A title an agent sets lands on another window's tab** (Ben,
-  2026-11-21: "terminal app is mixing up tab names"). **Done**, the
-  cause: Codex's tool calls and hooks come from its app server, one
-  daemon for every Codex window and a child of whichever came first,
-  and the tab was found by the asker's process family before the
-  folder it gave: every Codex session was taken to be in that first
-  window's tab. An asker that comes through such a server is now found
-  by the folder alone, and asked for one when it gives none
-  (`agent_context::Asker`; HACKING, the tab titles). Shown headless
-  both ways: `tools/dev/agent-title-check` fails on the build from
-  before and passes now. **Left**: two sessions of the same agent in
-  one folder still can't be told apart by the folder (the first tab
-  running that agent is taken): the hook, which runs once at a
-  session's start, could hand the agent a word for its tab to give
-  back with each title, if Codex's hook is run where the session is;
-  and the same for what the hook tells an agent about its tab's group.
+- **Identify two Codex tabs in the same folder.** Terminal now leaves
+  both titles and groups alone if the shared Codex server and the
+  folder cannot identify a single tab. Check whether a session
+  start hook can give each session an identifier for its own tab.
+  Use it for both title and group requests if the hook can tell
+  which tab started the session (Ben, 2026-11-21).
 
 - **The command key's Shift in a terminal** (found 2026-11-21, making
   Rex's keys). A terminal-style window (Terminal, Rex) gets ⌘X and ⇧⌘X
@@ -25961,10 +24180,10 @@ spaces when another filter changes. Four tests, each failing on main
   cure that would let ⇧⌘Z redo there, and ⌘← and ⌘→ go to a line's
   ends in those fields: today they select by a word, the Shift
   counted.)
-  The same review, of Rex's own handling, still open: its pane encoder
-  drops modifiers on keys it doesn't know (BeOS's Alt+Left, ⌥⌘R, kitty
-  reports); the configuration's keys are read for this computer's
-  server only and a sequence begun in one window counts in another.
+  Rex still reads the local server's configured keys. Decide which
+  bindings should apply when a different host is in front. Check
+  unbound chords such as ⌥⌘R and the kitty key reports in each
+  keyboard profile when separating Command from Shift.
 - **GitHub's LFS budget is used up: journal pictures wait** (2026-11-22;
   a push was refused: "This repository exceeded its LFS budget. The
   account responsible for the budget should increase it"). **Blocked on
@@ -25981,915 +24200,58 @@ spaces when another filter changes. Four tests, each failing on main
   What is already stored stays billed: the page's 238 old copies are
   in the repository's history; removing them is a history rewrite and
   a word with GitHub, Ben's to choose.
-- **Rex, made an Olo app** (Ben, 2026-11-21, of the app merged that
-  day: an error at "Enable Tailscale Listener", a closed terminal left
-  stuck, "its own app notifications that show seperate from olo ones";
-  "i need you to put agents on checking every single piece of this app
-  and fixing everything as well as making the ux more olo native";
-  "make sure everything in rex client is also rock solid"). **Done so
-  far** (HACKING, Rex): the client held to the real server call by
-  call, the remote paths proved against a scratch sshd (28 cases), the
-  terminal engine's wrapper audited and bounded, the three bugs and
-  the freezes found beside them (Defaults hanging Settings, panes not
-  following the selection, Find after a restore, a notifier per
-  notice), notices through Olo's service, Preferences ▸ Rex; the app
-  follows Preferences ▸ Rex and has no settings window (what its file
-  held, carried over once), a Settings menu as Terminal's, the menu bar
-  on Terminal's model, Remote Access in one window, its keys Olo's
-  (the profile's, through the menu bar; the person's Rex configuration
-  a layer of its own), its commands, sessions and panes found in Olo's
-  palette (its own two pickers gone), the main window's hand-made
-  controls the kit's (the switch, the marks in a pane's head and
-  beside a host, the scrollback's bar, the splits' dividers named for
-  agents and following the pointer, icons at their size, lights from
-  the palette, a status bar that says the pane's folder and size)
-  (HACKING, "Whose settings are whose", "Keys", "One palette", "The
-  menu bar", "Remote Access", "The main window's controls are the
-  kit's").
-  **Left, in this order**:
-  - *What a streaming pane costs* (profiled 2026-11-22; HACKING, Rex,
-    "Cost"): the two large shares are done (the kit comparing and
-    copying the frame's glyphs, 19%: "Fast and light", the comparison
-    in place; every row's cells taken from the engine again at each
-    scroll, over half of what was left: Rex, "Rows the engine made
-    again"; and the standard hasher for rows' ids, 4%): 300 lines into
-    a pane were 842 M instructions and are 297 M, a frame of the
-    stream about half a millisecond of its 8.3. Of the 0.98 M
-    instructions a frame that are left: comparing bytes 11% and
-    copying 8 to 13% (whose isn't known: this machine gives no call
-    graph for a release build, AGENT-NOTES, "Who calls it"; a build
-    with frame pointers would say), the renderer's glyphs 5 to 8%,
-    painting the pane 5%. Saying the panes' elements again is 2%: a
-    pane's head a view of its own isn't worth its machinery. Not
-    worth more until something else points there.
-  - *The damage path at the edge of a float* (the kit; found by
-    Astra's three reviews of the comparison in place, 2026-11-22, with
-    reproductions through the painter, the stage and a frame's
-    assembly; all of them in the code before that change too). Bounds
-    are a corner and a size in f32, and what is skipped or cut by them
-    is decided on `corner + size`: far from where a drawing began
-    (millions of device pixels), or at fractions that aren't halves
-    and quarters, a join or a cut can end a pixel short of what shows,
-    and that column isn't drawn again in a frame of parts. Seen: a
-    fold of `union`s (three glyphs at -6,000,000, 2 and -12,000,000:
-    ends at 8, shows to 8.625); `intersect` (a quad from -16,777,216
-    to 2 cut from -16,777,215: ends at 1); the stage moving a joined
-    rectangle by its corner (`stage::damage`'s `place`: ends at 4, the
-    quad at 5); damage and assembly adding an item's and a layer's
-    offsets in different orders (+9,000,000 and -9,000,000: damage
-    says [0, 1), the frame draws to 1.75); a path's bounds from
-    `push_triangle`'s unions, and scaled corner and size apart
-    (`Path::scale`: a right edge of 3.5 at 2.5× cached as 8, drawn to
-    8.75); a line of glyphs whose corner is 33,554,432 away (the
-    glyph's bearing lost taking it from the corner: drawn a pixel
-    off). The cure Astra names: keep the four edges (a least and a
-    most don't round) through grouping, the tests of what is over
-    what, and clipping, and make a corner and a size only where one is
-    needed; never pad (a pad is a frame for nothing: HACKING, "Fast
-    and light"). (The one of them at ordinary coordinates is done: a
-    sprite turned or moved by its matrix reaches its clip,
-    `Primitive::reach`. Nothing of Olo's turns one: `paint_svg` has no
-    caller.)
-  - *A host set up from Add Host, and looked after from Rex* (Ben,
-    2026-11-22: "add a feature to our rex client that can provision the
-    remote host for me like when i go add host have it let me choose
-    the desired mode (personal/shared/login) and whether to
-    automatically configure it if needed. it should require a
-    ssh://<non root user>@<ip> for the standard connection and if login
-    mode is chosen and it needs to be setup then ask for confirmation
-    and try root@ and see if it works from the ssh agent and if not ask
-    the user to choose an ssh key from olo passwords and provide a
-    helpful message"; and: "also build in rex server management to our
-    rex client so that i can manage the users, services etc. of the
-    running rex server (if i have a root@ key)"). **Add Host's part is
-    done** (HACKING, Rex, "A host set up from Add Host"), and the
-    person's test server is set up as a login server by it. **The
-    server's window is done too** (2026-11-23: HACKING, Rex, "A host's
-    server looked after from Rex": Hosts and Ports ▸ Manage Server…;
-    its services started, stopped and restarted, its accounts or the
-    rex group's members, its version and Update, its log; tried
-    against the test server as a login server and as a shared one).
-    **Left of it**: a host changed between a login and a shared server
-    from the window (Add Host's set-up does it, and adds the host
-    anew: the window wants the plan's steps without that); the log
-    followed as it is written (a `journalctl -f` held over SSH, ended
-    with the page: today Refresh reads it again, and the page says how
-    long ago it was read); "last signed in" and
-    refused sign-ins on the Accounts page (the login server's log
-    doesn't say them at its usual level); the public key to copy where
-    root took none (the agent gives Rex a key's name and fingerprint,
-    not its text); Rex's new words in the word lists (`tools/dev/words
-    gather --write`: the Server window's and Add Host's aren't in
-    `en.txt` yet). From the window's two design reviews, for the kit
-    and not this window: a busy bar that reads as a bar nearly full
-    when it is still (BeOS's barber pole, moving stripes, says
-    "working" in a picture too); the smaller secondary text is faint
-    on the panel at 1×; the key icon alone has a ground shadow; a rule
-    (`separator`) nearly vanishes in the dark looks; a list's bottom
-    edge is faint against the window in the light look; in Hosts and
-    Ports, the headings have no rule and the room between the hosts'
-    buttons and "Ports" is twice that between a heading and its list.
-    From the earlier design reviews, not done: a key chosen for the
-    *account's* own connection as one is for root (the kept connection
-    offers the agent's keys in turn; a host's chosen key would be kept
-    with the host); the host's package installed by the two commands
-    the installer runs, shown as such, in place of the installer
-    itself (it is Rex's own, and knows five package managers: kept).
-    For the kit, seen there: an alert's stripe is hardly told from the
-    panel in the dark looks; an empty status bar in the dark looks is a
-    flat block without an edge; text is cut at its end only (a path
-    wants its middle cut: `StringView::cut`).
-    **And a fourth look, after it was in** (2026-11-22, three of its
-    pictures given to the new reviewers as their first trial; both
-    said these, each checked against the pictures before it is acted
-    on): the default button's ring stands about 3 px past the right
-    edge the wells, rules and the key menu share (the ring's outside
-    should be on that edge); the buttons' row is nearer the window's
-    bottom than the content is to its top and sides, the key alert's
-    most; Back and Set Up are as near the last step's well as the
-    steps are to each other, so they read as part of step 5 (more
-    room, or a rule); the two alerts differ in the room over the
-    title, between title and body, and where the icon's top sits
-    (the stop sign 4 or 5 px lower than the key: its own artwork's
-    margin?); the confirm window's title is no larger than its group
-    headings, and step titles look larger than the headings they are
-    under (Opus: title 14 pt bold, headings 12 bold, step titles 12
-    regular). To check: the key's fingerprint cut with three dots or
-    an ellipsis; "rex" and "Rex" side by side in step 1.
-  - *A segmented control, the kit's* (Ben, 2026-11-22, of Rex's
-    Sessions and Activity, with a picture of what there is and one of
-    what is wanted: "this sessions/activity segmented control looks
-    weird. i think something more like this would be much nicer …
-    please update it and also the kit so that any app that wants a
-    segmented control component like this will use it (this shouldn't
-    replace tabs, the tabs are good now this is different -- a
-    segmented control -- vs a tab bar) maybe a new BSegmentedControl
-    or something. and make sure we use it consistently in all
-    appropriate places across all olo apps and update the design
-    pattern docs etc"). What is wanted: one frame with rounded corners
-    holding the segments side by side, a line between them; each an
-    icon and its name; the chosen one filled and its name bold, the
-    others plain; a count on a segment as a round badge after its name
-    (Activity's waiting agents). Now two small buttons side by side,
-    the chosen one held down (`Button::pushed`). To do: the widget in
-    `crates/kit` (keyboard, agents' roles, every look and scale), Rex's
-    sidebar on it, every other app's pair or row of held-down buttons
-    that chooses one view of several found and moved to it (Phone's
-    Messages and Contacts, and whatever a sweep finds), HACKING's
-    patterns saying when it is a segmented control and when tabs.
-    **Done** (2026-11-22): `widgets::SegmentedControl` (HACKING, the
-    kit; "Which to use" there; its look chosen of five by Ben after
-    two polls of the reviewers), in Rex's sidebar, Phone's list,
-    Screenshot's shapes and Viewer's PDF tools; and a rule in the
-    layout review for words squeezed into their control's face
-    (`cramped`). Left as they are,
-    being lone toggles and not a choice: Viewer's Crop, a screen's
-    Take Control, Replay's Live.
-  - *Passwords' SSH agent in a remote terminal*: built (2026-11-23;
-    HACKING, Rex, "The SSH agent on a host"; Ben's words there). Left:
-    Passwords' own question for a host pictured and reviewed (it needs
-    a test's Passwords with an SSH key in it: the stand-in vault, an
-    item made there); a signature the whole way against a real key
-    (the rig's stand-in lists a key and signs nothing); the host's
-    permission and the socket's path shown in the Host window, with
-    its file beside the account's SSH config (`~/.ssh/olo-rex.conf`
-    and the `Include` line: left there when the keys are taken back,
-    saying nothing; taken away from the Host window); programs that
-    ask the agent themselves and read no SSH config, in a shell Rex
-    didn't open (they need `SSH_AUTH_SOCK`: a line for the shell's
-    profile, offered there).
-  - *A terminal that answers at once over a slow or laggy link* (Ben,
-    2026-11-23: "how can make ssh more performant and responsive when
-    connected over slow/laggy link? e.g. [their test server] can take
-    a second or two to see a letter appear. i know mosh was a thing.
-    can we build something like that into rex terminal but make it
-    work better? study the best way to do it to make it rock solid and
-    performant. use [the test server] for testing"). Next after the
-    clipboard's keys, before the agent below: it is the responsiveness
-    of the thing itself. To do, in this order: **measure first**,
-    against the test server (the keystroke's path timed at each hop:
-    the key taken, the write sent, the host's echo back, the frame
-    drawn; the link's own round trip beside it), since a second or two
-    for a letter is more than a link's delay and something of Rex's
-    own may be in it (writes that wait on each other's answers, a
-    transport that holds small writes back, a window too small);
-    **fix what is Rex's**; then **what a link's delay leaves**: what
-    mosh does and where it falls short (its predictions of typed
-    letters shown at once and underlined until the host agrees, its
-    state synchronised over UDP so a roaming or sleeping link takes up
-    again, its lack of scrollback and of anything but a screen), what
-    can be done over the connection Rex already has (the host's Rex
-    server holds the screen: the client can predict against it and be
-    corrected, with no second protocol), and when a prediction must not
-    be shown (a password prompt, a full-screen program that moves the
-    cursor, anything not echoed). Tried against the test server with
-    the link made slow on purpose (delay, loss, jitter), numbers in
-    the commit.
-    **Measured, 2026-11-23** (HACKING, Rex, "A slow link, measured"):
-    the link is 167 to 229 ms a round trip (363 at worst in two
-    minutes); a letter's echo comes back after about one and a half of
-    them as Rex types (241 to 355 ms at the middle, 456 at nine in
-    ten); sent without waiting it is one round trip, but the server
-    then takes two requests at once and wrote forty letters out of
-    order, so typing keeps its one write at a time; Nagle's algorithm
-    is off on the SSH socket now (no change to typing; a hazard gone).
-    Nothing of Rex's own holds a letter a second: **what is left is
-    the link**, and the cure is the letters shown at once.
-    **The client's half is in, 2026-11-22** (HACKING, Rex, "Typing
-    shown at once"; `apps/rex/src/predict.rs`): what is typed is drawn
-    at the caret at once, in a shell and in a program that draws its
-    own caret alike, painted as the row itself is (its colours and
-    weight), by mosh's rule held strictly (unseen until a letter of the
-    same epoch has come back; a secret never drawn); the status bar
-    says when the host hasn't answered; a program's synchronized update
-    is held to its end. Over a link of 150 ms each way a typed letter
-    was drawn after 303 ms at the middle before, and after 0.7 ms now.
-    Ben, as it was being built: "this needs to work incredibly well --
-    if it's helpful to have e.g. a daemon server side to help for this
-    too you can also add that and have the rex app setup install that
-    too when it manages the rex server … i just want this to be the
-    best ever implementation for this kind of thing, way better than
-    mosh"; "it is critical that it work very well with complex TUIs
-    like claude code / codex / agy not just plain terminal commands";
-    "make sure there are fuzz tests for this all this slow link stuff
-    too so that we catch and fix all the edge cases / race conditions";
-    "also of course color and everything must work too".
-    **The host's half has begun, 2026-11-22** (HACKING, Rex, "A helper
-    on the host"; `crates/rex-link`): a small static program of Olo's
-    own that the app carries for x86_64 and aarch64 Linux, puts in the
-    account's home on a host by itself (no root; said in the status
-    bar as it happens; Settings ▸ Use Olo’s Typing Helper on Hosts)
-    and runs in front of the Rex server over SSH. It keeps what is
-    typed in order there, so the app sends each key as it is typed:
-    against the test server a letter's echo came after 349 ms at the
-    middle before and 227 ms through it (one round trip of that link,
-    where it was one and a half), and on a link of 450 ms each way
-    twice as many letters are drawn at once (40 in a hundred, of 20).
-    Since 2026-11-23 it also says, unasked, when a shell is at its
-    prompt again (46 in a hundred then, and the first letter after a
-    command at once), and a far host's connection is packed.
-    **The link of its own is asked for again** (Ben, 2026-11-23, later
-    the same day: "after you finish this please do work on and
-    implement the QUIC link, but just use the C libraries where it
-    saves us a bunch of time. i installed all the c/c++ fedora dev libs
-    and you can install anything else you want i gave you sudo access.
-    let's get it done quickly and efficiently without reinventing the
-    world"): QUIC between the app and the helper, with the usual
-    C-backed TLS, next. The rest below stays parked.
-    **Parked** (Ben, 2026-11-23, after a day of it: "this is taking way
-    too long. wrap up the in flight perf improvements and then let's
-    move on don't worry about the QUIC stuff right now or any further
-    micro-optimizations around perf/latency for the remote ssh/rex"):
-    what is left below stays written down and isn't worked on until
-    asked for again.
-    **What is left of the host's half** (Gemini's review of the design,
-    2026-11-22, is what most of this list is from):
-    - *A standing connection moved onto the helper*: a new host gets
-      the helper before its first connection now (689 kB, 440 kB on
-      the wire to a far host since SSH packs it, 2026-11-23; waited
-      for eight seconds), but on a link too slow for that, and for a
-      newer build beside an older one, it is used from the next
-      connection. A connection that stands could be moved onto it once
-      it is there (the control connection remade with its token, the
-      terminals' streams left alone: to be tried). (The helper itself
-      is mostly Rust's own library: built for size it is 598 kB, not
-      worth its speed; without the library's unwinding and formatting
-      it would be half, which takes a nightly compiler.)
-    - *A burst after a quiet spell*: forty requests sent in the same
-      instant are answered two at one round trip and the rest a round
-      trip later, with the helper and without. Which window holds
-      them (ours after idle, the host's) isn't found out; typing never
-      sends so. For the link of its own.
-    - *A shell's prompt said unasked*: done (2026-11-23; HACKING, "How
-      a terminal reads, said unasked"). Left of it:
-      - A letter typed before the line before it has reached the host
-        (someone who doesn't wait for the prompt) is still not drawn
-        until a letter of it is back: nothing at either end knows what
-        the command will leave reading the terminal.
-      - The app still asks the terminal's mode at every pause in its
-        output (one small request each: a secret asked for is shown by
-        it). The helper says the mode after each line and each change
-        of the foreground, and a little after; a program that asks for
-        a secret later than that (a sign-in that takes two seconds to
-        get to its prompt) is only caught by the asking. The helper
-        could watch such a terminal instead (the server has no event
-        for the mode), and the asking go.
-      - A host too loaded to run its shell within 80 ms of an Enter is
-        looked at too early. Nothing is drawn wrongly then (the app's
-        own conditions hold), but the word is of the wrong moment: the
-        server could say when the shell has read what was written, if
-        Rex grows that.
-    - *A link of its own over UDP*: built (QUIC; 2026-11-23, HACKING,
-      "The helper's own link over UDP", with what was measured on a
-      real host). Left:
-      - Streams open before the link came up stay on SSH: a pane
-        moved over once it is (as catching up moves one), and the
-        control connection at a quiet moment.
-      - The network carried UDP to the test host more slowly than TCP
-        on most connections (225 ms for 166): why (it differs from one
-        connection to the next: perhaps the path chosen by the
-        packet's ports), and whether a few tries from different ports
-        find the quick one.
-      - Loss: small urgent frames sent twice a few ms apart, measured
-        against SSH; the rig needs a slow link for UDP (delay, loss,
-        rate) for it.
-      - Packing: what SSH's compression gave on a narrow link, per
-        stream.
-      - Through a change of network or a sleep (QUIC's own migration
-        carries the link; Rex's reconnection above it is to be tried).
-      - Said in the Host window: whether a host's streams are on it,
-        and why not.
-    - *Connecting in fewer round trips*: done as far as SSH lets it
-      (2026-11-23; HACKING, "Connecting in fewer round trips"): two
-      round trips to a terminal's first screen where there were nine,
-      four over SSH where there were thirteen. Left:
-      - Over SSH a stream's channel and its command cost two round
-        trips before anything can be sent (OpenSSH opens a session's
-        window only when its command is set up). A helper that stays
-        on the host, with a socket of its own, is reached by a
-        channel that has its window at once (`direct-streamlocal`):
-        three round trips to a first screen then, and with the
-        terminals' bytes on the control connection's own stream (the
-        helper's to arrange), two. With the link of its own.
-      - Signing in: the TCP connection, the key exchange and the key
-        (asked whether it would be taken, then signed) are six round
-        trips or so before any of this, and a host nothing is known
-        of is asked what it is first (`uname`, a channel and a
-        command: two more). To be counted on the rig's far link, and
-        what can go together sent together.
-    - *A flood that doesn't hold the link*: the link is no longer held
-      (2026-11-23; HACKING, "A flood that doesn't hold the link": the
-      SSH window follows the link's rate, and a request beside a flood
-      waits 0.1 to 0.5 s where it waited 6 s, or 40 and more). Left:
-      - *The pane itself catches up*: done (2026-11-23; HACKING, "A
-        pane catches up": 21 s where it was 312 after three million
-        lines at 30,000 bytes a second).
-      - *A flood that goes on* (a build's log on a link too narrow for
-        it) falls further and further behind; a new stream now and
-        then would show the present, each at the cost of a first
-        screen. And panes nobody sees could have no stream at all
-        until they are looked at.
-      - A first screen without its scrollback, or the present screen
-        by itself, would make catching up cost a kilobyte: Rex's to
-        offer (`data.connect`, `terminal.format`).
-    - *Fewer bytes on a slow link*: done (2026-11-23; HACKING, "Fewer
-      bytes to a far host"): a far host's SSH connection is packed,
-      and what Rex sends goes under a WebSocket mask of nothing so
-      that it packs too (a redrawing program's keys a tenth of the
-      bytes down, a letter typed 83 bytes up for 350). Left: whether
-      a host is far is decided once, as its connection opens (a
-      laptop that moves from the office to a train keeps what it
-      had until it connects again); and a setting for it, should
-      anybody want one beside their SSH config.
-    - *The link's state for the person and for agents* (which way it
-      goes, round trip, loss, how much is drawn ahead and how often
-      wrongly), in Diagnostics.
-    - *The helper removed from a host when the person takes the host
-      out* (which build is there, and putting it there or removing it
-      by hand, are the Host window's now).
-    - *The real programs typed into* (Claude Code, Codex, agy): they
-      were looked at for how they draw their caret (agy and Claude
-      Code, as they run here, show the terminal's cursor; programs
-      built on Ink, as Claude Code was, hide it and draw their own in
-      reverse video), and stand-ins that draw in both ways are what
-      was typed into (`tools/dev/rex-slow/tui.py`, the rig's). Each to
-      be typed into for real, without sending anything.
-    - *The test server with the link made worse* (delay, loss, jitter:
-      `tc netem` there), for numbers over a real link.
-    *A mark under what a silent host hasn't answered for* (Opus, at
-    the third review: while the status bar says the host is silent,
-    text drawn ahead looks like text it acknowledged). Tried over three
-    more rounds and taken out again, not yet right; what the reviews
-    settled: not the terminal's own underline (under a space it reads
-    as an underscore typed, and it is half a point thick at 2×); a
-    dotted line at the cells' foot, flush with the cursor block's, in
-    an ink midway between the pane's text and its ground (never
-    amber: nothing is wrong with what was typed), square dots as far
-    apart as wide in whole device pixels, counted from the pane's
-    edge. What is left: at 1× a letter's tail comes down onto the
-    dots, and leaving dots out by the letter's bounds breaks the line
-    under "gy" into pieces; only the dots a tail's ink really stands
-    over are to go (the glyph's own ink, which `olo_interface`'s text
-    system has and doesn't give out yet), no piece shorter than three
-    dots; and one device pixel at 1.5× reads fainter than the others.
-    *From its design reviews, not done*: the kit's check mark in a
-    menu (both reviewers find it large or crowded beside its label;
-    measured ten points square, its top at the capitals' height and a
-    point under the baseline, six points either side: every menu's, so
-    a look of its own); the note's light moves a digit's width when
-    the count goes from 9 to 10 seconds (Opus: acceptable; a least
-    width would still it); the sidebar's divider stops some three
-    points short of the status bar's top rule, where it should meet it
-    (Opus, at the helper's fourth review; it was so before); and the
-    gap from a menu's longest label to its arrows' column, 37 points,
-    is a touch loose in every Olo menu (the kit's).
-    *Shell over WireGuard, set up by Rex on both ends* (Ben,
-    2026-11-22: "maybe it's also worth having shell over WireGuard as
-    an option and rex automating it client and server side would that
-    help with latency too?"): looked at, and not for this. A tunnel
-    carries the same packets the same way and SSH's TCP still runs
-    inside it, so a lost packet still holds up all behind it and the
-    round trip is the same; what it gives (a session through a change
-    of network, one UDP port through NAT) the helper's own link gives
-    too, with the latency, and without root or a network interface on
-    either end. Olo's VPNs (Preferences ▸ Network) and Rex's Tailscale
-    stay what they are for: reaching a host and what is on it.
-  - *Terminal's links underlined as Rex's are now* (`olo_kit::
-    underline`: thin, close under the baseline, round the letters'
-    tails; its own line is two pixels thick and through them, which
-    both design reviews found of Rex's), and for both a pressed look
-    while the button is down on a link (Opus: the line in the text's
-    own colour until it is let go).
-  - *The mouse for programs that ask for it.* Rex's panes give no
-    program the mouse (a click selects, the wheel scrolls back,
-    whatever mode the program set: found while making links open,
-    2026-11-23): vim's and htop's clicks, a TUI's own scrolling
-    (Claude Code, Codex, agy all take the wheel) don't reach them.
-    Terminal does it (`view.rs`, its `Mouse`); the terminal engine
-    encodes (rex-vt `input.rs`). With Shift, the pane's own selection,
-    as everywhere.
-  - *A host made ready for heavy work*: built (2026-11-23; HACKING,
-    "A host made ready for heavy work: the Server window's Limits";
-    Ben's words there). Left: more of what serves long builds as it
-    is learnt (transparent huge pages, the I/O scheduler, the CPU's
-    governor: each needs measuring on a real build before it is
-    suggested); a host with no systemd (the files are written, the
-    running system isn't told); offering the page from the Host
-    window where a session was refused for want of `MaxSessions`.
-  - *Rex's own `rex do` won't choose a client while lost ones are
-    listed* ("my first rex do failed because it counted three "Olo
-    Rex" app clients … two of them as connection_state: "lost"": an
-    agent on a host, 2026-11-23). The skill's `olo` command chooses
-    itself, and Olo's tests no longer leave such clients; the rest is
-    Rex's to mend (told to Ben).
-  - *The bridge, through Rex*: done (2026-11-23; HACKING, "The
-    bridge: the Olo desktop, through Rex"; Ben's words there). Left:
-    where two Olo apps show one host, `rex do` asks which client
-    (`-C`): the app could say which of its sessions it shows, so the
-    asking pane's is chosen; what a command reads from its input
-    isn't carried; `olo.screen` tried with a real Agent Screen from a
-    real far host (the rig uses a stand-in).
-  - *The Host window, further* (the window is built, 2026-11-23: Ben's
-    "manage host button … manage all the services and things installed
-    on a host in one place"; HACKING, "The Host window"). What the two
-    design reviews asked for that isn't in it yet: a version for each
-    thing and "Installed · out of date" with Update where the host's
-    copy is older than this Olo's (the skill carries a stamp since
-    2026-11-23 and another Olo's is replaced by itself as the host is
-    asked; the helper's build is known; the pool's program says its
-    version); a log of what was done there, to open after a failure;
-    the Token Pool service as a fifth section, when it is built;
-    Rex's lights, everywhere at once (sidebar, Hosts and Ports, the
-    Server window, here): a rim and a highlight (flat discs beside
-    bevelled buttons, Opus's second review), and the ring this window
-    has for a thing being done wherever a light now says "Connecting…"
-    or "Reconnecting…" (Gemini's fourth); the window, as Rex's other
-    panels, brought back after a reload.
-  - *The status bar's marks, further*: the bridge's and the skill's
-    marks for a host not reached over SSH (it can't be asked what it
-    has: none are shown). (A click on a mark opens the Host window,
-    and the installs go over SSH there: done, 2026-11-23.)
-  - *An account set up on a new host, and a Token Pool of its own
-    there* (Ben, 2026-11-22: "let's make sure that the olo bridge
-    supports token pool and have a way in the rex app where i can have
-    rex auto-setup my user on a remote server like install claude
-    code, agy, codex, copy my local settings, configure the remote
-    ones to go through token pool, and so on. do it in a way where we
-    can extend this over time too, e.g. choosing what repos to clone
-    and how to set them up and so on to get everything up and running
-    for a user as quickly and easily as possible on a new remote
-    server"; and, 2026-11-23, of how the pool gets there: "it
-    shouldn't proxy through the token pool running on the user's
-    desktop because then the coding agents couldn't continue when the
-    desktop is off. what it should do is install a token pool service
-    (with another icon in the status bar too) that automatically gets
-    the same config/accounts as the desktop token pool, and update the
-    desktop token pool app to be able to also show the requests etc
-    that are happening on the remote service but the remote service
-    itself should not require the desktop token pool available, and
-    the remote service should send requests for those remote agents
-    directly to claude/openai etc"; "and anytime accounts change in
-    the desktop app it should sync to the remote ones as well and show
-    that sync status etc in the token pool app with the ability to
-    manually sync if needed").
-    Two things.
-    *The Token Pool as a service on the host*: the service, the
-    pools' agreement on who renews a sign-in, and the desktop's side
-    that installs it, keeps it in step and removes it are built
-    (2026-11-23; HACKING, Token Pool, "A pool of its own on a Rex
-    host"), driven for now from `olo-pool --hosts` and `--host ID
-    install|remove|sync|look`. Left, in this order:
-    - *The Token Pool app shows it*: done (its Hosts window,
-      2026-11-23). Left: the host pool's limits (each account's
-      meters there) and more than its three latest requests, in a
-      view of that host's own; the window is a tab 460 points wide.
-    - *Rex shows it*: the Host window's Token Pool section is done
-      (2026-11-23). Left: the fourth mark in the status bar (a mark
-      of the kit's has to be drawn for it, in whole device lines at
-      every scale as the keyboard, the bridge and the book are, and
-      reviewed); the section's
-      other states pictured and reviewed (being installed, behind,
-      couldn't install: Rex's demo shows two).
-    - Lingering: where the host won't let the account's services run
-      while it is signed out (`loginctl enable-linger` refused), the
-      pool ends with the last session: said, with what to do as root
-      (the Server window could do it).
-    - ~~What Passwords asks when the pool signs in to a host by itself
-      (a background program with no terminal): it should count as
-      Rex's own connection to that host does.~~ Done (2026-11-23):
-      one leave for Olo's own apps, asked by the app's name. Left:
-      the pool asks from the background, at whatever moment it finds
-      the leave lapsed (ten minutes after the last use) and has to
-      sign in again; it should rather stand as "waiting for
-      Passwords" until the person is there (Sync Now, its window
-      opened), which needs a way to ask Passwords' agent for a
-      signature only if nobody has to be asked.
-    - ~~A host whose key this computer doesn't know yet (never
-      connected to in Rex): said plainly, "connect to it in Rex
-      first".~~ Done (2026-11-23).
-    - ~~An upgrade of Olo puts the new program on the hosts by itself
-      (now: Install again).~~ Done (2026-11-23): as the pool starts,
-      and tried again while a host can't be reached.
-    - What the desktop missed while away, from the host pool's own
-      record (it has the last 25 requests an account and a day's
-      activity: shown as they are when it is next reached).
-    - Tried with a real account on a real host.
-    *A host's account made ready in one go*: the Account window is
-    built (2026-11-23; HACKING, "The Account window"): programs found
-    by name, Claude Code, Codex and Antigravity by their makers'
-    installers, git's identity, Olo's skill; one after another, shown
-    as they go, stopped on Stop. Left, in this order:
-    - *The person's settings for their agents copied*: built
-      (2026-11-23; HACKING, "The person's settings for their agents,
-      carried"): a row of the window, all three agents', everything
-      that is the person's. Left: a window to choose which agents'
-      and which parts, and to see what would be copied and what is
-      left out, before it is; what was removed here taken off there
-      too (now nothing is ever removed there); tried with a real
-      person's settings on a real host (hooks and status lines that
-      name programs the host hasn't). From Opus's review of the row:
-      say before copying how many of the host's own differ ("14 files
-      to copy · 2 differ there") and after it how many were kept
-      ("As on this computer · 2 of theirs kept"); how far a copy is,
-      under the row, while it runs; its line could begin "Yours from
-      this computer: …", since "skills" over the row "Skill for
-      agents" makes a careful reader wonder whether Olo's is copied
-      too.
-    - *Repositories cloned and set up*: built (2026-11-23; HACKING,
-      "The person's repositories"): one list for every host, a row in
-      the Account window, a window and a form of their own. Left: a
-      list for each host where they should differ (now every host
-      gets all of them); a repository kept up to date (fetched) from
-      here; the set-up's whole output, to open after it fails; tried
-      over SSH with the forwarded keys against a real host (the rig
-      clones from a folder). From the reviewers' looks, for the
-      desktop and the kit, not this window: an app's second panel
-      opens as a tab stacked on its first, a row higher and not on
-      one row with it ("reads as a cascade of two misregistered
-      windows, not one stack": Opus); the kit's default button's ring
-      stands outside its column, a text field's text sits a point or
-      two under its label's baseline, and a column list's empty text
-      is centred over its scroll bar too (Gemini: measure each
-      first). And of these windows, from Opus's last review, for
-      later: the form's buttons move a point and a half as the error
-      takes the note's place (a slot of one height); the field at
-      fault marked itself, with the note kept; "olo’s folder" doesn't
-      say which olo where a fork has the same name ("the folder of
-      example/olo"); no Stop in the Repositories window while it
-      clones; a remedy with a failed clone's reason, where one can be
-      known (a key the host hasn't).
-    - What Opus's early review asked for and isn't built: an agent
-      the person doesn't want left out of the count and of Set Up
-      ("Don't Install", on the row's menu); an agent's update said and
-      offered ("2.1.331 · 2.1.340 available", Update); the whole of
-      what an installer said, to open after a failure (now its last
-      line); a ring that turns while a thing is done (the kit's is
-      still).
-    - The Token Pool there as a row of the window too (now its own
-      section of the Host window)?
-    - From Opus's review of the built window, for later: "Windows
-      open with their tab on the parent's menu bar … reads as the new
-      window's own menu" (the desktop's placement of a new window:
-      shift it down until its tab clears the menu bar); the Host
-      window's rows are looser than this window's (27.5 pt from a
-      line to its note against 20.5) and its Check Again is at the
-      head where this one's is at the foot: "pick one"; the head's
-      icon is two people for one account ("a single-figure account
-      icon … if the icon set has one or gets one"); the skill "sits
-      under Settings but behaves like a program": decide the groups
-      when the rows to come arrive. From Gemini's: the default
-      button's ring stands 2.5 pt outside the buttons' column (the
-      kit's default button, everywhere). From Opus's third, of the
-      host that isn't connected: its address with the account before
-      it ("Disconnected · you@nas.ts.net"), no dot before a row's
-      dash, no light (or a faint one) where a row's standing isn't
-      known ("a row never seems to say 'not there' when Rex simply
-      can't tell"), and Connect as the default button there.
-  - *Files from a host, and folders kept in step* (Ben, 2026-11-22:
-    "thinking about what we'll need to use rex to build olo (as an
-    example), once it's built we'd want an easy way to e.g.
-    download/sync the release artifacts locally. do you have ideas on
-    how we could add this in a way that feels very intuitive and
-    rex+olo native? i'd want a way to do it in the rex client myself …
-    and also of course the coding agents should be able to do it
-    themselves too with instructions in the skill or wherever they
-    belong. and i wonder if we could go even further with the concept
-    of maybe having specific dirs (optionally recursive) auto synced
-    (with the ability to do it one way -- either way -- or 2-way) and
-    obv. that would also be configurable/manageable by the coding
-    agents and in the ux. it should all be really intuitive and
-    ergonomic both for agents and humans. figure out the most intuitive
-    way to do this -- also ask gemini 4 neon via agy it tends to have
-    some good ideas on this kind of thing -- and add this feature").
-    What another agent told Ben, which they passed on: the client
-    crate already carries a file down in pieces
-    (`terminal_download_begin`, `BytesDataStream`, over the one
-    connection), so what is missing is the client's side: written to
-    disk as it comes, not gathered in memory as Quick Look's is, with
-    progress as an upload has; ways in (Quick Look, the path browser, a
-    pane's menu; or asked for from the host, behind a permission of
-    its own in Preferences ▸ Rex); and care with what can be run (the
-    answer says nothing of a file's mode, and what came from a host
-    isn't run without the person's say). To do, in this order: ask
-    Gemini (`agy`) for ideas, with nothing private in the asking; set
-    the design down (what a person does: drag out of a pane or a
-    listing? a Downloads place? a folder "kept in step" shown where,
-    with what marks; what an agent does: the `rex` command and the
-    bridge's, said in the skill); then one file, a folder, and folders
-    kept in step one way, the other, and both.
-    And as little sent as can be (Ben, the same day: "when syncing
-    files/folders it would be very important to do it as optimally as
-    possible, minimizing data transfer where possible via compression,
-    file deltas, whatever is possible (really we should get it as close
-    to mathematically optimal as possible for the syncs)"): what is
-    already on the other side isn't sent again (pieces known by their
-    content, so a file moved, renamed or changed in part costs its
-    changed pieces; a file the other side has under another name,
-    nothing), what is sent is compressed, and what a sync cost is
-    measured against what the change was (bytes on the wire for a
-    build's artifacts changed by one file, by one byte, by nothing).
-    **The design** (2026-11-24; Gemini's proposal, kept at
-    `/var/tmp/claude-olo/rex-sync/gemini-design.md` while this is
-    built, weighed and cut down here): one engine, `crates/rex-sync`, a
-    library both ends link (the app, and the helper Olo already puts on
-    each host, `olo-rex-link sync`, spoken over `exec_io` first and a
-    QUIC stream of the link later). What one side has is an index (each
-    file's size, time, mode, BLAKE3, and its content-defined chunks, the
-    gear hash diskbackup's chunker uses, 4/16/64 KiB, each known by 128
-    bits of BLAKE3), kept so a look at an unchanged tree reads nothing;
-    the receiver says what it has, the sender sends per file the
-    cheapest recipe: nothing (the same), a copy of what the receiver
-    holds under any name (moves, copies: no bytes), the old file's
-    prefix and the new tail (a file that only grew: an agent's
-    transcript, a log), the chunks the receiver lacks, compressed with
-    zstd (the old bytes around as its prefix where that helps; small
-    files batched in one stream; what doesn't compress sent raw); the
-    receiver builds each file beside its place and checks its whole
-    BLAKE3 before renaming it in. A host never names a path of this
-    computer's: what a host sends lands in a folder of the person's
-    choosing per host (Downloads ▸ Rex ▸ HOST unless said), and a kept
-    folder only where the person made it, with a permission of its own
-    in Preferences ▸ Rex. In this order, each useful alone: (1) the
-    engine and Agent Sessions' copy through it (only what changed, the
-    item below); (2) one file or folder down or up, from a pane's path
-    menu, Hosts, and agents (`olo pull`, `olo send`); (3) folders kept
-    in step one way (watchers both ends: inotify, the helper's), Rex's
-    Synced Folders window; (4) agents' control (`olo sync …`); (5) both
-    ways, with conflicts kept as copies, never lost; (6) Tracker's and
-    Deskbar's marks. Measured at each step against the change: bytes on
-    the wire for a 200 MB transcript and 4 KiB appended, a binary with
-    one function changed, a tree of 50,000 files with one edited, a
-    rename, nothing changed; and idle costs nothing.
-    *The engine* is built (2026-11-24, HACKING, Rex, "Files kept in
-    step: the engine"): 60 B for nothing changed in 5,000 files, 713 B
-    for 4 KiB appended to 200 MB (written in place there), 7.1 KiB for
-    a byte changed in 50 MB, 380 B for a rename. And the helper's side,
-    `olo-rex-link sync` (HACKING, "A helper on the host"), driven by the
-    app over SSH (`olo_rex_client::sync`). And Agent Sessions' copy
-    through it (HACKING, Rex, "The agents' sessions": a scoped receiver
-    looking at the copied files alone, what each was made into kept
-    here): a turn added to a 30 MB transcript sends its line, 566 bytes
-    (the archive sent the whole, 438 KB compressed, at each change).
-    And step (2) for agents: `olo send PATH…` on a host saves files and
-    folders here in Downloads ▸ Rex ▸ HOST, under a permission of its
-    own (HACKING, the bridge, "Files a host sends"); a rebuilt archive
-    sent again sends its change. The person's way in is Tracker's (the
-    item "A host's folders in Tracker"). And step (3) complete (2026-11-25,
-    HACKING, the bridge, "Folders kept in step" & "The Host window"): `olo
-    sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow]
-    [--exclude PATTERN]… [--json]`, `ls [--json]`, `conflicts [PATH]
-    [--json]`, `wait PATH [--json]`, `stop PATH`; shared zero-polling
-    inotify watcher (`olo_rex_sync::watch`) on host and desktop; 3-way
-    reconciliation with zero-data-loss conflict copies on both sides
-    (`olo_rex_sync::twoway`, `olo-rex-link sync index|mutate|--only-file`,
-    `olo_rex_client::sync::sync_both`); Host window ▸ Files tab with Sync
-    Now, Forget… confirmation, host-named direction + monospace excludes,
-    amber-for-conflicts-only lights, green hollow syncing ring, clickable
-    conflict link. Verified on the rig (`try.py bridge`), `ui-lint`, and
-    both Opus 5.5 + Gemini 4 Neon reviews. Follow-up polish noted by Opus
-    for later: live file/byte progress count on `Syncing…`, and a BeOS
-    list + detail pane layout if many folders are kept.
-  - *Agent Sessions' copy sends only what changed in a file* (Ben,
-    2026-11-24: "improve the agent sessions copy in rex so that it is
-    smart enough to e.g. copy new lines only when a file has only had
-    appends like a log. or even better if there's just a way to do like
-    a delta copy at the byte level or something"). Its Copy (HACKING,
-    "The agents' sessions") sends a whole file again when its size or
-    time changed, and a session's transcript (`.jsonl`) only grows: a
-    session used again sends all of it, megabytes, for its last lines.
-    The way the item above sends what isn't already on the other side
-    serves both: a file that only grew (what the host has is a prefix of
-    it, checked by a hash of that prefix, not trusted from sizes) sends
-    its new bytes alone; any other change, its changed pieces (pieces
-    known by their content, so an edit in the middle costs that piece);
-    both compressed; with the bytes on the wire for a session's few new
-    lines, an unchanged one and a new one measured.
-    **Done** 2026-11-24 (HACKING, Rex, "The agents' sessions"): through
-    the engine where the host's helper keeps files in step; a session
-    a turn longer sends that turn (566 bytes for a line added to a 30 MB
-    transcript, written in place there; the archive sent 438 KB), an
-    unchanged one nothing, a new one compressed (30 MB in 219 KB). Tried
-    on the rig (`try.py sessions`, and `account`).
-  - *The sidebar's rows* are still drawn by Rex (the kit's `Sidebar`
-    has no heading with a light and an action, nor a mark on a row's
-    icon): either the kit's grows them or the rows stay Rex's.
-  - *The first tab and the column under it*: the strip's first tab
-    begins ten points right of the pane's icon and text under it (the
-    strip's own lead); with its foot on the pane's edge the tab's
-    icon, the head's and the prompt would stand in one column.
-  - *Words through the words layer; the agents' tree* (a terminal's
-    text, the splitters); the demo's prompts without a person's name.
-  - *What claims to exist and doesn't* (found while taking the
-    Settings window apart): Auto Approve (removed: it set a flag and
-    approved nothing; Terminal's is the one to share); Keep It Going's
-    message (Terminal has a window for its own: one message for both).
-    (Renaming a session or a tab and moving a tab are done, and a
-    password asked for is seen: HACKING, Rex, "Names and places",
-    "A password asked for".)
-  - *A command run on the Olo desktop from a host, when the person says
-    so* (Ben, 2026-11-24: "add the ability for an agent in a rex
-    terminal to be able to run commands on my local olo desktop. have
-    them require a permission modal on the olo desktop (e.g. the same
-    one that shows when something wants sudo) but skip it if the auto
-    approve feature is enabled in the olo tray"). Its own command, not a
-    way through another (a host's `op run` did this unasked until
-    2026-11-24, and is refused now): `olo run [--cwd DIR] -- COMMAND…`
-    on the host (and `rex do olo.run`), a permission of its own in
-    Preferences ▸ Rex (off until given), each run asked on the desktop
-    in the sheet `sudo` asks with (olo-sudo's: the command whole, the
-    host, the folder, Allow and Deny, and what unlocks it there), not
-    asked while the tray's Approve Without Asking is on (said in a quiet
-    notification, as Passwords says it). The command's output streamed
-    back as it comes, its status the command's, cancelled when the host's
-    `olo` is (^C), run as the person in their home unless a folder is
-    given, nothing of the host's environment carried. In the skill for
-    agents, with when to use it (the desktop's own programs, files and
-    devices) and when not (what the host can do itself). Tried on the
-    rig: asked, allowed, denied, auto-approved, a long command streamed
-    and cancelled, the permission off.
-    **Done** 2026-11-25 (HACKING, Rex, the bridge, "A command run on the
-    Olo desktop"): `RexGrants::run_commands` (Preferences ▸ Rex ▸ Hosts:
-    "Ask to run commands on this computer", off by default, last grant
-    above calm secondary caution with 12 pt amber warning mark), `olo run
-    [--cwd DIR] -- COMMAND…` + `olo.run`/`olo.run.poll`/`olo.run.cancel`
-    (`apps/rex/src/bridge_run.rs`), BeOS approval sheet with bold host,
-    sunken scrolling command well (column-0 wraps with right-inset `↩`),
-    Touch ID/face unlock inline with buttons, default Deny + Return/Escape
-    deny + 0.5 s Allow guard (`WinRole::RunApprove`), Deskbar Approve
-    Without Asking auto-approval with quiet notification, live streaming
-    stdout/stderr + process-group `^C` kill, documented in `bridge_skill.md`,
-    verified live on the rig (`try.py run`, 7/7 PASS), `ui-lint`, and
-    2 rounds of Opus 5.5 & Gemini 4 Neon reviews.
-  - *Forwards an agent on a host makes and ends itself* (Ben,
-    2026-11-24, of an agent on a host that had asked them to run `rex
-    forward new -L 127.0.0.1:PORT:localhost:PORT` on the laptop and
-    leave it running, since the bridge's forward takes any free port
-    and its flows need the browser at the same address the host's
-    server answers on: "please add a todo to add functionality to olo
-    bridge or olo rex skills or whatever so that agents can
-    self-manage forwarding etc"). Sign-in links, cookies and the
-    addresses a service sends the browser back to name one port, so
-    the desktop's side must be that port. On the host: `olo forward
-    PORT[:HERE]` (and `rex do olo.forward`), the desktop's
-    `127.0.0.1:HERE` (PORT unless said) to the host's localhost:PORT,
-    made through the same `create_forward` the bridge's own forward
-    uses (it takes a local port; the bridge passes 0); `olo forward
-    --list` (this host's: each port, its port here, who made it, how it
-    stands), `olo forward --stop PORT`; `--keep` for one kept while the
-    agent is away (made again when the host connects and when Rex
-    starts: a forward made by an agent ends with the pane that made it
-    otherwise). A port taken here is said with what holds it, never a
-    port quietly chosen instead. Under the host's permission for local
-    servers (Preferences ▸ Rex), each forward shown in the Ports list
-    as the agent's (it can be stopped there), a port below 1024 or
-    listening beyond 127.0.0.1 refused. In the skill for agents: when
-    a page must be reached at the host's own address (sign-in,
-    callbacks), make the forward first, then `olo open` or the agent
-    screen's browser. And the person's own way to a lasting forward:
-    the Ports list's New Forward… with Keep (saved, made again as the
-    host connects), and `rex`'s command line the same. Tried on the
-    rig: made, listed, a page reached at the same port, the port taken,
-    stopped, kept over a reconnect and over Rex's restart.
-    **Done** 2026-11-24 / 2026-11-25 (HACKING, Rex, the bridge, "Forwards
-    a host makes"): `olo forward TARGET [--port N | --any-port] [--keep]`,
-    `ls [--json]`, `close PORT… | --all`, read as `rex forward open` reads
-    a target, at the target's own port, a taken port said; `olo open`
-    and `olo screen` through the host's forward to that address; pages
-    keep `localhost`; every forward back at its port over an upgrade in
-    place, through its own block (none orphaned on the server); `--keep`
-    and Forward Port's *"Keep when Rex restarts"* persisted in
-    `RexSettings::kept_forwards` and restored automatically on Rex start,
-    host reconnect, and after the originating session ends; Hosts and Ports
-    list shows `Made by` (*You*, *Agent*, *Link*), a dedicated `Kept`
-    checkmark column, a *Keep* toggle for existing forwards, and a one-line
-    help row under Ports. In the
-    skill; tried end-to-end on the rig (`try.py bridge` including full Rex
-    restart restore & forget on close).
-  - *The Host window in tabs, and the account's window reached from it*
-    (Ben, 2026-11-24: "make the rex manage host dialog a window with
-    multiple tabs and group things under logical tabs e.g. Rex / Olo
-    Integration. and just make the account one like a button or link
-    somewhere explaining that manage host is for host-wide management,
-    and a link or button to open the manage your user account one").
-    The Host window (`host_panel.rs`, HACKING "The Host window") shows
-    everything in one column; its rows go under tabs by what they are
-    (the host's Rex: its server, the helper, remote access; Olo's
-    integration there: the bridge, the desktop commands, the skill;
-    whatever else is there falls into one of them or a third), as
-    Preferences' panels group theirs, its size fitting its tallest tab.
-    Where it says what it is for, a line says it is the host's, for
-    every account there, and a button or link beside it opens the
-    account's own window (Set Up This Host's Account…, `account_panel.rs`)
-    for what is this account's alone; the account's window says the
-    other way round and links back. Both reached by agents as they are
-    now (`host.manage:KEY`, `host.account:KEY`), each tab by name too.
-    Pictured in light and dark at 1×, 1.5×, 2×, each tab, before the
-    looks.
-    **Done** 2026-11-24 (HACKING, Rex, "The Host window"): tabs Rex, Olo
-    Integration and Files (the host's folders kept in step: Stop, Try
-    Again, Forget, each copy opened in Tracker), the window one height
-    from tab to tab (`TabView::pages`, the kit's), "Rex and Olo on this
-    host. Your agents and repositories: Set Up This Host’s Account…" and
-    the Account window's "Rex and Olo there: Manage Host…" (not "every
-    account": most of it is in the account's home there). Two rounds of
-    both looks; what they found from before is its own item below.
-  - *Hosts and Ports, what is left* (the window is redone: HACKING,
-    Rex, "Hosts and Ports"): a host can't be disconnected (the hub has
-    no call for it: Connect is all the window offers); a host's row
-    opened (a double click) could start a session there; Diagnostics
-    in two groups (the server; this app), saying which host it
-    describes. From the reviews, the kit's or the desktop's: a list's
-    scroll arrows look live when every row fits; in the dark looks a
-    list's well hardly stands out from the window and the list with
-    the keyboard isn't told from the other; a small window opens with
-    its tab over its parent's menu bar or its list's headings.
-  - *Remote Access, what it can't say yet*: who may connect once it is
-    on (the server's `allow_tailnet_members`: read what the server
-    enforces before wording it), and the devices paired, with a way to
-    remove one, if the server's API has them.
-  - *The client, found against a real host*: checked again there on
-    2026-11-22 with the build of that day, twice, all as it should be
-    (an unknown host's key asked about; its session shown 4 to 5 s
-    after the app starts; a click on the session's row the moment it
-    appears and typing straight after, run there; a port there
-    forwarded through the Hosts window and fetched; 2000 lines
-    streamed, the app answering in 2 ms; the server there stopped and
-    started, its new session shown by itself in 3.5 s; 73 keys typed
-    in 3.1 to 3.7 s run there 0.5 to 0.9 s after the last, at 224 ms a
-    round trip). The event Rex didn't know
-    (`session_event.client_connected`, and `client_disconnected`) is a
-    client beginning and stopping to follow a session (every `rex`
-    command is one while it runs): known now, and nothing to show for
-    it yet (who else is in a session would be the use). Seen once in a
-    dozen runs there and not explained: the far host's session didn't
-    appear after its key was trusted, nor for the rest of the run (the
-    check prints what the app says if it comes again).
-  - *From the design reviews, not yet done*: "Starting…" with a busy
-    mark (the kit has none small: one for the kit); a disconnected
-    host's last-known sessions kept, dimmed; the disconnected mark on
-    the big icon ringed. For the kit, seen in Rex's windows and every
-    app's: a default button's ring reaches past the edge its face is
-    aligned to; a menu's shortcuts are aligned by their key, so their
-    right ends are ragged, a period or a bracket sits close against ⌘,
-    ⌥ and ⌘ run together at 1×, and Return is drawn small and low; an open menu's left edge is a
-    device pixel or two left of its title's at 2×; "Notifications
-    Settings…" for "Notification Settings…"; a fixed-size window's tab
-    has a zoom box; a button held down (`Button::pushed`) is, in the
-    dark looks, the darker of a pair and reads as the one not chosen
-    (Rex's Sessions and Activity, Phone's Messages and Contacts); a
-    dark look's tabs have faint edges on their strip, the chosen one
-    told by its bold name alone; a `LinkButton` has no underline until
-    the pointer is on it, beside a link in a terminal that has one;
-    the list selection is far stronger in the dark looks than in the
-    light (Opus's and Astra's looks at Rex, 2026-11-22); a default
-    button's ring is faint in the dark looks, fainter still round a
-    button that is off; an empty field's hint begins where the caret
-    is drawn, so the caret stands on its first letter; a tab whose
-    menu is open isn't shown as the one the menu is for (both, of
-    Rex's Rename window and its tabs' menu, 2026-11-22); a name cut
-    short is cut at its end, where a folder's last part is what tells
-    it ("bash — ~/src/olo/crates/re…": the middle, as Tracker's names);
-    a lone "~" is slight as a whole folder's name.
+- **Rex and Kit checks from the November 21 review.**
+  - **No session after accepting the host key.** In one of
+    twelve runs the remote session never appeared. The other tests
+    passed. Retry only in a private SSH fixture. Record the host,
+    the selected connection and what the client reports after it
+    accepts the new key.
+  - **Repositories.** During a clone, the Account window has Stop.
+    Check the separate Repositories window, which still has no
+    Stop action. Check whether replacing the form note with an error
+    moves its buttons. Try two forks with the same folder name.
+  - **Window state.** Verify that a reload restores the Host window
+    and its selected page. Check whether the parent's menu or a list
+    heading is covered by a new window tab.
+  - **Host setup.** Check the remaining host settings without
+    systemd. The Rex service limits already report when systemd
+    is unavailable. Check which other changes reach running
+    services and which only write files for the next start.
+  - **Private end-to-end checks.** Use test keys to review the
+    Passwords question and a forwarded signature. Clone over SSH
+    and open a real Agent Screen from the private host. Exercise
+    agent settings whose hooks or status lines name a program
+    missing on the destination. Check Token Manager during install,
+    after a failed install and with an older version on the host.
+  - **Other window checks.** Compare alert spacing and icon tops,
+    faint dividers, the bottom of a list and empty status bars in
+    light and dark. Check an empty field's caret against its hint,
+    the selected tab when a menu is open, the first tab's alignment
+    with its pane, path shortening and keyboard focus on lists.
+    Check the divider above the status bar and the shift in the
+    connection indicator from 9 to 10 seconds.
+  - **Rex outside Olo.** An upstream `rex do` counted disconnected
+    clients when choosing a desktop. Recheck the upstream client
+    list before reporting this as a failure of Olo's bridge.
+  - **Kit damage at large coordinates.** Check what a partial redraw
+    actually paints. Comparing the old and new grouping algorithms
+    alone can miss the same error in both. The November 22 review
+    found these examples before the glyph comparison changed.
+    - A union of three glyphs at −6,000,000, 2 and −12,000,000
+      stopped at 8 instead of 8.625. Intersecting a quad from
+      −16,777,216 to 2 with a clip starting at −16,777,215 lost
+      a column at the right.
+    - Moving the joined rectangle in `stage::damage` ended at 4
+      while the quad reached 5. Adding item and layer offsets of
+      +9,000,000 and −9,000,000 in a different order gave [0, 1)
+      for damage when the frame reached 1.75.
+    - Check the unions in `push_triangle`. At 2.5×, `Path::scale`
+      recorded a right edge of 8 for an edge drawn at 8.75
+      (3.5 points). A glyph 33,554,432 pixels from the origin
+      lost its bearing and moved one pixel.
+    - Keep minimum and maximum edges through grouping, clipping
+      and overlap checks. Avoid padding damage with extra pixels.
+      See “Fast and light” in HACKING.md.
 - **Every agent feature, with Antigravity's TUI too** (Ben,
   2026-11-23: "make sure that keep it going and auto approve and any
   and all other agent features for both terminal and olo rex work
@@ -26929,44 +24291,15 @@ spaces when another filter changes. Four tests, each failing on main
     Turns'), and Touchpad's "about 130pt of empty page below both
     boxes": a tab view is as tall as its tallest tab; to fill the right
     column, or let a short tab's boxes take the row;
-  - Window Buffers (Intel graphics only) not pictured: no such GPU on
-    the dev server;
-  - the Token Pool isn't in the live lint (`tools/dev/ui-lint`): its
-    windows (Clients, Hosts) are linted by no one, and would need a
-    stand-in pool, never the person's.
+  - Check the Window Buffers offer on a computer with the matching
+    Intel graphics hardware. The panel tests use a synthetic fixture.
 
-- **The kit's pop-up and status bar, from the looks at Rex's Agent
-  sessions row** (2026-11-23). Done 2026-11-24: a pop-up opens with its
-  chosen item's words on the field's (15 points further left, as much
-  wider: "move the menu left by 14.5 pt so 'Last 7 days' in the menu
-  lands exactly on 'Last 7 days' in the field"); an open menu in a dark
-  look a step lighter than what it opens over (42,60,71 on 24,43,54:
-  "in dark its background is almost the same colour as the window");
-  the level bar in the kit's sunken well. Kept: a menu as wide as its
-  field and running past the window's edge (a menu is the screen's, as
-  macOS's are). Left, of the sessions row itself: it "stops 8 pt short
-  of covering the button under it and sits 3 pt under the one above";
-  say how much room the host has where a copy failed for want of it
-  ("dev-box has 0.4 GB free; these need 1.2 GB"); the size of each
-  choice in the pop-up ("Last 7 days 1.2 GB").
-  And from Opus's look at Passwords' SSH key editor (2026-11-24): a
-  dark menu's frame is faint ("In dark it is a flat slate rectangle with
-  no edge, so it floats like a web dropdown … give the dark menu the
-  same 1pt frame role as light: the light/top-left and dark/bottom-right
-  bevel used on Olo menus, plus the menu shadow if the desktop has one");
-  a button that opens a menu isn't held down while it's open ("New
-  should also look pressed (sunken bevel) while its menu is open"); a
-  long secret's dots run to the text field's edge, the last cut ("stop
-  the dots at the field's right inner padding (4pt), or show a fixed run
-  of dots … The fixed run reads better for a key, which has no useful
-  length"); a menu bar's open title in "a saturated web blue that
-  nothing else in the window uses" ("use the *selection* role … or a
-  sunken grey title with a 1 pt bevel, which is closer to the BeOS look.
-  Use the same treatment for the highlighted row inside the menu"; the
-  look at Passwords' Go menu); a dimmed push button in a dark look barely dims ("In dark,
-  only the label goes grey: the frame, fill and bevel stay the same as
-  an enabled button … Drop the bevel's light and dark edges and draw the
-  frame at about half contrast against the panel").
+- **Passwords and menu checks.**
+  In Passwords' SSH key editor, check whether a long masked
+  value cuts the last dot at the field's edge. Consider leaving
+  four points inside the field or showing a fixed run of dots.
+  Review the open menu title against the selected menu row and
+  the contrast of a disabled button's frame in the dark look.
 - ~~**`op` writes too: items made, changed and deleted from the command
   line**~~ Done (2026-11-24; HACKING, "op: 1Password's command line",
   its changes and "From a host, through Rex's bridge"): `op item
@@ -27019,49 +24352,12 @@ spaces when another filter changes. Four tests, each failing on main
   each command against the stand-in store (never a real account), and
   HACKING's `op` section saying what's supported.
 
-- **Passwords' editor: an item's built-in fields as fixed labels**
-  (Opus's look at the SSH key editor, 2026-11-24, older than it): "The
-  key is what defines an SSH Key item, but its row is built like a
-  user-added field. The name `private key` is in an editable text box,
-  there is a `−` remove button … make it a fixed label, `Private Key:`,
-  in the label column, in the same style as `Title:`. Remove its `−`
-  button. The value field can then run to x 910 like the Title field".
-  The same holds for a login's username and password (1Password's
-  built-in fields can't be renamed or removed): one change for every
-  category's built-in fields. And from its second look: the editor's
-  form scrolls as a whole when it outgrows the pane, its fields 14
-  points narrower for the scroller and its Cancel and Add cut off at the
-  foot ("Pin Cancel/Add to the pane's bottom with a 16 pt margin … Make
-  the Notes text box the part that stretches: it takes whatever height
-  is left between the Notes heading and Tags, with a 60 pt minimum …
-  Show a scroller only when Notes would go below 60 pt"); and the list
-  keeps the item chosen before New Item highlighted while the new one is
-  made ("clear the list's selection while New Item's form is open, or
-  show no highlight in the list until the item is added").
-  And from the look at its Files section (2026-11-24): after a Save
-  panel closes, the list "is drawn in the paler, unfocused selection
-  colour, but the list still has its blue focus ring … When the Save
-  panel closes, give focus back to whatever had it, and draw the
-  selection to match"; and its rows (a field's, a file's) take no
-  keyboard focus, though a click on one acts.
 
-- **The helpers' tool, from the minders' reports** (2026-11-23), what's
-  left: its lines didn't name an Astra look while it ran (the look's own
-  front door said its end: to see again once Codex is signed in here).
-  And (2026-11-24) an agy that ends its turn to wait for commands it ran
-  in the background ("am waiting for the test and expanded reproduction
-  runs to finish"), which it goes on from by itself when they end, is
-  said by `watch` as "finished a turn (a question, or waiting)", and a
-  minder takes it for a question: find what agy's screen shows while its
-  background commands run (a specimen in the tool's own tmux, given a
-  `sleep` to run in the background) and count that as working.
-  (Done 2026-11-24: `watch --only` keeps a minder to its own agents;
-  agents are told to put a script of more than a line in a file, as a
-  folded command can't be judged; `list` says "starting" for an agent's
-  first moments; agy-help's 3 says it isn't a failure; `watch --for`
-  looks at the agents before saying its time is up; `approve` says
-  whether the agent's screen moved on, and a second asking of the same
-  question as such.)
+- **Antigravity background tasks after a turn.** Status reports
+  `waiting_on: own_run` when the footer lists running tasks. Decide
+  whether `watch` and `run` should wait for those tasks before telling
+  a minder the turn has ended. Include this case in the existing
+  decision about background work that outlives an agent's turn.
 - **SSH sessions that don't stall under load; Terminal and Rex first in
   line** (Ben, 2026-11-22: "look into whether there's a way to prioritize
   ssh sessions and traffic on olo desktop, like maybe under prefs ->
@@ -27597,18 +24893,10 @@ spaces when another filter changes. Four tests, each failing on main
   look's menus and panels against a dark window (the body nearly the
   window's value, the edge faint: for the Themes study); Deskbar's
   window items have no window mark (an application's own window reads
-  as a second "Kache" under its row), and a selected workspace
-  heading's group icon stays dark on the selection; Preferences ▸
-  Keyboard ▸ Shortcuts' list ends through a row (a list of whole rows
-  is the kit's to offer), a row waiting for keys looks like any selected
-  row (a well, a caret), and "… was taken from …" doesn't say what that
-  shortcut has now, and the panel's Defaults and Revert stay live
-  while a key is waited for; Keyboard's tabs "Keyboard" and "Keyboards"
-  side by side, and its two check boxes further apart than the rows
-  over them; Tile ▸ has Top and Bottom Two Thirds and no Top or Bottom
-  Third; a menu's check mark sits in the margin with two points to
-  spare (BeOS's place for it; Opus would give it a column); Deskbar's
-  "Group All Windows" for an application with one window.
+  as a second “Kache” under its row). In Preferences, consider
+  showing only whole rows in Keyboard ▸ Shortcuts and saying which
+  keys remain assigned when another command takes a shortcut.
+  Check the spacing between the two checkboxes on the Typing tab.
   (Done 2026-11-24: Keyboard's first tab is Typing; Group All Windows
   only for an application with more than one; the chosen workspace
   heading's mode mark in the selection's ink. Kept: Tile ▸ without Top
@@ -27758,85 +25046,6 @@ spaces when another filter changes. Four tests, each failing on main
   the rows' naming and a pane's program title (unit tests), not on the
   rig: its stand-ins run no agent named by a version.
 
-- **Rex: root's work done by any account that can sudo without a
-  password, not only root@** (Ben, 2026-11-24, first of the work: "when
-  adding a host and having olo rex set it up it shouldn't only work with
-  a root@ login it should also support using any provided user account
-  e.g. fedora@ that has the ability to run commands as sudo without a
-  password. have it do a quick check and if that works then have it say
-  it will use sudo and if it doesn't then have it say it needs either a
-  root@ login or a login for a user that can use sudo. and this should
-  apply anywhere rex needs to be able to use root"). Add Host's setup,
-  the Server window's managing, and anything else run as root: a quick
-  check (`sudo -n true`) on a login that isn't root; where it passes,
-  said ("Uses sudo as fedora") and the root work run through `sudo -n`;
-  where it doesn't, said that it needs a root login or one that can
-  sudo without a password. Tried on the rig with a scratch host's
-  account in each state.
-  **Done** 2026-11-24 (HACKING, Rex, Add Host, "The address is an
-  account's"; the Server window's state): `provision::RootBy`, the
-  account's quick check (`can_sudo`) where root's work is to be done,
-  root's commands as `sudo -n -H sh -c 'cd && …'` over the account's
-  connection and shown so, both windows saying which way and, where
-  neither works, that a root login or an account that can is needed.
-  Tested over real SSH and sudo on the rig's far host. Left, from the
-  looks at it (Opus 5.5, Astra 6.2), there before: the two key alerts'
-  titles differ ("build.example.com didn’t accept your keys for root",
-  "Root on build didn’t accept your keys"); the Server window's stages
-  float in a window sized for its pages ("about 200 pt of empty
-  panel"); its Key pop-up is narrower than Add Host's; Add Host's light
-  alert's left strip barely shows at 1×; "as it will to connect" ("the
-  same way it connects to it later"); "Their sessions will run as
-  carmen" ("Sessions that sign in here run as carmen…"); the accounts
-  file's first line without its comma in the Server window's well.
-
-- **Rex's Host and Account windows: what the looks found that was there
-  before the tabs** (Opus 5.5's and Astra 6.2's looks at the Host window
-  in tabs, 2026-11-24, two rounds; their words where quoted):
-  - *Check Again in one place in both*: "Check Again goes top right in
-    the head of both windows. Remove it from the Account foot, which
-    leaves Set Up 4 alone at the right, as a default button should be."
-  - *The bridge's two lines say no name*: "With no names, they look like
-    two states of the same thing… 'Access · On · links, Passwords, Agent
-    Screens' and 'Desktop commands · Installed'"; and its state repeats
-    its note: "The status could just say 'On · 3 granted'".
-  - *Notes end short of the buttons' column*: "The notes sit under the
-    button's line, not beside the button, so they don't need to stop
-    short of it… let every row's note wrap at the column's right edge"
-    (both looks, both rounds: the bridge's note wraps where the one under
-    it doesn't). The Server window's rule too; one way for both.
-  - *A light in a tab for trouble on its page*: "when a tab contains
-    something orange or red, show that colour's status dot (6 pt) in the
-    tab… Reserve the space for it so the tab width doesn't change" (a
-    folder that failed, on Files, unseen from Rex's tab). The kit's
-    `TabView`.
-  - *Syncing's ring*: "Syncing is a hollow orange ring and Gone there is
-    a solid orange dot, so in-progress and needs-attention share a
-    colour. In the Account window, a hollow ring means 'optional / none
-    chosen'." One sign for what is being done, apart from the quiet one.
-  - *Buttons named two ways*: "Rex has Manage…, Token Pool has Token
-    Pool…, which repeats its heading. Use Manage… for both, or name what
-    opens".
-  - *The Account window*: "~/.local/bin is in the body font… Set it in
-    monospace"; "the default-button frame sticks out about 3 pt past the
-    right edge of the buttons above"; and the Agent sessions row's Copy
-    "steps left out of the action column to make room for 'Last 7 days.'
-    Put the range selector before Copy" (Astra).
-  - *Remove All… names what it removes* (Astra: "Give this host-wide
-    action a label that names what it removes"): kept as it was, under
-    the panel, which no longer moves it; a name for the bridge, skill
-    and helper together, if one reads better.
-  - *The head's note says "until it's connected" for one host and "until
-    it connects" for another* (Opus): one way.
-- **Rex's Activity: what the looks found from before** (Opus 5.5,
-  2026-11-24, at the rows' two lines): the rows' icons start 16 points
-  further in than the segmented control over them ("Unless it's kept for
-  a disclosure triangle, move the icon in to line up with the control's
-  left edge"); Add Host… stays at the sidebar's foot in Activity, where
-  it belongs to Sessions; the light look's secondary grey is faint on the
-  sidebar at 1× ("Darken the secondary-text role one step in light mode
-  only").
-
 - ~~**Bug: Rex's splitters overlap in a vertical half and a quarter**~~
   **Done** 2026-11-25: `split_grip` horizontal dividers inset 7 pt so
   `"Pane Height"` clears `"Rex Sidebar"`'s 6 pt grip (`ui-lint --tiles Rex`:
@@ -27845,154 +25054,6 @@ spaces when another filter changes. Four tests, each failing on main
   `.height(header_h)` and `LinkButton::beside(style::PLAIN_SIZE)` (0
   near-level findings at 1.5×/1.75×).
 
-- **From an agent's day on a Rex host** (2026-11-24: a lead agent's
-  session on a host, passed on at Ben's asking, what it tripped on
-  driving Agent Screens and the bridge from there all day; its words
-  where quoted). A forward at a fixed port, its first, is done (`olo
-  forward`, HACKING, the bridge, "Forwards a host makes"). Left:
-  - *The bridge rewrites text typed on a screen*: any argument starting
-    `http(s)://localhost:PORT` is made the forward's
-    (`links::parse_localhost_url`, in `bridge::handle_bridge_request`'s
-    `screen`), text for `type` and `set` too, so a page's own address
-    typed into a field became another; "I had to type addresses without
-    the scheme". Rewrite only what is opened (`run`'s URL, `open`), never
-    what is typed, and say so in the skill.
-    **Done** 2026-11-24: only `run`'s and `start`'s arguments
-    (`bridge::screen_opens_addresses`), and the skill says so.
-  - *No `olo-screen` on a Rex host*: the olo-screens skill says
-    `olo-screen …` throughout; the agent made a shim of its own. Put
-    `olo-screen` among the desktop commands (as `op` and `xdg-open`
-    are), or say in the skill how to reach it from a host.
-    **Done** 2026-11-24: one of the desktop commands (`bridge::COMMANDS`),
-    put on each host again as it connects, and the skill says so.
-  - *`rex forward new` on a host listens on the host* (Rex's own
-    command): the skill to say so where it tells of `olo forward`, the
-    desktop's side.
-    **Done** 2026-11-24: the skill says Rex's own `rex forward new`,
-    `open` and `share`, run on the host, listen there (`rex forward
-    --help`: "this machine" is where `rex` runs).
-  - *A section in the skill on a dev server on a host*: reached from
-    the desktop's browser and an Agent Screen (`olo forward` at its own
-    port, what is rewritten, `olo-screen` from the host): "would have
-    saved an hour".
-    **Done** 2026-11-24: "A dev server here, seen on the desktop", four
-    steps (forward, open or run, drive, close).
-  - *Agent Screens' `set` says it set what the page didn't keep*
-    (framework-controlled fields: a code field of a sign-in page, of a
-    CRM's log-in): fire the input events such fields need, read the
-    value back, and fail, or type instead, when it didn't stick.
-    **Done** 2026-11-24: read back where the field, at its place, still
-    has the keyboard; empty, or as before, is typed once more as `type`
-    types (a click, the keys alone), then refused with what it holds
-    (`set_not_kept`: a password's, none said, or the keyboard gone on
-    to a code's next box can't be told). Tried live on a kit app's
-    field (kept, no second try), and on a page 2026-11-26 (Chrome on a
-    host's own screen: a field whose value the page writes back each
-    frame from its own state kept "4821", the page saying it had it).
-  - *`click --name` chose a heading over the field of the same name*:
-    prefer what can be acted on (a field, a button, a link) on a tie, or
-    refuse and list the matches.
-    **Done** 2026-11-24: by name alone, what is acted on first
-    (`find::acted_on`), and the skill says so.
-  - *A click under a page's sticky header said it pressed what it
-    didn't*: hit-test the point first, scroll the element clear of what
-    covers it, and say when something else would take the click.
-    **Done** 2026-11-24: the page's tree says what covers a control's
-    middle from a layer of the page's own (`covered`, extension
-    1.16.0); `click` and `set` wheel it out from under, else refuse
-    naming the layer; `tree` marks it `under=…`. `tree.js`'s part tried
-    in a headless Chromium (`tests/tree-covered.html`: PASS, and FAIL
-    without the check); olo-screen's wheeling unit-tested, and tried on
-    a live page 2026-11-26 (a button scrolled under a header that
-    stays: `tree` had it `under="sticky header"`, `click` wheeled it 96
-    points clear and pressed it, and the page said so).
-  - *`select` on a native select types into whatever has the keyboard*:
-    when the select hadn't it, the keys went to the page's "/" shortcut,
-    another select, a search box. Make sure the select has the keyboard
-    before typing, and read the chosen value back.
-    **Done** 2026-11-24: its words typed only once the select itself, or
-    its list opened, has the keyboard (`keys_reach`: not the page, which
-    lies over it and takes text, nor nothing); clicked twice, then
-    refused naming what kept it, nothing typed. The value was read back
-    already. Unit-tested, and tried on a live page 2026-11-26 (a page
-    whose `/` goes to its search box: `select … Violet` chose Violet,
-    the page said so, and the search box had nothing).
-  - *Olo's Chrome on a fresh screen's profile*: a "What's New" tab in
-    front of the page asked for, and after a Google sign-in Chrome's
-    "Sign in to Chrome?" sheet, which took the keys meant for the page;
-    the skill says it starts with no first-run or welcome window. Turn
-    both off for screens' profiles (Chrome's policies or flags).
-    **Done** 2026-11-24: `signin.allowed` off in a screen's profile and
-    What's New turned off at its launch (`olo-chrome`); unit-tested, not
-    tried against a live Chrome (none on the dev server). Tried
-    2026-11-26, and the sign-in half hadn't worked: Chrome 158 still
-    offered "Sign in to Chrome?" in its bar, the profile's file reading
-    `"allowed": true`. Chrome starts with `signin.allowed` made what
-    `signin.allowed_on_next_startup` says. Both are written now, for a
-    screen's profile set up before too (which was also never looked at
-    again once its screen had been stopped: the lock an ended Chrome
-    leaves was taken for a running one). After: no offer, a plain
-    profile button, both settings off in the file with Chrome running.
-    No What's New tab came either time.
-  - *`olo-screen look NAME /abs/path.png` from a host*: a path of the
-    host's was taken as the desktop's, and failed ("app_server: No such
-    file or directory"); a bare name landed in the bridge's shared
-    `/var/tmp/olo-rex-bridge/`, mixed with every other agent's (35
-    pictures of one reviewer's in a day). Honour a path on the host (the
-    bridge writes the fetched picture there, as it writes its own
-    folder), or say plainly in the error, in `look --help` and in the
-    skill that the path is the desktop's and how to bring it to the host.
-    **Done** 2026-11-24: PATH is the host's, saved there
-    (`bridge::screen_look_to`); tried on the rig.
-  - *One shape for `olo-screen`'s answers*: `look` prints a bare path
-    where the rest print JSON; JSON with a `path` field, or the skill
-    says which prints what.
-    **Done** 2026-11-24: `look --json` answers `{"path": …}`; the
-    skill already says which prints what.
-  - *Chrome's tabs on a screen*: the tree shows its tabs only as windows,
-    and switching needs a shortcut (⌘1 worked, Ctrl+1 not): its tabs in
-    the tree, or a `tab` command.
-    **Done** 2026-11-24: a window's tabs in the tree (`Tab`, title,
-    address, `selected`), each with the command that shows it
-    (`UiNode::command`, `tab ID`, extension 1.16.1), which `click`
-    invokes. Unit-tested (olo-screen, the host), and tried end to end in
-    a headless Chromium with the extension and olo-chrome as its host:
-    both tabs in the tree, `tab ID` showed the other.
-  - *A port taken by a forward of Rex's own, said by name*: `olo
-    forward 5176` said "port 5176 of the Olo desktop is taken by another
-    program there" where it was a forward made earlier with `rex forward
-    new`, Rex's own, outliving the screen that made it. Where the
-    desktop's Rex holds the port, name the forward and how to close it
-    ("taken by Rex forward 46666e; `rex fwd close 46666e`").
-    **Done** 2026-11-25: such a forward found among the connected
-    servers' sessions' blocks by the address its client listens at, and
-    said by its short id, what it reaches and how to close it
-    (`hub::forward_at`). Unit-tested; not made to happen on the rig (its
-    far host's `rex forward new` would listen on this same computer).
-  - *The bridge's forwards from before `olo forward` left listening*:
-    after the upgrade to the release with `olo forward`, `rex fwd list`
-    showed one of the old bridge's forwards at a free port (127.0.0.1
-    and a high port) with no client, still listening, with only a
-    warning. Find why it outlived the app that made it (an upgrade's
-    exec keeps the listener, `tunnel::resume_local_forward` reclaims
-    only the saved ones: an unsaved one's socket is left behind?), close
-    those an upgrade doesn't carry, and test it on the rig.
-    (A first look, 2026-11-24: since update 10 every forward that hasn't
-    failed is saved over an upgrade, the bridge's own too
-    (`RexHub::saved_forwards`), so this is a block left on the host's
-    server by the one upgrade out of a release that couldn't save it.
-    An orphan's owner may be another desktop's Rex, away and coming back
-    to take it up, so orphans can't all be closed: mark each forward
-    with the installation that made it, and close at connect the
-    orphans that are this one's and not among its saved.)
-    **Done** 2026-11-25: each block Rex makes written down with the client
-    that made it; as its host connects, those of its own it lost (not
-    running, not being taken up, no one's or its old client's) closed,
-    another desktop's left (`hub::close_lost_forwards`); on the rig, a
-    forward lost to a SIGKILL closed as the app came back.
-  - (And, not Olo's: agy in its stream mode denies a command outside its
-    list and ends its turn with an empty answer. Olo's helpers run agy
-    on its own screen in tmux, where a denial is asked; nothing to do.)
 
 - **Rex: the agents' settings carried to a host, its conflicts chosen in
   one batch, and remembered** (Ben, 2026-11-24: "in rex when copying
@@ -28124,26 +25185,15 @@ spaces when another filter changes. Four tests, each failing on main
     And Back to Its Own Size's follow-up letter B is the English word's
     ("G for Größe is the natural choice" in German, if follow-up letters
     are to follow the language at all: decide that for every chord).
-  - *Olo's own names in English inside German*: "Preferences beenden"
-    (the app's name in the window menu's Quit and elsewhere), and a
-    Preferences panel's window title (its tab: "Windows", "Default
-    Apps" over „Standard-Apps"). Opus: "If the app's name is translated
-    anywhere else (Deskbar, Tracker), use that name here and in the
-    window tab … If 'Preferences' is meant to be a fixed proper name in
-    every language, keep it." Decide which names are proper names
-    (Passwords is one), and translate the panels' titles.
+  - Decide which application names stay the same in every language,
+    including the name in the German Quit command. Preferences panel
+    titles already follow the window language.
   - *The ▸ in prose is smaller than the menus' own arrow*: about 4 px
     tall at 1×, sitting like a bullet at mid x-height, where a
     submenu's arrow is about 7 px. Opus: "draw it about 0.5 em tall
     (about 6 pt with this text), centred on x-height, with the same
     spacing either side as now", and optionally the held name in the
     primary text colour within secondary-coloured prose.
-  - *The tiling note leaves the layout unnamed*: "…A workspace starts
-    with this; choose its own from Deskbar's tray", and in German
-    „wählen Sie ihre eigene" points at *Arbeitsfläche*, not the layout.
-    Astra: "Name the setting directly, for example 'Choose a layout for
-    each workspace in Deskbar's tray' and „Das Layout für jede
-    Arbeitsfläche wählen Sie in der Statusleiste der Deskbar."".
 
 - **kache: clean-up that isn't starved by a command left running**
   (2026-11-21, from Ben's "check whether there are old debug builds or
@@ -28226,16 +25276,12 @@ spaces when another filter changes. Four tests, each failing on main
   it at the text's left edge); and such a card is still "Recommended"
   with nothing to do (a quieter word, or leave it).
 - **The kit, from the looks at Doctor's greyed mark and its tip**
-  (2026-11-21, both reviewers, neither this change's): (a) a tip
-  reads as part of the text under it: its edge falls on the text's
-  column, its words are the body's size, it has a faint border and no
-  shadow, and in the dark look its fill is murky on a card: a frame in
-  the window edge's colour, words a point smaller, placed off the
-  pointer rather than at the widget's left edge, a lighter fill by
-  night; (b) a mark that isn't enabled is the enabled one faded, which
-  on white paper (a card, a list) at 1× nearly goes, and by night
-  reads as filled: its own look on paper (a frame in the disabled
-  colour, a flat well).
+  (2026-11-21, both reviewers). Review how easily a tip can be
+  distinguished from the text behind it. The suggestions were a
+  stronger frame or shadow, words one point smaller, a lighter night
+  fill and placement near the pointer. Review the disabled mark on a
+  white card at 1×. The dark look has a separate disabled ring and
+  a flat well.
 
 - **Terminal's tabs, from the reviewers' looks at them** (2026-11-21,
   of the pictures taken for the titles' change; all of it as it was
@@ -28292,70 +25338,10 @@ spaces when another filter changes. Four tests, each failing on main
   `screenshot` could ask for "as shown"; app_server's night.rs and
   headless.rs (not changed here: `qa-fix-core` holds app_server).
 
-- **Agent Screens' `--window`: what only Chrome and the compositor can
-  settle** (Astra 6.2's review of `qa-fix-tiling-tools`, 2026-11-28; not
-  that branch's to change: `apps/chrome/`, `crates/app_server/`). What
-  the branch did: a program served by `commands::serve` (Chrome, Slack)
-  now declines a window's command or menus (`{"unscoped":true}`), and
-  `olo-screen invoke`/`menus --window` refuse then rather than act on
-  the process's first window; a click on a Chrome tab by its node still
-  goes process-wide. Left:
-  - *Chrome's provider*, in Astra's words: "The Chrome/Slack command
-    provider discards the surface even when the CLI sends it … With two
-    Slack windows in one profile, the extension picks the first matching
-    app tab for both menus and navigation. With two Chrome windows, a
-    `tab ID` belonging to B can activate B even when the request names
-    A. Give served providers a surface-aware callback … Preserve
-    Chrome's tab clicks by validating the tab's owning window. Exercise
-    the served socket as well as the kit responder."
-    (`apps/chrome/extension/background.js`, `apps/chrome/src/host.rs`.)
-  - *A named window's click*, in Astra's words: "A named tree can supply
-    the right coordinates and still click the window in front … It does
-    not ask which compositor surface is actually there. With two
-    overlapping documents and a button in the rear document covered by a
-    button in the front one, the front button receives the click and the
-    result names the rear match. For a named-window click, have the
-    compositor verify the target at input delivery, or raise and verify
-    the target before acting."
-
-- **Kit widgets the tiling fixes needed and didn't have** (found while
-  fixing `qa-fix-tiling-tools`' review, 2026-11-28; the branch worked
-  round each in its app, said here so the kit can do it once):
-  - `SearchField` and `TabView` can't be shown disabled. Calendar's
-    empty state (no calendars) leaves Search and its Day/Week/Month/
-    Agenda tabs live with nothing to search or show (Opus 5.5: "Search
-    and the view popup stay live with nothing to search or show"); it
-    disables its folded View pop-up only. OS Updates, with nothing read,
-    leaves its search, filters, details and footer out altogether. A
-    `SearchField::set_enabled` (its `TextField` has one) and a
-    `TabView::enabled(false)` would let both say "not now" in place.
-  - `dashboard::Facts` cuts a value it hasn't room for ("4.5 ms least,
-    9.7 ms…") and never wraps: Speed Test in a third of a screen still
-    cuts four of its values (Neon 4: "let long values wrap onto a second
-    line … so nothing truncates"; Opus 5.5: "labels are never cut but
-    values are, even though the values are the data"). A Facts that
-    puts a value under its label, or wraps it, where the card is narrow.
-  - ~~`MonthGrid` is always six weeks at 22 points: a horizontal third
-    now shows it whole only by dropping its padding (Calendar's
-    `month_pad`).~~ **Done (2026-11-29)**: the kit's compact month
-    (Wave 1A), and Calendar's sidebar uses it where the regular one
-    doesn't fit. Opus 5.5: "6-week months: tighten the pitch to 19pt …
-    dim the dots under out-of-month dates along with their numbers";
-    Neon 4: "`11`'s dot sits about 1px from the top of the blue selection
-    frame around `18`, and `18`'s own event dot is missing/obscured".
-  - `Graph` below 76 points is a bare sparkline: "the highest peak
-    reaches only 54% of the plot height … lines at zero run along the
-    well's bottom border" (Opus 5.5); "inset the plotted sparkline about
-    3–4pt from the bottom (and side) inner bevels of the well" (Neon 4).
-    Token Pool's quarter now gives its plot the 76 points where it has
-    them; a sparkline that scales to a nice number just over its data
-    and stands a few points off the well would do it for every app.
-  - A window held shorter than its content (a tile) is scrolled by its
-    Frame menu bar and all: "the scrollbar starts at y≈27pt, level with
-    'File Edit' … No native window does this" (Opus 5.5, Speed Test).
-    Speed Test now scrolls its cards itself under a fixed menu bar and
-    strip when held; the Frame keeping a `MenuBar` out of what it
-    scrolls would do it for every window that fits its content.
+- **OS Updates before the first result.** Decide whether to show
+  Search, filters, details and the footer disabled while OS Updates
+  has no list to show. It currently leaves them out. The Kit supports
+  disabling a search field and a tab view.
 
 - **Terminal folder reports from external brush.** The external
   brush shell keeps its working folder in memory, so Terminal still
@@ -36062,6 +33048,810 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Rex file paths and canceled connections.**~~ Rex closes an
+  abandoned SSH channel when its confirmation arrives (`36213bf99`).
+  Tracker bounds the wait for a Rex connection and lets Stop interrupt
+  it (`2d0ceccd4`, `94f301216`). The host resolves links before
+  stepping to a parent directory. Tracker, Quick Look and the desktop
+  bridge preserve those steps. Folder view keeps unresolved parents
+  out of lists of child folders. A file name that cannot be represented
+  in a Rex address is counted and skipped. A literal replacement
+  character stays accessible. A folder named `~` under home keeps its
+  own title. Checks covered two files that used to share one address,
+  two different files above a directory link, older host replies and
+  the root and nested folders at five display scales.
+  See `e0def69e7`.
+- ~~**A tab opens but Rex loses its reply.**~~ With Rex API revision
+  26 the agents service gives each start a fresh key. If the reply
+  takes a second it can ask once more on the same connection and
+  keep the confirmed tab and pane IDs. Both replies share the
+  original 30-second deadline. An older server gets one request.
+  When neither answer establishes what happened, `olo agent start`
+  asks the caller to check the session before trying again.
+- ~~**Minder launch and detachment tests.**~~ The tests wait for the
+  new worker or minder to start before they interrupt the assignment.
+  The lead detaches a worker after the service accepts the watch.
+  See `4dadb74fa`.
+- ~~**Keyboard focus in Passwords.**~~ Tab reaches an item’s fields and
+  the attachments stored on this computer. Space copies a field.
+  Return opens a link or the Save panel for a file. Cancel takes the
+  keyboard back to the file. A pointer click leaves the item list’s
+  focus and selection color intact. New Item clears the old highlight
+  until the editor closes. The SSH key editor keeps the private key’s
+  required name. The key and title line up, and the examples for the
+  title and tags follow the display language.
+  See `77153a7fd`.
+- ~~**Armada’s saved-picture menu.**~~ If another program removes
+  a saved picture, the file check dismisses the old Show in Folder
+  menu. The picture window offers Save. An unchanged result leaves
+  the menu open, and a late result cannot dismiss a newer popup.
+  See `a6ceec429`.
+
+- ~~**American English throughout Olo.**~~ Olo uses Color,
+  Canceled and the same American spellings in menus, installer
+  text, prompts and commands. Saved filters, Preferences shortcuts
+  and messages from older hosts still work. The catalogs keep their
+  translations. See `89436160b`.
+- ~~**Pi’s first reply after a slow start.**~~ An empty terminal at
+  launch no longer counts as a turn. The first prompt announces
+  that Pi is ready. The first answer adds a step (`f355f0fb0`).
+- ~~**Skills in a folder whose name contains non-UTF-8 bytes.**~~
+  Armada reads the saved revision from the actual state folder,
+  including after an upgrade. A folder whose name only looks the
+  same cannot supply the skill. If Pi or Claude needs a text path
+  that cannot name the folder, Armada declines that launch. See
+  `840ed62a7`.
+
+- ~~**Armada and Kit tests on a busy desktop.**~~ The job tests use
+  folders with spaces and wait for the second job to queue behind the
+  first. Manage Hosts finishes resizing before the test checks Close
+  and Save. The screen inventory test gives both stand-in supervisors
+  one deadline. Private jobs, terminals and Vault tests still get a
+  folder on disk when `TMPDIR` names a file.
+- ~~**Testing the desktop's language and keyboard.**~~ The keyboard
+  tests keep their own profile even when they inherit a desktop
+  socket. The Glance provider runs on its own so another test can't
+  keep its files open. Armada's tests find the translated project
+  switcher, terminal states, stopped screens and password tabs. The Armada
+  checks passed in German.
+- ~~**Private paths and cleanup.**~~ To Do writes its test lists
+  in a private folder. Smithay's two GLES checks left no Mesa
+  cache. The layout check removed its menu sockets and work folder.
+  Power shows the battery percentage with the language's own spacing
+  (`65b748888`, `8b7869257`, `75edec72b`).
+- ~~**Armada sign-in and account tests.**~~ The private Codex program
+  can receive input before its first read. The test checks that a
+  canceled sign-in stays canceled after the program prints its link
+  (`7e3cbb522`).
+  The account worker test takes the completion descriptor before
+  forwarding the exit, so a fast save can't finish first
+  (`f297c1d84`). Shell lookup tests now select their login shell
+  only inside the private test process that requested it.
+- ~~**Armada jobs.**~~ When `oa job wait` reaches its deadline,
+  it reports a pending question only after the job runner has
+  published it. The test checks the notice in the requesting
+  agent's inbox as soon as the wait reports the question
+  (`00026ef78`).
+- ~~**A new Browser tab still loading its images.**~~ A child page
+  can finish opening before Browser creates the tab. The address,
+  Back and Reload now work while its images are still loading.
+  A private check used Back before the image arrived (`27b914d72`).
+- ~~**Control on a German Agent Screen.**~~ The menu now says
+  “Steuerung”. Keyboard shortcuts still say “Strg”. See `c056404c2`.
+- ~~**Telegram without a network connection.**~~ Closing a window
+  or signing out no longer waits for Telegram to identify the
+  account. A late reply to a search or a quote cannot move you
+  away from a newer selection. See `08d2f40b0`.
+- ~~**A held database during an Armada project change.**~~ A rename
+  can be refused before it starts. A new project can be saved even
+  if the list cannot be read yet. The check now covers both replies
+  and the single list sent once it can be read. The private login
+  check also closes inherited descriptors (`cc650d0ca`).
+
+- ~~**Telegram history and sign-out.**~~ A late page keeps new
+  messages and edits in the chat and on disk. A confirmed empty
+  page clears the old messages and keeps pending sends. A late
+  update cannot bring back a deletion or make the chat unread.
+  Signing out stops the previous account’s updates and cache writes.
+- ~~**Telegram reactions and files.**~~ A partial count keeps your
+  reaction, including after a restart. If Telegram accepts an edit,
+  pin or reaction but the next read fails, Olo retries the read up
+  to three times. An edited attachment has its own cache entry.
+  Olo can open an old download offline with its original page and
+  checks the file against Telegram’s hashes before reusing it for
+  a newly identified attachment.
+- ~~**Scrolling and narrow Telegram windows.**~~ A later wheel turn
+  cannot change which row receives a press or release. The highlight
+  follows the row beneath a still pointer. A partly visible sticker
+  or service reaction retains a visible target for agents. At 2×,
+  Telegram fits a vertical third of a 2208 × 1600 display. The list,
+  a group draft and a direct chat fit at 352 points in all 15
+  combinations of scale and appearance.
+- ~~**Telegram voice messages.**~~ At fractional scales the waveform
+  could extend beyond the message or stop too soon. Telegram now
+  counts the bars at the spacing it actually draws. All five scales
+  keep the last bar inside the message in light, dark and night.
+- ~~**Times on a stopped Agent Screen.**~~ In Stats, the graph still
+  shows the last hour of use. Hovering over it shows the local time
+  of that minute and the date for an earlier day. On a running
+  screen the label still says how long ago it was. The action count
+  follows the desktop language.
+- ~~**Open and Save during reload.**~~ When Terminal finishes
+  restoring, a file panel you opened in the meantime stays in
+  front and keeps the keyboard. See `2c24b8c14`.
+- ~~**Saving Telegram after a write fails.**~~ Telegram retries
+  the session and chat cache writes that failed. Signing out
+  prevents the old account from writing a later update.
+- ~~**Two Token Manager upgrades during one turn.**~~ The second
+  handoff waits for the first process and its last reader. The
+  final usage reaches the third copy without replacing a newer
+  sign-in’s state. See `d12d5cc07`.
+- ~~**Codex daemon settings while idle.**~~ Token Manager watches
+  the daemon and settings files. It rechecks the settings after
+  an ownership change or a change during a restart, including
+  when the daemon starts later. See `2ce5c2557`.
+
+- ~~**Rex Host, Account and Server windows.**~~ Host shows its network
+  icon. Each confirmation has an alert icon, and the settings table
+  has bold group headings. An amber ring distinguishes waiting from
+  a green dot. The Account window uses an 8-point indicator and a
+  1.5-point stroke for an optional item. A neutral arc shows work in
+  progress. Copy lines up with Install, and the session range has a
+  row of its own below the table. The default button has room for
+  its ring. Bridge and Desktop commands have separate headings.
+  Private pictures confirm the Host and Account layouts
+  (`29ee09b4a`, `59b3d5261`, `2feac8006`, `c9ca6d536`).
+- ~~**Server setup and account previews.**~~ Server and Add Host
+  use the same root key question and key selector width. Both show
+  the separator before the first new account entry. Allow preserves
+  an existing default account. Long setup plans scroll above the
+  Back and Set Up buttons (`99ebb907f`, `33cdb4da5`).
+- ~~**Rex Server questions in the desktop language.**~~ The action,
+  its explanation and its progress heading use the same language
+  as the warning. A German window test checked the command and
+  version alongside the translated question. The catalogs include
+  the 59 additional entries in all twelve translations.
+- ~~**Activity, Sessions and the selected host.**~~ The disclosure
+  arrow starts at the left edge of the Sessions and Activity
+  control. Each level moves the arrow, icon and text together.
+  Add Host only appears with the session list. The arrow and the
+  row icon have separate click targets (`f908f52d7`, `899a71207`).
+  Open in Tracker asks for the pane's current folder and rechecks
+  the host. Tracker uses the host ID if two hosts have the same
+  name or a remote host is named Local (`e68f1073e`, `0dc6c09f0`).
+- ~~**Rex after a network change.**~~ Rex checks each remote
+  terminal stream when the network changes, even if its control
+  connection answers. The private check left a responsive stream
+  and a replacement stream connected while a silent one recovered
+  (`bfcf03034`).
+- ~~**Hard links in a Rex account move.**~~ Parallel transfers keep
+  all names of one file in the same stream within the home folder
+  or within `/var/tmp`. The final pass rechecks links created after
+  the first pass. The two roots stay separate because they may be
+  on different file systems at the destination (`bfcf03034`).
+- ~~**Messaging from a Rex agent reference.**~~ `olo agent tell`
+  uses the agents service. On the same desktop, a message to another
+  host also requires the sending host's permission to control Rex
+  windows and panes. Rex rechecks the pane and permission before
+  delivery. It refuses an ambiguous host name and does not repeat
+  an uncertain delivery (`2f7a343d6`, `1b9b85748`). The word lists
+  include Copy Reference, Start Screen and Archive Screen.
+- ~~**Close Tab in Activity.**~~ A finished turn alone cannot prove
+  the agent has exited. Rex distinguishes a live tab from an exited
+  child and checks the selected window again before it acts. Force
+  Close remains a separate action. Tests covered an agent named
+  after the tab and an incomplete view of a closing window
+  (`02c1f2b60`, `f5332afbe`, `e20d66f1d`, `3145f2327`).
+- ~~**Saving a Rex worker's final answer.**~~ The agents service now
+  saves events on its background writer. A watch waits for its event
+  before it can confirm delivery. A failed journal write leaves the
+  registry cursor unchanged and triggers up to three automatic retries.
+  If more than 2,000 events arrive during a stall, the next watch can
+  tell that it missed part of the history. On restart, a damaged line
+  no longer hides earlier answers. See `6f4cdb678`.
+- ~~**Minders after a service restart.**~~ Rex updates its generated
+  minder commands to use the current helper. A one-to-one minder's
+  command now uses restricted send, like a shared minder's. The
+  service leaves edits, disabled scripts, links and unverified tabs
+  alone. A request that an older client had already processed cannot
+  reveal options that client handled locally.
+- ~~**Repeated roster updates.**~~ Three isolated handover runs
+  kept each worker's delivery cursor, woke the lead after detachment
+  and recovered a standing approval after 2,050 newer events. The
+  launch check holds registration while a new minder starts watching.
+  It covers failed registration and an existing pane as well.
+- ~~**Idle service counts.**~~ The idle check follows each thread
+  by its number and start time. A writer exiting during a sample no
+  longer erases wakeups from other threads. The check rejects missing
+  counters or a different service process. See `b820603a6`.
+- ~~**Armada connections and Token Manager.**~~ A terminal keeps
+  its latest requested size until the host confirms the visit.
+  Set Up distinguishes an idle command from an upload that used its
+  full allowance. A failed check of the linger marker keeps the
+  removal receipt. Token Manager bounds the time it spends replying
+  to a stalled reader. A failed start or late refusal leaves the
+  previous ports and service settings intact, including edits someone
+  made during the attempt. See `0cff46f0c` and `0c60fb18e`.
+- ~~**Clipboard replies and missing drag frames (#323).**~~ RDP keeps
+  newer copies when a clipboard response arrives late. It accepts
+  ASCII from clients that only offer `CF_TEXT` and prefers Unicode.
+  During a window drag, the PipeWire stream sends pictures with the
+  pointer. A slow reader can still get the last picture when it
+  returns its buffers. See `f77c59df8` and `7dfbd6d9e`. Thincast on
+  macOS and TailRemote still need checks on the reported setup.
+
+- ~~**Token Manager's service replies in the window.**~~ Sign-in,
+  ownership and reset errors now read in the window's language.
+  Account names and unfamiliar diagnostic details keep their original
+  text. The service and command line still answer in English.
+- ~~**Armada setup, agent permissions and the project Vault.**~~
+  Armada removed its agent sandbox, `oa machine` and Set Up's
+  passwordless sudo option. New hosts start with SSH key forwarding
+  off. Existing choices stay in place. The update from older hosts
+  ran on private Fedora machines (`1ded8696a` through `56b87a428`).
+  Every agent can use its project's Vault. Only a person or the
+  agent that added an item can remove it. Older hosts keep their
+  items and old apps cannot add them by mistake (`0d8c43480`).
+- ~~**Armada daemon checks.**~~ A change to a saved Claude plugin
+  stops the launch and names the folder. Codex setup errors identify
+  the settings or link at fault. Watch reports an approval after its
+  replacement is saved. Version probes use a private home and quota
+  checks work with standard input closed. A dead process cannot
+  leave an approval request behind.
+- ~~**Armada's wait, watch and message receipts.**~~ `oa wait`
+  returns each completed turn once. `oa watch` filters by agent and
+  kind and rejects a bad cursor. `oa tell` no longer reports a failed
+  delivery because the program echoed the message. `oa inbox --id`
+  checks a message against the daemon's copy (`e9f243dd2`,
+  `7f66f5c3d`). `oa prune` names and removes the agent's folder.
+- ~~**Token Manager resets and handover.**~~ When a reset reply
+  goes missing, the saved request and grant identify which limits
+  the provider restored. The next copy reads the accounts before
+  taking observations. Requests that finish after the final save
+  reach it through a bounded queue, including a record too large
+  for one pipe write (`91c75bb8b`, `de7033094`).
+- ~~**Token Manager checks the current account before sending.**~~
+  Renewal no longer sends a request to a paused or newly refused
+  account or retries on usage credits after the user disables them.
+  The pool checks what a grant can restore before advertising or
+  spending it. After a restart, a late refusal for another meter
+  survives a reset, and an older period cannot replace a newer one.
+  A stale profile failure can no longer delay the next Sync by an hour.
+- ~~**Private details in Token Manager's journal.**~~ The gateway
+  preserves the provider, operation and HTTP status when it reports
+  a failed renewal, quota check or reset. It omits the response body,
+  account name and full ID. A generated ID contributes six characters.
+  A name or deployment supplied by a client stays out of the message
+  when an account starts using usage credits.
+- ~~**Moving a sign-in and finishing a handover.**~~ If a transfer
+  cannot be saved, the same account keeps both its earlier quota
+  limit and any new refusal that arrived while the vault was being
+  written. When the next copy takes time to start reading, the
+  previous copy resumes a partially written record in order.
+  Shutdown still limits the final flush to three seconds.
+- ~~**An upgrade on hold in Armada.**~~ Set Up shows quotes and
+  backslashes as the person wrote them in the hold reason. A hold
+  with no reason still shows when it ends and how to release it.
+- ~~**Codex with a queued message or a resumed turn.**~~ The installed
+  Codex client passed the revised test in a private Rex session with a
+  loopback API. Both the paste and Tab succeeded while the tool ran.
+  Codex stayed busy, reported a final answer while a background command
+  continued, and reached its prompt after resuming the interrupted
+  conversation. The test had no access to the host's agents or accounts.
+- ~~**A new Rex tab during shutdown.**~~ If the service runs out of
+  time while attaching a tab Rex already opened, its final save keeps
+  the tab with its lead. An unfinished start grants no desktop or minder
+  access. Recovery keeps the ID if it can disable old approval rules.
+  Otherwise the service records a new ID and logs the change. A late
+  reply cannot open another tab or replace the saved record.
+  See `cacbc7744`.
+- ~~**Error messages, links and window titles.**~~ The Kit adjusts
+  error text against the surface behind it. In AmigaOS light at 2×,
+  password errors reached 4.59 to 1 and the Failed status in menus
+  reached 4.74 to 1. Website links stay readable under the pointer.
+  Window tabs center Devanagari titles, keep embedded line breaks on
+  one line and resize an open tip as the scale changes. StyledEdit
+  counts selected words in the window's language. Tracker explains a
+  damaged archive in that language and gives the reader's reason once.
+- ~~**Files, menus and document previews.**~~ Reopening an archive
+  member after replacing or rewriting the archive reads its new
+  contents. Menu checks catch an app shortcut that conflicts with a
+  global command even when their labels match. Tracker, Viewer and
+  StyledEdit explain system errors without stripping numbers from file
+  names. Find reveals matches past wide characters and keeps the top
+  text row whole when it jumps down the document. Typing a path in
+  Save As opens Go To and keeps the proposed file name.
+- ~~**Calendar and narrow windows.**~~ Calendar disables Search
+  and its view tabs when no calendar is available. Add an Account
+  still works. The layout review measures day numbers above the
+  space for event dots. Speed Test stacks long readings on narrow
+  cards. A short graph leaves room between the trace and its frame.
+  A fitted window keeps its menu bar above the scrolling content.
+
+- ~~**Older Kit and Preferences reports.**~~ Menu separators and
+  check marks stay inside the bevel, and the New button in Passwords
+  stays down while its menu is open. The Move window shows stripes
+  while it counts files. A checkbox has a separate disabled mark and
+  frame in dark mode. See `2feac8006` and `37730e102`.
+- ~~**Shortcuts, releases and panel tests.**~~ Shortcuts shows which
+  row is waiting for keys and disables Defaults and Revert during
+  recording. About Olo gives the release picker the space left by
+  Install. Panel titles follow the language setting. The layout check
+  uses demo data for Token Manager, both locally and on a host.
+  See `9b6f25f94`, `875569e89` and `d46c92a69`.
+
+- ~~**Agent Screens on a test desktop (BUG-9).**~~ Each desktop has
+  its own list of screens, even when two desktops share a Wayland
+  runtime. Stopping a screen on one leaves a screen of the same name
+  on the other alone. The private check also covered older desktop
+  records, the old `tabula-screens` folder and a 107-byte bus path.
+  Google setup gives its assistant access to the test desktop's
+  screen folder and Downloads.
+- ~~**Stopping and deleting an Agent Screen.**~~ Stop records one
+  action even if the screen had no saved history. A late reply cannot
+  bring back a deleted history or write into its replacement. Delete
+  gives a stopped screen's recorder up to two seconds to finish. It
+  releases the screen lock during the wait and checks the screen and
+  its history again before deleting anything. Restoring a stopped
+  screen named `logs` now updates an open viewer.
+- ~~**History and Passwords in small tiles.**~~ The viewer needs
+  only 350 × 224 points for its content. Narrow History stacks the
+  action list and player. A short pane keeps the playback controls
+  inside the tab and puts the filters in Search. When History is
+  empty, switching to Stats or Passwords keeps the tabs in place.
+  Open Passwords stays visible when the service is unavailable.
+  All 270 private viewer checks passed across five scales in light,
+  dark and night.
+- ~~**Move Windows To and Stop Screen.**~~ Agent Screens translates
+  window server and workspace errors in the alert. When some windows
+  stay behind and others miss their workspace, both outcomes share
+  the heading. Each reason appears once. The command keeps the
+  original report. Rex and Agent Screens show the translated Stop
+  question above the warning about unsaved work.
+- ~~**Watching and controlling a screen.**~~ Headless app_server
+  tells viewers when another client moves the pointer or changes its
+  image, even if no window repaints. A stream recognizes its own
+  compositor when the process name contains non-UTF-8 bytes.
+  A named click, Set or Select checks the window at the press. A
+  covering window or layer no longer receives the click. When Chrome
+  or Slack can't restrict a command to the named window, `olo-screen`
+  refuses it.
+- ~~**Ending an export or moving an account.**~~ Canceling an
+  export stops its encoder even when its process name contains
+  non-UTF-8 bytes and it ignores the first signal. `move codex-stop`
+  recognizes a daemon with such a name and leaves it alone when the
+  saved start time differs.
+- ~~**Pasted files in Armada.**~~ A new paste whose name starts
+  with `.olo-part-` or `.olo-message-` loses the leading dot so
+  the person who pasted it can find it. Armada numbers the file
+  if needed and returns the path it saved. `oa file pasted` checks
+  the entire removal request before sending it. To remove files
+  named `--all` and `--json`, use `--rm -- --all --json`.
+- ~~**Armada event history.**~~ `oa watch --since` can replay a page
+  without moving a role's saved position backward. A failed save
+  reports the error. The host refuses a new acknowledgment beyond
+  the project's last event. An explicit acknowledgment can repair
+  a number the store never issued. Retention can remove events
+  without undoing valid acknowledgments (`9db92e491`).
+- ~~**Armada host and project updates.**~~ The status bar clears a
+  connection error when the host answers again. An older list
+  can't restart a stopped approval countdown. Copy on a command pin
+  keeps the original line breaks and spaces. `oa wait` reports
+  recorded turns that start and finish between two screen reads.
+- ~~**Armada notices.**~~ Each connected app receives a live notice
+  once. When you return to a host, the app also shows the notices
+  the host saved for you. It skips the agent in front of you and
+  groups the rest, as it does for live notices.
+- ~~**Private desktops.**~~ `tsession stop` verifies the
+  process behind a saved ID before sending a signal. It keeps a
+  process descriptor open through shutdown (`471a3ce83`).
+  `tsession key` checks the entire chord before pressing a key.
+  A missing or invalid evdev code gets a command-line error
+  (`d961bfeb5`).
+- ~~**Folder trust in a sandbox.**~~ When a prompt omits the folder,
+  the service checks that Rex and the service use the same process
+  numbers before it trusts the working folder. If the service cannot
+  verify that, it leaves the prompt open. Older Rex servers need no
+  change to their replies. See `eb95d1abc`.
+- ~~**Long conversations.**~~ Rex remembers where each worker's
+  current turn began. On a repeat check it reads the latest 512 KiB,
+  checks the file and reads the earlier start record if needed.
+  A write split across two reads no longer forces Rex to scan the
+  history again. Replacing the file or rewriting it in place makes
+  Rex find the start again. See `2f58749af`.
+- ~~**A final answer after the terminal goes quiet.**~~
+  `watch --on done` now gets a late Claude Code or Antigravity answer
+  even if nobody asks for status. When Antigravity writes a full
+  transcript alongside its compact one, the service watches the full
+  file and checks that file for a reply to `send`. See `0e02a32f2`.
+- ~~**Codex answers during redraws.**~~ A ticking footer can no
+  longer keep an idle prompt from being confirmed. A watch sees
+  the completed answer even when the footer changes on every read.
+  See `ab57b7bad`.
+- ~~**A watch interrupted on the way to the desktop.**~~ The host
+  helper waits for Rex to read and confirm a complete reply before
+  telling the service that a standing prompt arrived. If the channel
+  closes first, the service offers the prompt again. Older helpers
+  and services keep their original delivery behavior. See `b3beeca7c`.
+- ~~**File sizes, transfer rates and Kache’s widget.**~~ Activity
+  Monitor, Watchdog, Kache and Doctor use the window’s language
+  for sizes and rates. The Russian Displays page now uses мс
+  throughout. Kache’s tip and hourly counts follow the same
+  language as the widget. Doctor’s command output stays in English.
+- ~~**Canceling an account copy.**~~ A detached worker could keep
+  copying after the coordinator exited. Rex asks the copy processes
+  to stop and gives them five seconds before ending any survivors.
+  It waits up to one more second for them to exit and reports an
+  error if any are still running. A repeated Halt leaves an exited
+  copy alone.
+- ~~**Watching a screen on an older host.**~~ When the host could
+  not stream the screen, Armada showed Rex's instructions to update
+  Olo. It now names the host and points to Armada ▸ Set Up This Host
+  Again… in the menu. Other host errors keep their original wording.
+- ~~**Field labels in Activity, Kache and Preferences.**~~ The Kit
+  removes the whole separator, including the narrow space in French
+  and the full-width colon in Chinese. The Network panel shows each
+  label with its setting in both languages. See `c0d322daf`.
+
+- ~~**Armada navigation and confirmations.**~~ Open in Helm brings the
+  selected agent into view. Later updates leave the tree where you scrolled it.
+  Helm lines up both lines of Latest activity with the heading,
+  even when a pin has no named author. When an agent
+  stops before its first terminal screen arrives, Armada says so
+  in the pane (`6b0882722`). A terminal that already has a screen keeps it.
+  Activity, Vault, Jobs and Agent Screens give the keyboard to the
+  safe answer when a question opens, unless a field has it
+  (`d5ca70d37`).
+- ~~**Armada files and dialogs.**~~ The Add and Edit panels for MCP
+  servers and skills shrink when the project rows go away. Save
+  errors and file sizes use the window's language. Short attachment
+  names stay whole at 1.5×. The German project switcher uses
+  “auf diesem Computer” for the default local host. When
+  files finish uploading after a terminal switch, Armada keeps
+  the paths in a dialog if the notice would cut one off. It opens
+  only while the original project and host are still in front.
+- ~~**Armada Add Account.**~~ Try Again sends the current terminal
+  size. Newer clients and hosts distinguish a ten-minute timeout,
+  a stop by the scheduler and a sign-in program that couldn't
+  start. The terminal keeps what the program printed. Older
+  versions keep the original reply, even after a reconnect.
+  When the kernel confirms that the local app has exited, the
+  daemon discards its unfinished sign-in unless another client
+  has already reconnected (`df50912ce`).
+- ~~**Armada drafts, pins and the project Vault.**~~ A narrow bar
+  can show “Message…” and Return explains when the draft has no
+  recipient. A late paste or cleanup notice stays with its original
+  draft. A replacement pin doesn't inherit the former pin's folds,
+  sort or comments. Changing a host address keeps earlier drafts
+  separate. Hidden controls no longer submit stale values
+  (`4d098c68c`, `1e595f6f3`).
+  Refresh keeps the last pin bands when the host is busy and a
+  late list can't bring back a removed pin. Find keeps its place
+  through changes. Vault shows which SSH keys agents can use and
+  names any hidden copy left by a save (`375b71474`, `9fb05a9bf`).
+- ~~**Armada project trees and terminals.**~~ A loop in the parent
+  links no longer hides agents in the sidebar, Fleet or Helm.
+  Searching keeps the saved folds. Two clicks on a disclosure
+  triangle leave the current terminal in front. Show Lead and Pins
+  can use the sole agent the host names as lead while that choice
+  still matches the project (`523e2acbc`). A terminal preview
+  follows theme changes while the live screen connects (`442ef3abc`).
+- ~~**Armada skills and shared lists.**~~ Import and Start explain
+  which skill folder, links or Codex settings need attention. The
+  dialogs use the window’s language (`09810b285`). MCPs & Skills
+  shows the Project and Global errors separately when both lists
+  fail. Correcting a Vault share date clears the warning and keeps
+  the field focused (`a49237b16`).
+- ~~**Armada project names and Agent Screens.**~~ New Project
+  and Rename explain invalid names in the window’s language.
+  The footer keeps short notices readable and counts the stopped
+  screens that Delete applies to. The host still checks each
+  screen before deletion (`44130329d`).
+- ~~**Armada pins and Codex handovers.**~~ `oa pin set` rejects
+  unknown options before changing a pin. If a verified Codex
+  transcript yields no messages or tool activity, the readable
+  copy now says so. The original stays intact (`d58b5f970`).
+- ~~**Operator Identity at 2×.**~~ On a 720 × 450 pt screen,
+  Manage Hosts fits in 624 × 251 pt without a horizontal scroll
+  bar. The window review found no seam in light or dark at any
+  of the five scales. A separate check of a wider fitted window
+  covered the horizontal bar alone and both bars together.
+- ~~**A menu that moves during a click.**~~ If the window refreshes
+  its menus when someone presses Edit, the Kit finds Edit again.
+  It no longer opens View in Edit's old place. If the title goes
+  away or the new bar makes the choice ambiguous, nothing opens.
+  A request by name now reports whether the popup opened
+  (`c56e17327`).
+- ~~**File alerts in StyledEdit and Viewer.**~~ An alert about a
+  file that couldn’t be opened, saved or written uses the same
+  apostrophe as the explanation that follows. All thirteen catalogs
+  have the matching messages.
+- ~~**Backup’s error messages.**~~ Backup now uses typographic
+  apostrophes in the window and its report. Diagnostic logs keep
+  their original English wording.
+- ~~**Private desktop records for five checks.**~~ Armada's live
+  checks start and stop each test desktop in its own folder. Bench,
+  Resize Cost and Rex's scrolled menu check read that desktop's
+  record. Rex stops if the record disappears. The guest loopback
+  check gives the virtual machine a random name and keeps its copy
+  test file in a new folder on the host (`fd697900a`).
+- ~~**Kache's hourly graph in German.**~~ The axis follows the
+  12-hour or 24-hour clock chosen in Deskbar (`971e84e69`). Switching
+  to 24 hours changed “11 PM” to “23” on the running graph. The
+  six window checks covered both clocks at 1×, 1.5× and 2×.
+
+- ~~**A missing Wayland proxy left programs waiting (`190beb077`).**~~
+  If the proxy cannot start, app_server accepts new connections on
+  the public socket. An upgrade keeps the existing proxy until its
+  replacement starts. Five private socket tests cover startup,
+  restart, a failed replacement and upgrades from older sessions.
+  GTK Demo opened with the proxy present and absent.
+- ~~**Running agents and clients in German (`18e9b14d8`).**~~
+  The project picker and the Service tab say “1 läuft” and
+  “2 laufen”. The picker uses the Russian singular in “21 ждёт вас”.
+  A separate check on an empty Agent Screens list confirmed that
+  narrow windows keep both ends of a long project name. Hover over
+  the name to read it in full.
+
+- ~~**DeskCalc and Terminal on Agent Screens
+  ([#319](https://github.com/benmyles/olo/issues/319)).**~~ Each
+  screen keeps its own calculations, saved windows and shell output
+  (`1811feccf`). Two private screens restored different sums, keypad
+  choices and folders, including after both screens restarted. The
+  desktop files stayed byte for byte unchanged. A screen can put a
+  file in the shared Trash. Only the desktop can empty it
+  (`a0263c00a`).
+- ~~**GTK positions, menu focus and Qt popups
+  ([#320](https://github.com/benmyles/olo/issues/320)).**~~
+  GTK’s shadow used to move a click on Assistant down to Benchmark.
+  The same click now opens Assistant and Source selects the right
+  tab. The widget factory has a tree even with an untitled frame.
+  Clicking File Actions opened its submenu below a 400-point KWrite
+  window. A menu with the keyboard keeps its window focused in the
+  window list (`3a0c0426d`).
+- ~~**Chrome trees, link addresses and toolbar clipping
+  ([#321](https://github.com/benmyles/olo/issues/321)).**~~ A
+  detached node or unreadable child frame no longer takes the
+  whole page with it. Extension 1.18.3 clips the page at the toolbar.
+  Chromium 159 returned all 24 visible destinations from a page of
+  1,100 long links within the native reply limit (`3ef8f367d`).
+- ~~**The same target in the tree and at the click
+  ([#322](https://github.com/benmyles/olo/issues/322)).**~~
+  `tree --visible-only` includes the index for the full window,
+  role and name. Quick answers ask for the focused control. An
+  older app can still give the whole tree (`3ef8f367d`).
+- ~~**Activity icons at the disclosure arrow.**~~ Clicking the
+  first six points of the icon selects the pane. Only the arrow
+  folds the row (`899a71207`).
+- ~~**File drops and pasted pictures during Auto Approve.**~~ Rex
+  stops the countdown when the person drops a file and checks the
+  question again before the server inserts the paths. A program's
+  Paste gives the chooser time to redraw and leaves Auto Approve on.
+  The private upload and clipboard tests covered both cases
+  (`899a71207`).
+- ~~**Agent drafts and failed turns.**~~ Keep It Going checks the
+  visible input field in Rex and Terminal before typing. Antigravity's
+  activity summary skips a draft with its own row of dashes
+  (`ff91be384`). The service checks for a feedback draft between
+  keystrokes, even in a command tab. It remembers which reports it has
+  already announced across a restart. `send --all-errored` checks each
+  failure again and reserves it once. An interrupted turn stays
+  stopped (`bfcf03034`).
+- ~~**Rex child records and replies.**~~ Rex keeps its local records
+  until the service confirms saving every requested ID, including
+  duplicates. A queued Codex turn can no longer replace the requested
+  answer. A minder can retrieve a worker's last confirmed reply after
+  its tab closes and the event log rolls over. A follower that catches
+  up from a snapshot no longer replays older frames (`bfcf03034`).
+- ~~**Antigravity startup and Codex model changes.**~~ A narrow
+  Antigravity pane still shows work in progress. A sign-in screen
+  that outlasts the startup deadline reaches the watch as a question
+  (`bfcf03034`). Plain `olo agent status` shows the current Codex model
+  and effort. The service checks a changed footer again after 30 seconds
+  even if the tab goes quiet. It distinguishes `high` from `xhigh`
+  and ignores a change that reverted (`1b9b85748`).
+- ~~**Keep It Going and Auto Approve.**~~ Rex and Terminal check the
+  input field again before pressing Return. A new dialog or a key
+  from the person cancels the scheduled Return. Auto Approve can read
+  a question more than 30 lines above its footer in a tall pane
+  (`899a71207`).
+  Olo has retired the old review launcher. The approval test limits
+  the waits for input and checks what answer was sent.
+- ~~**Codex turns in Rex.**~~ When Codex shows the prompt during an
+  answer, the service watches the known conversation file. A pause
+  after the first words no longer ends the turn. Repainting the prompt
+  cannot keep a silent start alive. `send --enter --wait` recognizes an
+  open turn. `watch --since` also sees turns typed in the tab, including
+  two turns with the same answer or no answer at all (`96a846287`).
+- ~~**A minder catching up after a move.**~~ The service checks the
+  current assignment and rules before it records a new worker and
+  when it replays the journal. A minder that missed a detach receives
+  the removal. If it gets the worker back, it sees the new assignment
+  (`5d9d78f79`).
+- ~~**Replies and questions in a quiet tab.**~~ Rex starts watching
+  the conversation file when it discovers it, before the first read.
+  A minder can recover a question even when the screen says Working
+  and 2,000 later events have replaced the old one in the journal
+  (`76fd5aa41`).
+- ~~**The right conversation and turn.**~~ A large tool result can
+  push the start of a turn out of the last 512 KiB. Rex looks back for
+  it before reporting the answer or deciding a resumed turn is done.
+  A Codex child can no longer pick up another tab's conversation by
+  sharing its working folder. On upgrade Rex forgets folder guesses,
+  keeps explicit resume IDs and leaves the conversations on disk
+  (`3dbc8ced0`).
+
+- ~~**Repeated window placement.**~~ After a scale change, Quick
+  Look could grow to fit its contents and ignore its previous size.
+  A repeated placement now asks the window to draw at that size
+  again. Requests before the reply or before the window redraws do
+  not send another resize. Checked at five scales in light, dark
+  and night modes (`d930b9790`).
+- ~~**Early typing in a new Rex tab (`bfcf03034`, `17a741a2c`).**~~
+  Rex holds text and keys for the new terminal. It warns if the
+  tab fails to open or the connection, selection or terminal
+  changes before Rex can send the input. A private window test
+  checked that the old pane got none of the text.
+- ~~**Agents, their own tasks and their helpers (`bfcf03034`).**~~ Rex
+  distinguishes the launcher and CLI even when both run under Node.
+  A nested Antigravity process cannot supply its parent's session,
+  and an exited agent keeps its recorded session. A second check
+  detects a process that ended during inspection. The task list
+  recognizes installed helpers and the agent's own package folder
+  without hiding project tests with similar names. The fallback
+  builds one process index per pass. The missed-shell test now
+  starts the shell during the transcript read and cleans up its
+  process group.
+- ~~**Agent replies, approval timers and tab titles (`bfcf03034`).**~~
+  Two requested turns with the same answer can wake separate
+  watches. Codex's
+  interruption notice no longer counts as a service error, and a
+  visible prompt cannot cancel its working report in Rex. Each
+  pane receives broadcast keys in its own keyboard mode. A key
+  before the first timer or a click ahead of a queued approval
+  stops the answer. A paste from a lost connection leaves the
+  current countdown alone. Terminal no longer chooses the first
+  of two matching Codex tabs for a title or group.
+- ~~**Earlier Rex review findings.**~~ The approval reader rejects
+  ambiguous trust marks and separates command text and status
+  lines from the choices (`e3f367810`, `ff91be384`). Host upgrades
+  run one at a time, identify the running service even after its
+  file is replaced and report a refused retirement without waiting
+  for an exit. The old-helper test accepts the number of attempts
+  (`ff91be384`). The retired helper launcher is gone (`a40d941ba`).
+  Release publishers lock their shared folder and reject a checkout
+  from another clone (`0607b2d63`, `1cd36a1b3`). A checkout path
+  containing an apostrophe now reaches the container and the suite
+  log copy intact (`c79de0842`). Rex handles modified
+  arrows and clears a pending key sequence when a window loses focus
+  (`e7b8dacf4`, `f908f52d7`).
+- ~~**Driving Agent Screens from a Rex host.**~~ The bridge preserves
+  typed URLs, saves pictures at the host path and supplies
+  `olo-screen` with Desktop Commands. The skill explains how to
+  reach a development server. Agent Screens checks the focused
+  field and the result of Set, prefers controls by name, detects
+  covered clicks and exposes Chrome tabs. Screen profiles suppress
+  Chrome's welcome and sign-in prompts. Rex identifies a forward
+  holding a port and closes its own lost forwards after reconnecting
+  (`bd4236166`, `0815c45b7`, `e082e8781`, `4993b8a9e`). Antigravity's
+  empty answer after a denial in stream mode is a CLI limitation.
+
+- ~~**Calendar after a reminder ([#310](https://github.com/benmyles/olo/pull/310)).**~~
+  Show switches to the workspace where Calendar opens its first
+  window. Opening it quietly leaves the current workspace in view.
+  A click elsewhere while Calendar starts takes precedence
+  (`b0dedf88d`).
+- ~~**Terminal after a font install ([#311](https://github.com/benmyles/olo/pull/311)).**~~
+  Choosing a newly installed family finds it in an open Terminal
+  window. A private installation changed the sample from the
+  fallback to the requested face in the same process at five
+  scales in light, dark and night modes (`b21b80b7f`).
+- ~~**Form updates, list focus and raised suggestions.**~~ Petr
+  Sahula’s fixes refresh a hidden child when its form returns
+  ([#314](https://github.com/benmyles/olo/pull/314), `22b0680c1`),
+  keep the keyboard on a list when a banner appears
+  ([#315](https://github.com/benmyles/olo/pull/315), `0f475f9ea`)
+  and let a suggestion extend beyond a scroll view
+  ([#316](https://github.com/benmyles/olo/pull/316), `7111c322c`).
+  The list takes clicks through nested scroll views too. All
+  30 picture checks selected the two Sequim photos (`1acd9945e`).
+- ~~**Rex file links through an SSH alias.**~~ Rex recognizes the
+  verified host name and carries the original connection through
+  the file lookup and first folder listing. Changing the endpoint
+  under the same name stops the reveal (`cdf1af7a1`).
+
+- ~~**Window copies between GPUs ([#318](https://github.com/benmyles/olo/pull/318)).**~~
+  A GPU that supplied window pictures without drawing a frame of
+  its own kept a buffer for every copy. Derek McTavish’s fix releases
+  dropped mappings before the next read and reuses a matching buffer
+  (`cd587d24f`). The regression kept all 12 buffers before the fix.
+  Software EGL also checked the pixels in a held picture while other
+  copies changed dimensions (`de743859f`).
+- ~~**Pin saves after a worker fails to start.**~~ The app retries
+  queued work on a timer and hands that timer to another looper if
+  the original window closes. A failed start no longer leaves a
+  single save waiting for a second request (`19ad2feb2`).
+- ~~**Legacy Vault edit errors.**~~ `oa vault edit` lists all five
+  choices for `--use`. It explains when tags, Key Use or Ask Before
+  Signing require the Vault service (`a90c83763`).
+- ~~**Rex and Tracker replies.**~~ Rex checks an explicit desktop
+  ID separately from client labels (`499313990`). Rex waits
+  for Tracker’s launch result (`fbd54a1e3`). Tracker explains how
+  to show a hidden file and selects the visible files in the same
+  request (`d4b9a3cbb`).
+
+- ~~**Rex shells can use the connected desktop’s vaults.**~~ The
+  installed `op` link looks up references locally and asks the
+  desktop for missing names. A lock or a refusal stops the lookup.
+  Files and commands stay on the host. In a background shell, an
+  inherited pane ID no longer makes Rex guess among open sessions.
+  The private checks cover both forms of `op inject` with 96 dummy
+  references. Incomplete document replies leave an existing file
+  intact (`293422061`, `f629abe44`).
+
+- ~~**Interrupted file moves and host settings changes.**~~ Tracker
+  keeps the source if the destination cannot flush its copy. Rex
+  keeps the old settings through a failed change. See BUG-12, BUG-22,
+  BUG-25 and BUG-27 (`67e0cae3a`, `10f7c586c`).
+- ~~**Translated controls and layout checks.**~~ Kit names buttons in
+  the window’s language. Sound, DiskUsage and Tracker translate their
+  status and error text. The layout checker finds each tab again after
+  a page switch moves it (`8c89fb383`, `de2c19353`, `847520f5e`).
+- ~~**Armada’s host update test.**~~ The live update check starts with
+  the guest's native daemon and sends the bundled build. It verifies
+  the running shell and scrollback without waiting for a download
+  from GitHub (`5afcfb22f`).
+
+- ~~**Tracker copies and Trash (`4c7b49754`, `3aad33f7a`).**~~
+  Cancelling a copy leaves another writer's file intact. Duplicate
+  preserves the bytes of a name. Empty Trash waits for a Delete or
+  Put Back to finish using its folders. The desktop takes its first
+  listing after registering the watches, even if one is refused.
+  Quick Look uses the local copy for Open With (`c2b21b6f7`).
+  Tracker keeps same-name hosts apart (`8ffef4aac`).
+- ~~**Armada clipboard and sign-in (`d178f2576`, `2fa92dcc6`).**~~
+  The Agent menu checks the run again before a change. A short
+  window shows refusals and a folder error names the project.
+  Armada waits for the clipboard to accept a copy. A sign-in
+  displaced by a newer one says why it ended.
+- ~~**Phone replies and active calls (`b3941349b`).**~~ Phone
+  compares the complete text before combining two sent messages.
+  It can recover a dropped reply still listed on the phone when
+  it opens an older cache. A call that started while a Bluetooth
+  retry was pending survived the retry.
+- ~~**Screenshot's camera bubble (`5a6b0de57`).**~~ Clicking during
+  the first picture no longer makes the recording fail. The
+  click-through test and five camera starts passed on a private
+  desktop.
+- ~~**Test isolation.**~~ SSH and SCP use the guest's own settings
+  under Jato (`b61f8210f`). Notifications tests remove their history
+  and waiting folders (`aea0d62f2`). The app command test keeps the
+  child's input open through its last reply. A refused Focus also
+  returns the refusal (`aa1cfa3c3`).
+
+- ~~**A virtual display without a render node (`24334db8d`, #146).**~~
+  Olo now tries the software renderer on the display card. A Fedora
+  guest that stopped at `NoRenderNode` showed the test colours at
+  1280 × 800. The regression runs in QEMU. We still need a report
+  from Hyper-V.
+- ~~**Rex and Save All on short screens (`33cdb4da5`,
+  `420daaefe`).**~~ Only the list scrolls. Back and Set Up stay
+  visible through the last Rex step. A shell pipe stays beside its
+  command. Tab dismisses the last control's tip. The tip stayed
+  inside its window at all five display scales.
+- ~~**Palette and Calendar (`637e30bc5`, `be78132ed`).**~~
+  An app can handle a group of tabs in one Close request. Calendar
+  disables search and view changes until a calendar is available.
+- ~~**Agent clicks and Armada drafts (`9eb606e0a`, `f64103c21`).**~~
+  An agent cannot click a control on a banner that has yet to grow.
+  The layout check catches a collapsed page. Armada sends a delayed
+  paste to the original draft and preserves intervening edits.
+- ~~**Five populated-home cases and the board check.**~~ Focused
+  runs passed for Git setup (`bf5eced70`), both lost session sockets
+  (`6dad78df8`), the private Rex helper (`fbd54a1e3`) and both orders
+  of the Codex approval and message (`bd4bb0a49`). The board check
+  waits for the dismissal command to finish (`3dff5fb30`).
 
 - ~~**Busy Armada sessions (`523d2e69d`, `6e2e6e204`,
   `ac9fa34b6`).**~~ Ctrl+C reached the original live run while

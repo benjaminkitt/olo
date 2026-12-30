@@ -53,11 +53,7 @@ pub(crate) fn running(tree: &TreeSummary, current: Option<usize>) -> DetailText 
 }
 
 pub(crate) fn requests(n: usize) -> Option<String> {
-    match n {
-        0 => None,
-        1 => Some(olo_kit::words::tr("1 needs you").to_owned()),
-        n => Some(olo_kit::tr!("{} need you", n)),
-    }
+    (n != 0).then(|| olo_kit::words::count(n as u64, "1 needs you", "{n} need you"))
 }
 
 /// What the closed location field's amber mark says of the projects other than the one shown
@@ -84,7 +80,7 @@ fn running_words(tree: &TreeSummary) -> String {
     match (tree.live_agents, tree.total_agents) {
         (_, 0) => olo_kit::words::tr("no agents").to_owned(),
         (0, _) => olo_kit::words::tr("none running").to_owned(),
-        (live, total) if live >= total => olo_kit::tr!("{} running", live),
+        (live, total) if live >= total => olo_kit::words::count(live as u64, "1 running", "{n} running"),
         (live, total) => olo_kit::tr!("{} of {} running", live, total),
     }
 }
@@ -243,7 +239,36 @@ pub(crate) mod test_host {
     }
 
     pub(crate) fn project(id: &str, name: &str, total: usize) -> TreeSummary {
-        TreeSummary { tree_id: id.into(), name: name.into(), root_cwd: format!("/home/zoe/src/{id}"), owner_role_handle: None, lead: None, total_agents: total, live_agents: 0, attention_count: 0, pins_wanting: 0, accent: None }
+        TreeSummary {
+            tree_id: id.into(),
+            name: name.into(),
+            root_cwd: format!("/home/zoe/src/{id}"),
+            owner_role_handle: None,
+            lead: None,
+            total_agents: total,
+            live_agents: 0,
+            attention_count: 0,
+            pins_wanting: 0,
+            accent: None,
+        }
+    }
+
+    #[test]
+    fn the_project_picker_counts_running_agents_and_requests_in_its_language() {
+        let Some(language) = alone_in_each(&["de", "ru"], "projects::test_host::the_project_picker_counts_running_agents_and_requests_in_its_language") else { return };
+        olo_kit::words::set(&language);
+        let mut tree = project("shop", "Shop", 1);
+        tree.live_agents = 1;
+        if language == "de" {
+            assert_eq!(super::running(&tree, None).prefix.as_str(), "1 läuft");
+            tree.total_agents = 2;
+            tree.live_agents = 2;
+            assert_eq!(super::running_said(&tree), "2 laufen");
+        } else {
+            tree.pins_wanting = 21;
+            assert_eq!(super::running(&tree, None).status.unwrap().0.as_str(), "21 ждёт вас");
+            assert_eq!(super::running(&tree, Some(22)).status.unwrap().0.as_str(), "22 ждут вас");
+        }
     }
 
     /// `f` run on `window`'s looper, once what it changed is drawn. Never for what may close

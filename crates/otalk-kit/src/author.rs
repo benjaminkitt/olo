@@ -889,7 +889,7 @@ fn describe(result: &Value) -> String {
             "passed" => tr!("Passed"),
             "failed" => tr!("Failed"),
             "inconclusive" => tr!("Inconclusive"),
-            "cancelled" => tr!("Cancelled"),
+            "cancelled" => tr!("Canceled"),
             "timed_out" => tr!("Timed out"),
             other => other,
         };
@@ -1100,7 +1100,7 @@ impl View for Author {
                 self.exporting = None;
                 self.status = match outcome {
                     Ok(true) => "Layer exported.".into(),
-                    Ok(false) => "Export cancelled.".into(),
+                    Ok(false) => "Export canceled.".into(),
                     Err(s) => s,
                 };
                 cx.invalidate();

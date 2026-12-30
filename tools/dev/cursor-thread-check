@@ -375,7 +375,7 @@ def main():
                 time.sleep(0.5)
                 on_plane("in HDR")
             shown = next((d for d in ipc(sock, {"type": "frames"}).get("displays", []) if d.get("output") == "Virtual-1"), {})
-            drawing = re.findall(r"app_server::desktop: colours output=\S+ drawing=(\w+)", log(log_path))
+            drawing = re.findall(r"app_server::desktop: colou?rs output=\S+ drawing=(\w+)", log(log_path))
             results["the display"] = {"drawn": drawing[-1] if drawing else "plain", "the pointer on its plane (app_server says)": shown.get("cursor_plane"), "scan-out": shown.get("scanout")}
             if HDR and (not drawing or drawing[-1] != "Hdr"):
                 sys.exit(f"the display isn't drawn as HDR: {drawing}")

@@ -149,14 +149,26 @@ fn typing_during_attach_belongs_only_to_the_screen_seen() {
     });
     ask(&window, |t, cx| {
         use olo_armada_proto::helm_preview::{Appearance, Frame, Layout, Row};
-        let frame = Frame {
-            watch: 1, tile: 0, revision: 1, seq: 42, frame_base: None,
-            source_cols: 80, source_rows: 1, top: 0, cols: 80, rows: 1, omitted_right: false,
-            layout: Some(Layout { cursor: Some((0, 0)), alternate: false, wrapped: vec![], appearance: Some(Appearance {
-                own_colors: true, foreground: None, background: None, cursor: None, shape: 2, wide: false, blinking: false, password: false,
-            }) }),
+        let frame = Arc::new(Frame {
+            watch: 1,
+            tile: 0,
+            revision: 1,
+            seq: 42,
+            frame_base: None,
+            source_cols: 80,
+            source_rows: 1,
+            top: 0,
+            cols: 80,
+            rows: 1,
+            omitted_right: false,
+            layout: Some(Layout {
+                cursor: Some((0, 0)),
+                alternate: false,
+                wrapped: vec![],
+                appearance: Some(Appearance { own_colors: true, foreground: None, background: None, cursor: None, shape: 2, wide: false, blinking: false, password: false }),
+            }),
             changed: vec![Row { y: 0, runs: vec![] }],
-        };
+        });
         t.redraw_time = Some(std::time::Instant::now());
         t.set_lock(Lock::Unlocked(say()), cx);
         use crate::term_sync::{Answer, TermSync};
@@ -328,6 +340,9 @@ fn a_programs_copy_reaches_only_the_person_at_its_terminal() {
     ask(&window, move |t, cx| t.program_copied(long, "builder", cx));
     assert_eq!(clipboard().map(|c| c.len()), Some(1204), "an unlocked terminal's copy didn't reach the clipboard");
     assert_eq!(notice(&window).as_deref(), Some("Copied from builder’s terminal: 1,204 characters"));
+    let kept = crate::tree_rows::refused_copy(|| copied("refused"));
+    assert_eq!(kept.map(|s| s.len()), Some(1204));
+    assert_eq!(notice(&window).as_deref(), Some("Couldn’t be copied"));
 
     // Too long: said, the clipboard as it was.
     let too_long = ask(&window, |t, cx| t.copy_offered(9 << 20, true, true, "builder", cx));
@@ -426,6 +441,80 @@ fn super_click_opens_a_link_whole_and_nothing_else() {
     ask(&window, |t, _| t.set_host_here(true));
     click(2, 4, true);
     assert_eq!(taken(), ["http://localhost:3000/"]);
+    window.close();
+}
+
+#[test]
+fn a_host_rewrap_never_moves_a_drag_selection_to_different_text() {
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Selection", 640., 400.), |cx| Place { term: cx.new_view(|_| TerminalView::new(None, None)) });
+    olo_kit::lint::settle(&window);
+    ask(&window, |t, cx| {
+        let mut term = olo_rex_vt::GhosttyTerminal::new(40, 10).unwrap();
+        term.vt_write(b"apples pears peaches berries\r\ngrapes plums");
+        t.install_agent(term, Some("run"), cx);
+        t.resize_answered(cx);
+    });
+    let selected = || ask(&window, |t, _| (t.drawn.borrow().term.selection_text().ok().flatten(), t.selection_flag().get()));
+    let drag = |col, row| {
+        ask(&window, move |t, cx| {
+            t.drag_move(&MouseMoveEvent { position: cell(t, col, row), pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() }, cx);
+        });
+    };
+    ask(&window, |t, cx| t.mouse_down(&press(cell(t, 0, 1), false), cx));
+    drag(5, 1);
+    let before = selected();
+    assert_eq!(before, (Some("grapes".into()), true));
+    ask(&window, |t, cx| t.resize_copy(20, 10, cx));
+    let wrapped = selected();
+    // The pointer follows the same last letter onto the third row.
+    drag(5, 2);
+    for after in [wrapped, selected()] {
+        assert!(after == before || after == (None, false), "the selection changed to {after:?}");
+    }
+    window.close();
+}
+
+#[test]
+fn a_finished_scroll_leaves_the_whole_row_over_the_same_word() {
+    use olo_kit::{ScrollDelta, ScrollKind, ScrollWheelEvent, TouchPhase};
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Scroll", 640., 400.), |cx| Place { term: cx.new_view(|_| TerminalView::new(None, None)) });
+    let history: String = (0..300).map(|i| format!("line{i:03}\r\n")).collect();
+    ask(&window, move |t, cx| t.load_content(history.as_bytes(), cx));
+    let word = |offset: f32| {
+        ask(&window, move |t, cx| {
+            let mut click = press(cell(t, 2, 4), false);
+            click.position.y += px(t.metrics.as_ref().unwrap().cell.1 * offset);
+            click.click_count = 2;
+            t.mouse_down(&click, cx);
+            t.drawn.borrow().term.selection_text().ok().flatten()
+        })
+    };
+    let scroll = |kind, touch_phase, rows| {
+        ask(&window, move |t, cx| {
+            let delta = ScrollDelta::Pixels(point(px(0.), px(t.metrics.as_ref().unwrap().cell.1 * rows)));
+            t.wheel(&ScrollWheelEvent { position: cell(t, 2, 4), delta, touch_phase, kind, ..Default::default() }, cx);
+        });
+    };
+    let start = std::time::Instant::now();
+    ask(&window, move |t, _| t.redraw_time = Some(start));
+    for kind in [ScrollKind::Fingers, ScrollKind::Wheel] {
+        let before = word(0.);
+        if kind == ScrollKind::Fingers {
+            scroll(kind, TouchPhase::Started, 3.5);
+            scroll(kind, TouchPhase::Ended, 0.);
+        } else {
+            scroll(kind, TouchPhase::Moved, 3.5);
+            ask(&window, move |t, cx| {
+                t.redraw_time = Some(start + Duration::from_millis(300));
+                t.message(TermMsg::Wake, cx);
+            });
+        }
+        let top = word(-0.25);
+        assert!(top.is_some() && top != before, "{kind:?} did not scroll from {before:?}");
+        assert_eq!(top, word(0.25), "{kind:?} left two lines in one row");
+    }
     window.close();
 }
 
@@ -783,22 +872,29 @@ fn a_picture_is_in_the_scheme_the_person_chose() {
         Place { term }
     });
     // One underlined cell: its letter, ground, line and the cursor's colour, as the pane has them.
-    let shown = |look: &TermLook, ink: serde_json::Value, appearance: serde_json::Value| {
-        let frame = serde_json::from_value(json!({
-            "watch": 1, "tile": 0, "revision": 1, "frame_base": null, "seq": 1, "source_cols": 80, "source_rows": 1,
-            "top": 0, "cols": 80, "rows": 1, "omitted_right": false,
-            "changed": [{ "y": 0, "runs": [{ "x": 0, "width": 1, "text": "a", "ink": ink }] }],
-            "layout": { "wrapped": [], "cursor": [1, 0], "alternate": false, "appearance": appearance },
-        }))
-        .unwrap();
-        let look = look.clone();
-        ask(&window, move |t, cx| {
-            t.set_look(look, cx);
-            t.begin_attach(Some("pty"), Some(&frame), cx);
+    let colors = || {
+        ask(&window, |t, _| {
             let drawn = t.drawn.borrow();
             let cell = &drawn.frame.rows[&drawn.frame.order[0]].row.cells[0];
             [cell.fg, cell.bg, cell.style.underline_color, drawn.frame.header.as_ref().unwrap().0.cursor]
         })
+    };
+    let shown = |look: &TermLook, ink: serde_json::Value, appearance: serde_json::Value| {
+        let frame = Arc::new(
+            serde_json::from_value(json!({
+                "watch": 1, "tile": 0, "revision": 1, "frame_base": null, "seq": 1, "source_cols": 80, "source_rows": 1,
+                "top": 0, "cols": 80, "rows": 1, "omitted_right": false,
+                "changed": [{ "y": 0, "runs": [{ "x": 0, "width": 1, "text": "a", "ink": ink }] }],
+                "layout": { "wrapped": [], "cursor": [1, 0], "alternate": false, "appearance": appearance },
+            }))
+            .unwrap(),
+        );
+        let look = look.clone();
+        ask(&window, move |t, cx| {
+            t.set_look(look, cx);
+            t.begin_attach(Some("pty"), Some(&frame), cx);
+        });
+        colors()
     };
     const LINE: u8 = olo_armada_proto::helm_preview::Ink::UNDERLINE;
     let mut wrong = Vec::new();
@@ -811,6 +907,12 @@ fn a_picture_is_in_the_scheme_the_person_chose() {
         if got != want {
             wrong.push(format!("{scheme_choice:?}: {got:?}, not {want:?}"));
         }
+
+        // The host has sent no new picture and the live screen is still on its way.
+        let next = TermLook { scheme_choice: if scheme_choice == SchemeChoice::Dark { SchemeChoice::Light } else { SchemeChoice::Dark }, ..Default::default() };
+        let changed = themes::resolve_theme(&next, &olo_kit::theme::palette());
+        ask(&window, move |t, cx| t.set_look(next, cx));
+        assert_eq!(colors(), [Some(changed.palette[2]), Some(changed.palette[4]), Some(changed.palette[9]), changed.cursor], "changed from {scheme_choice:?} while attaching");
 
         let Rgb { r, g, b } = theme.palette[2];
         let ink = json!({ "fg": [1, 2, 3], "bg": [r, g, b], "marks": LINE, "palette": 2 });

@@ -8798,12 +8798,14 @@ dependencies = [
 name = "olo-deskcalc"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "olo-crash",
  "olo-kit",
  "olo-theme",
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -9715,9 +9717,12 @@ dependencies = [
  "libc",
  "olo-crash",
  "olo-keychain",
+ "olo-onepassword",
+ "olo-rex-client",
  "olo-xdg",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -10311,6 +10316,7 @@ dependencies = [
  "plist",
  "qrcode",
  "regex",
+ "russh",
  "rustls",
  "serde",
  "serde_json",
@@ -11005,6 +11011,7 @@ dependencies = [
  "grammers-mtsender",
  "grammers-session",
  "grammers-tl-types",
+ "libc",
  "olo-images",
  "olo-net",
  "olo-sync",
@@ -11013,6 +11020,7 @@ dependencies = [
  "png 0.18.1",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "tokio",
  "tracing",
@@ -11088,6 +11096,7 @@ dependencies = [
  "olo-pty",
  "olo-sync",
  "olo-system",
+ "olo-watch",
  "olo-xdg",
  "rcgen",
  "reqwest 0.12.28",

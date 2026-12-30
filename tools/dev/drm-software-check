@@ -1,0 +1,133 @@
+#!/usr/bin/python3
+"""Start app_server on a normal login seat that has a display but no render node.
+
+Run tools/dev/dev-build -p app_server first, or pass a Linux x86_64
+olo-app-server executable. This uses armada-vm's disposable Fedora guest
+with KVM, QEMU and passt. Only the guest changes consoles or installs files.
+"""
+
+import os
+from pathlib import Path
+import runpy
+import secrets
+import socket
+import subprocess
+import sys
+
+DEV = Path(__file__).resolve().parent
+VM = DEV / "armada-vm"
+
+# Run by the guest's Python. Its only display belongs to this check.
+GUEST = r"""
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+if socket.gethostname() != sys.argv[1] or not Path("/dev/dri/card0").exists() or list(Path("/dev/dri").glob("renderD*")):
+    sys.exit("Expected a private virtual display with no render node")
+
+def root(*args):
+    subprocess.run(["sudo", "-n", *args], check=True, timeout=15)
+
+runtime = Path(f"/run/user/{os.getuid()}")
+root("install", "-Z", "-m755", "olo-app-server", "/usr/local/bin/olo-app-server")
+root("chvt", "7")
+root("systemd-run", "--unit=olo-display-check", "-p", "User=sam", "-p", "PAMName=login",
+     "-p", "TTYPath=/dev/tty7", "-p", "StandardInput=tty", "-p", "StandardOutput=journal",
+     "-p", "StandardError=journal", "-p", "RuntimeMaxSec=90",
+     "--setenv=XDG_RUNTIME_DIR=" + str(runtime), "--setenv=XDG_SESSION_TYPE=wayland",
+     "--setenv=XDG_SEAT=seat0", "--setenv=XDG_VTNR=7", "--setenv=LIBSEAT_BACKEND=logind",
+     "/usr/local/bin/olo-app-server", "--tty-udev")
+
+def ask(command, **args):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(15)
+        client.connect(str(path))
+        client.sendall(json.dumps(dict(type=command, **args)).encode() + b"\n")
+        reply = json.loads(client.makefile("rb").readline(4 << 20))
+        if reply["type"] == "error":
+            raise RuntimeError(reply)
+        return reply
+
+try:
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        path = next(runtime.glob("olo-wayland-*.sock"), None)
+        if path:
+            try:
+                outputs = ask("outputs")["outputs"]
+            except (FileNotFoundError, ConnectionRefusedError):
+                outputs = []
+            output = next((o for o in outputs if o.get("current_mode")), None)
+            if output:
+                break
+        time.sleep(.1)
+    else:
+        sys.exit("No active display within 20 seconds")
+    mode = output["current_mode"]
+    settings = ask("get_settings")["settings"]
+    settings["wallpaper"] = None
+    # Reading two different frames also catches a stale screenshot.
+    with tempfile.TemporaryDirectory() as folder:
+        for index, rgb in enumerate(([123, 52, 17], [18, 114, 38])):
+            settings["workspace_colors"] = [rgb]
+            if ask("set_settings", settings=settings)["type"] != "ok":
+                sys.exit("Could not change the guest's background")
+            frame = Path(folder) / f"{index}.rgba"
+            reply = ask("screenshot", output=output["name"], path=str(frame), format="rgba")
+            if reply["type"] != "ok":
+                sys.exit(f"Screenshot failed: {reply}")
+            width, height = mode["width"], mode["height"]
+            with frame.open("rb") as data:
+                if data.read(8) != struct.pack("<II", width, height) or frame.stat().st_size != 8 + 4 * width * height:
+                    sys.exit("Screenshot does not match the active mode")
+                for pixel in (0, width * height // 2, width * height - 1):
+                    data.seek(8 + 4 * pixel)
+                    rgba = list(data.read(4))
+                    if any(abs(x-y) > 1 for x, y in zip(rgba, [*rgb, 255], strict=True)):
+                        sys.exit(f"Expected background {rgb}, got {rgba}")
+            print(output["name"], width, height, rgb)
+except BaseException:
+    root("journalctl", "-b", "-t", "olo-app-server", "--no-pager", "-n", "40")
+    raise
+"""
+
+def port(kind):
+    with socket.socket(type=kind) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return str(sock.getsockname()[1])
+
+
+def main():
+    if "--help" in sys.argv:
+        print(__doc__)
+        return
+    if len(sys.argv) > 2:
+        sys.exit(__doc__)
+    server = Path(sys.argv[1]) if len(sys.argv) == 2 else runpy.run_path(str(DEV / "dev-build"))["bin_dir"]() / "olo-app-server"
+    if not server.is_file():
+        sys.exit(f"Missing {server}. Run tools/dev/dev-build -p app_server")
+    name = "drm-" + secrets.token_hex(5)
+    packages = "libdisplay-info,libseat,libinput,libxkbcommon,mesa-dri-drivers,mesa-libEGL,mesa-libgbm,libglvnd-egl,libglvnd-gles,pixman,libwayland-server,xkeyboard-config"
+    result = subprocess.run([VM, "up", name, "--image", "fedora44", "--disposable-disk",
+                             "--while-alive", str(os.getpid()), "--packages", packages,
+                             "--ssh-port", port(socket.SOCK_STREAM), "--quic-port", port(socket.SOCK_DGRAM)],
+                            timeout=900)
+    if result.returncode == 3:
+        sys.exit("The guest name is already in use")
+    try:
+        result.check_returncode()
+        subprocess.run([VM, "copy", name, server, "/home/sam/olo-app-server"], check=True, timeout=120)
+        subprocess.run([VM, "ssh", name, "/usr/bin/python3", "-I", "-", name], input=GUEST, text=True, check=True, timeout=150)
+    finally:
+        subprocess.run([VM, "down", name], check=True, timeout=45)
+
+
+if __name__ == "__main__":
+    main()

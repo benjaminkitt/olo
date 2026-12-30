@@ -13,6 +13,7 @@
 //! it's locked, and asks the person to allow each terminal session the
 //! first time `op` reaches for a secret, as 1Password's app does.
 
+mod desktop;
 mod text;
 
 use std::{
@@ -251,8 +252,19 @@ fn run(argv: Vec<String>) -> Result<ExitCode> {
 
 /// Ask Passwords, starting it if it isn't running.
 fn ask(query: CliQuery) -> Result<Value> {
+    ask_local(query, false)?.ok_or_else(|| "Passwords isn't set up yet".into())
+}
+
+/// None means the host has no local account to consult. A lock,
+/// refusal or lost response must never send a lookup to another vault.
+fn ask_local(query: CliQuery, local_first: bool) -> Result<Option<Value>> {
     let request = Request::Cli { query };
     let response = match olo_keychain::call(&request) {
+        Err(CallError::NotRunning)
+            if local_first && std::env::var_os("OLO_KEYCHAIN_SOCKET").is_none() && (std::env::var_os("WAYLAND_DISPLAY").is_none() || olo_xdg::find_program("olo-passwords").is_none()) =>
+        {
+            return Ok(None);
+        }
         Err(CallError::NotRunning) => {
             start_passwords()?;
             let mut last = Err(CallError::NotRunning);
@@ -271,7 +283,8 @@ fn ask(query: CliQuery) -> Result<Value> {
         CallError::NotRunning => Fail::Says("Passwords didn’t start".into()),
         e => Fail::Says(e.to_string()),
     })? {
-        Response::Cli { ref json } => Ok(json.clone()),
+        Response::Cli { ref json } => Ok(Some(json.clone())),
+        Response::NotSetUp if local_first => Ok(None),
         Response::Error { ref message } => Err(Fail::Says(message.clone())),
         Response::NotSetUp => Err(Fail::Says("Passwords isn’t set up yet: open Passwords to choose an account".into())),
         Response::Locked => Err(Fail::Says("Passwords is locked".into())),
@@ -741,11 +754,21 @@ fn template_get(a: &Args, category: &str) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn document_get(a: &Args, key: &str) -> Result<ExitCode> {
+/// A missing content field is a broken reply. Only an explicit empty
+/// string authorizes writing a zero-byte file.
+fn file_bytes(file: &Value) -> Result<Vec<u8>> {
     use base64::Engine;
+    if let Some(pending) = file.get("pending") {
+        return Err(pending.as_str().filter(|s| !s.is_empty()).unwrap_or("Passwords returned an invalid file status").into());
+    }
+    let content = file["content"].as_str().ok_or("Passwords returned no file content")?;
+    base64::engine::general_purpose::STANDARD.decode(content).map_err(|e| Fail::Says(format!("Passwords sent invalid file content: {e}")))
+}
+
+fn document_get(a: &Args, key: &str) -> Result<ExitCode> {
     let output = Output::claim(a, Unforced::Empty)?;
     let v = ask(CliQuery::DocumentGet { vault: a.get(&["vault"]).map(str::to_string), item: key.to_string(), include_archive: include_archive(a) })?;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(s(&v, "content")).map_err(|e| Fail::Says(format!("Passwords sent the document oddly: {e}")))?;
+    let bytes = file_bytes(&v)?;
     let force = a.enabled("force");
     match output {
         Some(output) => output.write(&bytes)?,
@@ -798,12 +821,69 @@ fn environment() -> Environment {
     env
 }
 
-fn resolve(references: Vec<String>) -> Result<Vec<String>> {
+enum Lookup {
+    Field(String),
+    Attachment,
+    Missing,
+}
+
+fn check_reference(name: &str) -> Result<()> {
+    let r = onepassword::reference::validate(name)?;
+    if r.openssh && !matches!(r.attribute, None | Some(onepassword::reference::Attribute::Value)) {
+        return Err("op: ssh-format requires the value of an SSH key".into());
+    }
+    Ok(())
+}
+
+fn local_values(references: &[String], local_first: bool) -> Result<Vec<Lookup>> {
+    if local_first {
+        // With no local store there is no Passwords process to reject
+        // malformed references before they leave this host.
+        for name in references {
+            check_reference(name)?;
+        }
+    }
+    let query = CliQuery::Resolve { references: references.to_owned(), local_first };
+    let Some(reply) = ask_local(query, local_first)? else {
+        return Ok(references.iter().map(|_| Lookup::Missing).collect());
+    };
+    let Value::Array(values) = reply else { return Err("Passwords returned an invalid reference list".into()) };
+    if values.len() != references.len() {
+        return Err("Passwords didn't return one result for each reference".into());
+    }
+    values
+        .into_iter()
+        .map(|value| match value {
+            Value::String(text) => Ok(Lookup::Field(text)),
+            Value::Null if local_first => Ok(Lookup::Missing),
+            Value::Object(ref map) if local_first && map.len() == 1 && value["attachment"] == true => Ok(Lookup::Attachment),
+            _ => Err("Passwords returned an invalid field value".into()),
+        })
+        .collect()
+}
+
+fn resolve(a: &Args, references: Vec<String>) -> Result<Vec<String>> {
     if references.is_empty() {
         return Ok(Vec::new());
     }
-    let v = ask(CliQuery::Resolve { references })?;
-    Ok(v.as_array().into_iter().flatten().map(|x| x.as_str().unwrap_or_default().to_string()).collect())
+    let local = local_values(&references, desktop::local_first(a))?;
+    let mut missing = Vec::new();
+    for (value, name) in local.iter().zip(&references) {
+        match value {
+            Lookup::Field(_) => (),
+            Lookup::Attachment => return Err("op: use op read to retrieve an attachment".into()),
+            Lookup::Missing => missing.push(name.as_str()),
+        }
+    }
+    let mut remote = if missing.is_empty() { Vec::new() } else { desktop::fields(&missing)? }.into_iter();
+    local
+        .into_iter()
+        .map(|value| match value {
+            Lookup::Field(text) => Ok(text),
+            Lookup::Missing => remote.next().ok_or_else(|| "op: the desktop left a reference unanswered".into()),
+            Lookup::Attachment => unreachable!(),
+        })
+        .collect()
 }
 
 /// A file `op` reads or writes, where a host's `op` may: anywhere for
@@ -1137,12 +1217,50 @@ fn asks_for_content(reference: &str) -> bool {
     attribute.is_some_and(|(_, value)| value.eq_ignore_ascii_case("content"))
 }
 
+fn write_read(output: Option<Output>, bytes: &[u8], force: bool) -> Result<ExitCode> {
+    match output {
+        Some(output) => {
+            output.write(bytes)?;
+            if !output.is_stdout() {
+                put(format!("{}\n", output.path))?;
+            }
+        }
+        None => {
+            if std::io::stdout().is_terminal() && !force && std::str::from_utf8(bytes).is_err() {
+                return Err(Fail::Says("The file isn’t text: save it with --out-file FILE, or print it anyway with --force".into()));
+            }
+            put(bytes)?;
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn read(a: &Args, reference: &str) -> Result<ExitCode> {
     let reference = text::reference(reference, &environment().text)?;
     let output = Output::claim(a, Unforced::Asked)?;
     // (Not a field's: an attachment's, its bytes as they are, as
     // 1Password's op reads a file.)
-    let field = if asks_for_content(&reference) { None } else { Some(resolve(vec![reference.clone()])) };
+    let local_first = desktop::local_first(a);
+    let from_host = std::env::var_os("OLO_REX_REMOTE_HOST").is_some();
+    let field = if !local_first && asks_for_content(&reference) {
+        if from_host {
+            check_reference(&reference)?;
+        }
+        None
+    } else if local_first || from_host {
+        let mut answers = local_values(std::slice::from_ref(&reference), true)?;
+        match answers.pop().unwrap() {
+            Lookup::Field(text) => Some(Ok(vec![text])),
+            Lookup::Attachment => None,
+            Lookup::Missing if !local_first => return Err("op: the reference wasn't found on the desktop".into()),
+            Lookup::Missing => {
+                let bytes = desktop::read(&reference, output.is_some() || a.enabled("no-newline"))?;
+                return write_read(output, &bytes, a.enabled("force"));
+            }
+        }
+    } else {
+        Some(resolve(a, vec![reference.clone()]))
+    };
     let value = match field {
         Some(Ok(mut values)) => values.pop().unwrap_or_default(),
         not_a_field => {
@@ -1151,27 +1269,8 @@ fn read(a: &Args, reference: &str) -> Result<ExitCode> {
                 (Err(_), Some(Err(not_a_field))) => return Err(not_a_field),
                 (Err(why), _) => return Err(why),
             };
-            // (An attachment, and not here yet: that, and not that no field has its name.)
-            if let Some(why) = file["pending"].as_str() {
-                return Err(Fail::Says(why.into()));
-            }
-            use base64::Engine;
-            let bytes = base64::engine::general_purpose::STANDARD.decode(s(&file, "content")).map_err(|e| Fail::Says(format!("Passwords sent the file oddly: {e}")))?;
-            match output {
-                Some(output) => {
-                    output.write(&bytes)?;
-                    if !output.is_stdout() {
-                        put(format!("{}\n", output.path))?;
-                    }
-                }
-                None => {
-                    if std::io::stdout().is_terminal() && !a.enabled("force") && std::str::from_utf8(&bytes).is_err() {
-                        return Err(Fail::Says("The file isn’t text: save it with --out-file FILE, or print it anyway with --force".into()));
-                    }
-                    put(&bytes)?;
-                }
-            }
-            return Ok(ExitCode::SUCCESS);
+            let bytes = file_bytes(&file)?;
+            return write_read(output, &bytes, a.enabled("force"));
         }
     };
     let newline = if a.enabled("no-newline") { "" } else { "\n" };
@@ -1205,7 +1304,7 @@ fn inject(a: &Args) -> Result<ExitCode> {
     let template = text::Template::parse(&source);
     let references = template.references(&environment().text)?;
     let output = Output::claim(a, Unforced::Asked)?;
-    let values = resolve(references)?;
+    let values = resolve(a, references)?;
     let out = template.fill(&mut values.iter());
     match output {
         Some(output) => {
@@ -1257,7 +1356,7 @@ fn op_run(a: &Args) -> Result<ExitCode> {
             fills.push((i, Some(template)));
         }
     }
-    let values = resolve(references)?;
+    let values = resolve(a, references)?;
     let mut next = values.iter();
     let filled: Vec<(usize, String)> = fills
         .into_iter()

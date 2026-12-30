@@ -12,8 +12,9 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use olo_armada_proto::PinFile;
-use olo_armada_proto::files::{Delivery, DeliveryKind, DeliveryOwner, NOTE_MAX, size_said};
+use olo_armada_proto::files::{Delivery, DeliveryKind, DeliveryOwner, NOTE_MAX};
 use olo_kit::widgets::{SMALL_BUTTON_HEIGHT, button_width};
+use olo_kit_base::files::format_size;
 
 use super::*;
 use crate::activity_tab::{SavedKey, SavedProbe, SavedReceipt, SavingEnd};
@@ -116,7 +117,7 @@ impl PinsPane {
             let label = if pr.count > 1 { olo_kit::tr!("Saving {} of {}: {}…", pr.index, pr.count, pr.name) } else { olo_kit::tr!("Saving {}…", pr.name) };
             let fraction = if pr.total > 0 { pr.done as f32 / pr.total as f32 } else { 0.0 };
             let p = theme::palette();
-            let bar = olo_kit::widgets::StatusBar::new(fraction).label(label).trailing(olo_kit::tr!("{} of {}", size_said(pr.done), size_said(pr.total))).color(style::neutral_bar(&p)).bar_height(8.0);
+            let bar = olo_kit::widgets::StatusBar::new(fraction).label(label).trailing(olo_kit_base::files::format_progress(pr.done, pr.total)).color(style::neutral_bar(&p)).bar_height(8.0);
             let stop = Button::new("Stop")
                 .id(format!("pin {} files stop", pin.name))
                 .small()
@@ -183,8 +184,14 @@ impl PinsPane {
         }
         // (Its name as text, never a link: cut, its whole in its tip and to agents.)
         let name = div().flex_1().min_w_0().child(StringView::new(clean(&file.name, 255)).name(true).height(SMALL_BUTTON_HEIGHT));
-        let facts = div().flex_1().min_w_0().child(StringView::new(format!("{} · {}", size_said(file.size), crate::board::said_when(file.at_ms))).small(true).dim(true).cut_words(true).height(if beside { m::LABEL_ROW } else { SMALL_BUTTON_HEIGHT }));
-        let (mut name_line, mut facts_line) = (div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(name), div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(facts));
+        let facts =
+            div().flex_1().min_w_0().child(StringView::new(format!("{} · {}", format_size(file.size), crate::board::said_when(file.at_ms))).small(true).dim(true).cut_words(true).height(if beside {
+                m::LABEL_ROW
+            } else {
+                SMALL_BUTTON_HEIGHT
+            }));
+        let (mut name_line, mut facts_line) =
+            (div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(name), div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(facts));
         if beside {
             name_line = name_line.child(buttons);
         } else {

@@ -115,7 +115,7 @@ pub(crate) enum DetailsMsg {
     /// A save, by its number: how much of it has come, how it ended (its error a reason
     /// alone), and the person's Stop.
     Progress(u64, u64),
-    SaveEnded(u64, Result<Option<PathBuf>, String>),
+    SaveEnded(u64, Result<Option<PathBuf>, String>, Option<PathBuf>),
     StopSaving(u64),
 }
 
@@ -596,11 +596,11 @@ impl ArmadaApp {
                     cx.invalidate();
                 }
             }
-            DetailsMsg::SaveEnded(number, ended) => {
+            DetailsMsg::SaveEnded(number, ended, hidden) => {
                 let saves = &mut self.vault_pane.details.saving;
                 let Some(place) = saves.iter().find(|(_, s)| s.number == number).map(|(place, _)| place.clone()) else { return };
                 let Some(saving) = saves.remove(&place) else { return };
-                self.vault_save_ended(&place, &saving, ended, cx);
+                self.vault_save_ended(&place, &saving, ended, hidden, cx);
                 cx.invalidate();
             }
             DetailsMsg::StopSaving(number) => {
@@ -613,27 +613,31 @@ impl ArmadaApp {
 
     /// Says how a save ended: from the Vault the window shows, as Activity's files are;
     /// from another, with whose Vault it was.
-    fn vault_save_ended(&mut self, place: &VaultPlace, saving: &Saving, ended: Result<Option<PathBuf>, String>, cx: &mut Cx<Self>) {
+    fn vault_save_ended(&mut self, place: &VaultPlace, saving: &Saving, ended: Result<Option<PathBuf>, String>, hidden: Option<PathBuf>, cx: &mut Cx<Self>) {
         let name = &saving.name;
         let ended = ended.map_err(|why| olo_kit_base::words::of_said(why.trim_end_matches('.')));
-        if self.vault_place().as_ref() == Some(place) {
-            return match ended {
-                Ok(Some(path)) => {
-                    let folder = path.parent().map(std::path::Path::to_path_buf).unwrap_or(path);
-                    self.say(olo_kit::tr!("Saved in {}.", folder.display()), false, cx);
-                }
-                Ok(None) => self.say(olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false, cx),
-                Err(why) => self.say(olo_kit::tr!("Couldn’t save {}: {}.", name, why), true, cx),
-            };
+        let warning = ended.is_err() || hidden.is_some();
+        let here = self.vault_place().as_ref() == Some(place);
+        let host = || saving.host.as_ref().map(|(id, name)| self.host_named(id).unwrap_or_else(|| name.clone()));
+        let mut said = match ended {
+            Ok(Some(path)) if here => olo_kit::tr!("Saved in {}.", path.parent().unwrap_or(&path).display()),
+            Ok(None) if !here && hidden.is_none() => return,
+            Ok(None) => olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(),
+            Err(why) if here => olo_kit::tr!("Couldn’t save {}: {}.", name, why),
+            Ok(Some(_)) => match host() {
+                Some(host) => olo_kit::tr!("Saved {} from the Vault on {}.", name, host),
+                None => olo_kit::tr!("Saved {} from this computer’s Vault.", name),
+            },
+            Err(why) => match host() {
+                Some(host) => olo_kit::tr!("Couldn’t save {} from the Vault on {}: {}.", name, host, why),
+                None => olo_kit::tr!("Couldn’t save {} from this computer’s Vault: {}.", name, why),
+            },
+        };
+        if let Some(path) = hidden {
+            said.push(' ');
+            said.push_str(&olo_kit::tr!("A hidden copy may remain at “{}”.", path.display()));
         }
-        let host = saving.host.as_ref().map(|(id, name)| self.host_named(id).unwrap_or_else(|| name.clone()));
-        match (ended, host) {
-            (Ok(None), _) => {}
-            (Ok(Some(_)), Some(host)) => self.say(olo_kit::tr!("Saved {} from the Vault on {}.", name, host), false, cx),
-            (Ok(Some(_)), None) => self.say(olo_kit::tr!("Saved {} from this computer’s Vault.", name), false, cx),
-            (Err(why), Some(host)) => self.say(olo_kit::tr!("Couldn’t save {} from the Vault on {}: {}.", name, host, why), true, cx),
-            (Err(why), None) => self.say(olo_kit::tr!("Couldn’t save {} from this computer’s Vault: {}.", name, why), true, cx),
-        }
+        self.say(said, warning, cx);
     }
 
     /// The selected item's lines, as the pane shows them now.
@@ -650,6 +654,7 @@ impl ArmadaApp {
         let unseen = match item.key_use {
             Some(VaultKeyUse::Signing(_)) => olo_kit::words::tr("Not shown. Only release signing uses it."),
             Some(VaultKeyUse::Inactive) => olo_kit::words::tr("Not shown. Nothing uses it while Key Use is Disabled."),
+            None => olo_kit::words::tr("Not shown. Agents can’t sign in through SSH with it."),
             _ if !crate::vault_reference::shared(&item) => olo_kit::words::tr("Not shown. Agents can sign in through SSH with it once it is shared."),
             _ => olo_kit::words::tr("Not shown. Agents sign in through SSH with it."),
         };
@@ -855,17 +860,29 @@ impl ArmadaApp {
 
     /// Copy Reference for the items selected in the table: a line each.
     pub(crate) fn copy_vault_references(&mut self, cx: &mut Cx<Self>) {
-        let items: Vec<VaultItemSummary> = self.selected_vault_items.iter().filter_map(|id| self.vault.items.iter().find(|i| i.item_id == *id)).cloned().collect();
+        let items: Vec<&VaultItemSummary> = match self.selected_vault_items.as_slice() {
+            [] => return,
+            [_] => self.vault_details_item().into_iter().collect(),
+            ids => {
+                // The selection follows the table's sort order. The host
+                // can list these items in a different order.
+                let mut by_id = HashMap::with_capacity(self.vault.items.len());
+                for item in &self.vault.items {
+                    by_id.entry(item.item_id.as_str()).or_insert(item);
+                }
+                ids.iter().filter_map(|id| by_id.get(id.as_str()).copied()).collect()
+            }
+        };
         let lines: Vec<String> = items.iter().map(|item| self.vault_item_reference(item)).collect();
         if lines.is_empty() {
             return;
         }
-        olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(lines.join("\n")));
         let said = match items.as_slice() {
             [item] => olo_kit::tr!("Copied a reference to “{}”.", item.title),
             many => olo_kit::words::count(many.len() as u64, "Copied a reference to 1 item.", "Copied references to {n} items."),
         };
-        self.say(said, false, cx);
+        let selected = self.selected_vault_items.clone();
+        self.copy_and_say(lines.join("\n"), said, cx, move |app| app.selected_vault_items == selected);
     }
 
     /// The selected row's Copy, for Edit ▸ Copy: where the pane has the keyboard and the row
@@ -927,8 +944,7 @@ impl ArmadaApp {
                     Kind::Website { url, .. } => url.clone(),
                     _ => row.value.clone(),
                 };
-                olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(value));
-                self.say(olo_kit::tr!("Copied “{}”.", row.named()), false, cx);
+                self.copy_vault_field(value, olo_kit::tr!("Copied “{}”.", row.named()), cx);
             }
             (Act::Save, Kind::File { id, name, size, .. }) => self.save_vault_file(&item, id, name, *size, cx),
             _ => {}
@@ -937,8 +953,13 @@ impl ArmadaApp {
     }
 
     fn copy_vault_reference(&mut self, line: String, named: &str, title: &str, cx: &mut Cx<Self>) {
-        olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(line));
-        self.say(olo_kit::tr!("Copied a reference to “{}” of “{}”.", named, title), false, cx);
+        self.copy_vault_field(line, olo_kit::tr!("Copied a reference to “{}” of “{}”.", named, title), cx);
+    }
+
+    fn copy_vault_field(&mut self, text: String, said: String, cx: &mut Cx<Self>) {
+        let stamp = self.vault_details_stamp();
+        let row = self.vault_pane.details.cursor.clone();
+        self.copy_and_say(text, said, cx, move |app| app.vault_details_in_sight() && app.vault_details_stamp() == stamp && app.vault_pane.details.cursor == row);
     }
 
     /// A secret field read for the person, on a worker: to be shown, or copied.
@@ -989,13 +1010,14 @@ impl ArmadaApp {
         let told = to.clone();
         let worker = std::thread::Builder::new().name("vault-save".into()).spawn(move || {
             let folder = crate::saving::save_folder(&label);
-            let ended = save_attachment((&conn, &from), (&tree, &item_id, &file), &name, size, &folder, &stop, &mut |done| {
+            let mut hidden = None;
+            let ended = save_attachment((&conn, &from), (&tree, &item_id, &file), &name, size, (&folder, &mut hidden), &stop, &mut |done| {
                 told.send(Msg::VaultDetails(DetailsMsg::Progress(save, done)));
             });
-            to.send(Msg::VaultDetails(DetailsMsg::SaveEnded(save, ended)));
+            to.send(Msg::VaultDetails(DetailsMsg::SaveEnded(save, ended, hidden)));
         });
         if let Err(e) = worker {
-            cx.send(Msg::VaultDetails(DetailsMsg::SaveEnded(save, Err(e.to_string()))));
+            cx.send(Msg::VaultDetails(DetailsMsg::SaveEnded(save, Err(e.to_string()), None)));
         }
         cx.invalidate();
     }
@@ -1005,10 +1027,9 @@ impl ArmadaApp {
         let saving = self.vault_saving()?;
         let p = theme::palette();
         let fraction = if saving.total > 0 { saving.done as f32 / saving.total as f32 } else { 0.0 };
-        let size_said = olo_armada_proto::files::size_said;
         let bar = olo_kit::widgets::StatusBar::new(fraction)
             .label(olo_kit::tr!("Saving {}…", saving.name))
-            .trailing(olo_kit::tr!("{} of {}", size_said(saving.done), size_said(saving.total)))
+            .trailing(olo_kit_base::files::format_progress(saving.done, saving.total))
             .color(style::neutral_bar(&p))
             .bar_height(8.0);
         let stop = Button::new("Stop").small().tip("Stop saving: what was saved is kept, the file being saved isn’t.").on_click(cx.msg(Msg::VaultDetails(DetailsMsg::StopSaving(saving.number))));
@@ -1282,7 +1303,7 @@ impl ArmadaApp {
         let height = if lines > 1 { lines as f32 * LINE + (m::CONTROL_HEIGHT - LINE) } else { m::CONTROL_HEIGHT };
         // An attachment's size, and the section it is in beside its name.
         let (size_text, section) = match &row.kind {
-            Kind::File { size, section, .. } => (olo_armada_proto::files::size_said(*size), section.clone()),
+            Kind::File { size, section, .. } => (olo_kit_base::files::format_size(*size), section.clone()),
             _ => (String::new(), None),
         };
         let file_said: Option<SharedString> = matches!(row.kind, Kind::File { .. }).then(|| match &section {
@@ -1541,11 +1562,12 @@ fn save_attachment(
     (tree, item, file): (&str, &str, &str),
     name: &str,
     size: u64,
-    folder: &std::path::Path,
+    destination: (&std::path::Path, &mut Option<PathBuf>),
     stop: &AtomicBool,
     progress: &mut dyn FnMut(u64),
 ) -> Result<Option<PathBuf>, String> {
-    use olo_armada_proto::{BadPart, VaultFileReceiver, files::size_said};
+    use olo_armada_proto::{BadPart, VaultFileReceiver};
+    use olo_kit_base::files::format_size;
     use sha2::Digest as _;
     let wrong = || olo_kit::words::tr("the host answered something else").to_owned();
     let mut got = VaultFileReceiver::new(tree, item, VaultFileRef::Id(file.to_owned()), Some(size));
@@ -1555,14 +1577,14 @@ fn save_attachment(
         }
         let ResponseData::VaultFile(part) = answer_of(conn, host, ask)? else { return Err(wrong()) };
         got.take(part).map_err(|why| match why {
-            BadPart::Short => olo_kit::tr!("the host stopped sending it ({} of {})", size_said(got.got()), size_said(size)),
+            BadPart::Short => olo_kit::tr!("the host stopped sending it ({} of {})", format_size(got.got()), format_size(size)),
             BadPart::Wrong => wrong(),
         })?;
         progress(got.got());
     }
     let data = got.whole();
     let digest: String = sha2::Sha256::digest(&data[..]).iter().map(|b| format!("{b:02x}")).collect();
-    match crate::saving::write_private(name, size, &digest, &mut &data[..], folder, stop, &mut |_| {}) {
+    match crate::saving::write_private(name, size, &digest, &mut &data[..], destination, stop, &mut |_| {}) {
         Ok(path) => Ok(Some(path)),
         Err(why) if why.is_empty() => Ok(None),
         Err(why) => Err(why),
@@ -1989,6 +2011,7 @@ mod tests {
         for (what, keys, fields, item, public_row, private_row) in cases {
             let mut outline = ssh_outline("ssh");
             outline.item.share = olo_armada_proto::VaultShare::On;
+            outline.item.key_use = Some(VaultKeyUse::Ssh);
             outline.item.field_keys = keys.into_iter().map(str::to_owned).collect();
             outline.fields = fields.into_iter().map(|f| serde_json::from_value(f).unwrap()).collect();
             // What Copy Reference copies of the item, or of the row that `is` one: none where
@@ -2023,7 +2046,7 @@ mod tests {
             check("Public Key", copied(Some(|row| row.english == Some("Public Key"))), public_row.map(|ends| (ends, false)));
             check("Private Key", copied(Some(|row| matches!(row.kind, Kind::PrivateKey { .. }))), private_row);
         }
-        for (what, outlines, want) in [("a host that gives outlines", true, ("--outline", false)), ("an older host", false, (MADE, true))] {
+        for (what, outlines, want) in [("a host that gives outlines", true, ("--outline", false)), ("an older host", false, (MADE, false))] {
             for selected in 1..=2 {
                 let items: Vec<_> = ["ssh", "ssh-2"]
                     .map(|id| VaultItemSummary { item_id: id.into(), share: olo_armada_proto::VaultShare::On, field_keys: vec!["private_key".into()], ..ssh_outline("ssh").item })
@@ -2035,6 +2058,8 @@ mod tests {
                     app.vault_pane.items.state_mut().selected = (0..selected).collect();
                     app.message(Msg::VaultPicked, cx);
                     app.vault_details_show(false, cx);
+                    // The host's order can differ from the selection order.
+                    app.vault.items.reverse();
                     app.message(Msg::VaultReference, cx);
                 });
                 let copied = clipboard();
@@ -2092,19 +2117,22 @@ mod tests {
         const USED: &str = "Not shown. Agents sign in through SSH with it.";
         const UNSHARED: &str = "Not shown. Agents can sign in through SSH with it once it is shared.";
         const DISABLED: &str = "Not shown. Nothing uses it while Key Use is Disabled.";
+        const MISSING: &str = "Not shown. Agents can’t sign in through SSH with it.";
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("vault-details-key-use");
         let (window, _asked) = vault_window(&dir, None);
         let mut wrong = Vec::new();
         for (share, key_use, said) in [
-            (VaultShare::On, VaultKeyUse::Ssh, USED),
-            (VaultShare::Until(i64::MAX), VaultKeyUse::Ssh, USED),
-            (VaultShare::Off, VaultKeyUse::Ssh, UNSHARED),
-            (VaultShare::Until(1), VaultKeyUse::Ssh, UNSHARED),
-            (VaultShare::On, VaultKeyUse::Inactive, DISABLED),
-            (VaultShare::Off, VaultKeyUse::Inactive, DISABLED),
+            (VaultShare::On, Some(VaultKeyUse::Ssh), USED),
+            (VaultShare::Until(i64::MAX), Some(VaultKeyUse::Ssh), USED),
+            (VaultShare::Off, Some(VaultKeyUse::Ssh), UNSHARED),
+            (VaultShare::Until(1), Some(VaultKeyUse::Ssh), UNSHARED),
+            (VaultShare::On, Some(VaultKeyUse::Inactive), DISABLED),
+            (VaultShare::Off, Some(VaultKeyUse::Inactive), DISABLED),
+            (VaultShare::On, None, MISSING),
+            (VaultShare::Off, None, MISSING),
         ] {
-            alone(&window, VaultItemSummary { share, key_use: Some(key_use), ..ssh_outline("ssh").item });
+            alone(&window, VaultItemSummary { share, key_use, ..ssh_outline("ssh").item });
             assert!(comes_to_show(&window, "Private Key"), "the key's fields didn't come");
             let row = olo_kit::lint::nodes(&window).into_iter().find(|n| n.name.as_deref() == Some("Private Key")).and_then(|n| n.value).unwrap_or_default();
             let reference = ask(&window, |app, _| app.vault_item_reference(&app.vault.items[0].clone()));
@@ -2192,16 +2220,13 @@ mod tests {
         if second.name.as_deref() != Some("Website") {
             wrong.push(format!("the second website is named {:?}", second.name));
         }
+        crate::tree_rows::refused_copy(|| ask(&window, |app, cx| super::tests::act(app, "f:website", Act::Copy, cx)));
+        assert_eq!(ask(&window, |app, _| app.toast.clone()), Some(("Couldn’t be copied".into(), true)));
         for (id, act, said) in
             [("f:website", Act::Copy, "Copied “Website”."), ("f:website_2", Act::Reference, "Copied a reference to “Website” of “Stripe”."), ("f:client_id", Act::Copy, "Copied “client id”.")]
         {
-            let toast = ask(&window, move |app, cx| {
-                super::tests::act(app, id, act, cx);
-                app.toast.clone().map(|(text, _)| text).unwrap_or_default()
-            });
-            if toast != said {
-                wrong.push(format!("{id}: the status line says {toast:?}"));
-            }
+            ask(&window, move |app, cx| super::tests::act(app, id, act, cx));
+            olo_kit::lint::until_drawn(&window, said, move |app, _| app.toast.as_ref().is_some_and(|(s, failed)| !failed && s == said));
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
         window.close();
@@ -2455,7 +2480,7 @@ mod tests {
         let mut rows: Vec<_> = nodes.iter().filter(|n| n.selected.is_some() && n.name.as_deref().is_some_and(|n| n.contains('.'))).collect();
         rows.sort_by(|a, b| a.y.total_cmp(&b.y));
         let said: Vec<_> = rows.iter().map(|n| (n.name.as_deref().unwrap(), n.value.as_deref().unwrap_or_default())).collect();
-        assert_eq!(said, [("cert.der", "ai, 7\u{a0}bytes"), ("cert.der", "web, 7\u{a0}bytes"), ("notes.txt", "3\u{a0}bytes")]);
+        assert_eq!(said, [("cert.der", "ai, 7 bytes"), ("cert.der", "web, 7 bytes"), ("notes.txt", "3 bytes")]);
         let note = nodes.iter().find(|n| n.name.as_deref() == Some("Notes")).and_then(|n| n.value.as_deref());
         assert_eq!(note, Some(NOTE));
         window.close();
@@ -2564,6 +2589,27 @@ mod tests {
         window.close();
     }
 
+    #[test]
+    fn a_vault_save_reports_the_hidden_copy_after_success_a_stop_or_an_error() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("vault-hidden");
+        let (window, _asked) = vault_window(&dir, None);
+        let path = dir.join(".attachment.olo-part-1");
+        let expected = olo_kit::tr!("A hidden copy may remain at “{}”.", path.display());
+        for (ended, reason) in [(Ok(Some(dir.join("attachment"))), "Saved in"), (Ok(None), "Saving stopped"), (Err("disk full".into()), "disk full")] {
+            let hidden = path.clone();
+            let said = ask(&window, move |app, cx| {
+                let place = app.vault_place().unwrap();
+                let saving = Saving { number: 4, host: None, name: "attachment".into(), done: 3, total: 3, stop: Arc::default() };
+                app.vault_pane.details.saving.insert(place, saving);
+                app.message(Msg::VaultDetails(DetailsMsg::SaveEnded(4, ended, Some(hidden))), cx);
+                app.toast.clone()
+            });
+            assert!(said.is_some_and(|(text, warning)| warning && text.contains(reason) && text.contains(&expected)), "{reason} without the hidden file warning");
+        }
+        window.close();
+    }
+
     /// An attachment is saved whole from its parts, readable by the person alone, and beside
     /// a file of its name rather than over it; one the host stops sending short of its size,
     /// or whose first part it gives again as the second, leaves nothing behind. (Fault: a
@@ -2604,7 +2650,9 @@ mod tests {
         let size = content.len() as u64;
         let lab = crate::HostName::Named("Lab".into());
 
-        let saved = save_attachment((&conn, &lab), ("t", "v1", "vf-1"), "id_ed25519", size, &folder, &stop, &mut |_| {}).expect("the attachment wasn't saved").expect("saving stopped");
+        let mut hidden = None;
+        let saved = save_attachment((&conn, &lab), ("t", "v1", "vf-1"), "id_ed25519", size, (&folder, &mut hidden), &stop, &mut |_| {}).expect("the attachment wasn't saved").expect("saving stopped");
+        assert_eq!(hidden, None);
         assert_ne!(saved, folder.join("id_ed25519"), "saved over the file of its name");
         assert_eq!(std::fs::read(folder.join("id_ed25519")).unwrap(), b"the person's own", "the file of its name changed");
         assert!(std::fs::read(&saved).unwrap() == content, "what was saved isn't what the host sent");
@@ -2612,7 +2660,7 @@ mod tests {
 
         let before = listed();
         for item in ["short", "again"] {
-            let wrong = save_attachment((&conn, &lab), ("t", item, "vf-1"), "id_ed25519", size, &folder, &stop, &mut |_| {});
+            let wrong = save_attachment((&conn, &lab), ("t", item, "vf-1"), "id_ed25519", size, (&folder, &mut hidden), &stop, &mut |_| {});
             assert!(wrong.is_err(), "{item}: the attachment was saved: {wrong:?}");
             assert_eq!(listed(), before, "{item}: the attachment left a file");
         }
@@ -2621,7 +2669,7 @@ mod tests {
         let silent = dir.join("silent.sock");
         let _taken = std::os::unix::net::UnixListener::bind(&silent).unwrap();
         let conn = conn_waiting(silent, std::time::Duration::from_millis(20));
-        let unanswered = save_attachment((&conn, &lab), ("t", "v1", "vf-1"), "id_ed25519", size, &folder, &stop, &mut |_| {});
+        let unanswered = save_attachment((&conn, &lab), ("t", "v1", "vf-1"), "id_ed25519", size, (&folder, &mut hidden), &stop, &mut |_| {});
         assert_eq!(unanswered.unwrap_err(), "Lab didn’t answer");
     }
 

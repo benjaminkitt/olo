@@ -238,7 +238,7 @@ pub(super) fn connect<Stream>(
     listen: impl FnOnce(Input, &str, u8) -> Result<Monitor>,
 ) -> Result<(Stream, Option<Monitor>)> {
     let channels = if setup.stereo { 2 } else { 1 };
-    let active = || if start.is_cancelled() { Err(tr!("Cancelled").to_owned()) } else { Ok(()) };
+    let active = || if start.is_cancelled() { Err(tr!("Canceled").to_owned()) } else { Ok(()) };
     active()?;
     let monitor = if let Some(sink) = setup.headphones.filter(|_| setup.source.mic()) {
         if !list()?.outputs.iter().any(|(_, id)| *id == sink) {

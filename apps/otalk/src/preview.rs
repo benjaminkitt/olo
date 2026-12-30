@@ -102,7 +102,7 @@ fn pictures(snapshot: &Snapshot, program: &Program, dir: &Path, side: &str) -> R
 }
 
 fn capture(p: &Profile, draft: &Draft, mut fixture: Fixture, example: Option<&ReplyExample>, side: &str, dir: &Path, cancel: &StopFlag) -> Result<Value> {
-    ensure!(!cancel.load(Ordering::Acquire), "Preview cancelled.");
+    ensure!(!cancel.load(Ordering::Acquire), "Preview canceled.");
     let registry = p.registry();
     let (program, dependencies) = otalk_tools::prepare_preview(&registry, draft, &mut fixture)?;
     let resolved = dependencies.iter().map(|dep| Code::capture(dep, &dependencies)).collect::<Result<_>>()?;
@@ -434,11 +434,11 @@ pub(super) fn start_with_review(profile: &Profile, id: &str, draft_id: &str, rev
     } else {
         ensure!(profile.registry().status(id)?.revision == base, "The base changed. Request a fresh comparison.");
     }
-    ensure!(!cancel.load(Ordering::Acquire), "Preview cancelled.");
+    ensure!(!cancel.load(Ordering::Acquire), "Preview canceled.");
     let display = screens::start(name, &screens::Options::default()).map_err(display_error)?;
     let identity = display.launch_identity();
     let open = (|| -> Result<[u32; 2]> {
-        ensure!(!cancel.load(Ordering::Acquire), "Preview cancelled.");
+        ensure!(!cancel.load(Ordering::Acquire), "Preview canceled.");
         profile::export(&temp.path().join("screen.json"), &serde_json::to_vec(&identity)?)?;
         let exe = std::env::current_exe()?.into_os_string().into_string().map_err(|_| anyhow::anyhow!("Move otalk to a UTF-8 path."))?;
         let path = temp.path().to_str().context("Use a UTF-8 path for the profile.")?;

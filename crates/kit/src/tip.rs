@@ -730,6 +730,22 @@ pub fn hide(cx: &mut WindowCx) {
     }
 }
 
+/// A key can move focus or replace the view under a stationary pointer.
+/// Retire this window's text tips, leaving interactive cards alone.
+pub(crate) fn key_down(cx: &mut WindowCx) {
+    let window = cx.window_id();
+    let Some(tips) = cx.looper().state_mut::<Tips>() else { return };
+    tips.over.retain(|o| o.window != window || !matches!(o.body, Body::Text(_)));
+    let waiting = tips.waiting.take_if(|w| w.window == window && matches!(w.body, Body::Text(_)));
+    if let Some(shown) = tips.shown.take_if(|s| s.window == window && !s.card) {
+        tips.hidden_at = Some(Instant::now());
+        shown.tip.close(cx);
+    }
+    if let Some(w) = waiting {
+        cx.looper().cancel(w.timer);
+    }
+}
+
 /// A drag starts or a menu opens. Hide the tip and cancel any pending
 /// one until the pointer returns to the widget. [`hide`] keeps a pending
 /// tip for the next widget.
@@ -762,35 +778,28 @@ fn show(cx: &mut WindowCx, key: SharedString, text: Body, anchor: Bounds<Pixels>
     }
 }
 
-/// `t` as a tip says it: its first [`MAX_LINES`] lines and
-/// [`MAX_CHARS`] characters, "…" where it's cut.
+/// Where the displayed text ends if the tip cannot show it all.
+/// Stop at the first omitted character even for a very long line.
+fn cut_at(text: &str) -> Option<usize> {
+    let mut lines = 1;
+    for (n, (at, ch)) in text.char_indices().enumerate() {
+        if n == MAX_CHARS || (ch == '\n' && lines == MAX_LINES) {
+            return Some(at);
+        }
+        lines += usize::from(ch == '\n');
+    }
+    None
+}
+
+/// Whether a text tip would omit part of this message. Offer another
+/// way to read the full text when every detail matters.
+pub fn would_clip(text: &str) -> bool {
+    cut_at(text).is_some()
+}
+
 fn clipped(t: SharedString) -> SharedString {
-    let mut out = String::new();
-    let (mut chars, mut cut) = (0, false);
-    for (i, line) in t.split('\n').enumerate() {
-        if i == MAX_LINES {
-            cut = true;
-            break;
-        }
-        if i > 0 {
-            out.push('\n');
-            chars += 1;
-        }
-        let n = line.chars().count();
-        if chars + n > MAX_CHARS {
-            out.extend(line.chars().take(MAX_CHARS - chars));
-            cut = true;
-            break;
-        }
-        out.push_str(line);
-        chars += n;
-    }
-    if !cut {
-        return t;
-    }
-    out.truncate(out.trim_end().len());
-    out.push('…');
-    out.into()
+    let Some(at) = cut_at(&t) else { return t };
+    format!("{}…", t[..at].trim_end()).into()
 }
 
 /// The height of `text` wrapped to `width` in the plain font, for sizing
@@ -915,6 +924,46 @@ mod tests {
             drawn(&host, move |cx| cx.headless_button(peer, olo_interface::MouseButton::Left, down)).recv_timeout(Duration::from_secs(10)).unwrap();
         }
         assert_eq!(receive.recv_timeout(Duration::from_secs(10)).unwrap(), "sync");
+    }
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn navigating_with_tab_puts_away_the_previous_controls_tip() {
+        use crate::{
+            lint::{self, drawn},
+            widgets::Button,
+        };
+        struct Actions;
+        impl View for Actions {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div().size_full().flex().child(Button::new("Details")).child(Button::new("Close")).into_element()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let host = crate::open_window(crate::WindowOptions::new("Files", 320., 100.), |_| Actions);
+        let tab = || drawn(&host, |cx| cx.headless_key("tab")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        tab();
+        let tip = drawn(&host, |cx| {
+            let first = cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.focused).expect("the first button has focus");
+            show_now(cx, "details", "Show the selected document’s details", first.bounds);
+            let local = tips(cx).shown.as_ref().unwrap().tip;
+            local.handle(cx)
+        });
+        for scale in [2., 1.75, 1.5, 1.25, 1.] {
+            lint::on(&tip, move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&tip, "the text tip at its new scale", move |_, cx| cx.scale_factor() == scale);
+            assert!(drawn(&tip, |cx| cx.cut_texts().is_empty()), "the tip is clipped at {scale}×");
+        }
+        tab();
+        let (focused, active) = drawn(&host, |cx| {
+            let name = cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.focused).and_then(|n| n.name);
+            (name, shown(cx))
+        });
+        host.close();
+        assert_eq!(focused.as_ref().map(|s| s.as_str()), Some(crate::words::tr("Close")));
+        assert!(active.is_none(), "the old tip stayed over the next control");
     }
 
     #[cfg(feature = "lint")]
@@ -1119,6 +1168,13 @@ mod tests {
     fn a_tip_says_only_so_much() {
         // Short: as it is.
         assert_eq!(clipped("Open (⌘O)".into()).as_ref(), "Open (⌘O)");
+        // A full first line leaves no room for even the next newline.
+        let line = "é".repeat(MAX_CHARS);
+        assert!(!would_clip(&line));
+        assert!(would_clip(&format!("{line}\nmore")));
+        assert!(!would_clip(&["x"; MAX_LINES].join("\n")));
+        assert!(would_clip(&["x"; MAX_LINES + 1].join("\n")));
+        assert_eq!(clipped(format!("{line}\nmore").into()).as_ref(), format!("{line}…"));
         // A file's worth: cut short, whatever its shape.
         let long: String = "word ".repeat(20_000);
         let c = clipped(long.into());

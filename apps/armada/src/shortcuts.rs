@@ -49,7 +49,7 @@ impl ArmadaApp {
         } else {
             menu.submenu(self.people_menu().open_with("Who’s Here…", "presence.show"))
                 .item("Show Lead", "lead.show")
-                .enabled(self.project_lead().is_some())
+                .enabled(self.lead_to_show().is_some())
                 .separator()
                 .item("Focus Agent Tree", "focus.tree")
                 .enabled(self.conn.is_some())
@@ -279,7 +279,7 @@ impl ArmadaApp {
                 }
                 _ if let Some(handle) = command.strip_prefix("who.go:") => self.message(Msg::GoToPerson(handle.to_owned()), cx),
                 "lead.show" => {
-                    if let Some(lead) = self.project_lead() {
+                    if let Some(lead) = self.lead_to_show() {
                         self.message(Msg::ShowAgent(lead.handle.clone()), cx);
                     }
                 }

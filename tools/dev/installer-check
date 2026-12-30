@@ -11,7 +11,7 @@ through QEMU's monitor (QMP): pictures of its screen, keys, the pointer.
   tools/dev/installer-check boot [--serve DIR] [--size WxH] [--gl [RENDER]]
       boot it, in the background; DIR (tools/release.sh's output) served
       to the machine at http://10.0.2.2:8642/; --gl gives it a GPU with
-      3D (virgl through this computer's render node), as Olo needs one
+      3D (virgl through this computer's render node)
   tools/dev/installer-check shot FILE.png
   tools/dev/installer-check type TEXT       (typed on the machine's keyboard)
   tools/dev/installer-check key COMBO       (e.g. ret, meta_l, ctrl-alt-t)
@@ -236,9 +236,8 @@ def install(fedora):
 
 def boot(serve_dir, size, gl):
     w, h = size.split("x")
-    # A virtio GPU with 3D (virgl, through this computer's own GPU: the
-    # first render node, or `gl`), as Olo needs one to draw; else a plain
-    # one, which Fedora's GNOME draws on in software and Olo can't.
+    # Use virgl through the specified render node when testing 3D.
+    # The ordinary virtio display can use software rendering.
     if gl:
         render = gl if gl.startswith("/dev/") else "/dev/dri/renderD128"
         # (A VNC listener on a private socket has egl-headless read each

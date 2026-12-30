@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The User's Guide's behaviour, checked in a headless Chrome: opening and
+// The User's Guide's behavior, checked in a headless Chrome: opening and
 // failing to, history, turning, the plate, Agent view, full screen, the
 // guide's own page with and without scripts, and (with --long) nothing
 // running at rest across a minute's turn. It serves website/ itself, on a
@@ -160,9 +160,9 @@ const cases = [
   { name: "reopen-at-once-while-opening", intercept: [{ url: "*/assets/manual.html", delay: 1500, pass: true }], steps: [
     { eval: `${GUIDE}.click()` }, { until: `${ST} === 'wait'`, timeout: 3000 },
     { eval: `document.querySelector('#manual [data-cancel]').click(); ${GUIDE}.click();` },
-    { check: `${DLG}.open && ${ST} === 'wait' || [${DLG}.open, ${ST}]`, label: "cancelled and chosen again in one moment, it says it's opening" },
+    { check: `${DLG}.open && ${ST} === 'wait' || [${DLG}.open, ${ST}]`, label: "canceled and chosen again in one moment, it says it's opening" },
     { until: `${OPENED} || ${ST} === 'fail'`, timeout: 8000 },
-    { check: `(${OPENED}) && ${FRONT} === 'User’s Guide' || [${ST}, ${FRONT}]`, label: "and opens (the cancelled attempt doesn't fail the new one)" } ] },
+    { check: `(${OPENED}) && ${FRONT} === 'User’s Guide' || [${ST}, ${FRONT}]`, label: "and opens (the canceled attempt doesn't fail the new one)" } ] },
   { name: "reload-then-close", steps: [
     { clickOn: ".hero-actions .button.guide" }, { until: OPENED, timeout: 6000 }, { key: "ArrowRight" }, { wait: 900 }, { key: "ArrowRight" }, { wait: 900 },
     { reload: true }, { until: OPENED, timeout: 6000 },

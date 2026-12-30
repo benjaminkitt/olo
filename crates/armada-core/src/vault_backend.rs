@@ -131,6 +131,9 @@ impl Backend {
                     Call::PublicKey { .. } | Call::SigningGrant { .. } | Call::RequestSignature { .. } => "Release signing requires the Vault service. A legacy Vault offers release keys to SSH.",
                     Call::Reserve { .. } => "Set up the Vault service before importing a release key. A legacy Vault cannot keep it out of SSH.",
                     Call::AllowSsh { .. } => "Only the Vault service keeps release key fingerprints for SSH. This host still uses the legacy Vault.",
+                    Call::Edit { options, .. } if options.tags.is_some() || options.key_use.is_some() || options.ask_before_signing.is_some() => {
+                        "Set up the Vault service to change tags, Key Use or Ask Before Signing."
+                    }
                     _ => "Set up the Vault service to share individual items.",
                 };
                 Err(("vault_setup_required".into(), why.into()))

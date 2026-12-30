@@ -239,7 +239,7 @@ fn find_update(registry: &Registry, app: &str, dir: &Path, base: &str, target: u
 }
 
 /// Reopen the original conversation even when a reply arrived while
-/// App Update was closed. Cancelling or revising retires its ID.
+/// App Update was closed. Canceling or revising retires its ID.
 pub fn current_update(registry: &Registry, app: &str, base: &str, target: u32) -> Result<Option<(String, String)>> {
     let dir = folder(registry, app)?;
     let lock = File::open(&dir)?;
@@ -375,7 +375,7 @@ pub(crate) fn check_summary(text: &str) -> Result<()> {
     Ok(())
 }
 
-// A cancelled or revised ID retains its binding even after the question
+// A canceled or revised ID retains its binding even after the question
 // moves out of the queue. Never reuse it for a different conversation.
 fn unused_update(path: &Path) -> Result<()> {
     for ext in ["json", "update", "cancelled", "previous"] {
@@ -493,7 +493,7 @@ fn publish(registry: &Registry, request: &str, saved: &Draft, cancel: &otalk_che
         Binding::verify(&path, &item, package, registry.status(app)?.generation)?;
     }
     registry.with_saved(saved, || {
-        ensure!(!cancel.load(std::sync::atomic::Ordering::Acquire), "The reply was cancelled.");
+        ensure!(!cancel.load(std::sync::atomic::Ordering::Acquire), "The reply was canceled.");
         if let Some(previous) = item.answer()? {
             ensure!(previous.proposal == proposal && previous.source == source, "A different answer is already waiting for review.");
         } else {

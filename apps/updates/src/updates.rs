@@ -862,7 +862,7 @@ fn update_details(app: &mut OsUpdates, u: &Update, cx: &mut Cx<OsUpdates>) -> El
         ));
     }
     if !u.new.license.is_empty() {
-        col = col.child(field("Licence", text(u.new.license.clone())));
+        col = col.child(field("License", text(u.new.license.clone())));
     }
     if !u.new.url.is_empty() {
         col = col.child(field("Home page", link(u.new.url.clone(), u.new.url.clone())));

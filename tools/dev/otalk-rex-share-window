@@ -197,7 +197,7 @@ def exercise(session, title, target, intent, sample, *, check, wait_for, save_re
             guard()
             response = log.read_text()
             if choice == "Cancel":
-                check(code == "1" and "Start: cancelled" in response and "stream: node" not in response and not picture.exists(),
+                check(code == "1" and ("Start: canceled" in response or "Start: cancelled" in response) and "stream: node" not in response and not picture.exists(),
                       "Cancel should refuse the request without a node or frame.")
                 entry = dict(answer=choice, frame=False)
             else:

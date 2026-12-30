@@ -202,7 +202,7 @@ impl<'a, 'b, 'c> Ui<'a, 'b, 'c> {
     /// control's label, else its box's title), and (with `run`, for a
     /// slider or a field) the run it's part of.
     fn step(&self, label: Option<&str>, run: bool) -> (String, String) {
-        let label = label.map(|l| l.trim().trim_end_matches(':').trim().to_owned()).filter(|l| !l.is_empty());
+        let label = label.map(|l| olo_kit::words::label_name(l.trim_start())).filter(|l| !l.is_empty());
         let name = match (&label, self.titles.iter().rev().find(|t| !t.is_empty())) {
             (Some(l), _) => format!("“{l}”"),
             (None, Some(t)) => format!("“{t}”"),

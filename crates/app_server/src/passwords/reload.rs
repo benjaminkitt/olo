@@ -222,7 +222,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             Control::Change(x, Phase::Commit, None) => self.commit_passwords(x),
             Control::Change(x, Phase::Abort, None) => {
                 if self.passwords.pending.as_ref().is_some_and(|p| p.exchange == x) {
-                    self.discard_passwords_reload("session cancelled reload");
+                    self.discard_passwords_reload("session canceled reload");
                 }
                 Ok(())
             }

@@ -1417,7 +1417,7 @@ impl View for ToDoApp {
             Msg::Recolour(id, hue) => {
                 let Some(mut list) = self.book.list(&id).cloned() else { return };
                 list.hue = hue;
-                self.change_list(list, "Colour", cx);
+                self.change_list(list, "Color", cx);
             }
             Msg::AddSection(id, name) => {
                 let Some(mut list) = self.book.list(&id).cloned() else { return };

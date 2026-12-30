@@ -114,7 +114,7 @@ impl TrustedHost for Editor {
         ensure!(self.permissions()?.iter().any(|r| r.operation == operation && (!revoke || r.can_revoke)), "Access changed. Review the current requests.");
         let review = Review::for_window(&self.profile, &self.app, operation)?;
         let response = self.owner.review_over(if revoke { review.revoke() } else { review }, window)?;
-        ensure!(response["changed"] == true, olo_kit::tr!("Review cancelled. Access is unchanged."));
+        ensure!(response["changed"] == true, olo_kit::tr!("Review canceled. Access is unchanged."));
         Ok(())
     }
 

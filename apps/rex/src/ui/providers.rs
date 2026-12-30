@@ -310,7 +310,7 @@ impl RexWindow {
         if let Some(result) = self.file_action(provider, args, origin, source, cx) {
             return Some(result);
         }
-        if let Some(result) = self.terminal_action(command, cx) {
+        if let Some(result) = self.terminal_action(command, origin, cx) {
             return Some(result);
         }
         let result = match provider {

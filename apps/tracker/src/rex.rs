@@ -486,12 +486,6 @@ fn browse(req: Value, timeout: Duration, cancel: &AtomicBool, wake: Option<&Canc
     call_on_stream_cancellable_mode(stream, req, deadline.saturating_duration_since(Instant::now()), cancel, wake, true).map_err(|e| e.to_string())
 }
 
-fn entry_from_json(host: &str, parent_dir: &str, v: &Value) -> Option<Entry> {
-    let name = v.get("name")?.as_str()?.to_owned();
-    let rp = if name == "/" { RexPath::new(host, "/") } else { RexPath::new(host, parent_dir).join(&name) };
-    Some(remote_entry(rp, name, v))
-}
-
 fn entry_at_path_from_json(host: &str, full_path: &str, v: &Value) -> Option<Entry> {
     let name = v.get("name")?.as_str()?.to_owned();
     Some(remote_entry(RexPath::new(host, full_path), name, v))
@@ -591,19 +585,22 @@ pub fn list_cancellable(rex: &RexPath, hidden: bool, cancel: &AtomicBool, cancel
     let free_bytes = val.get("free_bytes").and_then(Value::as_u64);
     let reported = val.get("omitted_names").and_then(Value::as_u64);
     let mut omitted_names = reported.unwrap_or_default();
+    let directory = RexPath::new(&host, &resolved);
     let mut entries = Vec::new();
     let mut verified = std::collections::HashMap::new();
     for row in val.get("entries").and_then(Value::as_array).into_iter().flatten() {
-        let Some(name) = row.get("name").and_then(Value::as_str).filter(|s| !matches!(*s, "" | "." | "..") && !s.contains(['/', '\0'])) else {
+        // At the root only, the URI for a literal ~ would open the account's home.
+        let name = row.get("name").and_then(Value::as_str).unwrap_or_default();
+        if matches!(name, "" | "." | "..") || name.contains(['/', '\0']) || (name == "~" && directory.path == "/") {
             omitted_names = omitted_names.saturating_add(1);
             continue;
-        };
+        }
         // An old helper could give several files the same lossy name.
         // Ask once for the literal name within the original deadline and
         // keep only the row whose directory entry the host confirms.
         if reported.is_none() && name.contains(char::REPLACEMENT_CHARACTER) {
             let literal = verified.entry(name).or_insert_with(|| {
-                let path = RexPath::new(&host, &resolved).join(name);
+                let path = directory.join(name);
                 let request = json!({"op":"stat", "host":host, "path":path.path});
                 let current = browse(request, deadline.saturating_duration_since(Instant::now()), cancel, cancel_wake).ok()?;
                 let found = parse_stat_result(&current, &path);
@@ -621,9 +618,7 @@ pub fn list_cancellable(rex: &RexPath, hidden: bool, cancel: &AtomicBool, cancel
             }
             *literal = None;
         }
-        if let Some(entry) = entry_from_json(&host, &resolved, row) {
-            entries.push(entry);
-        }
+        entries.push(remote_entry(directory.join(name), name.to_owned(), row));
     }
     Ok(ListResult { host, resolved, free_bytes, omitted_names, entries })
 }

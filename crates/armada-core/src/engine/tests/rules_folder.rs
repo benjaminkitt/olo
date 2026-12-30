@@ -773,23 +773,72 @@ fn rules_that_cant_be_named_to_the_program_go_with_the_first_message() {
     fs::remove_dir_all(base.join("work/source")).unwrap();
     for legacy in [false, true] {
         if legacy {
-            // The previous registry kept only the display name. The source has gone.
-            row.copies[0].folder_bytes = None;
+            // An earlier daemon kept the display name alongside the original bytes.
+            row.copies[0].folder = saved.to_string_lossy().into_owned();
             host.eng.db.save_integration(&row.id, &row.projects, "skill", &row.name, Some(&row)).unwrap();
             host.eng.migrate_skills().unwrap();
         }
         let kept = host.eng.db.all_skills().unwrap().pop().unwrap();
         assert_eq!(kept.copies[0].folder_bytes.as_deref(), Some(saved.as_os_str().as_bytes()));
+        assert_eq!(kept.copies[0].folder, url::Url::from_file_path(&saved).unwrap().as_str());
         let folders = host.begin().unwrap();
-        let notes = folders.first().map(|f| read(f.join(".agents/skills/notes/SKILL.md")));
+        let skills: Vec<_> = folders.iter().flat_map(|path| skills_in(&path.join(".agents/skills"))).collect();
         let due = host.eng.with_run(&("site".into(), "qa".into()), |run| run.rules_due);
         host.stop();
         assert!(due && folders.len() == 1 && folders[0].starts_with(&run), "due with its first message: {due}, given: {folders:?}");
-        assert_eq!(notes.as_deref(), Some("one"));
+        assert_eq!(skills, found(&[("notes", "one")]));
         assert_eq!(read(&other), "another installation");
     }
     let agent = host.eng.db.get_agent("site", "qa").unwrap().agent_id;
     assert!(!here.join("state/agents").join(agent).join("rules").exists(), "a folder was made for rules that are given another way");
+}
+
+#[test]
+fn a_saved_skill_under_a_non_utf8_state_folder_never_uses_its_lossy_twin() {
+    let dir = short_test_dir("raw");
+    let state = dir.join(OsStr::from_bytes(b"state-\xff"));
+    let run = dir.join("run");
+    private(&run);
+    let eng = ArmadaEngine::open_in(state.clone(), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), run.clone()).unwrap();
+    let host = Host::of(eng, dir.to_path_buf(), Some(dir));
+    let mut row = host.eng.db.all_skills().unwrap().pop().unwrap();
+    let keep = |r: &olo_armada_proto::integrations::Installed| host.eng.db.save_integration(&r.id, &r.projects, "skill", &r.name, Some(r)).unwrap();
+    let work = host.dir.join("work");
+    fs::remove_dir_all(work.join("source")).unwrap();
+    // Older releases saved the displayed name. A real folder can have
+    // that spelling, with a different skill in it.
+    let folder = state.join("skills/objects").join(&row.revision);
+    row.copies[0].folder = folder.to_string_lossy().into_owned();
+    row.copies[0].folder_bytes = None;
+    let twin = Path::new(&row.copies[0].folder).join("notes");
+    skill(&twin, "the other folder");
+    row.copies[0].harnesses.extend([CliKind::Pi, CliKind::Claude]);
+    keep(&row);
+    host.eng.migrate_skills().unwrap();
+    assert_eq!(host.start().unwrap(), found(&[("notes", "one")]));
+    // A registry that stored just the URI must still select this skill.
+    row.copies[0].folder = url::Url::from_file_path(&folder).unwrap().to_string();
+    keep(&row);
+    let held = crate::folder_brings::Held::open(&work).unwrap();
+    let mut agent = host.eng.db.get_agent("site", "qa").unwrap();
+    for cli in [CliKind::Pi, CliKind::Claude] {
+        agent.manifest.cli = cli;
+        let mut args = vec!["program".into()];
+        assert!(host.eng.managed_skills(&agent, &held, [&work, &work], None, &run, &mut args).is_err(), "gave {cli:?} {args:?}");
+    }
+    assert_eq!(read(twin.join("SKILL.md")), "the other folder");
+
+    // A different byte in a new copy's address cannot name this revision.
+    let other = host.dir.join(OsStr::from_bytes(b"state-\xfe")).join("skills/objects").join(&row.revision);
+    row.copies[0].folder_bytes = Some(other.as_os_str().as_bytes().to_vec());
+    keep(&row);
+    host.eng.migrate_skills().unwrap();
+    assert!(host.start().unwrap().is_empty(), "the saved path disagreed with its URI");
+    row.copies[0].folder_bytes = None;
+    row.copies[0].folder = url::Url::from_file_path(other).unwrap().to_string();
+    keep(&row);
+    host.eng.migrate_skills().unwrap();
+    assert!(host.start().unwrap().is_empty(), "a different state folder supplied the skill");
 }
 
 /// A conversation refused as another folder's is told by the folders a

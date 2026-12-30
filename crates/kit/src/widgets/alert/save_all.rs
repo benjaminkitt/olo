@@ -42,10 +42,8 @@ use crate::{
 const WIDTH: f32 = 460.0;
 /// How wide a row's name is, beside where it goes.
 const NAME: f32 = 196.0;
-/// How many rows show before the list scrolls.
-const MOST_ROWS: usize = 8;
-/// The well's frame, each side.
-const WELL: f32 = 2.0;
+/// Room for eight single-line rows and the well's frame.
+const LIST_HEIGHT: f32 = 8.0 * m::LIST_ROW + 4.0;
 /// What stands before a new file's name in its row, in every language.
 const ARROW: &str = "→ {}";
 /// How long the saves may take before the window says they are under
@@ -955,7 +953,7 @@ impl SaveAllQuestion {
                 .into_element()
         };
         let quiet = |text: String| StringView::new(text).height(m::LIST_ROW).cut(true).dim(true).unlabelled().into_element();
-        let failure = style::c(olo_theme::readable(p.failure, p.list_background, 4.5));
+        let failure = style::failure_ink(&p, p.list_background);
         match (self.stage, &row.fate) {
             (Stage::Asking | Stage::Saving(false), _) => match &row.doc.goes {
                 Goes::InPlaceWarning { reason, .. } => {
@@ -1198,23 +1196,11 @@ impl View for SaveAllQuestion {
             Stage::Failed => vec![button("OK", Choice::Ok, true, true)],
         };
 
-        // The list: a sunken well, a row a document; past `MOST_ROWS` it
-        // scrolls, in a scroll view's own frame.
-        let rows: Vec<Element> = self.shown().into_iter().map(|(r, goes)| self.row(r, goes)).collect();
-        let many = rows.len() > MOST_ROWS;
+        // A warning or a reason for a failed save can take several lines.
+        // Keep the buttons in view as the list grows.
+        let rows = self.shown().into_iter().map(|(r, goes)| self.row(r, goes));
         let inside = div().w_full().flex().flex_col().px(px(m::CELL_INSET)).children(rows);
-        let list = if many {
-            div().w_full().h(px(MOST_ROWS as f32 * m::LIST_ROW + 2.0 * WELL)).flex_shrink_0().child(ScrollView::new(&self.scroll).background(p.list_background).child(inside))
-        } else {
-            let well = canvas(|g, b| {
-                let p = theme::palette();
-                style::fill_rect(g, style::inset(g, b, WELL), style::c(p.list_background));
-                style::sunken(g, b, &p, false);
-            })
-            .absolute()
-            .inset_0();
-            div().relative().w_full().child(well).child(div().w_full().p(px(WELL)).child(inside))
-        };
+        let list = div().w_full().max_h(px(LIST_HEIGHT)).flex().flex_col().child(ScrollView::new(&self.scroll).grows().auto_hide(true).background(p.list_background).child(inside));
 
         let (question, explanation) = self.words();
         let said: Element = if explanation.is_empty() {
@@ -1233,6 +1219,7 @@ impl View for SaveAllQuestion {
         }
         div()
             .size_full()
+            .max_h(px(crate::screen_room()))
             .track_focus(&self.focus)
             // Escape takes the answer that changes nothing: Cancel, Stop,
             // or OK once it has said what failed.
@@ -1601,6 +1588,43 @@ mod tests {
             "the third, never tried, is left out"
         );
         window.close();
+    }
+
+    #[test]
+    fn a_short_screen_keeps_ok_visible_beside_wrapped_save_failures() {
+        let mut scratch = None;
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::new("save-report-")).path();
+            child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", "en").current_dir(home);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = Lint::new();
+        lint::set_room_for_tests(Some(386.0));
+        let docs = (1..=8).map(|id| UnsavedDoc { id, name: format!("Draft {id}").into(), goes: Goes::To("Drafts".into()), bytes: None }).collect();
+        let (window, events) = ask_after(SaveAll { app: "Mail", kind: Kind::Messages, docs, folder: None, ..three() }, NEVER_SHOWN);
+        lint::on(&window, |cx| cx.set_headless_scale(2.0));
+        lint::until_drawn(&window, "the display scale", |_, cx| cx.scale_factor() == 2.0);
+        press(&window, "Save All");
+        for _ in 1..=8 {
+            save(&events).failed_as("The mail server could not store this draft because the account is out of space. Make room in the account and try again.");
+        }
+        assert!(matches!(done(&events), SaveAllAnswer::Failed { .. }));
+        let ok = |nodes: &[UiNode]| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("OK")).map(|n| (n.y, n.height));
+        let first = shown(&window);
+        let height = lint::drawn(&window, |cx| f32::from(cx.viewport_size().height));
+        assert!(ok(&first).is_some_and(|(y, h)| y >= 0.0 && y + h <= height), "OK is at {:?} in a {height} pt window", ok(&first));
+        let start = first.iter().find(|n| n.role == "Row" && n.name.as_deref() == Some("Draft 1")).unwrap();
+        let at = point(px(start.x + start.width / 2.0), px(start.y + start.height / 2.0));
+        queued(&window, move |cx| cx.headless_wheel(at, point(px(0.0), px(10_000.0))));
+        let last = shown(&window);
+        let end = last.iter().find(|n| n.role == "Row" && n.name.as_deref() == Some("Draft 8")).unwrap();
+        assert!(end.y >= 0.0 && end.y + end.height <= ok(&first).unwrap().0);
+        assert_eq!(ok(&last), ok(&first));
+        press(&window, "OK");
+        assert!(matches!(next(&events), SaveAllEvent::Closed));
     }
 
     /// The failure report opens at its top, where what failed is listed,

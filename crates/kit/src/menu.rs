@@ -2096,7 +2096,7 @@ impl MenuPopup {
                 if let Ok(path) = path.build() {
                     g.paint_path(path, style::c(p.menu_item_text));
                 }
-                g.agent(agent::Node::button(if dir < 0.0 { "Scroll Up" } else { "Scroll Down" }, band));
+                g.agent(agent::Node::button(if dir < 0.0 { crate::words::tr("Scroll Up") } else { crate::words::tr("Scroll Down") }, band));
             }
         }
         let mask = ContentMask { bounds: Bounds::from_corners(point(b.left(), items_top), point(b.right(), items_bottom)) };
@@ -2222,7 +2222,7 @@ impl MenuPopup {
                                             let raw = p.hue(olo_theme::Hue::Orange);
                                             if p.mode == olo_theme::ThemeMode::Dark { style::c(olo_theme::mix(raw, p.panel_text, 0.22)) } else { style::c(olo_theme::mix(raw, p.panel_text, 0.44)) }
                                         }
-                                        DetailTone::Error => style::c(p.failure),
+                                        DetailTone::Error => style::failure_ink(&p, ground),
                                     }
                                 };
                                 let weight = if matches!(tone, DetailTone::Warning | DetailTone::Error) { FontWeight::BOLD } else { FontWeight::NORMAL };
@@ -3133,14 +3133,11 @@ struct Offered(Vec<Menu>, Option<MenusNow>);
 /// Opens bar menu `i` under its title `title` (in the window), by a
 /// press on it or sliding onto it; the » title's (`more`, the first menu
 /// that didn't fit), the rest of them as its submenus.
-fn open_bar_menu(cx: &mut WindowCx, i: usize, title: Bounds<Pixels>, pressed: bool, more: Option<usize>) {
+fn open_bar_menu(cx: &mut WindowCx, i: usize, title: Bounds<Pixels>, pressed: bool, more: Option<usize>) -> Option<LocalWindow<MenuPopup>> {
     let bar = cx.window_state::<Bar>();
     let menu = match more {
         Some(first) if i == first => bar.menus[first.min(bar.menus.len())..].iter().fold(Menu::new("More Menus"), |m, sub| m.submenu(sub.clone())),
-        _ => match bar.menus.get(i) {
-            Some(m) => m.clone(),
-            None => return,
-        },
+        _ => bar.menus.get(i)?.clone(),
     };
     let on_command = bar.on_command.clone();
     close_bar_menu(cx);
@@ -3167,6 +3164,57 @@ fn open_bar_menu(cx: &mut WindowCx, i: usize, title: Bounds<Pixels>, pressed: bo
     bar.pressed = pressed;
     bar.shared.open.set(handle.map(|_| i));
     repaint_bar(cx);
+    handle
+}
+
+fn unique_title(titles: &[(SharedString, f32)], title: &str) -> Option<usize> {
+    let mut hits = titles.iter().enumerate().filter_map(|(i, (t, _))| (t.as_ref() == title).then_some(i));
+    let first = hits.next()?;
+    hits.next().is_none().then_some(first)
+}
+
+/// A press or a slide starts on the titles that were drawn. The
+/// refresh can move one, remove it or fold it into More Menus.
+fn point_at_title(cx: &mut WindowCx, drawn: &[(SharedString, f32)], position: Point<Pixels>, pressed: bool) {
+    let bounds = cx.listener_bounds();
+    let node = cx.listener_node();
+    let bar = cx.window_state::<Bar>();
+    bar.node = node;
+    if !pressed && bar.open.is_none() {
+        return;
+    }
+    let (rects, more) = title_rects(drawn, bounds);
+    let Some(i) = rects.iter().position(|r| r.contains(&position)) else { return };
+    // Keep a title closed if this press put it away. A menu opened
+    // by sliding onto its title stays open for the first press.
+    let skip = (pressed && bar.closed.take() == Some(i)) || bar.open.is_some_and(|(open, ..)| open == i);
+    if pressed {
+        cx.stop_propagation();
+    }
+    if skip {
+        return;
+    }
+    menus_now(cx);
+    let menus = &cx.window_state::<Bar>().menus;
+    if menus.iter().map(|m| &m.title).eq(drawn.iter().map(|(title, _)| title)) {
+        // Even duplicate titles have distinct hit areas on an unchanged bar.
+        let _ = open_bar_menu(cx, i, rects[i], pressed, more);
+        return;
+    }
+    let current = bar_titles(menus);
+    let (rects, folded) = title_rects(&current, bounds);
+    let target = if more == Some(i) {
+        folded
+    } else {
+        let title = drawn[i].0.as_ref();
+        if unique_title(drawn, title).is_none() {
+            return;
+        }
+        unique_title(&current, title).filter(|&at| at < folded.unwrap_or(rects.len()))
+    };
+    if let Some(at) = target {
+        let _ = open_bar_menu(cx, at, rects[at], pressed, folded);
+    }
 }
 
 /// Open the first menu on the bar with its first available item lit.
@@ -3203,7 +3251,7 @@ fn open_from_key(cx: &mut WindowCx, key: BarKey<'_>) -> bool {
     let menus = &cx.window_state::<Bar>().menus;
     let titles = bar_titles(menus);
     let owner = match key {
-        BarKey::Title(title) => titles.iter().position(|(t, _)| t.as_ref() == title),
+        BarKey::Title(title) => unique_title(&titles, title),
         BarKey::Choice(command) => menus.iter().position(|m| m.contains_opener(command)),
         _ => Some(0),
     };
@@ -3217,8 +3265,7 @@ fn open_from_key(cx: &mut WindowCx, key: BarKey<'_>) -> bool {
         BarKey::Step(from, by) => (from as isize + by).rem_euclid(rects.len() as isize) as usize,
         _ => owner.min(more.unwrap_or(owner)),
     };
-    open_bar_menu(cx, i, rects[i], false, more);
-    let Some((_, popup, _)) = cx.window_state::<Bar>().open else { return false };
+    let Some(popup) = open_bar_menu(cx, i, rects[i], false, more) else { return false };
     popup
         .update(cx, |menu, cx| match key {
             BarKey::Choice(command) => menu.show_choice(command, cx),
@@ -3246,9 +3293,8 @@ pub fn open_bar_menu_titled(cx: &mut WindowCx, title: &str) -> bool {
     let titles = bar_titles(&cx.window_state::<Bar>().menus);
     let (rects, more) = title_rects(&titles, bar_bounds(cx));
     let shown = more.unwrap_or(rects.len());
-    let Some(i) = titles.iter().position(|(t, _)| t.as_ref() == title).filter(|&i| i < shown && i < rects.len()) else { return false };
-    open_bar_menu(cx, i, rects[i], false, more);
-    true
+    let Some(i) = unique_title(&titles, title).filter(|&i| i < shown) else { return false };
+    open_bar_menu(cx, i, rects[i], false, more).is_some()
 }
 
 /// The window's own bar's settings (`app_menu::settings_now`): None for a
@@ -3347,37 +3393,9 @@ impl IntoElement for MenuBar {
         // never takes it.)
         .keeps_focus()
         // Menus open on the press, as on BeOS.
-        .on_mouse_down(MouseButton::Left, move |e, cx| {
-            let b = cx.listener_bounds();
-            let node = cx.listener_node();
-            cx.window_state::<Bar>().node = node;
-            let (rects, more) = title_rects(&down, b);
-            let Some(i) = rects.iter().position(|r| r.contains(&e.position)) else { return };
-            // Its menu was open: the press put it away (`press_in`), and
-            // away it stays; or it slid open, and stays for this press.
-            let bar = cx.window_state::<Bar>();
-            let (put_away, showing) = (bar.closed.take() == Some(i), bar.open.is_some_and(|(o, ..)| o == i));
-            if !put_away && !showing {
-                menus_now(cx);
-                open_bar_menu(cx, i, rects[i], true, more);
-            }
-            cx.stop_propagation();
-        })
+        .on_mouse_down(MouseButton::Left, move |e, cx| point_at_title(cx, &down, e.position, true))
         // Sliding across the bar with one open opens the others.
-        .on_mouse_move(move |e, cx| {
-            let b = cx.listener_bounds();
-            let node = cx.listener_node();
-            let bar = cx.window_state::<Bar>();
-            bar.node = node;
-            let Some((open, ..)) = bar.open else { return };
-            let (rects, more) = title_rects(&slide, b);
-            if let Some(i) = rects.iter().position(|r| r.contains(&e.position))
-                && i != open
-            {
-                menus_now(cx);
-                open_bar_menu(cx, i, rects[i], false, more);
-            }
-        })
+        .on_mouse_move(move |e, cx| point_at_title(cx, &slide, e.position, false))
         .w_full()
         .h(px(BAR_HEIGHT))
         .flex_shrink_0()
@@ -4190,7 +4208,7 @@ mod tests {
         });
         for arrow in ["Scroll Down", "Scroll Up"] {
             let nodes = menu_nodes(&window).expect("the menu is open");
-            let band = nodes.iter().find(|n| n.name.as_deref() == Some(arrow)).expect("a scroll arrow");
+            let band = nodes.iter().find(|n| n.name.as_deref() == Some(crate::words::tr(arrow))).expect("a scroll arrow");
             for row in nodes.iter().filter(|n| n.role == "MenuItem") {
                 assert_eq!(row.height, ITEM_HEIGHT, "{:?} cut beside {arrow}", row.name);
             }
@@ -4231,7 +4249,7 @@ mod tests {
         let (said, keyed) = (Menu::new("Project").item("Project Folder…", "folder").detail(why), Menu::new("Project").item("Project Folder…", "folder").keys("Cmd+D G"));
         // (An opener's keys come from the shortcuts it is known by: given here.)
         let colours = |enabled: bool, keys: Option<&'static str>| {
-            let mut colours = Menu::new("Accent Colour").open_with("Accent Colour…", "accent").item("None", "none").enabled(enabled);
+            let mut colours = Menu::new("Accent Color").open_with("Accent Color…", "accent").item("None", "none").enabled(enabled);
             colours.opener.as_mut().expect("its opener").keys = keys.map(SharedString::from);
             colours
         };
@@ -4261,7 +4279,7 @@ mod tests {
         let window = fields();
         let teal = crate::style::c(crate::theme::palette().hue(olo_theme::Hue::Teal));
         asked(&window, move |cx| {
-            let mut colours = Menu::new("Accent Colour").open_with("Accent Colour…", "accent").item("None", "none").enabled(false).item("Teal", "teal").swatch(teal).enabled(false);
+            let mut colours = Menu::new("Accent Color").open_with("Accent Color…", "accent").item("None", "none").enabled(false).item("Teal", "teal").swatch(teal).enabled(false);
             colours.opener.as_mut().expect("its opener").keys = Some("Cmd+D A".into());
             let menu = folder(Menu::new("Project"))
                 .enabled(false)
@@ -4283,7 +4301,7 @@ mod tests {
         for (name, value, detail, enabled) in [
             ("Project Folder…", Some(why), Some(why), false),
             ("Rename Project…", None, None, true),
-            ("Accent Colour", Some(why), Some(why), false),
+            ("Accent Color", Some(why), Some(why), false),
             ("Cedar Market", Some("Teal"), Some("5 of 10 running · 6 need you"), true),
             ("Studio Headphones", Some("80%"), Some("80%"), true),
         ] {

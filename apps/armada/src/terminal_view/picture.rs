@@ -21,6 +21,8 @@ enum Discard {
 #[derive(Default)]
 pub(crate) struct Held {
     pub pty: String,
+    // Keep the host's palette indices while this run awaits its first screen.
+    picture: Option<Arc<Picture>>,
     behind: bool,
     started: Option<Instant>,
     pub bytes: Vec<u8>,
@@ -122,7 +124,7 @@ impl TerminalView {
 
     pub(crate) fn interrupt_paste(&mut self, cx: &mut Cx<Self>) {
         if self.pastes.waiting() || self.held.as_ref().is_some_and(|h| !h.pastes.is_empty()) {
-            self.show_notice(olo_kit::tr!("Paste cancelled.").into(), cx);
+            self.show_notice(olo_kit::tr!("Paste canceled.").into(), cx);
         }
         self.end_visit();
     }
@@ -182,7 +184,7 @@ impl TerminalView {
         true
     }
 
-    pub(crate) fn begin_attach(&mut self, pty: Option<&str>, picture: Option<&Picture>, cx: &mut Cx<Self>) {
+    pub(crate) fn begin_attach(&mut self, pty: Option<&str>, picture: Option<&Arc<Picture>>, cx: &mut Cx<Self>) {
         self.empty(cx);
         self.hold_input(pty, true);
         if let (Some(pty), Some(picture)) = (pty, picture) {
@@ -190,17 +192,25 @@ impl TerminalView {
         }
     }
 
-    pub(crate) fn show_picture(&mut self, pty: &str, picture: &Picture, cx: &mut Cx<Self>) {
-        if !self.blank || self.held.as_ref().is_none_or(|keys| keys.pty != pty) {
-            return;
-        }
+    pub(crate) fn show_picture(&mut self, pty: &str, picture: &Arc<Picture>, cx: &mut Cx<Self>) {
+        let Some(held) = self.held.as_mut().filter(|h| self.blank && h.pty == pty) else { return };
         let theme = themes::resolve_theme(&self.look, &theme::palette());
         let Some(frame) = rows(picture, &theme) else { return };
+        held.picture = Some(Arc::clone(picture));
         self.drawn.get_mut().frame = frame;
         self.cols = picture.cols;
         self.rows = picture.rows;
         tracing::debug!(stage = "terminal_preview", cols = self.cols, rows = self.rows);
         cx.invalidate();
+    }
+
+    pub(super) fn recolor_picture(&mut self, theme: &TerminalTheme) {
+        if self.blank
+            && let Some(picture) = self.held.as_ref().and_then(|h| h.picture.as_deref())
+            && let Some(frame) = rows(picture, theme)
+        {
+            self.drawn.get_mut().frame = frame;
+        }
     }
 
     // A busy PTY may have printed many lines since the picture. Only a
@@ -219,7 +229,7 @@ impl TerminalView {
         self.held_rev = self.held_rev.wrapping_add(1);
         if !loaded {
             if !held.pastes.is_empty() || self.pastes.waiting() {
-                self.show_notice(olo_kit::tr!("Paste cancelled.").into(), cx);
+                self.show_notice(olo_kit::tr!("Paste canceled.").into(), cx);
             }
             if self.blank {
                 self.empty(cx);

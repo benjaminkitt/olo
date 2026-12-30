@@ -19,7 +19,7 @@ use std::{
 
 type Response = Result<Value, String>;
 const UNAVAILABLE: &str = "This document is unavailable.";
-const EXPIRED: &str = "The document request expired or was cancelled.";
+const EXPIRED: &str = "The document request expired or was canceled.";
 
 /// One local request from the desktop's private document socket. Only
 /// the selected native editor receives the body, after the user agrees.

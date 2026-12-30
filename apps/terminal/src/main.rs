@@ -1031,13 +1031,13 @@ const RETITLE_AFTER: std::time::Duration = std::time::Duration::from_millis(400)
 
 /// Where Terminal keeps its windows for the next time it starts, beside
 /// the shells olo-termd keeps (only for us: folders say what you work on).
-fn layout_path() -> PathBuf {
-    olo_xdg::state_dir().join("terminal").join("windows.json")
+fn layout_path() -> Option<PathBuf> {
+    wire::kept_file("windows.json")
 }
 
 /// The windows as Terminal last kept them.
 fn remembered() -> Option<Saved> {
-    serde_json::from_str(&std::fs::read_to_string(layout_path()).ok()?).ok()
+    serde_json::from_str(&std::fs::read_to_string(layout_path()?).ok()?).ok()
 }
 
 /// Room beside and above the grid: the menu bar, and the tab strip (down
@@ -2378,7 +2378,6 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return None };
         let tab = &mut t.tabs[i];
         let says = tab.keep_going_says(&self.keep_going_says).to_owned();
-        let idle = matches!(tab.agent, Some((_, State::Idle)));
         let k = tab.keep_going.as_mut()?;
         let (quiet, enough) = (k.since.elapsed(), keep_going_quiet());
         if quiet < enough {
@@ -2393,26 +2392,35 @@ impl Terminal {
         // Working, asking a question (its answer is the person's), or no
         // agent at all: not now. Nor anything but its own prompt showing
         // (read now): a chooser would take the Return as a choice.
-        let at_prompt = match tab.agent {
-            Some((agent, State::Idle)) => agent::at_prompt(agent, &agent::screen_text(&tab.session.term.lock())),
-            _ => false,
-        };
-        if !at_prompt {
-            if idle {
+        let Some((agent, State::Idle)) = tab.agent else { return Some(enough) };
+        let before = {
+            let Some(term) = tab.session.term.try_lock_unfair() else {
+                return Some(std::time::Duration::from_millis(150));
+            };
+            let Some(screen) = agent::continuation_prompt(agent, &term) else {
                 tracing::info!(shell, "keep it going: not at its prompt (a chooser?); not now");
-            }
-            return Some(enough);
-        }
+                return Some(enough);
+            };
+            screen
+        };
         let k = tab.keep_going.as_mut()?;
         k.said = Some(now);
         k.since = Instant::now();
+        let foreground = tab.session.shared.foreground();
+        let input = tab.session.input_serial();
         tab.session.write(says.as_bytes().to_vec());
-        tracing::info!(shell, "keep it going: said \"{says}\"");
+        tracing::info!(shell, "keep it going: sent a message");
         // Its Return a moment after, as a person types it (all at once, a
         // TUI may take it as pasted text, the Return a new line in it).
         cx.later(std::time::Duration::from_millis(150), move |t, _| {
             if let Some((win, i)) = t.find_shell(shell)
                 && let Some(Win::Term(w)) = t.windows.get(&win)
+                && w.tabs[i].keep_going.as_ref().is_some_and(|k| k.said == Some(now))
+                && w.tabs[i].session.shared.foreground() == foreground
+                && w.tabs[i].session.input_serial() == input
+                && w.tabs[i].agent == Some((agent, State::Idle))
+                && let Some(term) = w.tabs[i].session.term.try_lock_unfair()
+                && olo_agent_screen::can_submit_continuation(agent, &before, &agent::visible_text(&term), &says)
             {
                 w.tabs[i].session.write(b"\r".to_vec());
             }
@@ -2440,7 +2448,7 @@ impl Terminal {
         tracing::info!(shell, on, "auto approve");
         // (Read now, whether or not the agent's been seen yet: after a
         // restart it hasn't.)
-        let ask = if on { tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(&tab.session.term.lock()))) } else { None };
+        let ask = if on { tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(a, &tab.session.term.lock()))) } else { None };
         cx.redraw(win);
         if let Some(ask) = ask {
             self.auto_approve_asking(cx, agent::Asking(shell, Some(ask)));
@@ -2509,7 +2517,7 @@ impl Terminal {
         // yes is further down (Claude Code's read outside the working
         // directories: the fourth), the mark is moved there first, once,
         // and Return is only for a mark seen to stand on it.
-        let now = tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(&tab.session.term.lock())));
+        let now = tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(a, &tab.session.term.lock())));
         let a = tab.auto_approve.as_mut()?;
         if let Some(ask) = now.as_ref().filter(|n| n.key == key && n.down > 0) {
             let p = a.pending.as_mut()?;
@@ -3875,15 +3883,8 @@ impl Terminal {
         }
         self.remembered = Some(text.clone());
         let write = move || {
-            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-            let path = layout_path();
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
-            }
-            let new = path.with_extension("json.new");
-            let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&new);
-            if file.and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())).is_ok() {
-                let _ = std::fs::rename(&new, &path);
+            if let Some(path) = layout_path() {
+                let _ = wire::write_kept(&path, text.as_bytes());
             }
         };
         if now {
@@ -4107,7 +4108,9 @@ fn main() {
                     let text = olo_kit::text_system();
                     let mut catalogs = font_styles.borrow_mut();
                     let requested = if family.is_empty() { style::MONO_FONT } else { &family };
-                    if !catalogs.contains_key(requested) {
+                    // Ask again for a family that had no styles: it may have
+                    // been installed since.
+                    if catalogs.get(requested).is_none_or(|c: &olo_kit::FontFamilyStyles| c.styles.is_empty()) {
                         catalogs.insert(requested.to_owned(), text.monospaced_font_styles(requested).map_err(|error| error.to_string())?);
                     }
                     let Some(selected) = catalogs[requested].select(&selected_style, FontWeight(weight as u16 as f32)) else {
@@ -4217,6 +4220,50 @@ fn tile_groups_toggled(chosen: &[String], all: &[String], name: &str) -> Vec<Str
         out.clear();
     }
     out
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use std::fs;
+
+    #[test]
+    fn an_agent_screen_restores_and_forgets_only_its_own_shells() {
+        for name in [None, Some("study"), Some(".."), Some("moved")] {
+            let mut folder = None;
+            if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+                let home = folder.insert(super::test_dir::new("term-layout-")).path();
+                cmd.env_clear().env("HOME", home).env("TMPDIR", home);
+                if let Some(name) = name {
+                    cmd.env("OLO_SCREEN", name);
+                    if name == "moved" {
+                        cmd.env("OLO_HOME", r#"{"set":[["WAYLAND_DISPLAY","wayland-2"]],"unset":["OLO_SCREEN"]}"#);
+                    }
+                }
+            })
+            .is_some()
+            {
+                continue;
+            }
+            let personal = olo_xdg::state_dir().join("terminal");
+            let study = olo_xdg::state_dir().join("screens/study/terminal");
+            for (dir, shell) in [(&personal, 11), (&study, 29)] {
+                fs::create_dir_all(dir).unwrap();
+                let layout = serde_json::json!({"windows":[{"shell":shell,"size":[604,480]}]});
+                fs::write(dir.join("windows.json"), layout.to_string()).unwrap();
+                fs::write(dir.join("shell-000000000000000b.z"), "lines").unwrap();
+            }
+            let loaded = super::remembered().map(|state| state.windows[0].shell);
+            super::client::forget_kept();
+            let kept = |dir: &std::path::Path| dir.join("shell-000000000000000b.z").exists();
+            let expected = match std::env::var("OLO_SCREEN").as_deref() {
+                Err(_) | Ok("moved") => (Some(11), false, true),
+                Ok("study") => (Some(29), true, false),
+                _ => (None, true, true),
+            };
+            assert_eq!((loaded, kept(&personal), kept(&study)), expected);
+            return;
+        }
+    }
 }
 
 #[cfg(test)]

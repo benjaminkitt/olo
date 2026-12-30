@@ -125,7 +125,7 @@ demo data and details.
 - **Phone**: Your iPhone or Android phone over Bluetooth, nothing installed on it: messages, contacts, calls and music.
 - **Telegram**: A Telegram client written in Rust: folders, forums, voice notes, stickers and replies from a notification.
 - **Weather**: Forty-four forecast layers, timelines down to the cloud base, and an assistant that marks the hours that suit you.
-- **Screenshot**: The screen, a window or a region, a colour picker, and recordings in H.264 or AV1 that take only changed frames.
+- **Screenshot**: The screen, a window or a region, a color picker, and recordings in H.264 or AV1 that take only changed frames.
 - **Activity Monitor**: Processes, the supervisor, every engine of every GPU, sensors, fans and battery, with graphs you can click back through.
 - **Olo Doctor**: System health checks ranked by severity, with one-click fixes.
 - **OS Updates**: Fedora's updates through DNF5, with advisories and changelogs, offline updates, Undo and version upgrades.
@@ -141,15 +141,15 @@ Google Chrome and Slack come set up to run as Wayland programs.
 ## Looks
 
 Five classic looks (Classic, Platinum, BeOS, AmigaOS, Aqua) and twenty-three
-colour schemes, in light, dark and night; pixel-exact at 1×, 1.25×, 1.5×,
+color schemes, in light, dark and night; pixel-exact at 1×, 1.25×, 1.5×,
 1.75× and 2×.
 
 Six icon sets, each look's own and one for any look: Classic (after BeOS:
 glossy, bright and friendly), Platinum (after Mac OS 9: black outlines,
-lilac greys), BeOS (as R5 drew them: flat faces in its 8-bit colours),
+lilac grays), BeOS (as R5 drew them: flat faces in its 8-bit colors),
 AmigaOS (as Workbench drew them: a screen's sixteen pens), Aqua (shinier and
 bluer, with soft outlines) and Flat (front-facing icons with solid fills and no
-outlines). Colour schemes use Classic's icons.
+outlines). Color schemes use Classic's icons.
 
 ## Install
 
@@ -191,7 +191,7 @@ after another): [assets/manual.html](assets/manual.html).
    Agent Screens and Token Manager.
 4. **Everyday Tools and Your Phone** (page 18): StyledEdit, Calendar and
    To-Do; Passwords, Telegram and Phone; Weather, Screenshot and the toolbox.
-5. **Making Olo Yours** (page 22): looks, colour schemes and icon sets;
+5. **Making Olo Yours** (page 22): looks, color schemes and icon sets;
    light, dark and night; displays and sound; upgrades, Olo Doctor and Olo
    Rescue.
 6. **Quick Reference** (page 26): two shortcut cards, two readers, the

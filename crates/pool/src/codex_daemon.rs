@@ -310,7 +310,7 @@ fn descendants_in_cgroup(root: i32, cgroup: &str) -> Vec<u32> {
 }
 
 /// The last `(pid, ticks)` daemon for which moving out of our service
-/// cgroup failed, so `keep_following` does not retry D-Bus every 10 s on
+/// cgroup failed, so a settings change does not retry D-Bus on
 /// hosts without a reachable user systemd bus.
 static EVACUATE_FAILED: Mutex<Option<(i32, u64)>> = Mutex::new(None);
 
@@ -414,6 +414,14 @@ pub enum Followed {
 /// changed. Blocks (on Codex's restart, a few seconds).
 pub fn follow() -> io::Result<Followed> {
     let _work = crate::ownership::admit(crate::model::Provider::Codex).map_err(io::Error::other)?;
+    follow_admitted()
+}
+
+fn follow_admitted() -> io::Result<Followed> {
+    // A toggle also calls follow directly. Recheck the PID and its
+    // start time after the other worker finishes the same restart.
+    static FOLLOW: Mutex<()> = Mutex::new(());
+    let _one = FOLLOW.lock().unwrap_or_else(|e| e.into_inner());
     evacuate_from_service_cgroup();
     let Some(d) = running().filter(stale) else { return Ok(Followed::Current) };
     restart(&d)?;
@@ -429,13 +437,33 @@ pub fn restart_now() -> io::Result<i32> {
     running().map(|n| n.pid).ok_or_else(|| io::Error::other("Codex’s daemon didn’t come back"))
 }
 
-/// Keep Codex's daemon on the pool's settings, checking every `every`
-/// (on a thread of its own).
-pub fn keep_following(every: Duration) {
+#[derive(Default)]
+pub(crate) struct OwnershipChange(std::sync::OnceLock<std::sync::mpsc::SyncSender<()>>);
+
+pub(crate) static CODEX_OWNER: OwnershipChange = OwnershipChange(std::sync::OnceLock::new());
+
+impl OwnershipChange {
+    pub(crate) fn changed(&self) {
+        if let Some(wake) = self.0.get() {
+            let _ = wake.try_send(());
+        }
+    }
+}
+
+/// Check the daemon at startup and when its PID, settings or owner
+/// changes. Only failed restarts or unavailable watches need a timer.
+pub fn keep_following(retry: Duration) {
     std::thread::spawn(move || {
+        let files = [pid_file(), codex_dir().join(".env"), crate::clients::manifest_path(), crate::store::path().with_file_name(crate::store::OWNERS)];
         let mut said = false;
-        loop {
-            match follow() {
+        follow_changes(files, &CODEX_OWNER, retry, || {
+            // Account Pool may own Codex indefinitely. Its next
+            // ownership change will wake us if Token Manager takes over.
+            let Ok(_work) = crate::ownership::admit(crate::model::Provider::Codex) else {
+                said = false;
+                return Some(false);
+            };
+            match follow_admitted() {
                 Ok(Followed::Restarted(pid)) => {
                     tracing::info!("pool: restarted Codex’s daemon ({pid}), which started before its settings for Token Manager");
                     said = false;
@@ -447,14 +475,119 @@ pub fn keep_following(every: Duration) {
                 Ok(Followed::Current) => said = false,
                 Err(_) => {}
             }
-            std::thread::sleep(every);
-        }
+            Some(said)
+        });
     });
+}
+
+/// Install the watches before the first check. While a restart runs,
+/// one queued check will pick up every change, including a new PID.
+/// The callback returns whether it needs a retry, or None to stop.
+fn follow_changes(files: [PathBuf; 4], owner: &OwnershipChange, retry: Duration, mut check: impl FnMut() -> Option<bool>) {
+    let files = files.map(|path| std::path::absolute(&path).unwrap_or(path));
+    let (wake, changes) = std::sync::mpsc::sync_channel(1);
+    if owner.0.set(wake.clone()).is_err() {
+        return;
+    }
+    let mut watch = None;
+    let mut delay = retry;
+    loop {
+        if watch.is_none() {
+            let wake = wake.clone();
+            watch = olo_watch::watch(files.iter().cloned(), move |_| {
+                let _ = wake.try_send(());
+            });
+        }
+        let Some(failed) = check() else { return };
+        let uncovered = watch.as_ref().is_none_or(|w| files.iter().any(|f| !w.covers(f)));
+        if failed || uncovered {
+            if changes.recv_timeout(delay).is_err() {
+                if uncovered {
+                    watch = None;
+                }
+                delay = delay.saturating_mul(2).min(Duration::from_secs(300));
+                continue;
+            }
+        } else if changes.recv().is_err() {
+            return;
+        }
+        delay = retry;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_settings_follow_a_late_daemon_and_changes_during_a_restart() {
+        use std::sync::Arc;
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        const WAIT: Duration = Duration::from_secs(5);
+        let folder = crate::test_dir::new("codex-follow-");
+        let dir = folder.path();
+        let pid = dir.join("app-server-daemon/daemon.pid");
+        let env = dir.join(".env");
+        let manifest = dir.join("pool-clients.json");
+        let ownership = dir.join("pool.accounts");
+        let files = [pid.clone(), env.clone(), manifest.clone(), ownership.clone()];
+        let (read, checks) = channel();
+        let (resume, blocked) = channel();
+        let (publish, admitted) = channel();
+        let owner = Arc::new(OwnershipChange::default());
+        let registration = owner.clone();
+        let worker = std::thread::spawn(move || {
+            let mut held = false;
+            follow_changes(files.clone(), &registration, Duration::from_millis(40), || {
+                let [pid, env, manifest, ownership] = &files;
+                let daemon = pid.exists();
+                let setting = std::fs::read_to_string(env).or_else(|_| std::fs::read_to_string(manifest)).unwrap_or_default();
+                let saved = ownership.exists();
+                let done = admitted.try_recv().is_ok();
+                read.send((daemon, setting, saved, done)).ok()?;
+                if daemon && !held {
+                    held = true;
+                    blocked.recv_timeout(WAIT).ok()?;
+                }
+                (!done).then_some(false)
+            });
+        });
+        let expect = |daemon, setting: &str, saved, done| {
+            let until = std::time::Instant::now() + WAIT;
+            loop {
+                let next = checks.recv_timeout(until.saturating_duration_since(std::time::Instant::now())).expect("no settings check");
+                if next.0 == daemon && next.1 == setting && next.2 == saved && next.3 == done {
+                    break;
+                }
+                assert!(std::time::Instant::now() < until, "the new settings were never read");
+            }
+        };
+        expect(false, "", false, false);
+        // An unrelated file changes while no daemon is running.
+        std::fs::write(dir.join("other"), "unchanged settings").unwrap();
+        assert_eq!(checks.recv_timeout(Duration::from_millis(250)), Err(RecvTimeoutError::Timeout), "idle daemon checks");
+        std::fs::create_dir(pid.parent().unwrap()).unwrap();
+        std::fs::write(&pid, "ready").unwrap();
+        expect(true, "", false, false);
+        // Replace the settings while the restart is blocked.
+        std::fs::write(&env, "earlier").unwrap();
+        let next = dir.join("new");
+        std::fs::write(&next, "latest").unwrap();
+        std::fs::rename(next, &env).unwrap();
+        resume.send(()).unwrap();
+        expect(true, "latest", false, false);
+        std::fs::remove_file(&env).unwrap();
+        std::fs::write(&manifest, "disabled").unwrap();
+        expect(true, "disabled", false, false);
+        std::fs::write(&ownership, "changed").unwrap();
+        expect(true, "disabled", true, false);
+        // The rename was visible before the writer finished the
+        // directory sync and admitted work for this provider again.
+        publish.send(()).unwrap();
+        owner.changed();
+        expect(true, "disabled", true, true);
+        worker.join().unwrap();
+    }
 
     #[test]
     fn knows_the_daemon_by_its_start() {

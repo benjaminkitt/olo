@@ -16,13 +16,14 @@ click lands on another item, or on none.
 A child agent's row is what the demo has to scroll: it has no screens, so a screen's row (the one Ben met it
 on) is not tried here. The three kinds of row ask the same `row_menu_at` of `cx.listener_bounds()`.
 """
-import json, os, shutil, socket, subprocess, sys, tempfile, time
+import json, os, runpy, shutil, socket, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 # A folder and a session of this run's own (two checkouts running this at once had one session name between
 # them, and each stopped the other's desktop: Astra's review, 2026-11-29). The session ends with this process.
-SCRATCH = tempfile.mkdtemp(prefix="olo-rex-scrolled-menu-", dir="/var/tmp")
-NAME = os.path.basename(SCRATCH)
+SESSION = runpy.run_path(f"{ROOT}/tools/dev/tsession")
+SCRATCH = SESSION["PATHS"]["check_root"]("rex-scrolled-menu")
+NAME = "rex-scrolled-menu-" + os.path.basename(SCRATCH)
 TARGET = os.path.abspath(os.environ.get("REX_TREE_TARGET", os.environ.get("CARGO_TARGET_DIR", f"{ROOT}/target")))
 BIN = sys.argv[1] if len(sys.argv) > 1 else f"{TARGET}/debug/olo-rex"
 # Nothing of the caller's session or state: no display of theirs, no XDG folder of theirs (an unfinished
@@ -48,10 +49,7 @@ def ts(*a, within=60):
 
 def runtime():
     """The session's own runtime folder (its programs' sockets are there, whoever runs this)."""
-    try:
-        return json.load(open(f"/var/tmp/olo-dev/{NAME}/env.json"))["XDG_RUNTIME_DIR"]
-    except (OSError, ValueError, KeyError):
-        return f"/run/user/{os.getuid()}"
+    return SESSION["load_env"](NAME)["XDG_RUNTIME_DIR"]
 
 
 def check(what, passed, shown):

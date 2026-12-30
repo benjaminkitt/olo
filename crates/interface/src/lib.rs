@@ -13,6 +13,8 @@ pub mod clipboard;
 #[cfg(test)]
 mod clock_tests;
 mod color;
+#[cfg(test)]
+mod detached_tests;
 mod dispatch;
 mod display;
 pub use display::refuse_headless_window;
@@ -34,6 +36,8 @@ mod painter;
 mod path_builder;
 mod platform;
 mod raise;
+#[cfg(test)]
+mod raised_tests;
 pub use raise::{RaiseGroup, RaisePlace};
 mod scene;
 #[cfg(test)]

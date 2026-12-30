@@ -124,7 +124,7 @@ fn app_request(stage: &Stage) -> Result<Otalk> {
 }
 
 fn cancelled(cancel: &AtomicBool) -> Result<()> {
-    ensure!(!cancel.load(Ordering::Acquire), "The otalk request was cancelled.");
+    ensure!(!cancel.load(Ordering::Acquire), "The otalk request was canceled.");
     Ok(())
 }
 

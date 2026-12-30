@@ -568,6 +568,9 @@ A letter goes on everything you can pick: controls, menu items, windows, Deskbar
 A little room
 少量留白
 
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+登入伺服器會為每位使用者提供獨立的 Rex 伺服器，以各自的帳號執行。設定時需要 root 權限。
+
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 注視紅外線攝影機即可代替輸入密碼，適用於 Terminal 的 sudo、管理員授權、Passwords 和螢幕解鎖。驗證只採用紅外線影像，螢幕上的照片無法通過。
 
@@ -658,6 +661,9 @@ A port is forwarded from a host other than this computer, through a session ther
 A process needs at least one core.
 行程至少需要一個核心。
 
+A program from a closed tab is still running.
+已關閉的分頁中仍有程式在執行。
+
 A program is given your words alone: files go with a message to an agent.
 程式只會收到您的文字：檔案需隨傳給代理程式的訊息一起送出。
 
@@ -666,6 +672,15 @@ A program that asks for more may have as many as this host’s own settings give
 
 A project needs a folder on the host.
 專案需要主機上的一個資料夾。
+
+A project needs a name.
+請輸入專案名稱。
+
+A project’s name can’t hold a control character.
+專案名稱不能包含控制字元。
+
+A project’s name is at most {} letters.
+專案名稱最多可包含 {} 個字元。
 
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 已有錄製正在進行。\n\nOlo 一次只進行一項錄製。若要開始另一項，請先在「錄製…」選單中選擇「停止錄製」。
@@ -1036,6 +1051,9 @@ Add to the Vault
 Add to the Vault…
 加入保險庫…
 
+Add {} to the rex group
+將 {} 加入 rex 群組
+
 Add “{}” to Favorites
 將「{}」加入喜好項目
 
@@ -1111,10 +1129,10 @@ After
 After BeOS: glossy, bright and friendly.
 沿用 BeOS 明亮親切的光澤質感。
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 沿用 BeOS 明亮親切的光澤質感，白天是晴空灰，夜晚是海藍色。
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 沿用 Mac OS 9 的黑色輪廓和淡紫灰色。
 
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
@@ -1135,7 +1153,7 @@ other: {n} 分鐘後
 After {n} seconds
 other: {n} 秒後
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 之後 {} 會停止；其檔案保留在原處。
 
 Again
@@ -1167,6 +1185,9 @@ Agent Screen Logs
 
 Agent Screen “{}” is waiting for a code
 代理螢幕「{}」正在等候驗證碼
+
+Agent Screens Control menu
+操作
 
 Agent Screens
 代理螢幕
@@ -1435,8 +1456,14 @@ Allow {} to move “{}” from {} to {}?
 Allow {} to move “{}” to the Archive?
 允許{}將「{}」移至封存嗎？
 
+Allow {} to sign in
+允許 {} 登入
+
 Allow {} to sign in to your hosts with your SSH keys?
 要允許 {} 使用您的 SSH 金鑰登入您的主機嗎？
+
+Allow {}’s programs to keep running
+允許 {} 的程式繼續執行
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 允許「{0}」使用{1}{2}嗎？選擇「始終允許」後，此應用程式每次要求時都可使用。可在「檔案 ▸ 已獲准的應用程式…」中復原。
@@ -1479,6 +1506,12 @@ Also for subagents watched by a minder
 
 Also from the Deskbar: click the cup.
 也可以點按 Deskbar 上的杯子。
+
+Also give Brush to the {} accounts already on {}
+也為現有的 {} 個帳號設定 Brush（主機 {}）
+
+Also give Brush to {}, the account already on {}
+也為現有帳號 {} 設定 Brush（主機 {}）
 
 Also here: {}
 也在這裡：{}
@@ -1735,10 +1768,10 @@ Another program is using {}.
 Another program set the fans’ curves
 另一個程式設定了風扇曲線
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 由於「相機」的視窗不可見，另一個程式要求的照片已取消。
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 由於「相機」的視窗不可見，另一個程式要求的影片已取消。
 
 Another skill of this name is there
@@ -2053,7 +2086,7 @@ Arranging
 Arrived out of order
 到達順序有誤
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 沿用 BeOS R5 的圖示風格，以 8 位色填充色塊，配上黑色輪廓。
 
 As Board
@@ -2236,6 +2269,9 @@ Asking the host…
 Asking whether {} can use sudo
 正在確認 {} 能否使用 sudo
 
+Asking {} about its backup service…
+正在查詢 {} 的備份服務…
+
 Asking {} for its mail settings…
 正在向 {} 詢問郵件設定…
 
@@ -2311,7 +2347,7 @@ At the start
 At the time it's due
 到期時
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 在此像素密度下，字型微調會將筆畫和基線對齊到整像素位置。文字清晰，沒有彩邊。
 
 At {}
@@ -2323,7 +2359,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 每英吋 {} 像素時，單個像素小到無法分辨。文字依設計輪廓繪製，和 macOS 的 Retina 螢幕一樣。
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 每英吋 {} 像素時，字型微調會將筆畫和基線對齊到整像素位置。文字清晰，沒有彩邊。
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2332,7 +2368,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 每英吋 {} 像素時，字型微調會將筆畫和基線對齊到整像素位置。像素沒有可單獨繪製的色條。
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 每英吋 {} 像素時，字型微調會將筆畫和基線對齊到整像素位置。色條的順序未知，因此不單獨繪製。
 
 At {}. Give it the code from {}?
@@ -2668,6 +2704,12 @@ other: {n} 項密碼與登入資訊
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
 other: 儲存設定後又建立了 {n} 個檔案。先前的備份無法還原這些檔案原來的內容。
 
+Backup Service Stopped
+備份服務已停止
+
+Backup Service Update Required
+需要更新備份服務
+
 Backup didn’t finish
 備份未完成
 
@@ -2800,10 +2842,10 @@ Bluetooth couldn't be turned on or off.
 Bluetooth couldn’t open the phone’s messages ({}).
 藍牙無法開啟手機上的資訊（{}）。
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 藍牙裝置和 Touch ID 指紋按電腦儲存，請在這裡重新配對並登錄指紋。
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 藍牙裝置、Wi-Fi 網路和 Touch ID 指紋按電腦儲存，請在這裡重新配對、連線網路並登錄指紋。
 
 Bluetooth is off.
@@ -3160,13 +3202,13 @@ other: 取消 {n} 個工作
 Cancel {n} jobs?
 other: 要取消 {n} 個工作嗎？
 
-Cancelled
+Canceled
 已取消
 
-Cancelled the job {}.
+Canceled the job {}.
 已取消工作 {}。
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 other: 已取消 {n} 個工作。
 
 Cannot download olo-armadad on this host
@@ -3195,6 +3237,9 @@ Can’t move {} to {}
 
 Can’t reach {}
 無法連接 {}
+
+Can’t run
+無法執行
 
 Can’t sign in
 無法登入
@@ -3430,6 +3475,9 @@ Checking programs, services, devices and Olo settings.
 Checking sudo on {}…
 正在檢查 {} 上的 sudo…
 
+Checking the agent list…
+正在檢查代理程式清單…
+
 Checking the backup
 正在檢查備份
 
@@ -3465,6 +3513,9 @@ Choose All
 
 Choose Another Folder…
 選擇其他資料夾…
+
+Choose Another Host…
+選擇其他主機…
 
 Choose Conversation…
 選擇對話…
@@ -3958,6 +4009,21 @@ Collapse All
 Collapse All Pins
 收合所有固定項
 
+Collapse Screens
+收合螢幕
+
+Collapse Subagents
+收合子代理
+
+Collapse screens
+收合螢幕
+
+Collapse subagents
+收合子代理
+
+Collapse {}
+收合{}
+
 Collection:
 集合：
 
@@ -3979,16 +4045,13 @@ Colors
 Colors in:
 顏色用於：
 
-Colour
-顏色
-
-Colour:
+Color:
 顏色：
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 按用量著色：綠色表示未使用，紅色表示已用完。
 
-Colours:
+Colors:
 顏色：
 
 Column View
@@ -4147,6 +4210,12 @@ Connect Remote Host…
 Connect a camera, and it shows here.
 連接一台相機後，它會顯示在這裡。
 
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+請使用自己的帳號連線。Rex 只在設定伺服器時要求 root 權限。
+
+Connect as your own account, not as root.
+請使用自己的帳號連線，請勿使用 root。
+
 Connect automatically when you put them in near this computer
 在此電腦附近戴上時自動連線
 
@@ -4182,6 +4251,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 連線到此主機以查看其檔案。
+
+Connect to {} to see how it is set.
+連線到 {} 即可查看設定。
+
+Connect to {} to set up or manage its backups.
+連線到 {} 即可設定或管理備份。
 
 Connect when Olo Rex Client starts
 啟動 Olo Rex Client 時自動連線
@@ -5350,7 +5425,7 @@ Desktop (Preferences)
 Desktop Background
 桌面背景
 
-Desktop Colour
+Desktop Color
 桌面顏色
 
 Destination
@@ -5440,7 +5515,10 @@ Exchanging authorization code with {}…
 Existing {} account was left untouched.
 原有的 {} 帳號未變更。
 
-Sign-in cancelled. Existing {} account unchanged.
+A new sign-in replaced this one.
+新的登入已取代這次登入。
+
+Sign-in canceled. Existing {} account unchanged.
 已取消登入。原有的 {} 帳號未變更。
 
 {} sign-in timed out after 10 minutes.
@@ -5466,6 +5544,12 @@ Antigravity 要求為這個 Google 帳號選擇方案。目前還無法在這裡
 
 The host couldn’t start sign-in. Try again in a moment.
 主機無法開始登入。請稍後再試。
+
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+此設定方式僅適用於 Linux。該電腦使用其他系統，請參閱 Rex 文件。
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+此設定方式僅適用於 Linux。該電腦使用的是 {}，請參閱 Rex 文件中的相關說明。
 
 This sign-in is no longer available. Start a new sign-in.
 這次登入已失效。請重新登入。
@@ -5505,6 +5589,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 直接登入
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+直接備份需要透過 SSH 連線。Olo 透過其他方式連線到 {}。
 
 Direct host sign-in ({})
 直接登入主機（{}）
@@ -6409,6 +6496,12 @@ Even Out the Voice's Level
 Even With the Lid Closed
 合上蓋子時也啟用
 
+Even after {} logs out, which {} couldn’t allow alone here.
+{} 登出後程式仍會執行。{} 沒有權限自行啟用這項設定。
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+{} 登出後程式仍會執行。這台電腦沒有 polkit，因此 {} 無法自行啟用這項設定。
+
 Even out the tiles
 均分平鋪塊
 
@@ -6510,6 +6603,9 @@ Olo Agent Armada 啟動的每個程式都以 ~/tmp 作為暫存資料夾（TMPDI
 
 Every regular account
 所有一般帳號
+
+Every session open on the shared server ends.
+共用伺服器上所有已開啟的工作階段都會結束。
 
 Every step ran, and it still needs: {}.
 所有步驟均已執行，但仍需要：{}。
@@ -6613,6 +6709,21 @@ Expand All
 Expand All Pins
 展開所有固定項
 
+Expand Screens
+展開螢幕
+
+Expand Subagents
+展開子代理
+
+Expand screens
+展開螢幕
+
+Expand subagents
+展開子代理
+
+Expand {}
+展開{}
+
 Export
 匯出
 
@@ -6628,7 +6739,7 @@ Export Video
 Export Video…
 匯出影片…
 
-Export cancelled.
+Export canceled.
 已取消匯出。
 
 Exporting… {}%
@@ -6799,10 +6910,10 @@ Fastmail 不接受這個電子郵件地址和應用程式密碼：{}
 Favorites
 喜好項目
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 每次按鍵和點按後優先處理前景 App
 
-Favoured
+Favored
 優先
 
 Feb
@@ -6916,7 +7027,7 @@ Fill It In
 Fill Password…
 填入密碼…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 以所屬群組的顏色填滿選取的分頁
 
 Filter
@@ -7252,6 +7363,9 @@ For {}.
 For:
 時間長度：
 
+Force Close Tab
+強制關閉分頁
+
 Force End
 強制結束
 
@@ -7558,6 +7672,9 @@ Give the Vault its own account to protect the files that hold its passwords and 
 Give the item a title.
 請為項目取個標題。
 
+Give the rex account a shell
+為 rex 帳號指定 shell
+
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 只將您的 SSH 金鑰與剪貼簿權限授予\n與這台電腦同等信任的主機。
 
@@ -7849,6 +7966,9 @@ Hasn’t answered for over {} minutes
 Hasn’t answered for {} seconds
 已 {} 秒未回應
 
+Have {}’s Rex server start by itself
+自動啟動 {} 的 Rex 伺服器
+
 Header & Footer…
 頁首與頁尾…
 
@@ -8101,7 +8221,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 通話時說話或選擇「試一試」，即可測量此麥克風的輸入音量。
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 今天到期的事項數，以及其中最先的幾項，已逾期的在前，各用其清單的顏色。
 
 How the host knew them isn’t kept with this
@@ -8245,6 +8365,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 如果觸控板沒有反應，說明衣袖碰不到它。按空白鍵跳過。
 
+If the machine loses power, up to a minute of what was just written can be lost.
+如果電腦斷電，可能會遺失最後一分鐘內寫入的資料。
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 如果等待，代理螢幕會在螢幕停止後自動更新。
 
@@ -8320,7 +8443,7 @@ Importing {} of {}…
 Import…
 匯入…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 使用調暗的色調，讓選取的分頁在深色配色中更醒目。不在任何群組中的分頁保留終端機的顏色。
 
 In Downloads ▸ Rex ▸ {}.
@@ -8391,6 +8514,12 @@ In the Scratchpad
 
 In the Tray
 在系統匣中
+
+The archive is damaged or isn’t in the expected format. {}
+壓縮檔已損壞或格式與預期不符。{}
+
+Olo can’t read this archive.
+Olo 無法讀取此壓縮檔。
 
 In the archive
 在壓縮檔中
@@ -8509,7 +8638,7 @@ Index file (Btrfs)
 Info and Above
 Info 及以上
 
-Ink Colour
+Ink Color
 墨跡顏色
 
 Input
@@ -8568,6 +8697,12 @@ Install Olo’s Bridge
 
 Install Olo’s Skill for Agents
 安裝 Olo 代理程式技能
+
+Install Rex for your account
+為您的帳號安裝 Rex
+
+Install Rex’s package
+安裝 Rex 套件
 
 Install Skills
 安裝技能
@@ -8667,6 +8802,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 將 Olo 主機輔助程式安裝至 ~/.local/share/olo/rex-link（帳號：{}，經 SHA-256 驗證）。
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+為新帳號安裝與 bash 相容的快速登入 shell。
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 安裝 systemd 服務（KillMode=process，SIGURG 熱升級），啟動它，並等待常駐程式回應。
@@ -8845,14 +8983,23 @@ It needs at least three palms and three fingers among the touches it learns from
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 無論目前音量如何，都會以最大音量的四分之一播放。靜音時不會播放。
 
+It reads its accounts again.
+伺服器會重新讀取帳號清單。
+
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 這將取代 {}。Olo 會下載該版本（約 {} MB）、安裝並就地重新啟動。您的設定會保留，但在那之後新增的功能會在下次升級前消失。
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+該電腦使用的是 Rex 無法辨識的 Linux 發行版。Rex 支援在 Ubuntu 和 Fedora 上自動設定。如需在其他系統上手動設定，請參閱 Rex 文件。
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 它執行這台電腦的 Rex 伺服器。開啟它即可讓您的其他裝置連線至這些工作階段。
 
 It runs with no terminal: nothing reads what is typed.
 它在沒有終端機的情況下執行：輸入的內容無人讀取。
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+該電腦使用的是 {}。Rex 支援在 Ubuntu 和 Fedora 上自動設定。如需在其他系統上手動設定，請參閱 Rex 文件。
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 它傳送 {}。相機可讀取 MJPEG、YUYV 和 NV12。
@@ -8865,6 +9012,12 @@ It sits in the columns now.
 
 It starts when {} starts.
 會在 {} 啟動時自動啟動。
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+伺服器會在開機時或 Rex 首次連線時啟動，{} 登出後仍會執行。
+
+It starts with the machine, or when Rex first connects.
+伺服器會在開機時或 Rex 首次連線時啟動。
 
 It stopped before it was done.
 未完成就已停止。
@@ -9078,6 +9231,12 @@ Not delivered: {} is a command and takes no messages
 
 Not saved: choose which “{}” to keep.
 未儲存：請選擇要保留哪個「{}」。
+
+A hidden copy may remain at “{}”.
+「{}」可能仍有隱藏的副本。
+
+Not shown. Agents can’t sign in through SSH with it.
+不顯示。代理無法用它透過 SSH 登入。
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 不顯示。共享後，代理可用它透過 SSH 登入。
@@ -9340,6 +9499,9 @@ Tapped alone:
 That camera isn’t connected.
 那台相機沒有連接。
 
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+該電腦上沒有可用來下載 Rex 安裝程式的 curl 或 wget。請先安裝其中一個。
+
 That message is archived, or the host no longer has it.
 該訊息已封存，或主機上已沒有它。
 
@@ -9463,6 +9625,9 @@ Vault Details
 Video
 影片
 
+Remove the other copy of Rex
+移除另一份 Rex
+
 Remove the partial files from {n} interrupted downloads.
 other: {n} 個中斷的下載留下的檔案會被刪除。
 
@@ -9486,6 +9651,9 @@ Write a comment…
 
 Your account can’t read {}.
 你的帳號無法讀取 {}。
+
+Your own Rex server there, as your account. No root needed.
+您的專屬 Rex 伺服器會在該主機上以您的帳號執行，無需 root 權限。
 
 another app was in use
 當時正在使用其他 App
@@ -9675,6 +9843,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 
 Don’t Update
 不更新
+
+Update once the running screens below are stopped.
+請先停止下方執行中的畫面，再更新。
+
+Update once they are stopped.
+請在這些畫面停止後更新。
 
 Update the Rest
 更新其餘部分
@@ -9901,7 +10075,7 @@ The selected jobs had already ended.
 The job had already ended.
 工作已結束。
 
-Job {} was cancelled
+Job {} was canceled
 工作 {} 已取消
 
 Jobs
@@ -10084,6 +10258,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 儲存其他應用程式的密碼，登入時自動解鎖。
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+當 /tmp 位於記憶體時，將程式的暫存檔存放在磁碟上。
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 大量同步寫入或捨棄作業湧入 NVMe 硬碟時，可將讀取延遲維持在上限內；Linux 預設的「none」僅會節流背景回寫（queue/scheduler）。
 
@@ -10195,10 +10372,10 @@ Keys and Typing
 Key’s PIN:
 金鑰 PIN：
 
-Kilometres
+Kilometers
 公里
 
-Kilometres an Hour
+Kilometers an Hour
 公里/小時
 
 Kind
@@ -10468,6 +10645,9 @@ other: {} 傳來 {n} 則回覆
 {}, can’t be changed
 {}，無法更改
 
+{}, {} after Rex restarts
+{}，Rex 重新啟動後為 {}
+
 {}: keyboards there use {} too.
 {}的鍵盤也使用{}。
 
@@ -10498,11 +10678,17 @@ Olo 目前設定為英語 (美式)。
 Keep English (US)
 保留英語 (美式)
 
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+{} 的備份服務來自舊版 Olo。請先更新服務，才能在這裡管理備份。現有設定和備份都會保留。
+
 {}’s replies show here.
 {} 的回覆顯示在這裡。
 
 “Release keyboard capture” always needs keys. It still has {}.
 「釋放鍵盤」必須有按鍵。仍使用{}。
+
+“{}” is still open on the host.
+「{}」仍在主機上開啟。
 
 “{}” uses these keys on this layout.
 在此配置中，「{}」使用這些按鍵。
@@ -10654,11 +10840,17 @@ Let {} run containers
 Let {} use Token Manager?
 允許 {} 使用 Token Manager？
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+允許使用更多分頁、窗格和工作階段。Rex 預設允許開啟 64 個分頁。
+
 Lets a build’s many small writes reach the disk together.
 讓建置產生的大量小型寫入集中送至磁碟。
 
 Lets agents there use your accounts, even with this computer off.
 即使這台電腦關機，該主機上的代理程式也能使用您的帳號。
+
+Lets builds and agents open many files and start many tasks at once.
+允許建置作業和代理程式同時開啟大量檔案並啟動多項工作。
 
 Lets coding agents title their Terminal tab.
 允許程式設計代理設定其 Terminal 分頁標題。
@@ -11371,6 +11563,9 @@ Medical Record
 Medium
 中
 
+Members of the rex group may use the shared server.
+rex 群組的成員可以使用共用伺服器。
+
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 rex 群組的成員使用共用伺服器，所有終端機皆以 rex 帳號執行。變更將於下次登入時生效。
 
@@ -11449,10 +11644,10 @@ Message…
 Meter
 儀表
 
-Metres
+Meters
 米
 
-Metres a Second
+Meters a Second
 公尺/秒
 
 Mice
@@ -11473,7 +11668,7 @@ Miles
 Miles an Hour
 英里/小時
 
-Millimetres
+Millimeters
 公釐
 
 Mini Icon View
@@ -11914,6 +12109,9 @@ Name or contents
 Name or text
 名稱或文字
 
+Name the account to connect as: ssh://you@host
+請在位址中指定連線用的帳號，例如 ssh://you@host
+
 Name, vault, username or address
 名稱、密碼庫、使用者名稱或位址
 
@@ -12099,6 +12297,36 @@ New Sign-In Link
 
 New Signature…
 新增簽名…
+
+Close {}
+關閉{}
+
+Child tabs of {} ({})
+{} 的子分頁（{}）
+
+Group {}
+分頁群組 {}
+
+Tab Width
+分頁寬度
+
+Scroll Bar
+捲軸
+
+Scroll Up
+向上捲動
+
+Scroll Down
+向下捲動
+
+Scroll Left
+向左捲動
+
+Scroll Right
+向右捲動
+
+{n} child tabs
+other: {n} 個子分頁
 
 New Tab
 新增分頁
@@ -12703,6 +12931,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 否：效果未改善（{}），保留原權重
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+重新啟動這部伺服器前，任何人都無法透過它登入。已開啟的工作階段會繼續執行。
+
 Nobody holds it.
 無人持有。
 
@@ -12964,7 +13195,13 @@ Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
 未提高：此處沒有 sudo
 
-Not recognised. Try again
+Not reached over SSH
+未透過 SSH 連線
+
+Not read
+尚未讀取
+
+Not recognized. Try again
 未辨識，請再試一次
 
 Software updates and Reload Olo need an Olo session.
@@ -13315,6 +13552,9 @@ Now point or tap with a finger of your other hand: {} more.
 Now {}{}: the processors {} at up to {}%, {}.
 目前{0}{1}：處理器{2}，最高 {3}%，{4}。
 
+Now, and whenever the machine starts.
+立即啟動，並在每次開機時自動啟動。
+
 Now:
 目前：
 
@@ -13495,6 +13735,9 @@ Olo Rex Client 偏好設定…
 Olo Rex Client Settings…
 Olo Rex Client 設定…
 
+Only a host reached over SSH (ssh://you@host) is set up from here.
+這裡只能設定透過 SSH 連線的主機（ssh://you@host）。
+
 Only accounts in {} can sign in. Rex keeps any existing default account.
 只有 {} 中的帳號可以登入。Rex 會保留現有的預設帳號。
 
@@ -13513,11 +13756,20 @@ Olo Rex Client 與偏好設定的版本不同。請結束兩者，然後重新�
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client 與偏好設定的版本不同：請重新開啟兩者
 
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client 透過 SSH 以 root 身分變更設定。Olo 透過其他方式連線到 {}。
+
 Olo Rex Client changes {} as {}:
 Olo Rex Client 會以 {1} 身分變更 {0}：
 
 Olo Rex Client connects to a host once it has an address.
 主機有了位址後，Olo Rex Client 就會連線。
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client 無法要求主機關閉「{}」。
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client 無法確認哪些分頁已關閉。
 
 Olo Rex Client has no such window for this host.
 Olo Rex Client 沒有適用於此主機的這種視窗。
@@ -13912,6 +14164,9 @@ On: packages come from it
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
 設定後，每種方式都可以在需要輸入密碼的地方代替密碼：Passwords、Terminal 中的 sudo 和管理員要求；臉孔或指紋還可用於鎖定畫面和登入畫面。先使用哪一種，就以哪一種為準。
 
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+rex 群組的成員共用一台以 rex 帳號執行的 Rex 伺服器。設定時需要 root 權限。
+
 One a day for:
 每天保留一份，保留期：
 
@@ -13936,7 +14191,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 同一應用程式發來標題和正文均相同的通知時，會替換仍在顯示或尚未讀過的舊通知。
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 用於區分標籤、圖表、分頁群組和 Terminal 的{}等項目的顏色之一。
 
 One of {}'s quotas
@@ -15421,6 +15676,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 提高開啟檔案與檔案監看上限
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+提高檔案監視工具和大型程式可能達到的核心上限。
+
 Ran for
 運作時間
 
@@ -15456,6 +15714,9 @@ Read
 
 Read Quota Now
 立即讀取額度
+
+Read Settings
+讀取設定
 
 Read and set the clipboard
 讀取與設定剪貼簿
@@ -15498,6 +15759,9 @@ Reading Project…
 
 Reading Your Password Store
 正在讀取您的密碼庫
+
+Reading backup settings from {}…
+正在讀取 {} 的備份設定…
 
 Reading battery…
 正在讀取電池資訊…
@@ -15772,6 +16036,9 @@ Reload Server Configuration
 Reload Without the Cache
 忽略快取重新載入
 
+Reload the login server
+重新載入登入伺服器
+
 Reloading…
 正在重新載入…
 
@@ -16002,6 +16269,9 @@ Removes /etc/sudoers.d/olo-agent-armada where a Set Up wrote it, and nothing els
 
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
 移除 QUIC 橋接包裝程式和「oa」符號連結，~/.local/bin/olo 保持不變。
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+移除 /usr/local/bin 中的副本，確保只執行套件中的 Rex。
 
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 移除 Olo Agent Armada 專用的 sudoers 附加檔。
@@ -16234,6 +16504,12 @@ Restart, Asking First
 Restarted Codex service (pid {}).
 已重新啟動 Codex 服務（pid {}）。
 
+Restarting ends every tab’s program. To restart:
+重新啟動會結束所有分頁中的程式。請執行以下指令
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+重新啟動會結束所有使用者分頁中的程式。請開啟{}以重新啟動。
+
 Restarting or stopping it ends every session.
 重新啟動或停止此伺服器會結束所有工作階段。
 
@@ -16387,11 +16663,23 @@ Rex and Olo there:
 Rex isn’t installed
 尚未安裝 Rex
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex 以 root 身分讀取 {} 的設定。在你選擇操作前不會變更任何設定。
+
 Rex server
 Rex 伺服器
 
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Rex 安裝程式會將 Rex 軟體來源加入系統的套件管理程式，並安裝 rex 套件。之後，Rex 會隨系統一起更新。
+
+Rex’s own installer puts it in ~/.local/bin.
+Rex 安裝程式會將 Rex 安裝到 ~/.local/bin。
+
 Rex’s own server. It can’t be disconnected or removed.
 Rex 內建伺服器，無法中斷連線或移除。
+
+Rex’s service changed after these limits were set. Apply them again.
+設定這些限制後，Rex 服務有所變更。請重新套用限制。
 
 Rich Text (RTF)…
 富文字（RTF）…
@@ -17178,6 +17466,9 @@ Server
 
 Server delivers at
 伺服器傳輸速率
+
+Server window
+伺服器視窗
 
 Server:
 伺服器：
@@ -17998,7 +18289,7 @@ Slow
 Slower
 更慢
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 速度較低，更涼爽安靜。處理器優先節能，韌體會降低耗電量上限，電池續航最長。
 
 Slowest
@@ -18082,7 +18373,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 部分已連結帳號未授權使用 Google Drive。請重新登入這些帳號並授權。
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 部分檔案無法加上 SELinux 標籤：{}
 
 Some items are left out…
@@ -18099,6 +18390,12 @@ Some of what was inside was removed.
 
 Some room
 適量留白
+
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+部分分頁已關閉。Olo Rex Client 無法確認其他分頁是否已關閉。
+
+Some tabs closed. Others stayed open.
+部分分頁已關閉，其他分頁仍開啟。
 
 Some waiting
 部分正在等待
@@ -18243,6 +18540,12 @@ Start the Agent
 
 Start the agent before elevating it.
 請先啟動代理再提升權限。
+
+Start the login server
+啟動登入伺服器
+
+Start the shared server
+啟動共用伺服器
 
 Start this step over
 重新開始此步驟
@@ -18403,6 +18706,12 @@ Stop Deleting
 Stop Ignoring
 不再忽略
 
+Stop Minder & Its Subagents…
+停止監管器及其子代理…
+
+Stop Minder…
+停止監管器…
+
 Stop Process
 停止行程
 
@@ -18436,6 +18745,9 @@ Stop Saving
 Stop Scanning
 停止掃描
 
+Stop Server and Set Up
+停止伺服器並設定
+
 Stop Screen
 停止螢幕
 
@@ -18444,6 +18756,12 @@ Stop Screen…
 
 Stop Sharing
 停止共享
+
+Stop Subagent
+停止子代理
+
+Stop Subagent & Children
+停止子代理及其下層代理
 
 Stop Tidying
 停止清理
@@ -18481,6 +18799,9 @@ Stop syncing with {}? Its items are removed from this computer, along with chang
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 停止與 {} 同步嗎？這些帳號的項目以及本機尚未傳送的更改都將從本機移除。1Password 中的內容不受影響。
 
+Stop the shared server
+停止共用伺服器
+
 Stop the upload: what came of it is taken away on the host.
 停止上傳：已到達的部分會從主機上移除。
 
@@ -18505,8 +18826,41 @@ Stop {} to update Agent Screens without interrupting running sessions.
 Stop “{}” updating itself?
 要停止「{}」自動更新嗎？
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-停止「{}」{}？代理程式的應用程式將關閉，未儲存的工作將遺失。「啟動螢幕」可連同歷史記錄重新開啟它。
+Stop the login server
+停止登入伺服器
+
+Stop the screen {}?
+停止螢幕{}？
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+代理程式的應用程式將關閉，未儲存的工作將遺失。選擇「啟動螢幕」可重新開啟螢幕並保留其歷史記錄。
+
+Stop {n} screens?
+other: 停止 {n} 個螢幕？
+
+The agent list is out of date.
+代理程式清單已過時。
+
+The agent list is unavailable.
+無法取得代理程式清單。
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+代理程式的應用程式將關閉，未儲存的工作將遺失。選擇「啟動螢幕」可分別重新開啟每個螢幕並保留各自的歷史記錄。
+
+{} will keep running because its history can’t be read.
+由於無法讀取歷史記錄，{}將繼續執行。
+
+{} and {} will keep running because their histories can’t be read.
+由於無法讀取歷史記錄，{}和{}將繼續執行。
+
+{} and {} more will keep running because their histories can’t be read.
+由於無法讀取歷史記錄，{}和其他 {} 個螢幕將繼續執行。
+
+{} will keep running because its session start time is unknown.
+由於工作階段的開始時間不明，{}將繼續執行。
+
+{} will keep running because their session start times are unknown.
+由於各工作階段的開始時間不明，{}將繼續執行。
 
 Stopped
 已停止
@@ -18531,6 +18885,9 @@ Stopped part way, {}
 
 Stopped the screen {}.
 已停止螢幕 {}。
+
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex、代理程式、服務、計時器和 crontab 也會停止。SSH 連線會保持。
 
 Stopped {n} screens.
 other: 已停止 {n} 個螢幕。
@@ -19045,6 +19402,9 @@ Terminal 會顯示各分頁對應的 GitHub 合併請求及其檢查結果。
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 此螢幕中的 Terminal shell 會隨螢幕關閉而結束。需要保留的工作請在您自己的 Terminal 中進行
 
+Terminals on the shared server run as rex, which the package makes without one.
+共用伺服器上的終端機以 rex 帳號執行。套件建立這個帳號時沒有指定 shell。
+
 Terra 6.1
 Terra 6.1
 
@@ -19116,6 +19476,9 @@ That isn't a value.
 
 That isn't one of the repository's worktrees.
 這不是此版本庫的工作樹。
+
+That isn’t an SSH address: ssh://you@host
+SSH 位址無效。請使用 ssh://you@host 格式。
 
 That isn’t the backup’s password.
 這不是此備份的密碼。
@@ -19333,6 +19696,9 @@ The backup goes on by itself once it’s back, from where it got to.
 The backup is damaged.
 備份已損壞。
 
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+{} 上的備份服務未執行。啟動服務即可恢復排程備份並在這裡管理設定。
+
 The backup {} didn’t finish: {}
 備份 {} 未完成：{}
 
@@ -19537,6 +19903,12 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 主機需要待上傳檔案清單。請重新上傳。
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+主機沒有此分頁的紀錄。你仍可選擇「強制關閉分頁」。
+
+The host helper is turned off.
+主機輔助程式已關閉。
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 主機仍在讀取較早的歷史記錄（更新後會讀取一次）。讀取完成後，將重新執行此搜尋。
 
@@ -19548,6 +19920,12 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 主機在更新後會讀取一次其歷史記錄，以便在此列出：已讀取 {}%。
+
+The host refused the stop request.
+主機拒絕了停止要求。
+
+The host refused to close “{}”.
+主機拒絕關閉「{}」。
 
 The host release changed. Check Agent Screens again.
 主機版本已變更。請重新檢查代理螢幕。
@@ -19651,6 +20029,9 @@ The last whole one was {}
 The latest is below; {} lists the rest.
 最新一項見下方；{} 會列出其餘各項。
 
+The list changed. Open the menu again.
+清單已變更。請重新開啟選單。
+
 The list of Google accounts couldn’t be saved ({}).
 無法儲存 Google 帳號清單（{}）。
 
@@ -19665,6 +20046,12 @@ The login keyring couldn't be read: {}
 
 The login server isn’t running.
 登入伺服器未執行。
+
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+登入伺服器需要 systemd，但該電腦未執行 systemd。請參閱 Rex 文件，瞭解如何使用 OpenRC 設定伺服器。
+
+The login server takes its place.
+登入伺服器會取代它。
 
 The look of every icon, window and control, in every app, and a wallpaper to match.
 所有應用程式的圖示、視窗和控制項外觀，以及相配的桌布。
@@ -19942,6 +20329,12 @@ The session didn’t answer: {}
 The shared server isn’t running.
 共用伺服器未執行。
 
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+共用伺服器需要 systemd，但該電腦未執行 systemd。請參閱 Rex 文件，瞭解如何使用 OpenRC 設定伺服器。
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Rex 會清除登入伺服器在 /run/rex 留下的檔案，然後改用共用伺服器。各帳號的專屬伺服器會繼續執行。
+
 The shell has ended.
 Shell 已結束。
 
@@ -19983,6 +20376,9 @@ The system’s services (updates, indexing) can still run there.
 
 The system’s services are kept off it too.
 系統服務也不會在此核心上執行。
+
+The tabs closed.
+分頁已關閉。
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 終端機複製了 {}：超過終端機複製的上限（{}），因此剪貼簿維持不變。
@@ -20331,6 +20727,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 此顯示器未報告任何顯示模式。
+
+This ends every session on the shared server, and every program running in them.
+這會結束共用伺服器上的所有工作階段，並終止其中執行的所有程式。
 
 This event
 此行程
@@ -20758,6 +21157,9 @@ To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 若要查看專案中的代理，請在 Olo Agent Armada 中開啟「代理螢幕」。
 
+To watch this screen live on “{}”, choose {}.
+若要即時查看「{}」上的這個螢幕，請選擇「{}」。
+
 To {}
 到 {}
 
@@ -20859,6 +21261,306 @@ Token Manager 正在「{}」上執行，有 {} 個帳號。按一下來打開。
 
 Token Manager is running on “{}”. Click to open it.
 Token Manager 正在「{}」上執行。按一下來打開。
+
+That account left Token Manager while its sign-in was read.
+讀取登入資訊時，該帳號已從 Token Manager 移除。
+
+That account isn’t in Token Manager any more.
+Token Manager 中已沒有這個帳號。
+
+The sign-in couldn’t be imported.
+無法匯入登入資訊。
+
+The keyring is locked. Nothing was imported.
+鑰匙圈已鎖定。未匯入任何內容。
+
+An API key can’t be imported as a subscription.
+無法將 API 金鑰當作訂閱匯入。
+
+The sign-in timed out. Nothing was imported.
+登入逾時。未匯入任何內容。
+
+The sign-in ended. Nothing was imported.
+登入已結束。未匯入任何內容。
+
+There’s no sign-in there: sign in first.
+這裡沒有登入資訊。請先登入。
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Code 使用 API 金鑰登入，未使用訂閱。
+
+Codex is signed in with an API key, not ChatGPT.
+Codex 使用 API 金鑰登入，未使用 ChatGPT。
+
+{} isn’t a sign-in this version understands.
+這個版本無法辨識 {} 的登入資訊。
+
+{} is too big to be a sign-in.
+{} 太大，無法當作登入資訊。
+
+{} isn’t a file.
+{} 不是檔案。
+
+Token Manager doesn’t serve {}.
+Token Manager 不支援 {}。
+
+A newer sign-in for that account was taken meanwhile.
+這段期間已匯入該帳號較新的登入資訊。
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+已讀取 {}，但暫時無法儲存（{}）。稍後會自動重試。
+
+An account needs a name.
+請為帳號命名。
+
+It’s answering a request now; pause it and try again when that’s done.
+該帳號正在處理要求。請暫停帳號，等處理完畢後再試。
+
+Token Manager’s accounts aren’t open yet.
+Token Manager 尚未開啟帳號。
+
+Token Manager’s accounts aren’t open.
+Token Manager 的帳號未開啟。
+
+Token Manager’s gateway isn’t running yet.
+Token Manager 的閘道尚未啟動。
+
+Token Manager’s saver has stopped.
+Token Manager 的儲存服務已停止。
+
+Saving Token Manager’s accounts is taking longer than it should.
+儲存 Token Manager 的帳號所需時間比預期長。
+
+Couldn’t acquire the shared pool store lock.
+無法鎖定共用帳號集區的儲存區。
+
+This copy of Token Manager has handed over.
+這個 Token Manager 已將工作交給另一個執行中的版本。
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager 已從備份還原帳號並重新開啟。
+
+Token Manager’s folder can’t be read: {}
+無法讀取 Token Manager 的資料夾（{}）。
+
+Couldn’t read Token Manager’s accounts: {}
+無法讀取 Token Manager 的帳號（{}）。
+
+Couldn’t save Token Manager’s accounts: {}
+無法儲存 Token Manager 的帳號（{}）。
+
+Couldn’t sync Token Manager’s folder: {}
+無法同步 Token Manager 的資料夾（{}）。
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+登入鑰匙圈中缺少 Token Manager 的金鑰，因此無法開啟帳號。
+
+Token Manager’s key is damaged.
+Token Manager 的金鑰已損毀。
+
+Token Manager’s file is damaged.
+Token Manager 的檔案已損毀。
+
+Token Manager’s file can’t be opened with its key.
+無法使用 Token Manager 的金鑰開啟其檔案。
+
+No such account.
+沒有這個帳號。
+
+Its sign-in isn’t saved yet.
+尚未儲存該帳號的登入資訊。
+
+Its sign-in is kept on {}’s Token Manager.
+該帳號的登入資訊儲存在 {} 上的 Token Manager 中。
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+{} 上的 Token Manager 儲存了該帳號的登入資訊，並負責使用其重設點數。
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{} 儲存了該帳號的登入資訊，並負責使用其重設點數。
+
+A previous reset claim still needs to be reconciled.
+仍需核對上次申請重設的結果。
+
+This account is unavailable.
+無法使用這個帳號。
+
+No reset credit to use for it now.
+該帳號目前沒有可用的重設點數。
+
+It was signed in as another account as its reset was claimed.
+申請重設時登入了另一個帳號。
+
+This account's Claude organization isn't known: sign in again.
+無法判斷這個帳號所屬的 Claude 組織。請重新登入。
+
+The claim is taking longer than it should; look again in a minute.
+處理申請的時間比預期長。請在一分鐘後再次查看。
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager 無法在送出申請前儲存申請紀錄（{}）。
+
+One of those accounts isn’t in Token Manager any more.
+Token Manager 中已沒有其中一個帳號。
+
+One of those accounts left Token Manager meanwhile.
+這段期間，有一個帳號已從 Token Manager 移除。
+
+{}’s sign-in is kept on {}.
+{} 的登入資訊儲存在 {} 上。
+
+{} is signed out here: sign in to it first.
+{} 在這裡已登出。請先登入該帳號。
+
+A reset credit is being claimed for {}. Try again in a minute.
+正在為 {} 使用重設點數。請在一分鐘後重試。
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+這裡尚未儲存 {} 的登入資訊。請稍後再試。
+
+{} has no sign-in here that another pool could keep.
+這裡沒有可供其他帳號集區儲存的 {} 登入資訊。
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+無法在這裡儲存移交紀錄（{}）。未移交任何帳號。
+
+This Token Manager doesn’t serve {}.
+這裡的 Token Manager 不支援 {}。
+
+{} came with no sign-in.
+收到的 {} 沒有登入資訊。
+
+They couldn’t be saved here ({}), so nothing was taken.
+無法在這裡儲存帳號（{}）。未接收任何帳號。
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager 未及時回應。未移交任何帳號。
+
+Another sign-in to {} began on this computer, and took this one’s place.
+這台電腦上另一次 {} 登入已取代這次登入。
+
+The sign-in timed out: nothing came back from the browser.
+瀏覽器未傳回結果，登入逾時。
+
+The sign-in to {} was declined in the browser.
+瀏覽器中拒絕了對 {} 的登入。
+
+{}’s sign-in page said: {}
+{} 的登入頁面顯示「{}」。
+
+The sign-in page couldn’t be opened in your browser: {}
+無法在瀏覽器中開啟登入頁面（{}）。
+
+{}’s sign-in came back with no token.
+登入 {} 時沒有收到權杖。
+
+{}’s sign-in came back with nothing to renew it by.
+登入 {} 時沒有收到用於更新的權杖。
+
+Paste the authorization code or callback URL first.
+請先貼上授權碼或回呼網址。
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+這個回呼網址來自另一個登入連結。請複製上方的連結並用它登入。
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+這個網址中沒有授權碼。請從瀏覽器貼上完整的回呼位址，或直接貼上授權碼。
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+這個授權碼來自另一個登入連結。請複製上方的連結並用它登入。
+
+That doesn’t contain an authorization code before ‘#’.
+「#」前沒有授權碼。
+
+That doesn’t look like an authorization code or callback URL.
+輸入的內容不像授權碼或回呼網址。
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{} 目前登入的帳號為 {}，在 Token Manager 中對應 {}，而非 {}（{}）。請在 {} 中以 {} 登入，然後選擇「重新登入」。
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+{} 目前登入的帳號為 {}，而非 {}。請在 {} 中以 {} 登入，然後為 {} 選擇「重新登入」。也可以選擇「加入帳號」來加入 {}。
+
+The {} sign-in timed out.
+登入 {} 逾時。
+
+{} ended in Terminal before it was signed in.
+{} 在完成登入前已在終端機中結束。
+
+The sign-in’s folder is gone: sign in again.
+登入資料夾已不存在。請重新登入。
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager 無法追蹤 {} 的登入進度。
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager 無法追蹤登入進度（{}）。
+
+Couldn’t wait for the sign-in: {}
+無法等候登入完成（{}）。
+
+Couldn’t wait for the sign-in on this computer: {}
+無法在這台電腦上等候登入完成（{}）。
+
+Couldn’t finish the sign-in: {}
+無法完成登入（{}）。
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codex 需要在這台電腦的連接埠 {} 接收登入結果，但其他程式正在使用這個連接埠。請關閉該程式，再重新登入。通常是終端機中還有一次 Codex 登入正在等候回應。
+
+The sign-in was declined. Nothing was imported.
+登入遭拒。未匯入任何內容。
+
+Couldn’t read {}: {}
+無法讀取 {}（{}）。
+
+Sign In to {} Again
+重新登入 {}
+
+Sign In to {} with Link
+使用連結登入 {}
+
+Sign In to {} with Link…
+使用連結登入 {}…
+
+Paste code (code#state) or callback URL
+貼上代碼（code#state）或回呼網址
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+貼上回呼網址（http://127.0.0.1:1455/…）或代碼
+
+Paste authorization code or callback URL
+貼上授權碼或回呼網址
+
+Authorization code
+授權碼
+
+Signing In…
+正在登入…
+
+You can’t sign in with the sample accounts in this preview.
+無法使用預覽中的範例帳號登入。
+
+Sign in to {} on {}
+登入 {}（主機為 {}）
+
+Sign in to {}
+登入 {}
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. 複製此連結，在瀏覽器中開啟並登入。可以使用私密視窗或其他個人資料。
+
+2. After you sign in, paste the code shown in the browser.
+2. 登入後，貼上瀏覽器顯示的代碼。
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. 登入後，瀏覽器會開啟一個無法載入的本機位址。請貼上網址列中的完整網址或網址中的代碼。
+
+2. After you sign in, paste the authorization code or callback URL.
+2. 登入後，貼上授權碼或回呼網址。
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+登出後，Token Manager 可能會停止。若要讓它繼續執行，請管理員以 root 身分執行 {}。
 
 Token Manager is stopping.
 Token Manager 正在停止。
@@ -21556,6 +22258,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 立即更新代理螢幕？
 
+Update All
+全部更新
+
 Update Interval
 更新間隔
 
@@ -21682,6 +22387,9 @@ Update available
 Update every:
 更新間隔：
 
+Update failed
+更新失敗
+
 Update failed: {} ({})
 更新失敗：{}（{}）
 
@@ -21741,6 +22449,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 更新會先下載，等電腦重新啟動時安裝。
+
+Updates automatically next time you connect.
+下次連線時會自動更新。
 
 Update…
 更新…
@@ -22143,6 +22854,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 要中斷 {} 與 Google Drive（{}）的連線嗎？備份將停止，並刪除 {} 上的登入資訊。Drive 中的備份會保留。重新連線後即可繼續備份或回復檔案。
+
+Backup service is installed on {}.
+{} 上已安裝備份服務。
 
 Backup service isn’t running
 備份服務未執行
@@ -22669,7 +23383,7 @@ What's due after today, the soonest first, each by its day.
 What's due today, and anything overdue, shows here.
 今天到期和已逾期的事項會顯示在這裡。
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 sRGB 內容（絕大多數內容）按原本的色彩顯示，僅廣色域內容會使用更寬的色域。
 
 What's next (or on now): when, what and where, and what comes after it.
@@ -22678,7 +23392,7 @@ What's next (or on now): when, what and where, and what comes after it.
 What's on the Clipboard
 剪貼簿內容
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 按時間順序顯示今天余下的行程，再顯示之後幾天的安排；各項使用所屬行事曆的顏色。
 
 What's unread and what waits in apps, as cards to work through.
@@ -23245,7 +23959,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 您的瀏覽器當時登入的是那個帳號。請先在那裡登出，或在頁面打開後選擇「帳號」▸「拷貝登入連結」，並將其貼到私密視窗中。
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 未能辨識您的臉，請輸入密碼。
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -23614,13 +24328,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} 從它在 GitHub 上的專案下載，與 Olo 已知的版本核對，並在交給該帳號之前先試執行。您自己帳號的 shell 不會被變更。
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 brush 會在輸入內容後顯示灰色提示，來自用您本機指令訓練的小模型。您目前使用的 shell 是 {}。可在 Olo Doctor 中按建議改用 brush。
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 brush 會在輸入內容後顯示灰色提示。提示來自用本機指令訓練的小模型，它會根據輸入、目前資料夾、之前的指令、時刻和日期持續學習。
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 brush 的灰色提示，來自用您自己的指令訓練的小模型
 
 built most, the last 24 hours
@@ -23638,20 +24352,23 @@ by {}, {}
 bypassing Token Manager
 繞過 Token Manager
 
-cancelled
+canceled
 已取消
 
-cancelled before it started
+canceled before it started
 開始前已取消
 
-cancelled by {}
+canceled by {}
 已由 {} 取消
 
-cancelled by {} before it started
+canceled by {} before it started
 開始前已由 {} 取消
 
 cannot connect to {}: {}
 無法連線 {}：{}
+
+can’t apply here
+無法在這裡套用
 
 can’t be offered to SSH: {}
 無法提供給 SSH：{}
@@ -23812,6 +24529,9 @@ every hour
 every {n} minutes
 other: 每 {n} 分鐘
 
+excluding
+不包括
+
 exit code {}
 結束代碼 {}
 
@@ -23934,6 +24654,9 @@ in {}
 
 install {n} packages
 other: 安裝 {n} 個套件
+
+installed, not what new accounts are given
+已安裝，但新帳號不會預設使用
 
 installing
 正在安裝
@@ -24073,6 +24796,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 剛剛
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/秒
+
+{} µs
+{} 微秒
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} 轉/分
+
+{} fps
+{} 影格/秒
+
+{}k
+{}千
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+過去 24 小時內，在可快取的編譯中，Kache 有 {} 直接使用了快取結果
+
+Kache had no compilations to cache in the last 24 hours
+過去 24 小時內沒有可供 Kache 快取的編譯
+
+{} in its store
+快取佔用 {}
+
 kache is stopped
 kache 已停止
 
@@ -24172,6 +24940,9 @@ medium
 minimum and maximum both {}%
 最小值和最大值均為 {}%
 
+mirrored
+鏡像
+
 misses, the last 24 hours
 過去 24 小時的未命中次數
 
@@ -24214,8 +24985,23 @@ no display ports
 no limit
 無限制
 
+no limit on blocks
+區塊數量不限
+
+no limit on panes
+窗格數量不限
+
+no limit on sessions
+工作階段數量不限
+
+no limit on tabs
+分頁數量不限
+
 no limit to its space
 儲存空間不限
+
+no longer applied
+已不再生效
 
 no network: it goes on once there’s one
 無網路，重新連網後繼續
@@ -24327,6 +25113,12 @@ of {} · {} swap used
 
 offline: sent when back
 離線：重新連線後傳送
+
+older build in use
+正在使用舊版本
+
+older build on host
+主機上的是舊版本
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 已依要求保留 olo-agent-armada 和 /home/olo-agent-armada
@@ -24543,6 +25335,9 @@ process {}
 
 pull request #{} {}{}
 合併請求 #{} {}{}
+
+put back
+已還原
 
 putting it in place
 正在部署安裝
@@ -24943,6 +25738,12 @@ tidying
 timed out connecting to SSH at {}:{}
 連線到 {}:{} 的 SSH 逾時
 
+to push from here.
+以從這裡推送變更。
+
+to sync edits both ways, or
+以雙向同步變更，或加入
+
 today
 今天
 
@@ -24987,6 +25788,9 @@ too large; not read
 
 took {} ms
 耗時 {} 毫秒
+
+top level only
+僅限最上層
 
 turned off
 已關閉
@@ -25132,6 +25936,9 @@ without {}
 without {}, {} and {} more
 缺少 {}、{} 及另外 {} 項
 
+work, family
+例如 work, family
+
 working
 工作中
 
@@ -25252,6 +26059,9 @@ other: {n} 次備用重設
 {n} blocked
 other: {n} 項受阻
 
+{n} blocks
+other: {n} 個區塊
+
 {n} can’t sign in
 other: {n} 個無法登入
 
@@ -25263,6 +26073,9 @@ other: 已複製 {n} 個
 
 {n} coming up
 other: {n} 項即將到期
+
+{n} conflict copies
+other: {n} 份衝突副本
 
 {n} conversations
 other: {n} 個對話
@@ -25873,6 +26686,9 @@ other: {n} 個工作中
 {} bytes
 {} 位元組
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} 將無法再透過登入伺服器登入。這個帳號已開啟的工作階段會繼續執行，直到結束為止。
+
 {} can use passwordless sudo on this computer.
 {} 可以在這台電腦上使用免密碼 sudo。
 
@@ -26013,6 +26829,9 @@ other: {n} 個工作中
 
 {} didn’t download: {}
 {} 下載失敗：{}
+
+{} didn’t say how it is set.
+{} 沒有提供設定資訊。
 
 {} didn’t say how its limits stand.
 {} 未回報其上限狀態。
@@ -27376,7 +28195,7 @@ other: {} 將此主機的回溯緩衝區設為 {n} 行。
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 主機有此版本的 Olo Agent Armada 後，可在此選擇 {} 的對話。
 
-{}’s data centre
+{}’s data center
 {} 的資料中心
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -27615,6 +28434,9 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 
 “{}” is disconnected.
 「{}」已中斷連線。
+
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+「{}」已隱藏。請啟用「檢視 ▸ 顯示隱藏檔案」。
 
 “{}” is imported.
 已匯入「{}」。
@@ -28096,10 +28918,10 @@ Vertical BGR stripes
 None (no stripes to use)
 無可用條紋
 
-Grey-scale, hinted
+Grayscale, hinted
 灰階，啟用字型微調
 
-Grey-scale, as designed
+Grayscale, as designed
 灰階，保留字形設計
 
 Dry
@@ -29251,7 +30073,7 @@ Versions
 Installed as
 安裝原因
 
-Licence
+License
 授權條款
 
 Home page
@@ -29911,6 +30733,15 @@ Enter your password
 Signing in
 正在登入
 
+Sign-in timed out after 10 minutes.
+登入逾時（10 分鐘）。
+
+The scheduler stopped sign-in.
+排程器已中止登入。
+
+The sign-in program couldn’t start.
+無法啟動登入程式。
+
 No account added
 未加入帳號
 
@@ -29998,10 +30829,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 使用 Touch ID 或輸入密碼
 
-Fingerprint not recognised
+Fingerprint not recognized
 無法辨識指紋
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 無法辨識你的臉部。
 
 This computer is locked.
@@ -30325,7 +31156,7 @@ Olo's boot splash couldn't be drawn
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
 無法將 Olo 設為您的工作階段（{}）。請從登入畫面的齒輪選單選擇 Olo。
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 請閱讀 Olo 授權條款。您必須同意條款才能安裝 Olo。
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -30691,7 +31522,7 @@ GNOME 電源服務（{}）
 GNOME's XSettings daemon ({})
 GNOME XSettings 服務（{}）
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOME 色彩服務（{}）
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -31423,7 +32254,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 這部電腦只能同時開啟 {} 個檔案
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 所有程式開啟的檔案都計入這部電腦的 {} 個檔案上限。達到上限後，任何程式都無法再開啟檔案。
 
 Olo's limits on following files are an older Olo's
@@ -31630,7 +32461,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 這個工作階段開始時還沒有這項設定，或登入畫面略過了分組。請從 Olo 登入畫面重新登入。若仍未分組，請查看日誌中的原因（journalctl -t olo-login）。
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Olo 登入畫面可將工作階段分為桌面和背景工作兩組。背景程式只在處理器閒置時執行，記憶體不足時會先釋出記憶體（{}中的「{}」）。修正後會寫入登入工作階段的設定，讓 systemd 保留分組。新工作階段才會生效，請重新登入或重新開機。
 
 Background programs can't be kept apart from the desktop
@@ -31996,13 +32827,13 @@ The NVIDIA driver package ({}) is installed. Restart the computer. If the card s
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 安全開機已啟用。請檢查核心是否信任用來簽署此模組的金鑰。
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 修正時會從系統套件庫安裝 NVIDIA 驅動程式（{}）及核心標頭檔，並為目前的核心編譯驅動程式。完成後請重新開機。請依提示註冊驅動程式的簽署金鑰（安全開機）。
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 修正時會從系統套件庫安裝 NVIDIA 驅動程式（{}）及核心標頭檔，並為目前的核心編譯驅動程式。完成後請重新開機。
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 修正時會從系統的 NVIDIA 套件庫安裝為目前核心編譯的 NVIDIA 驅動程式（{}）。完成後請重新開機。請依提示註冊驅動程式的簽署金鑰（安全開機）。
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -32029,7 +32860,7 @@ Intel's video driver is installed: H.264, HEVC, VP9 and AV1 play on the Intel GP
 Intel graphics can't decode videos
 Intel 顯示晶片無法解碼影片
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 未安裝 Intel 影片驅動程式（{}），所以需以處理器解碼影片（每秒 60 格的 4K 影片會占用一整個核心），或喚醒 NVIDIA 顯示卡。修正時會從系統套件庫安裝驅動程式。之後開啟的影片會由 Intel GPU 解碼，只需四分之一個核心。
 
 Install the Video Driver
@@ -32044,10 +32875,10 @@ Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their pate
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 請依照 rpmfusion.org 的說明加入 RPM Fusion 的 free 和 nonfree 套件庫並安裝 {}。
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 修正時會安裝 RPM Fusion 的驅動程式（{}）。之後開啟的影片會使用此驅動程式。
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 修正時會依照 rpmfusion.org 的說明，透過發行套件加入 RPM Fusion 的套件庫並安裝驅動程式（{}）。之後開啟的影片會使用此驅動程式。
 
 Install the Full Video Driver
@@ -32716,7 +33547,7 @@ Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
 關閉其他設定檔的視窗後即可移動 Browser。
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 因為看不到視窗，Browser 已取消要求。
 
 Browser cannot grant this permission.
@@ -33889,6 +34720,18 @@ Changes apply when agents next start.
 Choose a shared Vault field.
 請選擇共用的保險庫欄位。
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+請選擇可讀取的技能檔案夾，其中應包含 SKILL.md 和一般檔案，且不能有連結。
+
+Olo already provides a skill with this name.
+Olo 已提供同名技能。
+
+That name is already in use in this scope.
+這個範圍內已使用此名稱。
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada 無法寫入主機上的 skills 檔案夾。請檢查權限和可用空間。
+
 Choose the folder on the host that contains SKILL.md.
 請選擇主機上包含 SKILL.md 的檔案夾。
 
@@ -35017,7 +35860,7 @@ Auto-tiling
 Banners and Deskbar
 橫幅和 Deskbar
 
-Bell count colour:
+Bell count color:
 鈴鐺計數顏色：
 
 Between windows
@@ -35578,6 +36421,18 @@ Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 已儲存的 Claude 外掛程式已變更。請檢查主機上的 skills/bundles 檔案夾。
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+請為 Codex 個人目錄指定絕對路徑。請選擇代理程式檔案夾以外且不含 .git 項目的檔案夾。
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada 無法設定 Codex 技能連結。請檢查 Codex 個人目錄中的 skills/olo-armada-managed。
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada 無法讀取 Codex 設定。請檢查 Codex 個人目錄和專案的 .codex 檔案夾中的 config.toml。
+
+Check the skills.config list in the Codex settings and startup options.
+請檢查 Codex 設定和啟動選項中的 skills.config 列表。
+
 Updating Olo’s skills…
 正在更新 Olo 技能…
 
@@ -35937,6 +36792,12 @@ Choose at least one project.
 
 Select the projects for this shared entry.
 請選擇要共用此項目的專案。
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+技能名稱須以英文字母或數字開頭。最多可使用 64 個 ASCII 字母、數字、連字號或底線。
+
+The skill or its projects changed. Refresh the skill list and try again.
+技能或其專案已變更。請重新整理技能列表後再試一次。
 
 The saved skill has changed. Import it again.
 儲存的技能已變更。請重新匯入。
@@ -37018,7 +37879,7 @@ app_server 尚未回報顯示器資訊，或此工作階段沒有自己的顯示
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 每次掉格時，app_server 都會Logs繪製總時間、各步驟所需時間、垂直空白後的顯示延遲及其他延遲原因。開啟「Logs」，以「frames」篩選。Logs會持續到 app_server 重新啟動。
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 brush 的灰色提示可由這部電腦上的小型指令模型產生。模型會參考輸入內容、檔案夾、目前 shell 中先前的指令、時間和星期。可在「偏好設定」▸「Terminal」中開啟。
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
@@ -37195,7 +38056,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 此簽署要求已過期。
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 此簽署要求已答覆或取消。
 
 {n} signing requests
@@ -37539,6 +38400,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 無法移動視窗。
+
+There are no windows to move on this screen.
+此螢幕上沒有可移動的視窗。
+
+The selected workspace is no longer available.
+所選的工作區已無法使用。
+
+The window server sent an unexpected reply.
+視窗伺服器回傳了非預期的回應。
 
 Account Details
 帳號詳細資訊
@@ -38386,6 +39256,9 @@ Saved
 Not saved
 未儲存
 
+“{}” isn’t a folder.
+「{}」不是資料夾。
+
 There isn’t enough room on the disk for “{}”.
 磁碟空間不足，無法儲存「{}」。
 
@@ -38470,28 +39343,28 @@ Cancel Shut Down
 {} isn’t answering.
 {} 沒有回應。
 
-Log out cancelled
+Log out canceled
 已取消登出
 
-Restart cancelled
+Restart canceled
 已取消重新啟動
 
-Shut down cancelled
+Shut down canceled
 已取消關機
 
 {} stopped before it answered.
 {} 在回答前已停止。
 
-Accent Colour
+Accent Color
 強調色
 
-Accent colour:
+Accent color:
 強調色：
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 專案強調色未變更：{}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 「{}」的強調色未變更：{}
 
 {} on {}, {}
@@ -38503,10 +39376,10 @@ The accent colour of “{}” wasn’t changed: {}
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 請只在您信任的網路上使用「{}」。該網路上的其他裝置可能會代替它回應，並收到您播放或顯示的內容。
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} 將專案「{}」的強調色變更為 {}
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} 移除了專案「{}」的強調色
 
 Rich Text (RTF)
@@ -38518,7 +39391,7 @@ fonts
 text sizes
 文字大小
 
-colours
+colors
 顏色
 
 underline
@@ -39580,7 +40453,7 @@ Bright colors for bold text
 Cancel Update Review
 取消檢視更新
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 已取消，未變更 Rex。
 
 Change Channel
@@ -40684,10 +41557,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 可用時使用 Display P3
 
-Forward selection cancelled.
+Forward selection canceled.
 已取消選擇連接埠轉送。
 
-Host selection cancelled.
+Host selection canceled.
 已取消選擇主機。
 
 Hosts ({}/{})
@@ -40774,7 +41647,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 代理伺服器傳回的 HTTP 回應不完整。
 
-The request was cancelled.
+The request was canceled.
 已取消要求。
 
 The selected host is unavailable.
@@ -41440,7 +42313,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 插入提示詞後，在終端機中按 Return 鍵傳送。
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 已取消插入提示詞。
 
 Prompt
@@ -41671,7 +42544,7 @@ Opening Rex…
 Opening app…
 正在開啟應用程式…
 
-Opening cancelled.
+Opening canceled.
 已取消開啟。
 
 Opening preview…
@@ -41704,7 +42577,7 @@ Resume Latest
 Review failed
 檢查失敗
 
-Saving cancelled.
+Saving canceled.
 已取消儲存。
 
 Switch…
@@ -41845,7 +42718,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 按一下「開啟窗格」會在右側啟動代理程式。由你決定何時送出提示詞。
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 已取消開啟代理程式。
 
 Opening {} on the right…
@@ -41929,7 +42802,7 @@ Copy Mode closed.
 Copy Pane Link
 複製窗格連結
 
-Copy movement cancelled.
+Copy movement canceled.
 已取消複製模式下的移動。
 
 Could not attach to the destination. {}
@@ -42054,6 +42927,9 @@ Rex 已確認關閉 {0} 個項目，共 {1} 個。請先確認仍開啟的項目
 
 Rex could not verify the latest move.
 Rex 無法驗證上一次移動。
+
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex 無法將你輸入的內容傳送到新分頁。重新輸入前，請確認目前開啟的是哪個分頁。
 
 Rex couldn’t paste the text.
 Rex 無法貼上文字。
@@ -42241,7 +43117,7 @@ This window is already closing.
 Too many file transfers are in progress.
 同時進行的檔案傳輸過多。
 
-Transfer cancelled.
+Transfer canceled.
 已取消傳輸。
 
 Unknown program
@@ -42505,10 +43381,10 @@ No available viewer can open this selection.
 No file block was created.
 未建立檔案區塊。
 
-Opening the link was cancelled.
+Opening the link was canceled.
 已取消開啟連結。
 
-Paste cancelled.
+Paste canceled.
 已取消貼上。
 
 Return to the shell prompt before changing folders.
@@ -43020,6 +43896,183 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwords 中沒有可用的 SSH 金鑰
+
+Adding {} to the rex group
+正在將 {} 加入 rex 群組
+
+Allowing {} to sign in
+正在允許 {} 登入
+
+Apply the suggested settings
+套用建議設定
+
+Apply “{}”
+套用「{}」
+
+Applying the suggested settings
+正在套用建議設定
+
+Applying “{}”
+正在套用「{}」
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo 會從 GitHub 上的專案下載 Brush，核對已知的建置版本並測試，然後才將它設為帳號的 shell。
+
+Brush is then taken off.
+接著會解除安裝 Brush。
+
+Brush stays installed: {} still use it.
+{} 仍在使用 Brush，因此會保留安裝。
+
+Brush stays installed: {} still uses it.
+{} 仍在使用 Brush，因此會保留安裝。
+
+Connections already open aren’t touched.
+現有連線不受影響。
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+重新啟動後仍保留所有設定。如要恢復原來的設定，請在「微調」中選擇「還原…」。原來較高的值不會降低。
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+在「微調」中選擇「還原…」，即可恢復新帳號原先使用的 shell，Rex 修改過的每個帳號也會恢復各自原來的 shell。
+
+It starts now, and whenever the machine starts.
+伺服器會立即啟動，並在每次開機時自動啟動。
+
+It stays stopped, even when the machine restarts, until you start it here.
+除非您在這裡啟動伺服器，否則即使重新啟動電腦，伺服器也會維持停止狀態。
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+新帳號會恢復原先使用的 shell，Rex 修改過的每個帳號也會恢復各自原來的 shell。
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+移除 Olo 的檔案。Rex 伺服器會在下次啟動時恢復本身的限制，現在不會重新啟動。
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+移除 Olo 的檔案。共用 Rex 伺服器會在下次啟動時恢復本身的限制，現在不會重新啟動。
+
+Olo’s file is taken away, and the host’s own settings again.
+移除 Olo 的檔案，恢復主機原來的設定。
+
+Olo’s files are taken away, and the host’s own settings again.
+移除 Olo 的檔案，恢復主機原來的設定。
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+這項變更只影響你在這台主機上的 Rex 伺服器，其他帳號不受影響。新限制會在下次啟動時生效。如要恢復原來的限制，請在「微調」中選擇「還原…」。重新啟動會結束所有分頁中的程式。
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+只移除你的限制檔，其他帳號不受影響。你的 Rex 伺服器會在下次啟動時恢復本身的限制。執行中的伺服器不會重新啟動。
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+這項變更只影響這台主機上 {} 的 Rex 伺服器，其他帳號不受影響。新限制會在下次啟動時生效。如要恢復原來的限制，請在「微調」中選擇「還原…」。重新啟動會結束所有分頁中的程式。
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+只移除 {} 的限制檔，其他帳號不受影響。{} 的 Rex 伺服器會在下次啟動時恢復本身的限制。執行中的伺服器不會重新啟動。
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+開啟檔案和暫存檔的設定會從各程式下次登入或啟動時生效。
+
+Open sessions keep running.
+已開啟的工作階段會繼續執行。
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+各程式會從下次登入或啟動起使用 /var/tmp。重新啟動電腦會清空 /tmp，但不會清空 /var/tmp。
+
+Programs use /tmp again, from their next sign-in or start.
+各程式會從下次登入或啟動起重新使用 /tmp。
+
+Put back “{}”
+還原「{}」
+
+Putting back “{}”
+正在還原「{}」
+
+Removing {}
+正在移除「{}」
+
+Restart the login server
+重新啟動登入伺服器
+
+Restart the shared server
+重新啟動共用伺服器
+
+Restarting the login server
+正在重新啟動登入伺服器
+
+Restarting the shared server
+正在重新啟動共用伺服器
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Rex 伺服器會在下次啟動時採用新限制。由於重新啟動會結束所有分頁中的程式，Olo 不會自動重新啟動伺服器。
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+{} 上的共用 Rex 伺服器會在下次啟動時採用新限制。由於重新啟動會結束所有使用者各分頁中的程式，Olo 不會自動重新啟動伺服器。
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Rex 服務已變更。Olo 會根據新服務重新建立限制檔，並保留你的設定。變更會在 {} 上的共用 Rex 伺服器下次啟動時生效。重新啟動會結束所有使用者各分頁中的程式。準備好後，請自行從「伺服器」視窗重新啟動。
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex 服務已變更。Olo 會重新建立你的限制檔，並保留你的設定。這項變更只影響你在這台主機上的 Rex 伺服器，其他帳號不受影響。重新啟動會結束所有分頁中的程式。
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex 服務已變更。Olo 會重新建立 {} 的限制檔，並保留你的設定。這項變更只影響這台主機上 {} 的 Rex 伺服器，其他帳號不受影響。重新啟動會結束所有分頁中的程式。
+
+Starting the login server
+正在啟動登入伺服器
+
+Starting the shared server
+正在啟動共用伺服器
+
+Stopping the login server
+正在停止登入伺服器
+
+Stopping the shared server
+正在停止共用伺服器
+
+Take {} out of the rex group
+將 {} 移出 rex 群組
+
+Taking {} out of the rex group
+正在將 {} 移出 rex 群組
+
+The SSH server reads its settings again; open connections stay.
+SSH 伺服器會重新讀取設定，現有連線會保持開啟。
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+重新啟動後仍保留新值。如要恢復原來的值，請在「微調」中選擇「還原…」。
+
+The shared server’s limit file ({}) stays as it is.
+共用伺服器的限制檔（{}）維持不變。
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+表格顯示下次啟動時的設定。執行中的伺服器仍沿用原來的限制。
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+{} 下次登入時即可使用共用伺服器。該伺服器上的所有終端機都以 rex 帳號執行。
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+新限制會在 {} 上的共用 Rex 伺服器下次啟動時生效。重新啟動會結束所有使用者各分頁中的程式。準備好後，請自行從「伺服器」視窗重新啟動。如要恢復原來的限制，請在「微調」中選擇「還原…」。
+
+Updating Rex
+正在更新 Rex
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+你的 Rex 伺服器會在下次啟動時採用新限制。由於重新啟動會結束所有分頁中的程式，Olo 不會自動重新啟動伺服器。
+
+Your own Rex server keeps its limits.
+你的個人 Rex 伺服器會保留原來的限制。
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+從下次登入開始，{} 將無法再使用共用伺服器。已開啟的工作階段會繼續執行，直到工作階段結束。
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+{} 的 Rex 伺服器會在下次啟動時採用新限制。由於重新啟動會結束所有分頁中的程式，Olo 不會自動重新啟動伺服器。
+
+{}’s own Rex server keeps its limits.
+{} 的個人 Rex 伺服器會保留原來的限制。
+
+“{}” is removed from “accounts” and “defaults”.
+將從「accounts」和「defaults」中移除「{}」。
 
 Computer:
 電腦：
@@ -43785,9 +44838,6 @@ Left size
 
 Left…
 左側…
-
-License
-授權條款
 
 Line Width
 線條粗細
@@ -48001,7 +49051,7 @@ Restore version {} and its layers in every window? Your documents stay in place.
 Restoring the previous version…
 正在還原上一個版本…
 
-Review cancelled.
+Review canceled.
 已取消檢查。
 
 Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
@@ -48358,7 +49408,7 @@ Read Documents
 Read {}
 讀取 {}
 
-Review cancelled. Access is unchanged.
+Review canceled. Access is unchanged.
 已取消檢查。存取權限未變更。
 
 Revoke
@@ -48661,6 +49711,15 @@ Your records and notes stay out of the prompt.
 No reply yet. Your request is saved here.
 還沒有回覆。你的要求已儲存在這裡。
 
+Edit canceled.
+已取消編輯。
+
+Request cleared.
+已清除要求。
+
+Request saved.
+已儲存要求。
+
 Request saved here.
 要求已儲存在這裡。
 
@@ -48691,7 +49750,7 @@ Rex couldn’t open. Your request is saved here.
 Request not saved. {}
 要求未儲存。{}
 
-Check cancelled.
+Check canceled.
 已取消檢查。
 
 The review is still open.
@@ -48715,7 +49774,7 @@ Applying the reply…
 The reply is no longer available.
 這則回覆已無法使用。
 
-Apply cancelled.
+Apply canceled.
 已取消套用變更。
 
 Stop Preview
@@ -48733,7 +49792,7 @@ Preview open
 Preview closed.
 已關閉預覽。
 
-Preview cancelled.
+Preview canceled.
 已取消預覽。
 
 Couldn’t open the preview windows. {}
@@ -48796,137 +49855,8 @@ Shared server mode
 Login server mode
 登入
 
-Your own Rex server there, as your account. No root needed.
-您的專屬 Rex 伺服器會在該主機上以您的帳號執行，無需 root 權限。
-
-One Rex server run as the rex account, for the people in its group. Setting it up needs root.
-rex 群組的成員共用一部以 rex 帳號執行的 Rex 伺服器。設定時需要 root 權限。
-
-A login server gives each person a Rex server of their own account. Setting it up needs root.
-登入伺服器會為每位使用者提供獨立的 Rex 伺服器，以各自的帳號執行。設定時需要 root 權限。
-
-Only a host reached over SSH (ssh://you@host) is set up from here.
-這裡只能設定透過 SSH 連線的主機（ssh://you@host）。
-
-That isn’t an SSH address: ssh://you@host
-SSH 位址無效。請使用 ssh://you@host 格式
-
-Name the account to connect as: ssh://you@host
-請在位址中指定連線用的帳號，例如 ssh://you@host
-
-Connect as your own account, not as root.
-請使用自己的帳號連線，請勿使用 root。
-
-Stop Server and Set Up
-停止伺服器並設定
-
-Every session open on the shared server ends.
-共用伺服器上所有已開啟的工作階段都會結束。
-
-Allow {}’s programs to keep running
-允許 {} 的程式繼續執行
-
-Even after {} logs out, which {} couldn’t allow alone here.
-{} 登出後程式仍會執行。{} 沒有權限自行啟用這項設定。
-
-Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
-{} 登出後程式仍會執行。這台電腦沒有 polkit，因此 {} 無法自行啟用這項設定。
-
-Have {}’s Rex server start by itself
-自動啟動 {} 的 Rex 伺服器
-
-It starts with the machine, or when Rex first connects.
-伺服器會在開機時或 Rex 首次連線時啟動。
-
-It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
-伺服器會在開機時或 Rex 首次連線時啟動，{} 登出後仍會執行。
-
-Install Rex for your account
-為您的帳號安裝 Rex
-
-Rex’s own installer puts it in ~/.local/bin.
-Rex 安裝程式會將它安裝到 ~/.local/bin。
-
-Install Rex’s package
-安裝 Rex 套件
-
-Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
-Rex 安裝程式會將 Rex 軟體來源加入系統的套件管理程式，並安裝 rex 套件。之後，Rex 會隨系統一起更新。
-
-Remove the other copy of Rex
-移除另一份 Rex
-
-Removes the copy in /usr/local/bin, so only the package’s Rex runs.
-移除 /usr/local/bin 中的副本，只執行套件中的 Rex。
-
-Allow {} to sign in
-允許 {} 登入
-
 The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
 登入伺服器只允許檔案中列出的帳號登入。以下項目會加入 /etc/rex/accounts.jsonc：
-
-Stop the shared server
-停止共用伺服器
-
-The login server takes its place.
-登入伺服器會取代它。
-
-Start the login server
-啟動登入伺服器
-
-Now, and whenever the machine starts.
-立即啟動，並在每次開機時自動啟動。
-
-Reload the login server
-重新載入登入伺服器
-
-It reads its accounts again.
-伺服器會重新讀取帳號清單。
-
-Give the rex account a shell
-為 rex 帳號指定 Shell
-
-Terminals on the shared server run as rex, which the package makes without one.
-共用伺服器上的終端機以 rex 帳號執行。套件建立這個帳號時沒有指定 Shell。
-
-Stop the login server
-停止登入伺服器
-
-The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
-清除登入伺服器在 /run/rex 留下的檔案，改用共用伺服器。各帳號的專屬伺服器會繼續執行。
-
-Start the shared server
-啟動共用伺服器
-
-Add {} to the rex group
-將 {} 加入 rex 群組
-
-Members of the rex group may use the shared server.
-rex 群組的成員可以使用共用伺服器。
-
-This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
-此設定方式僅適用於 Linux。該電腦使用的是 {}，請參閱 Rex 文件中的相關說明。
-
-This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
-此設定方式僅適用於 Linux。該電腦使用其他系統，請參閱 Rex 文件。
-
-It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-該電腦使用的是 {}。Rex 支援在 Ubuntu 和 Fedora 上自動設定。如需在其他系統上手動設定，請參閱 Rex 文件。
-
-Connect as an account of your own, not as root: root is asked for only to set the server up.
-請使用自己的帳號連線。只有在設定伺服器時才會要求 root 權限。
-
-That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
-該電腦上沒有可用來下載 Rex 安裝程式的 curl 或 wget。請先安裝其中一個。
-
-The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-共用伺服器需要 systemd，但該電腦未執行 systemd。請參閱 Rex 文件，瞭解如何使用 OpenRC 設定伺服器。
-
-It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-該電腦使用的是 Rex 無法辨識的 Linux 發行版。Rex 支援在 Ubuntu 和 Fedora 上自動設定。如需在其他系統上手動設定，請參閱 Rex 文件。
-
-The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-登入伺服器需要 systemd，但該電腦未執行 systemd。請參閱 Rex 文件，瞭解如何使用 OpenRC 設定伺服器。
 
 Set Up Account Items {}
 設定 {} 項
@@ -48937,92 +49867,17 @@ other: 已記住 {n} 項選擇
 {n} conflicts
 other: {n} 處衝突
 
-Restart the login server
-重新啟動登入伺服器
-
-Take {} out of the rex group
-將 {} 移出 rex 群組
-
-Starting the login server
-正在啟動登入伺服器
-
-Stopping the login server
-正在停止登入伺服器
-
-Restarting the login server
-正在重新啟動登入伺服器
-
-Allowing {} to sign in
-正在允許 {} 登入
-
-Removing {}
-正在移除 {}
-
-Adding {} to the rex group
-正在將 {} 加入 rex 群組
-
-Taking {} out of the rex group
-正在將 {} 移出 rex 群組
-
-It starts now, and whenever the machine starts.
-伺服器會立即啟動，並在每次開機時自動啟動。
-
-It stays stopped, even when the machine restarts, until you start it here.
-除非您在這裡啟動伺服器，否則即使重新啟動電腦，伺服器也會維持停止狀態。
-
-Open sessions keep running.
-已開啟的工作階段會繼續執行。
-
 Their sessions will run as {}, with that account’s own files and rights.
 工作階段將以 {} 帳號執行，使用該帳號的檔案和權限。
 
-Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
-{} 下次登入時即可使用共用伺服器。該伺服器上的所有終端機都以 rex 帳號執行。
-
-{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
-{} 下次登入時將無法再使用共用伺服器。已開啟的工作階段會繼續執行，直到結束。
-
-Restart the shared server
-重新啟動共用伺服器
-
-Starting the shared server
-正在啟動共用伺服器
-
-Stopping the shared server
-正在停止共用伺服器
-
-Restarting the shared server
-正在重新啟動共用伺服器
-
-This ends every session on the shared server, and every program running in them.
-這會結束共用伺服器上的所有工作階段，並終止其中執行的所有程式。
-
-Nobody can sign in through it until it is started again. Open sessions keep running.
-重新啟動這部伺服器前，任何人都無法透過它登入。已開啟的工作階段會繼續執行。
-
-{} can no longer sign in through the login server. Their open sessions keep running until they end.
-{} 將無法再透過登入伺服器登入。已開啟的工作階段會繼續執行，直到結束。
-
 "{}" is taken out of "accounts" and "defaults"
 從「accounts」和「defaults」中移除「{}」
-
-{n} child tabs
-other: {n} 個子分頁
-
-Child tabs of {} ({})
-{} 的子分頁（{}）
-
-Close {}
-關閉{}
 
 Rex Sidebar
 Rex 側邊欄
 
 Olo’s bridge
 Olo 橋接工具
-
-Tab Width
-分頁寬度
 
 “{}” was written for version {}. Ask the agent to check it with version {}.
 圖層「{}」是為版本 {} 編寫的。請讓代理程式在版本 {} 中檢查它。

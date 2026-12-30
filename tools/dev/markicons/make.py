@@ -8,7 +8,7 @@
 A mark faces whoever looks at it, in every set: a logo is never sheared or turned
 (docs/ICONS.md, "Other people's marks"). What carries it is the set's: a thick
 badge or tile standing, its edge showing to the left and above (classic, and the
-sets after it: Platinum's ink and lilac greys, BeOS's and AmigaOS's flat faces in
+sets after it: Platinum's ink and lilac grays, BeOS's and AmigaOS's flat faces in
 their palettes, Aqua's gel); in Flat, the mark alone on its plain disc or tile.
 Build `svgicon` first (jato dev build --release -p olo-xdg --example svgicon).
 """

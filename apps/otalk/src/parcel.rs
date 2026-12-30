@@ -167,11 +167,11 @@ fn save(source: &Path, digest: &str, target: &Path, previous: Option<Identity>, 
     let entry = Entry::open(target)?.context("Choose an existing folder.")?;
     let mut file = entry.draft(0o600)?;
     for chunk in bytes.chunks(256 * 1024) {
-        ensure!(!cancel.load(Ordering::Relaxed), "Save cancelled.");
+        ensure!(!cancel.load(Ordering::Relaxed), "Save canceled.");
         file.write(chunk)?;
     }
     file.seal(None)?;
-    ensure!(!cancel.load(Ordering::Relaxed), "Save cancelled.");
+    ensure!(!cancel.load(Ordering::Relaxed), "Save canceled.");
     match previous {
         Some(id) => entry.replace(file, &id, &System),
         None => entry.put_new(file, &System),
@@ -289,7 +289,7 @@ impl View for Viewer {
                     self.path = Some(path.clone());
                 }
                 cx.work(
-                    move || if stop.load(Ordering::Relaxed) { Err("Opening cancelled.".into()) } else { Document::read(path).map(Box::new).map_err(|e| e.to_string()) },
+                    move || if stop.load(Ordering::Relaxed) { Err("Opening canceled.".into()) } else { Document::read(path).map(Box::new).map_err(|e| e.to_string()) },
                     move |reply| Msg::Loaded(id, reply),
                 );
             }
@@ -335,7 +335,7 @@ impl View for Viewer {
                     move || {
                         let path = source.to_str().ok_or_else(|| "Choose a UTF-8 path.".to_owned())?;
                         if stop.load(Ordering::Relaxed) {
-                            return Err("Check cancelled.".to_owned());
+                            return Err("Check canceled.".to_owned());
                         }
                         let response = match app {
                             Some(app) => exchange::adopt_with_cancel(&profile, &app, path, &hash, stop),

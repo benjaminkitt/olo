@@ -311,6 +311,9 @@ pub fn open_with(cmd: &str, entries: &[Entry]) {
 /// Empty Trash, asked over the window it was chosen in (`origin`: what it
 /// couldn't remove is said over that window too).
 pub fn confirm_empty_trash(cx: &mut WindowCx, origin: u64) {
+    if !olo_kit::tracker::can_empty_trash() {
+        return;
+    }
     let _ = open_alert(cx, "Empty Trash", "trash-full", "Are you sure you want to permanently remove all items from the Trash?", &["Cancel", "Empty Trash"], move |choice, _| {
         if *choice == Some(1) {
             ask(FolderAsk::Job { kind: JobKind::EmptyTrash, sources: Vec::new(), dest: None, origin: Some(origin) });

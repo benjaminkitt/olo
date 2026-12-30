@@ -392,7 +392,12 @@ pub fn tab_of<'a>(s: &'a Snapshot, ancestors: &[i32], cwd: Option<&Path>, agent:
         let mut at = s.tabs.iter().filter(|t| place(t));
         at.clone().find(|t| agent.is_some() && t.agent.as_deref() == agent).or_else(|| at.clone().find(|t| t.agent.is_some())).or_else(|| at.next())
     };
-    pick(&here).or_else(|| pick(&near))
+    let tab = pick(&here).or_else(|| pick(&near))?;
+    // A shared server can make requests for several sessions of one
+    // agent in the same folder. Neither a title nor group belongs on
+    // whichever tab happened to be listed first.
+    let ambiguous = s.tabs.iter().any(|other| !std::ptr::eq(other, tab) && other.cwd == tab.cwd && other.agent == tab.agent);
+    (!ambiguous).then_some(tab)
 }
 
 /// The coding agent this process runs under (its nearest ancestor that is
@@ -601,6 +606,12 @@ mod tests {
         assert_eq!(tab_of(&s, &family[1..], Some(Path::new("/src/jato")), Some("Codex")).and_then(|t| t.shell), Some(20), "as it was: the first window's tab, whatever the folder");
         assert_eq!(tab_of(&s, &lineage, Some(Path::new("/src/jato")), Some("Codex")).and_then(|t| t.shell), Some(50));
         assert!(tab_of(&s, &lineage, None, Some("Codex")).is_none(), "and with no folder given, none: asked for, not guessed");
+
+        let mut same_folder = s;
+        same_folder.tabs.push(tab(60, Some("other"), "/src/jato", Some("Codex")));
+        let cwd = Some(Path::new("/src/jato"));
+        assert!(tab_of(&same_folder, &lineage, cwd, Some("Codex")).is_none(), "a folder shared by two sessions cannot identify a tab");
+        assert_eq!(tab_of(&same_folder, &[61, 60], cwd, Some("Codex")).and_then(|t| t.shell), Some(60));
     }
 
     #[test]

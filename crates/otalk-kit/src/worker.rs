@@ -274,7 +274,7 @@ impl Request {
                     let display = Worker::display(self.size, &self.palette);
                     let vm = self.worker.insert(Worker::build(&self.options, self.id, Opening::Window, before, &self.stop, self.notify, display)?);
                     check(vm)?;
-                    ensure!(!self.stop.stop.load(Ordering::Relaxed), "Opening the window was cancelled.");
+                    ensure!(!self.stop.stop.load(Ordering::Relaxed), "Opening the window was canceled.");
                     if self.first_open && self.options.foundation.workspace().is_some() && self.options.drafts.is_some() {
                         crate::native::Permit { options: self.options.clone(), window: self.id, epoch: self.options.protection.epoch(self.id), revision: vm.revision.clone() }.load_layout();
                     }
@@ -534,7 +534,7 @@ impl Worker {
             }
         }
         let build_span = started.map(|at| (at, crate::timing::monotonic_us()));
-        ensure!(!stop.stop.load(Ordering::Relaxed), "Opening the window was cancelled.");
+        ensure!(!stop.stop.load(Ordering::Relaxed), "Opening the window was canceled.");
         ensure!(before == options.revision()?, "The active revision changed while the window was opening.");
         let assets = Assets::new(options, before.as_deref(), vm.program(), stop.stop.clone());
         let revision = before.unwrap_or_else(|| format!("{:016x}", fingerprint([vm.program().source.as_bytes()])));
@@ -634,9 +634,9 @@ impl Worker {
         }
     }
 
-    // Cancelling a staged replacement leaves the current window running.
+    // Canceling a staged replacement leaves the current window running.
     fn check_opening(&self) -> Result<()> {
-        ensure!(!self.cancel.load(Ordering::Relaxed), "Opening the window was cancelled.");
+        ensure!(!self.cancel.load(Ordering::Relaxed), "Opening the window was canceled.");
         Ok(())
     }
 
@@ -1112,7 +1112,7 @@ mod tests {
         assert_eq!(restore(&saved)?, "Ferry at noon");
         assert_eq!(restore(&removed)?, "Ferry at noon");
 
-        // A replacement can be cancelled while the original window
+        // A replacement can be canceled while the original window
         // is still waiting for a revision that can open this draft.
         let palette = Arc::new(palette::Palette::light());
         let staged = Cancellation::default();
@@ -1134,7 +1134,7 @@ mod tests {
             pending: Some(Arc::new(removed)),
         }
         .run();
-        assert_eq!(done.result.err().as_deref(), Some("Opening the window was cancelled."));
+        assert_eq!(done.result.err().as_deref(), Some("Opening the window was canceled."));
         assert!(!active.stop.load(Ordering::Relaxed));
         Ok(())
     }

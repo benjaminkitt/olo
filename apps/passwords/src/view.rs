@@ -1054,10 +1054,14 @@ impl MainView {
         // follows: `FilterBar::drives`.)
         let filters = FilterBar::new("passwords", a.search.clone(), self.facets.clone()).no_clear().max_width(width - indent).drives(&self.search);
 
-        // The list, its selection the app's (single or multi-select).
-        let selected = visible.iter().position(|i| Some(&i.id) == a.selected.as_ref());
-        let selected_set: std::collections::BTreeSet<usize> =
-            if a.selected_ids.is_empty() { selected.into_iter().collect() } else { visible.iter().enumerate().filter(|(_, i)| a.selected_ids.contains(&i.id)).map(|(idx, _)| idx).collect() };
+        // New Item has no row yet. Keep the previous selection for Cancel.
+        let new_item = a.editor.as_ref().is_some_and(|editor| editor.item_id().is_none());
+        let selected = if new_item { None } else { visible.iter().position(|i| Some(&i.id) == a.selected.as_ref()) };
+        let selected_set: std::collections::BTreeSet<usize> = if new_item || a.selected_ids.is_empty() {
+            selected.into_iter().collect()
+        } else {
+            visible.iter().enumerate().filter(|(_, i)| a.selected_ids.contains(&i.id)).map(|(idx, _)| idx).collect()
+        };
         let reveal = std::mem::take(&mut a.reveal_selection);
         {
             let mut s = self.list.state_mut();
@@ -1806,6 +1810,20 @@ impl Detail {
         olo_kit::dnd::start(cx, drag, |_| DetailMsg::Dragged);
     }
 
+    /// Tab reaches the row even without the pointer over it. Holding the
+    /// key must not open a second Save panel or copy a later code.
+    fn row_keys(face: Element, act: impl Fn(bool) + 'static) -> Element {
+        face.tab_stop().on_key_down(move |e: &KeyDownEvent, cx| {
+            let key = e.keystroke.key.as_str();
+            if !e.keystroke.modifiers.modified() && matches!(key, "enter" | "space") {
+                cx.stop_propagation();
+                if !e.is_held {
+                    act(key == "enter");
+                }
+            }
+        })
+    }
+
     /// A file attached to the item: its name and size, and, while the
     /// pointer is over it, Save… (a click on it saves it too): written
     /// where the person chooses, from what's kept here. Its name's room
@@ -1820,13 +1838,18 @@ impl Detail {
         let size: SharedString = if kept { size.into() } else { olo_kit::tr!("{} · comes with the next sync", size).into() };
         let face_key = style::key((&name, &size, hovered, kept));
         let (face_name, face_size) = (name.clone(), size.clone());
-        let face = canvas(move |g, b| {
+        let face = olo_kit::control_canvas(move |g, b, state| {
             let p = theme::palette();
-            if hovered {
+            if hovered || state.focused {
                 let side = m::WINDOW_INSET - BAND_PAD;
                 let lit = style::snap(g, Bounds::from_corners(b.origin + point(px(side), px(1.0)), b.bottom_right() - point(px(side), px(1.0))));
-                let ground = if p.mode == olo_theme::ThemeMode::Dark { c(olo_theme::mix(p.document_background, p.document_text, 0.07)) } else { style::shade(&p, p.document_background, 1.04) };
-                g.paint_quad(fill(lit, ground));
+                if hovered {
+                    let ground = if p.mode == olo_theme::ThemeMode::Dark { c(olo_theme::mix(p.document_background, p.document_text, 0.07)) } else { style::shade(&p, p.document_background, 1.04) };
+                    g.paint_quad(fill(lit, ground));
+                }
+                if state.focused {
+                    style::frame_rect(g, lit, c(p.keyboard_navigation));
+                }
             }
             // (A document's mini icon, as Tracker lists a file: it reads as
             // a file, one to act on, not a line of text. Opus's look.)
@@ -1841,12 +1864,30 @@ impl Detail {
             let n = style::label_on_baseline_fit(g, x, base, style::Align::Left, face_name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, room);
             let left = (room - (n.right() - x) - px(m::TIGHT)).max(px(0.0));
             let s = style::label_on_baseline_fit(g, n.right() + px(m::TIGHT), base, style::Align::Left, face_size.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), dim(&p), left);
-            agent::record(g, agent::Node { role: "Label", name: Some(face_name.clone()), value: Some(face_size.clone()), bounds: n.union(&s), enabled: true, clickable: true, ..Default::default() });
+            agent::record(
+                g,
+                agent::Node {
+                    role: "Label",
+                    name: Some(face_name.clone()),
+                    value: Some(face_size.clone()),
+                    bounds: n.union(&s),
+                    enabled: kept,
+                    clickable: kept,
+                    focused: state.focused,
+                    ..Default::default()
+                },
+            );
         })
         .paint_key(face_key)
         .absolute()
         .inset_0();
         let (hover_key, id, file_name) = (key.clone(), file.attributes.id.clone(), file.attributes.name.clone());
+        let face = if kept {
+            let (id, name) = (id.clone(), file_name.clone());
+            Self::row_keys(face, move |_| app().save_file(id.clone(), name.clone()))
+        } else {
+            face
+        };
         let (click_id, click_name) = (id.clone(), file_name.clone());
         let mut row = div()
             .id(SharedString::from(format!("row-{key}")))
@@ -1926,7 +1967,7 @@ impl Detail {
         // (A code's pie turns each second: its row is drawn each time.)
         let face_key = totp.is_none().then(|| style::key((&label, &value, &lines, hovered, link, secret, mono, buttons_w.to_bits(), mark.is_some().then_some(searched), &unoffered)));
         let (face_label, face_lines) = (label.clone(), lines.clone());
-        let mut face = canvas(move |g, b| {
+        let mut face = olo_kit::control_canvas(move |g, b, state| {
             let p = theme::palette();
             let label = &face_label;
             let ground = if !hovered {
@@ -1936,13 +1977,18 @@ impl Detail {
             } else {
                 p.shade(p.document_background, 1.04)
             };
-            if hovered {
+            if hovered || state.focused {
                 // (Square, as a list's selection is; `BAND_PAD` past the
                 // text and the buttons all round.)
                 let side = m::WINDOW_INSET - BAND_PAD;
                 let top = FIELD_LABEL_Y - olo_kit::widgets::SMALL_BUTTON_HEIGHT / 2.0 - BAND_PAD;
                 let lit = style::snap(g, Bounds::from_corners(b.origin + point(px(side), px(top)), b.bottom_right() - point(px(side), px(1.0))));
-                g.paint_quad(fill(lit, c(ground)));
+                if hovered {
+                    g.paint_quad(fill(lit, c(ground)));
+                }
+                if state.focused {
+                    style::frame_rect(g, lit, c(p.keyboard_navigation));
+                }
             }
             let x = b.left() + px(m::WINDOW_INSET);
             // What the search looks for, marked (not in a secret, which
@@ -1980,7 +2026,7 @@ impl Detail {
                 bounds.origin.x = x;
                 bounds.size.width = room;
             }
-            agent::record(g, agent::Node { role: "Label", name: Some(label.clone()), value: Some(said.clone()), bounds, enabled: true, clickable: true, ..Default::default() });
+            agent::record(g, agent::Node { role: "Label", name: Some(label.clone()), value: Some(said.clone()), bounds, enabled: true, clickable: true, focused: state.focused, ..Default::default() });
             // A little pie of the code's time left, a ring round it.
             if let Some(t) = &totp {
                 let left = t.now().1 as f32 / t.period.max(1) as f32;
@@ -1993,7 +2039,11 @@ impl Detail {
         if let Some(key) = face_key {
             face = face.paint_key(key);
         }
-        let face = face.absolute().inset_0();
+        let (field, owner, link_target) = (key.clone(), item.to_owned(), url.clone());
+        let face = Self::row_keys(face.absolute().inset_0(), move |enter| match &link_target {
+            Some(url) if enter => crate::open_url(url),
+            _ => app().copy_field(&owner, &field),
+        });
         // Pressed: a click copies (or opens a link's value); moved, a drag
         // out. (Where it was pressed is the pane's: the row is drawn again
         // as the pointer comes onto it.)
@@ -2145,7 +2195,9 @@ impl View for Detail {
                 .collect();
             let content = edit::view(editor, form, self.form_rev, &vaults, beside_bar(pane, &self.editor_scroll) - 2.0 * m::WINDOW_INSET, &same_key, cx);
             drop(a);
-            let view = ScrollView::new(&self.editor_scroll).border(false).auto_hide(true).child(div().p(px(m::WINDOW_INSET)).child(content));
+            // The form scrolls independently of the list's fixed filters.
+            let grid = canvas(olo_kit::review::own_grid).paint_key(0).absolute().inset_0();
+            let view = ScrollView::new(&self.editor_scroll).border(false).auto_hide(true).child(div().relative().p(px(m::WINDOW_INSET)).child(content).child(grid));
             return well(e, p.document_background, view);
         }
         if a.selected_ids.len() >= 2 {

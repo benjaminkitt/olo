@@ -264,7 +264,7 @@ fn sidebar_column(v: &mut ToDoApp, alone: bool, cx: &mut Cx<ToDoApp>) -> Element
         .on_menu(cx.listener(move |v: &mut ToDoApp, (i, at): &(usize, olo_kit::Point<Pixels>), cx| {
             let Some(Some(Place::List(id))) = menu_places.get(*i) else { return };
             let Some(list) = v.book.list(id).cloned() else { return };
-            let mut colours = olo_kit::Menu::new("Colour");
+            let mut colours = olo_kit::Menu::new("Color");
             for hue in Hue::ALL {
                 colours = colours.item(hue_name(hue), format!("colour:{}", hue_name(hue))).checked(list.hue == hue);
             }
@@ -694,7 +694,7 @@ impl olo_kit::View for Naming {
             .child(TextControl::new(cx, &self.name).label(label).divider(DIVIDER));
         if self.asking == Asking::NewList {
             let names: Vec<SharedString> = Hue::ALL.iter().map(|h| SharedString::from(hue_name(*h))).collect();
-            col = col.child(MenuField::new("list-colour", names, self.hue).label("Colour:").divider(DIVIDER).width(DIVIDER + 140.0).on_change(cx.msg_with(|i: &usize| *i)));
+            col = col.child(MenuField::new("list-colour", names, self.hue).label("Color:").divider(DIVIDER).width(DIVIDER + 140.0).on_change(cx.msg_with(|i: &usize| *i)));
         }
         col.child(
             div()

@@ -173,7 +173,7 @@ def exercise(session, title, intent, host, sid, remote, client, address, *, invo
         codes = wait_for("the private perform result", status, 5)
         check(codes == ([200] if allow else [403]), f"Unexpected client.perform status {codes}.")
         if not allow:
-            check(reply.returncode != 0 and "Opening the link was cancelled." in reply.stdout + reply.stderr
+            check(reply.returncode != 0 and "Opening the link was canceled." in reply.stdout + reply.stderr
                   and not SEEN.exists(), "Cancel delivered a link or returned the wrong result.")
             return
         return delivery(reply)

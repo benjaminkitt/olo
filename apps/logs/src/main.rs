@@ -380,7 +380,7 @@ fn screen_logs_menu(logs: &[ScreenLog], source: Option<&std::path::Path>) -> Men
 fn screen_logs() -> Vec<ScreenLog> {
     #[cfg(test)]
     tests::hold_log_scan();
-    let dir = olo_xdg::legacy::runtime_file(&olo_xdg::runtime_dir(), "olo-screens");
+    let dir = olo_xdg::screens_runtime_dir(&olo_xdg::runtime_dir());
     screen_logs_in(&dir)
 }
 

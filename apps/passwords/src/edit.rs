@@ -1540,10 +1540,10 @@ impl EditForm {
     }
 
     pub fn new(e: &Editor, cx: &mut Cx<Detail>) -> EditForm {
-        let title = plain_field(cx, "Title", e.category.label(), &e.title, Slot::Title);
+        let title = plain_field(cx, "Title", olo_kit::words::tr(e.category.label()), &e.title, Slot::Title);
         let rows = e.fields.iter().map(|f| FormRow::new(f, cx)).collect();
         let websites = e.websites.iter().map(|w| site_field(cx, w)).collect();
-        let tags = plain_field(cx, "Tags", "work, family", &e.tags, Slot::Tags);
+        let tags = plain_field(cx, "Tags", olo_kit::words::tr("work, family"), &e.tags, Slot::Tags);
         let notes = text_field(cx, |f| f.name("Notes").multiline(false));
         notes.update(cx, |f, cx| f.set_text(e.notes.clone(), cx));
         cx.subscribe(&notes, |d: &mut Detail, ev: &TextFieldEvent, cx| {
@@ -1875,8 +1875,8 @@ pub fn view(e: &Editor, form: &EditForm, rev: u64, vaults: &[VaultOverview], wid
     let width = (width / 2.0).floor() * 2.0;
     // (As wide as the longest label is in the language chosen: “Schlagwörter:” pushed its own
     // field out of line with the title's.)
-    let divider = olo_kit::widgets::divider_for(&["Title:", "Vault:", "Tags:"]).max(84.0);
-    let label_w = 124.0;
+    let labels: &[&str] = if e.category == ItemCategory::SshKey { &["Title:", "Vault:", "SSH Key:", "Passphrase:", "Tags:"] } else { &["Title:", "Vault:", "Tags:"] };
+    let divider = olo_kit::widgets::divider_for(labels).max(84.0);
     let minus = m::CONTROL_HEIGHT + 8.0;
     // (Where each part of the form is: to scroll to one, and to keep the one
     // being typed in where it is as what is over it grows.)
@@ -1965,14 +1965,23 @@ pub fn view(e: &Editor, form: &EditForm, rev: u64, vaults: &[VaultOverview], wid
                         .on_click(move |_: &ClickEvent, _| drawn.press(|a| a.toggle_edit_reveal(row_id))),
                 );
             }
+            // The store requires this exact name. A nonstandard label from
+            // an imported item still needs an editor so it can be corrected.
+            let key = e.category == ItemCategory::SshKey && f.kind == ItemFieldType::SshKey && f.id == "private_key" && f.label == "private key";
+            let label_w = if key { divider - m::TIGHT } else { 124.0 };
             let own: Vec<f32> = secret_buttons.iter().map(Button::natural_width).collect();
             let buttons = own.iter().map(|w| w + m::TIGHT).sum::<f32>();
             let below = buttons > 0.0 && width - label_w - minus - 2.0 * m::TIGHT - buttons < 96.0;
             let asking = f.kind == ItemFieldType::SshKey && e.key_import.as_ref().is_some_and(|k| k.field == f.id);
             let remove = Button::new("−").id(format!("edit-remove-{row_id}")).min_width(minus).enabled(!asking).on_click(move |_: &ClickEvent, _| drawn.press(|a| a.remove_edit_field(row_id)));
-            let label = div().w(px(label_w)).flex_shrink_0().child(TextControl::new(cx, &made.label));
-            let value = div().flex_1().min_w_0().child(TextControl::new(cx, &made.value));
-            let mut line = row().child(label).child(value);
+            let mut line = row();
+            let mut value = TextControl::new(cx, &made.value);
+            if key {
+                value = value.label("SSH Key:").divider(divider);
+            } else {
+                line = line.child(div().w(px(label_w)).flex_shrink_0().child(TextControl::new(cx, &made.label)));
+            }
+            line = line.child(div().flex_1().min_w_0().child(value));
             let mut under = None;
             if asking {
                 // (Not while a key file asks its passphrase: what's under

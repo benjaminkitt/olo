@@ -45,16 +45,13 @@ impl Unit {
         match self {
             Unit::Percent => style::percent(v, 1),
             Unit::Bytes => olo_kit::files::format_size(v.max(0.0) as u64),
-            // Under a kilobyte reads as part of one, not in bytes.
-            Unit::Rate if v <= 0.0 => "0 KB/s".into(),
-            Unit::Rate if v < 1024.0 => "<1 KB/s".into(),
-            Unit::Rate => format!("{}/s", olo_kit::files::format_size(v.max(0.0) as u64)),
+            Unit::Rate => olo_kit::files::format_rate(v),
             Unit::Count => style::fixed(v, 0),
-            Unit::PerSecond => format!("{}/s", style::fixed(v, 0)),
-            Unit::Watts => format!("{} W", style::fixed(v, 1)),
+            Unit::PerSecond => olo_kit::tr!("{}/s", style::fixed(v, 0)),
+            Unit::Watts => olo_kit::tr!("{} W", style::fixed(v, 1)),
             Unit::Celsius => format!("{} °C", style::fixed(v, 1)),
-            Unit::Rpm => format!("{} rpm", style::fixed(v, 0)),
-            Unit::Megahertz => format!("{} MHz", style::fixed(v, 0)),
+            Unit::Rpm => olo_kit::tr!("{} rpm", style::fixed(v, 0)),
+            Unit::Megahertz => olo_kit::tr!("{} MHz", style::fixed(v, 0)),
             Unit::Load => style::fixed(v, 2),
         }
     }
@@ -1540,6 +1537,21 @@ mod tests {
         assert_eq!(apple_chip("Apple MacBook Pro (16-inch, M2 Max, 2023)").as_deref(), Some("M2 Max"));
         assert_eq!(apple_chip("Apple MacBook Air (M1, 2020)").as_deref(), Some("M1"));
         assert_eq!(apple_chip("LENOVO ThinkPad X1"), None);
+    }
+
+    #[test]
+    fn russian_rates_keep_the_smallest_values_and_promote_at_the_boundary() {
+        crate::test_language::in_language("ru", || {
+            assert_eq!(Unit::Rate.format(0.0), "0 КБ/с");
+            assert_eq!(Unit::Rate.format(0.5), "<1 КБ/с");
+            assert_eq!(Unit::Rate.format(300.0), "<1 КБ/с");
+            assert_eq!(Unit::Rate.format(1536.0), "1,5 КБ/с");
+            assert_eq!(Unit::Rate.format(1_048_064.0), "1,0 МБ/с");
+            assert_eq!(Unit::PerSecond.format(42.0), "42/с");
+            assert_eq!(Unit::Watts.format(12.5), "12,5 Вт");
+            assert_eq!(Unit::Megahertz.format(950.0), "950 МГц");
+            assert_eq!(Unit::Rpm.format(800.0), "800 об/мин");
+        });
     }
 
     #[test]

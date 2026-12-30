@@ -420,6 +420,18 @@ impl Prefs {
                 _ => rest.push(a.clone()),
             }
         }
+        // An older command palette can send the English labels it indexed.
+        for label in [&mut tab, &mut group, &mut show].into_iter().flatten() {
+            let current = match label.as_str() {
+                "Colour" => "Color",
+                "Desktop Colour" => "Desktop Color",
+                "Bell count colour" => "Bell count color",
+                "Favour the front app as you type and click" => "Favor the front app as you type and click",
+                "Fill the chosen tab with its group’s colour" => "Fill the chosen tab with its group’s color",
+                _ => continue,
+            };
+            *label = current.to_owned();
+        }
         let (files, panels) = files_and_panels(&rest);
         if panels.is_empty() && files.is_empty() {
             self.open_launcher(None);
@@ -1018,7 +1030,15 @@ fn destinations(query: &str, otalk_enabled: bool) -> Vec<Destination> {
     let alias = Panel::from_arg(&query.replace(' ', "-"));
     let matches = |text: &str| {
         let text = text.to_lowercase();
-        query.split_whitespace().all(|part| text.contains(part))
+        // The launcher restores the original search after an upgrade.
+        query.split_whitespace().all(|part| {
+            text.contains(part)
+                || match part {
+                    "colour" => text.contains("color"),
+                    "favour" => text.contains("favor"),
+                    _ => false,
+                }
+        })
     };
     let mut found = Vec::new();
     for &(title, panels) in SYSTEM.iter().chain(APPLICATIONS) {

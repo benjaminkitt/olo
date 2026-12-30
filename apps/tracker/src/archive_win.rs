@@ -105,6 +105,19 @@ fn open_file(path: PathBuf) {
     }
 }
 
+// Translate the window's explanation and keep the archive reader's
+// diagnostic intact. The command line uses Error's English Display.
+fn archive_message(error: &olo_archive::Error) -> String {
+    use olo_archive::Error;
+    match error {
+        Error::Bad(reason) => olo_kit::tr!("The archive is damaged or isn’t in the expected format. {}", reason),
+        Error::Unsupported(reason) if reason == "This isn't an archive Olo can read." => olo_kit::words::tr("Olo can’t read this archive.").into(),
+        Error::Cancelled => olo_kit::words::tr("Stopped.").into(),
+        Error::Partial { error, .. } => archive_message(error),
+        _ => error.to_string(),
+    }
+}
+
 #[derive(Clone)]
 pub enum Msg {
     Listed(Result<Arc<Vec<Entry>>, String>, bool),
@@ -183,7 +196,7 @@ impl ArchiveWin {
             move || match olo_archive::list(&path, pw.as_deref(), &stop) {
                 Ok(e) => (Ok(Arc::new(e)), false),
                 Err(olo_archive::Error::Password(wrong)) => (Err(String::new()), wrong || pw.is_some()),
-                Err(e) => (Err(e.to_string()), false),
+                Err(e) => (Err(archive_message(&e)), false),
             },
             |(r, wrong)| Msg::Listed(r, wrong),
         );
@@ -228,8 +241,8 @@ impl ArchiveWin {
                 match result {
                     Ok(made) => (Ok(made), false),
                     Err(olo_archive::Error::Password(wrong)) => (Err((String::new(), Vec::new())), wrong || pw.is_some()),
-                    Err(olo_archive::Error::Partial { made, error }) if !to_open => (Err((error.to_string(), made)), false),
-                    Err(e) => (Err((e.to_string(), Vec::new())), false),
+                    Err(olo_archive::Error::Partial { made, error }) if !to_open => (Err((archive_message(&error), made)), false),
+                    Err(e) => (Err((archive_message(&e), Vec::new())), false),
                 }
             },
             move |(r, wrong)| match (to_open, r) {
@@ -549,6 +562,37 @@ mod tests {
     use std::sync::{OnceLock, mpsc};
 
     pub(super) static OPENED: OnceLock<mpsc::Sender<PathBuf>> = OnceLock::new();
+
+    #[test]
+    fn a_damaged_archive_has_a_localized_explanation_and_keeps_the_reason() {
+        let dir = crate::test_dir::new("tracker-damaged-");
+        if own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env_clear().env("HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("TMPDIR", dir.path()).env("OLO_LANGUAGE", "de");
+            child.env("OLO_DATA", olo_xdg::data_dirs().iter().find(|d| d.join("words/de.txt").is_file()).expect("the German catalog"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = Lint::new();
+        let path = dir.path().join("letters.zip");
+        let mut bytes = [0; 128];
+        bytes[..4].copy_from_slice(b"PK\x03\x04");
+        std::fs::write(&path, bytes).unwrap();
+        let Err(olo_archive::Error::Bad(reason)) = olo_archive::list(&path, None, &AtomicBool::new(false)) else { panic!("expected a damaged Zip") };
+        let open = || {
+            let source = path.clone();
+            let win = olo_kit::open_window(options(&path), move |cx| ArchiveWin::new(source, cx));
+            until_drawn(&win, "the archive message", |view, _| view.busy.is_none());
+            let nodes = olo_kit::lint::nodes(&win);
+            win.close();
+            nodes.into_iter().filter_map(|n| n.name).collect::<Vec<_>>()
+        };
+        let labels = open();
+        assert!(labels.iter().any(|s| s.starts_with("Das Archiv ist beschädigt") && s.matches(reason.as_str()).count() == 1), "{labels:?}");
+        std::fs::write(&path, b"plain text").unwrap();
+        assert!(open().iter().any(|s| s == "Olo kann dieses Archiv nicht lesen."));
+    }
 
     #[test]
     fn opening_a_replaced_archive_reads_the_new_member() {

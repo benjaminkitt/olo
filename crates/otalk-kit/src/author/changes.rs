@@ -216,7 +216,7 @@ fn sample(draft: &serde_json::Value, lines: &super::PreviewLines) -> [String; 2]
     }
     let [before, after] = pair;
     // A new button between two existing controls must not look as if
-    // it replaced the next one. Include a shared neighbour when it fits.
+    // it replaced the next one. Include a shared neighbor when it fits.
     let start = before.iter().zip(after).take_while(|(a, b)| a == b).count();
     let end = before[start..].iter().rev().zip(after[start..].iter().rev()).take_while(|(a, b)| a == b).count();
     let changes = [&before[start..before.len() - end], &after[start..after.len() - end]];
@@ -572,7 +572,7 @@ impl Author {
                 Err(error) if !saved => return Ok(Answer::Unsent(error.to_string())),
                 Err(error) => return Err(error),
             };
-            ensure!(!cancel.load(Ordering::Relaxed), tr!("Check cancelled."));
+            ensure!(!cancel.load(Ordering::Relaxed), tr!("Check canceled."));
             let changed = Arc::new(AtomicBool::new(false));
             let current = id.clone();
             let dirty = changed.clone();
@@ -585,7 +585,7 @@ impl Author {
             });
             let opening = if reply.example.is_some() { Default::default() } else { host.review_example()? };
             let review = client.review_proposal(&app, &request.id, &reply, &request.base, &opening, cancel.clone())?;
-            ensure!(!cancel.load(Ordering::Relaxed), tr!("Check cancelled."));
+            ensure!(!cancel.load(Ordering::Relaxed), tr!("Check canceled."));
             ensure!(host.ask_with_summary(&request)?.as_ref() == Some(&reply), tr!("The reply changed. Refresh the review."));
             let files = if review.files.is_empty() { tr!("No source files changed.").to_owned() } else { format!("{}    {}", tr!("Changed files"), review.files.join(", ")) };
             let Some(preview) = review.preview else {
@@ -714,11 +714,11 @@ impl Author {
                     self.tab = 1;
                 }
                 self.status = if cancelled {
-                    "Edit cancelled."
+                    tr!("Edit canceled.")
                 } else if empty {
-                    "Request cleared."
+                    tr!("Request cleared.")
                 } else {
-                    "Request saved."
+                    tr!("Request saved.")
                 }
                 .into();
                 self.refresh(cx);
@@ -771,7 +771,7 @@ impl Author {
         self.trusted_job(tr!("Applying the reply…"), cx, move |id, cancel| {
             let current = host.ask_with_summary(&question.request)?.context(tr!("The reply is no longer available."))?;
             ensure!(reply == current && !changed.load(Ordering::Acquire), tr!("The reply changed. Refresh the review."));
-            ensure!(!cancel.load(Ordering::Relaxed), tr!("Apply cancelled."));
+            ensure!(!cancel.load(Ordering::Relaxed), tr!("Apply canceled."));
             let request = Request { version: VERSION, app, id, window: None, base: Some(question.request.base), operation: Operation::Apply { draft: reply.draft } };
             Ok(Answer::Applied(Box::new(client.apply_reviewed(request, &token, cancel))))
         });
@@ -813,8 +813,8 @@ impl Author {
                 self.changes.screen = Some(screen);
                 self.tab = 3;
             }
-            Ok(Answer::Screen(_)) => self.status = tr!("Preview cancelled.").into(),
-            Ok(Answer::CompareFailed(_)) if cancelled => self.status = tr!("Preview cancelled.").into(),
+            Ok(Answer::Screen(_)) => self.status = tr!("Preview canceled.").into(),
+            Ok(Answer::CompareFailed(_)) if cancelled => self.status = tr!("Preview canceled.").into(),
             Ok(Answer::CompareFailed(error)) => {
                 self.status = tr!("Couldn’t open the preview windows. {}", error);
             }
@@ -863,7 +863,7 @@ impl Author {
                     self.follow_question(request_id(), cx);
                 }
             }
-            Ok(Answer::Reply { .. }) | Err(_) if cancelled && self.changes.mode == Mode::Waiting => self.status = tr!("Check cancelled.").into(),
+            Ok(Answer::Reply { .. }) | Err(_) if cancelled && self.changes.mode == Mode::Waiting => self.status = tr!("Check canceled.").into(),
             Ok(Answer::Reply { review, description }) => {
                 self.changes.mode = Mode::Reply;
                 self.changes.answer = review;
@@ -1406,7 +1406,7 @@ mod tests {
                     overview: 0..0,
                 };
                 let checked = Answer::Reply { review: Some(Box::new(review)), description: "Late reply".into() };
-                for result in [Ok(checked), Ok(Answer::Pending), Err("Check cancelled.".to_owned())] {
+                for result in [Ok(checked), Ok(Answer::Pending), Err("Check canceled.".to_owned())] {
                     // Hold the worker's reply while a change notification and Cancel arrive.
                     a.request = Some("check".into());
                     a.changes.running = Some(Arc::default());

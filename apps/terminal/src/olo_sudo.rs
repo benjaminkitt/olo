@@ -439,7 +439,7 @@ fn ask(sudo: &Path, stream: UnixStream, args: &[OsString], quiet: bool) -> Outco
                 if matches!(e, Event::Gone) {
                     eprintln!("sudo: not run: Terminal closed before a password was given");
                 } else {
-                    eprintln!("sudo: not run: cancelled in Terminal's password window");
+                    eprintln!("sudo: not run: canceled in Terminal's password window");
                 }
                 return Outcome::No(1);
             }

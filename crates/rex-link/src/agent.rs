@@ -24,7 +24,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::panes::{Places, agent_of, argv_session, claude_record, codex_rollouts, codex_threads, project_name, start_ticks, uuid};
+use crate::panes::{Places, agent_of, argv_session, base, claude_record, codex_rollouts, project_name, uuid};
 use crate::procs::{Proc, all_procs_stat, subtree_procs};
 
 const USAGE: &str = "usage: olo-rex-link agent <trust PATH...|inspect>";
@@ -246,6 +246,9 @@ pub(crate) struct InspectItemRequest {
     pub cli: String,
     #[serde(default)]
     pub shell_pid: i32,
+    /// An exited record has no live process or daemon session to discover.
+    #[serde(default)]
+    pub exited: bool,
     #[serde(default)]
     pub cwd: String,
     #[serde(default)]
@@ -389,6 +392,9 @@ pub(crate) struct InspectItemResult {
     /// When the last turn in its conversation's file began ([`TranscriptInspection`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     turn_started_ms: Option<u64>,
+    /// Only the host's event log uses the turn identity.
+    #[serde(skip)]
+    pub(crate) codex_turn: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     transcript_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -526,37 +532,65 @@ fn classify_bg_process(cmd: &str) -> &'static str {
     "task"
 }
 
-/// Whether a process under an agent is the agent program's own doing,
-/// not a run of the agent's: a server or helper its CLI keeps (an MCP
-/// server, a language server, its search), or a bare `sleep`. Codex
-/// keeps one of its own for as long as it runs
-/// (`…/.codex/packages/…/bin/codex-code-mode-host --listen …`): told as
-/// the agent's task, every Codex was "at rest on a run of its own" for
-/// good, so a reviewer that had written its review and said DONE was
-/// never seen to have finished, and a lead's list said `waiting_on:
-/// own_run` of every one (the ShiftUp lead's item 51, and a review of
-/// Olo's own lost for it, 2026-11-27). Anything run from the CLI's own
-/// package is the CLI's.
-fn clis_own_process(cmd: &str, comm: &str, argc: usize) -> bool {
-    let low = cmd.to_ascii_lowercase();
-    low.contains("olo-rex-link")
-        || low.contains("ripgrep")
-        || low.contains("app-server")
-        || low.contains("mcp-server")
-        || low.contains("modelcontextprotocol")
-        || low.contains("language-server")
-        || low.contains("rust-analyzer")
-        || low.contains("pyright")
-        || low.contains("gopls")
-        || low.contains("clangd")
-        || low.contains("tsserver")
-        || low.contains("playwright-mcp")
-        || low.contains("codex-code-mode-host")
-        || low.split_whitespace().next().is_some_and(|program| program.contains("/.codex/packages/"))
-        || (comm == "sleep" && argc == 2)
+/// A Node launcher and the CLI it starts can share an executable. Options
+/// precede the script, and some options take a filename of their own.
+fn js_script(argv: &[String]) -> Option<&str> {
+    if !matches!(base(argv.first()?), "node" | "nodejs" | "bun" | "deno") {
+        return None;
+    }
+    let mut words = argv.iter().skip(1);
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--" => return words.next().map(String::as_str),
+            "-e" | "--eval" | "-p" | "--print" | "-" => return None,
+            "-r" | "--require" | "--import" | "--loader" | "--experimental-loader" | "--conditions" | "--env-file" => {
+                words.next()?;
+            }
+            option if option.starts_with('-') => {}
+            script => return Some(script),
+        }
+    }
+    None
 }
 
-fn find_background_shells(cli: &str, agent_pid: i32, by_ppid: &HashMap<i32, Vec<&Proc>>) -> Vec<BackgroundShellInfo> {
+/// A long-lived helper counted as a task keeps an idle agent waiting on
+/// its own run. Match the program or its script, since real commands can
+/// mention these same helpers in filenames or arguments.
+fn clis_own_process(argv: &[String], exe: &str, comm: &str, packages: Option<&Path>) -> bool {
+    let program = argv[0].as_str();
+    let helper = |name: &str| {
+        matches!(
+            name,
+            "olo-rex-link" | "ripgrep" | "app-server" | "mcp-server" | "language-server" | "rust-analyzer" | "pyright" | "pyright-langserver" | "gopls" | "clangd" | "tsserver" | "playwright-mcp"
+        ) || name
+            .strip_prefix("olo-rex-link-")
+            .and_then(|s| s.rsplit_once('-'))
+            .is_some_and(|(id, arch)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()) && matches!(arch, "x86_64" | "aarch64"))
+    };
+    let exe = exe.strip_suffix(" (deleted)").unwrap_or(exe);
+    if [base(program), base(exe), comm].into_iter().any(helper) || (comm == "sleep" && argv.len() == 2) {
+        return true;
+    }
+    if base(program) == "codex" && matches!(argv.get(1).map(String::as_str), Some("app-server" | "mcp-server")) {
+        return true;
+    }
+    let script = js_script(argv);
+    if script.is_some_and(|s| {
+        let path = Path::new(s);
+        path.file_stem().and_then(|name| name.to_str()).is_some_and(helper)
+            || path.iter().any(|part| matches!(part.to_str(), Some("@modelcontextprotocol" | "mcp-server" | "language-server" | "playwright-mcp" | "tsserver")))
+    }) {
+        return true;
+    }
+    packages.is_some_and(|root| {
+        [program, exe].into_iter().chain(script).any(|name| {
+            let path = Path::new(name);
+            base(name) == "codex-code-mode-host" || (path.starts_with(root) && !path.components().any(|c| c == std::path::Component::ParentDir))
+        })
+    })
+}
+
+fn find_background_shells(cli: &str, agent_pid: i32, codex_home: &Path, by_ppid: &HashMap<i32, Vec<&Proc>>) -> Vec<BackgroundShellInfo> {
     let mut out = Vec::new();
     // The agent's own shells first, each one whole: a shell the agent
     // started for a command of its own is what it waits on, whatever
@@ -591,6 +625,10 @@ fn find_background_shells(cli: &str, agent_pid: i32, by_ppid: &HashMap<i32, Vec<
         return out;
     }
     let desc = collect_descendants(agent_pid, by_ppid);
+    let packages = (cli == "codex" && !desc.is_empty()).then(|| {
+        let path = codex_home.join("packages");
+        path.canonicalize().unwrap_or(path)
+    });
     for p in desc {
         if own.contains(&p.pid) {
             continue;
@@ -599,10 +637,10 @@ fn find_background_shells(cli: &str, agent_pid: i32, by_ppid: &HashMap<i32, Vec<
         if argv.is_empty() {
             continue;
         }
-        let cmd = argv.join(" ");
-        if clis_own_process(&cmd, &p.comm, argv.len()) {
+        if clis_own_process(&argv, &read_exe(p.pid), &p.comm, packages.as_deref()) {
             continue;
         }
+        let cmd = argv.join(" ");
         // Skip wrapper shells whose direct child is already in the list (keep the leaf command).
         let is_wrapper = matches!(p.comm.as_str(), "sh" | "bash" | "zsh" | "dash") && by_ppid.get(&p.pid).is_some_and(|k| !k.is_empty());
         if is_wrapper {
@@ -617,75 +655,56 @@ fn find_background_shells(cli: &str, agent_pid: i32, by_ppid: &HashMap<i32, Vec<
     out
 }
 
-/// Finds the primary agent process (preferring the leaf agent process when behind a wrapper script)
-/// AND returns all matching `(pid, start_ticks)` in the pane's process tree so Claude's PID record
-/// and open FDs are checked across wrappers as well as children.
+/// Follow the pane's agent through its launchers. A nested invocation of
+/// the same agent can hold a newer session lock of its own.
 fn find_agent_proc<'a>(item: &InspectItemRequest, by_pid: &HashMap<i32, &'a Proc>, by_ppid: &HashMap<i32, Vec<&'a Proc>>) -> Option<(&'a Proc, Vec<String>, Vec<(i32, u64)>)> {
     if item.shell_pid > 0 {
-        let mut candidates: Vec<&Proc> = Vec::new();
-        if let Some(&root) = by_pid.get(&item.shell_pid) {
-            candidates.push(root);
-        }
-        candidates.extend(collect_descendants(item.shell_pid, by_ppid));
-        let mut matches: Vec<(&Proc, Vec<String>, String)> = Vec::new();
-        for p in candidates {
+        let root = *by_pid.get(&item.shell_pid)?;
+        let mut selected = None;
+        let mut chain = Vec::new();
+        for p in std::iter::once(root).chain(collect_descendants(root.pid, by_ppid)) {
+            if chain.last().is_some_and(|&(pid, _)| p.ppid != pid) {
+                continue;
+            }
             let argv = read_argv(p.pid);
             let exe = read_exe(p.pid);
-            if let Some((kind, args)) = agent_of(&argv, &p.comm, &exe)
-                && kind == item.cli
-            {
-                matches.push((p, args, exe));
+            let Some((kind, args)) = agent_of(&argv, &p.comm, &exe) else { continue };
+            if kind != item.cli {
+                continue;
             }
-        }
-        if !matches.is_empty() {
-            let pids: Vec<(i32, u64)> = matches.iter().map(|(p, _, _)| (p.pid, start_ticks(p.pid))).collect();
-            // Prefer the deepest/leaf matching agent process across wrapper
-            // scripts/interpreters (e.g. bash/node wrapper -> agent binary),
-            // without stepping down into a child with the same executable
-            // (a fork-before-exec or sub-invocation of the agent itself).
-            // A step down is taken only to a process that is still what
-            // it was read as, read again whole (its name, its command
-            // line, its executable): a child read between its fork and
-            // its exec has the agent's command line and name for that
-            // instant and, a moment later, another executable (a shell's):
-            // read one after the other it passed for the agent's own
-            // program behind a wrapper, and the shell it became was then
-            // looked under for itself (a code review, 2026-11-27).
-            let still = |i: usize| {
-                let (p, _, exe) = &matches[i];
-                let comm = crate::procs::proc_stat_of(p.pid).map(|now| now.comm).unwrap_or_default();
-                let exe_now = read_exe(p.pid);
-                exe_now == *exe && agent_of(&read_argv(p.pid), &comm, &exe_now).is_some_and(|(kind, _)| kind == item.cli)
-            };
-            let mut chosen = 0usize;
-            for i in 1..matches.len() {
-                if !matches[i].2.is_empty() && matches[i].2 != matches[chosen].2 && still(i) {
-                    chosen = i;
+            let script = js_script(&argv).map(str::to_owned);
+            if let Some((_, _, previous_exe, previous_script)) = &selected {
+                let another_script = script.is_some() && previous_script != &script;
+                if exe.is_empty() || (*previous_exe == exe && !another_script) {
+                    continue;
                 }
-            }
-            let (leaf, args, _) = matches.swap_remove(chosen);
-            return Some((leaf, args, pids));
-        }
-    }
-    // Fallback when shell_pid wasn't known: match by known_session_id in argv across all processes.
-    // (Only then. Where the pane's own process is known and no agent is
-    // under it, a process elsewhere with that id in its command line is
-    // another agent's, however the id came to be this child's.)
-    if item.shell_pid <= 0
-        && let Some(ref sid) = item.known_session_id
-        && !sid.is_empty()
-    {
-        for &p in by_pid.values() {
-            let argv = read_argv(p.pid);
-            if argv.iter().any(|a| a.contains(sid.as_str())) {
-                let exe = read_exe(p.pid);
-                if let Some((kind, args)) = agent_of(&argv, &p.comm, &exe)
-                    && kind == item.cli
+                // A fork can still show the parent's argument list just
+                // before exec. Verify the complete child before following it.
+                if read_argv(p.pid) != argv
+                    || read_exe(p.pid) != exe
+                    || !crate::procs::proc_stat_of(p.pid).is_some_and(|now| now.start_ticks == p.start_ticks && now.ppid == p.ppid && now.comm == p.comm)
                 {
-                    let pids = vec![(p.pid, start_ticks(p.pid))];
-                    return Some((p, args, pids));
+                    continue;
                 }
             }
+            chain.push((p.pid, p.start_ticks));
+            selected = Some((p, args, exe, script));
+        }
+        let (p, args, _, _) = selected?;
+        chain.reverse();
+        return Some((p, args, chain));
+    }
+    // With no pane PID, only an explicit resume argument identifies the
+    // session. A command or prompt can quote somebody else's session ID.
+    let sid = item.known_session_id.as_deref().filter(|sid| !sid.is_empty())?;
+    for &p in by_pid.values() {
+        let argv = read_argv(p.pid);
+        if argv.iter().any(|arg| arg.contains(sid))
+            && let Some((kind, args)) = agent_of(&argv, &p.comm, &read_exe(p.pid))
+            && kind == item.cli
+            && argv_session(kind, &args).as_deref() == Some(sid)
+        {
+            return Some((p, args, vec![(p.pid, p.start_ticks)]));
         }
     }
     None
@@ -700,14 +719,12 @@ fn resolve_session_and_transcript(
     args: &[String],
     known_sid: Option<&str>,
     known_transcript: Option<&str>,
-    rollouts: &HashMap<String, PathBuf>,
-    codex_open: &mut Option<Vec<(String, String)>>,
-    taken: &mut HashSet<String>,
+    rollouts: &mut Option<HashMap<String, PathBuf>>,
 ) -> (Option<String>, Option<PathBuf>, &'static str) {
     let mut sid: Option<String> = None;
     let mut confidence: &'static str = "none";
 
-    // 1. Surest evidence first: Claude's own per-PID session record (checked across all agent PIDs in tree).
+    // 1. Surest evidence first: Claude's own per-PID session record, then its launchers'.
     if cli == "claude" {
         for &(p, st) in agent_pids {
             if let Some(rec) = claude_record(places, p, st) {
@@ -724,8 +741,7 @@ fn resolve_session_and_transcript(
     //    logs are no evidence: an agy that has just started, with no
     //    conversation yet, opens the others' `conversations/<UUID>.db`,
     //    and was said to be in one of theirs. For `codex`, its rollout
-    //    (`sessions/...-<UUID>.jsonl`). Across the agent's processes in
-    //    the pane's tree.
+    //    (`sessions/...-<UUID>.jsonl`). Only the CLI and its launchers.
     if sid.is_none() && cli == "agy" {
         let presence_dir = places.agy_presence();
         // (Two locks held, as between one conversation and the next: the one locked last.)
@@ -793,14 +809,17 @@ fn resolve_session_and_transcript(
         confidence = "known";
     }
 
-    if let Some(ref s) = sid {
-        taken.insert(s.clone());
-    }
-
     if let Some(tp) = known_transcript.filter(|s| !s.is_empty()) {
         let p = PathBuf::from(tp);
-        // Only trust cached transcript if it matches any newly discovered `sid`!
-        let matches_sid = sid.as_deref().is_none_or(|s| tp.contains(s));
+        // A folder name or a launch timestamp can contain the ID, too.
+        // A Codex rollout ends with its own conversation ID.
+        let matches_sid = sid.as_deref().is_none_or(|s| {
+            if cli == "codex" {
+                p.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| stem == s || stem.strip_suffix(s).is_some_and(|prefix| prefix.ends_with('-')))
+            } else {
+                tp.contains(s)
+            }
+        });
         if p.exists() && matches_sid {
             return (sid, Some(p), confidence);
         }
@@ -816,30 +835,10 @@ fn resolve_session_and_transcript(
             // 2026-11-26.)
             sid.as_ref().map(|id| proj.join(format!("{id}.jsonl"))).filter(|p| p.exists())
         }
-        "codex" => {
-            if let Some(ref id) = sid
-                && let Some(p) = rollouts.get(id)
-                && p.exists()
-            {
-                Some(p.clone())
-            } else {
-                // Ask Codex's app-server daemon for open threads in `cwd` (excludes already-taken IDs!).
-                let threads = codex_open.get_or_insert_with(|| codex_threads(places));
-                let mut from_daemon: Option<PathBuf> = None;
-                for (tid, tcwd) in threads.iter() {
-                    if tcwd == cwd && !taken.contains(tid) {
-                        taken.insert(tid.clone());
-                        sid = Some(tid.clone());
-                        confidence = "daemon";
-                        from_daemon = rollouts.get(tid).filter(|p| p.exists()).cloned();
-                        break;
-                    }
-                }
-                // (No further: the newest rollout written since it
-                // started may be any other Codex's.)
-                from_daemon
-            }
-        }
+        // A shared Codex server lists open threads by folder. Even a
+        // single result can belong to another pane in this checkout.
+        // Look up a file only for a conversation this child identified.
+        "codex" => sid.as_ref().and_then(|id| rollouts.get_or_insert_with(|| codex_rollouts(places)).get(id)).filter(|p| p.exists()).cloned(),
         "agy" => {
             // (Its own, by the lock it holds or its command line, or
             // none until it has one: the newest written since it
@@ -865,6 +864,7 @@ struct TranscriptInspection {
     /// doesn't say, or the turn's beginning is further back than what
     /// is read of the file.
     turn_started_ms: Option<u64>,
+    codex_turn: Option<String>,
 }
 
 /// A time as the agents write it in their files ("2026-11-27T13:04:34.832Z",
@@ -890,25 +890,174 @@ fn iso_ms(s: &str) -> Option<u64> {
     u64::try_from(((days * 24 + h) * 60 + min) * 60_000 + sec * 1000 + ms).ok()
 }
 
+/// One cursor per live worker. Keep only a location and file identity,
+/// never a prompt or an answer. Only the file reader locks this.
+pub(crate) type TranscriptReader = std::sync::Arc<std::sync::Mutex<TranscriptCursor>>;
+
+#[derive(Default)]
+pub(crate) struct TranscriptCursor {
+    previous: Option<TranscriptPosition>,
+    #[cfg(test)]
+    bytes_read: usize,
+}
+
+struct TranscriptPosition {
+    identity: (u64, u64),
+    length: u64,
+    unfinished: usize,
+    changed: (i64, i64),
+    edges: u64,
+    // None also records useful evidence. An older Codex rollout can
+    // contain completions but no task_started records at all.
+    marker: Option<(u64, usize)>,
+}
+
+impl TranscriptCursor {
+    fn read_at(&mut self, file: &File, bytes: &mut [u8], offset: u64) -> io::Result<()> {
+        use std::os::unix::fs::FileExt as _;
+        file.read_exact_at(bytes, offset)?;
+        #[cfg(test)]
+        {
+            self.bytes_read += bytes.len();
+        }
+        Ok(())
+    }
+
+    // Check both ends of the previous contents before trusting an append.
+    fn edges(&mut self, file: &File, length: u64) -> Option<u64> {
+        use std::hash::Hasher as _;
+        let mut bytes = [0; 256];
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        self.read_at(file, &mut bytes, 0).ok()?;
+        hash.write(&bytes);
+        let from = length.checked_sub(bytes.len() as u64)?;
+        self.read_at(file, &mut bytes, from).ok()?;
+        hash.write(&bytes);
+        Some(hash.finish())
+    }
+}
+
+/// Keep the last 512 KiB for messages and tools. If a large tool
+/// result displaced the start of the turn, look back for that one
+/// record. Carry a split line between pages only while it can fit.
+fn transcript_rows(path: &Path, starts_turn: fn(&Value) -> bool, cursor: &mut TranscriptCursor) -> Vec<Value> {
+    const PAGE: usize = 512 * 1024;
+    let Ok(file) = File::open(path) else { return Vec::new() };
+    let Ok(meta) = file.metadata() else { return Vec::new() };
+    use std::os::unix::fs::MetadataExt as _;
+    let identity = (meta.dev(), meta.ino());
+    let changed = (meta.ctime(), meta.ctime_nsec());
+    let length = meta.len();
+    let previous = cursor
+        .previous
+        .take()
+        .filter(|old| old.identity == identity && (length > old.length || (length == old.length && old.changed == changed)) && cursor.edges(&file, old.length) == Some(old.edges));
+    // A write can split a task_started row. Include its prefix in the
+    // next search. If a whole page held no newline, the first bytes of
+    // that page belong to an oversized row and cannot start a record.
+    let floor = previous.as_ref().map_or(0, |old| old.length - old.unfinished as u64);
+    let boundary = previous.as_ref().is_some_and(|old| old.unfinished < PAGE);
+    let mut unfinished = 0;
+    let mut marker = None;
+    let mut end = length;
+    let mut page = Vec::new();
+    let mut rows = Vec::new();
+    while end > 0 {
+        // Always read the current tail. A later page need only reach
+        // the last newline seen by this worker.
+        let tail = end == length;
+        let start = end.saturating_sub(PAGE as u64).max(if tail { 0 } else { floor });
+        let n = (end - start) as usize;
+        let prefix = page.iter().take(PAGE).position(|&ch| ch == b'\n').unwrap_or(page.len().min(PAGE));
+        page.resize(n + prefix, 0);
+        page.copy_within(..prefix, n);
+        if cursor.read_at(&file, &mut page[..n], start).is_err() {
+            return rows;
+        }
+        if tail {
+            unfinished = page.iter().rev().take_while(|&&byte| byte != b'\n').count();
+        }
+        let whole = start == 0 || (start == floor && boundary);
+        let mut at = start;
+        let mut earlier = None;
+        for line in page.split(|&ch| ch == b'\n') {
+            let offset = at;
+            at += line.len() as u64 + 1;
+            if (offset == start && !whole) || line.is_empty() || line.len() > PAGE {
+                continue;
+            }
+            let Ok(row) = serde_json::from_slice::<Value>(line) else { continue };
+            if starts_turn(&row) {
+                marker = Some((offset, line.len()));
+                if !tail {
+                    earlier = Some(row);
+                    continue;
+                }
+            }
+            if tail {
+                rows.push(row);
+            }
+        }
+        if let Some(row) = earlier {
+            rows.insert(0, row);
+        }
+        if marker.is_some() {
+            break;
+        }
+        if start <= floor {
+            if let Some((offset, size)) = previous.as_ref().and_then(|old| old.marker) {
+                let mut bytes = vec![0; size];
+                if cursor.read_at(&file, &mut bytes, offset).is_ok()
+                    && let Ok(row) = serde_json::from_slice::<Value>(&bytes)
+                    && starts_turn(&row)
+                {
+                    rows.insert(0, row);
+                    marker = Some((offset, size));
+                } else {
+                    // The file was rewritten underneath an apparent append.
+                    // With the old position discarded, locate the turn again.
+                    return transcript_rows(path, starts_turn, cursor);
+                }
+            }
+            break;
+        }
+        end = start;
+    }
+    if length > PAGE as u64
+        && let Some(edges) = cursor.edges(&file, length)
+        && let Ok(now) = file.metadata()
+        && now.len() == length
+        && (now.ctime(), now.ctime_nsec()) == changed
+    {
+        cursor.previous = Some(TranscriptPosition { identity, length, unfinished, changed, edges, marker });
+    } else {
+        // Another write raced this read. A later pass will revalidate
+        // the last stable position against the file before using it.
+        cursor.previous = previous;
+    }
+    rows
+}
+
+fn claude_turn_start(v: &Value) -> bool {
+    v["type"].as_str() == Some("user")
+        && !v["isMeta"].as_bool().unwrap_or(false)
+        && !v.pointer("/message/content").and_then(Value::as_array).is_some_and(|parts| !parts.is_empty() && parts.iter().all(|p| p["type"].as_str() == Some("tool_result")))
+        // (What Claude Code writes in their name *begins* so. A
+        // person's own message that speaks of such a tag,
+        // "Explain <command-name> in this transcript", is theirs.)
+        && !extract_claude_text(v).is_some_and(|t| t.trim_start().starts_with("<local-command-") || t.trim_start().starts_with("<command-name>"))
+}
+
 fn inspect_claude_transcript(path: &Path) -> TranscriptInspection {
-    // Read last 512 KiB so even long final assistant messages & tool args are complete!
-    let tail = read_tail_text(path, 512 * 1024);
+    inspect_claude_with_cursor(path, &mut TranscriptCursor::default())
+}
+
+fn inspect_claude_with_cursor(path: &Path, cursor: &mut TranscriptCursor) -> TranscriptInspection {
+    let parsed = transcript_rows(path, claude_turn_start, cursor);
     let mut state: &'static str = "unknown";
     let mut error: Option<String> = None;
     let mut pending_tools: Vec<PendingToolInfo> = Vec::new();
     let mut completed_tool_ids: HashSet<String> = HashSet::new();
-
-    // Collect entries in order so we can join multi-line chunks of the same assistant message.id.
-    let mut parsed: Vec<Value> = Vec::new();
-    for line in tail.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-            parsed.push(v);
-        }
-    }
 
     // Track completed tool_use_ids from user tool_result entries.
     for v in &parsed {
@@ -928,20 +1077,7 @@ fn inspect_claude_transcript(path: &Path) -> TranscriptInspection {
     // When the last turn began: the time on the person's last message
     // (not on what a tool gave back, which is written as theirs too, nor
     // on what Claude Code writes of itself in their name).
-    let turn_started_ms = parsed
-        .iter()
-        .rev()
-        .find(|v| {
-            v["type"].as_str() == Some("user")
-                && !v["isMeta"].as_bool().unwrap_or(false)
-                && !v.pointer("/message/content").and_then(Value::as_array).is_some_and(|parts| !parts.is_empty() && parts.iter().all(|p| p["type"].as_str() == Some("tool_result")))
-                // (What Claude Code writes in their name *begins* so. A
-                // person's own message that speaks of such a tag,
-                // "Explain <command-name> in this transcript", is theirs.)
-                && !extract_claude_text(v).is_some_and(|t| t.trim_start().starts_with("<local-command-") || t.trim_start().starts_with("<command-name>"))
-        })
-        .and_then(|v| v["timestamp"].as_str())
-        .and_then(iso_ms);
+    let turn_started_ms = parsed.iter().rev().find(|v| claude_turn_start(v)).and_then(|v| v["timestamp"].as_str()).and_then(iso_ms);
 
     // Determine tail state, error, and any uncompleted pending tool_use by scanning backwards.
     // (What tools gave back, a line of its own, is passed over to the calls
@@ -1088,7 +1224,7 @@ fn inspect_claude_transcript(path: &Path) -> TranscriptInspection {
     let last_message = (!parts.is_empty()).then(|| parts.join("\n"));
 
     let pending_tool = pending_tools.first().cloned();
-    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms }
+    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms, codex_turn: None }
 }
 
 fn extract_claude_text(v: &Value) -> Option<String> {
@@ -1110,9 +1246,22 @@ fn extract_claude_text(v: &Value) -> Option<String> {
 }
 
 fn inspect_agy_transcript(path: &Path) -> TranscriptInspection {
-    // Prefer `transcript_full.jsonl` beside `transcript.jsonl` if available so long messages/commands are NEVER truncated!
-    let full_path = path.with_file_name("transcript_full.jsonl");
-    let read_path = if full_path.exists() { full_path.as_path() } else { path };
+    inspect_agy_watching(path, |_| {})
+}
+
+/// Antigravity can append a long answer while its compact transcript
+/// stays unchanged. Use the same file for the watch and both length
+/// checks around a send.
+pub(crate) fn agy_full_transcript(path: &Path) -> Option<(PathBuf, std::fs::Metadata)> {
+    let full = path.with_file_name("transcript_full.jsonl");
+    let meta = std::fs::metadata(&full).ok()?;
+    meta.is_file().then_some((full, meta))
+}
+
+fn inspect_agy_watching(path: &Path, before_read: impl FnOnce(&Path)) -> TranscriptInspection {
+    let full = agy_full_transcript(path);
+    let read_path = full.as_ref().map_or(path, |(p, _)| p.as_path());
+    before_read(read_path);
     let tail = read_tail_text(read_path, 512 * 1024);
 
     let mut state: &'static str = "unknown";
@@ -1215,27 +1364,115 @@ fn inspect_agy_transcript(path: &Path) -> TranscriptInspection {
     }
 
     let pending_tool = pending_tools.first().cloned();
-    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms: None }
+    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms: None, codex_turn: None }
+}
+
+/// A queued prompt can begin before Rex sees the preceding turn rest.
+/// Follow the first start after the request independently of the latest
+/// turn shown by `status`. Each read resumes at the last complete row.
+#[derive(Default)]
+pub(crate) struct CodexQueue {
+    file: PathBuf,
+    offset: u64,
+    first: Option<String>,
+    completed: Option<CodexAnswer>,
+}
+
+#[derive(Clone)]
+pub(crate) struct CodexAnswer {
+    pub id: String,
+    pub message: Option<String>,
+    pub error: Option<String>,
+}
+
+impl CodexQueue {
+    pub(crate) fn before_next(&mut self, path: &Path, from_ms: u64, initial_len: Option<u64>) -> io::Result<Option<CodexAnswer>> {
+        use std::io::{BufRead as _, BufReader};
+        const PAGE: u64 = 512 * 1024;
+        let mut file = BufReader::new(File::open(path)?);
+        let length = file.get_ref().metadata()?.len();
+        let mut row = Vec::new();
+        if self.file != path || self.offset > length {
+            let mut offset = initial_len.filter(|&n| n <= length).unwrap_or(0);
+            // Resuming a conversation can mean years of history. Search
+            // backwards to a row before the request, then read forward.
+            if offset == 0 {
+                let mut span = PAGE;
+                while span < length {
+                    file.seek(SeekFrom::Start(length - span))?;
+                    file.skip_until(b'\n')?;
+                    let at = file.stream_position()?;
+                    row.clear();
+                    (&mut file).take(PAGE).read_until(b'\n', &mut row)?;
+                    if serde_json::from_slice::<Value>(&row).ok().and_then(|r| r["timestamp"].as_str().and_then(iso_ms)).is_some_and(|ms| ms < from_ms) {
+                        offset = at;
+                        break;
+                    }
+                    span = span.saturating_mul(2);
+                }
+            }
+            *self = Self { file: path.to_owned(), offset, ..Self::default() };
+        }
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut input = file.take(length - self.offset);
+        while input.limit() != 0 {
+            row.clear();
+            let n = (&mut input).take(PAGE).read_until(b'\n', &mut row)?;
+            if n == 0 {
+                break;
+            }
+            if !row.ends_with(b"\n") {
+                if input.limit() == 0 {
+                    break;
+                }
+                // Skip an oversized tool result without buffering it.
+                input.skip_until(b'\n')?;
+                self.offset = length - input.limit();
+                continue;
+            }
+            self.offset = length - input.limit();
+            let Ok(r) = serde_json::from_slice::<Value>(&row) else { continue };
+            if r["type"] != "event_msg" {
+                continue;
+            }
+            let p = &r["payload"];
+            let Some(id) = p["turn_id"].as_str().filter(|s| !s.is_empty()) else { continue };
+            match p["type"].as_str() {
+                Some("task_started") if r["timestamp"].as_str().and_then(iso_ms).is_some_and(|ms| ms >= from_ms) => {
+                    if let Some(first) = &self.first {
+                        if first != id && self.completed.is_some() {
+                            return Ok(self.completed.clone());
+                        }
+                    } else {
+                        self.first = Some(id.to_owned());
+                    }
+                }
+                Some("task_complete" | "task_failed") if self.first.as_deref() == Some(id) && self.completed.is_none() => {
+                    let failed = p["type"] == "task_failed" || !p["error"].is_null();
+                    self.completed = Some(CodexAnswer {
+                        id: id.to_owned(),
+                        message: p["last_agent_message"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+                        error: failed.then(|| p["error"]["message"].as_str().or_else(|| p["error"].as_str()).or_else(|| p["message"].as_str()).unwrap_or("the turn failed").to_owned()),
+                    });
+                }
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
 }
 
 fn inspect_codex_transcript(path: &Path) -> TranscriptInspection {
-    let tail = read_tail_text(path, 512 * 1024);
+    inspect_codex_with_cursor(path, &mut TranscriptCursor::default())
+}
+
+fn inspect_codex_with_cursor(path: &Path, cursor: &mut TranscriptCursor) -> TranscriptInspection {
+    let parsed = transcript_rows(path, |v| v["type"] == "event_msg" && v["payload"]["type"] == "task_started", cursor);
     let mut state: &'static str = "unknown";
     let mut last_message: Option<String> = None;
     let mut error: Option<String> = None;
     let mut pending_tools: Vec<PendingToolInfo> = Vec::new();
     let mut completed_calls: HashSet<String> = HashSet::new();
-
-    let mut parsed: Vec<Value> = Vec::new();
-    for line in tail.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-            parsed.push(v);
-        }
-    }
 
     for v in &parsed {
         if v["type"].as_str() == Some("response_item") {
@@ -1275,8 +1512,9 @@ fn inspect_codex_transcript(path: &Path) -> TranscriptInspection {
     }
 
     // When the last turn began: the time on its last `task_started`.
-    let turn_started_ms =
-        parsed.iter().rev().find(|v| v["type"].as_str() == Some("event_msg") && v["payload"]["type"].as_str() == Some("task_started")).and_then(|v| v["timestamp"].as_str()).and_then(iso_ms);
+    let start = parsed.iter().rev().find(|v| v["type"].as_str() == Some("event_msg") && v["payload"]["type"].as_str() == Some("task_started"));
+    let turn_started_ms = start.and_then(|v| v["timestamp"].as_str()).and_then(iso_ms);
+    let mut codex_turn = start.and_then(|v| v["payload"]["turn_id"].as_str());
 
     // Collect all uncompleted function calls in order for H14 screen-matching.
     for v in &parsed {
@@ -1309,6 +1547,8 @@ fn inspect_codex_transcript(path: &Path) -> TranscriptInspection {
                         break;
                     }
                     "task_complete" => {
+                        // A long tool result can push the start out of the tail.
+                        codex_turn = p["turn_id"].as_str().or(codex_turn);
                         // (Codex 0.172 ends a turn that failed, a refused
                         // request or a stream cut short past its retries,
                         // with `task_complete` too, the error in it: read
@@ -1355,7 +1595,8 @@ fn inspect_codex_transcript(path: &Path) -> TranscriptInspection {
     }
 
     let pending_tool = pending_tools.first().cloned();
-    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms }
+    let codex_turn = codex_turn.filter(|id| !id.is_empty() && id.len() <= 256).map(str::to_owned);
+    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms, codex_turn }
 }
 
 fn run_inspect() -> i32 {
@@ -1380,10 +1621,61 @@ fn run_inspect() -> i32 {
 /// whole, the tool call it waits on, the programs it runs. One pass over
 /// `/proc` for all of them.
 pub(crate) fn inspect_items(items: &[InspectItemRequest]) -> Vec<InspectItemResult> {
-    inspect_items_with(items, |_| {})
+    inspect_watching(items, |_| None)
 }
 
-fn inspect_items_with(items: &[InspectItemRequest], mut before_transcript: impl FnMut(Option<i32>)) -> Vec<InspectItemResult> {
+/// The service can first learn the file's name during this inspection.
+/// Give it the actual path before the read so a later write wakes it.
+pub(crate) fn inspect_watching(items: &[InspectItemRequest], mut before_read: impl FnMut(Option<&Path>) -> Option<TranscriptReader>) -> Vec<InspectItemResult> {
+    inspect_items_with(items, Places::here(), |cli, path| read_for_worker(cli, path, &mut before_read))
+}
+
+/// A mock service has a private rollout directory and no host daemon.
+/// Its explicitly named transcripts must be in the same fixture.
+#[cfg(test)]
+pub(crate) fn inspect_fixture(mut items: Vec<InspectItemRequest>, dir: &Path, mut before_read: impl FnMut(Option<&Path>) -> Option<TranscriptReader>) -> Vec<InspectItemResult> {
+    let places = Places { home: dir.to_owned(), claude: dir.join("claude"), codex: dir.join("codex") };
+    for item in &mut items {
+        // A mock pane has no live process. Use the same transcript-only
+        // lookup as a closed pane, even if its pid happens to exist.
+        item.exited = true;
+        item.known_transcript = item.known_transcript.take().filter(|p| Path::new(p).starts_with(dir));
+    }
+    inspect_items_with(&items, places, |cli, path| {
+        let path = path.filter(|p| p.starts_with(dir));
+        read_for_worker(cli, path, &mut before_read)
+    })
+}
+
+fn read_for_worker(cli: &str, path: Option<&Path>, before_read: impl FnOnce(Option<&Path>) -> Option<TranscriptReader>) -> TranscriptInspection {
+    if let ("agy", Some(path)) = (cli, path) {
+        return inspect_agy_watching(path, |file| {
+            before_read(Some(file));
+        });
+    }
+    if let (Some(path), Some(reader)) = (path, before_read(path)) {
+        let mut cursor = reader.lock().unwrap_or_else(|e| e.into_inner());
+        match cli {
+            "claude" => return inspect_claude_with_cursor(path, &mut cursor),
+            "codex" => return inspect_codex_with_cursor(path, &mut cursor),
+            _ => {}
+        }
+    }
+    read_transcript(cli, path)
+}
+
+fn read_transcript(cli: &str, path: Option<&Path>) -> TranscriptInspection {
+    match (cli, path) {
+        ("claude", Some(p)) => inspect_claude_transcript(p),
+        ("agy", Some(p)) => inspect_agy_transcript(p),
+        ("codex", Some(p)) => inspect_codex_transcript(p),
+        _ => TranscriptInspection { state: "unknown", last_message: None, error: None, pending_tool: None, pending_tools: Vec::new(), turn_started_ms: None, codex_turn: None },
+    }
+}
+
+fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: impl FnMut(&str, Option<&Path>) -> TranscriptInspection) -> Vec<InspectItemResult> {
+    use std::cell::LazyCell;
+
     fn build_index(procs: &[Proc]) -> (HashMap<i32, &Proc>, HashMap<i32, Vec<&Proc>>) {
         let by_pid: HashMap<i32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();
         let mut by_ppid: HashMap<i32, Vec<&Proc>> = HashMap::new();
@@ -1393,26 +1685,18 @@ fn inspect_items_with(items: &[InspectItemRequest], mut before_transcript: impl 
         (by_pid, by_ppid)
     }
 
-    let places = Places::here();
-    let mut global_procs: Option<Vec<Proc>> = None;
-    let need_codex = items.iter().any(|i| i.cli == "codex");
-    let rollouts = if need_codex { codex_rollouts(&places) } else { HashMap::new() };
-    let mut codex_open: Option<Vec<(String, String)>> = None;
-    let mut taken: HashSet<String> = HashSet::new();
-
-    for item in items {
-        if let Some(ref ks) = item.known_session_id
-            && !ks.is_empty()
-        {
-            taken.insert(ks.clone());
-        }
-    }
+    // On a kernel without task/*/children, share one index per phase
+    // across the batch. Most calls only need the pane's own subtree.
+    let global_procs = LazyCell::new(all_procs_stat);
+    let global_index = LazyCell::new(|| build_index(&global_procs));
+    let mut rollouts = None;
 
     // Phase 1: locate each agent process (walking only `shell_pid`'s subtree
     // when known), resolve its session/transcript, and read its transcript.
     struct Pending<'a> {
         item: &'a InspectItemRequest,
-        pid: Option<i32>,
+        process: Option<(i32, u64)>,
+        codex_home: PathBuf,
         cli_session_id: Option<String>,
         session_confidence: &'static str,
         transcript_path: Option<PathBuf>,
@@ -1420,24 +1704,22 @@ fn inspect_items_with(items: &[InspectItemRequest], mut before_transcript: impl 
     }
     let mut pending = Vec::with_capacity(items.len());
     for item in items {
-        let (pid, proc_cwd, args, agent_pids) = {
+        let (process, proc_cwd, args, agent_pids) = if item.exited {
+            (None, String::new(), Vec::new(), Vec::new())
+        } else {
             let local = if item.shell_pid > 0 { subtree_procs(item.shell_pid) } else { None };
-            let procs_ref: &[Proc] = match &local {
-                Some(v) => v.as_slice(),
-                None => global_procs.get_or_insert_with(all_procs_stat).as_slice(),
-            };
-            let (by_pid, by_ppid) = build_index(procs_ref);
-            match find_agent_proc(item, &by_pid, &by_ppid) {
-                Some((p, args, pids)) => (Some(p.pid), read_cwd(p.pid), args, pids),
+            let index = local.as_deref().map(build_index);
+            let (by_pid, by_ppid) = index.as_ref().unwrap_or_else(|| &global_index);
+            match find_agent_proc(item, by_pid, by_ppid) {
+                Some((p, args, pids)) => (Some((p.pid, p.start_ticks)), read_cwd(p.pid), args, pids),
                 None => (None, String::new(), Vec::new(), Vec::new()),
             }
         };
+        let pid = process.map(|(pid, _)| pid);
         let cwd = if !proc_cwd.is_empty() { proc_cwd } else { item.cwd.clone() };
         let item_places = places_for_pid(pid, &places);
-        let item_rollouts = if item.cli == "codex" && item_places.codex != places.codex { Some(codex_rollouts(&item_places)) } else { None };
-        let active_rollouts = item_rollouts.as_ref().unwrap_or(&rollouts);
-        let mut custom_codex_open: Option<Vec<(String, String)>> = None;
-        let active_codex_open = if item_places.codex != places.codex { &mut custom_codex_open } else { &mut codex_open };
+        let mut item_rollouts = None;
+        let active_rollouts = if item_places.codex != places.codex { &mut item_rollouts } else { &mut rollouts };
 
         let (cli_session_id, transcript_path, session_confidence) = resolve_session_and_transcript(
             &item_places,
@@ -1448,42 +1730,32 @@ fn inspect_items_with(items: &[InspectItemRequest], mut before_transcript: impl 
             item.known_session_id.as_deref(),
             item.known_transcript.as_deref(),
             active_rollouts,
-            active_codex_open,
-            &mut taken,
         );
 
-        before_transcript(pid);
-
-        let inspected = match transcript_path.as_deref() {
-            Some(p) if item.cli == "claude" => inspect_claude_transcript(p),
-            Some(p) if item.cli == "agy" => inspect_agy_transcript(p),
-            Some(p) if item.cli == "codex" => inspect_codex_transcript(p),
-            _ => TranscriptInspection { state: "unknown", last_message: None, error: None, pending_tool: None, pending_tools: Vec::new(), turn_started_ms: None },
-        };
-
-        pending.push(Pending { item, pid, cli_session_id, session_confidence, transcript_path, inspected });
+        let inspected = read(&item.cli, transcript_path.as_deref());
+        pending.push(Pending { item, process, codex_home: item_places.codex, cli_session_id, session_confidence, transcript_path, inspected });
     }
 
     // Phase 2: read each agent's live child processes STRICTLY AFTER reading
     // its transcript so any background shell started before the turn ended is
     // never missed due to a stale pre-transcript `/proc` snapshot.
-    let mut fresh_global: Option<Vec<Proc>> = None;
+    let fresh_global = LazyCell::new(all_procs_stat);
+    let fresh_index = LazyCell::new(|| build_index(&fresh_global));
     let mut results = Vec::with_capacity(pending.len());
     for p_item in pending {
-        let background_shells = match p_item.pid {
-            Some(p) => {
-                let local = subtree_procs(p);
-                let procs_ref: &[Proc] = match &local {
-                    Some(v) => v.as_slice(),
-                    None => fresh_global.get_or_insert_with(all_procs_stat).as_slice(),
-                };
-                let (_, fresh_by_ppid) = build_index(procs_ref);
-                find_background_shells(&p_item.item.cli, p, &fresh_by_ppid)
+        let mut pid = None;
+        let mut background_shells = Vec::new();
+        if let Some((p, started)) = p_item.process {
+            let local = subtree_procs(p);
+            let index = local.as_deref().map(build_index);
+            let (by_pid, by_ppid) = index.as_ref().unwrap_or_else(|| &fresh_index);
+            if by_pid.get(&p).is_some_and(|now| now.start_ticks == started && !matches!(now.state, 'Z' | 'X')) {
+                pid = Some(p);
+                background_shells = find_background_shells(&p_item.item.cli, p, &p_item.codex_home, by_ppid);
             }
-            None => Vec::new(),
-        };
+        }
         let has_active_task = background_shells.iter().any(|s| s.kind == "task");
-        let waiting_on = if p_item.pid.is_none() {
+        let waiting_on = if pid.is_none() {
             None
         } else if has_active_task {
             Some("own_run")
@@ -1495,14 +1767,15 @@ fn inspect_items_with(items: &[InspectItemRequest], mut before_transcript: impl 
 
         results.push(InspectItemResult {
             id: p_item.item.id.clone(),
-            pid: p_item.pid,
-            alive: p_item.pid.is_some(),
+            pid,
+            alive: pid.is_some(),
             cli_session_id: p_item.cli_session_id,
             session_confidence: (p_item.session_confidence != "none").then_some(p_item.session_confidence),
             transcript_path: p_item.transcript_path.map(|p| p.display().to_string()),
             last_message: p_item.inspected.last_message,
             transcript_state: p_item.inspected.state,
             turn_started_ms: p_item.inspected.turn_started_ms,
+            codex_turn: p_item.inspected.codex_turn,
             transcript_error: p_item.inspected.error,
             pending_tool: p_item.inspected.pending_tool,
             pending_tools: p_item.inspected.pending_tools,
@@ -1522,6 +1795,9 @@ pub(crate) fn trust(home_override: Option<&str>, config_dir_override: Option<&st
     };
     trust_claude_paths(&claude_json, paths)
 }
+
+#[cfg(test)]
+mod inspect_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1566,7 +1842,67 @@ mod tests {
         assert_eq!(olo_rex_link::agents::question_of_tools(&[json!({ "tool": "Bash", "command": "ls" })]), None);
     }
 
-    /// A background shell's command is told whole (it was cut at 240 characters), up to a cap that says so.
+    #[test]
+    fn a_codex_rollout_missing_from_disk_is_not_a_siblings_in_the_same_folder() {
+        let (_fixture, dir) = crate::scratch::new("codex-sibling");
+        let places = Places { home: dir.clone(), codex: dir.join("codex"), claude: dir.join("claude") };
+        let sibling = dir.join("rollout-mine-sibling.jsonl");
+        std::fs::write(&sibling, "{}\n").unwrap();
+        let mut rollouts = Some(HashMap::from([("sibling".to_owned(), sibling.clone())]));
+        for (known, cached) in [(Some("mine"), None), (None, None), (Some("mine"), sibling.to_str())] {
+            let (sid, file, _) = resolve_session_and_transcript(&places, "codex", &[], "/work", &[], known, cached, &mut rollouts);
+            assert_eq!(sid.as_deref(), known);
+            assert!(file.is_none(), "{file:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_rollout_is_read_once_until_its_file_or_turn_changes() {
+        use std::io::Write as _;
+        use std::os::unix::fs::MetadataExt as _;
+        let (_fixture, dir) = crate::scratch::new("turn-pages");
+        let path = dir.join("rollout.jsonl");
+        let result = json!({"type":"response_item","payload":{"type":"function_call_output","output":"t".repeat(2 * 1024 * 1024)}});
+        let started = |id: &str| json!({"type":"event_msg","timestamp":"2026-01-01T00:00:00Z","payload":{"type":"task_started","turn_id":id}});
+        let done = json!({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"All done."}});
+        let active = |id: &str| format!("{}\n{result}\n", started(id));
+        let mut cursor = TranscriptCursor::default();
+        let mut read = || {
+            cursor.bytes_read = 0;
+            let current = inspect_codex_with_cursor(&path, &mut cursor);
+            (current, cursor.bytes_read)
+        };
+        // A legacy file has no task_started at all. A second status
+        // request should read the tail and at most two small checks.
+        std::fs::write(&path, format!("{result}\n{done}\n")).unwrap();
+        assert_eq!(read().0.state, "done");
+        let (again, quiet_cost) = read();
+        assert_eq!(again.last_message.as_deref(), Some("All done."));
+        let original = std::fs::metadata(&path).unwrap().ino();
+        std::fs::write(&path, active("one")).unwrap();
+        assert_eq!(read().0.codex_turn.as_deref(), Some("one"));
+        let mut append = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        // The file watch can wake between two writes of a single row.
+        let completion = done.to_string();
+        let (first, rest) = completion.split_at(completion.len() / 2);
+        append.write_all(first.as_bytes()).unwrap();
+        let (partial, partial_cost) = read();
+        assert_eq!((partial.state, partial.codex_turn.as_deref()), ("working", Some("one")));
+        writeln!(append, "{rest}").unwrap();
+        let (completed, append_cost) = read();
+        assert_eq!((completed.state, completed.codex_turn.as_deref()), ("done", Some("one")));
+        // An in-place rewrite can replace only the first record.
+        std::fs::write(&path, format!("{}{done}\n", active("two"))).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), original);
+        assert_eq!(read().0.codex_turn.as_deref(), Some("two"));
+        let next = dir.join("next");
+        std::fs::write(&next, active("new")).unwrap();
+        std::fs::rename(next, &path).unwrap();
+        assert_ne!(std::fs::metadata(&path).unwrap().ino(), original);
+        assert_eq!(read().0.codex_turn.as_deref(), Some("new"));
+        assert!(quiet_cost < 600 * 1024 && partial_cost < 600 * 1024 && append_cost < 600 * 1024, "reread {quiet_cost} bytes at rest, {partial_cost} mid-row, {append_cost} on append");
+    }
+
     /// When the last turn in a conversation's file began, by the file's own word.
     #[test]
     fn a_files_last_turn_says_when_it_began() {
@@ -1632,6 +1968,7 @@ mod tests {
         assert_eq!((read.state, read.last_message), ("done", None));
     }
 
+    /// A background shell's command is told whole, up to a cap that says so.
     #[test]
     fn a_shells_command_is_told_whole() {
         let long = format!("cd /a/long/worktree && jato test -p some-package -- {} --exact the_last_word", "x".repeat(600));
@@ -1644,32 +1981,6 @@ mod tests {
     }
 
     use super::*;
-
-    /// What an agent's program keeps for itself is not a run of the
-    /// agent's: Codex's own helper as its process list has it, a server
-    /// of the CLI's, a bare sleep. A build, a test or a script of the
-    /// agent's is.
-    #[test]
-    fn a_clis_own_helper_is_not_the_agents_run() {
-        for (cmd, comm, argc) in [
-            ("/home/u/.codex/packages/standalone/releases/0.172.0-x86_64-unknown-linux-musl/bin/codex-code-mode-host --listen unix:///run/user/1000/c.sock", "codex-code-mode", 3),
-            ("/home/u/.codex/packages/standalone/releases/0.173.0-x86_64-unknown-linux-musl/bin/some-later-helper", "some-later-help", 1),
-            ("node /usr/lib/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js /tmp", "node", 3),
-            ("rust-analyzer", "rust-analyzer", 1),
-            ("sleep 45", "sleep", 2),
-        ] {
-            assert!(clis_own_process(cmd, comm, argc), "{cmd}");
-        }
-        for (cmd, comm, argc) in [
-            ("cargo test -p olo-rex", "cargo", 4),
-            ("python3 /var/tmp/x/verify.py --all", "python3", 3),
-            // (A script of the agent's that happens to be kept under a folder of that name elsewhere.)
-            ("bash /srv/work/.codex/packages/run-tests.sh", "bash", 2),
-            ("sleep 5 10", "sleep", 3),
-        ] {
-            assert!(!clis_own_process(cmd, comm, argc), "{cmd}");
-        }
-    }
 
     /// The command of an agent's own shell, from the script Claude Code
     /// gives it (2.1.332, copied from two that ran): the word after
@@ -1903,92 +2214,5 @@ mod tests {
             wrong.push(format!("Antigravity, both answered: {:?}", agy(&[begun, calls, done, done])));
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
-    }
-
-    /// A background shell spawned by the agent after `inspect_items` begins
-    /// (while `/proc` is being scanned) and before the turn's `end_turn`
-    /// assistant message is read from its transcript must be reported in
-    /// `background_shells` with `waiting_on: Some("own_run")`, never missed
-    /// due to reusing a stale pre-transcript `/proc` snapshot.
-    #[test]
-    fn a_background_shell_spawned_before_transcript_end_is_never_missed() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let (_fixture, dir) = crate::scratch::new("inspect-bg-race");
-        let fake_claude = dir.join("claude");
-        let trigger = dir.join("spawn-now");
-        let ready = dir.join("bg-pid");
-        let sid = "11111111-2222-3333-4444-555555555555";
-        let tx = dir.join(format!("{sid}.jsonl"));
-        std::fs::write(&tx, "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Start the wait.\"}}\n").unwrap();
-        // Fake `claude` process: starts with 0 children; once `trigger` appears,
-        // spawns a background bash with Claude Code's wrapper shape and records its PID.
-        std::fs::write(
-            &fake_claude,
-            format!(
-                "#!/bin/bash\nwhile [ ! -f '{}' ]; do sleep 0.01; done\n/bin/bash -c \"source /dev/null 2>/dev/null || true && eval 'echo STARTED_WAITING; sleep 45' < /dev/null && pwd -P >| /dev/null\" </dev/null >/dev/null 2>&1 &\nBG=$!\necho $BG > '{}'\nwait\n",
-                trigger.display(),
-                ready.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut child = std::process::Command::new(&fake_claude).spawn().unwrap();
-        let claude_pid = child.id() as i32;
-        // Wait until the script has exec'd so `/proc/{pid}/cmdline` shows `claude`.
-        let start_deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while !read_argv(claude_pid).iter().any(|a| a.ends_with("/claude")) && std::time::Instant::now() < start_deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-
-        let item = InspectItemRequest {
-            id: "sa-race".into(),
-            cli: "claude".into(),
-            shell_pid: claude_pid,
-            cwd: dir.display().to_string(),
-            known_session_id: Some(sid.into()),
-            known_transcript: Some(tx.display().to_string()),
-            started_at: 0,
-        };
-
-        let results = inspect_items_with(&[item], |_| {
-            // Simulate Claude spawning its background bash AND then writing its closing
-            // `end_turn` message AFTER `inspect_items`'s initial process lookup.
-            std::fs::write(&trigger, "go").unwrap();
-            let dl = std::time::Instant::now() + std::time::Duration::from_secs(3);
-            let bg_pid: i32 = loop {
-                if let Ok(s) = std::fs::read_to_string(&ready)
-                    && let Ok(p) = s.trim().parse::<i32>()
-                    && read_argv(p).iter().any(|a| a.contains("STARTED_WAITING"))
-                {
-                    break p;
-                }
-                assert!(std::time::Instant::now() < dl, "background bash did not start");
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            };
-            assert!(bg_pid > 0);
-            let mut f = OpenOptions::new().append(true).open(&tx).unwrap();
-            writeln!(f, "{{\"type\":\"assistant\",\"message\":{{\"id\":\"m1\",\"stop_reason\":\"end_turn\",\"content\":[{{\"type\":\"text\",\"text\":\"OWN_SHELL_STARTED\"}}]}}}}").unwrap();
-        });
-
-        // Clean up spawned child tree before asserting.
-        if let Ok(s) = std::fs::read_to_string(&ready)
-            && let Ok(bg_pid) = s.trim().parse::<i32>()
-            && let Some(sub) = subtree_procs(bg_pid)
-        {
-            for p in sub {
-                // SAFETY: killing only test-spawned descendants in `bg_pid`'s subtree.
-                unsafe { libc::kill(p.pid, libc::SIGKILL) };
-            }
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-
-        assert_eq!(results.len(), 1);
-        let r = &results[0];
-        assert_eq!(r.transcript_state, "done");
-        assert_eq!(r.last_message.as_deref(), Some("OWN_SHELL_STARTED"));
-        assert_eq!(r.background_shells.len(), 1, "expected 1 background shell, got {r:?}");
-        assert_eq!(r.background_shells[0].cmd, "echo STARTED_WAITING; sleep 45");
-        assert_eq!(r.waiting_on, Some("own_run"));
     }
 }

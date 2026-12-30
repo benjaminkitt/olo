@@ -333,7 +333,7 @@ pub(crate) fn write_all_cancellable(fd: i32, bytes: &[u8], cancels: &[CancelFd])
                 CancelFd::StdinEof(f) => stdin_is_eof(f, rev),
             };
             if cancelled {
-                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "cancelled while writing stdout"));
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "canceled while writing stdout"));
             }
         }
     }
@@ -745,6 +745,14 @@ pub(crate) fn fallback_runtime_dir_checked() -> io::Result<PathBuf> {
 /// lifecycle mutations (Item 8 / Findings 9 & 14).
 pub(crate) fn runtime_dir_checked() -> io::Result<PathBuf> {
     if let Some(v) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        // Match olo_xdg::screens_runtime_dir in a test desktop. A child
+        // that got a different runtime has its own screens there.
+        if let Some(test) = std::env::var_os("OLO_TEST_SCREENS_RUNTIME").map(PathBuf::from)
+            && test.is_absolute()
+            && std::env::var_os("OLO_TEST_SCREENS_RUNTIME_FOR").as_deref().map(Path::new) == Some(Path::new(&v))
+        {
+            return Ok(test);
+        }
         return Ok(PathBuf::from(v));
     }
     fallback_runtime_dir_checked()
@@ -2433,7 +2441,7 @@ fn parse_proc_stat(stat: &[u8]) -> Option<(u8, i32, u64)> {
     Some((*state, ppid, start_ticks))
 }
 
-fn read_proc_stat(pid: i32) -> io::Result<(u8, i32, u64)> {
+pub(crate) fn read_proc_stat(pid: i32) -> io::Result<(u8, i32, u64)> {
     let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
     parse_proc_stat(&stat).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "malformed process stat"))
 }
@@ -3013,6 +3021,7 @@ fn trash_screen_pinned_with_hooks(
     Err(GuardedError::Other("couldn't reserve a Trash entry name".into()))
 }
 
+/// The caller holds both lifecycle and recorder locks.
 fn clear_history_pinned_with_hook(
     state_dir_fd: &OwnedFd,
     name: &str,
@@ -3022,13 +3031,6 @@ fn clear_history_pinned_with_hook(
 ) -> Result<(), GuardedError> {
     use olo_screen_codec::history_files::{self, ClearError};
     use std::os::fd::AsFd as _;
-    let _recorder = history_files::lock_recorder(state_dir_fd.as_fd()).map_err(|e| {
-        if e.kind() == io::ErrorKind::WouldBlock {
-            GuardedError::Other("The screen's recorder is still stopping. Try again.".into())
-        } else {
-            GuardedError::Other(format!("couldn't lock {name}'s recorder: {e}"))
-        }
-    })?;
     let expected_actions_meta = match expected_actions_meta {
         Some(stamp) => stamp,
         None => history_files::action_stamp(state_dir_fd.as_fd()).map_err(|e| GuardedError::Other(format!("couldn't check {name}'s activity: {e}")))?,
@@ -3189,7 +3191,8 @@ fn run_guarded_action(
 
     // Item 8: require a regular-file screen marker (`screen.json` or `actions.jsonl`)
     // in BOTH Delete and ClearHistory (matching `screen_follow.rs`).
-    if matches!(verb, GuardedVerb::Delete | GuardedVerb::ClearHistory) {
+    let _recorder = if matches!(verb, GuardedVerb::Delete | GuardedVerb::ClearHistory) {
+        use std::os::fd::AsFd as _;
         let Some((ref dfd, _)) = state_dir_pinned else {
             return Err(GuardedError::Stale(format!("{name} was removed since you asked")));
         };
@@ -3197,7 +3200,25 @@ fn run_guarded_action(
             let act_word = if verb == GuardedVerb::Delete { "delete" } else { "clear" };
             return Err(GuardedError::Other(format!("refusing to {act_word} {name:?}: not a screen folder")));
         }
-    }
+        let (lock, before) = olo_screen_codec::history_files::lock_stopped_recorder(dfd.as_fd(), until, || locked_rts.clear()).map_err(|e| {
+            if e.kind() == io::ErrorKind::WouldBlock {
+                GuardedError::Other("The screen's recorder is still stopping. Try again.".into())
+            } else {
+                GuardedError::Other(format!("couldn't lock {name}'s recorder: {e}"))
+            }
+        })?;
+        if let Some(before) = before {
+            // A new launch has priority over a pending Clear or Delete.
+            locked_rts = acquire_runtime_locks(paths.rt_dirs, name, Duration::ZERO, true)?;
+            let stale = || GuardedError::Stale(format!("{name} changed since you asked"));
+            if probe(&locked_rts)?.is_some() || !open_verified_subdir(paths.state_root, name).and_then(|current| before.unchanged(current.as_fd())).map_err(|_| stale())? {
+                return Err(stale());
+            }
+        }
+        Some(lock)
+    } else {
+        None
+    };
 
     // Item 5: acquire and RETAIN exclusive `NAME.control.lock` across the entire
     // mutation (including `send_home` + Stop, Delete, and Clear), failing closed
@@ -3435,7 +3456,7 @@ fn start(args: &[String]) -> ! {
 /// A process's parent and when it began (in the kernel's ticks since
 /// boot: with its number, what it is and no other), from
 /// `/proc/PID/stat`.
-fn parent_and_start(pid: i32) -> Option<(i32, u64)> {
+pub(crate) fn parent_and_start(pid: i32) -> Option<(i32, u64)> {
     proc_state_ppid_start(pid).map(|(_, parent, start)| (parent, start))
 }
 

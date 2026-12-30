@@ -40,7 +40,7 @@ usage: oa slot exec NAME [--places N] [--timeout S] -- CMD...
        oa job archive JOB_ID... | oa job archive --ended TREE | oa job unarchive JOB_ID...
 
 A job runs on a terminal the daemon keeps (TERM=xterm-256color, 120x40 till a person's
-window shows it), as a person's command would: it colours, draws its progress, and a
+window shows it), as a person's command would: it colors, draws its progress, and a
 program that would ask does ask (a person may watch it and type at it in Olo Agent
 Armada's Status > Jobs). Give a command nobody will answer its no-questions flags
 (GIT_TERMINAL_PROMPT=0, ssh -o BatchMode=yes, sudo -n, apt-get -y), or --no-tty.
@@ -48,7 +48,7 @@ One that has written nothing for 30 s and reads its terminal, or reads a line it
 show (a password), may be asking: its asker is told, `oa job wait` says so at once (exit
 123), and `oa job input` answers it.
 Its log's file (--out NAME's too) holds its terminal's bytes, as a person's pane shows them:
-lines end CR LF, and colours and lines drawn again are in it. `oa job log` gives its words,
+lines end CR LF, and colors and lines drawn again are in it. `oa job log` gives its words,
 a line drawn again as it last stood (--raw: the bytes). It keeps 64 MiB as it comes, then
 its last 4 MiB at its end.
 With --no-tty the job gets no input and writes directly to its log, with no size limit.
@@ -161,7 +161,7 @@ pub fn run(args: &[String], json: bool) -> i32 {
                 ResponseData::Job(job) if !matches!(job.status, JobStatus::Queued | JobStatus::Running) => {
                     println!("job {} [{}] already ended: {}", job.job_id, job.name, olo_armada_core::jobs::how_it_ended(job));
                 }
-                _ => println!("cancelled (its end is told as any job's: oa job wait to see it)"),
+                _ => println!("canceled (its end is told as any job's: oa job wait to see it)"),
             }),
             None => usage(),
         },
@@ -1100,7 +1100,7 @@ fn job_list(args: &[String], json: bool) -> i32 {
             JobStatus::Queued => "waiting".to_owned(),
             JobStatus::Running => "running".to_owned(),
             JobStatus::Succeeded => "succeeded".to_owned(),
-            JobStatus::Cancelled => "cancelled".to_owned(),
+            JobStatus::Cancelled => "canceled".to_owned(),
             JobStatus::Failed => j.exit_code.map_or_else(|| "failed".to_owned(), |c| format!("failed ({c})")),
         };
         let holds = [j.lock_name.as_ref().map(|l| format!("lock={l}")), j.slot_name.as_ref().map(|s| format!("slot={s}"))].into_iter().flatten().collect::<Vec<_>>().join(" ");

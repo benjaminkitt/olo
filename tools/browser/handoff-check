@@ -96,7 +96,7 @@ def exercise(desk, site, dest, data):
     desk.key(28)
     until(lambda: not desk.control("Cancel"))
     resize(initial["frame"])
-    print("The sites showed different confirmations. Return in the small window cancelled the request.")
+    print("The sites showed different confirmations. Return in the small window canceled the request.")
 
     desk.navigate(f"http://127.0.0.1:{site.server_port}{PATH}#north")
     desk.wait_title("Notebook")

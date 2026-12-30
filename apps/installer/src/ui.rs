@@ -362,7 +362,7 @@ impl Setup {
             .flex()
             .flex_col()
             .gap(px(m::SPACING))
-            .child(para(olo_kit::tr!("Read Olo’s licence. To install Olo, you must agree to it.")))
+            .child(para(olo_kit::tr!("Read Olo’s license. To install Olo, you must agree to it.")))
             .child(div().h(px(LICENCE_TALL)).child(ScrollView::new(&self.licence).background(theme::palette().document_background).child(div().p(px(m::TEXT_INSET)).child(words(LICENCE)))))
             .child(
                 div()
@@ -372,7 +372,7 @@ impl Setup {
                     .child(Button::new("Disagree").id("disagree").on_click(cx.msg(Msg::Quit)))
                     .child(Button::new("Agree").id("agree").default(true).on_click(cx.msg(Msg::Agree))),
             );
-        beos_window(olo_kit::tr!("Licence"), body, WIDE)
+        beos_window(olo_kit::tr!("License"), body, WIDE)
     }
 
     /// What the box of words says: what to do, then what is being done.

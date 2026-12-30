@@ -49,9 +49,9 @@ pub(crate) struct PinFind {
     /// place: none where it is gone ([`PinsPane::folds_placed`]). Read as the matches are found
     /// again.
     pub(super) placed: HashMap<String, Option<String>>,
-    /// The pins in the board's order, and among them, where it was, the one that match was in
-    /// that is gone.
-    order: Vec<String>,
+    /// Each pin's place on the board, including the last match's
+    /// position if the pin disappeared while Find was open.
+    order: HashMap<String, usize>,
     /// What each pin's words are, kept until they may be others.
     gathered: HashMap<String, Words>,
 }
@@ -123,7 +123,7 @@ impl PinFind {
             Kind::Section => 1,
             Kind::Block => 2,
         };
-        (self.order.iter().position(|name| *name == m.pin), &m.path, kind, m.item)
+        (self.order.get(&m.pin).copied(), &m.path, kind, m.item)
     }
 
     /// The match `was` as the pins have it now: the same words in its section, where they were
@@ -676,7 +676,7 @@ impl ArmadaApp {
             held: None,
             let_go: Vec::new(),
             placed: HashMap::new(),
-            order: Vec::new(),
+            order: HashMap::new(),
             gathered: HashMap::new(),
         });
     }
@@ -910,16 +910,17 @@ impl ArmadaApp {
         let Some(find) = &mut pins_pane.find else { return };
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         find.query = query;
-        find.gathered.retain(|name, _| pins.iter().any(|p| &p.name == name));
         let groups = page_order(pins, pin_bands);
-        let mut order: Vec<String> = groups.iter().flat_map(|group| group.pins()).map(|pin| pin.name.clone()).collect();
-        // (The pin of a match that went, gone too: after the one it was after.)
+        // Leave room between pins for a missing match. Next and
+        // Previous use the nearest surviving pin that came before it.
+        let mut order: HashMap<_, _> = groups.iter().flat_map(|group| group.pins()).enumerate().map(|(i, pin)| (pin.name.clone(), 2 * i + 1)).collect();
+        find.gathered.retain(|name, _| order.contains_key(name));
         if let Some(was) = &find.was_on
-            && !order.contains(&was.pin)
+            && !order.contains_key(&was.pin)
         {
-            let before = find.order.iter().take_while(|name| **name != was.pin).collect::<Vec<_>>();
-            let at = before.into_iter().rev().find_map(|name| order.iter().position(|n| n == name)).map_or(0, |at| at + 1);
-            order.insert(at, was.pin.clone());
+            let before = find.order.get(&was.pin).copied().unwrap_or(usize::MAX);
+            let after = find.order.iter().filter(|(_, old)| **old < before).filter_map(|(name, old)| order.get(name).map(|now| (*old, *now))).max_by_key(|(old, _)| *old).map_or(0, |(_, now)| now + 1);
+            order.insert(was.pin.clone(), after);
         }
         find.order = order;
         let mut matches = Vec::new();

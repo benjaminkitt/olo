@@ -42,7 +42,7 @@ impl View for Asks {
             Msg::Answered(choice) => {
                 self.said = match choice {
                     Some(0) => "Erased.".into(),
-                    Some(_) => "Cancelled.".into(),
+                    Some(_) => "Canceled.".into(),
                     None => "Closed.".into(),
                 };
                 cx.invalidate();

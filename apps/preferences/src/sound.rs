@@ -355,7 +355,7 @@ fn voice_section(ui: &mut Ui, st: &mut State, devices: &Devices) {
 
 /// A boost, as its menu says it.
 fn boost_label(db: f32) -> String {
-    if db <= 0.0 { "None".into() } else { format!("+{db:.0} dB") }
+    if db <= 0.0 { olo_kit::words::tr("None").into() } else { format!("+{db:.0} dB") }
 }
 
 /// How loud the microphone's voice comes in, and what its boost does
@@ -392,7 +392,7 @@ fn voice_note(state: &voice::State, settings: &voice::Settings, devices: &Device
     let echo = if !settings.echo_cancellation {
         ""
     } else if state.echo_cancelling {
-        ", echo cancelled"
+        ", echo canceled"
     } else if devices.default_device(Kind::Output).is_some_and(|o| o.private) {
         ", no echo with headphones"
     } else {
@@ -531,7 +531,8 @@ fn section(ui: &mut Ui, st: &mut State, devices: &Devices, kind: Kind) {
             crate::form::again_once_let_go(cx);
             cx.notify();
         });
-        ui.add(Slider::new(format!("volume-{title}"), level, 0.0..=1.0).step(0.01).label(label).value_text(format!("{:.0}%", level * 100.0)).enabled(!dev.volume.muted).on_change(on));
+        let reading = olo_kit_base::numbers::percent(f64::from(level * 100.0), 0);
+        ui.add(Slider::new(format!("volume-{title}"), level, 0.0..=1.0).step(0.01).label(label).value_text(reading).enabled(!dev.volume.muted).on_change(on));
         let name = dev.name.clone();
         // (An id of its own: the output's and the input's Mute, one id,
         // lost their clicks.)
@@ -562,6 +563,34 @@ fn play_startup(chime: olo_protocol::StartupChime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_volume_sliders_use_the_panels_percent_spacing() {
+        use olo_kit::{WindowOptions, lint};
+
+        let home = tempfile::tempdir().unwrap();
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_LANGUAGE", "de");
+            child.env("OLO_DATA", olo_xdg::data_dirs().iter().find(|d| d.join("words/de.txt").is_file()).expect("the German catalog"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = panel::Panel::Sound;
+        let (w, h) = PanelView::design(panel);
+        let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+        let window = olo_kit::open_window(options, move |cx| PanelView::new(panel, Default::default(), cx));
+        let nodes = lint::drawn(&window, |cx| cx.agent_nodes());
+        let levels: Vec<_> = nodes.iter().filter(|n| n.role == "Slider").filter_map(|n| n.value.as_ref().map(SharedString::as_str)).collect();
+        crate::lint::click(&window, "Tab", "Voice");
+        let voice = lint::drawn(&window, |cx| cx.agent_nodes());
+        window.close();
+        let boost = voice.iter().find(|n| n.role == "ComboBox" && n.name.as_ref().is_some_and(|s| s.as_str() == "Mikrofonverstärkung")).and_then(|n| n.value.as_ref().map(SharedString::as_str));
+        assert_eq!((levels.as_slice(), boost), (["40\u{a0}%", "80\u{a0}%"].as_slice(), Some("Keine")));
+    }
 
     /// The boost's note: what to do to measure, what the boost suggested
     /// does, and nothing to do once it's right.

@@ -183,6 +183,10 @@ const IDLE_ASK_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
 const JUST_WOKEN: std::time::Duration = std::time::Duration::from_secs(8);
 
 pub fn nvidia_now(device: &Path, bus: &str) -> Option<NvidiaNow> {
+    nvidia_now_in(Path::new("/sys"), device, bus, ask_nvidia)
+}
+
+fn nvidia_now_in(sys: &Path, device: &Path, bus: &str, ask: impl FnOnce(&str) -> Option<Readings>) -> Option<NvidiaNow> {
     use std::{collections::HashMap, sync::Mutex, time::Instant};
     static LAST: Mutex<Option<HashMap<String, (Instant, NvidiaNow)>>> = Mutex::new(None);
     static SLEPT: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
@@ -192,15 +196,12 @@ pub fn nvidia_now(device: &Path, bus: &str) -> Option<NvidiaNow> {
     let status = read(device.join("power/runtime_status"));
     if status.trim() == "suspended" {
         slept.insert(bus.to_owned(), Instant::now());
-        return None;
     }
     // (Only one that says it's awake is asked: not one that stopped
     // answering, nor one going to sleep or waking, nor one whose state
     // can't be read, nor any while its driver is being unloaded:
     // `askable`.)
-    if status.trim() != "active" || unloading(Path::new("/sys")) {
-        return None;
-    }
+    let active = status.trim() == "active" && !unloading(sys);
     // Just woken: something has begun to use it, and what it does shows
     // a moment after it wakes. Asked each time for a while, though it
     // says it's idle (a recording begun on a sleeping card read as
@@ -210,14 +211,23 @@ pub fn nvidia_now(device: &Path, bus: &str) -> Option<NvidiaNow> {
     let last = last.get_or_insert_with(HashMap::new);
     // Idle when last asked: what it said then, until it's time to ask
     // again (it may well be asleep by then).
-    if !just_woken
+    if active
+        && !just_woken
         && let Some((at, was)) = last.get(bus)
         && was.total() < 1.0
         && at.elapsed() < IDLE_ASK_EVERY
     {
         return Some(NvidiaNow { ..*was });
     }
-    let now = ask_nvidia(bus)?;
+    let readings = if active { ask(bus) } else { None };
+    let Some(now) = readings.and_then(Readings::sample) else {
+        // A failed sample ends both the idle period and any reason
+        // to query the card again for its list of processes.
+        if last.remove(bus).is_some() {
+            NVIDIA_BUSY.lock().unwrap_or_else(|e| e.into_inner()).remove(bus);
+        }
+        return None;
+    };
     NVIDIA_BUSY.lock().unwrap_or_else(|e| e.into_inner()).insert(bus.to_owned(), now.total() >= 1.0);
     last.insert(bus.to_owned(), (Instant::now(), NvidiaNow { ..now }));
     Some(now)
@@ -231,19 +241,50 @@ pub fn nvidia_busy(bus: &str) -> bool {
 
 static NVIDIA_BUSY: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, bool>>> = std::sync::LazyLock::new(Default::default);
 
-fn ask_nvidia(bus: &str) -> Option<NvidiaNow> {
+/// A device handle can outlive the card's ability to answer individual queries.
+#[derive(Default, PartialEq)]
+struct Readings {
+    busy: Option<f64>,
+    encode: Option<f64>,
+    decode: Option<f64>,
+    memory: Option<(u64, u64)>,
+    watts: Option<f64>,
+    celsius: Option<f64>,
+    mhz: Option<f64>,
+}
+
+impl Readings {
+    fn sample(self) -> Option<NvidiaNow> {
+        // A single real zero counts. Some drivers lack individual counters.
+        if self == Self::default() {
+            return None;
+        }
+        let (memory_used, memory_total) = self.memory.unwrap_or_default();
+        Some(NvidiaNow {
+            busy: self.busy.unwrap_or_default(),
+            encode: self.encode.unwrap_or_default(),
+            decode: self.decode.unwrap_or_default(),
+            memory_used,
+            memory_total,
+            watts: self.watts.unwrap_or_default(),
+            celsius: self.celsius.unwrap_or_default(),
+            mhz: self.mhz.unwrap_or_default(),
+        })
+    }
+}
+
+fn ask_nvidia(bus: &str) -> Option<Readings> {
     use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
     let d = nvml()?.device_by_pci_bus_id(bus).ok()?;
-    let memory = d.memory_info().ok();
-    Some(NvidiaNow {
-        busy: d.utilization_rates().map_or(0.0, |u| u.gpu as f64),
-        encode: d.encoder_utilization().map_or(0.0, |u| u.utilization as f64),
-        decode: d.decoder_utilization().map_or(0.0, |u| u.utilization as f64),
-        memory_used: memory.as_ref().map_or(0, |m| m.used),
-        memory_total: memory.as_ref().map_or(0, |m| m.total),
-        watts: d.power_usage().map_or(0.0, |mw| mw as f64 / 1000.0),
-        celsius: d.temperature(TemperatureSensor::Gpu).map_or(0.0, |c| c as f64),
-        mhz: d.clock_info(Clock::Graphics).map_or(0.0, |c| c as f64),
+    let memory = d.memory_info().ok().map(|m| (m.used, m.total));
+    Some(Readings {
+        busy: d.utilization_rates().ok().map(|u| u.gpu as f64),
+        encode: d.encoder_utilization().ok().map(|u| u.utilization as f64),
+        decode: d.decoder_utilization().ok().map(|u| u.utilization as f64),
+        memory,
+        watts: d.power_usage().ok().map(|mw| mw as f64 / 1000.0),
+        celsius: d.temperature(TemperatureSensor::Gpu).ok().map(|c| c as f64),
+        mhz: d.clock_info(Clock::Graphics).ok().map(|c| c as f64),
     })
 }
 
@@ -304,34 +345,57 @@ mod tests {
         assert_eq!(recording.total(), 38.0);
     }
 
-    /// A card whose power management failed is told from one asleep
-    /// and one awake, and isn't asked: `nvidia_now` says nothing of it
-    /// (before NVIDIA's library is touched: a made-up card has none).
+    #[test]
+    fn failed_nvidia_queries_do_not_count_as_an_idle_card() {
+        use super::{Readings, nvidia_busy, nvidia_now_in};
+
+        let sys = crate::test_dir::new("gpu-readings-");
+        let bus = "00000000:fe:1f.6";
+        let device = sys.path().join(bus);
+        std::fs::create_dir_all(device.join("power")).unwrap();
+        std::fs::write(device.join("power/runtime_status"), "active\n").unwrap();
+        let read = |values| nvidia_now_in(sys.path(), &device, bus, |_| Some(values));
+        let encoding = read(Readings { encode: Some(54.0), ..Default::default() }).unwrap();
+        assert_eq!(encoding.total(), 54.0);
+        assert!(nvidia_busy(bus));
+        assert!(read(Readings::default()).is_none(), "no driver query succeeded");
+        assert!(!nvidia_busy(bus));
+        let idle = read(Readings { busy: Some(0.0), ..Default::default() }).unwrap();
+        assert_eq!(idle.total(), 0.0);
+        assert_eq!(nvidia_now_in(sys.path(), &device, bus, |_| panic!("an idle card should be left alone")).unwrap().total(), 0.0);
+        std::fs::write(device.join("power/runtime_status"), "error\n").unwrap();
+        assert!(nvidia_now_in(sys.path(), &device, bus, |_| panic!("a failed card should be left alone")).is_none());
+        std::fs::write(device.join("power/runtime_status"), "active\n").unwrap();
+        let resumed = read(Readings { decode: Some(32.0), memory: Some((256, 1024)), ..Default::default() }).unwrap();
+        assert_eq!((resumed.total(), resumed.memory_used, resumed.memory_total), (32.0, 256, 1024));
+        assert!(nvidia_now_in(sys.path(), &device, bus, |_| None).is_none());
+        assert!(!nvidia_busy(bus));
+    }
+
+    /// A failed, sleeping or unloading driver must never receive a query.
     #[test]
     fn a_card_whose_power_management_failed_isnt_asked() {
         let scratch = crate::test_dir::new("gpu-failed-");
         let dir = scratch.path();
         std::fs::create_dir_all(dir.join("power")).unwrap();
         let status = dir.join("power/runtime_status");
+        let sys = dir.join("sys");
+        let no_query = || super::nvidia_now_in(&sys, dir, "00000000:ff:1f.7", |_| panic!("queried an unavailable driver"));
         for (said, asleep, failed) in [("active", false, false), ("suspended", true, false), ("error", false, true), ("suspending", false, false), ("resuming", false, false)] {
             std::fs::write(&status, format!("{said}\n")).unwrap();
             assert_eq!((super::asleep(dir), super::failed(dir)), (asleep, failed), "{said}");
-            // (Only "active" is asked; a made-up card has no library to
-            // ask, so none of these may get as far as asking.)
             if said != "active" {
-                assert!(super::nvidia_now(dir, "00000000:ff:1f.7").is_none(), "{said}");
+                assert!(no_query().is_none(), "{said}");
             }
         }
         // Its status unreadable: not asked.
         std::fs::remove_file(&status).unwrap();
-        assert!(super::nvidia_now(dir, "00000000:ff:1f.7").is_none());
+        assert!(no_query().is_none());
         // A module of NVIDIA's on its way out, in a made-up /sys.
-        let sys = dir.join("sys");
+        std::fs::write(&status, "active\n").unwrap();
         std::fs::create_dir_all(sys.join("module/nvidia_uvm")).unwrap();
-        std::fs::write(sys.join("module/nvidia_uvm/initstate"), "live\n").unwrap();
-        assert!(!super::unloading(&sys));
         std::fs::write(sys.join("module/nvidia_uvm/initstate"), "going\n").unwrap();
-        assert!(super::unloading(&sys));
+        assert!(no_query().is_none());
     }
 
     /// This computer's GPUs (`cargo test -- --ignored`).
@@ -362,7 +426,7 @@ mod tests {
             // (Asked every time, as `nvidia_now` asks a busy card: it
             // leaves an idle one alone for twenty seconds, which here
             // would be the whole watch.)
-            match Some(()).filter(|()| !super::asleep(&g.device)).and_then(|()| super::ask_nvidia(&bus)) {
+            match Some(()).filter(|()| super::askable(&g.device)).and_then(|()| super::ask_nvidia(&bus)?.sample()) {
                 Some(n) => eprintln!("graphics {:3.0}%  encoder {:3.0}%  decoder {:3.0}%  as busy as {:3.0}%  ({:.0} W)", n.busy, n.encode, n.decode, n.total(), n.watts),
                 None => eprintln!("asleep (or its library doesn't answer)"),
             }

@@ -571,6 +571,9 @@ Elk bedieningselement, menuonderdeel en venster krijgt een letter, net als de De
 A little room
 Weinig ruimte
 
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+De aanmeldserver geeft elke gebruiker een Rex-server die onder het eigen account draait. Voor de installatie zijn rootrechten nodig.
+
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 U kunt met de infraroodcamera in plaats van uw wachtwoord sudo in Terminal, beheerdersverzoeken en Passwords goedkeuren en het scherm ontgrendelen. Alleen infrarood telt, dus een foto op een scherm werkt niet.
 
@@ -661,6 +664,9 @@ Een poort wordt doorgestuurd vanaf een andere host dan deze computer, via een se
 A process needs at least one core.
 Een proces heeft minstens één kern nodig.
 
+A program from a closed tab is still running.
+Een programma van een gesloten tabblad draait nog.
+
 A program is given your words alone: files go with a message to an agent.
 Een programma krijgt alleen uw woorden: bestanden gaan mee met een bericht aan een agent.
 
@@ -669,6 +675,15 @@ Een programma dat om meer vraagt, mag er zoveel hebben als de eigen instellingen
 
 A project needs a folder on the host.
 Een project heeft een map op de host nodig.
+
+A project needs a name.
+Een project heeft een naam nodig.
+
+A project’s name can’t hold a control character.
+Een projectnaam mag geen besturingstekens bevatten.
+
+A project’s name is at most {} letters.
+Een projectnaam mag maximaal {} tekens bevatten.
 
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 Er is al een opname bezig.\n\nOlo maakt één opname tegelijk. Om een andere te starten, opent u eerst het menu Opnemen… en kiest u Opname stoppen.
@@ -1041,6 +1056,9 @@ Aan de Kluis toevoegen
 Add to the Vault…
 Aan de kluis toevoegen…
 
+Add {} to the rex group
+{} toevoegen aan de groep rex
+
 Add “{}” to Favorites
 ‘{}’ aan favorieten toevoegen
 
@@ -1116,10 +1134,10 @@ Na
 After BeOS: glossy, bright and friendly.
 Naar BeOS: glanzend, helder en vriendelijk.
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 Naar BeOS: glanzend, helder en vriendelijk. Overdag luchtgrijs, ’s nachts oceaanblauw.
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 Naar Mac OS 9: zwarte contouren en lila grijstinten.
 
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
@@ -1142,7 +1160,7 @@ After {n} seconds
 one: Na {n} seconde
 other: Na {n} seconden
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 Daarna wordt {} gestopt; de bestanden blijven waar ze zijn.
 
 Again
@@ -1174,6 +1192,9 @@ Logboeken van agentschermen
 
 Agent Screen “{}” is waiting for a code
 Agentscherm ‘{}’ wacht op een code
+
+Agent Screens Control menu
+Bediening
 
 Agent Screens
 Agentschermen
@@ -1442,8 +1463,14 @@ Allow {} to move “{}” from {} to {}?
 Allow {} to move “{}” to the Archive?
 {} toestaan ‘{}’ naar het archief te verplaatsen?
 
+Allow {} to sign in
+{} toestaan zich aan te melden
+
 Allow {} to sign in to your hosts with your SSH keys?
 Mag {} zich met uw SSH-sleutels aanmelden op uw hosts?
+
+Allow {}’s programs to keep running
+Programma’s van {} laten doordraaien
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Mag ‘{}’ {}{} gebruiken? Met Altijd geeft u bij elk verzoek toegang, totdat u dit intrekt via Bestand ▸ Toegestane apps….
@@ -1486,6 +1513,12 @@ Ook voor subagenten onder toezicht van een minder
 
 Also from the Deskbar: click the cup.
 Ook via de Deskbar: klik op het kopje.
+
+Also give Brush to the {} accounts already on {}
+Brush ook instellen voor de {} bestaande accounts op {}
+
+Also give Brush to {}, the account already on {}
+Brush ook instellen voor het bestaande account {} op {}
 
 Also here: {}
 Ook hier: {}
@@ -1743,10 +1776,10 @@ Een ander programma gebruikt {}.
 Another program set the fans’ curves
 Een ander programma heeft de ventilatorcurves ingesteld
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 De foto van een ander programma is geannuleerd omdat het venster van Camera niet in zicht was.
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 De video van een ander programma is geannuleerd omdat het venster van Camera niet in zicht was.
 
 Another skill of this name is there
@@ -2062,7 +2095,7 @@ Schikken
 Arrived out of order
 In verkeerde volgorde ontvangen
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 Zoals de pictogrammen van BeOS R5: platte vlakken in 8-bitskleuren met zwarte contouren.
 
 As Board
@@ -2245,6 +2278,9 @@ De host wordt gevraagd…
 Asking whether {} can use sudo
 Nagaan of {} sudo kan gebruiken
 
+Asking {} about its backup service…
+Back-updienst van {} opvragen…
+
 Asking {} for its mail settings…
 {} vragen om zijn mailinstellingen…
 
@@ -2320,7 +2356,7 @@ Aan het begin
 At the time it's due
 Op de vervaltijd
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 Bij deze pixeldichtheid lijnt hinting de letterstreken en de basislijn uit op hele pixels. Zo blijft de tekst scherp en zonder kleurranden.
 
 At {}
@@ -2332,7 +2368,7 @@ Bij {} pixels per inch worden de rode, groene en blauwe stroken van elke pixel a
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 Bij {} pixels per inch zijn afzonderlijke pixels te klein om te zien. Tekst wordt precies getekend zoals ontworpen, net als op Retina-schermen onder macOS.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 Bij {} pixels per inch lijnt hinting de letterstreken en de basislijn uit op hele pixels. Zo blijft de tekst scherp en zonder kleurranden.
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2341,7 +2377,7 @@ Bij {} pixels per inch lijnt hinting de letterstreken en de basislijn uit op hel
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 Bij {} pixels per inch lijnt hinting de letterstreken en de basislijn uit op hele pixels. De pixels hebben geen kleurstroken om apart te tekenen.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 Bij {} pixels per inch lijnt hinting de letterstreken en de basislijn uit op hele pixels. De volgorde van de kleurstroken is onbekend, dus worden ze niet apart getekend.
 
 At {}. Give it the code from {}?
@@ -2684,6 +2720,12 @@ other: {n} wachtwoorden en aanmeldingen
 one: Na het opslaan van de instellingen is {n} bestand aangemaakt. De eerdere reservekopie kan de vorige inhoud ervan niet herstellen.
 other: Na het opslaan van de instellingen zijn {n} bestanden aangemaakt. De eerdere reservekopie kan de vorige inhoud ervan niet herstellen.
 
+Backup Service Stopped
+Back-updienst gestopt
+
+Backup Service Update Required
+Update van de back-updienst vereist
+
 Backup didn’t finish
 Back-up onvolledig
 
@@ -2816,10 +2858,10 @@ Bluetooth kon niet worden in- of uitgeschakeld.
 Bluetooth couldn’t open the phone’s messages ({}).
 Bluetooth kon de berichten van de telefoon niet openen ({}).
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Bluetoothapparaten en Touch ID-vingerafdrukken horen bij elke computer afzonderlijk. Koppel de apparaten en registreer de afdrukken hier opnieuw.
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Bluetoothapparaten, wifinetwerken en Touch ID-vingerafdrukken horen bij elke computer afzonderlijk. Koppel de apparaten, verbind met de netwerken en registreer de afdrukken hier opnieuw.
 
 Bluetooth is off.
@@ -3178,13 +3220,13 @@ Cancel {n} jobs?
 one: {n} job annuleren?
 other: {n} jobs annuleren?
 
-Cancelled
+Canceled
 Geannuleerd
 
-Cancelled the job {}.
+Canceled the job {}.
 Job {} geannuleerd.
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 one: {n} job geannuleerd.
 other: {n} jobs geannuleerd.
 
@@ -3214,6 +3256,9 @@ Kan {} niet naar {} verplaatsen
 
 Can’t reach {}
 Kan {} niet bereiken
+
+Can’t run
+Kan niet starten
 
 Can’t sign in
 Kan niet inloggen
@@ -3449,6 +3494,9 @@ Programma’s, diensten, apparaten en Olo-instellingen worden gecontroleerd.
 Checking sudo on {}…
 sudo op {} controleren…
 
+Checking the agent list…
+Agentenlijst controleren…
+
 Checking the backup
 Back-up controleren
 
@@ -3484,6 +3532,9 @@ Alles kiezen
 
 Choose Another Folder…
 Andere map kiezen…
+
+Choose Another Host…
+Andere host kiezen…
 
 Choose Conversation…
 Gesprek kiezen…
@@ -3982,6 +4033,21 @@ Alles samenvouwen
 Collapse All Pins
 Alle pins samenvouwen
 
+Collapse Screens
+Schermen samenvouwen
+
+Collapse Subagents
+Subagenten samenvouwen
+
+Collapse screens
+Schermen samenvouwen
+
+Collapse subagents
+Subagenten samenvouwen
+
+Collapse {}
+{} samenvouwen
+
 Collection:
 Verzameling:
 
@@ -4003,16 +4069,13 @@ Kleuren
 Colors in:
 Kleuren in:
 
-Colour
-Kleur
-
-Colour:
+Color:
 Kleur:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 Kleur geeft het gebruik aan: groen is ongebruikt, rood is vol.
 
-Colours:
+Colors:
 Kleuren:
 
 Column View
@@ -4171,6 +4234,12 @@ Externe host verbinden…
 Connect a camera, and it shows here.
 Sluit een camera aan, dan verschijnt hij hier.
 
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+Maak verbinding met uw eigen account. Rex vraagt alleen om rootrechten om de server in te stellen.
+
+Connect as your own account, not as root.
+Maak verbinding met uw eigen account in plaats van root.
+
 Connect automatically when you put them in near this computer
 Verbinden bij indoen in de buurt van deze computer
 
@@ -4206,6 +4275,12 @@ Maak verbinding met een host voordat je je bij een provider aanmeldt.
 
 Connect to this host to see its files.
 Maak verbinding met deze host om de bestanden te zien.
+
+Connect to {} to see how it is set.
+Maak verbinding met {} om de instellingen te bekijken.
+
+Connect to {} to set up or manage its backups.
+Maak verbinding met {} om de back-ups in te stellen of te beheren.
 
 Connect when Olo Rex Client starts
 Verbinden wanneer Olo Rex Client start
@@ -5384,7 +5459,7 @@ Bureaublad (Voorkeuren)
 Desktop Background
 Bureaubladachtergrond
 
-Desktop Colour
+Desktop Color
 Bureaubladkleur
 
 Destination
@@ -5475,7 +5550,10 @@ Autorisatiecode uitwisselen met {}…
 Existing {} account was left untouched.
 Het huidige account voor {} is ongewijzigd.
 
-Sign-in cancelled. Existing {} account unchanged.
+A new sign-in replaced this one.
+Een nieuwe aanmelding heeft deze vervangen.
+
+Sign-in canceled. Existing {} account unchanged.
 Aanmelding geannuleerd. Het huidige account voor {} is ongewijzigd.
 
 {} sign-in timed out after 10 minutes.
@@ -5501,6 +5579,12 @@ Antigravity vraagt welk abonnement u voor dit Google-account wilt gebruiken. U k
 
 The host couldn’t start sign-in. Try again in a moment.
 De host kon de aanmelding niet starten. Probeer het over een ogenblik opnieuw.
+
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+Deze installatie van Rex is voor Linux. De computer draait op een ander systeem. Raadpleeg de documentatie van Rex.
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+Deze installatie van Rex is voor Linux. De computer draait op {}. Raadpleeg de documentatie van Rex voor dat systeem.
 
 This sign-in is no longer available. Start a new sign-in.
 Deze aanmelding is niet meer beschikbaar. Meld u opnieuw aan.
@@ -5540,6 +5624,9 @@ De host kon het aanmeldbestand van {} niet controleren. Meld u opnieuw aan.
 
 Direct sign-in
 Directe aanmelding
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+Directe back-ups vereisen SSH. Olo bereikt {} op een andere manier.
 
 Direct host sign-in ({})
 Directe aanmelding op de host ({})
@@ -6449,6 +6536,12 @@ Stemvolume gelijkmatig maken
 Even With the Lid Closed
 Ook met gesloten deksel
 
+Even after {} logs out, which {} couldn’t allow alone here.
+De programma’s blijven draaien nadat {} zich afmeldt. Het account {} kon hier zelf geen toestemming voor geven.
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+De programma’s blijven draaien nadat {} zich afmeldt. Op deze computer ontbreekt polkit, dus het account {} kan hier zelf geen toestemming voor geven.
+
 Even out the tiles
 Tegels gelijk maken
 
@@ -6550,6 +6643,9 @@ Elk programma dat Olo Agent Armada start, heeft ~/tmp als tijdelijke map (TMPDIR
 
 Every regular account
 Elk regulier account
+
+Every session open on the shared server ends.
+Alle open sessies op de gedeelde server worden beëindigd.
 
 Every step ran, and it still needs: {}.
 Alle stappen zijn uitgevoerd, maar dit ontbreekt nog: {}.
@@ -6659,6 +6755,21 @@ Alles uitvouwen
 Expand All Pins
 Alle pins uitvouwen
 
+Expand Screens
+Schermen uitvouwen
+
+Expand Subagents
+Subagenten uitvouwen
+
+Expand screens
+Schermen uitvouwen
+
+Expand subagents
+Subagenten uitvouwen
+
+Expand {}
+{} uitvouwen
+
 Export
 Exporteren
 
@@ -6674,7 +6785,7 @@ Video exporteren
 Export Video…
 Video exporteren…
 
-Export cancelled.
+Export canceled.
 Export geannuleerd.
 
 Exporting… {}%
@@ -6848,10 +6959,10 @@ Fastmail heeft het adres en het appwachtwoord geweigerd: {}
 Favorites
 Favorieten
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 De app vooraan voorrang geven na elke toets en klik
 
-Favoured
+Favored
 Met voorrang
 
 Feb
@@ -6965,7 +7076,7 @@ Invullen
 Fill Password…
 Wachtwoord invullen…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 Het gekozen tabblad vullen met de kleur van zijn groep
 
 Filter
@@ -7301,6 +7412,9 @@ Voor {}.
 For:
 Voor:
 
+Force Close Tab
+Tabblad geforceerd sluiten
+
 Force End
 Geforceerd beëindigen
 
@@ -7607,6 +7721,9 @@ Geef de kluis een eigen account om bestanden met wachtwoorden en sleutels te bes
 Give the item a title.
 Geef het item een titel.
 
+Give the rex account a shell
+Het account rex een shell geven
+
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 Geef uw SSH-sleutels en klembord alleen aan\neen host die u net zo vertrouwt als deze computer.
 
@@ -7898,6 +8015,9 @@ Antwoordt al ruim {} minuten niet
 Hasn’t answered for {} seconds
 Antwoordt al {} seconden niet
 
+Have {}’s Rex server start by itself
+Rex-server van {} automatisch starten
+
 Header & Footer…
 Kop- en voettekst…
 
@@ -8150,7 +8270,7 @@ Huidige snelheid
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 Het microfoonvolume wordt gemeten terwijl u belt of via Uitproberen.
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 Hoeveel er vandaag af moeten, en de eerste daarvan, eerst wat te laat is, elk in de kleur van zijn lijst.
 
 How the host knew them isn’t kept with this
@@ -8295,6 +8415,9 @@ Komen de nummers overeen, bevestig dan hier en op de telefoon.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Registreert het touchpad niets, dan raakt uw mouw het niet. Druk op de spatiebalk om dit over te slaan.
 
+If the machine loses power, up to a minute of what was just written can be lost.
+Bij stroomuitval kunnen gegevens verloren gaan die in de laatste minuut zijn geschreven.
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 Als je wacht, wordt Agentschermen automatisch bijgewerkt zodra de schermen zijn gestopt.
 
@@ -8371,7 +8494,7 @@ Importing {} of {}…
 Import…
 Importeren…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 In een gedempte tint, zodat het gekozen tabblad opvalt bij donkere kleuren. Een tabblad zonder groep houdt de kleuren van de terminal.
 
 In Downloads ▸ Rex ▸ {}.
@@ -8442,6 +8565,12 @@ In het kladblok
 
 In the Tray
 In het systeemvak
+
+The archive is damaged or isn’t in the expected format. {}
+Het archief is beschadigd of heeft een andere indeling dan verwacht. {}
+
+Olo can’t read this archive.
+Olo kan dit archief niet lezen.
 
 In the archive
 In het archief
@@ -8564,7 +8693,7 @@ Indexbestand (Btrfs)
 Info and Above
 Info en hoger
 
-Ink Colour
+Ink Color
 Inktkleur
 
 Input
@@ -8623,6 +8752,12 @@ Olo’s bridge installeren
 
 Install Olo’s Skill for Agents
 Olo’s skill voor agents installeren
+
+Install Rex for your account
+Rex voor uw account installeren
+
+Install Rex’s package
+Het Rex-pakket installeren
 
 Install Skills
 Skills installeren
@@ -8722,6 +8857,9 @@ Installeert Olo’s hosthulpprogramma voor {} in ~/.local/share/olo/rex-link als
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Installeert Olo’s hosthulpprogramma in ~/.local/share/olo/rex-link als {} (gecontroleerd met SHA-256).
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+Installeert voor nieuwe accounts een snelle aanmeldshell die werkt met bash.
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 Installeert de systemd-dienst (KillMode=process, hot-upgrade via SIGURG), start hem en wacht tot de daemon antwoordt.
@@ -8900,14 +9038,23 @@ De trainingsgegevens moeten minstens drie aanrakingen met de handpalm en drie me
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 Speelt op een kwart van het maximale volume, behalve als het geluid is gedempt.
 
+It reads its accounts again.
+De server leest de accounts opnieuw in.
+
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 Deze versie vervangt {}. Olo downloadt de versie (ongeveer {} MB), installeert deze en herstart ter plekke. Uw instellingen blijven bewaard; nieuwere wijzigingen verdwijnen tot u weer upgradet.
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Rex herkent deze Linux-distributie niet. Rex stelt zichzelf in op Ubuntu en Fedora. De documentatie van Rex beschrijft de handmatige installatie op andere systemen.
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 Het draait de Rex-server van deze computer. Open het om uw andere apparaten toegang te geven tot deze sessies.
 
 It runs with no terminal: nothing reads what is typed.
 Hij draait zonder terminal: niets leest wat er getypt wordt.
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Op die computer draait {}. Rex stelt zichzelf in op Ubuntu en Fedora. De documentatie van Rex beschrijft de handmatige installatie op andere systemen.
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 Hij stuurt {}. Camera leest MJPEG, YUYV en NV12.
@@ -8920,6 +9067,12 @@ Hij staat nu in de kolommen.
 
 It starts when {} starts.
 Start automatisch mee met {}.
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+De server start bij het opstarten van de computer of bij de eerste verbinding van Rex en blijft draaien nadat {} zich afmeldt.
+
+It starts with the machine, or when Rex first connects.
+De server start bij het opstarten van de computer of zodra Rex voor het eerst verbinding maakt.
 
 It stopped before it was done.
 Het is gestopt voordat het klaar was.
@@ -9133,6 +9286,12 @@ Niet bezorgd: {} is een opdracht en neemt geen berichten aan
 
 Not saved: choose which “{}” to keep.
 Niet opgeslagen: kies welke ‘{}’ u wilt behouden.
+
+A hidden copy may remain at “{}”.
+Mogelijk staat er nog een verborgen kopie op ‘{}’.
+
+Not shown. Agents can’t sign in through SSH with it.
+Niet getoond. Agents kunnen er niet via SSH mee inloggen.
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 Niet getoond. Agents kunnen er via SSH mee inloggen zodra deze is gedeeld.
@@ -9399,6 +9558,9 @@ Alleen aangetikt:
 That camera isn’t connected.
 Die camera is niet aangesloten.
 
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+Op die computer ontbreken curl en wget. Installeer daar eerst een van beide om het installatieprogramma van Rex te downloaden.
+
 That message is archived, or the host no longer has it.
 Dat bericht is gearchiveerd, of de host heeft het niet meer.
 
@@ -9522,6 +9684,9 @@ Kluisdetails
 Video
 Video
 
+Remove the other copy of Rex
+De andere kopie van Rex verwijderen
+
 Remove the partial files from {n} interrupted downloads.
 one: Wat {n} onderbroken download achterliet, wordt verwijderd.
 other: Wat {n} onderbroken downloads achterlieten, wordt verwijderd.
@@ -9546,6 +9711,9 @@ Schrijf een reactie…
 
 Your account can’t read {}.
 Uw account kan {} niet lezen.
+
+Your own Rex server there, as your account. No root needed.
+Uw eigen Rex-server draait daar onder uw account. U hebt geen rootrechten nodig.
 
 another app was in use
 een andere app was in gebruik
@@ -9748,6 +9916,12 @@ Deze pakketten hebben iets nodig dat niet te vinden is: {}. De rest kan zonder z
 
 Don’t Update
 Niet bijwerken
+
+Update once the running screens below are stopped.
+Stop de actieve schermen hieronder voordat u de update uitvoert.
+
+Update once they are stopped.
+Voer de update uit nadat ze zijn gestopt.
 
 Update the Rest
 De rest bijwerken
@@ -9976,7 +10150,7 @@ De geselecteerde jobs waren al beëindigd.
 The job had already ended.
 De job was al beëindigd.
 
-Job {} was cancelled
+Job {} was canceled
 Job {} geannuleerd
 
 Jobs
@@ -10159,6 +10333,9 @@ Voorkomt dat achtergrondwerk vertraagt wat u gebruikt.
 Keeps other apps’ passwords, unlocked as you log in.
 Bewaart wachtwoorden van andere apps en wordt bij het aanmelden ontgrendeld.
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+Bewaart tijdelijke bestanden op schijf als /tmp in het geheugen staat.
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 Houdt de leeslatentie begrensd als zware synchrone schrijfacties of discards een NVMe-schijf overspoelen, terwijl de Linux-standaard ‘none’ alleen terugschrijven op de achtergrond afremt (queue/scheduler).
 
@@ -10270,10 +10447,10 @@ Toetsen en typen
 Key’s PIN:
 Pincode van de sleutel:
 
-Kilometres
+Kilometers
 Kilometer
 
-Kilometres an Hour
+Kilometers an Hour
 Kilometer per uur
 
 Kind
@@ -10546,6 +10723,9 @@ other: {} heeft {n} antwoorden gestuurd
 {}, can’t be changed
 {}, niet te wijzigen
 
+{}, {} after Rex restarts
+{}, {} na herstart van Rex
+
 {}: keyboards there use {} too.
 {}: toetsenborden daar gebruiken ook {}.
 
@@ -10576,11 +10756,17 @@ Olo is ingesteld op Engels (VS).
 Keep English (US)
 Engels (VS) behouden
 
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+De back-updienst van {} komt uit een oudere versie van Olo. Werk de dienst bij om hier back-ups te beheren. Alle instellingen en back-ups blijven behouden.
+
 {}’s replies show here.
 Antwoorden van {} verschijnen hier.
 
 “Release keyboard capture” always needs keys. It still has {}.
 ‘Toetsenbord vrijgeven’ heeft altijd toetsen nodig. Het blijft {}.
+
+“{}” is still open on the host.
+“{}” staat nog open op de host.
 
 “{}” uses these keys on this layout.
 “{}” gebruikt deze toetsen bij deze indeling.
@@ -10732,11 +10918,17 @@ Let {} run containers
 Let {} use Token Manager?
 {} de Token Manager laten gebruiken?
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+Staat meer tabbladen, panelen en sessies toe. Rex staat standaard 64 tabbladen toe.
+
 Lets a build’s many small writes reach the disk together.
 Bundelt veel kleine schrijfbewerkingen van builds richting de schijf.
 
 Lets agents there use your accounts, even with this computer off.
 Laat agents daar uw accounts gebruiken, ook als deze computer uit staat.
+
+Lets builds and agents open many files and start many tasks at once.
+Laat builds en agents veel bestanden openen en veel taken tegelijk starten.
 
 Lets coding agents title their Terminal tab.
 Laat programmeeragents hun Terminal-tabblad een titel geven.
@@ -11454,6 +11646,9 @@ Medisch dossier
 Medium
 Gemiddeld
 
+Members of the rex group may use the shared server.
+Leden van de groep rex mogen de gedeelde server gebruiken.
+
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 Leden van de groep rex gebruiken de gedeelde server, waarop elke terminal draait onder het account rex. Wijzigingen gelden vanaf de volgende aanmelding.
 
@@ -11532,10 +11727,10 @@ Bericht…
 Meter
 Meter
 
-Metres
+Meters
 Meter
 
-Metres a Second
+Meters a Second
 Meter per seconde
 
 Mice
@@ -11556,7 +11751,7 @@ Mijlen
 Miles an Hour
 Mijl per uur
 
-Millimetres
+Millimeters
 Millimeter
 
 Mini Icon View
@@ -11997,6 +12192,9 @@ Naam of inhoud
 Name or text
 Naam of tekst
 
+Name the account to connect as: ssh://you@host
+Geef het account voor de verbinding op, zoals in ssh://you@host
+
 Name, vault, username or address
 Naam, kluis, gebruikersnaam of adres
 
@@ -12182,6 +12380,37 @@ Nieuwe aanmeldlink
 
 New Signature…
 Nieuwe handtekening…
+
+Close {}
+{} sluiten
+
+Child tabs of {} ({})
+Subtabbladen van {} ({})
+
+Group {}
+Groep {}
+
+Tab Width
+Tabbladbreedte
+
+Scroll Bar
+Schuifbalk
+
+Scroll Up
+Omhoog scrollen
+
+Scroll Down
+Omlaag scrollen
+
+Scroll Left
+Naar links scrollen
+
+Scroll Right
+Naar rechts scrollen
+
+{n} child tabs
+one: {n} subtabblad
+other: {n} subtabbladen
 
 New Tab
 Nieuw tabblad
@@ -12786,6 +13015,9 @@ Nee, afsluiten
 No: it did no better ({}), so the weights before stay
 Geen verbetering ({}). De oude gewichten blijven in gebruik
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+Niemand kan zich via deze server aanmelden totdat hij weer draait. Open sessies blijven actief.
+
 Nobody holds it.
 Niemand houdt hem vast.
 
@@ -13047,7 +13279,13 @@ Niet geplakt: het is meer dan een terminal in één keer aanneemt ({}).
 Not raised: no sudo here
 Niet verhoogd: hier geen sudo
 
-Not recognised. Try again
+Not reached over SSH
+Geen SSH-verbinding
+
+Not read
+Nog niet gelezen
+
+Not recognized. Try again
 Niet herkend. Probeer het opnieuw
 
 Software updates and Reload Olo need an Olo session.
@@ -13398,6 +13636,9 @@ Beweeg de aanwijzer of tik met een vinger van uw andere hand. Nog {} keer.
 Now {}{}: the processors {} at up to {}%, {}.
 Nu {}{}: de processors {} tot {}%, {}.
 
+Now, and whenever the machine starts.
+Nu en telkens als de computer opstart.
+
 Now:
 Nu:
 
@@ -13578,6 +13819,9 @@ Olo Rex Client-voorkeuren…
 Olo Rex Client Settings…
 Olo Rex Client-instellingen…
 
+Only a host reached over SSH (ssh://you@host) is set up from here.
+Hier kunt u alleen hosts instellen die via SSH bereikbaar zijn (ssh://you@host).
+
 Only accounts in {} can sign in. Rex keeps any existing default account.
 Alleen accounts in {} kunnen zich aanmelden. Rex behoudt het standaardaccount als dat er is.
 
@@ -13596,11 +13840,20 @@ Olo Rex Client en Voorkeuren zijn van verschillende versies. Sluit beide af en o
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client en Voorkeuren zijn van verschillende versies: open beide opnieuw
 
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client wijzigt instellingen als root via SSH. Olo bereikt {} op een andere manier.
+
 Olo Rex Client changes {} as {}:
 Olo Rex Client wijzigt {} als {}:
 
 Olo Rex Client connects to a host once it has an address.
 Olo Rex Client maakt verbinding met een host zodra die een adres heeft.
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client kon de host niet vragen om “{}” te sluiten.
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client kon niet bevestigen welke tabbladen zijn gesloten.
 
 Olo Rex Client has no such window for this host.
 Olo Rex Client heeft zo’n venster niet voor deze host.
@@ -13995,6 +14248,9 @@ Aan: levert pakketten
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
 Eenmaal ingesteld kan elk hiervan uw wachtwoord vervangen waar het ook gevraagd wordt: in Passwords, sudo in Terminal en beheerdersverzoeken, en met een gezicht of een vinger ook op het vergrendel- en inlogscherm. Wat u het eerst gebruikt, telt.
 
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+Leden van de groep rex delen één Rex-server die onder het account rex draait. Voor de installatie zijn rootrechten nodig.
+
 One a day for:
 Eén per dag gedurende:
 
@@ -14019,7 +14275,7 @@ Misschien staat er nog een bestand in de map van {}: Agent ▸ Geplakte bestande
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Bij dezelfde app, titel en tekst vervangt de nieuwe melding de vorige als die nog zichtbaar of ongelezen is.
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 Een van de kleuren waarmee Olo onderdelen onderscheidt: labels, grafieken, tabbladgroepen en {} in Terminal.
 
 One of {}'s quotas
@@ -15506,6 +15762,9 @@ Zachte limiet tot harde limiet verhogen
 Raise the limits on open files and file watches
 Limieten voor geopende bestanden en bestandsbewakingen verhogen
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+Verhoogt de kernellimieten waar bestandsbewakers en grote programma’s tegenaan lopen.
+
 Ran for
 Draaide gedurende
 
@@ -15542,6 +15801,9 @@ Gelezen
 
 Read Quota Now
 Quota nu opvragen
+
+Read Settings
+Instellingen lezen
 
 Read and set the clipboard
 Klembord lezen en aanpassen
@@ -15584,6 +15846,9 @@ Project wordt gelezen…
 
 Reading Your Password Store
 Uw wachtwoordopslag wordt gelezen
+
+Reading backup settings from {}…
+Back-upinstellingen van {} lezen…
 
 Reading battery…
 Accu uitlezen…
@@ -15858,6 +16123,9 @@ Serverconfiguratie herladen
 Reload Without the Cache
 Opnieuw laden zonder cache
 
+Reload the login server
+Aanmeldserver opnieuw laden
+
 Reloading…
 Herladen…
 
@@ -16090,6 +16358,9 @@ Verwijdert /etc/sudoers.d/olo-agent-armada waar een instelling het heeft geschre
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
 Verwijdert de QUIC-bridgewrapper en de symbolische koppeling ‘oa’ en laat ~/.local/bin/olo onaangeroerd.
 
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+Verwijdert de kopie in /usr/local/bin zodat alleen Rex uit het pakket wordt uitgevoerd.
+
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Verwijdert de aparte sudoers-drop-in van Olo Agent Armada.
 
@@ -16321,6 +16592,12 @@ Herstarten na bevestiging
 Restarted Codex service (pid {}).
 Codex-dienst herstart (pid {}).
 
+Restarting ends every tab’s program. To restart:
+Een herstart stopt alle programma’s in de tabbladen. Gebruik
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+Een herstart stopt de programma’s in alle tabbladen. Open het {} om opnieuw te starten.
+
 Restarting or stopping it ends every session.
 Herstarten of stoppen beëindigt elke sessie.
 
@@ -16474,11 +16751,23 @@ Rex en Olo daar:
 Rex isn’t installed
 Rex is niet geïnstalleerd
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex leest de instellingen van {} als root. Er verandert niets tot u een actie kiest.
+
 Rex server
 Rex-server
 
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Het installatieprogramma van Rex voegt de pakketbron toe aan het pakketbeheer van het systeem en installeert het pakket rex. Zo wordt Rex tegelijk met het systeem bijgewerkt.
+
+Rex’s own installer puts it in ~/.local/bin.
+Het installatieprogramma van Rex plaatst het in ~/.local/bin.
+
 Rex’s own server. It can’t be disconnected or removed.
 De eigen server van Rex. Deze kan niet worden losgekoppeld of verwijderd.
+
+Rex’s service changed after these limits were set. Apply them again.
+De Rex-service is veranderd sinds u deze limieten hebt ingesteld. Pas ze opnieuw toe.
 
 Rich Text (RTF)…
 Opgemaakte tekst (RTF)…
@@ -17270,6 +17559,9 @@ Server
 
 Server delivers at
 Afleversnelheid van de server
+
+Server window
+servervenster
 
 Server:
 Server:
@@ -18090,7 +18382,7 @@ Langzaam
 Slower
 Langzamer
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 Langzamer, koeler en stiller: de processors geven voorrang aan energiebesparing en de firmware verlaagt de vermogenslimieten. Zo gaat de accu het langst mee.
 
 Slowest
@@ -18174,7 +18466,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 Sommige gekoppelde accounts hebben geen toegang tot Google Drive gegeven. Meld u daar opnieuw aan en sta toegang toe.
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 Sommige bestanden konden niet voor SELinux worden gelabeld: {}
 
 Some items are left out…
@@ -18191,6 +18483,12 @@ Een deel van de inhoud is verwijderd.
 
 Some room
 Wat ruimte
+
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+Sommige tabbladen zijn gesloten. Olo Rex Client kon de sluiting van de andere niet bevestigen.
+
+Some tabs closed. Others stayed open.
+Sommige tabbladen zijn gesloten. Andere zijn open gebleven.
 
 Some waiting
 Sommige wachten
@@ -18335,6 +18633,12 @@ Agent starten
 
 Start the agent before elevating it.
 Start de agent voordat je de rechten verhoogt.
+
+Start the login server
+Aanmeldserver starten
+
+Start the shared server
+Gedeelde server starten
 
 Start this step over
 Deze stap opnieuw beginnen
@@ -18497,6 +18801,12 @@ Verwijderen stoppen
 Stop Ignoring
 Niet langer negeren
 
+Stop Minder & Its Subagents…
+Minder en bijbehorende subagenten stoppen…
+
+Stop Minder…
+Minder stoppen…
+
 Stop Process
 Proces stoppen
 
@@ -18530,6 +18840,9 @@ Opslaan stoppen
 Stop Scanning
 Scannen stoppen
 
+Stop Server and Set Up
+Server stoppen en instellen
+
 Stop Screen
 Scherm stoppen
 
@@ -18538,6 +18851,12 @@ Scherm stoppen…
 
 Stop Sharing
 Delen stoppen
+
+Stop Subagent
+Subagent stoppen
+
+Stop Subagent & Children
+Subagent en onderliggende agents stoppen
 
 Stop Tidying
 Opruimen stoppen
@@ -18575,6 +18894,9 @@ Synchronisatie met {} stoppen? De onderdelen van dit account en nog niet verzond
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 Synchronisatie met {} stoppen? De onderdelen van deze accounts en nog niet verzonden lokale wijzigingen worden van deze computer verwijderd. In 1Password blijven de gegevens bewaard.
 
+Stop the shared server
+Gedeelde server stoppen
+
 Stop the upload: what came of it is taken away on the host.
 Upload stoppen: wat al is aangekomen, wordt van de host verwijderd.
 
@@ -18600,8 +18922,42 @@ Stop {} om Agentschermen bij te werken zonder actieve sessies te onderbreken.
 Stop “{}” updating itself?
 Stoppen met het automatisch bijwerken van ‘{}’?
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-‘{}’{} stoppen? De programma’s van de agent sluiten en niet-opgeslagen werk gaat verloren. Met Scherm starten open je het weer met de geschiedenis.
+Stop the login server
+Aanmeldserver stoppen
+
+Stop the screen {}?
+Scherm {} stoppen?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+De programma’s van de agent sluiten en niet-opgeslagen werk gaat verloren. Met ‘Scherm starten’ open je het scherm weer met de geschiedenis.
+
+Stop {n} screens?
+one: {n} scherm stoppen?
+other: {n} schermen stoppen?
+
+The agent list is out of date.
+De agentenlijst is verouderd.
+
+The agent list is unavailable.
+De agentenlijst is niet beschikbaar.
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+De programma’s van de agenten sluiten en niet-opgeslagen werk gaat verloren. Met ‘Scherm starten’ open je elk scherm weer met de geschiedenis.
+
+{} will keep running because its history can’t be read.
+{} blijft actief omdat de geschiedenis niet kan worden gelezen.
+
+{} and {} will keep running because their histories can’t be read.
+{} en {} blijven actief omdat hun geschiedenis niet kan worden gelezen.
+
+{} and {} more will keep running because their histories can’t be read.
+{} en {} andere schermen blijven actief omdat hun geschiedenis niet kan worden gelezen.
+
+{} will keep running because its session start time is unknown.
+{} blijft actief omdat de begintijd van de sessie onbekend is.
+
+{} will keep running because their session start times are unknown.
+{} blijven actief omdat de begintijden van hun sessies onbekend zijn.
 
 Stopped
 Gestopt
@@ -18626,6 +18982,9 @@ Voortijdig gestopt, {}
 
 Stopped the screen {}.
 Scherm {} gestopt.
+
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex, agents, services, timers en crontab stoppen ook. SSH blijft actief.
 
 Stopped {n} screens.
 one: {n} scherm gestopt.
@@ -19141,6 +19500,9 @@ Terminal toont voor elk tabblad de pull request op GitHub en de uitslag van de c
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 De shells in Terminal horen bij dit scherm en stoppen tegelijk met het scherm. Gebruik Terminal in uw eigen sessie om door te kunnen werken
 
+Terminals on the shared server run as rex, which the package makes without one.
+Terminals op de gedeelde server draaien onder het account rex. Het pakket maakt dit account zonder shell aan.
+
 Terra 6.1
 Terra 6.1
 
@@ -19212,6 +19574,9 @@ Ongeldige waarde.
 
 That isn't one of the repository's worktrees.
 Dit is geen werkboom van deze repository.
+
+That isn’t an SSH address: ssh://you@host
+Ongeldig SSH-adres. Gebruik de vorm ssh://you@host
 
 That isn’t the backup’s password.
 Dit is niet het wachtwoord van de back-up.
@@ -19433,6 +19798,9 @@ De back-up gaat automatisch verder waar deze gebleven was zodra de bestemming we
 The backup is damaged.
 De back-up is beschadigd.
 
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+De back-updienst van {} draait niet. Start de dienst om geplande back-ups te hervatten en hier instellingen te beheren.
+
 The backup {} didn’t finish: {}
 Back-up {} is niet voltooid: {}
 
@@ -19637,6 +20005,12 @@ De host verwachtte een keuze. Start de upload opnieuw.
 The host expected the list of files to upload. Start the upload again.
 De host verwachtte de lijst met bestanden. Start de upload opnieuw.
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+De host kent dit tabblad niet. Je kunt nog steeds “Tabblad geforceerd sluiten” kiezen.
+
+The host helper is turned off.
+Het hulpprogramma op de host staat uit.
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 De host leest nog zijn oudere geschiedenis, één keer na een update. Deze zoekopdracht wordt opnieuw uitgevoerd als dat klaar is.
 
@@ -19648,6 +20022,12 @@ De host heeft hem opnieuw uitgevoerd, maar zei niet als welke job.
 
 The host reads its history once after an update, to list it here: {}% read.
 De host leest zijn geschiedenis één keer na een update, om die hier te tonen: {}% gelezen.
+
+The host refused the stop request.
+De host heeft het stopverzoek geweigerd.
+
+The host refused to close “{}”.
+De host weigerde “{}” te sluiten.
 
 The host release changed. Check Agent Screens again.
 De hostversie is gewijzigd. Controleer Agentschermen opnieuw.
@@ -19751,6 +20131,9 @@ Laatste volledige back-up: {}
 The latest is below; {} lists the rest.
 De laatste staat hieronder; {} toont de rest.
 
+The list changed. Open the menu again.
+De lijst is gewijzigd. Open het menu opnieuw.
+
 The list of Google accounts couldn’t be saved ({}).
 Lijst met Google-accounts opslaan is mislukt ({}).
 
@@ -19765,6 +20148,12 @@ Aanmeldsleutelbos lezen mislukt: {}
 
 The login server isn’t running.
 De aanmeldserver draait niet.
+
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+De aanmeldserver vereist systemd, dat op die computer niet draait. De documentatie van Rex beschrijft de installatie met OpenRC.
+
+The login server takes its place.
+De aanmeldserver neemt het over.
 
 The look of every icon, window and control, in every app, and a wallpaper to match.
 De vormgeving van alle pictogrammen, vensters en knoppen in elke app, met een bijpassende achtergrond.
@@ -20043,6 +20432,12 @@ De sessie reageerde niet: {}
 The shared server isn’t running.
 De gedeelde server draait niet.
 
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+De gedeelde server vereist systemd, dat op die computer niet draait. De documentatie van Rex beschrijft de installatie met OpenRC.
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Rex verwijdert de bestanden van de aanmeldserver uit /run/rex. De gedeelde server neemt het over. De eigen servers van de accounts blijven draaien.
+
 The shell has ended.
 De shell is afgesloten.
 
@@ -20084,6 +20479,9 @@ Systeemdiensten zoals updates en indexering mogen er nog op draaien.
 
 The system’s services are kept off it too.
 Ook systeemdiensten blijven van die kern af.
+
+The tabs closed.
+De tabbladen zijn gesloten.
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 De terminal kopieerde {}: meer dan een kopie uit een terminal kan zijn ({}), dus uw klembord is ongewijzigd.
@@ -20432,6 +20830,9 @@ Dit gesprek hoort bij {}. {} kan het niet hervatten.
 
 This display reports no modes.
 Dit scherm meldt geen beschikbare weergavemodi.
+
+This ends every session on the shared server, and every program running in them.
+Hiermee beëindigt u alle sessies op de gedeelde server en alle programma’s die daarin draaien.
 
 This event
 Deze afspraak
@@ -20871,6 +21272,9 @@ Zet Olo’s typhulp aan in Voorkeuren ▸ Olo Rex Client om die te gebruiken.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 Open Agentschermen in Olo Agent Armada om een agent van een project te volgen.
 
+To watch this screen live on “{}”, choose {}.
+Kies ‘{1}’ om dit scherm op ‘{0}’ live te bekijken.
+
 To {}
 Naar {}
 
@@ -20972,6 +21376,306 @@ Token Manager draait op ‘{}’, met {} accounts. Klik om het te openen.
 
 Token Manager is running on “{}”. Click to open it.
 Token Manager draait op ‘{}’. Klik om het te openen.
+
+That account left Token Manager while its sign-in was read.
+Het account is uit Token Manager verwijderd tijdens het lezen van de aanmeldgegevens.
+
+That account isn’t in Token Manager any more.
+Dit account staat niet meer in Token Manager.
+
+The sign-in couldn’t be imported.
+Aanmeldgegevens importeren mislukt.
+
+The keyring is locked. Nothing was imported.
+De sleutelbos is vergrendeld. Niets geïmporteerd.
+
+An API key can’t be imported as a subscription.
+Een API-sleutel kan niet als abonnement worden geïmporteerd.
+
+The sign-in timed out. Nothing was imported.
+De aanmeldtijd is verstreken. Niets geïmporteerd.
+
+The sign-in ended. Nothing was imported.
+De aanmelding is beëindigd. Niets geïmporteerd.
+
+There’s no sign-in there: sign in first.
+Daar zijn geen aanmeldgegevens. Meld u eerst aan.
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Code is aangemeld met een API-sleutel in plaats van een abonnement.
+
+Codex is signed in with an API key, not ChatGPT.
+Codex is aangemeld met een API-sleutel in plaats van ChatGPT.
+
+{} isn’t a sign-in this version understands.
+Deze versie herkent de aanmeldgegevens in {} niet.
+
+{} is too big to be a sign-in.
+{} is te groot voor een bestand met aanmeldgegevens.
+
+{} isn’t a file.
+{} is geen bestand.
+
+Token Manager doesn’t serve {}.
+Token Manager ondersteunt {} niet.
+
+A newer sign-in for that account was taken meanwhile.
+Intussen zijn nieuwere aanmeldgegevens voor dit account overgenomen.
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+{} is gelezen, maar opslaan is nog niet gelukt ({}). Dit wordt automatisch opnieuw geprobeerd.
+
+An account needs a name.
+Geef het account een naam.
+
+It’s answering a request now; pause it and try again when that’s done.
+Het account verwerkt nu een verzoek. Pauzeer het en probeer het daarna opnieuw.
+
+Token Manager’s accounts aren’t open yet.
+Token Manager heeft de accounts nog niet geopend.
+
+Token Manager’s accounts aren’t open.
+De accounts van Token Manager zijn niet geopend.
+
+Token Manager’s gateway isn’t running yet.
+De gateway van Token Manager is nog niet gestart.
+
+Token Manager’s saver has stopped.
+De opslagdienst van Token Manager is gestopt.
+
+Saving Token Manager’s accounts is taking longer than it should.
+Het opslaan van de accounts van Token Manager duurt langer dan verwacht.
+
+Couldn’t acquire the shared pool store lock.
+De gedeelde accountopslag kon niet worden vergrendeld.
+
+This copy of Token Manager has handed over.
+Deze kopie van Token Manager heeft de taken aan een andere kopie overgedragen.
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager heeft de accounts uit een reservekopie hersteld en opnieuw geopend.
+
+Token Manager’s folder can’t be read: {}
+De map van Token Manager kan niet worden gelezen ({}).
+
+Couldn’t read Token Manager’s accounts: {}
+De accounts van Token Manager konden niet worden gelezen ({}).
+
+Couldn’t save Token Manager’s accounts: {}
+De accounts van Token Manager konden niet worden opgeslagen ({}).
+
+Couldn’t sync Token Manager’s folder: {}
+De map van Token Manager kon niet worden gesynchroniseerd ({}).
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+De sleutel van Token Manager ontbreekt in de aanmeldsleutelbos. De accounts kunnen daarom niet worden geopend.
+
+Token Manager’s key is damaged.
+De sleutel van Token Manager is beschadigd.
+
+Token Manager’s file is damaged.
+Het bestand van Token Manager is beschadigd.
+
+Token Manager’s file can’t be opened with its key.
+Het bestand van Token Manager kan niet met de bijbehorende sleutel worden geopend.
+
+No such account.
+Dit account bestaat niet.
+
+Its sign-in isn’t saved yet.
+De aanmeldgegevens zijn nog niet opgeslagen.
+
+Its sign-in is kept on {}’s Token Manager.
+De aanmeldgegevens staan in Token Manager op {}.
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+Token Manager op {} bewaart de aanmeldgegevens en gebruikt het vernieuwingstegoed.
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{} gebruikt het vernieuwingstegoed van dit account en bewaart de aanmeldgegevens.
+
+A previous reset claim still needs to be reconciled.
+Het resultaat van een eerder verzoek om vernieuwing moet nog worden gecontroleerd.
+
+This account is unavailable.
+Dit account is niet beschikbaar.
+
+No reset credit to use for it now.
+Voor dit account is nu geen vernieuwingstegoed beschikbaar.
+
+It was signed in as another account as its reset was claimed.
+Tijdens het verzoek om vernieuwing is een ander account aangemeld.
+
+This account's Claude organization isn't known: sign in again.
+De Claude-organisatie van dit account is onbekend. Meld u opnieuw aan.
+
+The claim is taking longer than it should; look again in a minute.
+Het verzoek duurt langer dan verwacht. Kijk over een minuut nog eens.
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager kon het verzoek vóór verzending niet opslaan ({}).
+
+One of those accounts isn’t in Token Manager any more.
+Een van die accounts staat niet meer in Token Manager.
+
+One of those accounts left Token Manager meanwhile.
+Een van die accounts is intussen uit Token Manager verwijderd.
+
+{}’s sign-in is kept on {}.
+De aanmeldgegevens van {} staan op {}.
+
+{} is signed out here: sign in to it first.
+{} is hier afgemeld. Meld u eerst aan met dit account.
+
+A reset credit is being claimed for {}. Try again in a minute.
+Voor {} wordt vernieuwingstegoed gebruikt. Probeer het over een minuut opnieuw.
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+De aanmeldgegevens van {} zijn hier nog niet opgeslagen. Probeer het zo nog eens.
+
+{} has no sign-in here that another pool could keep.
+Voor {} zijn hier geen aanmeldgegevens die een andere accountgroep kan bewaren.
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+De overdracht kon hier niet worden vastgelegd ({}). Er is niets overgedragen.
+
+This Token Manager doesn’t serve {}.
+Deze Token Manager ondersteunt {} niet.
+
+{} came with no sign-in.
+Voor {} zijn geen aanmeldgegevens ontvangen.
+
+They couldn’t be saved here ({}), so nothing was taken.
+De accounts konden hier niet worden opgeslagen ({}). Er is niets overgenomen.
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager heeft niet op tijd geantwoord. Er is niets overgedragen.
+
+Another sign-in to {} began on this computer, and took this one’s place.
+Op deze computer heeft een nieuwe aanmelding bij {} deze aanmelding vervangen.
+
+The sign-in timed out: nothing came back from the browser.
+De aanmeldtijd is verstreken zonder antwoord van de browser.
+
+The sign-in to {} was declined in the browser.
+De aanmelding bij {} is in de browser geweigerd.
+
+{}’s sign-in page said: {}
+De aanmeldpagina van {} meldde “{}”.
+
+The sign-in page couldn’t be opened in your browser: {}
+De aanmeldpagina kon niet in uw browser worden geopend ({}).
+
+{}’s sign-in came back with no token.
+Bij de aanmelding heeft {} geen token teruggestuurd.
+
+{}’s sign-in came back with nothing to renew it by.
+Bij de aanmelding heeft {} geen vernieuwingstoken teruggestuurd.
+
+Paste the authorization code or callback URL first.
+Plak eerst de autorisatiecode of de callback-URL.
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+Deze callback-URL hoort bij een andere aanmeldlink. Kopieer de link hierboven en meld u daarmee aan.
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+Deze URL bevat geen autorisatiecode. Plak het volledige callback-adres uit uw browser of de code zelf.
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+Deze code hoort bij een andere aanmeldlink. Kopieer de link hierboven en meld u daarmee aan.
+
+That doesn’t contain an authorization code before ‘#’.
+Er staat geen autorisatiecode vóór “#”.
+
+That doesn’t look like an authorization code or callback URL.
+Dit lijkt geen autorisatiecode of callback-URL.
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{} is aangemeld als {}. Dit is in Token Manager {} in plaats van {} ({}). Meld u bij {} aan als {} en kies “Opnieuw aanmelden”.
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+{} is aangemeld als {} in plaats van {}. Meld u bij {} aan als {} en kies voor {} “Opnieuw aanmelden”. Of kies “Account toevoegen” om {} toe te voegen.
+
+The {} sign-in timed out.
+De tijd voor de aanmelding bij {} is verstreken.
+
+{} ended in Terminal before it was signed in.
+{} is in Terminal gestopt voordat de aanmelding was voltooid.
+
+The sign-in’s folder is gone: sign in again.
+De aanmeldmap is verdwenen. Meld u opnieuw aan.
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager kon de aanmelding bij {} niet volgen.
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager kon de aanmelding niet volgen ({}).
+
+Couldn’t wait for the sign-in: {}
+Wachten op de aanmelding is mislukt ({}).
+
+Couldn’t wait for the sign-in on this computer: {}
+Wachten op de aanmelding op deze computer is mislukt ({}).
+
+Couldn’t finish the sign-in: {}
+De aanmelding kon niet worden voltooid ({}).
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codex verwacht het antwoord op de aanmelding op poort {} van deze computer. Sluit het programma dat de poort gebruikt en meld u opnieuw aan. Vaak wacht er nog een aanmelding bij Codex in een terminal.
+
+The sign-in was declined. Nothing was imported.
+Aanmelding geweigerd. Niets geïmporteerd.
+
+Couldn’t read {}: {}
+{} kon niet worden gelezen ({}).
+
+Sign In to {} Again
+Opnieuw aanmelden bij {}
+
+Sign In to {} with Link
+Met link aanmelden bij {}
+
+Sign In to {} with Link…
+Met link aanmelden bij {}…
+
+Paste code (code#state) or callback URL
+Plak de code (code#state) of callback-URL
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+Plak de callback-URL (http://127.0.0.1:1455/…) of de code
+
+Paste authorization code or callback URL
+Plak de autorisatiecode of callback-URL
+
+Authorization code
+Autorisatiecode
+
+Signing In…
+Aanmelden…
+
+You can’t sign in with the sample accounts in this preview.
+U kunt zich niet aanmelden met de voorbeeldaccounts in deze voorvertoning.
+
+Sign in to {} on {}
+Aanmelden bij {} op {}
+
+Sign in to {}
+Aanmelden bij {}
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. Kopieer deze link en open hem in een browser om u aan te melden. U kunt een privévenster of een ander profiel gebruiken.
+
+2. After you sign in, paste the code shown in the browser.
+2. Plak na het aanmelden de code uit de browser.
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. Na het aanmelden opent de browser een lokaal adres dat niet wordt geladen. Plak de volledige URL uit de adresbalk of de code uit die URL.
+
+2. After you sign in, paste the authorization code or callback URL.
+2. Plak na het aanmelden de autorisatiecode of callback-URL.
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+Token Manager kan stoppen als u zich afmeldt. Vraag een beheerder om {} als root uit te voeren zodat Token Manager actief blijft.
 
 Token Manager is stopping.
 Token Manager wordt afgesloten.
@@ -21669,6 +22373,9 @@ Agentschermen bijwerken (→ {})
 Update Agent Screens now?
 Agentschermen nu bijwerken?
 
+Update All
+Alles bijwerken
+
 Update Interval
 Update-interval
 
@@ -21795,6 +22502,9 @@ Update beschikbaar
 Update every:
 Bijwerken om de:
 
+Update failed
+Update mislukt
+
 Update failed: {} ({})
 Bijwerken mislukt: {} ({})
 
@@ -21854,6 +22564,9 @@ Werkt Token Manager op deze host bij naar {} als {} met directe overdracht zodat
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 De updates zijn gedownload en worden geïnstalleerd zodra u de computer herstart.
+
+Updates automatically next time you connect.
+Wordt bij de volgende verbinding automatisch bijgewerkt.
 
 Update…
 Bijwerken…
@@ -22256,6 +22969,9 @@ De back-ups worden versleuteld voordat ze {} verlaten. Met ‘DiskBackup Key’ 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 {} loskoppelen van Google Drive ({})? De back-ups stoppen en de aanmelding wordt verwijderd van {}. De back-ups in Drive blijven bewaard. Maak opnieuw verbinding om door te gaan of te herstellen.
+
+Backup service is installed on {}.
+De back-updienst is geïnstalleerd op {}.
 
 Backup service isn’t running
 De back-updienst is niet actief
@@ -22782,7 +23498,7 @@ Wat na vandaag af moet, het eerstvolgende eerst, elk met zijn dag.
 What's due today, and anything overdue, shows here.
 Hier staan de taken die vandaag af moeten of al te laat zijn.
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 Wat voor sRGB is gemaakt, zoals vrijwel alle inhoud, behoudt zijn oorspronkelijke kleuren. Alleen inhoud met een groter kleurbereik gebruikt dat bereik.
 
 What's next (or on now): when, what and where, and what comes after it.
@@ -22791,7 +23507,7 @@ De eerstvolgende of huidige afspraak: wanneer, wat en waar, met de afspraak die 
 What's on the Clipboard
 Inhoud van het klembord
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 De resterende afspraken van vandaag op volgorde en elk in de kleur van de eigen agenda. Daarna volgen de komende dagen.
 
 What's unread and what waits in apps, as cards to work through.
@@ -23359,7 +24075,7 @@ Uw back-ups worden versleuteld voordat ze deze computer verlaten. De sleutel sta
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 Uw browser was met dat account aangemeld. Meld u daar eerst af, of kies Accounts ▸ Aanmeldlink kopiëren zodra de pagina opent en plak de link in een privévenster.
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 Uw gezicht is niet herkend. Typ uw wachtwoord.
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -23733,13 +24449,13 @@ bel ging
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} wordt gedownload van zijn project op GitHub, gecontroleerd tegen de build die Olo kent en geprobeerd voordat het account het krijgt. De shell van uw eigen account wordt niet gewijzigd.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 brush toont in grijs een aanvulling op wat u typt. Die komt van een klein model van uw eigen opdrachten op deze computer. Uw shell is {}. Olo Doctor kan die op brush instellen.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 brush toont in grijs een aanvulling op wat u typt. Een klein lokaal model van uw eigen opdrachten kijkt naar de getypte tekst, map, eerdere opdrachten, tijd en dag, en leert terwijl u werkt.
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 grijze suggesties van brush uit een klein model van uw eigen opdrachten
 
 built most, the last 24 hours
@@ -23757,20 +24473,23 @@ door {}, {}
 bypassing Token Manager
 gaat buiten Token Manager om
 
-cancelled
+canceled
 geannuleerd
 
-cancelled before it started
+canceled before it started
 geannuleerd voordat hij startte
 
-cancelled by {}
+canceled by {}
 geannuleerd door {}
 
-cancelled by {} before it started
+canceled by {} before it started
 geannuleerd door {} voordat hij startte
 
 cannot connect to {}: {}
 kan geen verbinding maken met {}: {}
+
+can’t apply here
+hier niet toepasbaar
 
 can’t be offered to SSH: {}
 kan niet aan SSH worden aangeboden: {}
@@ -23933,6 +24652,9 @@ every {n} minutes
 one: elke {n} minuut
 other: elke {n} minuten
 
+excluding
+behalve
+
 exit code {}
 afsluitcode {}
 
@@ -24058,6 +24780,9 @@ in ‘{}’
 install {n} packages
 one: {n} pakket installeren
 other: {n} pakketten installeren
+
+installed, not what new accounts are given
+geïnstalleerd, geen standaard voor nieuwe accounts
 
 installing
 installeren
@@ -24197,6 +24922,51 @@ het is een koppeling, en de naam komt van de starter waarnaar die leidt
 just now
 zojuist
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/s
+
+{} µs
+{} µs
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} omw/min
+
+{} fps
+{} fps
+
+{}k
+{}k
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+Kache gebruikte in de afgelopen 24 uur bij {} van de compilaties die in de cache konden, een eerder resultaat
+
+Kache had no compilations to cache in the last 24 hours
+In de afgelopen 24 uur waren er geen compilaties die Kache kon opslaan
+
+{} in its store
+{} in de cache
+
 kache is stopped
 kache is gestopt
 
@@ -24296,6 +25066,9 @@ gemiddeld
 minimum and maximum both {}%
 minimum en maximum beide {}%
 
+mirrored
+gespiegeld
+
 misses, the last 24 hours
 cachemissers in de afgelopen 24 uur
 
@@ -24338,8 +25111,23 @@ geen beeldschermpoorten
 no limit
 geen limiet
 
+no limit on blocks
+onbeperkt aantal blokken
+
+no limit on panes
+onbeperkt aantal panelen
+
+no limit on sessions
+onbeperkt aantal sessies
+
+no limit on tabs
+onbeperkt aantal tabbladen
+
 no limit to its space
 geen opslaglimiet
+
+no longer applied
+niet meer toegepast
 
 no network: it goes on once there’s one
 geen netwerk: gaat verder zodra de verbinding terug is
@@ -24452,6 +25240,12 @@ van {} · {} wisselgeheugen gebruikt
 
 offline: sent when back
 offline: wordt verzonden zodra de verbinding terug is
+
+older build in use
+oudere versie in gebruik
+
+older build on host
+oudere versie op de host
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada en /home/olo-agent-armada op verzoek bewaard
@@ -24673,6 +25467,9 @@ proces {}
 
 pull request #{} {}{}
 pull request #{} {}{}
+
+put back
+hersteld
 
 putting it in place
 op zijn plaats zetten
@@ -25079,6 +25876,12 @@ opruimen
 timed out connecting to SSH at {}:{}
 time-out bij verbinden met SSH op {}:{}
 
+to push from here.
+om vanaf hier te verzenden.
+
+to sync edits both ways, or
+om in beide richtingen te synchroniseren of
+
 today
 vandaag
 
@@ -25123,6 +25926,9 @@ te groot; niet gelezen
 
 took {} ms
 duurde {} ms
+
+top level only
+alleen het hoogste niveau
 
 turned off
 uitgeschakeld
@@ -25269,6 +26075,9 @@ zonder {}
 
 without {}, {} and {} more
 zonder {}, {} en nog {}
+
+work, family
+werk, gezin
 
 working
 aan het werk
@@ -25418,6 +26227,10 @@ other: {n} bewaarde resets
 one: {n} geblokkeerd
 other: {n} geblokkeerd
 
+{n} blocks
+one: {n} blok
+other: {n} blokken
+
 {n} can’t sign in
 one: {n} kan zich niet aanmelden
 other: {n} kunnen zich niet aanmelden
@@ -25433,6 +26246,10 @@ other: {n} gekloond
 {n} coming up
 one: {n} binnenkort
 other: {n} binnenkort
+
+{n} conflict copies
+one: {n} conflictkopie
+other: {n} conflictkopieën
 
 {n} conversations
 one: {n} gesprek
@@ -26156,6 +26973,9 @@ maximaal {}
 {} bytes
 {} bytes
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} kan zich niet meer via de aanmeldserver aanmelden. Open sessies van dit account blijven actief totdat ze eindigen.
+
 {} can use passwordless sudo on this computer.
 {} kan sudo zonder wachtwoord gebruiken op deze computer.
 
@@ -26296,6 +27116,9 @@ Niet in de prullenbak teruggezet: {}. Kijk in ‘{}’.
 
 {} didn’t download: {}
 {} downloaden mislukt: {}
+
+{} didn’t say how it is set.
+{} heeft geen instellingen doorgegeven.
 
 {} didn’t say how its limits stand.
 {} gaf de huidige limieten niet door.
@@ -27660,7 +28483,7 @@ Opdracht van {}, geen job
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 Het gesprek van {} wordt hier gekozen zodra de host deze versie van Olo Agent Armada heeft.
 
-{}’s data centre
+{}’s data center
 datacentrum van {}
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -27903,6 +28726,9 @@ other: ‘{}’ en nog {n} programma’s zijn actief in dit venster. Toch sluite
 
 “{}” is disconnected.
 Verbinding met ‘{}’ is verbroken.
+
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+‘{}’ is verborgen. Schakel Weergave ▸ Verborgen bestanden tonen in.
 
 “{}” is imported.
 ‘{}’ is geïmporteerd.
@@ -28385,10 +29211,10 @@ Verticale BGR-strepen
 None (no stripes to use)
 Geen bruikbare strepen
 
-Grey-scale, hinted
+Grayscale, hinted
 Grijswaarden met hinting
 
-Grey-scale, as designed
+Grayscale, as designed
 Grijswaarden volgens het letterontwerp
 
 Dry
@@ -29558,7 +30384,7 @@ Versies
 Installed as
 Reden
 
-Licence
+License
 Licentie
 
 Home page
@@ -30225,6 +31051,15 @@ Typ uw wachtwoord
 Signing in
 Aanmelden
 
+Sign-in timed out after 10 minutes.
+De aanmeldtijd van 10 minuten is verstreken.
+
+The scheduler stopped sign-in.
+De scheduler heeft het aanmelden afgebroken.
+
+The sign-in program couldn’t start.
+Het aanmeldprogramma kon niet starten.
+
 No account added
 Geen account toegevoegd
 
@@ -30312,10 +31147,10 @@ Veeg met uw vinger of typ uw wachtwoord
 Touch ID or enter your password
 Gebruik Touch ID of typ uw wachtwoord
 
-Fingerprint not recognised
+Fingerprint not recognized
 Vingerafdruk niet herkend
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 Uw gezicht is niet herkend.
 
 This computer is locked.
@@ -30639,7 +31474,7 @@ Het opstartscherm van Olo kon niet worden getekend.
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
 Olo kon niet als sessie worden ingesteld ({}). Kies Olo via het tandwiel op het aanmeldscherm.
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Lees de licentie van Olo. U moet ermee instemmen om Olo te installeren.
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -31009,7 +31844,7 @@ GNOME-energiedienst ({})
 GNOME's XSettings daemon ({})
 GNOME-dienst voor XSettings ({})
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOME-kleurendienst ({})
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -31752,7 +32587,7 @@ Een programma krijgt bericht van elke wijziging in een bestand dat het volgt. Al
 Only {} files may be open at once on this computer
 Op deze computer mogen maar {} bestanden tegelijk open zijn
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 De open bestanden van alle programma’s tellen mee voor de limiet van {} bestanden op deze computer. Zodra die bereikt is, kan geen programma nog een bestand openen.
 
 Olo's limits on following files are an older Olo's
@@ -31959,7 +32794,7 @@ De instelling voor sessiedelegatie is geïnstalleerd
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 De sessie is nog niet verdeeld. Ze begon vóór de wijziging of het aanmeldscherm sloeg de verdeling over. Meld u opnieuw aan via het aanmeldscherm van Olo. Blijft het zo, kijk dan in het journaal (journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Het aanmeldscherm van Olo kan het bureaublad scheiden van achtergrondwerk. Achtergrondprogramma’s gebruiken dan vrije processortijd en geven bij een tekort als eerste geheugen vrij ({}, ‘{}’). De reparatie schrijft de instelling die systemd nodig heeft om de verdeling te behouden. Dat geldt voor nieuwe sessies. Meld u opnieuw aan of start opnieuw op.
 
 Background programs can't be kept apart from the desktop
@@ -32325,13 +33160,13 @@ Het NVIDIA-stuurprogrammapakket ({}) is geïnstalleerd. Start de computer opnieu
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 Secure Boot is ingeschakeld. Controleer of de kernel de sleutel vertrouwt waarmee de module is ondertekend.
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 De correctie installeert het NVIDIA-stuurprogramma ({} uit de pakketbronnen van het systeem) en de kernelheaders om het voor deze kernel te bouwen. Start daarna opnieuw op. Registreer de ondertekeningssleutel van het stuurprogramma als de computer daarom vraagt (Secure Boot).
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 De correctie installeert het NVIDIA-stuurprogramma ({} uit de pakketbronnen van het systeem) en de kernelheaders om het voor deze kernel te bouwen. Start daarna opnieuw op.
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 De correctie installeert het NVIDIA-stuurprogramma dat voor deze kernel is gebouwd ({} uit de NVIDIA-pakketbron van het systeem). Start daarna opnieuw op. Registreer de ondertekeningssleutel van het stuurprogramma als de computer daarom vraagt (Secure Boot).
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -32358,7 +33193,7 @@ Het videostuurprogramma van Intel is geïnstalleerd. De Intel-GPU speelt H.264, 
 Intel graphics can't decode videos
 De grafische chip van Intel kan geen video’s decoderen
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Het videostuurprogramma van Intel ({}) ontbreekt. Voor het decoderen van video’s wordt de processor gebruikt (een hele kern voor 4K met 60 beelden per seconde) of de NVIDIA-kaart gewekt. De correctie installeert het stuurprogramma uit de pakketbronnen van het systeem. Video’s die u daarna opent, decodeert de Intel-GPU met een kwart kern.
 
 Install the Video Driver
@@ -32373,10 +33208,10 @@ Vanwege patenten ondersteunt het Intel-stuurprogramma van Fedora geen H.264 en H
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 Voeg de pakketbronnen ‘free’ en ‘nonfree’ van RPM Fusion toe en installeer {} volgens de instructies op rpmfusion.org.
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 De correctie installeert het stuurprogramma ({} van RPM Fusion). Video’s die u daarna opent, gebruiken het.
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 De correctie voegt de pakketbronnen van RPM Fusion toe met de releasepakketten op rpmfusion.org en installeert het stuurprogramma ({}). Video’s die u daarna opent, gebruiken het.
 
 Install the Full Video Driver
@@ -33047,7 +33882,7 @@ Sluit de privévensters om Browser te verplaatsen.
 Browser can be moved once the windows of its other profiles are closed.
 Sluit de vensters van de andere profielen om Browser te verplaatsen.
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 Browser heeft het verzoek geannuleerd omdat het venster niet zichtbaar was.
 
 Browser cannot grant this permission.
@@ -34225,6 +35060,18 @@ Wijzigingen gelden zodra de agents opnieuw starten.
 Choose a shared Vault field.
 Kies een gedeeld kluisveld.
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+Kies een leesbare Skill-map met SKILL.md en gewone bestanden, zonder koppelingen.
+
+Olo already provides a skill with this name.
+Olo biedt al een Skill met deze naam.
+
+That name is already in use in this scope.
+Deze naam is al in gebruik binnen dit bereik.
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada kon niet in de map skills op de host schrijven. Controleer de bevoegdheden en de vrije ruimte.
+
 Choose the folder on the host that contains SKILL.md.
 Kies de map met SKILL.md op de host.
 
@@ -35360,7 +36207,7 @@ Automatisch tegelen
 Banners and Deskbar
 Banners en Deskbar
 
-Bell count colour:
+Bell count color:
 Kleur van de teller bij de bel:
 
 Between windows
@@ -35921,6 +36768,18 @@ Opnieuw proberen…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 De opgeslagen Claude-plug-in is gewijzigd. Controleer de map skills/bundles op de host.
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Gebruik een absoluut pad voor de thuismap van Codex. Kies buiten de map van de agent een map zonder .git.
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada kon de koppelingen naar de Codex-vaardigheden niet instellen. Controleer skills/olo-armada-managed in de thuismap van Codex.
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada kon de Codex-instellingen niet lezen. Controleer config.toml in de thuismap van Codex en in de map .codex van het project.
+
+Check the skills.config list in the Codex settings and startup options.
+Controleer de lijst skills.config in de instellingen en opstartopties van Codex.
+
 Updating Olo’s skills…
 Olo-vaardigheden bijwerken…
 
@@ -36281,6 +37140,12 @@ Kies minstens één project.
 
 Select the projects for this shared entry.
 Selecteer de projecten voor dit gedeelde item.
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+Begin de naam van de Skill met een letter of cijfer. Gebruik maximaal 64 ASCII-letters, cijfers, koppeltekens of onderstrepingstekens.
+
+The skill or its projects changed. Refresh the skill list and try again.
+De Skill of bijbehorende projecten zijn gewijzigd. Vernieuw de lijst met Skills en probeer het opnieuw.
 
 The saved skill has changed. Import it again.
 De opgeslagen Skill is gewijzigd. Importeer deze opnieuw.
@@ -37365,7 +38230,7 @@ app_server heeft nog geen schermen gemeld of deze sessie heeft geen eigen scherm
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 Voor elk gemist beeld registreert app_server de totale tekentijd en de tijd per stap, de vertraging na de vblank en andere oorzaken van vertraging. Open Logs en filter op “frames”. De registratie loopt door tot app_server opnieuw start.
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 Een klein lokaal model van uw opdrachten kan de grijze suggesties in brush leveren. Het gebruikt uw invoer, de map, eerdere opdrachten in deze shell, het tijdstip en de dag. Zet het aan in Voorkeuren ▸ Terminal.
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
@@ -37542,7 +38407,7 @@ De kluis is gewijzigd. Open het item opnieuw.
 This signing request expired.
 Dit ondertekeningsverzoek is verlopen.
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 Dit ondertekeningsverzoek is beantwoord of ingetrokken.
 
 {n} signing requests
@@ -37889,6 +38754,15 @@ Sommige vensters zijn niet in {} terechtgekomen. Ze staan op uw bureaublad.
 
 The windows couldn’t be moved.
 De vensters konden niet worden verplaatst.
+
+There are no windows to move on this screen.
+Er zijn geen vensters om te verplaatsen op dit scherm.
+
+The selected workspace is no longer available.
+Het gekozen werkblad is niet meer beschikbaar.
+
+The window server sent an unexpected reply.
+De vensterserver gaf een onverwacht antwoord.
 
 Account Details
 Accountgegevens
@@ -38763,6 +39637,9 @@ Opgeslagen
 Not saved
 Niet opgeslagen
 
+“{}” isn’t a folder.
+‘{}’ is geen map.
+
 There isn’t enough room on the disk for “{}”.
 Er is niet genoeg ruimte op de schijf voor ‘{}’.
 
@@ -38848,28 +39725,28 @@ Uitschakelen annuleren
 {} isn’t answering.
 {} reageert niet.
 
-Log out cancelled
+Log out canceled
 Afmelden geannuleerd
 
-Restart cancelled
+Restart canceled
 Herstarten geannuleerd
 
-Shut down cancelled
+Shut down canceled
 Uitschakelen geannuleerd
 
 {} stopped before it answered.
 {} is gestopt voordat het antwoordde.
 
-Accent Colour
+Accent Color
 Accentkleur
 
-Accent colour:
+Accent color:
 Accentkleur:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 De accentkleur van het project is niet gewijzigd: {}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 De accentkleur van ‘{}’ is niet gewijzigd: {}
 
 {} on {}, {}
@@ -38881,10 +39758,10 @@ De accentkleur van ‘{}’ is niet gewijzigd: {}
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 Gebruik ‘{}’ alleen op een netwerk dat u vertrouwt. Een ander apparaat op dat netwerk kan in plaats daarvan antwoorden en ontvangen wat u afspeelt of toont.
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} heeft de accentkleur van project ‘{}’ gewijzigd in {}
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} heeft de accentkleur van project ‘{}’ verwijderd
 
 Rich Text (RTF)
@@ -38896,7 +39773,7 @@ lettertypen
 text sizes
 tekstgrootten
 
-colours
+colors
 kleuren
 
 underline
@@ -39971,7 +40848,7 @@ Heldere kleuren voor vette tekst
 Cancel Update Review
 Updatecontrole annuleren
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Geannuleerd. Rex is niet gewijzigd.
 
 Change Channel
@@ -41075,10 +41952,10 @@ Maak een uitnodiging en vergelijk de codes op beide apparaten voordat u de uitno
 Display P3 when available
 Display P3 gebruiken indien beschikbaar
 
-Forward selection cancelled.
+Forward selection canceled.
 Selectie van doorsturing geannuleerd.
 
-Host selection cancelled.
+Host selection canceled.
 Hostselectie geannuleerd.
 
 Hosts ({}/{})
@@ -41165,7 +42042,7 @@ De beheerde dienst heeft de herstart niet bevestigd. Controleer het servervenste
 The proxy returned an incomplete HTTP response.
 De proxy heeft een onvolledig HTTP-antwoord verzonden.
 
-The request was cancelled.
+The request was canceled.
 Het verzoek is geannuleerd.
 
 The selected host is unavailable.
@@ -41831,7 +42708,7 @@ In tabblad plakken
 Place the prompt, then press Return in the terminal to send it.
 Voeg de prompt in en druk in de terminal op Enter om deze te versturen.
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 Het invoegen van de prompt is geannuleerd.
 
 Prompt
@@ -42062,7 +42939,7 @@ Rex openen…
 Opening app…
 App openen…
 
-Opening cancelled.
+Opening canceled.
 Openen geannuleerd.
 
 Opening preview…
@@ -42095,7 +42972,7 @@ Laatste hervatten
 Review failed
 Controle mislukt
 
-Saving cancelled.
+Saving canceled.
 Opslaan geannuleerd.
 
 Switch…
@@ -42236,7 +43113,7 @@ Paneel openen
 Open Split starts the agent on the right. You choose when to send the prompt.
 Met “Paneel openen” start je de agent rechts. Je bepaalt zelf wanneer je de prompt verstuurt.
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 Het openen van de agent is geannuleerd.
 
 Opening {} on the right…
@@ -42320,7 +43197,7 @@ Kopieermodus gesloten.
 Copy Pane Link
 Paneelkoppeling kopiëren
 
-Copy movement cancelled.
+Copy movement canceled.
 Verplaatsing in kopieermodus geannuleerd.
 
 Could not attach to the destination. {}
@@ -42445,6 +43322,9 @@ Rex heeft {} van {} sluitingen bevestigd. Controleer wat er nog openstaat voorda
 
 Rex could not verify the latest move.
 Rex kon de laatste verplaatsing niet verifiëren.
+
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex kon je invoer niet naar het nieuwe tabblad sturen. Controleer welk tabblad open is voordat je de tekst opnieuw typt.
 
 Rex couldn’t paste the text.
 Rex kon de tekst niet plakken.
@@ -42632,7 +43512,7 @@ Dit venster wordt al gesloten.
 Too many file transfers are in progress.
 Er worden te veel bestanden tegelijk overgedragen.
 
-Transfer cancelled.
+Transfer canceled.
 Overdracht geannuleerd.
 
 Unknown program
@@ -42896,10 +43776,10 @@ Geen beschikbare viewer kan deze selectie openen.
 No file block was created.
 Er is geen bestandsblok gemaakt.
 
-Opening the link was cancelled.
+Opening the link was canceled.
 Het openen van de koppeling is geannuleerd.
 
-Paste cancelled.
+Paste canceled.
 Plakken geannuleerd.
 
 Return to the shell prompt before changing folders.
@@ -43411,6 +44291,183 @@ Toestaan…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwords heeft geen SSH-sleutels om aan te bieden
+
+Adding {} to the rex group
+{} wordt toegevoegd aan de groep rex
+
+Allowing {} to sign in
+Aanmelden voor {} wordt toegestaan
+
+Apply the suggested settings
+Voorgestelde instellingen toepassen
+
+Apply “{}”
+‘{}’ toepassen
+
+Applying the suggested settings
+Voorgestelde instellingen worden toegepast
+
+Applying “{}”
+‘{}’ wordt toegepast
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo downloadt Brush van het project op GitHub, vergelijkt het met de bekende versie en test het voordat een account het krijgt.
+
+Brush is then taken off.
+Daarna wordt Brush verwijderd.
+
+Brush stays installed: {} still use it.
+Brush blijft geïnstalleerd omdat {} het nog gebruiken.
+
+Brush stays installed: {} still uses it.
+Brush blijft geïnstalleerd omdat {} het nog gebruikt.
+
+Connections already open aren’t touched.
+Open verbindingen blijven intact.
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+De instellingen blijven behouden na een herstart. Met ‘Herstellen…’ in Fijnafstemming zet je de oude waarden terug. Hogere waarden blijven behouden.
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+Met ‘Herstellen…’ in Fijnafstemming geef je nieuwe accounts weer de vorige shell en krijgt elk door Rex gewijzigd account de oorspronkelijke shell terug.
+
+It starts now, and whenever the machine starts.
+De server start nu en telkens als de computer opstart.
+
+It stays stopped, even when the machine restarts, until you start it here.
+Ook na een herstart van de computer blijft de server uit totdat u deze hier weer start.
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+Nieuwe accounts krijgen weer de vorige shell en elk door Rex gewijzigd account krijgt de oorspronkelijke shell terug.
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo verwijdert zijn bestand. De Rex-server gebruikt bij de volgende start weer de eigen limieten. De server wordt niet opnieuw gestart.
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo verwijdert zijn bestand. De gedeelde Rex-server gebruikt bij de volgende start weer de eigen limieten. De server wordt niet opnieuw gestart.
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo verwijdert zijn bestand en herstelt de instellingen van de host.
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo verwijdert zijn bestanden en herstelt de instellingen van de host.
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Alleen je eigen Rex-server op deze host verandert. Andere accounts blijven ongewijzigd. De nieuwe limieten gelden vanaf de volgende start. Met ‘Herstellen…’ in Fijnafstemming zet je de oude limieten terug. Een herstart sluit alle programma’s in alle tabbladen.
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Alleen je eigen limietenbestand wordt verwijderd. Andere accounts blijven ongewijzigd. Je Rex-server gebruikt bij de volgende start weer de eigen limieten. De server wordt niet opnieuw gestart.
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Alleen de Rex-server van {} op deze host verandert. Andere accounts blijven ongewijzigd. De nieuwe limieten gelden vanaf de volgende start. Met ‘Herstellen…’ in Fijnafstemming zet je de oude limieten terug. Een herstart sluit alle programma’s in alle tabbladen.
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Alleen het limietenbestand van {} wordt verwijderd. Andere accounts blijven ongewijzigd. De Rex-server van {} gebruikt bij de volgende start weer de eigen limieten. De server wordt niet opnieuw gestart.
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+De instellingen voor open en tijdelijke bestanden gelden voor elk programma vanaf de volgende aanmelding of start.
+
+Open sessions keep running.
+Open sessies blijven actief.
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+Programma’s gebruiken bij de volgende aanmelding of start /var/tmp. Bij een herstart wordt /tmp geleegd en blijft /var/tmp behouden.
+
+Programs use /tmp again, from their next sign-in or start.
+Programma’s gebruiken bij de volgende aanmelding of start weer /tmp.
+
+Put back “{}”
+‘{}’ herstellen
+
+Putting back “{}”
+‘{}’ wordt hersteld
+
+Removing {}
+‘{}’ wordt verwijderd
+
+Restart the login server
+Aanmeldserver opnieuw starten
+
+Restart the shared server
+Gedeelde server opnieuw starten
+
+Restarting the login server
+Aanmeldserver wordt opnieuw gestart
+
+Restarting the shared server
+Gedeelde server wordt opnieuw gestart
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+De Rex-server gebruikt de nieuwe limieten bij de volgende start. Olo start de server niet opnieuw omdat dan de programma’s in alle tabbladen sluiten.
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+De gedeelde Rex-server op {} gebruikt de nieuwe limieten bij de volgende start. Olo start de server niet opnieuw omdat dan de programma’s in alle tabbladen van alle gebruikers sluiten.
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+De Rex-service is gewijzigd. Olo maakt het limietenbestand opnieuw op basis van de nieuwe service en behoudt je limieten. De wijziging geldt vanaf de volgende start voor de gedeelde Rex-server op {}. Een herstart sluit alle programma’s in alle tabbladen. Start de server zelf opnieuw via het venster Server wanneer je klaar bent.
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+De Rex-service is gewijzigd. Olo maakt je limietenbestand opnieuw en behoudt je waarden. Alleen je eigen Rex-server op deze host verandert. Andere accounts blijven ongewijzigd. Een herstart sluit alle programma’s in alle tabbladen.
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+De Rex-service is gewijzigd. Olo maakt het limietenbestand van {} opnieuw en behoudt je waarden. Alleen de Rex-server van {} op deze host verandert. Andere accounts blijven ongewijzigd. Een herstart sluit alle programma’s in alle tabbladen.
+
+Starting the login server
+Aanmeldserver wordt gestart
+
+Starting the shared server
+Gedeelde server wordt gestart
+
+Stopping the login server
+Aanmeldserver wordt gestopt
+
+Stopping the shared server
+Gedeelde server wordt gestopt
+
+Take {} out of the rex group
+{} uit de groep rex verwijderen
+
+Taking {} out of the rex group
+{} wordt verwijderd uit de groep rex
+
+The SSH server reads its settings again; open connections stay.
+De SSH-server leest de instellingen opnieuw. De verbindingen blijven open.
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+De nieuwe waarden blijven behouden na een herstart. Met ‘Herstellen…’ in Fijnafstemming zet je de oude waarden terug.
+
+The shared server’s limit file ({}) stays as it is.
+Het limietenbestand van de gedeelde server ({}) blijft ongewijzigd.
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+De tabel toont de waarden voor de volgende start. De actieve server gebruikt nog de eerdere limieten.
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+Bij de volgende aanmelding kan {} de gedeelde server gebruiken. Alle terminals daarop draaien onder het account rex.
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+De nieuwe limieten gelden vanaf de volgende start voor de gedeelde Rex-server op {}. Een herstart sluit alle programma’s in alle tabbladen. Start de server zelf opnieuw via het venster Server wanneer je klaar bent. Met ‘Herstellen…’ in Fijnafstemming zet je de oude limieten terug.
+
+Updating Rex
+Rex wordt bijgewerkt
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Je Rex-server gebruikt de nieuwe limieten bij de volgende start. Olo start de server niet opnieuw omdat dan de programma’s in alle tabbladen sluiten.
+
+Your own Rex server keeps its limits.
+Je eigen Rex-server behoudt zijn limieten.
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+Bij de volgende aanmelding kan {} de gedeelde server niet meer gebruiken. Open sessies blijven actief tot ze worden gesloten.
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+De Rex-server van {} gebruikt de nieuwe limieten bij de volgende start. Olo start de server niet opnieuw omdat dan de programma’s in alle tabbladen sluiten.
+
+{}’s own Rex server keeps its limits.
+De eigen Rex-server van {} behoudt zijn limieten.
+
+“{}” is removed from “accounts” and “defaults”.
+‘{}’ wordt verwijderd uit ‘accounts’ en ‘defaults’.
 
 Computer:
 Computer:
@@ -44176,9 +45233,6 @@ Grootte links
 
 Left…
 Links…
-
-License
-Licentie
 
 Line Width
 Lijndikte
@@ -48395,7 +49449,7 @@ Versie {} en de bijbehorende lagen in alle vensters herstellen? Je documenten bl
 Restoring the previous version…
 Vorige versie herstellen…
 
-Review cancelled.
+Review canceled.
 Controle geannuleerd.
 
 Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
@@ -48752,7 +49806,7 @@ Documenten lezen
 Read {}
 {} lezen
 
-Review cancelled. Access is unchanged.
+Review canceled. Access is unchanged.
 Controle geannuleerd. De toegang blijft ongewijzigd.
 
 Revoke
@@ -49056,6 +50110,15 @@ Uw records en notities komen niet in de prompt.
 No reply yet. Your request is saved here.
 Nog geen antwoord. Uw verzoek is hier opgeslagen.
 
+Edit canceled.
+Bewerking geannuleerd.
+
+Request cleared.
+Verzoek gewist.
+
+Request saved.
+Verzoek opgeslagen.
+
 Request saved here.
 Verzoek hier opgeslagen.
 
@@ -49086,7 +50149,7 @@ Rex kon niet worden geopend. Uw verzoek is hier opgeslagen.
 Request not saved. {}
 Verzoek niet opgeslagen. {}
 
-Check cancelled.
+Check canceled.
 Controle geannuleerd.
 
 The review is still open.
@@ -49110,7 +50173,7 @@ Antwoord toepassen…
 The reply is no longer available.
 Het antwoord is niet meer beschikbaar.
 
-Apply cancelled.
+Apply canceled.
 Toepassen geannuleerd.
 
 Stop Preview
@@ -49128,7 +50191,7 @@ Voorbeeld geopend
 Preview closed.
 Voorbeeld gesloten.
 
-Preview cancelled.
+Preview canceled.
 Voorbeeld geannuleerd.
 
 Couldn’t open the preview windows. {}
@@ -49191,137 +50254,8 @@ Gedeeld
 Login server mode
 Aanmelding
 
-Your own Rex server there, as your account. No root needed.
-Uw eigen Rex-server draait daar onder uw account. U hebt geen rootrechten nodig.
-
-One Rex server run as the rex account, for the people in its group. Setting it up needs root.
-De leden van de groep rex delen één Rex-server die onder het account rex draait. Voor de installatie zijn rootrechten nodig.
-
-A login server gives each person a Rex server of their own account. Setting it up needs root.
-De aanmeldserver geeft elke gebruiker een Rex-server die onder het eigen account draait. Voor de installatie zijn rootrechten nodig.
-
-Only a host reached over SSH (ssh://you@host) is set up from here.
-Hier kunt u alleen hosts instellen die via SSH bereikbaar zijn (ssh://you@host).
-
-That isn’t an SSH address: ssh://you@host
-Ongeldig SSH-adres. Gebruik de vorm ssh://you@host
-
-Name the account to connect as: ssh://you@host
-Geef het account voor de verbinding op, zoals in ssh://you@host
-
-Connect as your own account, not as root.
-Maak verbinding met uw eigen account in plaats van root.
-
-Stop Server and Set Up
-Server stoppen en instellen
-
-Every session open on the shared server ends.
-Alle open sessies op de gedeelde server worden beëindigd.
-
-Allow {}’s programs to keep running
-Programma’s van {} laten doordraaien
-
-Even after {} logs out, which {} couldn’t allow alone here.
-Ook nadat {} zich afmeldt. Het account {} had geen rechten om dit zelf toe te staan.
-
-Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
-Ook nadat {} zich afmeldt. Zonder polkit op deze computer kan {} dit niet zelf toestaan.
-
-Have {}’s Rex server start by itself
-Rex-server van {} automatisch starten
-
-It starts with the machine, or when Rex first connects.
-De server start bij het opstarten van de computer of bij de eerste verbinding van Rex.
-
-It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
-De server start bij het opstarten van de computer of bij de eerste verbinding van Rex en blijft draaien nadat {} zich afmeldt.
-
-Install Rex for your account
-Rex voor uw account installeren
-
-Rex’s own installer puts it in ~/.local/bin.
-Het installatieprogramma van Rex plaatst het in ~/.local/bin.
-
-Install Rex’s package
-Het Rex-pakket installeren
-
-Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
-Het installatieprogramma van Rex voegt de pakketbron toe aan het pakketbeheer van het systeem en installeert het pakket rex. Zo wordt Rex tegelijk met het systeem bijgewerkt.
-
-Remove the other copy of Rex
-De andere kopie van Rex verwijderen
-
-Removes the copy in /usr/local/bin, so only the package’s Rex runs.
-Verwijdert de kopie in /usr/local/bin zodat alleen Rex uit het pakket wordt uitgevoerd.
-
-Allow {} to sign in
-{} toestaan zich aan te melden
-
 The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
 De aanmeldserver laat alleen accounts toe die in het bestand staan. Deze regels worden toegevoegd aan /etc/rex/accounts.jsonc:
-
-Stop the shared server
-De gedeelde server stoppen
-
-The login server takes its place.
-De aanmeldserver neemt zijn plaats in.
-
-Start the login server
-De aanmeldserver starten
-
-Now, and whenever the machine starts.
-Nu en telkens wanneer de computer opstart.
-
-Reload the login server
-De aanmeldserver opnieuw laden
-
-It reads its accounts again.
-De server leest de lijst met accounts opnieuw.
-
-Give the rex account a shell
-Het account rex een shell geven
-
-Terminals on the shared server run as rex, which the package makes without one.
-Terminals op de gedeelde server draaien onder het account rex. Het pakket maakt dit aan zonder shell.
-
-Stop the login server
-De aanmeldserver stoppen
-
-The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
-De bestanden van de aanmeldserver worden uit /run/rex verwijderd. De gedeelde server neemt het over. De eigen servers van de accounts blijven draaien.
-
-Start the shared server
-De gedeelde server starten
-
-Add {} to the rex group
-{} toevoegen aan de groep rex
-
-Members of the rex group may use the shared server.
-Leden van de groep rex mogen de gedeelde server gebruiken.
-
-This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
-Deze installatie van Rex is voor Linux. De computer draait op {}. Raadpleeg de documentatie van Rex voor dat systeem.
-
-This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
-Deze installatie van Rex is voor Linux. De computer draait op een ander systeem. Raadpleeg de documentatie van Rex.
-
-It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-De computer draait op {}. Rex stelt zichzelf in op Ubuntu en Fedora. Voor andere systemen beschrijft de documentatie van Rex de handmatige installatie.
-
-Connect as an account of your own, not as root: root is asked for only to set the server up.
-Maak verbinding met uw eigen account. Alleen bij het instellen van de server wordt om rootrechten gevraagd.
-
-That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
-De computer heeft geen curl of wget om het installatieprogramma van Rex te downloaden. Installeer daar eerst een van beide.
-
-The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-De gedeelde server heeft systemd nodig. Dat draait niet op de computer. De documentatie van Rex beschrijft hoe u de server met OpenRC instelt.
-
-It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-De computer draait op een onbekende Linux-distributie. Rex stelt zichzelf in op Ubuntu en Fedora. Voor andere systemen beschrijft de documentatie van Rex de handmatige installatie.
-
-The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-De aanmeldserver heeft systemd nodig. Dat draait niet op de computer. De documentatie van Rex beschrijft hoe u de server met OpenRC instelt.
 
 Set Up Account Items {}
 {} instellen
@@ -49334,93 +50268,17 @@ other: {n} keuzes onthouden
 one: {n} conflict
 other: {n} conflicten
 
-Restart the login server
-De aanmeldserver opnieuw starten
-
-Take {} out of the rex group
-{} uit de groep rex verwijderen
-
-Starting the login server
-De aanmeldserver starten
-
-Stopping the login server
-De aanmeldserver stoppen
-
-Restarting the login server
-De aanmeldserver opnieuw starten
-
-Allowing {} to sign in
-{} toestemming geven om zich aan te melden
-
-Removing {}
-{} verwijderen
-
-Adding {} to the rex group
-{} aan de groep rex toevoegen
-
-Taking {} out of the rex group
-{} uit de groep rex verwijderen
-
-It starts now, and whenever the machine starts.
-De server start nu en telkens wanneer de computer opstart.
-
-It stays stopped, even when the machine restarts, until you start it here.
-Ook na een herstart van de computer blijft de server uit totdat u deze hier weer start.
-
-Open sessions keep running.
-Open sessies blijven actief.
-
 Their sessions will run as {}, with that account’s own files and rights.
 De sessies draaien onder {} met de bestanden en rechten van dat account.
 
-Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
-Bij de volgende aanmelding kan {} de gedeelde server gebruiken. Alle terminals daarop draaien onder het account rex.
-
-{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
-Bij de volgende aanmelding kan {} de gedeelde server niet meer gebruiken. Open sessies blijven actief totdat ze eindigen.
-
-Restart the shared server
-De gedeelde server opnieuw starten
-
-Starting the shared server
-De gedeelde server starten
-
-Stopping the shared server
-De gedeelde server stoppen
-
-Restarting the shared server
-De gedeelde server opnieuw starten
-
-This ends every session on the shared server, and every program running in them.
-Hiermee beëindigt u alle sessies op de gedeelde server en alle programma’s die daarin draaien.
-
-Nobody can sign in through it until it is started again. Open sessions keep running.
-Niemand kan zich via deze server aanmelden totdat hij weer draait. Open sessies blijven actief.
-
-{} can no longer sign in through the login server. Their open sessions keep running until they end.
-{} kan zich niet meer via de aanmeldserver aanmelden. Open sessies blijven actief totdat ze eindigen.
-
 "{}" is taken out of "accounts" and "defaults"
 ‘{}’ wordt uit ‘accounts’ en ‘defaults’ verwijderd
-
-{n} child tabs
-one: {n} onderliggend tabblad
-other: {n} onderliggende tabbladen
-
-Child tabs of {} ({})
-Onderliggende tabbladen van {} ({})
-
-Close {}
-{} sluiten
 
 Rex Sidebar
 Zijbalk van Rex
 
 Olo’s bridge
 Olo’s bridge
-
-Tab Width
-Tabbladbreedte
 
 “{}” was written for version {}. Ask the agent to check it with version {}.
 ‘{}’ is gemaakt voor versie {}. Vraag de agent om de laag te testen met versie {}.

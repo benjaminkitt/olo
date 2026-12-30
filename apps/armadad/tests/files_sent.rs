@@ -104,8 +104,8 @@ fn serve(sock: &std::path::Path, host: Host, stop: Arc<AtomicBool>) -> (std::thr
                     let pin = serde_json::json!({ "tree_id": "t", "name": "bug", "title": "Bug", "owner": "b-1", "view": view, "created_at": 0, "updated_at": 0, "data_updated_at": 0 });
                     RpcReply::ok(id, ResponseData::Pins(vec![serde_json::from_value(pin).unwrap()]))
                 }
-                Request::PastedRemove { names, .. } => {
-                    told.send(format!("remove {}", names.join(" "))).unwrap();
+                Request::PastedRemove { names, all, .. } => {
+                    told.send(if all { "remove all".into() } else { format!("remove {}", names.join(" ")) }).unwrap();
                     let pasted = |names: Vec<String>| ResponseData::Pasted { files: names.into_iter().map(|name| PastedFile { name, size: 9, at_ms: 0 }).collect(), retention_days: 30 };
                     match host.removal {
                         Removal::Done => RpcReply::ok(id, pasted(vec!["another.txt".into()])),
@@ -151,6 +151,16 @@ fn files_are_put_for_a_known_agent_and_what_stays_is_named() {
         serving.join().unwrap();
         (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned(), heard.try_iter().collect::<Vec<_>>())
     };
+    for invalid in [&["--rm", "first", "--draft", "last"][..], &["--all", "first"], &["--rm", "first", "--all"], &["--rm", "--"]] {
+        let args = [&["file", "pasted", "t", "b-1"][..], invalid].concat();
+        let (code, said, asked) = oa(TODAYS, &args);
+        assert!(code == Some(2) && !said.is_empty() && asked.is_empty(), "{args:?}: {code:?}, {said}, {asked:?}");
+    }
+    for (tail, expected) in [(&["--rm", "first", "last"][..], "remove first last"), (&["--all"], "remove all"), (&["--rm", "--", "--all", "--json", "last"], "remove --all --json last")] {
+        let args = [&["file", "pasted", "t", "b-1"][..], tail].concat();
+        let (code, said, asked) = oa(TODAYS, &args);
+        assert!(code == Some(0) && asked == [expected], "{args:?}: {code:?}, {said}, {asked:?}");
+    }
     let message = ["send", "t", "b-1", "The plan is here.", "--attach", "plan.txt"];
     let press = ["pin", "press", "t", "bug", "send", "--attach", "shot=plan.txt"];
     let stays = "still be in b-1's folder: plan.txt.";

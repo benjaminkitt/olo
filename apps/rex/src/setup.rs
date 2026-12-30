@@ -183,7 +183,7 @@ fn could_not_look(setup: &Setup, failed: &Failed) -> Stage {
     // Ubuntu and Fedora, no systemd for a server that needs it. Said as
     // what it is, not as a fault.)
     if failed.cant {
-        return Stage::Cant { what: olo_kit::tr!("{} can’t be set up from here", setup.host()).into(), why: olo_kit::words::of_said(&failed.why) };
+        return Stage::Cant { what: olo_kit::en!("{} can’t be set up from here", setup.host()), why: failed.why.clone() };
     }
     Stage::Failed { what: olo_kit::tr!("Couldn’t look at {}", setup.host()).into(), why: String::new(), said: failed.why.clone(), icon: "stop" }
 }
@@ -191,6 +191,10 @@ fn could_not_look(setup: &Setup, failed: &Failed) -> Stage {
 /// A step's title after "Couldn’t" ("Install Rex’s package": "install
 /// Rex’s package").
 fn after_couldnt(title: &str) -> String {
+    // A translation may start with the account name. Keep its case.
+    if olo_kit::words::current().code != "en" {
+        return olo_kit::words::of_said(title);
+    }
     let mut letters = title.chars();
     letters.next().map(|first| first.to_lowercase().chain(letters).collect()).unwrap_or_default()
 }
@@ -294,7 +298,10 @@ pub fn go(hub: &Arc<RexHub>) {
                 set(
                     turn,
                     Stage::Failed {
-                        what: olo_kit::tr!("Couldn’t {}", after_couldnt(&olo_kit::words::of_said(&steps[at].title))).into(), why: done_so_far(&setup, at), said: failed.why, icon: "stop"
+                        what: olo_kit::tr!("Couldn’t {}", after_couldnt(&steps[at].title)).into(),
+                        why: done_so_far(&setup, at),
+                        said: failed.why,
+                        icon: "stop",
                     },
                 );
             }
@@ -305,7 +312,7 @@ pub fn go(hub: &Arc<RexHub>) {
                 turn,
                 Stage::Failed {
                     what: olo_kit::tr!("{} still isn’t set up", setup.host()).into(),
-                    why: olo_kit::tr!("Every step ran, and it still needs: {}.", left.iter().map(|s| after_couldnt(&olo_kit::words::of_said(&s.title))).collect::<Vec<_>>().join("; ")).into(),
+                    why: olo_kit::tr!("Every step ran, and it still needs: {}.", left.iter().map(|s| after_couldnt(&s.title)).collect::<Vec<_>>().join("; ")).into(),
                     said: String::new(),
                     icon: "warning",
                 },

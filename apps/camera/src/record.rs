@@ -41,7 +41,7 @@ impl Feed {
 }
 
 /// Why a recording given up before it started has none.
-pub const CANCELLED: &str = "The video was cancelled before it started.";
+pub const CANCELLED: &str = "The video was canceled before it started.";
 
 /// Why a video the camera sent no frame for isn't saved.
 const NO_PICTURE: &str = "the camera gave no picture before the video ended";

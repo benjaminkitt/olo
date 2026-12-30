@@ -130,7 +130,7 @@ fn standing(c: &ConversationInfo, unsure: bool, now: i64, h24: bool) -> String {
         olo_kit::tr!("Begun from one of these").to_owned()
     };
     let state = match c.last_written_ms {
-        Some(ms) if c.there => format!("{how} · {} · {}", olo_kit::tr!("written {}", at(ms)), olo_armada_proto::files::size_said(c.bytes)),
+        Some(ms) if c.there => format!("{how} · {} · {}", olo_kit::tr!("written {}", at(ms)), olo_kit_base::files::format_size(c.bytes)),
         _ => format!("{how} · {}", olo_kit::tr!("its record isn’t there")),
     };
     c.cli.map_or_else(|| state.clone(), |cli| format!("{} · {state}", cli.display_name()))

@@ -547,6 +547,7 @@ impl Looper {
     /// Takes messages until told to quit.
     pub fn run(&mut self) {
         CURRENT.with(|c| c.set(Some(thread::current().id())));
+        crate::pool::listen(&self.handle);
         self.last_idle = Instant::now();
         while !self.quit {
             if !self.turn(true) {

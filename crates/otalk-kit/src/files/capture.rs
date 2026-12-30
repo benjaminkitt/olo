@@ -313,7 +313,7 @@ struct Writer<'a> {
 impl Write for Writer<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.cancel.stop.load(Ordering::Acquire) {
-            return Err(io::Error::other("Screenshot cancelled."));
+            return Err(io::Error::other("Screenshot canceled."));
         }
         self.file.write(bytes)
     }

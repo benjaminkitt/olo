@@ -352,6 +352,8 @@ fn detail(r: &Run) -> String {
 impl History {
     fn rebuild(&self) -> Rows {
         let (only, query) = &self.filter;
+        // Helm restores the search text when an older window reopens.
+        let old_status = "cancelled".contains(query);
         let mut rows = Rows::default();
         let mut groups = Vec::new();
         for (scope, project) in &self.projects {
@@ -362,7 +364,8 @@ impl History {
             let whole = query.is_empty() || project.location.to_lowercase().contains(query);
             let mut by_result = HashMap::<_, Vec<_>>::new();
             for run in &project.runs {
-                if !whole && ![run.name.as_str(), run.by.as_deref().unwrap_or_default(), &run.id, status(run), &detail(run)].iter().any(|s| s.to_lowercase().contains(query)) {
+                let found = whole || (old_status && run.status == JobStatus::Cancelled);
+                if !found && ![run.name.as_str(), run.by.as_deref().unwrap_or_default(), &run.id, status(run), &detail(run)].iter().any(|s| s.to_lowercase().contains(query)) {
                     continue;
                 }
                 rows.total += 1;

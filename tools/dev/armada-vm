@@ -32,7 +32,7 @@ each machine takes:
   the machine reaches nothing of this computer the agent can't. Its disk is
   a qcow2 overlay of --disk GB over the image, written here (no qemu-img),
   which the guest's cloud-init grows its root into. Its seed is a folder
-  QEMU shows as a FAT drive labelled CIDATA (no ISO tool). The guest's host
+  QEMU shows as a FAT drive labeled CIDATA (no ISO tool). The guest's host
   key is made here and put in the seed, so `ssh` and `copy` know it before
   the first connection and take no other: its port is open to everything
   on this computer. Its forwards bind 127.0.0.1 alone. Its network is
@@ -494,9 +494,20 @@ def container(name: str) -> str:
     return f"olo-armada-vm-{name}"
 
 
+def guest_login(port: int) -> list[str]:
+    # Only the VM's test key belongs here. Jato's user namespace maps
+    # the caller but not root, so OpenSSH rejects system config includes
+    # whose owner appears to be nobody. Ignore local profiles as well.
+    return [
+        "-F", "/dev/null", "-i", str(key()), "-p", str(port),
+        "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+        "-o", "GlobalKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=5",
+    ]
+
+
 def ssh_args(port: int) -> list[str]:
     """The podman road's (its machines' host keys are known by none)."""
-    return ["-i", str(key()), "-p", str(port), "-o", "StrictHostKeyChecking=no", "-o", f"UserKnownHostsFile={ROOT / 'known_hosts'}", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=5"]
+    return [*guest_login(port), "-o", "StrictHostKeyChecking=no", "-o", f"UserKnownHostsFile={ROOT / 'known_hosts'}"]
 
 
 def options(name: str) -> list[str]:
@@ -507,10 +518,9 @@ def options(name: str) -> list[str]:
     if road_of(name) != "direct":
         return ssh_args(port_of(name))
     return [
-        "-i", str(key()), "-p", str(port_of(name)),
-        "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
-        "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={vm / 'known_hosts'}", "-o", "GlobalKnownHostsFile=/dev/null",
-        "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=5",
+        *guest_login(port_of(name)),
+        "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={vm / 'known_hosts'}",
+        "-o", "HostKeyAlgorithms=ssh-ed25519",
     ]
 
 

@@ -285,7 +285,7 @@ fn ui_lint_a_pin_gone_takes_its_tables_sort_with_it() {
     click(&window, middle(&title));
     let kept = || {
         let saved: SavedWindowState = serde_json::from_str(&ask(&window, |app, cx| app.save_state(cx)).unwrap()).unwrap();
-        saved.table_sorts.into_keys().filter(|id| id.starts_with("pin/")).collect::<Vec<_>>()
+        saved.table_sorts.into_keys().filter(|id| id.starts_with("pin/")).map(|id| id.split('\0').next().unwrap().to_owned()).collect::<Vec<_>>()
     };
     assert_eq!(kept(), ["pin/t/loads/table-1", "pin/u/loads/table-1"], "sorted, beside another project's");
     // (Each as the host's pins come: drawn again after, as `PinsUpdated` has them.)
@@ -306,5 +306,26 @@ fn ui_lint_a_pin_gone_takes_its_tables_sort_with_it() {
     came(vec![loads()]);
     let (names, _, way) = shown(&window, load);
     assert_eq!((names, way), (vec!["web-10".to_owned(), "web-9".into(), "db".into()], None), "a new pin of its name, as its agent gave it");
+    let (title, _) = rows(&nodes(&window), load);
+    click(&window, middle(&title));
+    let mut changed = loads();
+    changed.updated_at += 1;
+    came(vec![changed.clone()]);
+    assert_eq!(shown(&window, load).2.as_deref(), Some("ascending"), "an ordinary update dropped the sort");
+    changed.created_at = changed.updated_at;
+    came(vec![changed]);
+    assert_eq!(shown(&window, load).2, None, "one listing replaced the pin but kept its sort");
+    window.close();
+
+    // Before pins carried their creation time in the saved sort, the
+    // table was identified by project, pin name and position alone.
+    let mut older = SavedWindowState::default();
+    older.table_sorts.insert("pin/t/loads/table-1".into(), ("Load".into(), false));
+    let window = open(Some(older), 1200.0);
+    ask(&window, |app, cx| {
+        app.tab = MainTab::Pins;
+        cx.invalidate();
+    });
+    assert_eq!(shown(&window, load).2.as_deref(), Some("descending"));
     window.close();
 }

@@ -336,7 +336,7 @@ impl View for Screen {
                     cx,
                     "Reset Display Settings",
                     "warning",
-                    "Every display goes back to Olo's own resolution, scale, arrangement and colours when you leave Rescue. Its brightness stays as it is.",
+                    "Every display goes back to Olo's own resolution, scale, arrangement and colors when you leave Rescue. Its brightness stays as it is.",
                     &["Cancel", "Reset"],
                     answer,
                 );

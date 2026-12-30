@@ -577,6 +577,9 @@ A letter goes on everything you can pick: controls, menu items, windows, Deskbar
 A little room
 Небольшой отступ
 
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+Сервер входа предоставляет каждому пользователю отдельный сервер Rex, работающий от его учётной записи. Для настройки нужны права root.
+
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 Вместо ввода пароля для sudo в Terminal, запросов администратора, Passwords и разблокировки экрана можно посмотреть в инфракрасную камеру. Она распознаёт только инфракрасное изображение: фотография на экране не подойдёт.
 
@@ -667,6 +670,9 @@ A port is forwarded from a host other than this computer, through a session ther
 A process needs at least one core.
 Процессу нужно хотя бы одно ядро.
 
+A program from a closed tab is still running.
+Программа из закрытой вкладки всё ещё работает.
+
 A program is given your words alone: files go with a message to an agent.
 Программа получает только ваш текст: файлы отправляются вместе с сообщением агенту.
 
@@ -675,6 +681,15 @@ A program that asks for more may have as many as this host’s own settings give
 
 A project needs a folder on the host.
 Проекту нужна папка на хосте.
+
+A project needs a name.
+Введите название проекта.
+
+A project’s name can’t hold a control character.
+Название проекта не может содержать управляющие символы.
+
+A project’s name is at most {} letters.
+Название проекта не должно превышать {} символов.
 
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 Запись уже идёт.\n\nOlo делает только одну запись за раз. Чтобы начать другую, сначала выберите «Остановить запись» в меню «Записать…».
@@ -1051,6 +1066,9 @@ Add to the Vault
 Add to the Vault…
 Добавить в Сейф…
 
+Add {} to the rex group
+Добавить {} в группу rex
+
 Add “{}” to Favorites
 Добавить «{}» в избранное
 
@@ -1126,10 +1144,10 @@ After
 After BeOS: glossy, bright and friendly.
 В духе BeOS: блеск, яркие цвета и дружелюбный вид.
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 В духе BeOS: блеск, яркие цвета и дружелюбный вид. Днём — серо-голубые тона, ночью — морская синева.
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 В духе Mac OS 9: чёрные контуры и серые тона с сиреневым оттенком.
 
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
@@ -1156,7 +1174,7 @@ few: Через {n} секунды
 many: Через {n} секунд
 other: Через {n} секунды
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 После этого {} останавливается; его файлы остаются на месте.
 
 Again
@@ -1188,6 +1206,9 @@ Agent Screen Logs
 
 Agent Screen “{}” is waiting for a code
 Экран агента «{}» ждёт код
+
+Agent Screens Control menu
+Управление
 
 Agent Screens
 Экраны агентов
@@ -1456,8 +1477,14 @@ Allow {} to move “{}” from {} to {}?
 Allow {} to move “{}” to the Archive?
 Разрешить {} перенести «{}» в архив?
 
+Allow {} to sign in
+Разрешить вход для {}
+
 Allow {} to sign in to your hosts with your SSH keys?
 Разрешить {} входить на ваши узлы с вашими ключами SSH?
+
+Allow {}’s programs to keep running
+Разрешить программам {} продолжать работу
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Разрешить приложению «{0}» доступ к {1}{2}? Если выбрать «Всегда», доступ будет предоставляться при каждом запросе. Отозвать его можно в меню «Файл ▸ Приложения с доступом…».
@@ -1500,6 +1527,12 @@ Also for subagents watched by a minder
 
 Also from the Deskbar: click the cup.
 Можно также нажать на чашку в Deskbar.
+
+Also give Brush to the {} accounts already on {}
+Назначить Brush и для существующих учётных записей ({} на {})
+
+Also give Brush to {}, the account already on {}
+Назначить Brush и для учётной записи {}, которая уже есть на {}
 
 Also here: {}
 Также здесь: {}
@@ -1759,10 +1792,10 @@ Another program is using {}.
 Another program set the fans’ curves
 Кривые вентиляторов задала другая программа
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 Фото другой программы отменено, потому что окна «Камеры» не было видно.
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 Видео другой программы отменено, потому что окна «Камеры» не было видно.
 
 Another skill of this name is there
@@ -2080,7 +2113,7 @@ Arranging
 Arrived out of order
 Получено не по порядку
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 Как у значков BeOS R5: плоские заливки в 8-битной палитре и чёрные контуры.
 
 As Board
@@ -2263,6 +2296,9 @@ Asking the host…
 Asking whether {} can use sudo
 Проверка, может ли {} использовать sudo
 
+Asking {} about its backup service…
+Проверка службы резервного копирования на {}…
+
 Asking {} for its mail settings…
 Запрос настроек почты у {}…
 
@@ -2338,7 +2374,7 @@ At the start
 At the time it's due
 В назначенный срок
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 При такой плотности хинтинг выравнивает штрихи и базовую линию текста по целым пикселям. Текст остаётся чётким, без цветных ореолов.
 
 At {}
@@ -2350,7 +2386,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 При {} пикселях на дюйм отдельные пиксели слишком малы, чтобы их различить. Текст рисуется точно по контурам шрифта, как в macOS на дисплеях Retina.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 При {} пикселях на дюйм хинтинг выравнивает штрихи и базовую линию текста по целым пикселям. Текст остаётся чётким, без цветных ореолов.
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2359,7 +2395,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 При {} пикселях на дюйм хинтинг выравнивает штрихи и базовую линию текста по целым пикселям. У пикселей нет полос, которые можно нарисовать отдельно.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 При {} пикселях на дюйм хинтинг выравнивает штрихи и базовую линию текста по целым пикселям. Порядок цветных полос неизвестен, поэтому они не рисуются отдельно.
 
 At {}. Give it the code from {}?
@@ -2716,6 +2752,12 @@ few: После сохранения настроек появились {n} ф�
 many: После сохранения настроек появилось {n} файлов. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
 other: После сохранения настроек появилось {n} файла. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
 
+Backup Service Stopped
+Служба резервного копирования остановлена
+
+Backup Service Update Required
+Обновите службу резервного копирования
+
 Backup didn’t finish
 Копирование не завершено
 
@@ -2848,10 +2890,10 @@ Bluetooth couldn't be turned on or off.
 Bluetooth couldn’t open the phone’s messages ({}).
 Не удалось открыть сообщения телефона по Bluetooth ({}).
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Сопряжения Bluetooth и отпечатки Touch ID привязаны к компьютеру. На этом компьютере устройства нужно сопрячь, а отпечатки зарегистрировать заново.
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Устройства Bluetooth, сети Wi-Fi и отпечатки Touch ID привязаны к компьютеру. Здесь необходимо заново выполнить сопряжение, подключиться к сетям и зарегистрировать отпечатки.
 
 Bluetooth is off.
@@ -3214,13 +3256,13 @@ few: Отменить {n} задания?
 many: Отменить {n} заданий?
 other: Отменить {n} задания?
 
-Cancelled
+Canceled
 Отменено
 
-Cancelled the job {}.
+Canceled the job {}.
 Задание {} отменено.
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 one: Отменено {n} задание.
 few: Отменено {n} задания.
 many: Отменено {n} заданий.
@@ -3252,6 +3294,9 @@ Can’t move {} to {}
 
 Can’t reach {}
 Не удаётся связаться с {}
+
+Can’t run
+Запуск невозможен
 
 Can’t sign in
 Не удаётся войти
@@ -3487,6 +3532,9 @@ Checking programs, services, devices and Olo settings.
 Checking sudo on {}…
 Проверка sudo на {}…
 
+Checking the agent list…
+Проверка списка агентов…
+
 Checking the backup
 Проверка копии
 
@@ -3522,6 +3570,9 @@ Choose All
 
 Choose Another Folder…
 Выбрать другую папку…
+
+Choose Another Host…
+Выбрать другой узел…
 
 Choose Conversation…
 Выбрать диалог…
@@ -4030,6 +4081,21 @@ Collapse All
 Collapse All Pins
 Свернуть все пины
 
+Collapse Screens
+Свернуть экраны
+
+Collapse Subagents
+Свернуть субагентов
+
+Collapse screens
+Свернуть экраны
+
+Collapse subagents
+Свернуть субагентов
+
+Collapse {}
+Свернуть {}
+
 Collection:
 Коллекция:
 
@@ -4051,16 +4117,13 @@ Colors
 Colors in:
 Цвета в:
 
-Colour
-Цвет
-
-Colour:
+Color:
 Цвет:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 Цвет зависит от расхода: зелёный — ничего не потрачено, красный — всё израсходовано.
 
-Colours:
+Colors:
 Цвета:
 
 Column View
@@ -4219,6 +4282,12 @@ Connect Remote Host…
 Connect a camera, and it shows here.
 Подключите камеру, и она появится здесь.
 
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+Подключитесь под своей учётной записью. Rex запрашивает права root только для настройки сервера.
+
+Connect as your own account, not as root.
+Подключитесь под своей учётной записью вместо root.
+
 Connect automatically when you put them in near this computer
 Подключать при надевании рядом с компьютером
 
@@ -4254,6 +4323,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 Подключитесь к этому хосту, чтобы увидеть его файлы.
+
+Connect to {} to see how it is set.
+Подключитесь к {}, чтобы посмотреть настройки.
+
+Connect to {} to set up or manage its backups.
+Подключитесь к {}, чтобы настроить резервное копирование или управлять им.
 
 Connect when Olo Rex Client starts
 Подключаться при запуске Olo Rex Client
@@ -5452,7 +5527,7 @@ Desktop (Preferences)
 Desktop Background
 Фон рабочего стола
 
-Desktop Colour
+Desktop Color
 Цвет рабочего стола
 
 Destination
@@ -5545,7 +5620,10 @@ Exchanging authorization code with {}…
 Existing {} account was left untouched.
 Текущая учётная запись {} не изменилась.
 
-Sign-in cancelled. Existing {} account unchanged.
+A new sign-in replaced this one.
+Эта попытка входа завершена, так как началась новая.
+
+Sign-in canceled. Existing {} account unchanged.
 Вход отменён. Текущая учётная запись {} не изменилась.
 
 {} sign-in timed out after 10 minutes.
@@ -5571,6 +5649,12 @@ Antigravity предлагает выбрать тариф для этой уч�
 
 The host couldn’t start sign-in. Try again in a moment.
 Хост не смог начать вход. Повторите попытку чуть позже.
+
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+Здесь можно настроить Rex для Linux. На этом компьютере работает другая система. См. документацию Rex.
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+Здесь можно настроить Rex для Linux. На этом компьютере работает {}. См. документацию Rex для этой системы.
 
 This sign-in is no longer available. Start a new sign-in.
 Этот сеанс входа больше недоступен. Войдите снова.
@@ -5610,6 +5694,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 Прямой вход
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+Для прямого резервного копирования нужен SSH. Olo подключается к {} другим способом.
 
 Direct host sign-in ({})
 Прямой вход на хосте ({})
@@ -6529,6 +6616,12 @@ Even Out the Voice's Level
 Even With the Lid Closed
 Даже при закрытой крышке
 
+Even after {} logs out, which {} couldn’t allow alone here.
+Программы продолжат работу после выхода {} из системы. У {} не хватило прав, чтобы разрешить это самостоятельно.
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+Программы продолжат работу после выхода {} из системы. На этом компьютере нет polkit, поэтому {} не может разрешить это самостоятельно.
+
 Even out the tiles
 Выровнять плитки
 
@@ -6630,6 +6723,9 @@ Every program Olo Agent Armada starts has ~/tmp as its temporary folder (TMPDIR)
 
 Every regular account
 Все обычные учётные записи
+
+Every session open on the shared server ends.
+Все открытые сеансы на общем сервере завершатся.
 
 Every step ran, and it still needs: {}.
 Все шаги выполнены, но ещё требуется: {}.
@@ -6751,6 +6847,21 @@ Expand All
 Expand All Pins
 Развернуть все пины
 
+Expand Screens
+Развернуть экраны
+
+Expand Subagents
+Развернуть субагентов
+
+Expand screens
+Развернуть экраны
+
+Expand subagents
+Развернуть субагентов
+
+Expand {}
+Развернуть {}
+
 Export
 Экспортировать
 
@@ -6766,7 +6877,7 @@ Export Video
 Export Video…
 Экспортировать видео…
 
-Export cancelled.
+Export canceled.
 Экспорт отменён.
 
 Exporting… {}%
@@ -6946,10 +7057,10 @@ Fastmail отклонил адрес и пароль приложения: {}
 Favorites
 Избранное
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 Отдавать приоритет приложению на переднем плане после каждого нажатия и щелчка
 
-Favoured
+Favored
 С повышенным приоритетом
 
 Feb
@@ -7063,7 +7174,7 @@ Fill It In
 Fill Password…
 Ввести пароль…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 Заливать выбранную вкладку цветом её группы
 
 Filter
@@ -7399,6 +7510,9 @@ For {}.
 For:
 На время:
 
+Force Close Tab
+Принудительно закрыть вкладку
+
 Force End
 Завершить принудительно
 
@@ -7705,6 +7819,9 @@ Give the Vault its own account to protect the files that hold its passwords and 
 Give the item a title.
 Дайте элементу название.
 
+Give the rex account a shell
+Назначить оболочку учётной записи rex
+
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 Предоставляйте ключи SSH и буфер обмена только\nузлу, которому доверяете так же, как этому компьютеру.
 
@@ -7996,6 +8113,9 @@ Hasn’t answered for over {} minutes
 Hasn’t answered for {} seconds
 Не отвечает {} с
 
+Have {}’s Rex server start by itself
+Включить автозапуск сервера Rex для {}
+
 Header & Footer…
 Колонтитулы…
 
@@ -8248,7 +8368,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 Уровень измеряется во время звонка или проверки.
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 Сколько задач на сегодня и первые из них, сначала просроченные, каждая цветом своего списка.
 
 How the host knew them isn’t kept with this
@@ -8395,6 +8515,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Если панель не отмечает касаний, рукав до неё не достаёт. Нажмите пробел, чтобы пропустить.
 
+If the machine loses power, up to a minute of what was just written can be lost.
+При отключении питания можно потерять данные, записанные за последнюю минуту.
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 Если подождать, Экраны агентов обновятся автоматически после остановки экранов.
 
@@ -8473,7 +8596,7 @@ Importing {} of {}…
 Import…
 Импортировать…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 Приглушённым оттенком, чтобы выбранная вкладка выделялась в тёмных цветах. Вкладка вне группы сохраняет цвета терминала.
 
 In Downloads ▸ Rex ▸ {}.
@@ -8544,6 +8667,12 @@ In the Scratchpad
 
 In the Tray
 В трее
+
+The archive is damaged or isn’t in the expected format. {}
+Архив повреждён или его формат отличается от ожидаемого. {}
+
+Olo can’t read this archive.
+Olo не может прочитать этот архив.
 
 In the archive
 В архиве
@@ -8674,7 +8803,7 @@ Index file (Btrfs)
 Info and Above
 Info и выше
 
-Ink Colour
+Ink Color
 Цвет чернил
 
 Input
@@ -8733,6 +8862,12 @@ Install Olo’s Bridge
 
 Install Olo’s Skill for Agents
 Установить навык Olo для агентов
+
+Install Rex for your account
+Установить Rex для вашей учётной записи
+
+Install Rex’s package
+Установить пакет Rex
 
 Install Skills
 Установить навыки
@@ -8832,6 +8967,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Устанавливает хост-помощник Olo в ~/.local/share/olo/rex-link от имени {} (проверено SHA-256).
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+Устанавливает быструю оболочку входа, совместимую с bash, для новых учётных записей.
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 Устанавливает службу systemd (KillMode=process, горячее обновление по SIGURG), запускает её и ждёт ответа демона.
@@ -9010,14 +9148,23 @@ It needs at least three palms and three fingers among the touches it learns from
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 Всегда звучит на 25% громкости, кроме беззвучного режима.
 
+It reads its accounts again.
+Сервер заново прочитает список учётных записей.
+
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 Этот выпуск заменит {}. Olo загрузит его (около {} МБ), установит и перезапустится на месте. Настройки сохранятся; всё, что появилось в Olo позже, будет недоступно до следующего обновления.
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Rex не распознал дистрибутив Linux. Rex настраивается автоматически в Ubuntu и Fedora. Документация Rex описывает ручную настройку в других системах.
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 Он запускает сервер Rex этого компьютера. Откройте его, чтобы другие ваши устройства могли подключаться к этим сеансам.
 
 It runs with no terminal: nothing reads what is typed.
 Оно работает без терминала: набранное никто не читает.
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+На этом компьютере работает {}. Rex настраивается автоматически в Ubuntu и Fedora. Документация Rex описывает ручную настройку в других системах.
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 Она передаёт {}. Камера читает MJPEG, YUYV и NV12.
@@ -9030,6 +9177,12 @@ It sits in the columns now.
 
 It starts when {} starts.
 Запускается при старте {}.
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+Сервер запускается при включении компьютера или при первом подключении Rex и продолжает работать после выхода {} из системы.
+
+It starts with the machine, or when Rex first connects.
+Сервер запускается при включении компьютера или при первом подключении Rex.
 
 It stopped before it was done.
 Загрузка прервалась до завершения.
@@ -9243,6 +9396,12 @@ Not delivered: {} is a command and takes no messages
 
 Not saved: choose which “{}” to keep.
 Не сохранено: выберите, какое значение «{}» оставить.
+
+A hidden copy may remain at “{}”.
+Возможно, осталась скрытая копия по пути «{}».
+
+Not shown. Agents can’t sign in through SSH with it.
+Не показывается. Агенты не могут входить с ним по SSH.
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 Не показывается. Агенты смогут входить с ним по SSH, когда к нему откроют доступ.
@@ -9517,6 +9676,9 @@ Tapped alone:
 That camera isn’t connected.
 Эта камера не подключена.
 
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+На компьютере нет ни curl, ни wget для загрузки установщика Rex. Сначала установите одну из этих программ.
+
 That message is archived, or the host no longer has it.
 Это сообщение в архиве, или его больше нет на хосте.
 
@@ -9640,6 +9802,9 @@ Vault Details
 Video
 Видео
 
+Remove the other copy of Rex
+Удалить другую копию Rex
+
 Remove the partial files from {n} interrupted downloads.
 one: Удаляется то, что оставила {n} прерванная загрузка.
 few: Удаляется то, что оставили {n} прерванные загрузки.
@@ -9666,6 +9831,9 @@ Write a comment…
 
 Your account can’t read {}.
 Ваша учётная запись не может прочитать {}.
+
+Your own Rex server there, as your account. No root needed.
+Ваш сервер Rex работает на этом узле от вашей учётной записи. Права root не нужны.
 
 another app was in use
 использовалось другое приложение
@@ -9894,6 +10062,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 
 Don’t Update
 Не обновлять
+
+Update once the running screens below are stopped.
+Перед обновлением остановите работающие экраны в списке ниже.
+
+Update once they are stopped.
+Обновите после их остановки.
 
 Update the Rest
 Обновить остальное
@@ -10126,7 +10300,7 @@ The selected jobs had already ended.
 The job had already ended.
 Задание уже завершилось.
 
-Job {} was cancelled
+Job {} was canceled
 Задание {} отменено
 
 Jobs
@@ -10309,6 +10483,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 Хранит пароли других приложений и разблокируется при входе.
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+Хранит временные файлы программ на диске, когда /tmp находится в памяти.
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 Удерживает задержки чтения в норме при интенсивной синхронной записи или discard на NVMe, тогда как стандартный в Linux «none» ограничивает лишь фоновый сброс (queue/scheduler).
 
@@ -10420,10 +10597,10 @@ Keys and Typing
 Key’s PIN:
 PIN-код ключа:
 
-Kilometres
+Kilometers
 Километры
 
-Kilometres an Hour
+Kilometers an Hour
 Километры в час
 
 Kind
@@ -10702,6 +10879,9 @@ other: {}: {n} нового ответа
 {}, can’t be changed
 {}, нельзя изменить
 
+{}, {} after Rex restarts
+{}, {} после перезапуска Rex
+
 {}: keyboards there use {} too.
 {}: там на клавиатурах тоже используется раскладка «{}».
 
@@ -10732,11 +10912,17 @@ Olo is set to English (US).
 Keep English (US)
 Оставить «Английская (США)»
 
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+Служба резервного копирования на {} относится к старой версии Olo. Обновите её, чтобы управлять копиями здесь. Настройки и резервные копии сохранятся.
+
 {}’s replies show here.
 Здесь появляются ответы {}.
 
 “Release keyboard capture” always needs keys. It still has {}.
 Команде «Освободить клавиатуру» всегда нужны клавиши. Остаётся {}.
+
+“{}” is still open on the host.
+«{}» по-прежнему открыто на хосте.
 
 “{}” uses these keys on this layout.
 В этой раскладке эти клавиши использует «{}».
@@ -10888,11 +11074,17 @@ Let {} run containers
 Let {} use Token Manager?
 Разрешить {} использовать Token Manager?
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+Увеличивает число вкладок, панелей и сеансов. По умолчанию Rex допускает 64 вкладки.
+
 Lets a build’s many small writes reach the disk together.
 Позволяет записывать множество мелких операций сборки на диск пакетами.
 
 Lets agents there use your accounts, even with this computer off.
 Позволяет агентам там использовать ваши учётные записи, даже когда этот компьютер выключен.
+
+Lets builds and agents open many files and start many tasks at once.
+Позволяет сборкам и агентам открывать много файлов и запускать много задач одновременно.
 
 Lets coding agents title their Terminal tab.
 Позволяет агентам для разработки задавать заголовок своей вкладки Terminal.
@@ -11620,6 +11812,9 @@ Medical Record
 Medium
 Средний
 
+Members of the rex group may use the shared server.
+Участники группы rex могут пользоваться общим сервером.
+
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 Участники группы rex пользуются общим сервером, где каждый терминал работает от учётной записи rex. Изменения вступят в силу при следующем входе.
 
@@ -11698,10 +11893,10 @@ Message…
 Meter
 Индикатор
 
-Metres
+Meters
 Метры
 
-Metres a Second
+Meters a Second
 Метры в секунду
 
 Mice
@@ -11722,7 +11917,7 @@ Miles
 Miles an Hour
 Мили в час
 
-Millimetres
+Millimeters
 Миллиметры
 
 Mini Icon View
@@ -12163,6 +12358,9 @@ Name or contents
 Name or text
 Имя или текст
 
+Name the account to connect as: ssh://you@host
+Укажите учётную запись для подключения, например ssh://you@host
+
 Name, vault, username or address
 Имя, хранилище, имя пользователя или адрес
 
@@ -12348,6 +12546,39 @@ New Sign-In Link
 
 New Signature…
 Новая подпись…
+
+Close {}
+Закрыть {}
+
+Child tabs of {} ({})
+Дочерние вкладки «{}» ({})
+
+Group {}
+Группа {}
+
+Tab Width
+Ширина вкладок
+
+Scroll Bar
+Полоса прокрутки
+
+Scroll Up
+Прокрутить вверх
+
+Scroll Down
+Прокрутить вниз
+
+Scroll Left
+Прокрутить влево
+
+Scroll Right
+Прокрутить вправо
+
+{n} child tabs
+one: {n} дочерняя вкладка
+few: {n} дочерние вкладки
+many: {n} дочерних вкладок
+other: {n} дочерней вкладки
 
 New Tab
 Создать вкладку
@@ -12952,6 +13183,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 Нет: результат не улучшился ({}), сохранены прежние веса
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+До следующего запуска сервера никто не сможет войти через него. Открытые сеансы продолжат работу.
+
 Nobody holds it.
 Никто не удерживает.
 
@@ -13213,7 +13447,13 @@ Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
 Не подняты: здесь нет sudo
 
-Not recognised. Try again
+Not reached over SSH
+Нет подключения по SSH
+
+Not read
+Ещё не прочитаны
+
+Not recognized. Try again
 Не распознано. Попробуйте снова
 
 Software updates and Reload Olo need an Olo session.
@@ -13564,6 +13804,9 @@ Now point or tap with a finger of your other hand: {} more.
 Now {}{}: the processors {} at up to {}%, {}.
 Сейчас {0}{1}: процессоры — {2}, до {3}%, {4}.
 
+Now, and whenever the machine starts.
+Сейчас и при каждом включении компьютера.
+
 Now:
 Сейчас:
 
@@ -13744,6 +13987,9 @@ Olo Rex Client Preferences…
 Olo Rex Client Settings…
 Настройки Olo Rex Client…
 
+Only a host reached over SSH (ssh://you@host) is set up from here.
+Здесь можно настроить только узлы, доступные по SSH (ssh://you@host).
+
 Only accounts in {} can sign in. Rex keeps any existing default account.
 Войти могут только пользователи с учётной записью из {}. Если учётная запись по умолчанию уже задана, Rex сохраняет её.
 
@@ -13762,11 +14008,20 @@ Olo Rex Client и Настройки — разных версий. Закрой
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client и Настройки — разных версий: откройте оба заново
 
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client меняет настройки по SSH от имени root. Olo подключается к {} другим способом.
+
 Olo Rex Client changes {} as {}:
 Olo Rex Client изменит {} от имени {}:
 
 Olo Rex Client connects to a host once it has an address.
 Olo Rex Client подключается к узлу, как только у него появляется адрес.
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client не удалось попросить хост закрыть «{}».
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client не удалось подтвердить, какие вкладки закрыты.
 
 Olo Rex Client has no such window for this host.
 В Olo Rex Client нет такого окна для этого узла.
@@ -14161,6 +14416,9 @@ On: packages come from it
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
 После настройки каждый способ может заменять пароль везде, где его спрашивают: в Passwords, при sudo в Terminal и при запросах администратора, а лицо или палец — ещё и на экранах блокировки и входа. Сработает тот, которым вы воспользуетесь первым.
 
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+Участники группы rex пользуются одним сервером Rex, который работает под учётной записью rex. Для настройки нужны права root.
+
 One a day for:
 Ежедневные хранить:
 
@@ -14185,7 +14443,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Если уведомление видно или не прочитано, такое же (приложение, заголовок и текст) заменит его.
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 Один из цветов для различения меток, графиков, групп вкладок и {} в Terminal.
 
 One of {}'s quotas
@@ -15676,6 +15934,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 Поднять лимиты на открытые файлы и отслеживание файлов
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+Повышает лимиты ядра, которых достигают средства слежения за файлами и крупные программы.
+
 Ran for
 Время работы
 
@@ -15714,6 +15975,9 @@ Read
 
 Read Quota Now
 Проверить квоту
+
+Read Settings
+Прочитать настройки
 
 Read and set the clipboard
 Читать и изменять буфер обмена
@@ -15756,6 +16020,9 @@ Reading Project…
 
 Reading Your Password Store
 Чтение вашего хранилища паролей
+
+Reading backup settings from {}…
+Чтение настроек резервного копирования с {}…
 
 Reading battery…
 Чтение данных батареи…
@@ -16030,6 +16297,9 @@ Reload Server Configuration
 Reload Without the Cache
 Обновить без кеша
 
+Reload the login server
+Перечитать настройки сервера входа
+
 Reloading…
 Перезапуск…
 
@@ -16264,6 +16534,9 @@ Removes /etc/sudoers.d/olo-agent-armada where a Set Up wrote it, and nothing els
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
 Удаляет обёртку QUIC-моста и символическую ссылку «oa», не затрагивая ~/.local/bin/olo.
 
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+Удаляет копию из /usr/local/bin, чтобы запускалась только версия Rex из пакета.
+
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Удаляет отдельный файл sudoers Olo Agent Armada.
 
@@ -16495,6 +16768,12 @@ Restart, Asking First
 Restarted Codex service (pid {}).
 Служба Codex перезапущена (pid {}).
 
+Restarting ends every tab’s program. To restart:
+Все программы во вкладках завершатся. Для перезапуска выполните
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+Перезапуск завершит программы во вкладках всех пользователей. Для перезапуска откройте {}.
+
 Restarting or stopping it ends every session.
 Перезапуск или остановка завершат все сеансы.
 
@@ -16648,11 +16927,23 @@ Rex и Olo на узле:
 Rex isn’t installed
 Rex не установлен
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex читает настройки {} от имени root. Пока вы не выберете действие, ничего не изменится.
+
 Rex server
 Сервер Rex
 
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Установщик Rex добавит репозиторий в системный менеджер пакетов и установит пакет rex. Rex будет обновляться вместе с системой.
+
+Rex’s own installer puts it in ~/.local/bin.
+Установщик Rex помещает программу в ~/.local/bin.
+
 Rex’s own server. It can’t be disconnected or removed.
 Собственный сервер Rex. Его нельзя отключить или удалить.
+
+Rex’s service changed after these limits were set. Apply them again.
+Служба Rex изменилась после установки этих лимитов. Примените их ещё раз.
 
 Rich Text (RTF)…
 Форматированный текст (RTF)…
@@ -17454,6 +17745,9 @@ Server
 
 Server delivers at
 Скорость передачи сервера
+
+Server window
+окно «Сервер»
 
 Server:
 Сервер:
@@ -18274,7 +18568,7 @@ Slow
 Slower
 Медленнее
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 Медленнее, прохладнее и тише: процессоры отдают предпочтение экономии, а прошивка снижает пределы мощности. Батарея работает дольше всего.
 
 Slowest
@@ -18358,7 +18652,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 У некоторых подключённых аккаунтов нет доступа к Google Drive. Войдите в них снова и разрешите доступ.
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 Не удалось пометить некоторые файлы для SELinux: {}
 
 Some items are left out…
@@ -18375,6 +18669,12 @@ Some of what was inside was removed.
 
 Some room
 Небольшой интервал
+
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+Часть вкладок закрыта. Olo Rex Client не удалось подтвердить закрытие остальных.
+
+Some tabs closed. Others stayed open.
+Часть вкладок закрыта. Остальные остались открыты.
 
 Some waiting
 Часть ожидает
@@ -18519,6 +18819,12 @@ Start the Agent
 
 Start the agent before elevating it.
 Запустите агента, прежде чем повышать его права.
+
+Start the login server
+Запустить сервер входа
+
+Start the shared server
+Запустить общий сервер
 
 Start this step over
 Повторить этот шаг
@@ -18685,6 +18991,12 @@ Stop Deleting
 Stop Ignoring
 Перестать игнорировать
 
+Stop Minder & Its Subagents…
+Остановить миндера и его субагентов…
+
+Stop Minder…
+Остановить миндера…
+
 Stop Process
 Остановить процесс
 
@@ -18718,6 +19030,9 @@ Stop Saving
 Stop Scanning
 Остановить сканирование
 
+Stop Server and Set Up
+Остановить сервер и настроить
+
 Stop Screen
 Остановить экран
 
@@ -18726,6 +19041,12 @@ Stop Screen…
 
 Stop Sharing
 Прекратить общий доступ
+
+Stop Subagent
+Остановить субагента
+
+Stop Subagent & Children
+Остановить субагента и его потомков
 
 Stop Tidying
 Остановить уборку
@@ -18763,6 +19084,9 @@ Stop syncing with {}? Its items are removed from this computer, along with chang
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 Отключить синхронизацию с {}? Записи этих аккаунтов и ещё не отправленные изменения будут удалены с этого компьютера. Данные в 1Password сохранятся.
 
+Stop the shared server
+Остановить общий сервер
+
 Stop the upload: what came of it is taken away on the host.
 Остановить отправку: то, что уже пришло, удаляется с хоста.
 
@@ -18790,8 +19114,44 @@ Stop {} to update Agent Screens without interrupting running sessions.
 Stop “{}” updating itself?
 Прекратить автообновление «{}»?
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-Остановить «{}»{}? Программы агента закроются, а несохранённая работа будет потеряна. Кнопка «Запустить экран» снова открывает экран с его историей.
+Stop the login server
+Остановить сервер входа
+
+Stop the screen {}?
+Остановить экран {}?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+Программы агента закроются, а несохранённая работа будет потеряна. Команда «Запустить экран» снова откроет экран с его историей.
+
+Stop {n} screens?
+one: Остановить {n} экран?
+few: Остановить {n} экрана?
+many: Остановить {n} экранов?
+other: Остановить {n} экрана?
+
+The agent list is out of date.
+Список агентов устарел.
+
+The agent list is unavailable.
+Список агентов недоступен.
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+Программы агентов закроются, а несохранённая работа будет потеряна. Команда «Запустить экран» снова откроет каждый экран с его историей.
+
+{} will keep running because its history can’t be read.
+{} продолжит работу, так как не удалось прочитать историю экрана.
+
+{} and {} will keep running because their histories can’t be read.
+{} и {} продолжат работу, так как не удалось прочитать их истории.
+
+{} and {} more will keep running because their histories can’t be read.
+{} и ещё {} продолжат работу, так как не удалось прочитать их истории.
+
+{} will keep running because its session start time is unknown.
+{} продолжит работу, так как время начала сеанса неизвестно.
+
+{} will keep running because their session start times are unknown.
+{} продолжат работу, так как время начала их сеансов неизвестно.
 
 Stopped
 Остановлено
@@ -18816,6 +19176,9 @@ Stopped part way, {}
 
 Stopped the screen {}.
 Экран {} остановлен.
+
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex, агенты, службы, таймеры и crontab тоже остановятся. SSH продолжит работать.
 
 Stopped {n} screens.
 one: Остановлен {n} экран.
@@ -19333,6 +19696,9 @@ Terminal показывает запрос на слияние текущей в
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 Оболочки Terminal на этом экране закроются вместе с ним. Для работы, которую нужно продолжить позже, откройте Terminal в своём сеансе
 
+Terminals on the shared server run as rex, which the package makes without one.
+Терминалы на общем сервере работают от имени rex. Пакет создаёт эту учётную запись без оболочки.
+
 Terra 6.1
 Terra 6.1
 
@@ -19404,6 +19770,9 @@ That isn't a value.
 
 That isn't one of the repository's worktrees.
 Это не рабочее дерево данного репозитория.
+
+That isn’t an SSH address: ssh://you@host
+Неверный адрес SSH. Используйте формат ssh://you@host
 
 That isn’t the backup’s password.
 Пароль не подходит к этой копии.
@@ -19633,6 +20002,9 @@ The backup goes on by itself once it’s back, from where it got to.
 The backup is damaged.
 Резервная копия повреждена.
 
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+Служба резервного копирования на {} не работает. Запустите её, чтобы возобновить копирование по расписанию и управлять настройками здесь.
+
 The backup {} didn’t finish: {}
 Копирование {} не завершено: {}
 
@@ -19837,6 +20209,12 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 Хост ожидал список файлов. Начните загрузку заново.
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+На хосте нет записи об этой вкладке. Можно выбрать «Принудительно закрыть вкладку».
+
+The host helper is turned off.
+Помощник на хосте отключён.
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 Хост ещё читает более старую историю, один раз после обновления. Когда чтение закончится, этот поиск выполнится снова.
 
@@ -19848,6 +20226,12 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 Хост один раз после обновления читает свою историю, чтобы показать её здесь: прочитано {}%.
+
+The host refused the stop request.
+Хост отклонил запрос на остановку.
+
+The host refused to close “{}”.
+Хост отказался закрыть «{}».
 
 The host release changed. Check Agent Screens again.
 Версия хоста изменилась. Проверьте Экраны агентов ещё раз.
@@ -19951,6 +20335,9 @@ The last whole one was {}
 The latest is below; {} lists the rest.
 Последний — ниже; {} показывает остальные.
 
+The list changed. Open the menu again.
+Список изменился. Откройте меню ещё раз.
+
 The list of Google accounts couldn’t be saved ({}).
 Не удалось сохранить список учётных записей Google ({}).
 
@@ -19965,6 +20352,12 @@ The login keyring couldn't be read: {}
 
 The login server isn’t running.
 Сервер входа не запущен.
+
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Для сервера входа нужен systemd, но на этом компьютере он не запущен. В документации Rex описана настройка с помощью OpenRC.
+
+The login server takes its place.
+Его заменит сервер входа.
 
 The look of every icon, window and control, in every app, and a wallpaper to match.
 Оформление значков, окон и элементов управления во всех приложениях, а также подходящие обои.
@@ -20245,6 +20638,12 @@ The session didn’t answer: {}
 The shared server isn’t running.
 Общий сервер не запущен.
 
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Для общего сервера нужен systemd, но на этом компьютере он не запущен. В документации Rex описана настройка с помощью OpenRC.
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Rex удалит из /run/rex файлы сервера входа и запустит вместо него общий сервер. Серверы отдельных учётных записей продолжат работу.
+
 The shell has ended.
 Работа оболочки завершена.
 
@@ -20286,6 +20685,9 @@ The system’s services (updates, indexing) can still run there.
 
 The system’s services are kept off it too.
 Системные службы также не используют это ядро.
+
+The tabs closed.
+Вкладки закрыты.
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 Терминал скопировал {}: больше, чем может быть копия из терминала ({}), поэтому буфер обмена не изменился.
@@ -20634,6 +21036,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 Экран не сообщил ни одного режима.
+
+This ends every session on the shared server, and every program running in them.
+Завершатся все сеансы на общем сервере и все запущенные в них программы.
 
 This event
 Это событие
@@ -21097,6 +21502,9 @@ To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 Чтобы увидеть агента проекта, откройте «Экраны агентов» в Olo Agent Armada.
 
+To watch this screen live on “{}”, choose {}.
+Чтобы наблюдать за этим экраном на «{}» в реальном времени, выберите «{}».
+
 To {}
 В {}
 
@@ -21198,6 +21606,306 @@ Token Manager работает на «{}», учётных записей: {}. �
 
 Token Manager is running on “{}”. Click to open it.
 Token Manager работает на «{}». Нажмите, чтобы открыть его.
+
+That account left Token Manager while its sign-in was read.
+Пока Token Manager читал данные для входа, учётную запись удалили.
+
+That account isn’t in Token Manager any more.
+В Token Manager больше нет этой учётной записи.
+
+The sign-in couldn’t be imported.
+Не удалось импортировать данные для входа.
+
+The keyring is locked. Nothing was imported.
+Связка ключей заблокирована. Ничего не импортировано.
+
+An API key can’t be imported as a subscription.
+Ключ API нельзя импортировать как подписку.
+
+The sign-in timed out. Nothing was imported.
+Время для входа истекло. Ничего не импортировано.
+
+The sign-in ended. Nothing was imported.
+Вход завершён. Ничего не импортировано.
+
+There’s no sign-in there: sign in first.
+Данные для входа отсутствуют. Сначала войдите в учётную запись.
+
+Claude Code is signed in with an API key, not a subscription.
+Для входа в Claude Code использован ключ API вместо подписки.
+
+Codex is signed in with an API key, not ChatGPT.
+Для входа в Codex использован ключ API вместо ChatGPT.
+
+{} isn’t a sign-in this version understands.
+Эта версия не распознаёт данные для входа в {}.
+
+{} is too big to be a sign-in.
+Файл {} слишком велик для данных входа.
+
+{} isn’t a file.
+{} не является файлом.
+
+Token Manager doesn’t serve {}.
+Token Manager не поддерживает {}.
+
+A newer sign-in for that account was taken meanwhile.
+За это время для учётной записи импортировали более свежие данные для входа.
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+Удалось прочитать {}, но сохранить пока не удалось ({}). Попытка повторится автоматически.
+
+An account needs a name.
+Укажите имя учётной записи.
+
+It’s answering a request now; pause it and try again when that’s done.
+Сейчас учётная запись обрабатывает запрос. Приостановите её и повторите попытку, когда обработка завершится.
+
+Token Manager’s accounts aren’t open yet.
+Token Manager ещё не открыл учётные записи.
+
+Token Manager’s accounts aren’t open.
+Учётные записи Token Manager не открыты.
+
+Token Manager’s gateway isn’t running yet.
+Шлюз Token Manager ещё не запущен.
+
+Token Manager’s saver has stopped.
+Служба сохранения Token Manager остановлена.
+
+Saving Token Manager’s accounts is taking longer than it should.
+Сохранение учётных записей Token Manager занимает больше времени, чем ожидалось.
+
+Couldn’t acquire the shared pool store lock.
+Не удалось заблокировать общее хранилище пула.
+
+This copy of Token Manager has handed over.
+Эта копия Token Manager передала управление другой.
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager восстановил учётные записи из резервной копии и снова открыл их.
+
+Token Manager’s folder can’t be read: {}
+Не удаётся прочитать папку Token Manager ({}).
+
+Couldn’t read Token Manager’s accounts: {}
+Не удалось прочитать учётные записи Token Manager ({}).
+
+Couldn’t save Token Manager’s accounts: {}
+Не удалось сохранить учётные записи Token Manager ({}).
+
+Couldn’t sync Token Manager’s folder: {}
+Не удалось синхронизировать папку Token Manager ({}).
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+В связке ключей для входа нет ключа Token Manager. Открыть учётные записи невозможно.
+
+Token Manager’s key is damaged.
+Ключ Token Manager повреждён.
+
+Token Manager’s file is damaged.
+Файл Token Manager повреждён.
+
+Token Manager’s file can’t be opened with its key.
+Ключ Token Manager не подходит к его файлу.
+
+No such account.
+Такой учётной записи нет.
+
+Its sign-in isn’t saved yet.
+Данные для входа ещё не сохранены.
+
+Its sign-in is kept on {}’s Token Manager.
+Данные для входа хранятся в Token Manager на {}.
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+На {} программа Token Manager хранит данные для входа и использует кредиты сброса.
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{} использует кредиты сброса этой учётной записи и хранит её данные для входа.
+
+A previous reset claim still needs to be reconciled.
+Нужно проверить результат предыдущего запроса на сброс.
+
+This account is unavailable.
+Эта учётная запись недоступна.
+
+No reset credit to use for it now.
+Сейчас у этой учётной записи нет доступных кредитов сброса.
+
+It was signed in as another account as its reset was claimed.
+Во время запроса на сброс выполнен вход в другую учётную запись.
+
+This account's Claude organization isn't known: sign in again.
+Организация Claude для этой учётной записи неизвестна. Войдите снова.
+
+The claim is taking longer than it should; look again in a minute.
+Обработка запроса заняла больше времени, чем ожидалось. Проверьте ещё раз через минуту.
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager не смог сохранить запрос перед отправкой ({}).
+
+One of those accounts isn’t in Token Manager any more.
+Одной из этих учётных записей больше нет в Token Manager.
+
+One of those accounts left Token Manager meanwhile.
+За это время одну из учётных записей удалили из Token Manager.
+
+{}’s sign-in is kept on {}.
+Данные для входа в {} хранятся на {}.
+
+{} is signed out here: sign in to it first.
+Здесь выполнен выход из {}. Сначала войдите в эту учётную запись.
+
+A reset credit is being claimed for {}. Try again in a minute.
+Для {} сейчас используется кредит сброса. Повторите попытку через минуту.
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+Данные для входа в {} здесь ещё не сохранены. Повторите попытку чуть позже.
+
+{} has no sign-in here that another pool could keep.
+Для {} здесь нет данных входа, которые мог бы сохранить другой пул.
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+Не удалось сохранить запись о передаче ({}). Ничего не передано.
+
+This Token Manager doesn’t serve {}.
+Эта копия Token Manager не поддерживает {}.
+
+{} came with no sign-in.
+Для {} не поступили данные для входа.
+
+They couldn’t be saved here ({}), so nothing was taken.
+Не удалось сохранить учётные записи здесь ({}). Ничего не принято.
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager не ответил вовремя. Ничего не передано.
+
+Another sign-in to {} began on this computer, and took this one’s place.
+На этом компьютере вместо текущего входа в {} начат новый.
+
+The sign-in timed out: nothing came back from the browser.
+Время для входа истекло. Браузер не ответил.
+
+The sign-in to {} was declined in the browser.
+В браузере отклонён вход в {}.
+
+{}’s sign-in page said: {}
+На странице входа в {} появилось сообщение «{}».
+
+The sign-in page couldn’t be opened in your browser: {}
+Не удалось открыть страницу входа в браузере ({}).
+
+{}’s sign-in came back with no token.
+При входе в {} не получен токен.
+
+{}’s sign-in came back with nothing to renew it by.
+При входе в {} не получен токен обновления.
+
+Paste the authorization code or callback URL first.
+Сначала вставьте код авторизации или URL обратного вызова.
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+Этот URL обратного вызова получен по другой ссылке для входа. Скопируйте ссылку выше и войдите по ней.
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+В этом URL нет кода авторизации. Вставьте полный адрес обратного вызова из браузера или сам код.
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+Этот код получен по другой ссылке для входа. Скопируйте ссылку выше и войдите по ней.
+
+That doesn’t contain an authorization code before ‘#’.
+Перед символом «#» нет кода авторизации.
+
+That doesn’t look like an authorization code or callback URL.
+Введённые данные не похожи на код авторизации или URL обратного вызова.
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+В {} выполнен вход как {}. В Token Manager это {} вместо {} ({}). Войдите в {} как {} и выберите «Войти снова».
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+В {} выполнен вход как {} вместо {}. Войдите в {} как {} и выберите «Войти снова» для {}. Чтобы добавить ещё одну учётную запись, выберите «Добавить учётную запись» и добавьте {}.
+
+The {} sign-in timed out.
+Время для входа в {} истекло.
+
+{} ended in Terminal before it was signed in.
+Программа {} завершила работу в Терминале до окончания входа.
+
+The sign-in’s folder is gone: sign in again.
+Папки для входа больше нет. Войдите снова.
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager не смог проследить за входом в {}.
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager не смог проследить за входом ({}).
+
+Couldn’t wait for the sign-in: {}
+Не удалось дождаться входа ({}).
+
+Couldn’t wait for the sign-in on this computer: {}
+Не удалось дождаться входа на этом компьютере ({}).
+
+Couldn’t finish the sign-in: {}
+Не удалось завершить вход ({}).
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Для ответа на запрос входа Codex нужен порт {} этого компьютера. Закройте программу, которая занимает этот порт, и войдите снова. Часто в терминале ещё ожидается вход в Codex.
+
+The sign-in was declined. Nothing was imported.
+Вход отклонён. Ничего не импортировано.
+
+Couldn’t read {}: {}
+Не удалось прочитать {} ({}).
+
+Sign In to {} Again
+Снова войти в {}
+
+Sign In to {} with Link
+Войти в {} по ссылке
+
+Sign In to {} with Link…
+Войти в {} по ссылке…
+
+Paste code (code#state) or callback URL
+Вставьте код (code#state) или URL обратного вызова
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+Вставьте URL обратного вызова (http://127.0.0.1:1455/…) или код
+
+Paste authorization code or callback URL
+Вставьте код авторизации или URL обратного вызова
+
+Authorization code
+Код авторизации
+
+Signing In…
+Вход…
+
+You can’t sign in with the sample accounts in this preview.
+Войти с помощью демонстрационных учётных записей нельзя.
+
+Sign in to {} on {}
+Войти в {} на {}
+
+Sign in to {}
+Войти в {}
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. Скопируйте ссылку и откройте её в браузере, чтобы войти. Можно использовать приватное окно или другой профиль.
+
+2. After you sign in, paste the code shown in the browser.
+2. После входа вставьте код, показанный в браузере.
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. После входа браузер откроет локальный адрес. Страница не загрузится. Вставьте полный URL из адресной строки или код из этого URL.
+
+2. After you sign in, paste the authorization code or callback URL.
+2. После входа вставьте код авторизации или URL обратного вызова.
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+При выходе из системы Token Manager может остановиться. Чтобы он продолжал работать, попросите администратора выполнить {} от имени root.
 
 Token Manager is stopping.
 Token Manager завершает работу.
@@ -21895,6 +22603,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 Обновить Экраны агентов сейчас?
 
+Update All
+Обновить всё
+
 Update Interval
 Интервал обновления
 
@@ -22021,6 +22732,9 @@ Update available
 Update every:
 Обновлять каждые:
 
+Update failed
+Сбой обновления
+
 Update failed: {} ({})
 Ошибка обновления: {} ({})
 
@@ -22080,6 +22794,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 Обновления загружаются заранее и устанавливаются при перезапуске компьютера.
+
+Updates automatically next time you connect.
+Обновится автоматически при следующем подключении.
 
 Update…
 Обновить…
@@ -22482,6 +23199,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 Отключить {} от Google Drive ({})? Копирование остановится, а данные для входа на {} будут удалены. Копии на Google Drive останутся. Подключитесь снова, чтобы продолжить копирование или восстановить файлы.
+
+Backup service is installed on {}.
+Служба резервного копирования установлена на {}.
 
 Backup service isn’t running
 Служба резервного копирования не запущена
@@ -23008,7 +23728,7 @@ What's due after today, the soonest first, each by its day.
 What's due today, and anything overdue, shows here.
 Здесь показаны задачи на сегодня и все просроченные.
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 Содержимое в sRGB (почти всё) выглядит так, как задумано. Более широкая палитра используется для материалов с расширенным цветовым охватом.
 
 What's next (or on now): when, what and where, and what comes after it.
@@ -23017,7 +23737,7 @@ What's next (or on now): when, what and where, and what comes after it.
 What's on the Clipboard
 Содержимое буфера обмена
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 Оставшиеся события дня по порядку, каждое в цвете календаря. Затем — события следующих дней.
 
 What's unread and what waits in apps, as cards to work through.
@@ -23587,7 +24307,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 В браузере был выполнен вход в ту учётную запись. Сначала выйдите из неё там или выберите «Учётные записи» ▸ «Скопировать ссылку для входа», когда страница откроется, и вставьте ссылку в приватное окно.
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 Лицо не распознано. Введите пароль.
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -23971,13 +24691,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} загружается из его проекта на GitHub, сверяется со сборкой, известной Olo, и проверяется, прежде чем учётная запись его получит. Оболочка вашей собственной учётной записи не меняется.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 Серая подсказка brush после введённого текста. Её строит небольшая модель ваших команд на этом компьютере. Текущая оболочка — {}. Через Olo Doctor её можно сменить на brush.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 Серая подсказка brush после введённого текста. Небольшая модель учится на ваших командах прямо на компьютере, учитывая введённый текст, папку, предыдущие команды, час и день.
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 серые подсказки brush от небольшой модели ваших команд
 
 built most, the last 24 hours
@@ -23995,20 +24715,23 @@ by {}, {}
 bypassing Token Manager
 в обход Token Manager
 
-cancelled
+canceled
 отменено
 
-cancelled before it started
+canceled before it started
 отменено до запуска
 
-cancelled by {}
+canceled by {}
 отменено: {}
 
-cancelled by {} before it started
+canceled by {} before it started
 отменено до запуска: {}
 
 cannot connect to {}: {}
 не удаётся подключиться к {}: {}
+
+can’t apply here
+здесь неприменимо
 
 can’t be offered to SSH: {}
 нельзя предложить SSH: {}
@@ -24175,6 +24898,9 @@ few: раз в {n} минуты
 many: раз в {n} минут
 other: раз в {n} минуты
 
+excluding
+кроме
+
 exit code {}
 код выхода {}
 
@@ -24306,6 +25032,9 @@ one: установить {n} пакет
 few: установить {n} пакета
 many: установить {n} пакетов
 other: установить {n} пакета
+
+installed, not what new accounts are given
+установлена, но не выбрана для новых учётных записей
 
 installing
 установка
@@ -24445,6 +25174,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 только что
 
+{} GB
+{} ГБ
+
+{} TB
+{} ТБ
+
+{}/s
+{}/с
+
+{} µs
+{} мкс
+
+{} Hz
+{} Гц
+
+{} MHz
+{} МГц
+
+{} GHz
+{} ГГц
+
+{} W
+{} Вт
+
+{} V
+{} В
+
+{} rpm
+{} об/мин
+
+{} fps
+{} кадр/с
+
+{}k
+{} к
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+За последние 24 часа Kache использовал готовый результат для {} компиляций, которые можно было кешировать
+
+Kache had no compilations to cache in the last 24 hours
+За последние 24 часа не было компиляций, которые Kache мог бы кешировать
+
+{} in its store
+{} в хранилище
+
 kache is stopped
 kache остановлен
 
@@ -24544,6 +25318,9 @@ medium
 minimum and maximum both {}%
 минимум и максимум — {}%
 
+mirrored
+зеркальная копия
+
 misses, the last 24 hours
 промахи за последние 24 часа
 
@@ -24586,8 +25363,23 @@ no display ports
 no limit
 без ограничения
 
+no limit on blocks
+без ограничения числа блоков
+
+no limit on panes
+без ограничения числа панелей
+
+no limit on sessions
+без ограничения числа сеансов
+
+no limit on tabs
+без ограничения числа вкладок
+
 no limit to its space
 место не ограничено
+
+no longer applied
+больше не действует
 
 no network: it goes on once there’s one
 нет сети: продолжится после подключения
@@ -24702,6 +25494,12 @@ of {} · {} swap used
 
 offline: sent when back
 нет сети: будет отправлено после подключения
+
+older build in use
+используется старая версия
+
+older build on host
+на узле старая версия
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada и /home/olo-agent-armada сохранены, как вы просили
@@ -24933,6 +25731,9 @@ process {}
 
 pull request #{} {}{}
 запрос на слияние №{} {}{}
+
+put back
+восстановлено
 
 putting it in place
 установка на место
@@ -25351,6 +26152,12 @@ tidying
 timed out connecting to SSH at {}:{}
 истекло время ожидания SSH-подключения к {}:{}
 
+to push from here.
+для отправки отсюда.
+
+to sync edits both ways, or
+для двусторонней синхронизации или
+
 today
 сегодня
 
@@ -25395,6 +26202,9 @@ too large; not read
 
 took {} ms
 заняло {} мс
+
+top level only
+только верхний уровень
 
 turned off
 выключено
@@ -25545,6 +26355,9 @@ without {}
 
 without {}, {} and {} more
 без {}, {} и ещё {}
+
+work, family
+например, work, family
 
 working
 работает
@@ -25750,6 +26563,12 @@ few: {n} заблокированы
 many: {n} заблокировано
 other: {n} заблокировано
 
+{n} blocks
+one: {n} блок
+few: {n} блока
+many: {n} блоков
+other: {n} блока
+
 {n} can’t sign in
 one: без входа: {n}
 few: без входа: {n}
@@ -25773,6 +26592,12 @@ one: {n} предстоящая задача
 few: {n} предстоящие задачи
 many: {n} предстоящих задач
 other: Предстоящих задач: {n}
+
+{n} conflict copies
+one: {n} конфликтная копия
+few: {n} конфликтные копии
+many: {n} конфликтных копий
+other: {n} конфликтной копии
 
 {n} conversations
 one: {n} разговор
@@ -26722,6 +27547,9 @@ Armada удалён: {}
 {} bytes
 {} байт
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} больше не сможет войти через сервер входа. Открытые сеансы этой учётной записи останутся активными до их завершения.
+
 {} can use passwordless sudo on this computer.
 {} может использовать sudo без пароля на этом компьютере.
 
@@ -26862,6 +27690,9 @@ Armada удалён: {}
 
 {} didn’t download: {}
 Не удалось скачать {}: {}
+
+{} didn’t say how it is set.
+Узел {} не сообщил свои настройки.
 
 {} didn’t say how its limits stand.
 {} не сообщил состояние своих лимитов.
@@ -27350,7 +28181,7 @@ Olo не удалось восстановить прежние настройк
 {}: создан проект «{}» в {}
 
 {} min
-{} min
+{} мин
 
 {} min ago
 {} мин назад
@@ -27584,7 +28415,7 @@ Olo не удалось восстановить прежние настройк
 Работает: {}
 
 {} s
-{} s
+{} с
 
 {} s ago
 {} с назад
@@ -28228,7 +29059,7 @@ Token Manager на {} — от более старого Olo. Обновите �
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 Беседа {} выбирается здесь, когда на хосте будет эта версия Olo Agent Armada.
 
-{}’s data centre
+{}’s data center
 Центр обработки данных {}
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -28479,6 +29310,9 @@ other: В этом окне работают «{}» и ещё {n} програм
 
 “{}” is disconnected.
 «{}» отключён.
+
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+«{}» скрыт. Включите «Вид ▸ Показывать скрытые файлы».
 
 “{}” is imported.
 Импортировано: «{}».
@@ -28963,10 +29797,10 @@ Vertical BGR stripes
 None (no stripes to use)
 Нет пригодных полос
 
-Grey-scale, hinted
+Grayscale, hinted
 Градации серого с хинтингом
 
-Grey-scale, as designed
+Grayscale, as designed
 Градации серого без хинтинга
 
 Dry
@@ -30172,7 +31006,7 @@ Versions
 Installed as
 Причина
 
-Licence
+License
 Лицензия
 
 Home page
@@ -30853,6 +31687,15 @@ Enter your password
 Signing in
 Вход в систему
 
+Sign-in timed out after 10 minutes.
+Истекли 10 минут, отведённые на вход.
+
+The scheduler stopped sign-in.
+Планировщик прервал вход.
+
+The sign-in program couldn’t start.
+Не удалось запустить программу входа.
+
 No account added
 Аккаунт не добавлен
 
@@ -30940,10 +31783,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 Используйте Touch ID или введите пароль
 
-Fingerprint not recognised
+Fingerprint not recognized
 Отпечаток пальца не распознан
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 Не удалось распознать лицо.
 
 This computer is locked.
@@ -31267,7 +32110,7 @@ Olo's boot splash couldn't be drawn
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
 Не удалось назначить Olo сеансом по умолчанию ({}). Выберите Olo в меню с шестерёнкой на экране входа.
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Прочитайте лицензию Olo. Для установки необходимо принять её условия.
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -31645,7 +32488,7 @@ GNOME's power daemon ({})
 GNOME's XSettings daemon ({})
 Служба XSettings GNOME ({})
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 Служба цвета GNOME ({})
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -32410,7 +33253,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 На этом компьютере можно открыть одновременно лишь {} файлов
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 Все открытые файлы программ учитываются в общем лимите компьютера ({}). Когда лимит исчерпан, ни одна программа не может открыть новый файл.
 
 Olo's limits on following files are an older Olo's
@@ -32617,7 +33460,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 Сеанс не разделён. Он начался до изменения или экран входа пропустил разделение. Войдите снова через экран Olo. Если ничего не изменится, причина будет в журнале (journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Экран входа Olo может отделить рабочий стол от фоновой работы. Тогда фоновые программы займут только свободные процессоры и первыми освободят память при её нехватке ({}, «{}»). Исправление записывает настройку, без которой systemd не сохраняет разделение. Она действует со следующего сеанса. Войдите снова или перезагрузите компьютер.
 
 Background programs can't be kept apart from the desktop
@@ -32983,13 +33826,13 @@ The NVIDIA driver package ({}) is installed. Restart the computer. If the card s
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 Безопасная загрузка включена. Проверьте, доверяет ли ядро ключу, которым подписан модуль.
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 Olo Doctor установит драйвер NVIDIA ({} из системных репозиториев) и заголовочные файлы для сборки драйвера под это ядро. Затем перезагрузите компьютер. Когда компьютер предложит зарегистрировать ключ подписи драйвера, сделайте это (Secure Boot).
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 Olo Doctor установит драйвер NVIDIA ({} из системных репозиториев) и заголовочные файлы для сборки драйвера под это ядро. Затем перезагрузите компьютер.
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 Olo Doctor установит драйвер NVIDIA для этого ядра ({} из системного репозитория NVIDIA). Затем перезагрузите компьютер. Когда компьютер предложит зарегистрировать ключ подписи драйвера, сделайте это (Secure Boot).
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -33016,7 +33859,7 @@ Intel's video driver is installed: H.264, HEVC, VP9 and AV1 play on the Intel GP
 Intel graphics can't decode videos
 Графический процессор Intel не может декодировать видео
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Видеодрайвер Intel ({}) не установлен. Поэтому видео декодирует центральный процессор (целое ядро для 4K при 60 кадрах в секунду) или для этого просыпается видеокарта NVIDIA. Olo Doctor установит драйвер из системных репозиториев. После этого открываемые видео будет декодировать графический процессор Intel, занимая четверть ядра.
 
 Install the Video Driver
@@ -33031,10 +33874,10 @@ Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their pate
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 Добавьте репозитории «free» и «nonfree» из RPM Fusion и установите {} по инструкции на rpmfusion.org.
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 Olo Doctor установит драйвер ({} из RPM Fusion). Видео, открытые после установки, будут использовать этот драйвер.
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 Olo Doctor подключит репозитории RPM Fusion с помощью пакетов выпуска по инструкции на rpmfusion.org и установит драйвер ({}). Видео, открытые после установки, будут использовать этот драйвер.
 
 Install the Full Video Driver
@@ -33709,7 +34552,7 @@ Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
 Чтобы переместить Browser, закройте окна других профилей.
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 Browser отменил запрос, так как окно не было видно.
 
 Browser cannot grant this permission.
@@ -34897,6 +35740,18 @@ Changes apply when agents next start.
 Choose a shared Vault field.
 Выберите доступное проекту поле сейфа.
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+Выберите доступную для чтения папку навыка с файлом SKILL.md и обычными файлами, без ссылок.
+
+Olo already provides a skill with this name.
+В Olo уже есть навык с таким именем.
+
+That name is already in use in this scope.
+В этой области уже используется такое имя.
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada не удалось записать файлы в папку skills на хосте. Проверьте права доступа и свободное место.
+
 Choose the folder on the host that contains SKILL.md.
 Выберите на узле папку с файлом SKILL.md.
 
@@ -36046,7 +36901,7 @@ Auto-tiling
 Banners and Deskbar
 Баннеры и Deskbar
 
-Bell count colour:
+Bell count color:
 Цвет счётчика на колокольчике:
 
 Between windows
@@ -36607,6 +37462,18 @@ Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 Сохранённый плагин Claude изменился. Проверьте папку skills/bundles на хосте.
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Укажите абсолютный путь к домашней папке Codex. Выберите за пределами папки агента папку без файла или каталога .git.
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada не удалось настроить ссылки на навыки Codex. Проверьте skills/olo-armada-managed в домашней папке Codex.
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada не удалось прочитать настройки Codex. Проверьте config.toml в домашней папке Codex и в папке .codex проекта.
+
+Check the skills.config list in the Codex settings and startup options.
+Проверьте список skills.config в настройках и параметрах запуска Codex.
+
 Updating Olo’s skills…
 Обновление навыков Olo…
 
@@ -36969,6 +37836,12 @@ Choose at least one project.
 
 Select the projects for this shared entry.
 Выберите проекты для этой общей записи.
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+Начните имя навыка с буквы или цифры. Используйте до 64 символов ASCII из числа букв, цифр, дефисов и знаков подчёркивания.
+
+The skill or its projects changed. Refresh the skill list and try again.
+Навык или его проекты изменились. Обновите список навыков и повторите попытку.
 
 The saved skill has changed. Import it again.
 Сохранённый навык изменился. Импортируйте его заново.
@@ -38059,7 +38932,7 @@ app_server ещё не сообщил об экранах или у сеанса
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 При каждом пропуске кадра app_server записывает общее время отрисовки и время каждого этапа, задержку показа после vblank и другие причины задержки. Откройте Logs и отфильтруйте записи по слову «frames». Запись ведётся до перезапуска app_server.
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 Серые подсказки в brush может давать небольшая модель ваших команд на этом компьютере. Она учитывает ввод, папку, предыдущие команды в этой оболочке, время и день недели. Включите её в разделе «Настройки» ▸ «Terminal».
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
@@ -38236,7 +39109,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 Срок этого запроса подписи истёк.
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 На запрос подписи уже ответили или его отменили.
 
 {n} signing requests
@@ -38589,6 +39462,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 Не удалось переместить окна.
+
+There are no windows to move on this screen.
+На этом экране нет окон для перемещения.
+
+The selected workspace is no longer available.
+Выбранное рабочее пространство больше недоступно.
+
+The window server sent an unexpected reply.
+Оконный сервер отправил неожиданный ответ.
 
 Account Details
 Сведения об учётной записи
@@ -39517,6 +40399,9 @@ Saved
 Not saved
 Не сохранено
 
+“{}” isn’t a folder.
+«{}» не является папкой.
+
 There isn’t enough room on the disk for “{}”.
 На диске недостаточно места для «{}».
 
@@ -39604,28 +40489,28 @@ Cancel Shut Down
 {} isn’t answering.
 {} не отвечает.
 
-Log out cancelled
+Log out canceled
 Выход отменён
 
-Restart cancelled
+Restart canceled
 Перезапуск отменён
 
-Shut down cancelled
+Shut down canceled
 Выключение отменено
 
 {} stopped before it answered.
 Приложение {} завершилось, не ответив.
 
-Accent Colour
+Accent Color
 Акцентный цвет
 
-Accent colour:
+Accent color:
 Акцентный цвет:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 Акцентный цвет проекта не изменён: {}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 Акцентный цвет проекта «{}» не изменён: {}
 
 {} on {}, {}
@@ -39637,10 +40522,10 @@ The accent colour of “{}” wasn’t changed: {}
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 Используйте «{}» только в сети, которой доверяете. Другое устройство в ней может ответить вместо него и получить то, что вы воспроизводите или показываете.
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {}: акцентный цвет проекта «{}» изменён на {}
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {}: акцентный цвет проекта «{}» удалён
 
 Rich Text (RTF)
@@ -39652,7 +40537,7 @@ fonts
 text sizes
 размеры текста
 
-colours
+colors
 цвета
 
 underline
@@ -40753,7 +41638,7 @@ Bright colors for bold text
 Cancel Update Review
 Отменить просмотр обновления
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Действие отменено. Rex не изменён.
 
 Change Channel
@@ -41857,10 +42742,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 Использовать Display P3 при наличии
 
-Forward selection cancelled.
+Forward selection canceled.
 Выбор перенаправления отменён.
 
-Host selection cancelled.
+Host selection canceled.
 Выбор узла отменён.
 
 Hosts ({}/{})
@@ -41947,7 +42832,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 Прокси-сервер вернул неполный ответ HTTP.
 
-The request was cancelled.
+The request was canceled.
 Запрос отменён.
 
 The selected host is unavailable.
@@ -42613,7 +43498,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 Вставьте запрос и нажмите Enter в терминале для отправки.
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 Вставка запроса отменена.
 
 Prompt
@@ -42844,7 +43729,7 @@ Opening Rex…
 Opening app…
 Открытие приложения…
 
-Opening cancelled.
+Opening canceled.
 Открытие отменено.
 
 Opening preview…
@@ -42877,7 +43762,7 @@ Resume Latest
 Review failed
 Ошибка проверки
 
-Saving cancelled.
+Saving canceled.
 Сохранение отменено.
 
 Switch…
@@ -43018,7 +43903,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 Кнопка «Открыть панель» запускает агента справа. Вы сами решаете, когда отправить запрос.
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 Открытие агента отменено.
 
 Opening {} on the right…
@@ -43102,7 +43987,7 @@ Copy Mode closed.
 Copy Pane Link
 Копировать ссылку на панель
 
-Copy movement cancelled.
+Copy movement canceled.
 Перемещение в режиме копирования отменено.
 
 Could not attach to the destination. {}
@@ -43227,6 +44112,9 @@ Rex подтвердил закрытие {} из {}. Перед повторн�
 
 Rex could not verify the latest move.
 Rex не удалось проверить последнее перемещение.
+
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex не удалось отправить введённый текст в новую вкладку. Прежде чем вводить текст заново, проверьте, какая вкладка открыта.
 
 Rex couldn’t paste the text.
 Rex не удалось вставить текст.
@@ -43414,7 +44302,7 @@ This window is already closing.
 Too many file transfers are in progress.
 Одновременно передаётся слишком много файлов.
 
-Transfer cancelled.
+Transfer canceled.
 Передача отменена.
 
 Unknown program
@@ -43678,10 +44566,10 @@ No available viewer can open this selection.
 No file block was created.
 Блок файлов не создан.
 
-Opening the link was cancelled.
+Opening the link was canceled.
 Открытие ссылки отменено.
 
-Paste cancelled.
+Paste canceled.
 Вставка отменена.
 
 Return to the shell prompt before changing folders.
@@ -44193,6 +45081,183 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 В Olo Passwords нет доступных ключей SSH
+
+Adding {} to the rex group
+Добавление {} в группу rex
+
+Allowing {} to sign in
+Предоставление права входа для {}
+
+Apply the suggested settings
+Применить предложенные настройки
+
+Apply “{}”
+Применить «{}»
+
+Applying the suggested settings
+Применение предложенных настроек
+
+Applying “{}”
+Применение «{}»
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo загрузит Brush со страницы проекта на GitHub, сверит с известной сборкой и проверит работу оболочки перед назначением учётной записи.
+
+Brush is then taken off.
+Затем Brush будет удалён.
+
+Brush stays installed: {} still use it.
+Brush останется установленным, поскольку {} ещё используют эту оболочку.
+
+Brush stays installed: {} still uses it.
+Brush останется установленным, поскольку {} ещё использует эту оболочку.
+
+Connections already open aren’t touched.
+Открытые соединения сохранятся.
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+Все настройки сохранятся после перезагрузки. Вернуть прежние можно командой «Восстановить…» в разделе «Тонкая настройка». Более высокие значения не уменьшатся.
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+Выберите «Восстановить…» в разделе «Тонкая настройка», чтобы вернуть прежнюю оболочку новым учётным записям и исходную оболочку каждой записи, изменённой Rex.
+
+It starts now, and whenever the machine starts.
+Сервер запустится сейчас и будет запускаться при каждом включении компьютера.
+
+It stays stopped, even when the machine restarts, until you start it here.
+Даже после перезагрузки компьютера сервер не запустится, пока вы не запустите его здесь.
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+Новые учётные записи получат прежнюю оболочку, а каждая запись, изменённая Rex, получит свою исходную оболочку.
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Файл Olo удаляется. Сервер Rex вернётся к своим ограничениям при следующем запуске. Сервер не перезапускается.
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Файл Olo удаляется. Общий сервер Rex вернётся к своим ограничениям при следующем запуске. Сервер не перезапускается.
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo удалит свой файл и восстановит настройки узла.
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo удалит свои файлы и восстановит настройки узла.
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Изменится только ваш сервер Rex на этом узле. Другие учётные записи не затрагиваются. Новые ограничения вступят в силу при следующем запуске. Вернуть прежние можно командой «Восстановить…» в разделе «Тонкая настройка». Перезапуск завершит программы на всех вкладках.
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Удаляется только ваш файл ограничений. Другие учётные записи не затрагиваются. Ваш сервер Rex вернётся к своим ограничениям при следующем запуске. Сервер не перезапускается.
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Изменится только сервер Rex пользователя {} на этом узле. Другие учётные записи не затрагиваются. Новые ограничения вступят в силу при следующем запуске. Вернуть прежние можно командой «Восстановить…» в разделе «Тонкая настройка». Перезапуск завершит программы на всех вкладках.
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Удаляется только файл ограничений для {}. Другие учётные записи не затрагиваются. Сервер Rex пользователя {} вернётся к своим ограничениям при следующем запуске. Сервер не перезапускается.
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+Настройки открытых и временных файлов вступят в силу для каждой программы при следующем входе или запуске.
+
+Open sessions keep running.
+Открытые сеансы продолжат работу.
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+Со следующего входа или запуска программы будут использовать /var/tmp. В отличие от /tmp, содержимое /var/tmp сохраняется при перезагрузке компьютера.
+
+Programs use /tmp again, from their next sign-in or start.
+Со следующего входа или запуска программы снова будут использовать /tmp.
+
+Put back “{}”
+Восстановить «{}»
+
+Putting back “{}”
+Восстановление «{}»
+
+Removing {}
+Удаление «{}»
+
+Restart the login server
+Перезапустить сервер входа
+
+Restart the shared server
+Перезапустить общий сервер
+
+Restarting the login server
+Перезапуск сервера входа
+
+Restarting the shared server
+Перезапуск общего сервера
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Новые ограничения сервера Rex вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках.
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+Новые ограничения общего сервера Rex на узле {} вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках всех пользователей.
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Служба Rex изменилась. Olo заново создаст файл на основе новой службы, сохранив ваши ограничения. Изменение вступит в силу при следующем запуске общего сервера Rex на узле {}. Перезапуск завершит программы на всех вкладках всех пользователей. Когда будете готовы, перезапустите сервер в окне «Сервер».
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Служба Rex изменилась. Olo заново создаст ваш файл ограничений, сохранив значения. Изменится только ваш сервер Rex на этом узле. Другие учётные записи не затрагиваются. Перезапуск завершит программы на всех вкладках.
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Служба Rex изменилась. Olo заново создаст файл ограничений для {}, сохранив ваши значения. Изменится только сервер Rex пользователя {} на этом узле. Другие учётные записи не затрагиваются. Перезапуск завершит программы на всех вкладках.
+
+Starting the login server
+Запуск сервера входа
+
+Starting the shared server
+Запуск общего сервера
+
+Stopping the login server
+Остановка сервера входа
+
+Stopping the shared server
+Остановка общего сервера
+
+Take {} out of the rex group
+Исключить {} из группы rex
+
+Taking {} out of the rex group
+Исключение {} из группы rex
+
+The SSH server reads its settings again; open connections stay.
+Сервер SSH перечитает настройки. Открытые соединения сохранятся.
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+Новые значения сохранятся после перезагрузки. Вернуть прежние можно командой «Восстановить…» в разделе «Тонкая настройка».
+
+The shared server’s limit file ({}) stays as it is.
+Файл ограничений общего сервера ({}) останется без изменений.
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+В таблице показаны значения для следующего запуска. На работающем сервере пока действуют прежние ограничения.
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+При следующем входе {} получит доступ к общему серверу. Все терминалы на нём работают от имени учётной записи rex.
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+Новые ограничения вступят в силу при следующем запуске общего сервера Rex на узле {}. Перезапуск завершит программы на всех вкладках всех пользователей. Когда будете готовы, перезапустите сервер в окне «Сервер». Вернуть прежние ограничения можно командой «Восстановить…» в разделе «Тонкая настройка».
+
+Updating Rex
+Обновление Rex
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Новые ограничения вашего сервера Rex вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках.
+
+Your own Rex server keeps its limits.
+Ваш личный сервер Rex сохраняет свои ограничения.
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+При следующем входе {} потеряет доступ к общему серверу. Открытые сеансы продолжат работу до завершения.
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Новые ограничения сервера Rex пользователя {} вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках.
+
+{}’s own Rex server keeps its limits.
+Личный сервер Rex пользователя {} сохраняет свои ограничения.
+
+“{}” is removed from “accounts” and “defaults”.
+Запись «{}» будет удалена из «accounts» и «defaults».
 
 Computer:
 Компьютер:
@@ -44958,9 +46023,6 @@ Left size
 
 Left…
 Слева…
-
-License
-Лицензия
 
 Line Width
 Толщина линии
@@ -49183,7 +50245,7 @@ Restore version {} and its layers in every window? Your documents stay in place.
 Restoring the previous version…
 Восстановление предыдущей версии…
 
-Review cancelled.
+Review canceled.
 Проверка отменена.
 
 Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
@@ -49540,7 +50602,7 @@ Read Documents
 Read {}
 Читать {}
 
-Review cancelled. Access is unchanged.
+Review canceled. Access is unchanged.
 Проверка отменена. Доступ не изменился.
 
 Revoke
@@ -49846,6 +50908,15 @@ Your records and notes stay out of the prompt.
 No reply yet. Your request is saved here.
 Ответа пока нет. Ваш запрос сохранён здесь.
 
+Edit canceled.
+Редактирование отменено.
+
+Request cleared.
+Текст запроса очищен.
+
+Request saved.
+Запрос сохранён.
+
 Request saved here.
 Запрос сохранён здесь.
 
@@ -49876,7 +50947,7 @@ Rex couldn’t open. Your request is saved here.
 Request not saved. {}
 Запрос не сохранён. {}
 
-Check cancelled.
+Check canceled.
 Проверка отменена.
 
 The review is still open.
@@ -49900,7 +50971,7 @@ Applying the reply…
 The reply is no longer available.
 Ответ больше недоступен.
 
-Apply cancelled.
+Apply canceled.
 Применение отменено.
 
 Stop Preview
@@ -49918,7 +50989,7 @@ Preview open
 Preview closed.
 Предпросмотр закрыт.
 
-Preview cancelled.
+Preview canceled.
 Предпросмотр отменён.
 
 Couldn’t open the preview windows. {}
@@ -49981,137 +51052,8 @@ Shared server mode
 Login server mode
 Для входа
 
-Your own Rex server there, as your account. No root needed.
-Ваш сервер Rex работает на этом узле от вашей учётной записи. Права root не нужны.
-
-One Rex server run as the rex account, for the people in its group. Setting it up needs root.
-Участники группы rex используют один сервер Rex, запущенный от имени rex. Для настройки нужны права root.
-
-A login server gives each person a Rex server of their own account. Setting it up needs root.
-Сервер входа предоставляет каждому пользователю отдельный сервер Rex, работающий от его учётной записи. Для настройки нужны права root.
-
-Only a host reached over SSH (ssh://you@host) is set up from here.
-Здесь можно настроить только узел, доступный по SSH (ssh://you@host).
-
-That isn’t an SSH address: ssh://you@host
-Неверный адрес SSH. Используйте формат ssh://you@host
-
-Name the account to connect as: ssh://you@host
-Укажите учётную запись для подключения, например ssh://you@host
-
-Connect as your own account, not as root.
-Подключитесь под своей учётной записью вместо root.
-
-Stop Server and Set Up
-Остановить сервер и настроить
-
-Every session open on the shared server ends.
-Все открытые сеансы на общем сервере завершатся.
-
-Allow {}’s programs to keep running
-Разрешить программам {} продолжать работу
-
-Even after {} logs out, which {} couldn’t allow alone here.
-Программы продолжат работу после выхода {} из системы. У {} не было прав включить эту настройку.
-
-Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
-Программы продолжат работу после выхода {} из системы. На этом компьютере нет polkit, поэтому {} не может включить эту настройку самостоятельно.
-
-Have {}’s Rex server start by itself
-Включить автозапуск сервера Rex для {}
-
-It starts with the machine, or when Rex first connects.
-Сервер запускается при включении компьютера или первом подключении Rex.
-
-It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
-Сервер запускается при включении компьютера или первом подключении Rex и продолжает работать после выхода {} из системы.
-
-Install Rex for your account
-Установить Rex для вашей учётной записи
-
-Rex’s own installer puts it in ~/.local/bin.
-Установщик Rex поместит его в ~/.local/bin.
-
-Install Rex’s package
-Установить пакет Rex
-
-Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
-Установщик Rex добавит репозиторий в системный менеджер пакетов и установит пакет rex. Rex будет обновляться вместе с системой.
-
-Remove the other copy of Rex
-Удалить другую копию Rex
-
-Removes the copy in /usr/local/bin, so only the package’s Rex runs.
-Копия из /usr/local/bin будет удалена, чтобы запускался только Rex из пакета.
-
-Allow {} to sign in
-Разрешить вход для {}
-
 The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
 Сервер входа допускает только учётные записи из файла. В /etc/rex/accounts.jsonc будут добавлены следующие записи:
-
-Stop the shared server
-Остановить общий сервер
-
-The login server takes its place.
-Его заменит сервер входа.
-
-Start the login server
-Запустить сервер входа
-
-Now, and whenever the machine starts.
-Сейчас и при каждом включении компьютера.
-
-Reload the login server
-Перечитать настройки сервера входа
-
-It reads its accounts again.
-Сервер заново прочитает список учётных записей.
-
-Give the rex account a shell
-Назначить оболочку учётной записи rex
-
-Terminals on the shared server run as rex, which the package makes without one.
-Терминалы на общем сервере работают от имени rex. Пакет создаёт эту учётную запись без оболочки.
-
-Stop the login server
-Остановить сервер входа
-
-The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
-Файлы сервера входа в /run/rex будут удалены. Его заменит общий сервер. Личные серверы продолжат работу.
-
-Start the shared server
-Запустить общий сервер
-
-Add {} to the rex group
-Добавить {} в группу rex
-
-Members of the rex group may use the shared server.
-Участники группы rex могут использовать общий сервер.
-
-This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
-Эта настройка Rex предназначена для Linux. На компьютере работает {}. См. инструкции для этой системы в документации Rex.
-
-This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
-Эта настройка Rex предназначена для Linux. На компьютере другая система. См. документацию Rex.
-
-It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-На компьютере работает {}. Автоматическая настройка Rex доступна для Ubuntu и Fedora. Для других систем см. инструкции по ручной настройке в документации Rex.
-
-Connect as an account of your own, not as root: root is asked for only to set the server up.
-Подключитесь под своей учётной записью. Права root запрашиваются только для настройки сервера.
-
-That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
-На компьютере нет ни curl, ни wget для загрузки установщика Rex. Сначала установите одну из этих программ.
-
-The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-Для общего сервера нужен systemd, но на этом компьютере он не запущен. В документации Rex описана настройка с помощью OpenRC.
-
-It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-На компьютере работает дистрибутив Linux, который Rex не распознал. Автоматическая настройка Rex доступна для Ubuntu и Fedora. Для других систем см. инструкции по ручной настройке в документации Rex.
-
-The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-Для сервера входа нужен systemd, но на этом компьютере он не запущен. В документации Rex описана настройка с помощью OpenRC.
 
 Set Up Account Items {}
 Настроить {}
@@ -50128,95 +51070,17 @@ few: {n} конфликта
 many: {n} конфликтов
 other: {n} конфликта
 
-Restart the login server
-Перезапустить сервер входа
-
-Take {} out of the rex group
-Исключить {} из группы rex
-
-Starting the login server
-Запуск сервера входа
-
-Stopping the login server
-Остановка сервера входа
-
-Restarting the login server
-Перезапуск сервера входа
-
-Allowing {} to sign in
-Настройка входа для {}
-
-Removing {}
-Удаление {}
-
-Adding {} to the rex group
-Добавление {} в группу rex
-
-Taking {} out of the rex group
-Исключение {} из группы rex
-
-It starts now, and whenever the machine starts.
-Сервер запустится сейчас и будет запускаться при каждом включении компьютера.
-
-It stays stopped, even when the machine restarts, until you start it here.
-Даже после перезагрузки компьютера сервер не запустится, пока вы не запустите его здесь.
-
-Open sessions keep running.
-Открытые сеансы продолжат работу.
-
 Their sessions will run as {}, with that account’s own files and rights.
 Сеансы будут запущены от имени {} с файлами и правами этой учётной записи.
 
-Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
-При следующем входе {} получит доступ к общему серверу. Все терминалы на нём работают от имени rex.
-
-{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
-При следующем входе {} потеряет доступ к общему серверу. Открытые сеансы продолжат работу до завершения.
-
-Restart the shared server
-Перезапустить общий сервер
-
-Starting the shared server
-Запуск общего сервера
-
-Stopping the shared server
-Остановка общего сервера
-
-Restarting the shared server
-Перезапуск общего сервера
-
-This ends every session on the shared server, and every program running in them.
-Завершатся все сеансы на общем сервере и все запущенные в них программы.
-
-Nobody can sign in through it until it is started again. Open sessions keep running.
-Пока сервер не запущен снова, никто не сможет войти через него. Открытые сеансы продолжат работу.
-
-{} can no longer sign in through the login server. Their open sessions keep running until they end.
-{} больше не сможет войти через сервер входа. Открытые сеансы продолжат работу до завершения.
-
 "{}" is taken out of "accounts" and "defaults"
 «{}» будет удалено из «accounts» и «defaults»
-
-{n} child tabs
-one: {n} дочерняя вкладка
-few: {n} дочерние вкладки
-many: {n} дочерних вкладок
-other: {n} дочерней вкладки
-
-Child tabs of {} ({})
-Дочерние вкладки «{}» ({})
-
-Close {}
-Закрыть {}
 
 Rex Sidebar
 Боковая панель Rex
 
 Olo’s bridge
 Мост Olo
-
-Tab Width
-Ширина вкладок
 
 “{}” was written for version {}. Ask the agent to check it with version {}.
 Слой «{}» создан для версии {}. Попросите агента проверить его с версией {}.

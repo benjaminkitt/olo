@@ -3803,6 +3803,7 @@ fn as_the_account(user: &str, body: &str) -> String {
 /// app puts both in words ([`said_of_the_account`]).
 const LINK_IN_THE_WAY: &str = "olo-armada: a link in the way";
 const ROOT_OWNS: &str = "olo-armada: root owns";
+const UPGRADE_HELD: &str = "olo-armada: upgrade held";
 /// The line the account's part of the key step writes where its `~/.ssh/authorized_keys` is
 /// no file Set Up adds to ([`KEYS_MOST`]): tab-separated, this and the path. The step ends
 /// there, as at a link.
@@ -3886,6 +3887,19 @@ fn said_of_the_account(line: &str) -> Option<String> {
     let mut parts = line.trim_end().split('\t');
     match (parts.next()?, parts.next(), parts.next()) {
         (olo_token_pool::replacement::INCOMPATIBLE, None, None) => Some(olo_kit::words::tr(olo_token_pool::replacement::INCOMPATIBLE).to_owned()),
+        (UPGRADE_HELD, Some(when), Some(raw)) => {
+            // Decode the daemon's JSON once. Keep a reason on one
+            // line even when it contains a control or a line separator.
+            let reason = serde_json::from_str::<String>(raw)
+                .ok()
+                .filter(|r| !r.is_empty())
+                .map(|r| {
+                    let shown = r.replace(|c: char| c.is_control() || is_format_char(c), "?");
+                    format!(", saying: {shown}")
+                })
+                .unwrap_or_default();
+            Some(format!("olo-armadad holds upgrades until {when}{reason}."))
+        }
         (LINK_IN_THE_WAY, Some(path), Some(to)) => Some(olo_kit::tr!(
             "{} is a link to {}: Set Up makes nothing through a link in olo-agent-armada\u{2019}s home. Take the link away as olo-agent-armada, then click Try Again.",
             path,
@@ -4185,8 +4199,8 @@ done
 held=$(printf '%s\n' "$said" | sed -n 's/.*"upgrade_hold_until": *\([0-9][0-9]*\).*/\1/p' | head -n 1)
 if [ -n "$held" ] && [ "$((held / 1000))" -gt "$(date +%s)" ]; then
   when=$(date -u -d "@$((held / 1000))" '+%H:%M UTC on %Y-%m-%d' 2>/dev/null || printf '%s ms after 1970 (UTC)' "$held")
-  reason=$(printf '%s\n' "$said" | sed -n 's/.*"upgrade_hold_reason": *"\(.*\)",*$/\1/p' | head -n 1)
-  echo "olo-armadad holds upgrades until $when${{reason:+, saying: $reason}}."
+  reason=$(printf '%s\n' "$said" | sed -nE 's/.*"upgrade_hold_reason"[[:space:]]*:[[:space:]]*("([^"\\]|\\.)*").*/\1/p' | head -n 1)
+  printf '%s\t%s\t%s\n' '{UPGRADE_HELD}' "$when" "${{reason:-null}}"
   echo "It goes on running the build it ran, and its agents with it. Set this host up again once the hold ends; or, if nothing needs it any more, end it on the host, as the daemon's account: {INSTALL_CLI_PATH} daemon unhold"
 else
   echo "olo-armadad is not running the new build. Its answer:"
@@ -5665,13 +5679,30 @@ pub fn render_deprovision_script(action: &DeprovisionAction, preview: bool) -> S
         // manager. Otherwise check each unit. Exit 3 includes a pending restart.
         DeprovisionAction::DisableUserLinger { user } => {
             let u = sh_escape(user);
+            // find takes a pattern. The account name must match literally.
+            let name = sh_escape(&user.replace('\\', r"\\").replace('*', r"\*").replace('?', r"\?").replace('[', r"\["));
             format!(
                 r#"uid=$(id -u '{u}') || {{ echo 'Lingering kept. Could not find the account.' >&2; exit 1; }}
 dir='{LINGER_DIR}'
 marker="$dir"/'{u}'
-if [ ! -L "$dir" ] && [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ] &&
-   [ ! -L "$marker" ] && [ ! -e "$marker" ]; then
-  exit 0
+if [ ! -L "$marker" ] && [ ! -e "$marker" ]; then
+  # A failed lookup can look like a missing marker or folder. Check
+  # the first apparently missing entry in its parent's directory.
+  parent=$dir
+  entry='{name}'
+  while [ "$parent" != / ] && [ ! -L "$parent" ] && [ ! -e "$parent" ]; do
+    entry=${{parent##*/}}
+    parent=${{parent%/*}}
+    parent=${{parent:-/}}
+  done
+  if [ -L "$parent" ] || [ ! -d "$parent" ] || [ ! -r "$parent" ] || [ ! -x "$parent" ] ||
+     ! found=$(LC_ALL=C timeout -k 1 {SYSTEMD_LIMIT} find "$parent" -mindepth 1 -maxdepth 1 -name "$entry" -print -quit 2>/dev/null) || [ -n "$found" ]; then
+    echo 'Lingering kept. Could not check the account’s linger marker.' >&2
+    exit 1
+  fi
+  # A retry can finish here only when the folder exists and the
+  # marker is absent. A missing folder needs both service checks.
+  if [ "$parent" = "$dir" ]; then exit 0; fi
 fi
 rt=/run/user/$uid
 for unit in rex.service olo-pool.service; do
@@ -6729,6 +6760,50 @@ case "$*" in 'status --json') echo '{}' ;; 'provider inspect-programs') echo cla
         retry(true);
         std::os::unix::fs::symlink("missing", &marker).unwrap();
         retry(false);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn setup_keeps_the_receipt_when_the_linger_marker_cannot_be_checked() {
+        failed_linger_lookup(false);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn setup_keeps_the_receipt_when_the_linger_directory_cannot_be_checked() {
+        failed_linger_lookup(true);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn failed_linger_lookup(directory: bool) {
+        let host = FakeHost::new("linger-read-error", 0);
+        // With both services stopped, only the failed lookup can prevent
+        // the removal step from claiming success and discarding its receipt.
+        std::fs::remove_file(host.dir.join("units/user/olo-pool.service")).unwrap();
+        let marker = host.file("var/lib/systemd/linger/sam", "");
+        let dir = marker.parent().unwrap().to_str().unwrap();
+        // Either the directory or only its entry fails lookup with
+        // ENAMETOOLONG. Both paths still name the same private files.
+        let len = libc::PATH_MAX as usize - usize::from(!directory);
+        let long = format!("{}{dir}", "/".repeat(len - dir.len()));
+        if directory {
+            assert_eq!(std::fs::symlink_metadata(&long).unwrap_err().raw_os_error(), Some(libc::ENAMETOOLONG));
+        } else {
+            assert!(Path::new(&long).is_dir());
+        }
+        assert_eq!(std::fs::symlink_metadata(format!("{long}/sam")).unwrap_err().raw_os_error(), Some(libc::ENAMETOOLONG));
+        let req = DeprovisionRequest { host_id: "h".into(), label: "Build Server".into(), target: SetupTarget::Local, remove_data_and_user: true };
+        let mut probe = parse_deprovision_probe("OS=Linux\nUSER=sam\nUID=1000\nHAS_SUDO=1\nNOPASS_SUDO=1\nUSR_STATE=1\nLINGER=1", true);
+        probe.receipt = Some(ProvisionReceipt { enabled_linger: true, ..Default::default() });
+        let steps = plan_deprovision(&probe, &req).unwrap();
+        assert_eq!(steps[0].id, "disable-linger");
+        let script = render_deprovision_script(&steps[0].action, false);
+        let (runner, here) = host.given(&script);
+        let here = here.replace(dir, &long);
+        host.program("bin/sudo", &format!("[ \"$4\" = '{}' ] || exit 1\n{here}", sh_escape(&script)));
+        let failure = execute_deprovision_by(&runner, &req, &probe, &steps[..1], None, Arc::new(AtomicBool::new(false)), |_| {}).unwrap_err();
+        assert!(failure.completed_steps.is_empty() && failure.output.contains("Lingering kept"), "{failure:?}");
+        assert!(!host.asked("").iter().any(|line| line.contains("disable-linger")));
     }
 
     fn late_linger_check(rc: u32, state: &str) {
@@ -9552,34 +9627,15 @@ PROBE"#);
                 let interactive: &[&str] = if input.is_some() { &["-i"] } else { &[] };
                 return podman(&[&["exec"][..], interactive, &[&self.name, "sh", "-c", script]].concat(), input);
             }
-            let mut child = Command::new("ssh")
-                .args([
-                    "-i",
-                    &self.key.to_string_lossy(),
-                    "-p",
-                    &self.port.to_string(),
-                    "-o",
-                    "StrictHostKeyChecking=no",
-                    // (Its key known in the test host's own folder, made fresh as it starts and
-                    // removed with it. A file in the machines' root, never emptied, held every
-                    // machine's key ever started, each at its port: a new machine given one
-                    // of those ports met ssh's warning of a changed key, on standard error,
-                    // which came back with what the command said, then no JSON. The lead's
-                    // machine run of ARMADA-HOST-12: 95 keys.)
-                    "-o",
-                    format!("UserKnownHostsFile={}", self.dir.join("known_hosts").display()).as_str(),
-                    "-o",
-                    "LogLevel=ERROR",
-                    "-o",
-                    "BatchMode=yes",
-                ])
-                .arg(format!("{}@127.0.0.1", self.login))
+            // Use the same pinned host key and private SSH options as the boot check.
+            let mut child = Command::new(Self::vm_tool())
+                .args(["ssh", &self.name])
                 .arg(format!("sudo sh -c '{}'", sh_escape(script)))
                 .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .expect("ssh is needed for the live host tests");
+                .expect("tools/dev/armada-vm ssh is needed for the live host tests");
             if let Some(bytes) = input {
                 child.stdin.take().unwrap().write_all(bytes).unwrap();
             }
@@ -9761,10 +9817,15 @@ PROBE"#);
         if let Some(carried) = kept.and_then(|dir| super::carried_daemon_file_in(&dir, std::env::consts::ARCH)) {
             return carried;
         }
+        native_daemon()
+    }
+
+    fn native_daemon() -> PathBuf {
         if let Some(daemon) = test_live::helper("olo-armadad") {
             assert!(daemon.is_file(), "missing {}", daemon.display());
             return daemon;
         }
+        let exe = std::env::current_exe().unwrap();
         exe.ancestors()
             .skip(1)
             .take(6)
@@ -9925,19 +9986,22 @@ PROBE"#);
         assert_eq!(host.daemon_pid(), pid, "setting up a host that is set up restarted its daemon");
     }
 
-    /// A host whose daemon is another build than the one the app carries is updated by
-    /// setting it up again, and the daemon that was running takes the new build up without
-    /// ending what it runs: the shell started under the old one is the same process after.
-    /// The older build here is this computer's own (linked to its C library), which is what
-    /// every host set up before the app carried a static daemon runs; the new one is the
-    /// static one: the path each of those hosts takes at its next update.
+    /// Hosts set up before the app carried a static daemon ran a native build. Updating
+    /// one of those hosts must keep the same shell process and its terminal contents.
     #[test]
-    #[ignore = "live: a Fedora host in a container (podman), set up over SSH"]
+    #[ignore = "live: a host set up over SSH in Podman or the VM named by OLO_ARMADA_TEST_VM"]
     fn a_host_with_another_build_of_the_daemon_is_updated_and_keeps_its_agents() {
+        let native = native_daemon();
         let host = TestHost::start("update");
         let carried = carried_daemon_file_in(&host.dir.join("daemon"), "x86_64").expect("the app carries a daemon for x86_64 hosts");
-        host.set_up_with(&tree_daemon()).unwrap_or_else(|f| panic!("setting the host up failed:\n{}", said(&f)));
+        // Keep the account's Bash on both passes. The fresh host tests cover the
+        // downloads of brush and the Agent Screens packages.
+        let downloads = &["install-shell", "install-screen-libraries"];
+        host.set_up_leaving(&native, downloads).unwrap_or_else(|f| panic!("setting the host up failed:\n{}", said(&f)));
         let old_build = host.daemon_status().and_then(|s| s["build_sha256"].as_str().map(str::to_owned)).expect("the daemon says its build");
+        assert_eq!(old_build, file_sha256_hex(&native).unwrap(), "the host did not start the native daemon");
+        let (_, shell) = host.sh("getent passwd olo-agent-armada | cut -d: -f7");
+        assert_eq!(shell.trim(), "/bin/bash", "expected the account's original shell");
         host.project("scratch");
         let (started, out) = host.oa("agent add scratch shell --cli command --cwd /home/olo-agent-armada --start");
         assert!(started, "{out}");
@@ -9961,8 +10025,9 @@ PROBE"#);
         host.oa("send scratch shell 'echo before-$((40+2))'");
         assert!(shows(&host, "before-42"), "the shell did not run what was typed");
 
-        host.set_up_with(&carried).unwrap_or_else(|f| panic!("updating the host failed:\n{}", said(&f)));
+        host.set_up_leaving(&carried, downloads).unwrap_or_else(|f| panic!("updating the host failed:\n{}", said(&f)));
         let new_build = host.daemon_status().and_then(|s| s["build_sha256"].as_str().map(str::to_owned)).expect("the daemon says its build");
+        assert_ne!(new_build, old_build, "the host is still running the same daemon build");
         assert_eq!(new_build, file_sha256_hex(&carried).unwrap(), "the running daemon is not the build the app carries (it was {old_build})");
         assert_eq!(shell_pid(&host), Some(before), "the shell did not survive the daemon's update");
         let (alive, out) = host.sh(&format!("kill -0 {before}"));
@@ -11994,30 +12059,42 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
         fakes.link(&["cat", "env", "grep", "sed", "head", "tail", "date"]);
         let running = "7e7b".repeat(16);
         // (As `oa status --json` prints a held daemon's answer, but for its other fields.)
-        let answer = |until_ms: i64| {
-            format!(
-                "{{\n  \"id\": 1,\n  \"ok\": true,\n  \"error\": null,\n  \"error_code\": null,\n  \"data\": {{\n    \"kind\": \"daemon_status\",\n    \"data\": {{\n      \"build_sha256\": \"{running}\",\n      \"upgrade_hold_until\": {until_ms},\n      \"upgrade_hold_reason\": \"the lead's release at 14:30: hold till it is out\",\n      \"trees\": 0\n    }}\n  }}\n}}\n"
-            )
+        let answer = |until_ms: i64, reason: Option<&str>| {
+            serde_json::to_string_pretty(&serde_json::json!({
+                "id":1, "ok":true, "error":null, "error_code":null,
+                "data":{"kind":"daemon_status","data":{
+                    "build_sha256":running, "upgrade_hold_until":until_ms, "upgrade_hold_reason":reason, "trees":0
+                }}
+            }))
+            .unwrap()
         };
         let script = render_step_script(&StepAction::ReloadDaemon { target_user: "sam".into(), as_dedicated: false, sha256_hex: "ab".repeat(32) }, true, false)
             .replace(&format!("'{INSTALL_CLI_PATH}'"), &format!("'{}'", dir.join("oa").display()));
-        let switch = |until_ms: i64| {
-            std::fs::write(dir.join("status.json"), answer(until_ms)).unwrap();
+        let switch = |until_ms: i64, reason: Option<&str>| {
+            std::fs::write(dir.join("status.json"), answer(until_ms, reason)).unwrap();
             let out = fakes.run(&script);
             assert!(!out.status.success(), "the switch passed with the daemon on another build");
             format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+                .lines()
+                .map(|line| said_of_the_account(line).unwrap_or_else(|| line.to_owned()))
+                .collect::<Vec<_>>()
+                .join("\n")
         };
         let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
 
         let held = now_ms + 3_600_000;
-        let said = switch(held);
+        let reason = r#"the lead's "release" at 14:30 in builds\current\next"#;
+        let said = switch(held, Some(reason));
         let first = said.lines().next().unwrap_or_default();
-        assert!(first.starts_with("olo-armadad holds upgrades until ") && first.contains(" UTC on 20") && first.ends_with(", saying: the lead's release at 14:30: hold till it is out."), "{said}");
+        assert!(first.starts_with("olo-armadad holds upgrades until ") && first.contains(" UTC on 20") && first.ends_with(&format!(", saying: {reason}.")), "{said}");
         assert!(said.contains(&format!("as the daemon's account: {INSTALL_CLI_PATH} daemon unhold")), "{said}");
         assert!(!said.contains("null") && !said.contains(&held.to_string()), "{said}");
 
+        let no_reason = switch(held, None);
+        assert!(no_reason.starts_with("olo-armadad holds upgrades until ") && !no_reason.contains("saying") && !no_reason.contains("null"), "{no_reason}");
+
         // (A hold past, and the daemon on another build all the same: the build it runs.)
-        let said = switch(now_ms - 60_000);
+        let said = switch(now_ms - 60_000, Some(reason));
         assert!(said.starts_with("olo-armadad is not running the new build. Its answer:\n") && said.contains(&format!("\"build_sha256\": \"{running}\"")), "{said}");
         assert!(!said.contains("holds upgrades") && !said.contains("null"), "{said}");
         assert!(fakes.calls().iter().any(|c| c == "systemctl --user reload olo-armadad.service"), "{:?}", fakes.calls());

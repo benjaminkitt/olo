@@ -319,7 +319,7 @@ pub(super) fn needs_attention(error: &RexError) -> bool {
         | RexError::SshHostChanged { .. }
         | RexError::SshHostRevoked { .. }
         | RexError::Tls(_) => true,
-        RexError::Ssh(why) => why == "SSH authentication cancelled",
+        RexError::Ssh(why) => why == "SSH authentication canceled",
         RexError::Api(api) => matches!(api.status, 401 | 403),
         _ => false,
     }

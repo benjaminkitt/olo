@@ -9,7 +9,7 @@ mod tests;
 
 const SELECT: &str = "Select the setup pane or a terminal on this computer. Turn off Type in All Panes.";
 const STALE: &str = "The setup pane or terminal changed. Choose an agent again.";
-const CANCELLED: &str = "Opening the agent was cancelled.";
+const CANCELLED: &str = "Opening the agent was canceled.";
 const WAITED: &str = "Rex couldn’t confirm the selected pane in time.";
 const CHECK: &str = "Check the current tab before trying again. The agent pane may have opened.";
 

@@ -571,6 +571,9 @@ A letter goes on everything you can pick: controls, menu items, windows, Deskbar
 A little room
 थोड़ी जगह
 
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+लॉगिन सर्वर हर व्यक्ति को उसके अपने खाते से चलने वाला अलग Rex सर्वर देता है। सेटअप के लिए root की अनुमति चाहिए।
+
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 Terminal में sudo, प्रशासकीय अनुरोधों, Passwords और लॉक स्क्रीन पर पासवर्ड की जगह इन्फ़्रारेड कैमरे में देख सकते हैं। केवल इन्फ़्रारेड छवि स्वीकार होती है, इसलिए स्क्रीन पर दिखाई गई तस्वीर से ताला नहीं खुलेगा।
 
@@ -661,6 +664,9 @@ A port is forwarded from a host other than this computer, through a session ther
 A process needs at least one core.
 प्रक्रिया के लिए कम से कम एक कोर चाहिए।
 
+A program from a closed tab is still running.
+बंद टैब का एक प्रोग्राम अभी भी चल रहा है।
+
 A program is given your words alone: files go with a message to an agent.
 प्रोग्राम को सिर्फ़ आपके शब्द मिलते हैं: फ़ाइलें किसी एजेंट को भेजे गए संदेश के साथ जाती हैं।
 
@@ -669,6 +675,15 @@ A program that asks for more may have as many as this host’s own settings give
 
 A project needs a folder on the host.
 प्रोजेक्ट के लिए होस्ट पर एक फ़ोल्डर चाहिए।
+
+A project needs a name.
+प्रोजेक्ट का नाम ज़रूरी है।
+
+A project’s name can’t hold a control character.
+प्रोजेक्ट के नाम में कंट्रोल कैरेक्टर नहीं हो सकते।
+
+A project’s name is at most {} letters.
+प्रोजेक्ट के नाम में ज़्यादा से ज़्यादा {} अक्षर हो सकते हैं।
 
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 एक रिकॉर्डिंग पहले से चल रही है।\n\nOlo एक समय में एक ही रिकॉर्डिंग करता है। दूसरी शुरू करने के लिए पहले “रिकॉर्ड करें…” मेनू में “रिकॉर्डिंग बंद करें” चुनें।
@@ -1041,6 +1056,9 @@ Add to the Vault
 Add to the Vault…
 तिजोरी में जोड़ें…
 
+Add {} to the rex group
+{} को rex समूह में जोड़ें
+
 Add “{}” to Favorites
 “{}” को पसंदीदा में जोड़ें
 
@@ -1116,10 +1134,10 @@ After
 After BeOS: glossy, bright and friendly.
 BeOS की तरह चमकदार, उजला और सहज।
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 BeOS की तरह चमकदार, उजला और सहज। दिन में आसमानी स्लेटी, रात में समुद्री नीला।
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 Mac OS 9 की तरह काली बाहरी रेखाएँ और हल्का बैंगनी-स्लेटी रंग।
 
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
@@ -1142,7 +1160,7 @@ After {n} seconds
 one: {n} सेकंड बाद
 other: {n} सेकंड बाद
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 इसके बाद {} रोक दिया जाता है; उसकी फ़ाइलें जहाँ हैं वहीं रहती हैं।
 
 Again
@@ -1174,6 +1192,9 @@ Agent Screen Logs
 
 Agent Screen “{}” is waiting for a code
 एजेंट स्क्रीन “{}” को कोड चाहिए
+
+Agent Screens Control menu
+नियंत्रण
 
 Agent Screens
 एजेंट स्क्रीन
@@ -1442,8 +1463,14 @@ Allow {} to move “{}” from {} to {}?
 Allow {} to move “{}” to the Archive?
 {} को “{}” संग्रह में भेजने दें?
 
+Allow {} to sign in
+{} को साइन इन करने दें
+
 Allow {} to sign in to your hosts with your SSH keys?
 क्या {} को अपनी SSH कुंजियों से आपके होस्ट में लॉगिन की अनुमति दें?
+
+Allow {}’s programs to keep running
+{} के प्रोग्राम चलते रहने दें
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 “{0}” को {1}{2} का इस्तेमाल करने दें? “हमेशा” चुनने पर उसे हर बार अनुमति मिलेगी। फ़ाइल ▸ अनुमत ऐप… में इसे वापस ले सकते हैं।
@@ -1486,6 +1513,12 @@ Also for subagents watched by a minder
 
 Also from the Deskbar: click the cup.
 Deskbar में कप पर क्लिक करके भी खोल सकते हैं।
+
+Also give Brush to the {} accounts already on {}
+पहले से मौजूद {} खातों को भी {} पर Brush दें
+
+Also give Brush to {}, the account already on {}
+{} खाते को भी Brush दें, जो {} पर पहले से मौजूद है
 
 Also here: {}
 यहाँ ये भी हैं: {}
@@ -1743,10 +1776,10 @@ Another program is using {}.
 Another program set the fans’ curves
 किसी दूसरे प्रोग्राम ने पंखों के वक्र तय किए हैं
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 किसी दूसरे प्रोग्राम का फ़ोटो रद्द कर दिया गया, क्योंकि कैमरा की विंडो दिख नहीं रही थी।
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 किसी दूसरे प्रोग्राम का वीडियो रद्द कर दिया गया, क्योंकि कैमरा की विंडो दिख नहीं रही थी।
 
 Another skill of this name is there
@@ -2062,7 +2095,7 @@ Arranging
 Arrived out of order
 क्रम से बाहर पहुँचे
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 BeOS R5 के आइकन जैसे: सपाट सतहें, 8-बिट रंग और काली बाहरी रेखाएँ।
 
 As Board
@@ -2245,6 +2278,9 @@ Asking the host…
 Asking whether {} can use sudo
 जाँच रहे हैं कि {} sudo इस्तेमाल कर सकता है या नहीं
 
+Asking {} about its backup service…
+{} की बैकअप सेवा की जाँच हो रही है…
+
 Asking {} for its mail settings…
 {} से उसकी मेल सेटिंग्स पूछी जा रही हैं…
 
@@ -2320,7 +2356,7 @@ At the start
 At the time it's due
 तय समय पर
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 इस घनत्व पर, हिंटिंग अक्षरों के स्ट्रोक और आधार रेखा को पूरे पिक्सेल पर रखती है। इससे पाठ साफ़ रहता है और उसके किनारों पर रंग नहीं आते।
 
 At {}
@@ -2332,7 +2368,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 {} पिक्सेल प्रति इंच पर अलग-अलग पिक्सेल दिखने के लिए बहुत छोटे हैं। पाठ ठीक वैसे ही बनाया जाता है जैसा उसे डिज़ाइन किया गया था, जैसे macOS में Retina डिस्प्ले पर।
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 {} पिक्सेल प्रति इंच पर, हिंटिंग अक्षरों के स्ट्रोक और आधार रेखा को पूरे पिक्सेल पर रखती है। इससे पाठ साफ़ रहता है और उसके किनारों पर रंग नहीं आते।
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2341,7 +2377,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 {} पिक्सेल प्रति इंच पर, हिंटिंग अक्षरों के स्ट्रोक और आधार रेखा को पूरे पिक्सेल पर रखती है। पिक्सेल में अलग से बनाने के लिए रंग पट्टियाँ नहीं हैं।
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 {} पिक्सेल प्रति इंच पर, हिंटिंग अक्षरों के स्ट्रोक और आधार रेखा को पूरे पिक्सेल पर रखती है। रंग पट्टियों का क्रम मालूम नहीं है, इसलिए वे अलग-अलग नहीं बनाई जातीं।
 
 At {}. Give it the code from {}?
@@ -2684,6 +2720,12 @@ other: {n} पासवर्ड और साइन-इन
 one: सेटिंग सहेजने के बाद {n} फ़ाइल बनी। पहले के बैकअप से उस फ़ाइल की पिछली सामग्री वापस नहीं मिल सकती।
 other: सेटिंग सहेजने के बाद {n} फ़ाइलें बनीं। पहले के बैकअप से उन फ़ाइलों की पिछली सामग्री वापस नहीं मिल सकती।
 
+Backup Service Stopped
+बैकअप सेवा रुकी हुई है
+
+Backup Service Update Required
+बैकअप सेवा का अपडेट ज़रूरी है
+
 Backup didn’t finish
 बैकअप पूरा नहीं हुआ
 
@@ -2816,10 +2858,10 @@ Bluetooth चालू या बंद नहीं हो सका।
 Bluetooth couldn’t open the phone’s messages ({}).
 Bluetooth फ़ोन के संदेश नहीं खोल सका ({})।
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Bluetooth डिवाइस और Touch ID फ़िंगरप्रिंट हर कंप्यूटर के अपने होते हैं। यहाँ फिर पेयर करें और उँगलियाँ दर्ज करें।
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Bluetooth डिवाइस, Wi-Fi नेटवर्क और Touch ID फ़िंगरप्रिंट हर कंप्यूटर के अपने होते हैं। यहाँ फिर पेयर करें, नेटवर्क से जुड़ें और उँगलियाँ दर्ज करें।
 
 Bluetooth is off.
@@ -3178,13 +3220,13 @@ Cancel {n} jobs?
 one: {n} जॉब रद्द करें?
 other: {n} जॉब रद्द करें?
 
-Cancelled
+Canceled
 रद्द
 
-Cancelled the job {}.
+Canceled the job {}.
 जॉब {} रद्द किया गया।
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 one: {n} जॉब रद्द किया गया।
 other: {n} जॉब रद्द किए गए।
 
@@ -3214,6 +3256,9 @@ Can’t move {} to {}
 
 Can’t reach {}
 {} तक नहीं पहुँच सकते
+
+Can’t run
+चल नहीं सकता
 
 Can’t sign in
 साइन इन नहीं हो सकता
@@ -3449,6 +3494,9 @@ Checking programs, services, devices and Olo settings.
 Checking sudo on {}…
 {} पर sudo जाँच रहे हैं…
 
+Checking the agent list…
+एजेंट सूची जाँची जा रही है…
+
 Checking the backup
 बैकअप की जाँच जारी है
 
@@ -3484,6 +3532,9 @@ Choose All
 
 Choose Another Folder…
 दूसरा फ़ोल्डर चुनें…
+
+Choose Another Host…
+दूसरा होस्ट चुनें…
 
 Choose Conversation…
 वार्तालाप चुनें…
@@ -3982,6 +4033,21 @@ Collapse All
 Collapse All Pins
 सभी पिन समेटें
 
+Collapse Screens
+स्क्रीन समेटें
+
+Collapse Subagents
+सब-एजेंट समेटें
+
+Collapse screens
+स्क्रीन समेटें
+
+Collapse subagents
+सब-एजेंट समेटें
+
+Collapse {}
+{} समेटें
+
 Collection:
 संग्रह:
 
@@ -4003,16 +4069,13 @@ Colors
 Colors in:
 रंगों का उपयोग:
 
-Colour
-रंग
-
-Colour:
+Color:
 रंग:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 रंग उपयोग दिखाते हैं: हरा यानी इस्तेमाल नहीं हुआ, लाल यानी पूरा इस्तेमाल हुआ।
 
-Colours:
+Colors:
 रंग:
 
 Column View
@@ -4171,6 +4234,12 @@ Connect Remote Host…
 Connect a camera, and it shows here.
 कैमरा जोड़ें, वह यहाँ दिखेगा।
 
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+अपने खाते से कनेक्ट करें। Rex सिर्फ़ सर्वर सेट अप करने के लिए root की अनुमति माँगता है।
+
+Connect as your own account, not as root.
+root के बजाय अपने खाते से कनेक्ट करें।
+
 Connect automatically when you put them in near this computer
 इस कंप्यूटर के पास कान में लगाने पर अपने आप जोड़ें
 
@@ -4206,6 +4275,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 इसकी फ़ाइलें देखने के लिए इस होस्ट से कनेक्ट करें।
+
+Connect to {} to see how it is set.
+सेटिंग देखने के लिए {} से कनेक्ट करें।
+
+Connect to {} to set up or manage its backups.
+बैकअप सेट अप करने या सँभालने के लिए {} से कनेक्ट करें।
 
 Connect when Olo Rex Client starts
 Olo Rex Client शुरू होने पर जुड़ें
@@ -5384,7 +5459,7 @@ Desktop (Preferences)
 Desktop Background
 डेस्कटॉप पृष्ठभूमि
 
-Desktop Colour
+Desktop Color
 डेस्कटॉप का रंग
 
 Destination
@@ -5475,7 +5550,10 @@ Exchanging authorization code with {}…
 Existing {} account was left untouched.
 {} का मौजूदा खाता नहीं बदला।
 
-Sign-in cancelled. Existing {} account unchanged.
+A new sign-in replaced this one.
+नया लॉगिन शुरू होने से यह लॉगिन रुक गया।
+
+Sign-in canceled. Existing {} account unchanged.
 लॉगिन रद्द हो गया। {} का मौजूदा खाता नहीं बदला।
 
 {} sign-in timed out after 10 minutes.
@@ -5501,6 +5579,12 @@ Antigravity पूछ रहा है कि इस Google खाते के 
 
 The host couldn’t start sign-in. Try again in a moment.
 होस्ट लॉगिन शुरू नहीं कर सका। थोड़ी देर बाद फिर कोशिश करें।
+
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+यहाँ से Rex का सेट अप Linux पर होता है। उस कंप्यूटर पर कोई और सिस्टम चलता है। Rex के दस्तावेज़ देखें।
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+यहाँ से Rex का सेट अप Linux पर होता है। उस कंप्यूटर पर {} चलता है। उसके लिए Rex के दस्तावेज़ देखें।
 
 This sign-in is no longer available. Start a new sign-in.
 यह लॉगिन अब उपलब्ध नहीं है। फिर से लॉगिन करें।
@@ -5540,6 +5624,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 सीधा लॉगिन
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+सीधे बैकअप के लिए SSH कनेक्शन चाहिए। Olo किसी और तरीके से {} से जुड़ता है।
 
 Direct host sign-in ({})
 होस्ट पर सीधा लॉगिन ({})
@@ -6449,6 +6536,12 @@ Even Out the Voice's Level
 Even With the Lid Closed
 ढक्कन बंद होने पर भी
 
+Even after {} logs out, which {} couldn’t allow alone here.
+{} के लॉग आउट करने के बाद भी प्रोग्राम चलते रहेंगे। {} खुद इसकी अनुमति नहीं दे सका।
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+{} के लॉग आउट करने के बाद भी प्रोग्राम चलते रहेंगे। इस कंप्यूटर पर polkit नहीं है, इसलिए {} खुद इसकी अनुमति नहीं दे सकता।
+
 Even out the tiles
 टाइलें बराबर करें
 
@@ -6550,6 +6643,9 @@ Olo Agent Armada जो भी प्रोग्राम शुरू कर�
 
 Every regular account
 हर सामान्य खाता
+
+Every session open on the shared server ends.
+साझा सर्वर पर खुले सभी सत्र समाप्त हो जाएँगे।
 
 Every step ran, and it still needs: {}.
 सभी चरण चले, पर अभी यह बाकी है: {}।
@@ -6659,6 +6755,21 @@ Expand All
 Expand All Pins
 सभी पिन फैलाएँ
 
+Expand Screens
+स्क्रीन फैलाएँ
+
+Expand Subagents
+सब-एजेंट फैलाएँ
+
+Expand screens
+स्क्रीन फैलाएँ
+
+Expand subagents
+सब-एजेंट फैलाएँ
+
+Expand {}
+{} फैलाएँ
+
 Export
 निर्यात करें
 
@@ -6674,7 +6785,7 @@ Export Video
 Export Video…
 वीडियो निर्यात करें…
 
-Export cancelled.
+Export canceled.
 निर्यात रद्द हुआ।
 
 Exporting… {}%
@@ -6848,10 +6959,10 @@ Fastmail ने पता और ऐप पासवर्ड स्वीका
 Favorites
 पसंदीदा
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 हर कुंजी और क्लिक के बाद सामने के ऐप को प्राथमिकता दें
 
-Favoured
+Favored
 प्राथमिकता मिली
 
 Feb
@@ -6965,7 +7076,7 @@ Fill It In
 Fill Password…
 पासवर्ड भरें…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 चुने गए टैब को उसके समूह के रंग से भरें
 
 Filter
@@ -7301,6 +7412,9 @@ For {}.
 For:
 अवधि:
 
+Force Close Tab
+टैब को बलपूर्वक बंद करें
+
 Force End
 जबरन समाप्त करें
 
@@ -7607,6 +7721,9 @@ Give the Vault its own account to protect the files that hold its passwords and 
 Give the item a title.
 आइटम को शीर्षक दें।
 
+Give the rex account a shell
+rex खाते को शेल दें
+
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 अपनी SSH कुंजियाँ और क्लिपबोर्ड केवल उसी होस्ट को दें\nजिस पर आपको इस कंप्यूटर जितना भरोसा हो।
 
@@ -7898,6 +8015,9 @@ Hasn’t answered for over {} minutes
 Hasn’t answered for {} seconds
 {} सेकंड से जवाब नहीं दिया
 
+Have {}’s Rex server start by itself
+{} का Rex सर्वर अपने आप शुरू करें
+
 Header & Footer…
 शीर्षलेख और पादलेख…
 
@@ -8150,7 +8270,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 कॉल पर बोलते समय या “आज़माएँ” चुनने पर इस माइक्रोफ़ोन की आवाज़ का स्तर मापा जाता है।
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 आज तक कितने कार्य हैं और उनमें से पहले कुछ, समय सीमा बीत चुके पहले, हर एक अपनी सूची के रंग में।
 
 How the host knew them isn’t kept with this
@@ -8295,6 +8415,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 अगर टचपैड पर कुछ नहीं दिखता तो आपकी आस्तीन वहाँ नहीं पहुँचती। इसे छोड़ने के लिए स्पेस दबाएँ।
 
+If the machine loses power, up to a minute of what was just written can be lost.
+बिजली जाने पर पिछले एक मिनट में लिखा गया डेटा खो सकता है।
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 इंतज़ार करने पर स्क्रीन बंद होते ही एजेंट स्क्रीन अपने आप अपडेट होगी।
 
@@ -8371,7 +8494,7 @@ Importing {} of {}…
 Import…
 आयात करें…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 समूह का रंग थोड़ा फीका दिखता है, ताकि गहरे रंगों में चुना गया टैब अलग दिखे। बिना समूह वाले टैब के रंग टर्मिनल के ही रहते हैं।
 
 In Downloads ▸ Rex ▸ {}.
@@ -8442,6 +8565,12 @@ In the Scratchpad
 
 In the Tray
 ट्रे में
+
+The archive is damaged or isn’t in the expected format. {}
+संग्रह क्षतिग्रस्त है या उसका फ़ॉर्मैट अपेक्षित फ़ॉर्मैट से अलग है। {}
+
+Olo can’t read this archive.
+Olo यह संग्रह नहीं पढ़ सकता।
 
 In the archive
 संग्रह में
@@ -8564,7 +8693,7 @@ Index file (Btrfs)
 Info and Above
 Info और ऊपर
 
-Ink Colour
+Ink Color
 स्याही का रंग
 
 Input
@@ -8623,6 +8752,12 @@ Olo का ब्रिज इंस्टॉल करें
 
 Install Olo’s Skill for Agents
 एजेंट के लिए Olo कौशल इंस्टॉल करें
+
+Install Rex for your account
+अपने खाते के लिए Rex इंस्टॉल करें
+
+Install Rex’s package
+Rex का पैकेज इंस्टॉल करें
 
 Install Skills
 कौशल इंस्टॉल करें
@@ -8722,6 +8857,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Olo होस्ट सहायक को ~/.local/share/olo/rex-link में {} के रूप में इंस्टॉल करता है (SHA-256 सत्यापित).
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+नए खातों के लिए bash के साथ काम करने वाला तेज़ लॉगिन शेल इंस्टॉल करता है।
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 systemd सेवा (KillMode=process, SIGURG हॉट-अपग्रेड) इंस्टॉल करता है, उसे शुरू करता है, और डेमन के जवाब का इंतज़ार करता है।
@@ -8900,14 +9038,23 @@ It needs at least three palms and three fingers among the touches it learns from
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 मौजूदा स्तर चाहे जो हो, ध्वनि पूरी आवाज़ की एक चौथाई पर बजेगी। म्यूट होने पर नहीं बजेगी।
 
+It reads its accounts again.
+सर्वर खातों की सूची फिर से पढ़ता है।
+
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 यह {0} की जगह लेगा। Olo इसे डाउनलोड (लगभग {1} MB) और इंस्टॉल करके यहीं रीस्टार्ट होगा। आपकी सेटिंग सुरक्षित रहेंगी; उसके बाद जुड़ी सुविधाएँ अगले अपग्रेड तक नहीं रहेंगी।
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Rex इस Linux वितरण को नहीं पहचानता। Ubuntu और Fedora पर Rex अपने आप सेट अप होता है। दूसरे सिस्टम पर खुद सेट अप करने के लिए Rex के दस्तावेज़ देखें।
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 यह इस कंप्यूटर का Rex सर्वर चलाता है। अपने दूसरे डिवाइस को इन सत्रों तक पहुँचने देने के लिए इसे खोलें।
 
 It runs with no terminal: nothing reads what is typed.
 यह बिना टर्मिनल के चलता है: जो टाइप किया जाता है उसे कुछ नहीं पढ़ता।
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+उस कंप्यूटर पर {} चलता है। Ubuntu और Fedora पर Rex अपने आप सेट अप होता है। दूसरे सिस्टम पर खुद सेट अप करने के लिए Rex के दस्तावेज़ देखें।
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 यह {} भेजता है। कैमरा MJPEG, YUYV और NV12 पढ़ता है।
@@ -8920,6 +9067,12 @@ It sits in the columns now.
 
 It starts when {} starts.
 यह {} के शुरू होने पर चलता है।
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+यह कंप्यूटर के चालू होने पर या Rex के पहली बार कनेक्ट होने पर शुरू होता है और {} के लॉग आउट के बाद भी चलता रहता है।
+
+It starts with the machine, or when Rex first connects.
+यह कंप्यूटर के चालू होने पर या Rex के पहली बार कनेक्ट होने पर शुरू होता है।
 
 It stopped before it was done.
 यह पूरा होने से पहले रुक गया।
@@ -9133,6 +9286,12 @@ Not delivered: {} is a command and takes no messages
 
 Not saved: choose which “{}” to keep.
 सहेजा नहीं गया: चुनें कि कौन-सा “{}” रखना है।
+
+A hidden copy may remain at “{}”.
+“{}” पर एक छिपी हुई कॉपी बची हो सकती है।
+
+Not shown. Agents can’t sign in through SSH with it.
+दिखाई नहीं जाती। एजेंट इससे SSH पर साइन इन नहीं कर सकते।
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 दिखाई नहीं जाती। साझा किए जाने पर एजेंट इससे SSH पर साइन इन कर सकेंगे।
@@ -9399,6 +9558,9 @@ Tapped alone:
 That camera isn’t connected.
 वह कैमरा जुड़ा नहीं है।
 
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+उस कंप्यूटर पर curl और wget में से कोई भी नहीं है। Rex का इंस्टॉलर डाउनलोड करने के लिए पहले इनमें से कोई एक इंस्टॉल करें।
+
 That message is archived, or the host no longer has it.
 यह संदेश संग्रहीत है, या होस्ट के पास यह अब नहीं है।
 
@@ -9522,6 +9684,9 @@ Vault Details
 Video
 वीडियो
 
+Remove the other copy of Rex
+Rex की दूसरी कॉपी हटाएँ
+
 Remove the partial files from {n} interrupted downloads.
 one: {n} रुकी हुई डाउनलोड ने जो छोड़ा, वह हटा दिया जाता है।
 other: {n} रुकी हुई डाउनलोड ने जो छोड़ा, वह हटा दिया जाता है।
@@ -9546,6 +9711,9 @@ Write a comment…
 
 Your account can’t read {}.
 आपका खाता {} नहीं पढ़ सकता।
+
+Your own Rex server there, as your account. No root needed.
+वहाँ आपका Rex सर्वर आपके खाते से चलेगा। root की अनुमति की ज़रूरत नहीं है।
 
 another app was in use
 कोई दूसरा ऐप इस्तेमाल हो रहा था
@@ -9748,6 +9916,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 
 Don’t Update
 अपडेट न करें
+
+Update once the running screens below are stopped.
+अपडेट से पहले नीचे दी गई चालू स्क्रीन रोकें।
+
+Update once they are stopped.
+इनके रुकने के बाद अपडेट करें।
 
 Update the Rest
 बाकी को अपडेट करें
@@ -9976,7 +10150,7 @@ The selected jobs had already ended.
 The job had already ended.
 जॉब पहले ही समाप्त हो चुका था।
 
-Job {} was cancelled
+Job {} was canceled
 जॉब {} रद्द हुआ
 
 Jobs
@@ -10159,6 +10333,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 दूसरे ऐप के पासवर्ड रखता है, जो लॉगिन करते ही खुल जाते हैं।
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+अगर /tmp मेमोरी में है तो प्रोग्राम की अस्थायी फ़ाइलें डिस्क पर रखता है।
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 भारी सिंक्रोनस राइट या डिस्कार्ड से NVMe ड्राइव भर जाने पर रीड विलंब को सीमित रखता है, जबकि Linux का डिफ़ॉल्ट "none" सिर्फ़ बैकग्राउंड राइटबैक को नियंत्रित करता है (queue/scheduler)।
 
@@ -10270,10 +10447,10 @@ Keys and Typing
 Key’s PIN:
 कुंजी का PIN:
 
-Kilometres
+Kilometers
 किलोमीटर
 
-Kilometres an Hour
+Kilometers an Hour
 किलोमीटर प्रति घंटा
 
 Kind
@@ -10546,6 +10723,9 @@ other: {} ने {n} जवाब भेजे
 {}, can’t be changed
 {}, बदला नहीं जा सकता
 
+{}, {} after Rex restarts
+{}, Rex फिर शुरू होने पर {}
+
 {}: keyboards there use {} too.
 {} के कीबोर्ड भी {} इस्तेमाल करते हैं।
 
@@ -10576,11 +10756,17 @@ Olo अभी English (US) पर सेट है।
 Keep English (US)
 English (US) ही रखें
 
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+{} की बैकअप सेवा Olo के पुराने संस्करण की है। यहाँ बैकअप सँभालने के लिए इसे अपडेट करें। मौजूदा सेटिंग और बैकअप सुरक्षित रहेंगे।
+
 {}’s replies show here.
 {} के जवाब यहाँ दिखते हैं।
 
 “Release keyboard capture” always needs keys. It still has {}.
 “कीबोर्ड मुक्त करें” के लिए कुंजियाँ हमेशा ज़रूरी हैं। इसमें अब भी {} है।
+
+“{}” is still open on the host.
+“{}” होस्ट पर अभी भी खुला है।
 
 “{}” uses these keys on this layout.
 इस लेआउट में “{}” इन कुंजियों का उपयोग करता है।
@@ -10732,11 +10918,17 @@ Let {} run containers
 Let {} use Token Manager?
 {} को Token Manager का उपयोग करने दें?
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+Rex में ज़्यादा टैब, पैनल और सत्र रखने देता है। Rex की डिफ़ॉल्ट सीमा 64 टैब है।
+
 Lets a build’s many small writes reach the disk together.
 बिल्ड के कई छोटे लेखन कार्य एक साथ डिस्क तक पहुँचाता है।
 
 Lets agents there use your accounts, even with this computer off.
 यह कंप्यूटर बंद होने पर भी वहाँ के एजेंट आपके खाते इस्तेमाल कर सकते हैं।
+
+Lets builds and agents open many files and start many tasks at once.
+बिल्ड और एजेंट को एक साथ कई फ़ाइलें खोलने और कई काम शुरू करने देता है।
 
 Lets coding agents title their Terminal tab.
 कोडिंग एजेंट को अपने Terminal टैब का शीर्षक तय करने देता है।
@@ -11454,6 +11646,9 @@ Medical Record
 Medium
 मध्यम
 
+Members of the rex group may use the shared server.
+rex समूह के सदस्य साझा सर्वर का इस्तेमाल कर सकते हैं।
+
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 rex समूह के सदस्य साझा सर्वर इस्तेमाल करते हैं, जहाँ हर टर्मिनल rex खाते से चलता है। बदलाव उनके अगले लॉगिन से लागू होंगे।
 
@@ -11532,10 +11727,10 @@ Message…
 Meter
 मीटर
 
-Metres
+Meters
 मीटर
 
-Metres a Second
+Meters a Second
 मीटर प्रति सेकंड
 
 Mice
@@ -11556,7 +11751,7 @@ Miles
 Miles an Hour
 मील प्रति घंटा
 
-Millimetres
+Millimeters
 मिलीमीटर
 
 Mini Icon View
@@ -11997,6 +12192,9 @@ Name or contents
 Name or text
 नाम या टेक्स्ट
 
+Name the account to connect as: ssh://you@host
+कनेक्शन के लिए खाते का नाम दें, जैसे ssh://you@host
+
 Name, vault, username or address
 नाम, वॉल्ट, उपयोगकर्ता नाम या पता
 
@@ -12182,6 +12380,37 @@ New Sign-In Link
 
 New Signature…
 नया हस्ताक्षर…
+
+Close {}
+{} बंद करें
+
+Child tabs of {} ({})
+{} के उप-टैब ({})
+
+Group {}
+समूह {}
+
+Tab Width
+टैब की चौड़ाई
+
+Scroll Bar
+स्क्रॉल बार
+
+Scroll Up
+ऊपर स्क्रॉल करें
+
+Scroll Down
+नीचे स्क्रॉल करें
+
+Scroll Left
+बाईं ओर स्क्रॉल करें
+
+Scroll Right
+दाईं ओर स्क्रॉल करें
+
+{n} child tabs
+one: {n} उप-टैब
+other: {n} उप-टैब
 
 New Tab
 नया टैब
@@ -12786,6 +13015,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 नहीं: सुधार नहीं हुआ ({}), इसलिए पुराने वज़न रखे गए
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+जब तक सर्वर फिर से शुरू नहीं होता, कोई भी इसके ज़रिए साइन इन नहीं कर पाएगा। खुले सत्र चलते रहेंगे।
+
 Nobody holds it.
 इसे किसी ने नहीं पकड़ा है।
 
@@ -13047,7 +13279,13 @@ Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
 नहीं बढ़ाई गईं: यहाँ sudo नहीं है
 
-Not recognised. Try again
+Not reached over SSH
+SSH से कनेक्ट नहीं है
+
+Not read
+अभी नहीं पढ़ा
+
+Not recognized. Try again
 पहचान नहीं हुई। फिर कोशिश करें
 
 Software updates and Reload Olo need an Olo session.
@@ -13398,6 +13636,9 @@ Now point or tap with a finger of your other hand: {} more.
 Now {}{}: the processors {} at up to {}%, {}.
 अभी {0}{1}: प्रोसेसर {2}, अधिकतम {3}%, {4}।
 
+Now, and whenever the machine starts.
+अभी और हर बार कंप्यूटर शुरू होने पर।
+
 Now:
 अभी:
 
@@ -13578,6 +13819,9 @@ Olo Rex Client वरीयताएँ…
 Olo Rex Client Settings…
 Olo Rex Client सेटिंग…
 
+Only a host reached over SSH (ssh://you@host) is set up from here.
+यहाँ आप सिर्फ़ SSH (ssh://you@host) से जुड़े होस्ट का सेट अप कर सकते हैं।
+
 Only accounts in {} can sign in. Rex keeps any existing default account.
 सिर्फ़ {} में दर्ज खाते लॉगिन कर सकते हैं। अगर कोई डिफ़ॉल्ट खाता है, तो Rex उसे बनाए रखता है।
 
@@ -13596,11 +13840,20 @@ Olo Rex Client और वरीयताएँ अलग-अलग संस्�
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client और वरीयताएँ अलग-अलग संस्करणों के हैं: दोनों को फिर से खोलें
 
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client, SSH से root के रूप में सेटिंग बदलता है। Olo किसी और तरीके से {} से जुड़ता है।
+
 Olo Rex Client changes {} as {}:
 Olo Rex Client {1} के रूप में {0} बदलता है:
 
 Olo Rex Client connects to a host once it has an address.
 पता मिलते ही Olo Rex Client होस्ट से जुड़ जाता है।
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client होस्ट से “{}” बंद करने का अनुरोध नहीं कर सका।
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client पुष्टि नहीं कर सका कि कौन से टैब बंद हुए।
 
 Olo Rex Client has no such window for this host.
 Olo Rex Client में इस होस्ट के लिए ऐसी कोई विंडो नहीं है।
@@ -13995,6 +14248,9 @@ On: packages come from it
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
 एक बार सेट होने पर, इनमें से हर एक आपके पासवर्ड की जगह ले सकता है जहाँ भी वह माँगा जाए: Passwords में, Terminal के sudo में और व्यवस्थापक अनुरोधों में, और चेहरे या उँगली से लॉक और लॉगिन स्क्रीन पर भी। जो आप पहले इस्तेमाल करें, वही मान्य होता है।
 
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+rex समूह के सदस्य एक ही Rex सर्वर इस्तेमाल करते हैं। यह rex खाते से चलता है। सेटअप के लिए root की अनुमति चाहिए।
+
 One a day for:
 रोज़ एक रखें:
 
@@ -14019,7 +14275,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 उसी ऐप की समान शीर्षक और टेक्स्ट वाली सूचना, पुरानी सूचना की जगह लेगी अगर वह अभी दिख रही है या अपठित है।
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 टैग, ग्राफ़, टैब समूह और Terminal के {} जैसे आइटम अलग पहचानने के रंगों में से एक।
 
 One of {}'s quotas
@@ -15506,6 +15762,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 खुली फ़ाइलों और फ़ाइल निगरानी की सीमाएँ बढ़ाएँ
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+फ़ाइलों की निगरानी करने वाले और बड़े प्रोग्राम जिन कर्नेल सीमाओं तक पहुँचते हैं, उन्हें बढ़ाता है।
+
 Ran for
 चलने की अवधि
 
@@ -15542,6 +15801,9 @@ Read
 
 Read Quota Now
 अभी कोटा पढ़ें
+
+Read Settings
+सेटिंग पढ़ें
 
 Read and set the clipboard
 क्लिपबोर्ड पढ़ें और बदलें
@@ -15584,6 +15846,9 @@ Reading Project…
 
 Reading Your Password Store
 आपका पासवर्ड स्टोर पढ़ा जा रहा है
+
+Reading backup settings from {}…
+{} की बैकअप सेटिंग पढ़ी जा रही हैं…
 
 Reading battery…
 बैटरी की जानकारी पढ़ रहे हैं…
@@ -15858,6 +16123,9 @@ Reload Server Configuration
 Reload Without the Cache
 कैश के बिना फिर लोड करें
 
+Reload the login server
+लॉगिन सर्वर फिर से लोड करें
+
 Reloading…
 रीलोड हो रहा है…
 
@@ -16090,6 +16358,9 @@ Removes /etc/sudoers.d/olo-agent-armada where a Set Up wrote it, and nothing els
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
 QUIC ब्रिज रैपर और “oa” सिमलिंक हटाता है, ~/.local/bin/olo को छुए बिना।
 
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+यह /usr/local/bin से दूसरी कॉपी हटाता है ताकि सिर्फ़ पैकेज वाला Rex चले।
+
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Olo Agent Armada की अलग sudoers ड्रॉप-इन फ़ाइल हटाता है।
 
@@ -16321,6 +16592,12 @@ Restart, Asking First
 Restarted Codex service (pid {}).
 Codex सेवा रीस्टार्ट हुई (pid {})।
 
+Restarting ends every tab’s program. To restart:
+सभी टैब के प्रोग्राम बंद होंगे। फिर शुरू करने के लिए चलाएँ
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+फिर शुरू करने पर सभी टैब के प्रोग्राम बंद हो जाते हैं। फिर शुरू करने के लिए {} खोलें।
+
 Restarting or stopping it ends every session.
 इसे रीस्टार्ट करने या रोकने से सभी सत्र समाप्त हो जाते हैं।
 
@@ -16474,11 +16751,23 @@ Rex and Olo there:
 Rex isn’t installed
 Rex इंस्टॉल नहीं है
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex, root के रूप में {} की सेटिंग पढ़ता है। जब तक आप कोई कार्रवाई नहीं चुनते, कुछ नहीं बदलता।
+
 Rex server
 Rex सर्वर
 
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Rex का इंस्टॉलर सिस्टम के पैकेज मैनेजर में अपनी रिपॉज़िटरी जोड़ता है और rex पैकेज इंस्टॉल करता है। इससे Rex भी सिस्टम के साथ अपडेट होता है।
+
+Rex’s own installer puts it in ~/.local/bin.
+Rex का इंस्टॉलर इसे ~/.local/bin में रखता है।
+
 Rex’s own server. It can’t be disconnected or removed.
 Rex का अपना सर्वर। इसे डिस्कनेक्ट या हटाया नहीं जा सकता।
+
+Rex’s service changed after these limits were set. Apply them again.
+ये सीमाएँ तय होने के बाद Rex सेवा बदल गई है। इन्हें फिर लागू करें।
 
 Rich Text (RTF)…
 रिच टेक्स्ट (RTF)…
@@ -17270,6 +17559,9 @@ Server
 
 Server delivers at
 सर्वर की भेजने की दर
+
+Server window
+सर्वर विंडो
 
 Server:
 सर्वर:
@@ -18090,7 +18382,7 @@ Slow
 Slower
 और धीमा
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 धीमा, ठंडा और शांत: प्रोसेसर बिजली बचाते हैं और फ़र्मवेयर पावर सीमा घटाता है। बैटरी सबसे देर तक चलती है।
 
 Slowest
@@ -18174,7 +18466,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 कुछ जुड़े खातों को Google Drive की अनुमति नहीं मिली। उनमें फिर लॉगिन करके अनुमति दें।
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 कुछ फ़ाइलों पर SELinux के लिए लेबल नहीं लग सका: {}
 
 Some items are left out…
@@ -18191,6 +18483,12 @@ Some of what was inside was removed.
 
 Some room
 कुछ जगह
+
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+कुछ टैब बंद हो गए। Olo Rex Client बाकी टैब की पुष्टि नहीं कर सका।
+
+Some tabs closed. Others stayed open.
+कुछ टैब बंद हो गए। बाकी खुले रहे।
 
 Some waiting
 कुछ प्रतीक्षा में
@@ -18335,6 +18633,12 @@ Start the Agent
 
 Start the agent before elevating it.
 अनुमति बढ़ाने से पहले एजेंट शुरू करें।
+
+Start the login server
+लॉगिन सर्वर शुरू करें
+
+Start the shared server
+साझा सर्वर शुरू करें
 
 Start this step over
 यह चरण फिर शुरू करें
@@ -18497,6 +18801,12 @@ Stop Deleting
 Stop Ignoring
 अनदेखा करना बंद करें
 
+Stop Minder & Its Subagents…
+माइंडर और उसके सब-एजेंट रोकें…
+
+Stop Minder…
+माइंडर रोकें…
+
 Stop Process
 प्रक्रिया रोकें
 
@@ -18530,6 +18840,9 @@ Stop Saving
 Stop Scanning
 स्कैन रोकें
 
+Stop Server and Set Up
+सर्वर रोकें और सेट अप करें
+
 Stop Screen
 स्क्रीन रोकें
 
@@ -18538,6 +18851,12 @@ Stop Screen…
 
 Stop Sharing
 साझा करना बंद करें
+
+Stop Subagent
+सब-एजेंट रोकें
+
+Stop Subagent & Children
+सब-एजेंट और उसके सब-एजेंट रोकें
 
 Stop Tidying
 सफ़ाई रोकें
@@ -18575,6 +18894,9 @@ Stop syncing with {}? Its items are removed from this computer, along with chang
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 {} से सिंक बंद करें? इन खातों के आइटम और यहाँ के वे बदलाव जो अभी भेजे नहीं गए हैं, इस कंप्यूटर से हट जाएँगे। 1Password में कुछ नहीं बदलेगा।
 
+Stop the shared server
+साझा सर्वर रोकें
+
 Stop the upload: what came of it is taken away on the host.
 अपलोड रोकें: जो हिस्सा पहुँच चुका है, उसे होस्ट से हटा दिया जाता है।
 
@@ -18600,8 +18922,42 @@ Stop {} to update Agent Screens without interrupting running sessions.
 Stop “{}” updating itself?
 “{}” का खुद अपडेट होना रोकें?
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-“{}”{} रोकें? एजेंट के प्रोग्राम बंद हो जाएँगे और सहेजा न गया काम खो जाएगा। स्क्रीन शुरू करें से यह अपने इतिहास के साथ फिर खुलेगी।
+Stop the login server
+लॉगिन सर्वर रोकें
+
+Stop the screen {}?
+क्या स्क्रीन {} रोकें?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+एजेंट के प्रोग्राम बंद हो जाएँगे और सहेजा न गया काम खो जाएगा। “स्क्रीन शुरू करें” से स्क्रीन अपने इतिहास के साथ फिर खुलेगी।
+
+Stop {n} screens?
+one: क्या {n} स्क्रीन रोकें?
+other: क्या {n} स्क्रीन रोकें?
+
+The agent list is out of date.
+एजेंट सूची पुरानी है।
+
+The agent list is unavailable.
+एजेंट सूची उपलब्ध नहीं है।
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+एजेंटों के प्रोग्राम बंद हो जाएँगे और सहेजा न गया काम खो जाएगा। “स्क्रीन शुरू करें” से हर स्क्रीन अपने इतिहास के साथ फिर खुलेगी।
+
+{} will keep running because its history can’t be read.
+{} चलती रहेगी क्योंकि इसका इतिहास पढ़ा नहीं जा सका।
+
+{} and {} will keep running because their histories can’t be read.
+{} और {} चलती रहेंगी क्योंकि इनका इतिहास पढ़ा नहीं जा सका।
+
+{} and {} more will keep running because their histories can’t be read.
+{} और {} अन्य स्क्रीन चलती रहेंगी क्योंकि इनका इतिहास पढ़ा नहीं जा सका।
+
+{} will keep running because its session start time is unknown.
+{} चलती रहेगी क्योंकि इसके सत्र के शुरू होने का समय पता नहीं है।
+
+{} will keep running because their session start times are unknown.
+{} चलती रहेंगी क्योंकि इनके सत्रों के शुरू होने का समय पता नहीं है।
 
 Stopped
 रुका हुआ
@@ -18626,6 +18982,9 @@ Stopped part way, {}
 
 Stopped the screen {}.
 स्क्रीन {} रोक दी गई।
+
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex, एजेंट, सेवाएँ, टाइमर और crontab भी रुक जाते हैं। SSH चालू रहता है।
 
 Stopped {n} screens.
 one: {n} स्क्रीन रोकी गई।
@@ -19141,6 +19500,9 @@ Terminal हर टैब का GitHub पुल अनुरोध और उ�
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 यहाँ के शेल इस स्क्रीन के साथ बंद होते हैं। काम जारी रखना हो तो अपने सत्र का Terminal खोलें
 
+Terminals on the shared server run as rex, which the package makes without one.
+साझा सर्वर पर टर्मिनल rex खाते से चलते हैं। पैकेज यह खाता बिना शेल के बनाता है।
+
 Terra 6.1
 Terra 6.1
 
@@ -19212,6 +19574,9 @@ That isn't a value.
 
 That isn't one of the repository's worktrees.
 यह इस रिपॉज़िटरी की वर्कट्री नहीं है।
+
+That isn’t an SSH address: ssh://you@host
+SSH पता सही नहीं है। ssh://you@host जैसा पता लिखें।
 
 That isn’t the backup’s password.
 यह बैकअप का पासवर्ड नहीं है।
@@ -19433,6 +19798,9 @@ The backup goes on by itself once it’s back, from where it got to.
 The backup is damaged.
 बैकअप क्षतिग्रस्त है।
 
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+{} पर बैकअप सेवा नहीं चल रही। तय समय पर बैकअप फिर शुरू करने और यहाँ सेटिंग सँभालने के लिए सेवा शुरू करें।
+
 The backup {} didn’t finish: {}
 बैकअप {} पूरा नहीं हुआ: {}
 
@@ -19637,6 +20005,12 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 होस्ट फ़ाइलों की सूची का इंतज़ार कर रहा था। अपलोड फिर शुरू करें।
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+होस्ट के पास इस टैब का रिकॉर्ड नहीं है। आप अब भी “टैब को बलपूर्वक बंद करें” चुन सकते हैं।
+
+The host helper is turned off.
+होस्ट का सहायक बंद है।
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 होस्ट अभी अपना पुराना इतिहास पढ़ रहा है, जो अपडेट के बाद एक बार होता है। पढ़ना पूरा होने पर यह खोज फिर से चलेगी।
 
@@ -19648,6 +20022,12 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 होस्ट अपडेट के बाद एक बार अपना इतिहास पढ़ता है, ताकि उसे यहाँ दिखा सके: {}% पढ़ा गया।
+
+The host refused the stop request.
+होस्ट ने रोकने का अनुरोध अस्वीकार कर दिया।
+
+The host refused to close “{}”.
+होस्ट ने “{}” बंद करने से मना कर दिया।
 
 The host release changed. Check Agent Screens again.
 होस्ट का संस्करण बदल गया है। एजेंट स्क्रीन फिर से जाँचें।
@@ -19751,6 +20131,9 @@ The last whole one was {}
 The latest is below; {} lists the rest.
 आख़िरी नीचे है; बाकी {} में दिखते हैं।
 
+The list changed. Open the menu again.
+सूची बदल गई है। मेनू फिर से खोलें।
+
 The list of Google accounts couldn’t be saved ({}).
 Google खातों की सूची सहेज नहीं सके ({})।
 
@@ -19765,6 +20148,12 @@ The login keyring couldn't be read: {}
 
 The login server isn’t running.
 लॉगिन सर्वर नहीं चल रहा।
+
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+लॉगिन सर्वर के लिए systemd चाहिए, जो उस कंप्यूटर पर नहीं चल रहा है। OpenRC से सेटअप करने के लिए Rex के दस्तावेज़ देखें।
+
+The login server takes its place.
+इसकी जगह लॉगिन सर्वर चलेगा।
 
 The look of every icon, window and control, in every app, and a wallpaper to match.
 सभी ऐप के आइकन, विंडो और कंट्रोल का रूप, और उनसे मेल खाता वॉलपेपर।
@@ -20043,6 +20432,12 @@ The session didn’t answer: {}
 The shared server isn’t running.
 साझा सर्वर नहीं चल रहा।
 
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+साझा सर्वर के लिए systemd चाहिए, जो उस कंप्यूटर पर नहीं चल रहा है। OpenRC से सेटअप करने के लिए Rex के दस्तावेज़ देखें।
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Rex /run/rex से लॉगिन सर्वर की छोड़ी हुई फ़ाइलें हटाकर उसकी जगह साझा सर्वर चलाता है। हर खाते का अपना सर्वर चलता रहता है।
+
 The shell has ended.
 शेल समाप्त हो गया।
 
@@ -20084,6 +20479,9 @@ The system’s services (updates, indexing) can still run there.
 
 The system’s services are kept off it too.
 सिस्टम सेवाएँ भी इस कोर से अलग रखी जाती हैं।
+
+The tabs closed.
+टैब बंद हो गए।
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 टर्मिनल ने {} कॉपी किया: यह टर्मिनल की कॉपी की सीमा ({}) से अधिक है, इसलिए आपका क्लिपबोर्ड पहले जैसा है।
@@ -20432,6 +20830,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 डिस्प्ले ने कोई मोड नहीं बताया।
+
+This ends every session on the shared server, and every program running in them.
+इससे साझा सर्वर के सभी सत्र और उनमें चल रहे सभी प्रोग्राम समाप्त हो जाएँगे।
 
 This event
 यह कार्यक्रम
@@ -20871,6 +21272,9 @@ To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 प्रोजेक्ट के किसी एजेंट को देखने के लिए Olo Agent Armada में एजेंट स्क्रीन खोलें.
 
+To watch this screen live on “{}”, choose {}.
+“{}” पर इस स्क्रीन को लाइव देखने के लिए “{}” चुनें।
+
 To {}
 {} को
 
@@ -20972,6 +21376,306 @@ Token Manager “{}” पर {} खातों के साथ चल रह�
 
 Token Manager is running on “{}”. Click to open it.
 Token Manager “{}” पर चल रहा है। खोलने के लिए क्लिक करें।
+
+That account left Token Manager while its sign-in was read.
+लॉगिन की जानकारी पढ़ते समय खाता Token Manager से हटा दिया गया।
+
+That account isn’t in Token Manager any more.
+यह खाता अब Token Manager में नहीं है।
+
+The sign-in couldn’t be imported.
+लॉगिन की जानकारी आयात नहीं हो सकी।
+
+The keyring is locked. Nothing was imported.
+कीरिंग लॉक है। कुछ आयात नहीं हुआ।
+
+An API key can’t be imported as a subscription.
+API कुंजी को सदस्यता के रूप में आयात नहीं कर सकते।
+
+The sign-in timed out. Nothing was imported.
+लॉगिन का समय समाप्त हुआ। कुछ आयात नहीं हुआ।
+
+The sign-in ended. Nothing was imported.
+लॉगिन समाप्त हुआ। कुछ आयात नहीं हुआ।
+
+There’s no sign-in there: sign in first.
+वहाँ लॉगिन की जानकारी नहीं है। पहले लॉगिन करें।
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Code में सदस्यता की जगह API कुंजी से लॉगिन हुआ है।
+
+Codex is signed in with an API key, not ChatGPT.
+Codex में ChatGPT की जगह API कुंजी से लॉगिन हुआ है।
+
+{} isn’t a sign-in this version understands.
+यह संस्करण {} में दी गई लॉगिन जानकारी नहीं पहचानता।
+
+{} is too big to be a sign-in.
+{} लॉगिन की फ़ाइल के लिए बहुत बड़ी है।
+
+{} isn’t a file.
+{} कोई फ़ाइल नहीं है।
+
+Token Manager doesn’t serve {}.
+Token Manager में {} की सुविधा नहीं है।
+
+A newer sign-in for that account was taken meanwhile.
+इस बीच उस खाते की नई लॉगिन जानकारी आयात हो गई।
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+{} को पढ़ लिया गया, लेकिन अभी सहेज नहीं सके ({})। अपने आप फिर कोशिश होगी।
+
+An account needs a name.
+खाते को एक नाम दें।
+
+It’s answering a request now; pause it and try again when that’s done.
+खाता अभी एक अनुरोध का जवाब दे रहा है। खाते को रोकें और अनुरोध पूरा होने के बाद फिर कोशिश करें।
+
+Token Manager’s accounts aren’t open yet.
+Token Manager ने अभी खाते नहीं खोले हैं।
+
+Token Manager’s accounts aren’t open.
+Token Manager के खाते खुले नहीं हैं।
+
+Token Manager’s gateway isn’t running yet.
+Token Manager का गेटवे अभी चालू नहीं हुआ है।
+
+Token Manager’s saver has stopped.
+Token Manager की सहेजने वाली सेवा बंद हो गई है।
+
+Saving Token Manager’s accounts is taking longer than it should.
+Token Manager के खाते सहेजने में उम्मीद से ज़्यादा समय लग रहा है।
+
+Couldn’t acquire the shared pool store lock.
+साझा पूल के संग्रह पर लॉक नहीं लग सका।
+
+This copy of Token Manager has handed over.
+Token Manager की इस प्रति ने काम दूसरी प्रति को सौंप दिया है।
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager ने बैकअप से खाते बहाल करके फिर खोले हैं।
+
+Token Manager’s folder can’t be read: {}
+Token Manager का फ़ोल्डर पढ़ नहीं सकते ({})।
+
+Couldn’t read Token Manager’s accounts: {}
+Token Manager के खाते पढ़ नहीं सके ({})।
+
+Couldn’t save Token Manager’s accounts: {}
+Token Manager के खाते सहेज नहीं सके ({})।
+
+Couldn’t sync Token Manager’s folder: {}
+Token Manager का फ़ोल्डर सिंक नहीं हो सका ({})।
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+लॉगिन कीरिंग में Token Manager की कुंजी नहीं है। इसलिए खाते नहीं खोल सकते।
+
+Token Manager’s key is damaged.
+Token Manager की कुंजी खराब है।
+
+Token Manager’s file is damaged.
+Token Manager की फ़ाइल खराब है।
+
+Token Manager’s file can’t be opened with its key.
+Token Manager की कुंजी से इसकी फ़ाइल नहीं खुलती।
+
+No such account.
+ऐसा कोई खाता नहीं है।
+
+Its sign-in isn’t saved yet.
+इसकी लॉगिन जानकारी अभी नहीं सहेजी गई है।
+
+Its sign-in is kept on {}’s Token Manager.
+इसकी लॉगिन जानकारी {} के Token Manager में सहेजी गई है।
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+{} का Token Manager इसकी लॉगिन जानकारी रखता है और रीसेट क्रेडिट इस्तेमाल करता है।
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{} इस खाते के रीसेट क्रेडिट इस्तेमाल करता है और इसकी लॉगिन जानकारी रखता है।
+
+A previous reset claim still needs to be reconciled.
+पिछले रीसेट अनुरोध के नतीजे की जाँच बाकी है।
+
+This account is unavailable.
+यह खाता उपलब्ध नहीं है।
+
+No reset credit to use for it now.
+इस खाते के लिए अभी कोई रीसेट क्रेडिट उपलब्ध नहीं है।
+
+It was signed in as another account as its reset was claimed.
+रीसेट का अनुरोध करते समय किसी दूसरे खाते से लॉगिन हुआ।
+
+This account's Claude organization isn't known: sign in again.
+इस खाते का Claude संगठन पता नहीं है। फिर लॉगिन करें।
+
+The claim is taking longer than it should; look again in a minute.
+अनुरोध पूरा होने में उम्मीद से ज़्यादा समय लग रहा है। एक मिनट बाद फिर देखें।
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager अनुरोध भेजने से पहले उसे सहेज नहीं सका ({})।
+
+One of those accounts isn’t in Token Manager any more.
+इनमें से एक खाता अब Token Manager में नहीं है।
+
+One of those accounts left Token Manager meanwhile.
+इस बीच इनमें से एक खाता Token Manager से हटा दिया गया।
+
+{}’s sign-in is kept on {}.
+{} की लॉगिन जानकारी {} पर रखी गई है।
+
+{} is signed out here: sign in to it first.
+यहाँ {} से लॉगआउट हो चुका है। पहले इस खाते में लॉगिन करें।
+
+A reset credit is being claimed for {}. Try again in a minute.
+{} के लिए रीसेट क्रेडिट इस्तेमाल हो रहा है। एक मिनट बाद फिर कोशिश करें।
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+यहाँ {} की लॉगिन जानकारी अभी तक नहीं सहेजी गई है। थोड़ी देर बाद फिर कोशिश करें।
+
+{} has no sign-in here that another pool could keep.
+यहाँ {} की ऐसी कोई लॉगिन जानकारी नहीं है जिसे दूसरा पूल सहेज सके।
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+यहाँ हस्तांतरण का रिकॉर्ड नहीं सहेज सके ({})। कोई खाता नहीं दिया गया।
+
+This Token Manager doesn’t serve {}.
+यह Token Manager {} का समर्थन नहीं करता।
+
+{} came with no sign-in.
+{} के साथ लॉगिन की जानकारी नहीं मिली।
+
+They couldn’t be saved here ({}), so nothing was taken.
+यहाँ खाते नहीं सहेज सके ({})। कोई खाता नहीं लिया गया।
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager ने समय पर जवाब नहीं दिया। कोई खाता नहीं दिया गया।
+
+Another sign-in to {} began on this computer, and took this one’s place.
+इस कंप्यूटर पर {} में नया लॉगिन शुरू हुआ और उसने इस लॉगिन की जगह ले ली।
+
+The sign-in timed out: nothing came back from the browser.
+ब्राउज़र से जवाब नहीं आया और लॉगिन का समय समाप्त हो गया।
+
+The sign-in to {} was declined in the browser.
+ब्राउज़र में {} का लॉगिन अस्वीकार हुआ।
+
+{}’s sign-in page said: {}
+{} के लॉगिन पेज पर यह संदेश मिला “{}”।
+
+The sign-in page couldn’t be opened in your browser: {}
+आपके ब्राउज़र में लॉगिन पेज नहीं खोल सके ({})।
+
+{}’s sign-in came back with no token.
+{} में लॉगिन करने पर टोकन नहीं मिला।
+
+{}’s sign-in came back with nothing to renew it by.
+{} में लॉगिन करने पर नवीनीकरण का टोकन नहीं मिला।
+
+Paste the authorization code or callback URL first.
+पहले प्राधिकरण कोड या कॉलबैक URL चिपकाएँ।
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+यह कॉलबैक URL किसी दूसरे लॉगिन लिंक से मिला है। ऊपर का लिंक कॉपी करें और उसी से लॉगिन करें।
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+इस URL में प्राधिकरण कोड नहीं मिला। ब्राउज़र से कॉलबैक का पूरा पता या सिर्फ़ कोड चिपकाएँ।
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+यह कोड किसी दूसरे लॉगिन लिंक से मिला है। ऊपर का लिंक कॉपी करें और उसी से लॉगिन करें।
+
+That doesn’t contain an authorization code before ‘#’.
+“#” से पहले प्राधिकरण कोड नहीं है।
+
+That doesn’t look like an authorization code or callback URL.
+यह प्राधिकरण कोड या कॉलबैक URL जैसा नहीं लगता।
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{} में {} के रूप में लॉगिन हुआ है। Token Manager में यह {} है, {} ({}) नहीं। {} में {} के रूप में लॉगिन करें और “फिर लॉगिन करें” चुनें।
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+{} में {} के रूप में लॉगिन हुआ है, {} के रूप में नहीं। {} में {} के रूप में लॉगिन करें और {} के लिए “फिर लॉगिन करें” चुनें। या “खाता जोड़ें” चुनकर {} जोड़ें।
+
+The {} sign-in timed out.
+{} में लॉगिन का समय समाप्त हो गया।
+
+{} ended in Terminal before it was signed in.
+लॉगिन पूरा होने से पहले टर्मिनल में {} बंद हो गया।
+
+The sign-in’s folder is gone: sign in again.
+लॉगिन का फ़ोल्डर अब नहीं है। फिर लॉगिन करें।
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager, {} के लॉगिन की प्रगति नहीं देख सका।
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager लॉगिन की प्रगति नहीं देख सका ({})।
+
+Couldn’t wait for the sign-in: {}
+लॉगिन पूरा होने का इंतज़ार नहीं कर सके ({})।
+
+Couldn’t wait for the sign-in on this computer: {}
+इस कंप्यूटर पर लॉगिन पूरा होने का इंतज़ार नहीं कर सके ({})।
+
+Couldn’t finish the sign-in: {}
+लॉगिन पूरा नहीं कर सके ({})।
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codex को लॉगिन का जवाब इस कंप्यूटर के पोर्ट {} पर मिलता है। इस पोर्ट का इस्तेमाल कर रहा प्रोग्राम बंद करें और फिर लॉगिन करें। अक्सर टर्मिनल में कोई पिछला Codex लॉगिन जवाब का इंतज़ार कर रहा होता है।
+
+The sign-in was declined. Nothing was imported.
+लॉगिन अस्वीकार हुआ। कुछ आयात नहीं हुआ।
+
+Couldn’t read {}: {}
+{} पढ़ नहीं सके ({})।
+
+Sign In to {} Again
+{} में फिर लॉगिन करें
+
+Sign In to {} with Link
+लिंक से {} में लॉगिन करें
+
+Sign In to {} with Link…
+लिंक से {} में लॉगिन करें…
+
+Paste code (code#state) or callback URL
+कोड (code#state) या कॉलबैक URL चिपकाएँ
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+कॉलबैक URL (http://127.0.0.1:1455/…) या कोड चिपकाएँ
+
+Paste authorization code or callback URL
+प्राधिकरण कोड या कॉलबैक URL चिपकाएँ
+
+Authorization code
+प्राधिकरण कोड
+
+Signing In…
+लॉगिन हो रहा है…
+
+You can’t sign in with the sample accounts in this preview.
+इस पूर्वावलोकन के नमूना खातों से लॉगिन नहीं कर सकते।
+
+Sign in to {} on {}
+{} में लॉगिन करें (होस्ट {})
+
+Sign in to {}
+{} में लॉगिन करें
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. लॉगिन करने के लिए यह लिंक कॉपी करके किसी ब्राउज़र में खोलें। आप निजी विंडो या दूसरी प्रोफ़ाइल इस्तेमाल कर सकते हैं।
+
+2. After you sign in, paste the code shown in the browser.
+2. लॉगिन के बाद ब्राउज़र में दिखा कोड चिपकाएँ।
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. लॉगिन के बाद ब्राउज़र एक स्थानीय पता खोलेगा। पेज लोड नहीं होगा। पता बार से पूरा URL या उसमें दिया कोड चिपकाएँ।
+
+2. After you sign in, paste the authorization code or callback URL.
+2. लॉगिन के बाद प्राधिकरण कोड या कॉलबैक URL चिपकाएँ।
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+लॉगआउट करने पर Token Manager बंद हो सकता है। इसे चालू रखने के लिए व्यवस्थापक से root के रूप में {} चलाने को कहें।
 
 Token Manager is stopping.
 Token Manager बंद हो रहा है।
@@ -21669,6 +22373,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 एजेंट स्क्रीन अभी अपडेट करें?
 
+Update All
+सभी अपडेट करें
+
 Update Interval
 अपडेट का अंतराल
 
@@ -21795,6 +22502,9 @@ Update available
 Update every:
 अपडेट का अंतराल:
 
+Update failed
+अपडेट नहीं हो सका
+
 Update failed: {} ({})
 अपडेट विफल: {} ({})
 
@@ -21854,6 +22564,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 अपडेट डाउनलोड होने के बाद कंप्यूटर रीस्टार्ट होने पर इंस्टॉल होंगे।
+
+Updates automatically next time you connect.
+अगली बार कनेक्ट करने पर अपने आप अपडेट होगा।
 
 Update…
 अपडेट करें…
@@ -22256,6 +22969,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 क्या {} को Google Drive ({}) से डिस्कनेक्ट करें? बैकअप रुक जाएँगे और {} से साइन इन की जानकारी हटा दी जाएगी। Drive में बैकअप बने रहेंगे। बैकअप जारी रखने या बहाल करने के लिए फिर से कनेक्ट करें।
+
+Backup service is installed on {}.
+{} पर बैकअप सेवा इंस्टॉल है।
 
 Backup service isn’t running
 बैकअप सेवा नहीं चल रही है
@@ -22782,7 +23498,7 @@ What's due after today, the soonest first, each by its day.
 What's due today, and anything overdue, shows here.
 आज के कार्य और वे कार्य जिनकी समय सीमा बीत चुकी है, यहाँ दिखते हैं।
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 sRGB में बनी सामग्री (लगभग सभी सामग्री) अपने असली रंगों में दिखेगी। विस्तृत रंग उन्हीं चीज़ों पर लागू होंगे जिनमें वे मौजूद हैं।
 
 What's next (or on now): when, what and where, and what comes after it.
@@ -22791,7 +23507,7 @@ What's next (or on now): when, what and where, and what comes after it.
 What's on the Clipboard
 क्लिपबोर्ड की सामग्री
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 आज के बाकी कार्यक्रम समय के क्रम में, हर एक अपने कैलेंडर के रंग में। फिर अगले दिनों के कार्यक्रम।
 
 What's unread and what waits in apps, as cards to work through.
@@ -23359,7 +24075,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 आपका ब्राउज़र उस खाते से लॉगिन था। पहले वहाँ से लॉग आउट करें, या पेज खुलने पर खाते ▸ लॉगिन लिंक कॉपी करें चुनें और उसे निजी विंडो में चिपकाएँ।
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 चेहरा पहचाना नहीं गया। अपना पासवर्ड लिखें।
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -23733,13 +24449,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} GitHub पर उसके प्रोजेक्ट से डाउनलोड किया जाता है, Olo के जाने हुए बिल्ड से मिलाया जाता है, और खाते को देने से पहले आज़माया जाता है। आपके अपने खाते का शेल नहीं बदलता।
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 brush आपके टाइप किए टेक्स्ट के आगे स्लेटी सुझाव दिखाता है। ये इसी कंप्यूटर पर आपकी कमांड से बने छोटे मॉडल से आते हैं। अभी आपका शेल {} है। Olo Doctor के सुझाव से इसे brush बना सकते हैं।
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 brush में टाइप करने पर आगे स्लेटी सुझाव दिखते हैं। इसी कंप्यूटर पर आपकी कमांड से बना छोटा मॉडल टेक्स्ट, फ़ोल्डर, पिछली कमांड, समय और दिन ध्यान में रखता है और काम के साथ सीखता है।
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 आपकी कमांड से बने छोटे मॉडल के स्लेटी सुझाव, brush में
 
 built most, the last 24 hours
@@ -23757,20 +24473,23 @@ by {}, {}
 bypassing Token Manager
 Token Manager को छोड़कर चल रहा है
 
-cancelled
+canceled
 रद्द
 
-cancelled before it started
+canceled before it started
 शुरू होने से पहले रद्द
 
-cancelled by {}
+canceled by {}
 {} द्वारा रद्द
 
-cancelled by {} before it started
+canceled by {} before it started
 शुरू होने से पहले {} द्वारा रद्द
 
 cannot connect to {}: {}
 {} से कनेक्ट नहीं हो सका: {}
+
+can’t apply here
+यहाँ लागू नहीं कर सकते
 
 can’t be offered to SSH: {}
 SSH को नहीं दी जा सकती: {}
@@ -23933,6 +24652,9 @@ every {n} minutes
 one: हर {n} मिनट
 other: हर {n} मिनट
 
+excluding
+इन्हें छोड़कर
+
 exit code {}
 एग्ज़िट कोड {}
 
@@ -24058,6 +24780,9 @@ in {}
 install {n} packages
 one: {n} पैकेज इंस्टॉल करें
 other: {n} पैकेज इंस्टॉल करें
+
+installed, not what new accounts are given
+इंस्टॉल है, लेकिन नए खातों के लिए डिफ़ॉल्ट नहीं है
 
 installing
 इंस्टॉल हो रहा है
@@ -24197,6 +24922,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 बस अभी
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/सेकंड
+
+{} µs
+{} µs
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} rpm
+
+{} fps
+{} fps
+
+{}k
+{}k
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+पिछले 24 घंटों में कैश किए जा सकने वाले {} संकलनों के नतीजे Kache को कैश से मिले
+
+Kache had no compilations to cache in the last 24 hours
+पिछले 24 घंटों में ऐसा कोई संकलन नहीं हुआ जिसे Kache कैश कर सके
+
+{} in its store
+कैश में {}
+
 kache is stopped
 kache बंद है
 
@@ -24296,6 +25066,9 @@ medium
 minimum and maximum both {}%
 न्यूनतम और अधिकतम दोनों {}%
 
+mirrored
+मिरर की गई
+
 misses, the last 24 hours
 पिछले 24 घंटे में कैश मिस
 
@@ -24338,8 +25111,23 @@ no display ports
 no limit
 कोई सीमा नहीं
 
+no limit on blocks
+ब्लॉक की कोई सीमा नहीं
+
+no limit on panes
+पैनल की कोई सीमा नहीं
+
+no limit on sessions
+सत्रों की कोई सीमा नहीं
+
+no limit on tabs
+टैब की कोई सीमा नहीं
+
 no limit to its space
 जगह की कोई सीमा नहीं
+
+no longer applied
+अब लागू नहीं है
 
 no network: it goes on once there’s one
 नेटवर्क नहीं है: जुड़ते ही जारी होगा
@@ -24452,6 +25240,12 @@ of {} · {} swap used
 
 offline: sent when back
 ऑफ़लाइन: जुड़ते ही भेजेंगे
+
+older build in use
+पुराना संस्करण चल रहा है
+
+older build on host
+होस्ट पर पुराना संस्करण है
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada और /home/olo-agent-armada कहे अनुसार रखे गए
@@ -24673,6 +25467,9 @@ process {}
 
 pull request #{} {}{}
 पुल अनुरोध #{} {}{}
+
+put back
+बहाल
 
 putting it in place
 जगह पर रखा जा रहा है
@@ -25079,6 +25876,12 @@ tidying
 timed out connecting to SSH at {}:{}
 {}:{} पर SSH से कनेक्ट करते समय टाइम आउट हो गया
 
+to push from here.
+से यहाँ के बदलाव भेजें।
+
+to sync edits both ways, or
+से दोनों तरफ़ बदलाव सिंक करें या
+
 today
 आज
 
@@ -25123,6 +25926,9 @@ too large; not read
 
 took {} ms
 {} मि॰से॰ लगे
+
+top level only
+सिर्फ़ ऊपर का स्तर
 
 turned off
 बंद है
@@ -25269,6 +26075,9 @@ without {}
 
 without {}, {} and {} more
 {}, {} और {} अन्य के बिना
+
+work, family
+जैसे work, family
 
 working
 काम कर रहा है
@@ -25418,6 +26227,10 @@ other: {n} संचित रीसेट
 one: {n} अवरुद्ध
 other: {n} अवरुद्ध
 
+{n} blocks
+one: {n} ब्लॉक
+other: {n} ब्लॉक
+
 {n} can’t sign in
 one: {n} साइन इन नहीं कर सकता
 other: {n} साइन इन नहीं कर सकते
@@ -25433,6 +26246,10 @@ other: {n} क्लोन हुए
 {n} coming up
 one: {n} आगामी कार्य
 other: {n} आगामी कार्य
+
+{n} conflict copies
+one: {n} टकराव वाली कॉपी
+other: {n} टकराव वाली कॉपियाँ
 
 {n} conversations
 one: {n} बातचीत
@@ -26156,6 +26973,9 @@ other: {n} कार्यरत
 {} bytes
 {} बाइट
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} अब लॉगिन सर्वर के ज़रिए साइन इन नहीं कर पाएगा। इस खाते के खुले सत्र खत्म होने तक चलते रहेंगे।
+
 {} can use passwordless sudo on this computer.
 {} इस कंप्यूटर पर बिना पासवर्ड वाला sudo इस्तेमाल कर सकता है।
 
@@ -26296,6 +27116,9 @@ other: {n} कार्यरत
 
 {} didn’t download: {}
 {} डाउनलोड नहीं हुआ: {}
+
+{} didn’t say how it is set.
+{} ने अपनी सेटिंग नहीं बताई।
 
 {} didn’t say how its limits stand.
 {} ने अपनी सीमाओं की स्थिति नहीं बताई।
@@ -27660,7 +28483,7 @@ Tailscale पर, {}
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 होस्ट पर Olo Agent Armada का यह संस्करण आने के बाद {} की बातचीत यहाँ चुनी जाती है।
 
-{}’s data centre
+{}’s data center
 {} का डेटा सेंटर
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -27903,6 +28726,9 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 
 “{}” is disconnected.
 “{}” डिस्कनेक्ट है।
+
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+“{}” छिपी हुई है। दृश्य ▸ छिपी फ़ाइलें दिखाएँ चालू करें।
 
 “{}” is imported.
 “{}” आयात हो गया।
@@ -28385,10 +29211,10 @@ Vertical BGR stripes
 None (no stripes to use)
 कोई उपयोगी धारी नहीं
 
-Grey-scale, hinted
+Grayscale, hinted
 ग्रे-स्केल, पिक्सेल से संरेखित
 
-Grey-scale, as designed
+Grayscale, as designed
 ग्रे-स्केल, मूल डिज़ाइन के अनुसार
 
 Dry
@@ -29558,7 +30384,7 @@ Versions
 Installed as
 इंस्टॉल करने का कारण
 
-Licence
+License
 लाइसेंस
 
 Home page
@@ -30225,6 +31051,15 @@ Enter your password
 Signing in
 साइन इन हो रहा है
 
+Sign-in timed out after 10 minutes.
+साइन इन के लिए मिले 10 मिनट खत्म हो गए।
+
+The scheduler stopped sign-in.
+शेड्यूलर ने साइन इन रोक दिया।
+
+The sign-in program couldn’t start.
+साइन इन करने वाला प्रोग्राम शुरू नहीं हो सका।
+
 No account added
 कोई खाता नहीं जोड़ा गया
 
@@ -30312,10 +31147,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 Touch ID का इस्तेमाल करें या पासवर्ड लिखें
 
-Fingerprint not recognised
+Fingerprint not recognized
 फ़िंगरप्रिंट पहचाना नहीं गया
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 आपका चेहरा पहचाना नहीं गया।
 
 This computer is locked.
@@ -30639,7 +31474,7 @@ Olo की बूट स्क्रीन नहीं बन सकी।
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
 Olo को आपका सत्र नहीं बनाया जा सका ({})। लॉगिन स्क्रीन के गियर मेन्यू से Olo चुनें।
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Olo का लाइसेंस पढ़ें। Olo इंस्टॉल करने के लिए आपको इसे स्वीकार करना होगा।
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -31009,7 +31844,7 @@ GNOME की पावर सेवा ({})
 GNOME's XSettings daemon ({})
 GNOME की XSettings सेवा ({})
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOME की रंग सेवा ({})
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -31752,7 +32587,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 इस कंप्यूटर पर एक साथ केवल {} फ़ाइलें खुल सकती हैं
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 इस कंप्यूटर की {} फ़ाइलों की सीमा में सभी प्रोग्राम की खुली फ़ाइलें गिनी जाती हैं। सीमा पूरी होने पर कोई प्रोग्राम दूसरी फ़ाइल नहीं खोल सकता।
 
 Olo's limits on following files are an older Olo's
@@ -31959,7 +32794,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 यह सत्र सेटिंग से पहले शुरू हुआ या लॉगिन स्क्रीन ने इसे बाँटा नहीं। Olo की लॉगिन स्क्रीन से फिर लॉगिन करें। सत्र फिर भी न बँटे तो कारण जर्नल में देखें (journalctl -t olo-login)।
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Olo की लॉगिन स्क्रीन डेस्कटॉप को पृष्ठभूमि के काम से अलग कर सकती है। तब पृष्ठभूमि प्रोग्राम खाली CPU समय में चलते हैं और मेमोरी कम पड़ने पर सबसे पहले उसे छोड़ते हैं ({} में “{}”)। सुधार वह सेटिंग लिखता है जिससे systemd नए सत्रों में यह विभाजन बनाए रखता है। फिर से लॉगिन करें या कंप्यूटर फिर शुरू करें।
 
 Background programs can't be kept apart from the desktop
@@ -32325,13 +33160,13 @@ NVIDIA ड्राइवर पैकेज ({}) इंस्टॉल है�
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 Secure Boot चालू है। जाँचें कि मॉड्यूल पर हस्ताक्षर करने के लिए इस्तेमाल की गई कुंजी पर कर्नेल भरोसा करता है या नहीं।
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 सुधार में सिस्टम की रिपॉज़िटरी से NVIDIA का ड्राइवर ({}) और कर्नेल हेडर इंस्टॉल होंगे। इनसे इस कर्नेल के लिए ड्राइवर बनेगा। इसके बाद कंप्यूटर रीस्टार्ट करें। कंप्यूटर के पूछने पर ड्राइवर की साइनिंग कुंजी दर्ज करें (सिक्योर बूट)।
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 सुधार में सिस्टम की रिपॉज़िटरी से NVIDIA का ड्राइवर ({}) और कर्नेल हेडर इंस्टॉल होंगे। इनसे इस कर्नेल के लिए ड्राइवर बनेगा। इसके बाद कंप्यूटर रीस्टार्ट करें।
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 सुधार में सिस्टम की NVIDIA रिपॉज़िटरी से इस कर्नेल के लिए बना ड्राइवर ({}) इंस्टॉल होगा। इसके बाद कंप्यूटर रीस्टार्ट करें। कंप्यूटर के पूछने पर ड्राइवर की साइनिंग कुंजी दर्ज करें (सिक्योर बूट)।
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -32358,7 +33193,7 @@ Intel का वीडियो ड्राइवर इंस्टॉल ह�
 Intel graphics can't decode videos
 Intel ग्राफ़िक्स वीडियो डिकोड नहीं कर सकता
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Intel का वीडियो ड्राइवर ({}) इंस्टॉल नहीं है। इसलिए वीडियो डिकोड करने के लिए प्रोसेसर का इस्तेमाल होता है (4K और 60 फ़्रेम प्रति सेकंड पर पूरा एक कोर) या NVIDIA कार्ड को स्लीप से जगाया जाता है। सुधार में सिस्टम की रिपॉज़िटरी से ड्राइवर इंस्टॉल होगा। इसके बाद खुलने वाले वीडियो Intel GPU पर डिकोड होंगे और एक चौथाई कोर ही लगेगा।
 
 Install the Video Driver
@@ -32373,10 +33208,10 @@ Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their pate
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 rpmfusion.org के निर्देशों के अनुसार RPM Fusion की “free” और “nonfree” रिपॉज़िटरी जोड़ें और {} इंस्टॉल करें।
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 सुधार में RPM Fusion का ड्राइवर ({}) इंस्टॉल होगा। इसके बाद खुलने वाले वीडियो इसका इस्तेमाल करेंगे।
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 सुधार में rpmfusion.org के निर्देशों के अनुसार रिलीज़ पैकेज से RPM Fusion की रिपॉज़िटरी जोड़ी जाएँगी और ड्राइवर ({}) इंस्टॉल होगा। इसके बाद खुलने वाले वीडियो इसका इस्तेमाल करेंगे।
 
 Install the Full Video Driver
@@ -33047,7 +33882,7 @@ Browser को ले जाने के लिए उसकी निजी �
 Browser can be moved once the windows of its other profiles are closed.
 Browser को ले जाने के लिए दूसरी प्रोफ़ाइलों की विंडो बंद करें।
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 विंडो दिखाई न देने के कारण Browser ने अनुरोध रद्द कर दिया।
 
 Browser cannot grant this permission.
@@ -34225,6 +35060,18 @@ Changes apply when agents next start.
 Choose a shared Vault field.
 तिजोरी का कोई साझा फ़ील्ड चुनें।
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+कौशल के लिए ऐसा फ़ोल्डर चुनें जिसे पढ़ा जा सके, जिसमें SKILL.md और साधारण फ़ाइलें हों और कोई लिंक न हो।
+
+Olo already provides a skill with this name.
+Olo में इस नाम का कौशल पहले से है।
+
+That name is already in use in this scope.
+इस दायरे में यह नाम पहले से इस्तेमाल में है।
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada होस्ट के skills फ़ोल्डर में लिख नहीं सका। अनुमतियाँ और खाली जगह जाँचें।
+
 Choose the folder on the host that contains SKILL.md.
 होस्ट पर SKILL.md वाला फ़ोल्डर चुनें।
 
@@ -35360,7 +36207,7 @@ Auto-tiling
 Banners and Deskbar
 बैनर और Deskbar
 
-Bell count colour:
+Bell count color:
 घंटी पर संख्या का रंग:
 
 Between windows
@@ -35921,6 +36768,18 @@ Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 सहेजा गया Claude प्लगइन बदल गया है। होस्ट पर skills/bundles फ़ोल्डर जाँचें।
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Codex के होम फ़ोल्डर के लिए पूरा पथ दें। एजेंट के फ़ोल्डर से बाहर ऐसा फ़ोल्डर चुनें जिसमें .git प्रविष्टि न हो।
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada Codex के कौशल के लिंक सेट नहीं कर सका। Codex के होम फ़ोल्डर में skills/olo-armada-managed जाँचें।
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada Codex की सेटिंग नहीं पढ़ सका। Codex के होम फ़ोल्डर और प्रोजेक्ट के .codex फ़ोल्डर में config.toml जाँचें।
+
+Check the skills.config list in the Codex settings and startup options.
+Codex की सेटिंग और स्टार्टअप विकल्पों में skills.config सूची जाँचें।
+
 Updating Olo’s skills…
 Olo कौशल अपडेट हो रहे हैं…
 
@@ -36281,6 +37140,12 @@ Choose at least one project.
 
 Select the projects for this shared entry.
 इस साझा प्रविष्टि के लिए प्रोजेक्ट चुनें।
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+कौशल का नाम किसी अक्षर या अंक से शुरू करें। अधिकतम 64 ASCII अक्षर, अंक, हाइफ़न या अंडरस्कोर इस्तेमाल करें।
+
+The skill or its projects changed. Refresh the skill list and try again.
+कौशल या उसके प्रोजेक्ट बदल गए हैं। कौशल की सूची रीफ़्रेश करें और फिर कोशिश करें।
 
 The saved skill has changed. Import it again.
 सहेजा गया कौशल बदल गया है। इसे फिर से आयात करें।
@@ -37365,7 +38230,7 @@ app_server ने अभी कोई डिस्प्ले नहीं ब�
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 हर छूटे फ़्रेम के लिए app_server चित्र बनाने का कुल समय, हर चरण का समय, vblank के बाद की देरी और अन्य रुकावटें दर्ज करता है। Logs में “frames” खोजें। app_server फिर से शुरू होने तक रिकॉर्डिंग जारी रहती है।
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 brush में धूसर सुझाव इसी कंप्यूटर पर आपकी कमांड के छोटे मॉडल से आ सकते हैं। यह आपकी लिखी कमांड, फ़ोल्डर, इस शेल की पिछली कमांड, समय और दिन देखता है। इसे वरीयताएँ ▸ Terminal में चालू करें।
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
@@ -37542,7 +38407,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 इस हस्ताक्षर अनुरोध का समय समाप्त हो गया है।
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 इस हस्ताक्षर अनुरोध का जवाब दिया गया या इसे रद्द कर दिया गया।
 
 {n} signing requests
@@ -37889,6 +38754,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 विंडो नहीं खिसकाई जा सकीं।
+
+There are no windows to move on this screen.
+इस स्क्रीन पर खिसकाने के लिए कोई विंडो नहीं है।
+
+The selected workspace is no longer available.
+चुना हुआ कार्यस्थान अब उपलब्ध नहीं है।
+
+The window server sent an unexpected reply.
+विंडो सर्वर से अनपेक्षित जवाब मिला।
 
 Account Details
 खाते का विवरण
@@ -38763,6 +39637,9 @@ Saved
 Not saved
 सहेजा नहीं गया
 
+“{}” isn’t a folder.
+“{}” कोई फ़ोल्डर नहीं है।
+
 There isn’t enough room on the disk for “{}”.
 डिस्क पर “{}” के लिए पर्याप्त जगह नहीं है।
 
@@ -38848,28 +39725,28 @@ Cancel Shut Down
 {} isn’t answering.
 {} जवाब नहीं दे रहा है।
 
-Log out cancelled
+Log out canceled
 लॉगआउट रद्द हुआ
 
-Restart cancelled
+Restart canceled
 रीस्टार्ट रद्द हुआ
 
-Shut down cancelled
+Shut down canceled
 शट डाउन रद्द हुआ
 
 {} stopped before it answered.
 {} जवाब देने से पहले बंद हो गया।
 
-Accent Colour
+Accent Color
 प्रमुख रंग
 
-Accent colour:
+Accent color:
 प्रमुख रंग:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 प्रोजेक्ट का प्रमुख रंग नहीं बदला: {}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 “{}” का प्रमुख रंग नहीं बदला: {}
 
 {} on {}, {}
@@ -38881,10 +39758,10 @@ The accent colour of “{}” wasn’t changed: {}
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 “{}” का इस्तेमाल केवल उसी नेटवर्क पर करें जिस पर आप भरोसा करते हैं। वहाँ कोई दूसरा डिवाइस उसकी जगह जवाब दे सकता है और आप जो चलाते या दिखाते हैं, वह उसे मिल सकता है।
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} ने “{}” प्रोजेक्ट का प्रमुख रंग बदलकर {} किया
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} ने “{}” प्रोजेक्ट का प्रमुख रंग हटा दिया
 
 Rich Text (RTF)
@@ -38896,7 +39773,7 @@ fonts
 text sizes
 टेक्स्ट के आकार
 
-colours
+colors
 रंग
 
 underline
@@ -39971,7 +40848,7 @@ Bright colors for bold text
 Cancel Update Review
 अपडेट की समीक्षा रद्द करें
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Rex में बदलाव से पहले रद्द कर दिया गया।
 
 Change Channel
@@ -41075,10 +41952,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 उपलब्ध होने पर Display P3
 
-Forward selection cancelled.
+Forward selection canceled.
 पोर्ट फ़ॉरवर्ड का चयन रद्द किया गया।
 
-Host selection cancelled.
+Host selection canceled.
 होस्ट का चयन रद्द किया गया।
 
 Hosts ({}/{})
@@ -41165,7 +42042,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 प्रॉक्सी ने अधूरा HTTP जवाब दिया।
 
-The request was cancelled.
+The request was canceled.
 अनुरोध रद्द किया गया।
 
 The selected host is unavailable.
@@ -41831,7 +42708,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 प्रॉम्प्ट डालें और भेजने के लिए टर्मिनल में Enter दबाएँ।
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 प्रॉम्प्ट डालना रद्द किया गया।
 
 Prompt
@@ -42062,7 +42939,7 @@ Rex खुल रहा है…
 Opening app…
 ऐप खुल रहा है…
 
-Opening cancelled.
+Opening canceled.
 खोलना रद्द किया गया।
 
 Opening preview…
@@ -42095,7 +42972,7 @@ Resume Latest
 Review failed
 समीक्षा विफल रही
 
-Saving cancelled.
+Saving canceled.
 सहेजना रद्द किया गया।
 
 Switch…
@@ -42236,7 +43113,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 “पैनल खोलें” एजेंट को दाईं ओर शुरू करता है। प्रॉम्प्ट कब भेजना है, यह आप तय करते हैं।
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 एजेंट खोलना रद्द किया गया।
 
 Opening {} on the right…
@@ -42320,7 +43197,7 @@ Copy Mode closed.
 Copy Pane Link
 पैनल का लिंक कॉपी करें
 
-Copy movement cancelled.
+Copy movement canceled.
 कॉपी मोड में कर्सर की चाल रद्द हुई।
 
 Could not attach to the destination. {}
@@ -42445,6 +43322,9 @@ Rex ने {1} में से {0} को बंद करने की पु�
 
 Rex could not verify the latest move.
 Rex आखिरी स्थानांतरण की पुष्टि नहीं कर सका।
+
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex आपका टाइप किया हुआ टेक्स्ट नए टैब में नहीं भेज सका। दोबारा टाइप करने से पहले देख लें कि कौन सा टैब खुला है।
 
 Rex couldn’t paste the text.
 Rex टेक्स्ट पेस्ट नहीं कर सका।
@@ -42632,7 +43512,7 @@ This window is already closing.
 Too many file transfers are in progress.
 एक साथ बहुत सारी फ़ाइलें भेजी जा रही हैं।
 
-Transfer cancelled.
+Transfer canceled.
 ट्रांसफ़र रद्द हुआ।
 
 Unknown program
@@ -42896,10 +43776,10 @@ No available viewer can open this selection.
 No file block was created.
 कोई फ़ाइल ब्लॉक नहीं बना।
 
-Opening the link was cancelled.
+Opening the link was canceled.
 लिंक खोलना रद्द किया गया।
 
-Paste cancelled.
+Paste canceled.
 पेस्ट रद्द हुआ।
 
 Return to the shell prompt before changing folders.
@@ -43411,6 +44291,183 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwords के पास देने के लिए कोई SSH कुंजी नहीं है
+
+Adding {} to the rex group
+{} को rex समूह में जोड़ा जा रहा है
+
+Allowing {} to sign in
+{} को साइन इन करने की अनुमति दी जा रही है
+
+Apply the suggested settings
+सुझाई गई सेटिंग लागू करें
+
+Apply “{}”
+“{}” लागू करें
+
+Applying the suggested settings
+सुझाई गई सेटिंग लागू हो रही हैं
+
+Applying “{}”
+“{}” लागू हो रहा है
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo GitHub पर प्रोजेक्ट से Brush डाउनलोड करता है, उसकी तुलना ज्ञात बिल्ड से करता है और किसी खाते को देने से पहले उसे आज़माता है।
+
+Brush is then taken off.
+इसके बाद Brush हटा दिया जाएगा।
+
+Brush stays installed: {} still use it.
+{} अभी भी Brush इस्तेमाल करते हैं, इसलिए यह इंस्टॉल रहेगा।
+
+Brush stays installed: {} still uses it.
+{} अभी भी Brush इस्तेमाल करता है, इसलिए यह इंस्टॉल रहेगा।
+
+Connections already open aren’t touched.
+खुले कनेक्शन पर असर नहीं पड़ेगा।
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+कंप्यूटर फिर से चालू करने पर भी सभी सेटिंग कायम रहेंगी। पुरानी सेटिंग के लिए उन्नत सेटिंग में “बहाल करें…” चुनें। जो मान पहले से अधिक हैं वे कम नहीं होंगे।
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+उन्नत सेटिंग में “बहाल करें…” चुनकर नए खातों का पिछला शेल और Rex से बदले गए हर खाते का अपना शेल वापस पा सकते हैं।
+
+It starts now, and whenever the machine starts.
+सर्वर अभी शुरू होगा और हर बार कंप्यूटर चालू होने पर भी शुरू होगा।
+
+It stays stopped, even when the machine restarts, until you start it here.
+जब तक आप यहाँ से सर्वर शुरू नहीं करते, कंप्यूटर फिर से चालू करने पर भी सर्वर बंद रहेगा।
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+नए खातों को पहले वाला शेल और Rex से बदले गए हर खाते को अपना मूल शेल वापस मिलेगा।
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo की फ़ाइल हटेगी। Rex सर्वर अगली बार शुरू होने पर अपनी सीमाएँ फिर से इस्तेमाल करेगा। सर्वर अभी फिर से शुरू नहीं किया जाएगा।
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo की फ़ाइल हटेगी। साझा Rex सर्वर अगली बार शुरू होने पर अपनी सीमाएँ फिर से इस्तेमाल करेगा। सर्वर अभी फिर से शुरू नहीं किया जाएगा।
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo की फ़ाइल हटेगी और होस्ट की अपनी सेटिंग बहाल होंगी।
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo की फ़ाइलें हटेंगी और होस्ट की अपनी सेटिंग बहाल होंगी।
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+इस होस्ट पर केवल आपका Rex सर्वर बदलेगा। दूसरे खातों पर असर नहीं पड़ेगा। नई सीमाएँ अगली बार शुरू होने पर लागू होंगी। पुरानी सीमाओं के लिए उन्नत सेटिंग में “बहाल करें…” चुनें। सर्वर फिर से शुरू करने पर हर टैब के प्रोग्राम बंद हो जाएँगे।
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+केवल आपकी सीमा फ़ाइल हटेगी। दूसरे खातों पर असर नहीं पड़ेगा। आपका Rex सर्वर अगली बार शुरू होने पर अपनी सीमाएँ फिर से इस्तेमाल करेगा। चल रहा सर्वर फिर से शुरू नहीं किया जाएगा।
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+इस होस्ट पर केवल {} का Rex सर्वर बदलेगा। दूसरे खातों पर असर नहीं पड़ेगा। नई सीमाएँ अगली बार शुरू होने पर लागू होंगी। पुरानी सीमाओं के लिए उन्नत सेटिंग में “बहाल करें…” चुनें। सर्वर फिर से शुरू करने पर हर टैब के प्रोग्राम बंद हो जाएँगे।
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+केवल {} की सीमा फ़ाइल हटेगी। दूसरे खातों पर असर नहीं पड़ेगा। {} का Rex सर्वर अगली बार शुरू होने पर अपनी सीमाएँ फिर से इस्तेमाल करेगा। चल रहा सर्वर फिर से शुरू नहीं किया जाएगा।
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+खुली और अस्थायी फ़ाइलों की सेटिंग हर प्रोग्राम पर अगले साइन इन या अगली बार शुरू होने पर लागू होगी।
+
+Open sessions keep running.
+खुले सत्र चलते रहेंगे।
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+प्रोग्राम अगले साइन इन या अगली बार शुरू होने पर /var/tmp इस्तेमाल करेंगे। कंप्यूटर फिर से चालू होने पर /tmp खाली हो जाता है, लेकिन /var/tmp नहीं।
+
+Programs use /tmp again, from their next sign-in or start.
+प्रोग्राम अगले साइन इन या अगली बार शुरू होने पर फिर से /tmp इस्तेमाल करेंगे।
+
+Put back “{}”
+“{}” बहाल करें
+
+Putting back “{}”
+“{}” बहाल हो रहा है
+
+Removing {}
+{} को हटाया जा रहा है
+
+Restart the login server
+लॉगिन सर्वर फिर से शुरू करें
+
+Restart the shared server
+साझा सर्वर फिर से शुरू करें
+
+Restarting the login server
+लॉगिन सर्वर फिर से शुरू हो रहा है
+
+Restarting the shared server
+साझा सर्वर फिर से शुरू हो रहा है
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Rex सर्वर अगली बार शुरू होने पर नई सीमाएँ इस्तेमाल करेगा। दोबारा शुरू करने से हर टैब के प्रोग्राम बंद हो जाएँगे, इसलिए Olo सर्वर को अपने आप फिर से शुरू नहीं करता।
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+{} का साझा Rex सर्वर अगली बार शुरू होने पर नई सीमाएँ इस्तेमाल करेगा। दोबारा शुरू करने से सभी के हर टैब के प्रोग्राम बंद हो जाएँगे, इसलिए Olo सर्वर को अपने आप फिर से शुरू नहीं करता।
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Rex सेवा बदल गई है। Olo आपकी सीमाएँ बरकरार रखकर नई सेवा के अनुसार फ़ाइल फिर से बनाएगा। बदलाव {} पर साझा Rex सर्वर के अगली बार शुरू होने पर लागू होगा। दोबारा शुरू करने से सभी के हर टैब के प्रोग्राम बंद हो जाएँगे। तैयार होने पर सर्वर विंडो से खुद सर्वर फिर से शुरू करें।
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex सेवा बदल गई है। Olo आपके मान बरकरार रखकर आपकी सीमा फ़ाइल फिर से बनाएगा। इस होस्ट पर केवल आपका Rex सर्वर बदलेगा। दूसरे खातों पर असर नहीं पड़ेगा। सर्वर फिर से शुरू करने पर हर टैब के प्रोग्राम बंद हो जाएँगे।
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex सेवा बदल गई है। Olo आपके मान बरकरार रखकर {} की सीमा फ़ाइल फिर से बनाएगा। इस होस्ट पर केवल {} का Rex सर्वर बदलेगा। दूसरे खातों पर असर नहीं पड़ेगा। सर्वर फिर से शुरू करने पर हर टैब के प्रोग्राम बंद हो जाएँगे।
+
+Starting the login server
+लॉगिन सर्वर शुरू हो रहा है
+
+Starting the shared server
+साझा सर्वर शुरू हो रहा है
+
+Stopping the login server
+लॉगिन सर्वर रोका जा रहा है
+
+Stopping the shared server
+साझा सर्वर रोका जा रहा है
+
+Take {} out of the rex group
+{} को rex समूह से हटाएँ
+
+Taking {} out of the rex group
+{} को rex समूह से हटाया जा रहा है
+
+The SSH server reads its settings again; open connections stay.
+SSH सर्वर अपनी सेटिंग फिर से पढ़ेगा। खुले कनेक्शन बने रहेंगे।
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+कंप्यूटर फिर से चालू करने पर भी नए मान कायम रहेंगे। पुराने मान वापस लाने के लिए उन्नत सेटिंग में “बहाल करें…” चुनें।
+
+The shared server’s limit file ({}) stays as it is.
+साझा सर्वर की सीमा फ़ाइल ({}) नहीं बदलेगी।
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+तालिका में अगली बार शुरू होने पर लागू होने वाले मान हैं। चल रहा सर्वर अभी भी पुरानी सीमाएँ इस्तेमाल कर रहा है।
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+अगली बार साइन इन करने पर {} साझा सर्वर इस्तेमाल कर सकेगा। इस पर हर टर्मिनल rex खाते से चलता है।
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+नई सीमाएँ {} पर साझा Rex सर्वर के अगली बार शुरू होने पर लागू होंगी। दोबारा शुरू करने से सभी के हर टैब के प्रोग्राम बंद हो जाएँगे। तैयार होने पर सर्वर विंडो से खुद सर्वर फिर से शुरू करें। पुरानी सीमाओं के लिए उन्नत सेटिंग में “बहाल करें…” चुनें।
+
+Updating Rex
+Rex अपडेट हो रहा है
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+आपका Rex सर्वर अगली बार शुरू होने पर नई सीमाएँ इस्तेमाल करेगा। दोबारा शुरू करने से हर टैब के प्रोग्राम बंद हो जाएँगे, इसलिए Olo सर्वर को अपने आप फिर से शुरू नहीं करता।
+
+Your own Rex server keeps its limits.
+आपके निजी Rex सर्वर की सीमाएँ बरकरार रहेंगी।
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+अगली बार साइन इन करने पर {} साझा सर्वर इस्तेमाल नहीं कर सकेगा। पहले से खुले सत्र समाप्त होने तक चलते रहेंगे।
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+{} का Rex सर्वर अगली बार शुरू होने पर नई सीमाएँ इस्तेमाल करेगा। दोबारा शुरू करने से हर टैब के प्रोग्राम बंद हो जाएँगे, इसलिए Olo सर्वर को अपने आप फिर से शुरू नहीं करता।
+
+{}’s own Rex server keeps its limits.
+{} के निजी Rex सर्वर की सीमाएँ बरकरार रहेंगी।
+
+“{}” is removed from “accounts” and “defaults”.
+“accounts” और “defaults” से “{}” को हटाया जाएगा।
 
 Computer:
 कंप्यूटर:
@@ -44176,9 +45233,6 @@ Left size
 
 Left…
 बाएँ…
-
-License
-लाइसेंस
 
 Line Width
 रेखा की मोटाई
@@ -48395,7 +49449,7 @@ Restore version {} and its layers in every window? Your documents stay in place.
 Restoring the previous version…
 पिछला संस्करण बहाल हो रहा है…
 
-Review cancelled.
+Review canceled.
 समीक्षा रद्द कर दी गई।
 
 Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
@@ -48752,7 +49806,7 @@ Read Documents
 Read {}
 {} पढ़ें
 
-Review cancelled. Access is unchanged.
+Review canceled. Access is unchanged.
 समीक्षा रद्द हो गई। पहुँच में कोई बदलाव नहीं हुआ।
 
 Revoke
@@ -49056,6 +50110,15 @@ Your records and notes stay out of the prompt.
 No reply yet. Your request is saved here.
 अभी कोई जवाब नहीं आया। आपका अनुरोध यहाँ सहेजा गया है।
 
+Edit canceled.
+संपादन रद्द किया गया।
+
+Request cleared.
+अनुरोध हटाया गया।
+
+Request saved.
+अनुरोध सहेजा गया।
+
 Request saved here.
 अनुरोध यहाँ सहेजा गया।
 
@@ -49086,7 +50149,7 @@ Rex नहीं खुल सका। आपका अनुरोध यह�
 Request not saved. {}
 अनुरोध नहीं सहेजा गया। {}
 
-Check cancelled.
+Check canceled.
 जाँच रद्द की गई।
 
 The review is still open.
@@ -49110,7 +50173,7 @@ Applying the reply…
 The reply is no longer available.
 जवाब अब उपलब्ध नहीं है।
 
-Apply cancelled.
+Apply canceled.
 बदलाव लागू करना रद्द किया गया।
 
 Stop Preview
@@ -49128,7 +50191,7 @@ Preview open
 Preview closed.
 पूर्वावलोकन बंद हो गया।
 
-Preview cancelled.
+Preview canceled.
 पूर्वावलोकन रद्द किया गया।
 
 Couldn’t open the preview windows. {}
@@ -49191,137 +50254,8 @@ Shared server mode
 Login server mode
 लॉगिन
 
-Your own Rex server there, as your account. No root needed.
-वहाँ आपका Rex सर्वर आपके खाते से चलेगा। root की अनुमति की ज़रूरत नहीं है।
-
-One Rex server run as the rex account, for the people in its group. Setting it up needs root.
-rex समूह के सदस्य एक ही Rex सर्वर इस्तेमाल करते हैं। यह rex खाते से चलता है। सेटअप के लिए root की अनुमति चाहिए।
-
-A login server gives each person a Rex server of their own account. Setting it up needs root.
-लॉगिन सर्वर हर व्यक्ति को उसके अपने खाते से चलने वाला अलग Rex सर्वर देता है। सेटअप के लिए root की अनुमति चाहिए।
-
-Only a host reached over SSH (ssh://you@host) is set up from here.
-यहाँ केवल SSH (ssh://you@host) से जुड़े होस्ट सेट अप कर सकते हैं।
-
-That isn’t an SSH address: ssh://you@host
-SSH पता मान्य नहीं है। इस तरह लिखें: ssh://you@host
-
-Name the account to connect as: ssh://you@host
-कनेक्शन के लिए खाते का नाम दें, जैसे ssh://you@host
-
-Connect as your own account, not as root.
-root के बजाय अपने खाते से कनेक्ट करें।
-
-Stop Server and Set Up
-सर्वर रोकें और सेट अप करें
-
-Every session open on the shared server ends.
-साझा सर्वर पर खुले सभी सत्र समाप्त हो जाएँगे।
-
-Allow {}’s programs to keep running
-{} के प्रोग्राम चलते रहने दें
-
-Even after {} logs out, which {} couldn’t allow alone here.
-{} के लॉग आउट करने पर भी प्रोग्राम चलते रहेंगे। {} के पास इसे चालू करने की अनुमति नहीं थी।
-
-Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
-{} के लॉग आउट करने पर भी प्रोग्राम चलते रहेंगे। इस कंप्यूटर पर polkit नहीं है, इसलिए {} इसे खुद चालू नहीं कर सकता।
-
-Have {}’s Rex server start by itself
-{} का Rex सर्वर अपने आप शुरू करें
-
-It starts with the machine, or when Rex first connects.
-यह कंप्यूटर के चालू होने पर या Rex के पहली बार कनेक्ट होने पर शुरू होता है।
-
-It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
-यह कंप्यूटर के चालू होने पर या Rex के पहली बार कनेक्ट होने पर शुरू होता है और {} के लॉग आउट के बाद भी चलता रहता है।
-
-Install Rex for your account
-अपने खाते के लिए Rex इंस्टॉल करें
-
-Rex’s own installer puts it in ~/.local/bin.
-Rex का इंस्टॉलर इसे ~/.local/bin में रखता है।
-
-Install Rex’s package
-Rex पैकेज इंस्टॉल करें
-
-Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
-Rex का इंस्टॉलर सिस्टम के पैकेज मैनेजर में अपनी रिपॉज़िटरी जोड़ता है और rex पैकेज इंस्टॉल करता है। इससे Rex भी सिस्टम के साथ अपडेट होता है।
-
-Remove the other copy of Rex
-Rex की दूसरी कॉपी हटाएँ
-
-Removes the copy in /usr/local/bin, so only the package’s Rex runs.
-/usr/local/bin की कॉपी हट जाएगी, ताकि सिर्फ़ पैकेज वाला Rex चले।
-
-Allow {} to sign in
-{} को साइन इन करने दें
-
 The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
 लॉगिन सर्वर सिर्फ़ फ़ाइल में दिए गए खातों को अनुमति देता है। /etc/rex/accounts.jsonc में ये प्रविष्टियाँ जोड़ी जाएँगी:
-
-Stop the shared server
-साझा सर्वर रोकें
-
-The login server takes its place.
-इसकी जगह लॉगिन सर्वर लेगा।
-
-Start the login server
-लॉगिन सर्वर शुरू करें
-
-Now, and whenever the machine starts.
-अभी और हर बार जब कंप्यूटर चालू हो।
-
-Reload the login server
-लॉगिन सर्वर फिर से लोड करें
-
-It reads its accounts again.
-यह खातों की सूची फिर से पढ़ता है।
-
-Give the rex account a shell
-rex खाते को शेल दें
-
-Terminals on the shared server run as rex, which the package makes without one.
-साझा सर्वर के टर्मिनल rex खाते से चलते हैं। पैकेज यह खाता बिना शेल के बनाता है।
-
-Stop the login server
-लॉगिन सर्वर रोकें
-
-The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
-लॉगिन सर्वर की छोड़ी हुई फ़ाइलें /run/rex से हटाई जाएँगी और साझा सर्वर उसकी जगह लेगा। हर खाते का अपना सर्वर चलता रहेगा।
-
-Start the shared server
-साझा सर्वर शुरू करें
-
-Add {} to the rex group
-{} को rex समूह में जोड़ें
-
-Members of the rex group may use the shared server.
-rex समूह के सदस्य साझा सर्वर इस्तेमाल कर सकते हैं।
-
-This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
-यह सेटअप Linux के लिए है। उस कंप्यूटर पर {} चल रहा है। उसके लिए Rex के दस्तावेज़ देखें।
-
-This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
-यह सेटअप Linux के लिए है। उस कंप्यूटर पर कोई और सिस्टम है। Rex के दस्तावेज़ देखें।
-
-It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-उस कंप्यूटर पर {} है। Rex का सेटअप Ubuntu और Fedora पर अपने आप होता है। दूसरे सिस्टम पर मैन्युअल सेटअप के लिए Rex के दस्तावेज़ देखें।
-
-Connect as an account of your own, not as root: root is asked for only to set the server up.
-अपने खाते से कनेक्ट करें। root की अनुमति सिर्फ़ सर्वर सेट अप करने के लिए माँगी जाती है।
-
-That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
-Rex इंस्टॉलर डाउनलोड करने के लिए उस कंप्यूटर पर curl या wget नहीं है। पहले इनमें से कोई एक इंस्टॉल करें।
-
-The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-साझा सर्वर के लिए systemd चाहिए, जो उस कंप्यूटर पर नहीं चल रहा है। OpenRC से सेटअप करने के लिए Rex के दस्तावेज़ देखें।
-
-It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-उस कंप्यूटर पर Linux का ऐसा संस्करण है जिसे Rex नहीं पहचानता। Rex का सेटअप Ubuntu और Fedora पर अपने आप होता है। दूसरे सिस्टम पर मैन्युअल सेटअप के लिए Rex के दस्तावेज़ देखें।
-
-The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-लॉगिन सर्वर के लिए systemd चाहिए, जो उस कंप्यूटर पर नहीं चल रहा है। OpenRC से सेटअप करने के लिए Rex के दस्तावेज़ देखें।
 
 Set Up Account Items {}
 {} सेट अप करें
@@ -49334,93 +50268,17 @@ other: {n} विकल्प याद रखे
 one: {n} टकराव
 other: {n} टकराव
 
-Restart the login server
-लॉगिन सर्वर रीस्टार्ट करें
-
-Take {} out of the rex group
-{} को rex समूह से हटाएँ
-
-Starting the login server
-लॉगिन सर्वर शुरू हो रहा है
-
-Stopping the login server
-लॉगिन सर्वर रुक रहा है
-
-Restarting the login server
-लॉगिन सर्वर रीस्टार्ट हो रहा है
-
-Allowing {} to sign in
-{} को साइन इन की अनुमति दी जा रही है
-
-Removing {}
-{} को हटाया जा रहा है
-
-Adding {} to the rex group
-{} को rex समूह में जोड़ा जा रहा है
-
-Taking {} out of the rex group
-{} को rex समूह से हटाया जा रहा है
-
-It starts now, and whenever the machine starts.
-यह अभी और हर बार कंप्यूटर के चालू होने पर शुरू होगा।
-
-It stays stopped, even when the machine restarts, until you start it here.
-जब तक आप इसे यहाँ से शुरू नहीं करते, कंप्यूटर रीस्टार्ट होने पर भी यह बंद रहेगा।
-
-Open sessions keep running.
-खुले सत्र चलते रहेंगे।
-
 Their sessions will run as {}, with that account’s own files and rights.
 सत्र {} खाते से चलेंगे और उसी खाते की फ़ाइलों और अनुमतियों का इस्तेमाल करेंगे।
 
-Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
-अगली बार साइन इन करने पर {} साझा सर्वर इस्तेमाल कर सकेगा। उस पर सभी टर्मिनल rex खाते से चलते हैं।
-
-{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
-अगली बार साइन इन करने पर {} साझा सर्वर इस्तेमाल नहीं कर सकेगा। पहले से खुले सत्र समाप्त होने तक चलते रहेंगे।
-
-Restart the shared server
-साझा सर्वर रीस्टार्ट करें
-
-Starting the shared server
-साझा सर्वर शुरू हो रहा है
-
-Stopping the shared server
-साझा सर्वर रुक रहा है
-
-Restarting the shared server
-साझा सर्वर रीस्टार्ट हो रहा है
-
-This ends every session on the shared server, and every program running in them.
-इससे साझा सर्वर के सभी सत्र और उनमें चल रहे सभी प्रोग्राम समाप्त हो जाएँगे।
-
-Nobody can sign in through it until it is started again. Open sessions keep running.
-इसे फिर से शुरू करने तक कोई भी इसके ज़रिए साइन इन नहीं कर सकेगा। खुले सत्र चलते रहेंगे।
-
-{} can no longer sign in through the login server. Their open sessions keep running until they end.
-{} अब लॉगिन सर्वर के ज़रिए साइन इन नहीं कर सकेगा। पहले से खुले सत्र समाप्त होने तक चलते रहेंगे।
-
 "{}" is taken out of "accounts" and "defaults"
 “{}” को “accounts” और “defaults” से हटाया जाएगा
-
-{n} child tabs
-one: {n} उप-टैब
-other: {n} उप-टैब
-
-Child tabs of {} ({})
-{} के उप-टैब ({})
-
-Close {}
-{} बंद करें
 
 Rex Sidebar
 Rex का साइडबार
 
 Olo’s bridge
 Olo का ब्रिज
-
-Tab Width
-टैब की चौड़ाई
 
 “{}” was written for version {}. Ask the agent to check it with version {}.
 “{}” परत संस्करण {} के लिए बनाई गई थी। एजेंट से इसे संस्करण {} के साथ जाँचने को कहें।

@@ -196,7 +196,7 @@ impl Control {
             }
         };
         if !signalled(listener.as_raw_fd()) {
-            eprintln!("olo-session: can't be signalled for its services' requests");
+            eprintln!("olo-session: can't be signaled for its services' requests");
             return None;
         }
         Some(Self::new(path.to_owned(), listener))

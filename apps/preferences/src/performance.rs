@@ -622,11 +622,11 @@ fn set_kernel(shared: Arc<Mutex<Kernel>>, proxy: olo_kit::Proxy, setting: Settin
 
 /// A size in words ("16 MB", "1 GB", "14.3 GB").
 fn size(bytes: u64) -> String {
+    use olo_kit::files::SizeUnit;
     match bytes {
-        b if b >= 1 << 30 && b % (1 << 30) == 0 => format!("{} GB", b >> 30),
-        b if b >= 1 << 30 => format!("{:.1} GB", b as f64 / (1u64 << 30) as f64),
-        b if b >= 1 << 20 => format!("{:.0} MB", b as f64 / (1u64 << 20) as f64),
-        b => format!("{:.0} KB", b as f64 / 1024.0),
+        b if b >= 1 << 30 => SizeUnit::Gigabyte.format(b as f64 / (1u64 << 30) as f64, usize::from(b % (1 << 30) != 0)),
+        b if b >= 1 << 20 => SizeUnit::Megabyte.format(b as f64 / (1u64 << 20) as f64, 0),
+        b => SizeUnit::Kilobyte.format(b as f64 / 1024.0, 0),
     }
 }
 
@@ -1461,7 +1461,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                 check(ui, "Ask what to do about urgent ones", s.alerts, |s, v| s.alerts = v);
                 ui.note("Each is judged from several signals together; a finding says how sure it is and why.");
                 let th = &s.thresholds;
-                let minutes = |v: f32| format!("{} min", style::fixed(f64::from(v), usize::from(v.fract() != 0.0)));
+                let minutes = |v: f32| olo_kit::tr!("{} min", style::fixed(f64::from(v), usize::from(v.fract() != 0.0)));
                 let choose = ui.on_view(|v, i: &usize, cx| {
                     if let Some(st) = state_of(v) {
                         st.condition = *i;
@@ -1475,12 +1475,12 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                         slider(ui, ("Busy at least", th.spin_cpu, 50.0..=400.0, 5.0, olo_kit::tr!("{}% of a core", format!("{:.0}", th.spin_cpu)), |t, v| t.spin_cpu = v));
                         slider(ui, ("For", th.spin_minutes, 0.5..=30.0, 0.5, minutes(th.spin_minutes), |t, v| t.spin_minutes = v));
                         slider(ui, ("Waits less than", th.spin_switches, 0.0..=50.0, 0.5, olo_kit::tr!("{} a second", style::decimal(f64::from(th.spin_switches))), |t, v| t.spin_switches = v));
-                        slider(ui, ("And I/O under", th.spin_io_kb, 0.0..=256.0, 1.0, olo_kit::tr!("{} KB/s", format!("{:.0}", th.spin_io_kb)), |t, v| t.spin_io_kb = v));
+                        slider(ui, ("And I/O under", th.spin_io_kb, 0.0..=256.0, 1.0, olo_kit::tr!("{} KB/s", style::fixed(f64::from(th.spin_io_kb), 0)), |t, v| t.spin_io_kb = v));
                     }
                     1 => {
                         slider(ui, ("Growing for", th.leak_minutes, 5.0..=240.0, 5.0, minutes(th.leak_minutes), |t, v| t.leak_minutes = v));
                         slider(ui, ("At least", th.leak_rate_mb, 0.5..=50.0, 0.5, olo_kit::tr!("{} MB/min", style::decimal(f64::from(th.leak_rate_mb))), |t, v| t.leak_rate_mb = v));
-                        slider(ui, ("By at least", th.leak_growth_mb, 50.0..=4000.0, 50.0, format!("{} MB", style::fixed(f64::from(th.leak_growth_mb), 0)), |t, v| t.leak_growth_mb = v));
+                        slider(ui, ("By at least", th.leak_growth_mb, 50.0..=4000.0, 50.0, olo_kit::files::SizeUnit::Megabyte.format(f64::from(th.leak_growth_mb), 0), |t, v| t.leak_growth_mb = v));
                         slider(ui, ("Steadily (fit)", th.leak_fit, 0.5..=0.99, 0.01, format!("R² {}", style::fixed(f64::from(th.leak_fit), 2)), |t, v| t.leak_fit = v));
                     }
                     2 => {
@@ -1636,7 +1636,8 @@ fn watchdog_shows_a_decimal_only_for_half_minutes() {
         let (w, h) = panel.design();
         let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
         crate::set_for_tests(crate::Prefs { settings: Some(Default::default()), ..crate::lint::fresh_prefs() });
-        for (condition, expected) in [("Stuck in a loop", "3 min"), ("Leaking memory", "30 min"), ("Leaving zombies", "2,5 min")] {
+        for (language, condition, expected) in [("de", "Stuck in a loop", "3 min"), ("de", "Leaking memory", "30 min"), ("de", "Leaving zombies", "2,5 min"), ("ru", "Leaking memory", "300 МБ")] {
+            olo_kit::words::set(language);
             let nodes = lint.tree_after(
                 &options,
                 move |cx| PanelView::new(panel, Default::default(), cx),
@@ -1648,8 +1649,11 @@ fn watchdog_shows_a_decimal_only_for_half_minutes() {
                     cx.notify();
                 },
             );
-            let shown = nodes.iter().filter(|n| n.role == "Slider").filter_map(|n| n.value.as_deref()).find(|v| v.ends_with(" min"));
-            assert_eq!(shown, Some(expected));
+            let shown: Vec<_> = nodes.iter().filter(|n| n.role == "Slider").filter_map(|n| n.value.as_deref()).collect();
+            assert!(shown.contains(&expected), "{shown:?}");
+            if language == "ru" {
+                assert!(shown.contains(&"30 мин") && shown.contains(&"2,0 МБ/мин"), "{shown:?}");
+            }
         }
     });
 }

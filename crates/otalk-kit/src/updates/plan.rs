@@ -270,7 +270,7 @@ impl Releases {
                 alternatives = comparison.conflicts.clone();
                 let initial = decisions.len();
                 for conflict in &alternatives {
-                    ensure!(!stop.load(Ordering::Acquire), tr!("Review cancelled."));
+                    ensure!(!stop.load(Ordering::Acquire), tr!("Review canceled."));
                     if let Some(choice) = choices.get(&conflict.key) {
                         decisions.insert(conflict.key.clone(), choice.clone());
                     } else if conflict.key.ends_with(".otalk")
@@ -335,7 +335,7 @@ impl Releases {
                     notes.push(tr!("The proposed app keeps local source edits. Native services may ask for approval when it opens.").to_owned());
                 }
             }
-            ensure!(!stop.load(Ordering::Relaxed), tr!("Review cancelled."));
+            ensure!(!stop.load(Ordering::Relaxed), tr!("Review canceled."));
             match otalk_tools::validate(registry, &draft) {
                 Ok(result) if result.report.passed() => {
                     review.checks = result.report.evidence.len();
@@ -385,7 +385,7 @@ impl Releases {
         let example = answer.as_ref().and_then(|(_, reply)| reply.example.as_ref());
         let sample = if let Some(example) = example { example.fixture()? } else { host.review_example()? };
         let build = |side: &Draft| -> Result<crate::Desktop> {
-            ensure!(!stop.load(Ordering::Acquire), tr!("Review cancelled."));
+            ensure!(!stop.load(Ordering::Acquire), tr!("Review canceled."));
             let mut fixture = sample.clone();
             let (program, imports) = otalk_tools::prepare_preview(&self.registry, side, &mut fixture)?;
             let assets = side.effective()?.assets;
@@ -411,7 +411,7 @@ impl Releases {
             .clock(clock))
         };
         let desktops = Box::new([build(&active)?, build(draft)?]);
-        ensure!(!stop.load(Ordering::Acquire), tr!("Review cancelled."));
+        ensure!(!stop.load(Ordering::Acquire), tr!("Review canceled."));
         // Neither pane runs until the UI embeds it. Another window can
         // cancel or revise this answer while the two programs compile.
         if let Some((id, reply)) = answer {

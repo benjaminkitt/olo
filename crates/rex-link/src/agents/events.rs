@@ -56,7 +56,8 @@ pub struct SubagentEvent {
     pub minding: Option<Value>,
 }
 
-const MAX_EVENT_LOG: usize = 2000;
+/// Number of events retained both in memory and on journal replay.
+pub const MAX_EVENT_LOG: usize = 2000;
 
 /// Monotonic ring buffer of child subagent state transitions so back-to-back
 /// `olo agent watch --all --since CURSOR` calls never lose an event.
@@ -66,8 +67,8 @@ pub struct SubagentEventLog {
     events: VecDeque<SubagentEvent>,
     /// How many it keeps, where not [`MAX_EVENT_LOG`] (a test's, `with_max`).
     max: Option<usize>,
-    /// Last `(state, dedupe_key, seq)` pushed per child `id` so duplicate pushes are dropped cleanly (`H7`).
-    last_by_id: HashMap<String, (SubagentLiveState, String, u64)>,
+    /// Two turns can end with the same words. Keep the cursor each one answers.
+    last_by_id: HashMap<String, (SubagentLiveState, String, Option<u64>, u64)>,
 }
 
 impl SubagentEventLog {
@@ -102,7 +103,7 @@ impl SubagentEventLog {
             // (`push_beside`) and must not overwrite state deduplication on restore.
             if ev.event != super::minder::ESCALATION && ev.event != super::minder::MINDING {
                 let key = if ev.dedupe_key.is_empty() { ev.event.clone() } else { ev.dedupe_key.clone() };
-                log.last_by_id.insert(ev.id.clone(), (ev.state, key, ev.seq));
+                log.last_by_id.insert(ev.id.clone(), (ev.state, key, ev.answers, ev.seq));
             }
             log.events.push_back(ev);
         }
@@ -131,15 +132,16 @@ impl SubagentEventLog {
 
     pub fn push(&mut self, mut ev: SubagentEvent) -> u64 {
         let key = if ev.dedupe_key.is_empty() { ev.event.clone() } else { ev.dedupe_key.clone() };
-        if let Some((last_state, last_key, last_seq)) = self.last_by_id.get(&ev.id)
+        if let Some((last_state, last_key, answers, last_seq)) = self.last_by_id.get(&ev.id)
             && *last_state == ev.state
             && *last_key == key
+            && *answers == ev.answers
         {
             return *last_seq;
         }
         self.next_seq += 1;
         ev.seq = self.next_seq;
-        self.last_by_id.insert(ev.id.clone(), (ev.state, key, self.next_seq));
+        self.last_by_id.insert(ev.id.clone(), (ev.state, key, ev.answers, self.next_seq));
         self.events.push_back(ev);
         while self.events.len() > self.cap() {
             self.events.pop_front();
@@ -206,7 +208,7 @@ impl SubagentEventLog {
     /// The last state and sequence recorded for `id` (tracked outside the
     /// 2,000-event ring buffer in `last_by_id`).
     pub fn last_recorded_of(&self, id: &str) -> Option<(SubagentLiveState, u64)> {
-        self.last_by_id.get(id).map(|(state, _, seq)| (*state, *seq))
+        self.last_by_id.get(id).map(|(state, _, _, seq)| (*state, *seq))
     }
 
     /// Snapshot of all currently retained events (up to `MAX_EVENT_LOG`)

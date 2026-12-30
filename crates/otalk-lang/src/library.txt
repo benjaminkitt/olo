@@ -167,7 +167,7 @@ fn read_color(text: Text) -> Color? | Parse a hex color string (`"#ff8800"`)
 action choose_files() | Open the file picker. The app receives read access to the selected files in `on drop(files)`. Cancel delivers an empty list.
 File.name -> Text | File name without parent path
 task read_text(file: File) -> Text? | Read file contents as UTF-8 text, or `none` if binary or unreadable
-task choose_place(name: Text) -> File? | Suggest `name` in the Save dialog. Returns a writable file or `none` if cancelled.
+task choose_place(name: Text) -> File? | Suggest `name` in the Save dialog. Returns a writable file or `none` if canceled.
 task save_text(text: Text, to: File) -> Text? | Write text to a file the user has approved. Returns an error message on failure and `none` on success.
 task browse_folder(cursor: Text) -> Text | Ask for a folder with an empty cursor, or continue from a cursor the desktop returned. Read the JSON reply with `from_text`.
 task folder_usage(cursor: Text) -> Text | Ask for a folder with an empty cursor, or use a desktop cursor to get a JSON summary of disk usage.

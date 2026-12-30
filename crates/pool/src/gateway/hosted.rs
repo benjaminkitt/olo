@@ -200,11 +200,11 @@ impl Shared {
         let wanted: Vec<(String, Provider)> = {
             let p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err(p.error.clone().unwrap_or_else(|| "Token Manager’s accounts aren’t open yet.".into()));
+                return Err(p.error.clone().unwrap_or_else(|| /* words */ "Token Manager’s accounts aren’t open yet.".into()));
             }
             let mut wanted = Vec::new();
             for id in ids {
-                let a = p.account(id).filter(|a| a.provider.is_served()).ok_or_else(|| "One of those accounts isn’t in Token Manager any more.".to_owned())?;
+                let a = p.account(id).filter(|a| a.provider.is_served()).ok_or_else(|| /* words */ "One of those accounts isn’t in Token Manager any more.".to_owned())?;
                 if !wanted.iter().any(|(w, _)| w == id) {
                     wanted.push((a.id.clone(), a.provider));
                 }
@@ -236,21 +236,21 @@ impl Shared {
             let mut p = self.pool.lock().unwrap();
             let mut given = Vec::new();
             for (id, _) in &wanted {
-                let a = p.account(id).ok_or_else(|| "One of those accounts left Token Manager meanwhile.".to_owned())?;
+                let a = p.account(id).ok_or_else(|| /* words */ "One of those accounts left Token Manager meanwhile.".to_owned())?;
                 let name = a.name.clone();
                 if a.kept_on.as_deref().is_some_and(|k| k != to) {
-                    return Err(format!("{name}’s sign-in is kept on {}.", a.kept_on.as_deref().unwrap_or_default()));
+                    return Err(format!(/* words */ "{name}’s sign-in is kept on {}.", a.kept_on.as_deref().unwrap_or_default()));
                 }
                 if a.signed_out.is_some() {
-                    return Err(format!("{name} is signed out here: sign in to it first."));
+                    return Err(format!(/* words */ "{name} is signed out here: sign in to it first."));
                 }
                 if a.redeeming.is_some() {
-                    return Err(format!("A reset credit is being claimed for {name}. Try again in a minute."));
+                    return Err(format!(/* words */ "A reset credit is being claimed for {name}. Try again in a minute."));
                 }
                 if p.unsaved.contains_key(id) {
-                    return Err(format!("{name}’s sign-in isn’t saved here yet. Try again in a moment."));
+                    return Err(format!(/* words */ "{name}’s sign-in isn’t saved here yet. Try again in a moment."));
                 }
-                let c = p.saved.credentials.get(id).filter(|c| c.refresh.is_some()).ok_or_else(|| format!("{name} has no sign-in here that another pool could keep."))?;
+                let c = p.saved.credentials.get(id).filter(|c| c.refresh.is_some()).ok_or_else(|| format!(/* words */ "{name} has no sign-in here that another pool could keep."))?;
                 given.push(Synced { name, provider: a.provider, email: a.email.clone(), plan: a.plan.clone(), org: a.org.clone(), login: a.login, for_id: None, credential: c.clone() });
             }
             let mut before = Vec::new();
@@ -272,7 +272,7 @@ impl Shared {
                 }
             }
             self.touch();
-            return Err(format!("That they were given couldn’t be saved here ({e}), so nothing was given."));
+            return Err(format!(/* words */ "That they were given couldn’t be saved here ({e}), so nothing was given."));
         }
         drop(held);
         drop(gates);
@@ -297,17 +297,17 @@ impl Shared {
         {
             let mut p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err(p.error.clone().unwrap_or_else(|| "Token Manager’s accounts aren’t open yet.".into()));
+                return Err(p.error.clone().unwrap_or_else(|| /* words */ "Token Manager’s accounts aren’t open yet.".into()));
             }
             // (All of them looked at before any is taken: one that can't be
             // refuses the lot with nothing changed, as it says.)
             let claiming = p.saved.accounts.iter().any(|a| a.redeeming.is_some());
             for s in &accounts {
                 if !s.provider.is_served() {
-                    return Err(format!("This Token Manager doesn’t serve {}.", s.provider.client()));
+                    return Err(format!(/* words */ "This Token Manager doesn’t serve {}.", s.provider.client()));
                 }
                 if s.credential.access.trim().is_empty() {
-                    return Err(format!("{} came with no sign-in.", s.name));
+                    return Err(format!(/* words */ "{} came with no sign-in.", s.name));
                 }
                 if claiming && let Some((row, Took::Updated)) = s.existing(&p) {
                     self.can_replace(&p, &row.id)?;
@@ -331,6 +331,7 @@ impl Shared {
                     taken.push(Taken { id, name, provider: s.provider, took: Took::Kept });
                     continue;
                 }
+                let refusal = (row.cooldown_until, row.cooldown_at);
                 taken_in(&mut p, &id);
                 let (email, plan, org, their_login) = (s.email.clone(), s.plan.clone(), s.org.clone(), s.login);
                 let Some(r) = reauth_locked(&mut p, &id, s.credential, |a| {
@@ -344,6 +345,12 @@ impl Shared {
                     continue;
                 };
                 if let Some(a) = p.account_mut(&id) {
+                    // Moving a sign-in does not refill the same account.
+                    // Keep the deadline here, before another request can
+                    // update it while the vault is being written.
+                    if !r.another {
+                        (a.cooldown_until, a.cooldown_at) = refusal;
+                    }
                     // (The sign-in's own number, where the giver knows it:
                     // the same one given again later is known for it.)
                     a.login = a.login.max(their_login);
@@ -369,7 +376,7 @@ impl Shared {
                 }
             }
             self.touch();
-            return Err(format!("They couldn’t be saved here ({e}), so nothing was taken."));
+            return Err(format!(/* words */ "They couldn’t be saved here ({e}), so nothing was taken."));
         }
         for id in added {
             self.sync_soon(Some(id));

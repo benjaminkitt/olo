@@ -563,6 +563,9 @@ fn minimizing_windows_leaves_only_a_visible_windows_menu_grab() {
 
         let menu = owner.open_menu(&mut rig);
         let popup = keyboard.current_focus();
+        let (Reply::Windows { windows }, _) = rig.ask(&Request::ListWindows) else { panic!("no window list") };
+        let focused: Vec<_> = windows.iter().filter(|w| w.focused).map(|w| w.id).collect();
+        assert_eq!(focused, [owner_id], "a window keeps focus in the list while its menu has the keyboard");
         rig.request_ok(Request::Minimize { id: background });
         let kept_menu = keyboard.current_focus() == popup && keyboard.is_grabbed() && rig.state.pointer.is_grabbed();
         rig.request_ok(Request::Minimize { id: owner_id });
@@ -2529,6 +2532,39 @@ fn a_delayed_unmap_keeps_a_newer_request_for_full_screen() {
             outcomes.push((told, shown, cleared));
         }
         assert_eq!(outcomes, [(true, true, true); 2], "the app and its display should agree before and after an ordinary unmap");
+    });
+}
+
+#[test]
+fn a_client_shadow_keeps_the_surfaces_origin_in_the_window_listing() {
+    isolated("input_handler::touch_input_tests::a_client_shadow_keeps_the_surfaces_origin_in_the_window_listing", || {
+        use wayland_client::protocol::wl_output::Transform;
+        let mut rig = Rig::start();
+        let mut app = Window::open(&mut rig, 0, false, false);
+        let listed = |rig: &mut Rig| {
+            let (Reply::Windows { windows }, _) = rig.ask(&Request::ListWindows) else { panic!("no window list") };
+            let w = windows.iter().find(|w| w.app_id == "olo.test.touch-0").unwrap();
+            (w.content.unwrap(), serde_json::to_value(w).unwrap())
+        };
+        assert!(listed(&mut rig).1.get("surface_frame").is_none());
+        let qh = app.queue.handle();
+        let file = tempfile::tempfile().unwrap();
+        let size = WIDTH * HEIGHT * 4;
+        file.set_len(size as u64).unwrap();
+        let pool = app.client.shm.as_ref().unwrap().create_pool(file.as_fd(), size, &qh, ());
+        // A client-side title bar casts more shadow below the window than above.
+        for (scale, transform, width, height) in [(1, Transform::Normal, WIDTH, HEIGHT), (2, Transform::_90, HEIGHT / 2, WIDTH / 2)] {
+            let buffer = pool.create_buffer(0, WIDTH, HEIGHT, WIDTH * 4, wl_shm::Format::Xrgb8888, &qh, ());
+            app._surface.set_buffer_scale(scale);
+            app._surface.set_buffer_transform(transform);
+            app._surface.attach(Some(&buffer), 0, 0);
+            app._xdg.set_window_geometry(17, 11, width - 34, height - 32);
+            app._surface.commit();
+            app.sync(&mut rig);
+            let (content, reported) = listed(&mut rig);
+            assert_eq!((content.width, content.height), (width - 34, height - 32));
+            assert_eq!(reported["surface_frame"], serde_json::json!({ "x": content.x - 17, "y": content.y - 11, "width": width, "height": height }));
+        }
     });
 }
 

@@ -79,8 +79,8 @@ impl TextMode {
     pub fn label(self) -> &'static str {
         match self {
             TextMode::Auto => "Automatic",
-            TextMode::Hinted => "Grey-scale, hinted",
-            TextMode::Unhinted => "Grey-scale, as designed",
+            TextMode::Hinted => "Grayscale, hinted",
+            TextMode::Unhinted => "Grayscale, as designed",
             TextMode::Subpixel(_) => "Subpixel (ClearType-style)",
         }
     }
@@ -188,12 +188,12 @@ pub fn text_mode(ppi: Option<f32>, scale: f64, subpixel: Subpixel, rotation: u16
         }
         let why = match subpixel {
             Subpixel::None => "its pixels have no stripes to draw with",
-            Subpixel::Unknown => "the order of its colour stripes isn't known",
+            Subpixel::Unknown => "the order of its color stripes isn't known",
             _ => "it's turned so its stripes run down",
         };
         return (TextMode::Hinted, format!("At {density}, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as {why}."));
     }
-    (TextMode::Hinted, format!("At {density}, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes."))
+    (TextMode::Hinted, format!("At {density}, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes."))
 }
 
 #[cfg(test)]

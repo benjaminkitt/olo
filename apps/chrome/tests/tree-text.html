@@ -8,6 +8,8 @@
 <div>Intro text <div>Inner block</div> after</div>
 <p>Shown <span style="display:none">hidden</span> words<br>next line</p>
 <p>A plain paragraph.</p>
+<p><a href="first?q=one#here">Topic</a> and <a href="../second">Topic</a></p>
+<input type="password" role="textbox" value="sample-only" aria-label="Test password">
 <script>
 document.getElementById("news").lastChild.textContent += " and on".repeat(60) + ".";
 (async () => {
@@ -21,6 +23,9 @@ document.getElementById("news").lastChild.textContent += " and on".repeat(60) + 
       [labels.includes(news), "the paragraph whole, links' words in place (" + news.length + " letters)"],
       [!labels.some((l) => l.startsWith("on Monday announced has been")), "no paragraph with its links' words left out"],
       [["Nvidia", "Huang", "reinstated", "a link"].every((l) => links.includes(l)), "the links still nodes"],
+      [r.nodes.filter((n) => n.role === "Link" && n.name === "Topic").map((n) => n.value).join("\n") ===
+        ["first?q=one#here", "../second"].map((href) => new URL(href, document.baseURI).href).join("\n"), "same-name links have their own addresses"],
+      [!JSON.stringify(r.nodes).includes("sample-only"), "a password stays hidden with a textbox role"],
       [names("ListItem").includes("An item with a link and bold words") && !labels.includes("bold"), "an item is named by its words, its bold ones not said again"],
       [labels.includes("Press to start") && names("Button").includes("Go"), "a button in the line is its own node"],
       [labels.includes("Intro text after") && labels.includes("Inner block"), "a block inside is read by itself"],

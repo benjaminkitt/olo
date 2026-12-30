@@ -36,7 +36,7 @@ fn error(e: impl std::fmt::Display) -> String {
 
 fn check(stop: &AtomicBool) -> Result<()> {
     if stop.load(Ordering::Acquire) {
-        return Err(tr!("Cancelled").to_owned());
+        return Err(tr!("Canceled").to_owned());
     }
     Ok(())
 }

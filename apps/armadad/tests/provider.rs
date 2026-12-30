@@ -397,7 +397,7 @@ fn an_empty_code_line_reports_how_the_sign_in_ended() {
     };
     for (answer, code, out, err) in [
         ("completed", 0, "Signed in as new@example.com.", format!("warning: {warning}\n")),
-        ("cancelled", 1, "Cancelled. Existing account unchanged.", String::new()),
+        ("cancelled", 1, "Canceled. Existing account unchanged.", String::new()),
         ("refused", 1, "", "error: unknown provider login session ID\n".to_owned()),
     ] {
         let ran = run(&["login", "claude"], None, |line, socket| {

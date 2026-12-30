@@ -17,10 +17,19 @@ const LIMIT: usize = 4 * 1024 * 1024;
 type Files = BTreeMap<String, (Vec<u8>, bool)>;
 
 fn unreadable() -> super::Error {
-    error("Choose a readable skill folder with SKILL.md and ordinary files, without links.")
+    error(/* words */ "Choose a readable skill folder with SKILL.md and ordinary files, without links.")
 }
+
+fn unwritable() -> super::Error {
+    error(/* words */ "Armada couldn’t write to the skills folder on the host. Check permissions and free space.")
+}
+
 fn conflict() -> super::Error {
     error("The saved skill has changed. Import it again.")
+}
+
+fn stale_selection() -> super::Error {
+    error(/* words */ "The skill or its projects changed. Refresh the skill list and try again.")
 }
 
 fn skill_entries(path: &Path) -> io::Result<fs::ReadDir> {
@@ -94,12 +103,20 @@ fn hex(bytes: impl IntoIterator<Item = u8>) -> String {
     hex
 }
 
+fn valid_revision(row: &Installed) -> bool {
+    valid_name(&row.name) && row.revision.len() == 64 && row.revision.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn revision_folder(state: &Path, row: &Installed) -> PathBuf {
+    state.join("skills/objects").join(&row.revision)
+}
+
 fn object(state: &Path, row: &Installed) -> PathBuf {
-    state.join("skills/objects").join(&row.revision).join(&row.name)
+    revision_folder(state, row).join(&row.name)
 }
 
 fn check(row: &Installed, path: &Path) -> Result<Files> {
-    let files = read(path)?;
+    let files = read(path).map_err(|_| conflict())?;
     if digest(&files) != row.revision {
         return Err(conflict());
     }
@@ -107,14 +124,14 @@ fn check(row: &Installed, path: &Path) -> Result<Files> {
 }
 
 fn publish(dest: &Path, make: impl FnOnce(&Path) -> io::Result<()>) -> Result<()> {
-    let parent = dest.parent().ok_or_else(unreadable)?;
+    let parent = dest.parent().ok_or_else(unwritable)?;
     let stage = parent.join(format!(".import-{}", new_id()));
-    fs::create_dir_all(parent).and_then(|_| fs::create_dir(&stage)).map_err(|_| unreadable())?;
+    fs::create_dir_all(parent).and_then(|_| fs::create_dir(&stage)).map_err(|_| unwritable())?;
     let result = make(&stage).and_then(|_| fs::rename(&stage, dest));
     if result.is_err() {
         let _ = fs::remove_dir_all(&stage);
     }
-    result.map_err(|_| unreadable())
+    result.map_err(|_| unwritable())
 }
 
 fn save(state: &Path, row: &Installed, files: &Files) -> Result<()> {
@@ -143,18 +160,24 @@ fn readers(row: &Installed) -> Vec<CliKind> {
     result
 }
 
-fn copy_folder(copy: &CopyAt) -> &Path {
-    match &copy.folder_bytes {
-        Some(bytes) => Path::new(std::ffi::OsStr::from_bytes(bytes)),
-        None => Path::new(&copy.folder),
-    }
+// The registry holds text. Keep ordinary paths as they were and preserve
+// every byte of other names in a file URI. Only object() supplies a path to open.
+fn saved_folder(path: &Path) -> String {
+    path.to_str().map(str::to_owned).unwrap_or_else(|| url::Url::from_file_path(path).expect("the daemon's state folder is absolute").to_string())
 }
 
 fn location(state: &Path, row: &Installed, harnesses: Vec<CliKind>) -> CopyAt {
-    let path = object(state, row);
-    let folder = path.parent().unwrap();
-    let folder_bytes = folder.to_str().is_none().then(|| folder.as_os_str().as_bytes().to_vec());
-    CopyAt { folder: folder.to_string_lossy().into_owned(), folder_bytes, harnesses, conflict: false }
+    let path = revision_folder(state, row);
+    let folder_bytes = path.to_str().is_none().then(|| path.as_os_str().as_bytes().to_vec());
+    CopyAt { folder: saved_folder(&path), folder_bytes, harnesses, conflict: false }
+}
+
+// Some daemons record only the URI. If raw bytes are present, both
+// representations must identify this installation.
+fn saved_here(state: &Path, row: &Installed) -> bool {
+    let Some(copy) = row.copies.first() else { return false };
+    let path = revision_folder(state, row);
+    copy.folder_bytes.as_deref().is_none_or(|bytes| bytes == path.as_os_str().as_bytes()) && copy.folder == saved_folder(&path)
 }
 
 // Check both the index and HEAD. A user may have staged a formerly
@@ -197,32 +220,43 @@ impl ArmadaEngine {
     fn migrate_skill(&self, old: &Installed) -> Result<()> {
         let mut row = old.clone();
         let Origin::Imported { source } = &row.origin else { return Ok(()) };
-        if !valid_name(&row.name) || row.revision.len() != 64 || !row.revision.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !valid_revision(&row) {
             return Ok(());
         }
         let tree = row.projects.first().map_or("", String::as_str);
         let location = location(&self.state_dir, &row, readers(&row));
-        if !row.copies.is_empty() && row.copies.iter().all(|c| copy_folder(c) == copy_folder(&location)) {
+        // A byte path is exact even when two folders display the same name.
+        if row.copies.iter().any(|c| c.folder_bytes.is_some() && c.folder_bytes != location.folder_bytes) {
             return Ok(());
         }
-        // Older daemons saved a relative path or only its display text.
-        // Verify the revision in this daemon's own store before updating the row.
+        if !row.copies.is_empty() && row.copies.iter().all(|c| c.folder == location.folder) {
+            return Ok(());
+        }
+        // An unmatched file URI names another state folder.
+        if row.copies.iter().any(|c| c.folder.starts_with("file:///")) {
+            return Ok(());
+        }
+        // Older daemons saved a relative path or a display name, sometimes
+        // with the original bytes. Verify the local object before replacing
+        // that entry. Never open the displayed name of a non-UTF-8 path.
         if let [copy] = row.copies.as_slice()
-            && copy.folder_bytes.is_none()
-            && (Path::new(&copy.folder).is_relative() || location.folder_bytes.is_some() && copy.folder == location.folder)
+            && (Path::new(&copy.folder).is_relative() || (self.state_dir.to_str().is_none() && revision_folder(&self.state_dir, &row).to_string_lossy() == copy.folder))
             && check(&row, &object(&self.state_dir, &row)).is_ok()
         {
             row.copies = vec![location];
             return self.db.save_integration(&row.id, &row.projects, "skill", &row.name, Some(&row)).map_err(db);
+        }
+        // Only the old checkout installer stored ordinary paths here.
+        if row.copies.iter().any(|c| c.folder_bytes.is_some()) {
+            return Ok(());
         }
         let roots = if tree.is_empty() { vec![self.home_dir.clone()] } else { self.project_folders(tree)? };
         let paths: Vec<_> = row
             .copies
             .iter()
             .filter_map(|c| {
-                let folder = copy_folder(c);
-                let path = folder.join(&row.name);
-                (roots.iter().any(|r| [".agents/skills", ".claude/skills"].iter().any(|d| r.join(d) == folder)) && fs::canonicalize(&path).as_ref().ok() == Some(&path)).then_some(path)
+                let path = Path::new(&c.folder).join(&row.name);
+                (roots.iter().any(|r| [".agents/skills", ".claude/skills"].iter().any(|d| r.join(d) == Path::new(&c.folder))) && fs::canonicalize(&path).as_ref().ok() == Some(&path)).then_some(path)
             })
             .collect();
         // If every copy was edited, recover the original revision from
@@ -280,12 +314,12 @@ impl ArmadaEngine {
             Skill::Import { name, .. } | Skill::Update { name, .. } | Skill::Remove { name } | Skill::Show { name } | Skill::Assign { name, .. } | Skill::Reload { name } => name.clone(),
         };
         if !valid_name(&name) {
-            return Err(error("Choose a short skill name without path separators."));
+            return Err(error(/* words */ "Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores."));
         }
         let previous = rows.into_iter().find(|r| r.name == name);
         // A project or host may have imported this name before Olo bundled it.
         if crate::skills::carried(true).iter().any(|s| s.name == name) && !previous.as_ref().is_some_and(|row| matches!(row.origin, Origin::Imported { .. })) {
-            return Err(error("Olo already provides a skill with this name."));
+            return Err(error(/* words */ "Olo already provides a skill with this name."));
         }
         if previous.as_ref().is_some_and(|r| r.projects.len() > 1) && (agent || (selection.is_none() && !matches!(change, Skill::Show { .. } | Skill::Reload { .. }))) {
             return Err(error("Select the projects for this shared entry."));
@@ -294,7 +328,7 @@ impl ArmadaEngine {
             (Skill::Import { source, .. }, None) => {
                 Installed { id: new_id(), name: name.clone(), scope, projects: vec![], origin: Origin::Imported { source: source.clone() }, revision: String::new(), files: vec![], copies: vec![] }
             }
-            (Skill::Import { .. }, _) => return Err(error("That name is already in use in this scope.")),
+            (Skill::Import { .. }, _) => return Err(error(/* words */ "That name is already in use in this scope.")),
             (_, Some(row)) => row,
             _ => return Err(error("Only imported skills can be changed here.")),
         };
@@ -305,7 +339,7 @@ impl ArmadaEngine {
         if matches!(change, Skill::Import { .. } | Skill::Assign { .. }) {
             (row.scope, row.projects) = self.placement(owner, selection)?;
         } else if selection.is_some() && self.placement(owner, selection)? != (row.scope, row.projects.clone()) {
-            return Err(conflict());
+            return Err(stale_selection());
         }
         let mut programs = readers(&row);
         if let Skill::Import { harnesses, .. } | Skill::Assign { harnesses, .. } = &change {
@@ -343,7 +377,7 @@ impl ArmadaEngine {
             Skill::Update { preview: p, .. } | Skill::Import { preview: p, .. } => {
                 let before = registry.revision;
                 drop(registry);
-                let Origin::Imported { source } = &mut row.origin else { return Err(conflict()) };
+                let Origin::Imported { source } = &mut row.origin else { return Err(error("Only imported skills can be changed here.")) };
                 if importing {
                     let base = if owner.is_empty() { self.home_dir.clone() } else { self.db.get_tree(owner).map_err(db)?.root_cwd.into() };
                     let path = fs::canonicalize(base.join(&*source)).map_err(|_| unreadable())?;
@@ -364,7 +398,7 @@ impl ArmadaEngine {
                         Some(r) => !importing && r.id == row.id && r.revision == row.revision && r.scope == row.scope && r.projects == row.projects && readers(&r) == programs,
                     };
                     if !unchanged {
-                        return Err(conflict());
+                        return Err(stale_selection());
                     }
                 }
                 row.revision = digest(&files);

@@ -246,6 +246,9 @@ pub struct Session {
     pub id: u64,
     pub term: Arc<FairMutex<Term<Listener>>>,
     link: Link,
+    /// User input only. A focus report or a reply from the emulator
+    /// must not cancel Keep It Going’s pending Return.
+    input_serial: AtomicU64,
     pending: Arc<AtomicBool>,
     /// The window drawing it, as its screens were last drawn (its id
     /// and one; 0: none): its output tells that window itself, not
@@ -458,7 +461,7 @@ impl Session {
                 });
             }
         }
-        Session { id, term, link: link.clone(), pending, drawn_in, proxy, reflow, shared, size, cell, title: None, exited: None, spawn_cwd, spawn_dir }
+        Session { id, term, link: link.clone(), input_serial: AtomicU64::new(0), pending, drawn_in, proxy, reflow, shared, size, cell, title: None, exited: None, spawn_cwd, spawn_dir }
     }
 
     /// What drawing the screen takes, to keep in a frame's paint.
@@ -487,7 +490,12 @@ impl Session {
     /// Typing goes to the live screen: drop the selection and stop
     /// looking at the scrollback.
     pub fn typed(&self) {
+        self.input_serial.fetch_add(1, Ordering::Relaxed);
         self.edit_grid(GridEdit::Typed);
+    }
+
+    pub fn input_serial(&self) -> u64 {
+        self.input_serial.load(Ordering::Relaxed)
     }
 
     pub fn scroll(&self, scroll: Scroll) {

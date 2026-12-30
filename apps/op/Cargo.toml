@@ -12,6 +12,9 @@ path = "src/main.rs"
 [dependencies]
 olo-crash.workspace = true
 olo-keychain.workspace = true
+olo-onepassword.workspace = true
+olo-rex-client.workspace = true
+tokio = { version = "1", features = ["rt", "net", "time"] }
 olo-xdg.workspace = true
 serde_json.workspace = true
 libc = "0.2"

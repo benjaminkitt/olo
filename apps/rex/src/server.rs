@@ -456,11 +456,15 @@ pub fn show_log(hub: &Arc<RexHub>) {
     read_log(hub, Some(of), None);
 }
 
-/// A step's title after "Couldn’t" ("Stop the shared server": "stop the
-/// shared server").
-fn after_couldnt(title: &str) -> String {
-    let mut letters = title.chars();
-    letters.next().map(|first| first.to_lowercase().chain(letters).collect()).unwrap_or_default()
+pub(crate) fn action_failure(host: &str, action: &Action, why: String, said: String) -> Stage {
+    let title = crate::server_panel::action_title(action);
+    // A translated title can start with the account name. Keep its case.
+    let title = if olo_kit::words::current().code == "en" { olo_kit::words::mid_sentence(&title) } else { title };
+    let log = match action {
+        Action::Start(service) | Action::Restart(service) | Action::Stop(service) => Some(*service),
+        _ => None,
+    };
+    Stage::Failed { what: olo_kit::tr!("Couldn’t {} on {}", title, host), why, said, icon: "stop".into(), log }
 }
 
 /// How a service that was to run stands after it didn't: said under
@@ -558,17 +562,7 @@ pub fn go(hub: &Arc<RexHub>) {
                         m.read = Some(std::time::Instant::now());
                         m.log = None;
                     }
-                    let log = match &action {
-                        Action::Start(service) | Action::Restart(service) | Action::Stop(service) => Some(*service),
-                        _ => None,
-                    };
-                    m.stage = Stage::Failed {
-                        what: olo_kit::tr!("Couldn’t {} on {}", after_couldnt(&crate::server_panel::action_title(&action)), m.name).into(),
-                        why,
-                        said: tools,
-                        icon: "stop".into(),
-                        log,
-                    };
+                    m.stage = action_failure(&m.name, &action, why, tools);
                 });
             }
         }
@@ -1251,7 +1245,10 @@ mod tests {
 
     #[test]
     fn what_didnt_go_says_how_the_service_stands_and_every_stage_is_there() {
-        assert_eq!(after_couldnt("Stop the shared server"), "stop the shared server");
+        let failure = action_failure("build", &Action::Stop(Service::Shared), String::new(), String::new());
+        let Stage::Failed { what, log, .. } = failure else { panic!("expected a server failure") };
+        assert_eq!(what, "Couldn’t stop the shared server on build");
+        assert_eq!(log, Some(Service::Shared));
         let stopped = demo("unused").unwrap().server.unwrap();
         assert_eq!(still(Some(&stopped), &Action::Start(Service::Shared)), "The shared server isn’t running. Nothing else was changed.");
         let running = demo("login").unwrap().server.unwrap();

@@ -262,7 +262,7 @@ class VaultUi:
     def cancelled(self):
         self.closed(self.picker)
         self.window()
-        assert self.before_import == self.stamp(), "Cancelled links changed the vault"
+        assert self.before_import == self.stamp(), "Canceled links changed the vault"
 
     def added(self):
         self.closed(self.picker)

@@ -88,7 +88,7 @@ impl fmt::Display for Error {
             Error::Io(e) if e.kind() == std::io::ErrorKind::NotConnected => write!(f, "The key was unplugged."),
             Error::Io(e) => write!(f, "Couldn't talk to the key: {e}."),
             Error::Timeout => write!(f, "The key didn't answer in time."),
-            Error::Cancelled => write!(f, "Cancelled."),
+            Error::Cancelled => write!(f, "Canceled."),
             Error::Hid(ctap::HID_ERR_BUSY) => write!(f, "The key is busy with another request."),
             Error::Hid(c) => write!(f, "The key had a USB error ({c:#04x})."),
             // (A YubiKey gives up on a touch with "operation denied".)

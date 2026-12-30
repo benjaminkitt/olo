@@ -225,7 +225,7 @@ impl Vm {
 
     pub fn interrupt(&self) -> Res<()> {
         if self.cancel.load(Ordering::Relaxed) {
-            return stop("The action was cancelled.");
+            return stop("The action was canceled.");
         }
         if self.deadline.is_some_and(|end| Instant::now() >= end) {
             return too_much("The action exceeded its deadline.");

@@ -117,7 +117,7 @@ def main():
 
         print("SDR, accurate on a P3 display:")
         sdr = shot("sdr", True)
-        present(sdr, (130, 130, 130), "the untagged grey, as it is")
+        present(sdr, (130, 130, 130), "the untagged gray, as it is")
         present(sdr, (186, 186, 186), "the PQ window at 100 of SDR's 203 cd/m²")
         srgb = shot("srgb", False)
         blue_srgb = next((c for c in most(srgb, 8) if c[2] > c[0] + 60), None)
@@ -132,7 +132,7 @@ def main():
         time.sleep(1.0)
         print("HDR (PQ in BT.2020):")
         hdr = shot("hdr", True)
-        present(hdr, (110, 110, 110), "the untagged grey at 46 cd/m²")
+        present(hdr, (110, 110, 110), "the untagged gray at 46 cd/m²")
         present(hdr, (130, 130, 130), "the PQ window at its own 100 cd/m²")
         # (Everything here is SDR, or 100 cd/m²: nothing above SDR's
         # white, which the tabs' brightest reach.)

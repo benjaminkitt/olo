@@ -180,7 +180,7 @@ async fn stop_second_preview(hub: &RexHub, pane: &Pane, second: &Path, cache: &P
     assert_eq!(cache.read_dir()?.count(), 2);
     assert!(hub.state.lock().unwrap().quick_look_cache.is_empty());
     hub.stop_transfer(&pane.key, id);
-    assert_eq!(pending.await.err().as_deref(), Some("Transfer cancelled."));
+    assert_eq!(pending.await.err().as_deref(), Some("Transfer canceled."));
     assert!(pane.job_id().is_none() && pane.block.lock().unwrap().upload_progress.is_none());
     while cache.read_dir()?.next().is_some() {
         sleep(Duration::from_millis(10)).await;
@@ -240,7 +240,27 @@ async fn transfers(hub: &RexHub, root: &Path, binary: PathBuf) -> scratch::Resul
 
     Box::pin(interrupted::exercise(hub, &pane, root)).await?;
     fs::write(&b, &payload)?;
-    Box::pin(pane.insert_files(vec![a.clone(), b.clone()])).await?;
+    // The shell on the private peer records the actual insertion. The
+    // desktop sees a new chooser while the transfer is in flight.
+    let mut upload = Box::pin(pane.insert_files(vec![a.clone(), b.clone()]));
+    std::future::poll_fn(|cx| {
+        if let Poll::Ready(result) = upload.as_mut().poll(cx) {
+            panic!("the upload ended before its first progress update: {result:?}");
+        }
+        if pane.block.lock().unwrap().upload_progress.is_some() { Poll::Ready(()) } else { Poll::Pending }
+    })
+    .await;
+    let process = {
+        let mut g = pane.block.lock().unwrap();
+        g.terminal.vt_write("Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n".as_bytes());
+        g.process.take()
+    };
+    hub.set_help(&key, |h| h.auto_approve = true);
+    assert!(pane.block.lock().unwrap().watch.counting(Instant::now()).is_some());
+    upload.await?;
+    assert!(hub.help(&key).theirs.is_some(), "the paths reached a new question without stopping Auto Approve");
+    hub.set_help(&key, |h| h.auto_approve = false);
+    pane.block.lock().unwrap().process = process;
     for source in [a, b] {
         let saved = uploaded(&server.dir, source.file_name().unwrap().to_str().unwrap())?.ok_or("Missing uploaded file")?;
         assert_eq!(fs::read(saved)?, fs::read(source)?);
@@ -267,7 +287,7 @@ async fn transfers(hub: &RexHub, root: &Path, binary: PathBuf) -> scratch::Resul
     })
     .await;
     hub.stop_transfer(&key, id);
-    assert_eq!(download.await.unwrap_err(), "Transfer cancelled.");
+    assert_eq!(download.await.unwrap_err(), "Transfer canceled.");
     assert!(pane.block.lock().unwrap().upload_progress.is_none());
     assert!(hub.state.lock().unwrap().quick_look_cache.is_empty());
     while cache.read_dir()?.next().is_some() {

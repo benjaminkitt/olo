@@ -336,7 +336,7 @@ impl NewApp {
         }
         let partial = self.partial.clone();
         self.work(Task::Save, "Saving…", cx, move |p, cancel| {
-            ensure!(!cancel.load(Ordering::Acquire), "Saving cancelled.");
+            ensure!(!cancel.load(Ordering::Acquire), "Saving canceled.");
             let starter = new_app::prepare_request(&form.name, &form.text);
             if !choose && starter.is_err() {
                 save_form(&p, partial.as_ref(), Some(&form))?;
@@ -474,7 +474,7 @@ impl View for NewApp {
             Msg::Open => {
                 let Some(app) = self.installed.clone() else { return };
                 self.work(Task::Open, "Opening app…", cx, move |profile, cancel| {
-                    ensure!(!cancel.load(Ordering::Acquire), "Opening cancelled.");
+                    ensure!(!cancel.load(Ordering::Acquire), "Opening canceled.");
                     rex::open_app(&profile, &app)?;
                     Ok(Done::Close)
                 });

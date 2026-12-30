@@ -95,7 +95,7 @@ impl Updater {
                     let mut random = [0; 16];
                     getrandom::fill(&mut random).map_err(|e| anyhow::anyhow!("{e}"))?;
                     let id = format!("update-{to}-{:032x}", u128::from_be_bytes(random));
-                    ensure!(!stop.load(Ordering::Acquire), tr!("Review cancelled."));
+                    ensure!(!stop.load(Ordering::Acquire), tr!("Review canceled."));
                     if let (Some(question), Some(summary)) = (previous, prior) {
                         text.push_str(&format!("\n\n{}\n{summary}\n\n{}\n{directions}", tr!("Agent’s proposal"), tr!("Your instructions")));
                         requests::revise_update(registry, app, &question.id, &id, &base, &text)?;
@@ -106,7 +106,7 @@ impl Updater {
                         question
                     }
                 };
-                ensure!(!stop.load(Ordering::Acquire), tr!("Review cancelled."));
+                ensure!(!stop.load(Ordering::Acquire), tr!("Review canceled."));
                 Ok(host.agent_request(&request, &stop)?.map(Box::new))
             },
             move |result| Msg::Help(Action::Opened(epoch, result.map_err(|e| e.to_string()))),

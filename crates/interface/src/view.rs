@@ -247,6 +247,9 @@ pub(crate) struct ViewSlot {
     pub(crate) root: Option<crate::tree::NodeId>,
     /// Its `body` is to run again.
     pub(crate) dirty: bool,
+    /// A detached view skipped its last `body`. Rebuild it when it returns,
+    /// even if an ancestor is the view that rejoins the window.
+    pub(crate) missed: bool,
     /// Its `body` asked the window's size: it runs again when that
     /// changes.
     pub(crate) reads_size: bool,

@@ -17,7 +17,7 @@ const CHANGED: &str = "The selected pane changed. Check the tab before placing t
 const NOT_READY: &str = "Olo Rex Client couldn’t confirm an empty agent prompt. You can copy the request instead.";
 const UNCONFIRMED: &str = "Olo Rex Client didn’t receive confirmation. Check the tab for your prompt before pasting again.";
 const HELP: &str = "Turn off Keep It Going and Auto Approve for this pane or copy the request instead.";
-const CANCELLED: &str = "Placing the prompt was cancelled.";
+const CANCELLED: &str = "Placing the prompt was canceled.";
 
 // Never let an escape, a Return or a closing paste marker through.
 // The visible request, including its line breaks, must arrive intact.

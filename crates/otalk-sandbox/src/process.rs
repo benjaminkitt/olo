@@ -30,7 +30,7 @@ const TIMEOUT: Duration = Duration::from_secs(12);
 
 fn startup_error(cause: &anyhow::Error, cancelled: &AtomicBool) -> Stop {
     if cancelled.load(Ordering::Acquire) {
-        error("The action was cancelled.")
+        error("The action was canceled.")
     } else if cause.is::<io::Error>() {
         error("The app worker could not start. Check available memory and process limits.")
     } else {
@@ -97,11 +97,11 @@ impl PendingWindow {
 
     fn start_until(cancel: &AtomicBool, failed: Option<&AtomicBool>, end: Instant) -> Result<Self, Stop> {
         if cancel.load(Ordering::Acquire) {
-            return Err(error("The action was cancelled."));
+            return Err(error("The action was canceled."));
         }
         let compiler = Compiler::start(cancel, failed, end, true, false)?;
         if cancel.load(Ordering::Acquire) {
-            return Err(error("The action was cancelled."));
+            return Err(error("The action was canceled."));
         }
         Ok(Self(compiler))
     }
@@ -111,7 +111,7 @@ impl PendingWindow {
             let mut pending = Pending { socket: &self.0.socket, cancel, binding_failed: Some(failed), end };
             wire::encode(source).map_err(crate::encoding_error)?.send(&mut pending).map_err(|e| startup_error(&e, cancel))?;
             let Preparation::Compiled =
-                wire::receive(&mut pending).map_err(|_| if cancel.load(Ordering::Acquire) { error("The action was cancelled.") } else { error("The worker could not compile this window.") })?;
+                wire::receive(&mut pending).map_err(|_| if cancel.load(Ordering::Acquire) { error("The action was canceled.") } else { error("The worker could not compile this window.") })?;
         }
         Ok(self.0)
     }
@@ -144,7 +144,7 @@ impl Compiler {
 
     fn initialize(mut self, program: Arc<Program>, code: WindowSource, binding: WindowBinding, cancel: Arc<AtomicBool>) -> Result<Process, Stop> {
         if cancel.load(Ordering::Acquire) {
-            return Err(error("The action was cancelled."));
+            return Err(error("The action was canceled."));
         }
         let WindowBinding { mut host, clock, seed, zone } = binding;
         let isolated = host.isolated();
@@ -241,7 +241,7 @@ pub struct Process {
 impl Process {
     pub fn launch(program: Arc<Program>, imports: Vec<Interface>, mut host: Box<dyn Host>, clock: i64, seed: u64, zone: &str, cancel: Arc<AtomicBool>) -> Result<Self, Stop> {
         if cancel.load(Ordering::Acquire) {
-            return Err(error("The action was cancelled."));
+            return Err(error("The action was canceled."));
         }
         host.set_cancel(cancel.clone());
         host.validate(&program).map_err(error)?;
@@ -259,7 +259,7 @@ impl Process {
     }
 
     pub fn window(pending: Option<PendingWindow>, program: Arc<Program>, imports: Vec<Interface>, cancel: Arc<AtomicBool>, bind: impl FnOnce(&[Interface]) -> Result<WindowBinding>) -> Result<Self> {
-        ensure!(!cancel.load(Ordering::Acquire), "The action was cancelled.");
+        ensure!(!cancel.load(Ordering::Acquire), "The action was canceled.");
         let code = Self::source(&program, imports)?;
         ensure!(program.dependencies.iter().eq(code.imports.iter().map(|i| &i.app)), "The window imports changed. Recompile this revision.");
         let required = program.import_signatures();
@@ -286,7 +286,7 @@ impl Process {
             let prepared = worker.join().map_err(|_| error("The window compiler stopped."))?;
             Ok((ready?, prepared?))
         })?;
-        ensure!(!cancel.load(Ordering::Acquire), "The action was cancelled.");
+        ensure!(!cancel.load(Ordering::Acquire), "The action was canceled.");
         ensure!(!binding.host.isolated(), "A check needs a separate isolated runtime.");
         binding.host.set_cancel(cancel.clone());
         binding.host.validate(&program).map_err(error)?;
@@ -433,7 +433,7 @@ impl Process {
     fn read_answer(&mut self, mut advance_from: Option<i64>) -> Result<Answer> {
         let mut remaining = self.budget();
         for _ in 0..32768 {
-            ensure!(!self.cancel.load(Ordering::Relaxed), "Cancelled.");
+            ensure!(!self.cancel.load(Ordering::Relaxed), "Canceled.");
             remaining = remaining.min(self.budget());
             ensure!(!remaining.is_zero(), "The worker timed out.");
             let from = Instant::now();
@@ -450,7 +450,7 @@ impl Process {
                     return Ok(out);
                 }
                 Message::Call(req) => {
-                    ensure!(!self.cancel.load(Ordering::Relaxed) && !self.budget().is_zero(), "Cancelled.");
+                    ensure!(!self.cancel.load(Ordering::Relaxed) && !self.budget().is_zero(), "Canceled.");
                     let desktop = self.desktop_clock && matches!(req, wire::Request::Desktop(_));
                     let reply = match self.broker.route(req) {
                         Ok(wire::Response::Text(text)) if desktop => {
@@ -488,7 +488,7 @@ impl Process {
     fn failed(&mut self) -> Stop {
         self.stop();
         if self.cancel.load(Ordering::Relaxed) {
-            error("The action was cancelled.")
+            error("The action was canceled.")
         } else if self.budget().is_zero() {
             Stop { limit: true, ..error("The action exceeded its deadline.") }
         } else {
@@ -563,7 +563,7 @@ impl Process {
             return Err(error("The app worker stopped. Reopen the app."));
         }
         if self.cancel.load(Ordering::Relaxed) {
-            return Err(error("The action was cancelled."));
+            return Err(error("The action was canceled."));
         }
         if self.budget().is_zero() {
             return Err(Stop { limit: true, ..error("The action exceeded its deadline.") });
@@ -680,7 +680,7 @@ mod tests {
         assert!(startup_error(&lost, &cancelled).say.contains("memory"));
         assert!(startup_error(&anyhow::anyhow!("Incompatible worker protocol."), &cancelled).say.contains("protocol"));
         cancelled.store(true, Ordering::Release);
-        assert!(startup_error(&lost, &cancelled).say.contains("cancelled"));
+        assert!(startup_error(&lost, &cancelled).say.contains("canceled"));
     }
 
     #[test]

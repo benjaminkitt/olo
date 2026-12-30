@@ -7,6 +7,9 @@ use olo_rex_panels::{host_panel, server_panel};
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_isolated.rs"]
+mod test_isolated;
 
 mod account;
 mod activity_marks;

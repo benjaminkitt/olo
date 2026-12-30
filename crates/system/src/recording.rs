@@ -169,7 +169,7 @@ impl CaptureStart {
     fn wait<T, E: std::fmt::Display>(&self, reply: impl Future<Output = Result<T, E>>) -> Result<T, String> {
         let stop = async {
             let _ = self.cancelled.recv().await;
-            Err("microphone startup cancelled".to_owned())
+            Err("microphone startup canceled".to_owned())
         };
         let expired = async {
             async_io::Timer::after(REPLY_LIMIT).await;
@@ -226,7 +226,7 @@ fn open_as(
 ) -> Result<Capture, String> {
     let (rate, ms) = format;
     if start.is_cancelled() {
-        return Err("microphone startup cancelled".into());
+        return Err("microphone startup canceled".into());
     }
     let path = crate::audio::socket_path().ok_or("no sound server")?;
     let socket = UnixStream::connect(path).map_err(|e| format!("can't reach the sound server: {e}"))?;
@@ -445,7 +445,7 @@ impl Capture {
         }
         checked?;
         if start.is_cancelled() {
-            return Err("microphone startup cancelled".into());
+            return Err("microphone startup canceled".into());
         }
         *gate = Fixed::Recording;
         drop(gate);

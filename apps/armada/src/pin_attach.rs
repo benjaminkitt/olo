@@ -425,8 +425,11 @@ impl ArmadaApp {
         let here = pressed.connection == self.connect_generation && pressed.project == self.project_generation && !self.leaving_host();
         // (Where any of its files may be on the host, no block says that nothing was sent.)
         let nothing = left.values().all(Vec::is_empty);
+        // All blocks in a press upload to the same owner's folder.
+        let owner = pressed.blocks.first().filter(|_| here && !nothing).map(|(_, held)| held.owner.clone());
         let mut said_there = false;
-        let mut stay = Vec::new();
+        let mut warned = Vec::new();
+        let mut moved = None;
         for (slot, pressed) in pressed.blocks {
             if self.pins_pane.going(&slot) == 0 {
                 self.pins_pane.attach_progress.remove(&slot);
@@ -434,14 +437,13 @@ impl ArmadaApp {
             if sent.is_ok() {
                 continue;
             }
-            let left = left.remove(&slot.block).and_then(|names| crate::transfers::left_said(&pressed.owner, &names));
+            let left = left.get(&slot.block).and_then(|names| crate::transfers::left_said(&pressed.owner, names));
             match self.pins_pane.attached.get_mut(&slot) {
                 Some(since) if since.owner == pressed.owner => since.files.give_back(pressed.files),
                 // (The pin is another's since, and has files for them: these were not.)
                 Some(since) => {
                     if here {
-                        let said = olo_kit::tr!("What you attached to “{}” was taken off and sent to nobody: it is {}’s now.", since.title, since.owner);
-                        self.say(left.iter().fold(said, |said, left| format!("{said} {left}")), true, cx);
+                        moved = Some(olo_kit::tr!("What you attached to “{}” was taken off and sent to nobody: it is {}’s now.", since.title, since.owner));
                     }
                     continue;
                 }
@@ -466,18 +468,31 @@ impl ArmadaApp {
                 });
                 said_there = true;
             }
-            if let Some(said) = said.or_else(|| left.clone()) {
+            if let Some(said) = said.or(left) {
                 self.pins_pane.attach_said.insert(slot.clone(), said);
+                warned.push(slot);
             }
-            stay.extend(left.map(|left| (slot, left)));
         }
         // (Back on a pin that is another's now, or gone: emptied, said, sent to nobody.)
         self.check_attachments(here, cx);
-        // (What stays in a folder is said, though its block is gone.)
-        for (slot, left) in stay {
-            if here && !self.pins_pane.attach_said.contains_key(&slot) {
-                self.say(left, true, cx);
+        // Leave each visible block's warning there. The status line
+        // must name the remaining files together or one hides another.
+        if let Some(owner) = owner {
+            for slot in warned {
+                if self.pins_pane.attach_said.contains_key(&slot) {
+                    left.remove(&slot.block);
+                }
             }
+            let names = left.into_values().flatten().collect::<Vec<_>>();
+            if let Some(warning) = crate::transfers::left_said(&owner, &names) {
+                moved = Some(match moved {
+                    Some(why) => format!("{why} {warning}"),
+                    None => warning,
+                });
+            }
+        }
+        if let Some(said) = moved {
+            self.say(said, true, cx);
         }
         cx.invalidate();
         said_there
@@ -643,7 +658,7 @@ mod tests {
         let nodes = until_nodes(&window, "two attached", |nodes| !named(nodes, "Button", "Remove log.txt").is_empty());
         assert_eq!((named(&nodes, "Button", "Remove shot.png").len(), named(&nodes, "Button", "Remove more.txt").len()), (1, 0), "the first two");
         assert!(named(&nodes, "Button", "Remove a.sock").is_empty(), "the socket was attached");
-        assert!(says(&nodes, &format!("({})", olo_armada_proto::files::size_said(5000))), "each with its size");
+        assert!(says(&nodes, &format!("({})", olo_kit_base::files::format_size(5000))), "each with its size");
         assert!(!named(&nodes, "Button", "Attach…")[0].enabled, "full, Attach… is off");
         assert_eq!(said(&window).as_deref(), Some("It takes 2 files at most: take one off to attach another."));
 
@@ -818,6 +833,48 @@ mod tests {
         });
         assert_eq!(went.collect::<Vec<_>>(), ["b-x: first.png", "b-x: second.png", "b-x: third.png", "b-2: fourth.png", "b-x: fifth.png", "b-x: sixth.png"]);
         window.close();
+    }
+
+    #[test]
+    fn a_removed_pin_reports_surviving_uploads_from_both_blocks() {
+        static REPLY: Gate = Gate::new();
+        fn refused(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            if !matches!(request, Request::PinAction { .. }) {
+                return None;
+            }
+            REPLY.wait();
+            Some(Err("it isn’t running"))
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("pin-removed-uploads");
+        let sock = dir.join("host.sock");
+        let (_asked, put) = pins_host_saying(&sock, Vec::new(), 0, refused);
+        let conn = conn_to(&sock);
+        let paths = files_in(&dir, &[("before.png", 3), ("after.png", 3)]);
+        let mut pin = asking("b-x", 1, 1);
+        pin.view["children"].as_array_mut().unwrap().insert(1, serde_json::json!({"type": "attach", "id": "result", "label": "After deployment", "most": 1, "kind": "pictures"}));
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| on_attach_pins(vec![pin], conn, cx));
+        until_nodes(&window, "both attachment blocks", |nodes| named(nodes, "Button", "Attach…").iter().filter(|button| button.enabled).count() >= 2);
+        ask(&window, move |app, cx| {
+            // Older hosts cannot remove a file by agent ID.
+            app.status.as_mut().unwrap().replies = false;
+            let AttachFor::Pin(mut result) = shot() else { unreachable!() };
+            result.block = "result".into();
+            for (slot, path) in [shot(), AttachFor::Pin(result)].into_iter().zip(paths) {
+                app.attach_message(AttachMsg::Chosen(slot, "b-x".into(), vec![path]), cx);
+            }
+            let pin = app.pins_pane.of(&app.pins[0]);
+            app.message(Msg::Pins(PinsMsg::Press { pin, action: "deploy".into(), row: None, button: "deploy".into() }), cx);
+        });
+        for _ in 0..2 {
+            put.recv_timeout(WAIT).expect("both files reach the host");
+        }
+        ask(&window, |app, cx| app.pins_came(Vec::new(), cx));
+        REPLY.open();
+        olo_kit::lint::until_drawn(&window, "the refused press", |app, _| app.pins_pane.pressing.is_empty());
+        let message = said(&window).expect("the user needs the names of both uploads");
+        window.close();
+        assert!(message.contains("before.png") && message.contains("after.png"), "{message}");
     }
 
     #[test]
@@ -1180,7 +1237,7 @@ mod tests {
         olo_kit::lint::assert_clean("a pin asking for files in the tab of a window at its least width", &found);
         let nodes = lint.trees(&options, build).swap_remove(0).1;
         for (name, size) in [(long, 412_000), ("log.txt", 5000)] {
-            let size = format!("({})", olo_armada_proto::files::size_said(size));
+            let size = format!("({})", olo_kit_base::files::format_size(size));
             let (Some(named), Some(sized)) = (nodes.iter().find(|n| n.name.as_deref() == Some(name)), nodes.iter().find(|n| n.name.as_deref() == Some(size.as_str()))) else {
                 panic!("{name} and {size} aren't both read: {:?}", nodes.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>());
             };

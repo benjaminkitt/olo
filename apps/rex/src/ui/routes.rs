@@ -75,7 +75,7 @@ pub(super) async fn request(key: &str, stop: bool, permit: Permit) -> Result<ser
         panel
     });
     permit.prompt(&window)?;
-    result.await.map_err(|_| "Forward selection cancelled.".to_owned())?
+    result.await.map_err(|_| "Forward selection canceled.".to_owned())?
 }
 
 #[derive(Clone)]

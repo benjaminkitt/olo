@@ -1506,12 +1506,20 @@ mod queued_restore {
                 a.lineage.conversation_cli = None;
             })
             .unwrap();
-        show(&work, 0, "\x1b[999;1H> ");
-        assert!(start(&eng, BUILDER).ok);
-        until("fresh Pi prompt", 60, &|| state_of(&eng) == AgentState::Idle);
-        eng.hold_clock();
-        let held = hold_look(&eng);
         let (steps, events) = turn_counts(&eng);
+        assert!(start(&eng, BUILDER).ok);
+        // On a slow start the watcher sees a blank terminal before Pi
+        // draws its first prompt. No one has asked a question yet.
+        let held = next_look(&eng, hold_look(&eng));
+        assert_eq!(state_of(&eng), AgentState::Starting);
+        show(&work, 0, "\x1b[999;1H> ");
+        until("fresh Pi prompt", 60, &|| visible(&eng, ">"));
+        let held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Idle);
+        // The prompt announces Idle. Only an answer adds a step.
+        assert_eq!(turn_counts(&eng), (steps, events + 1));
+        assert!(words_told(&eng).is_empty());
+        eng.hold_clock();
         let lineage = eng.db.get_agent("site", BUILDER).unwrap().lineage;
         assert!(lineage.fresh_unconfirmed);
         let id = lineage.conversation_id.unwrap();
@@ -1521,9 +1529,12 @@ mod queued_restore {
         append(&file, serde_json::json!({"type":"message","message":{"role":"user","content":"First request."}}));
         append(&file, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"First answer."}}));
         show(&work, 1, "\x1b[999;1HFirst answer.\r\n> ");
-        until("Pi's first answer", 60, &|| visible(&eng, "First answer.") && visible(&eng, ">"));
+        until("Pi's first answer", 60, &|| {
+            let screen = eng.ptys.get("site", BUILDER).unwrap().active_bottom_text(32);
+            screen.contains("First answer.") && screen.trim_end().ends_with('>')
+        });
         let _done = next_look(&eng, next_look(&eng, held));
-        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 2));
         assert_eq!(words_told(&eng), ["First answer."]);
         assert!(!eng.db.get_agent("site", BUILDER).unwrap().lineage.fresh_unconfirmed);
     }

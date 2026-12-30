@@ -37,7 +37,7 @@ struct Pending {
 }
 
 impl Calls {
-    fn remember(&mut self, id: &str) -> bool {
+    pub(super) fn remember(&mut self, id: &str) -> bool {
         if self.pending.contains_key(id) || self.recent.iter().any(|seen| seen == id) {
             return false;
         }

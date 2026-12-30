@@ -18,7 +18,7 @@ thread on CPU alone and everything else off it, as the kept core
 more than 4 ms of waiting (a frame at 120 Hz is 8.3 ms).
 
 Only the session's processes and its own burners are touched; the
-burners end with it. Stop the session afterwards (`tsession stop`).
+burners end with it. Stop the session afterward (`tsession stop`).
 """
 
 import json

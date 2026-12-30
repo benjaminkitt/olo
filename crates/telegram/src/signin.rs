@@ -282,10 +282,10 @@ pub fn sign_out() -> Result<(), String> {
     let (Some(api), Some(store)) = (account::api()?, Store::load()?) else { return account::forget_session() };
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     rt.block_on(async {
-        let (client, _u) = connect(store, &api);
+        let (client, _u) = connect(store.clone(), &api);
         let _ = tokio::time::timeout(Duration::from_secs(10), client.sign_out()).await;
     });
-    account::forget_session()
+    store.forget()
 }
 
 #[cfg(test)]

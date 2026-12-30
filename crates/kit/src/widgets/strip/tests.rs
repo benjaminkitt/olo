@@ -1,6 +1,68 @@
 use super::*;
 
 #[test]
+fn localized_tab_and_scroll_buttons_keep_their_targets() {
+    use crate::{
+        lint::{DRAWN_GUARD, Lint, drawn},
+        widgets::ScrollView,
+    };
+    use olo_interface::{Cx, ParentElement as _, ScrollHandle, View, div};
+    struct Page(std::sync::mpsc::Sender<StripAction>, ScrollHandle);
+    impl View for Page {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let send = self.0.clone();
+            let tab = StripTab { label: "Save".into(), group: Some(0), children_count: 2, ..Default::default() };
+            let strip = TabStrip::new("tabs", vec![tab], 0).side().groups(vec![StripGroup { name: "File".into(), color: black() }]).on_action(move |action, _| send.send(*action).unwrap());
+            div().size_full().flex().child(div().w(px(240.)).child(strip)).child(div().flex_1().min_w_0().child(ScrollView::new(&self.1).horizontal(true).child(div().w(px(800.)).h(px(600.)))))
+        }
+    }
+    crate::test_language::in_language("de", || {
+        let _lint = Lint::new();
+        for (lang, new, close, down, right, bar, group, tree, edge) in [
+            ("de", "Neuer Tab", "Save schließen", "Nach unten scrollen", "Nach rechts scrollen", "Bildlaufleiste", "Gruppe File", "Untergeordnete Tabs von Save (2)", "Tabbreite"),
+            (
+                "es",
+                "Nueva pestaña",
+                "Cerrar Save",
+                "Desplazarse hacia abajo",
+                "Desplazarse a la derecha",
+                "Barra de desplazamiento",
+                "Grupo File",
+                "Pestañas secundarias de Save (2)",
+                "Ancho de las pestañas",
+            ),
+        ] {
+            crate::words::set(lang);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let window = crate::open_window(crate::WindowOptions::new("Tabs", 600., 300.), move |_| Page(tx, ScrollHandle::new()));
+            let controls = || drawn(&window, |cx| crate::agent::tree(cx).nodes);
+            let nodes = controls();
+            let hit = |name: &str| nodes.iter().find(|n| n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("missing {name} in {lang}"));
+            let click = |name: &str| {
+                let n = hit(name);
+                let at = point(px(n.x + n.width / 2.), px(n.y + n.height / 2.));
+                drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(DRAWN_GUARD).unwrap();
+            };
+            click(new);
+            assert_eq!(rx.recv_timeout(DRAWN_GUARD).unwrap(), StripAction::New);
+            click(close);
+            assert_eq!(rx.recv_timeout(DRAWN_GUARD).unwrap(), StripAction::Close(0));
+            assert!(hit(group).clickable && hit(tree).clickable);
+            assert_eq!(hit(edge).role, "Splitter");
+            let tab = nodes.iter().find(|n| n.role == "Tab").unwrap().name.as_deref().unwrap();
+            assert!(tab.starts_with("Save, ") && tab.contains("File") && !tab.contains("child tabs"), "{tab}");
+            click(down);
+            click(right);
+            let bars: Vec<_> = controls().into_iter().filter(|n| n.role == "ScrollBar").collect();
+            assert_eq!(bars.len(), 2);
+            assert!(bars.iter().all(|n| n.name.as_deref() == Some(bar) && n.value.as_deref().unwrap().parse::<f32>().unwrap() > 0.0));
+            window.close();
+        }
+    });
+}
+
+#[test]
 fn a_narrow_strip_keeps_the_active_name_and_close_inside_its_tab() {
     use olo_interface::{Cx, View};
 
@@ -21,7 +83,8 @@ fn a_narrow_strip_keeps_the_active_name_and_close_inside_its_tab() {
         crate::lint::until_drawn(&w, "busy strip scale", move |_, cx| cx.scale_factor() == scale);
         let nodes = crate::lint::nodes(&w);
         let active = nodes.iter().find(|n| n.role == "Tab" && n.selected == Some(true)).unwrap();
-        let close = nodes.iter().find(|n| n.name.as_deref() == Some("Close Run 14")).unwrap();
+        let label = crate::tr!("Close {}", "Run 14");
+        let close = nodes.iter().find(|n| n.name.as_deref() == Some(label.as_str())).unwrap();
         assert!(close.x >= active.x && close.x + close.width <= active.x + active.width, "{scale}× {active:?} {close:?}");
         let text = crate::lint::drawn(&w, crate::review::drawn_text);
         assert!(text.iter().any(|t| t.label == "Run 14"), "{scale}× active tab has no title");
@@ -89,8 +152,9 @@ fn a_crowded_strip_targets_the_original_tab_when_clicking_or_dragging() {
     };
     assert_eq!(nodes.iter().filter(|n| n.role == "Tab").count(), 2);
     let button = |at, which, down| drawn(&w, move |cx| cx.headless_button(at, which, down)).recv_timeout(DRAWN_GUARD).unwrap();
+    let close = crate::tr!("Close {}", "Run 14");
     for (name, which, expected) in
-        [("Run 13", MouseButton::Left, StripAction::Select(12)), ("Close Run 14", MouseButton::Left, StripAction::Close(13)), ("Run 13", MouseButton::Middle, StripAction::Close(12))]
+        [("Run 13", MouseButton::Left, StripAction::Select(12)), (close.as_str(), MouseButton::Left, StripAction::Close(13)), ("Run 13", MouseButton::Middle, StripAction::Close(12))]
     {
         button(at(name, 0.5), which, true);
         button(at(name, 0.5), which, false);

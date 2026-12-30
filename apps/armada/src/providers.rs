@@ -1748,7 +1748,7 @@ mod tests {
                 // its rows, and the list a row tall, its one.)
                 let nodes = &trees[0].1;
                 let left = nodes.iter().find(|n| n.role == "Splitter").map_or(0.0, |s| s.x + s.width);
-                if nodes.iter().any(|n| !n.offscreen && n.x >= left && n.role == "Button" && n.name.as_deref() == Some("Scroll Left")) {
+                if nodes.iter().any(|n| !n.offscreen && n.x >= left && n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Scroll Left"))) {
                     under.push(format!("{what}, {w} × {h}: a table with a bar across its rows"));
                 }
                 // (And the page scrolls only where it must: at the window's least size, Claude

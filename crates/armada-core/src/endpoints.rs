@@ -1028,7 +1028,10 @@ impl Endpoints {
     /// The account's own runtime screens folder (`runtime/olo-screens`) watched via the shared
     /// inotify descriptor so stopping an account screen wakes `HostSync` with zero timers.
     pub fn watch_account_screens(&self, engine: &Arc<ArmadaEngine>, runtime: &Path) {
-        if let Some(dir) = account_screens_to_watch(runtime)
+        // Watch the same registry as olo-screen on a test desktop.
+        let test =
+            std::env::var_os("OLO_TEST_SCREENS_RUNTIME").map(PathBuf::from).filter(|p| p.is_absolute() && std::env::var_os("OLO_TEST_SCREENS_RUNTIME_FOR").as_deref().map(Path::new) == Some(runtime));
+        if let Some(dir) = account_screens_to_watch(test.as_deref().unwrap_or(runtime))
             && let Some(fd) = self.watch_fd(engine)
         {
             watch_screen_entries(fd, &dir);

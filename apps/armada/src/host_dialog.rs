@@ -967,11 +967,12 @@ mod tests {
             }),
         );
         let footer_fits = |label: &str| {
+            // The dialog fits each tab after the display answers its resize.
+            olo_kit::lint::settle(&window);
             let nodes = olo_kit::lint::nodes(&window);
             let height = nodes.iter().find(|n| n.role == "Window").unwrap().height;
             assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(label) && n.y + n.height <= height), "{label} outside the window");
         };
-        ask(&window, |_, _| ());
         footer_fits("Close");
         ask(&window, |d, cx| d.message(ManageHostsMsg::Tab(1), cx));
         footer_fits("Save");

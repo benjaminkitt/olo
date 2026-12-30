@@ -347,7 +347,7 @@ fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serve
             }
             cx.notify();
         });
-        let tabs: Vec<SharedString> = ["Display Panel", "Colour"].into_iter().map(SharedString::from).collect();
+        let tabs: Vec<SharedString> = ["Display Panel", "Color"].into_iter().map(SharedString::from).collect();
         vec![TabView::new(format!("display-side-{}", o.name), tabs, tab).grows().on_select(pick).child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).children(items)).into_element()]
     } else {
         ui.collect(|ui| ui.bbox("Display Panel", |ui| panel_box(ui, &o, label_w, server, field, refresh)))
@@ -828,7 +828,7 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
             Some((name, _)) => name.to_string(),
             None => olo_kit::tr!("Narrower than sRGB ({}% of it)", format!("{:.0}", primaries.coverage(&olo_color::Primaries::SRGB) * 100.0)),
         };
-        row(ui, "Colours:", gamut);
+        row(ui, "Colors:", gamut);
         if let Some(peak) = color.peak_nits {
             let light = match color.full_nits.filter(|f| (f - peak).abs() > 1.0) {
                 Some(full) => olo_kit::tr!("{} cd/m² at most, {} over the whole screen", format!("{:.0}", peak), format!("{:.0}", full)),
@@ -845,8 +845,8 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
                 to.configure_output(&name, OutputConfig { color_mode, ..Default::default() });
             });
             let why = match mode {
-                ColorMode::Accurate => "What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.",
-                ColorMode::Vivid => "sRGB's colours stretched over the panel's: brighter and more saturated than anything was made.",
+                ColorMode::Accurate => "What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.",
+                ColorMode::Vivid => "sRGB's colors stretched over the panel's: brighter and more saturated than anything was made.",
             };
             ui.add(div().pl(px(label_w + m::TEXT_INSET)).child(StringView::new(why).dim(true).wrap(true)));
         }

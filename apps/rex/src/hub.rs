@@ -46,6 +46,7 @@ pub use olo_rex_panels::setup::host_name_from;
 #[path = "files/mod.rs"]
 pub(crate) mod files;
 
+mod agent_bridge;
 pub(crate) mod client;
 pub(crate) mod listeners;
 mod manual_marks;
@@ -343,6 +344,9 @@ pub struct BlockRuntime {
     /// the timer for the next thing either waits for, and the one that
     /// redraws a countdown each second while a question waits.
     pub watch: Watch,
+    /// A key or click between Keep It Going's message and its Return
+    /// leaves submission to the person.
+    input_epoch: u64,
     /// The mouse as its program asked for it (`mouse_report`): Ghostty's
     /// encoder, made the first time, and the button held down, reported.
     mouse: Option<olo_rex_vt::input::MouseEncoder>,
@@ -758,6 +762,7 @@ impl BlockRuntime {
             last_output: Instant::now(),
             created_at: Instant::now(),
             watch: Watch::new(Instant::now()),
+            input_epoch: 0,
             mouse: None,
             mouse_held: None,
             watch_timer: None,
@@ -1435,14 +1440,25 @@ impl BlockRuntime {
     fn turn_is_over(&self) -> bool {
         let screen = self.screen_bottom(ACTIVITY_LOOK);
         let (name, exe, args) = self.agent_program();
+        // Codex keeps a prompt visible during a turn. Its working
+        // report still applies when the clock scrolls out of view.
         which_agent(name.as_deref(), &exe, &args, &screen)
-            .is_some_and(|agent| olo_agent_screen::classify(agent, &screen) == olo_agent_screen::State::Idle && olo_agent_screen::at_prompt(agent, &screen))
+            .is_some_and(|agent| agent != crate::agent::Agent::Codex && olo_agent_screen::classify(agent, &screen) == olo_agent_screen::State::Idle && olo_agent_screen::at_prompt(agent, &screen))
     }
 
     /// The bottom of its screen, as text: where an agent's prompt, its
     /// questions and its status line are (as Terminal reads its tabs').
-    pub fn agent_screen(&self) -> String {
-        self.screen_bottom(AGENT_LOOK)
+    fn agent_screen(&self) -> (Option<crate::agent::Agent>, String) {
+        let (name, exe, args) = self.agent_program();
+        let identify = |screen: &str| which_agent(name.as_deref(), &exe, &args, screen);
+        // Keep identifying the agent from the same rows as before. A
+        // quoted banner above a chooser must not identify a new agent.
+        let mut seen = None;
+        let screen = self.terminal.active_bottom_text(AGENT_LOOK, |bottom| {
+            let agent = *seen.get_or_insert_with(|| identify(bottom));
+            !agent.is_some_and(|a| olo_agent_screen::question_above(a, bottom))
+        });
+        (seen.unwrap_or_else(|| identify(&screen)), screen)
     }
 
     /// Read the active screen even when the person is looking through history.
@@ -1595,7 +1611,7 @@ impl FocusTarget {
 
 /// Ordered terminal input operation serialized strictly FIFO per host so fast typing never reorders.
 enum HostInputOp {
-    /// A reviewed paste must follow all the keys typed before it.
+    /// A paste or an agent action runs after earlier input has reached the host.
     Otalk(std::pin::Pin<Box<dyn Future<Output = ()> + Send>>),
     /// (`seq`: its number among what was typed in that terminal, given
     /// back to the terminal's predictions when the host has answered.)
@@ -2000,15 +2016,17 @@ pub(crate) enum PaneLinkAction {
     OpenUrl,
 }
 
-/// Known host names/aliases for matching an explicit `file://HOST/…` authority
-/// Collects hostnames and unambiguous aliases valid for matching a `file://HOST/…`
-/// authority against a remote `HostRuntime`:
-/// - Actual SSH endpoint names (`target.host`, plus short DNS label if not an IP)
-///   always match this host.
-/// - Display label and key match ONLY when they do not collide with another
-///   configured host's SSH endpoint (so a host labeled `beta.example` cannot
-///   hijack `file://beta.example/…` when another host connects at `beta.example`).
+/// A remote file link can name the SSH target, its short name, or
+/// the full HostName verified for the current connection. A label
+/// or key may stand in for these unless another host uses that name.
 pub(crate) fn host_known_names_in(hosts: &HashMap<String, HostRuntime>, host_key: &str) -> Vec<String> {
+    fn connected_name(host: &HostRuntime) -> Option<&str> {
+        if host.conn_state != HostConnState::Connected || host.control.is_none() || !matches!(host.endpoint, Some(RexEndpoint::Ssh { .. })) {
+            return None;
+        }
+        let name = host.verified_ssh.as_ref()?.hostname.trim();
+        Some(name.strip_suffix('.').unwrap_or(name))
+    }
     let Some(h) = hosts.get(host_key) else { return Vec::new() };
     let mut names = Vec::new();
     let mut push = |s: &str| {
@@ -2026,6 +2044,9 @@ pub(crate) fn host_known_names_in(hosts: &HashMap<String, HostRuntime>, host_key
             push(short);
         }
     }
+    if let Some(name) = connected_name(h) {
+        push(name);
+    }
     let collides_with_other_endpoint = |candidate: &str| -> bool {
         let c = candidate.trim();
         let c = c.strip_suffix('.').unwrap_or(c);
@@ -2033,15 +2054,16 @@ pub(crate) fn host_known_names_in(hosts: &HashMap<String, HostRuntime>, host_key
             return false;
         }
         hosts.iter().any(|(k, other)| {
-            k != host_key
-                && !other.is_local
-                && matches!(&other.endpoint, Some(RexEndpoint::Ssh { target, .. }) if {
-                    let ep = target.host.trim();
-                    let ep = ep.strip_suffix('.').unwrap_or(ep);
-                    ep.eq_ignore_ascii_case(c)
-                        || (ep.parse::<std::net::IpAddr>().is_err()
-                            && ep.split_once('.').is_some_and(|(short, _)| short.eq_ignore_ascii_case(c)))
-                })
+            if k == host_key || other.is_local {
+                return false;
+            }
+            if connected_name(other).is_some_and(|name| name.eq_ignore_ascii_case(c)) {
+                return true;
+            }
+            let Some(RexEndpoint::Ssh { target, .. }) = &other.endpoint else { return false };
+            let ep = target.host.trim();
+            let ep = ep.strip_suffix('.').unwrap_or(ep);
+            ep.eq_ignore_ascii_case(c) || (ep.parse::<std::net::IpAddr>().is_err() && ep.split_once('.').is_some_and(|(short, _)| short.eq_ignore_ascii_case(c)))
         })
     };
     if !collides_with_other_endpoint(&h.label) {
@@ -2130,8 +2152,8 @@ pub(crate) fn tracker_authority(hosts: &HashMap<String, HostRuntime>, host: &Hos
 /// serves both: `local` for this computer; a host's label where that
 /// names it alone, else `id:KEY` ([`tracker_authority`]). It is this
 /// desktop's name for the host: another computer may know it by another,
-/// or not at all, which is why a reference is found by its pane's id and
-/// the host only says where to look next.
+/// or not at all. The desktop resolves the host before looking up the
+/// pane, so a block with the same ID elsewhere cannot receive a message.
 pub(crate) fn reference_authority_in(hosts: &HashMap<String, HostRuntime>, host_key: &str) -> Option<String> {
     let host = hosts.get(host_key)?;
     Some(if host.is_local { olo_kit_base::tracker::LOCAL_HOST.to_owned() } else { tracker_authority(hosts, host) })
@@ -3191,12 +3213,40 @@ fn preview_complete(bytes: &mut Vec<u8>, expected: u64, next: Result<Option<Vec<
 }
 
 /// The Rex connection and agents snapshot that supplied an Activity child row.
-pub(crate) struct ChildTabClosePin {
+pub struct ChildTabClosePin {
+    host: (u64, u64),
     control: ControlClient,
     /// Which full snapshot the row was drawn from: a row drawn from one
     /// the host has since replaced may name a window another pane holds
     /// now, so its close is refused (Astra, BUG-1 1).
     snapshot: u64,
+}
+
+impl ChildTabClosePin {
+    fn stands(&self, st: &HubState, host_key: &str) -> bool {
+        host_matches_pin_in(&st.hosts, host_key, self.host.0, self.host.1)
+            && st.agents_told.contains(host_key)
+            && st.agents_snapshot.get(host_key) == Some(&self.snapshot)
+            && !self.control.is_closed()
+            && st.hosts[host_key].control.as_ref().is_some_and(|ctrl| ctrl.same_connection(&self.control))
+    }
+}
+
+/// Ordinary host requests and requests from an Activity row have different
+/// lifetimes. A local host can reconnect without changing its screen ID.
+#[derive(Clone, Copy)]
+pub(crate) enum AgentPin<'a> {
+    Host((u64, u64)),
+    Row(&'a ChildTabClosePin),
+}
+
+impl AgentPin<'_> {
+    pub(crate) fn stands(self, st: &HubState, host_key: &str) -> bool {
+        match self {
+            Self::Host((host, conn)) => host_matches_pin_in(&st.hosts, host_key, host, conn),
+            Self::Row(row) => row.stands(st, host_key),
+        }
+    }
 }
 
 /// What a row's Force Close came to, said in the window the menu was
@@ -3205,10 +3255,12 @@ pub(crate) struct ChildTabClosePin {
 /// An unconfirmed close is said too: the window may be gone.
 fn close_said(feedback: crate::ui::Feedback, title: &str, what: &CloseChildTab) {
     let said = match what {
-        CloseChildTab::Closed => return,
+        CloseChildTab::Closed => olo_kit::words::tr("The tab closed.").to_owned(),
         CloseChildTab::Stale => olo_kit::tr!("“{}” wasn’t closed: the list changed since you opened the menu. Try again.", title),
-        CloseChildTab::Failed(why) => olo_kit::tr!("“{}” wasn’t closed: {}.", title, why.trim().trim_end_matches('.')),
-        CloseChildTab::Unconfirmed(_) => olo_kit::tr!("“{}” may have closed: Olo Rex Client couldn’t confirm it.", title),
+        CloseChildTab::NotSent => olo_kit::tr!("Olo Rex Client couldn’t ask the host to close “{}”.", title),
+        CloseChildTab::Refused => olo_kit::tr!("The host refused to close “{}”.", title),
+        CloseChildTab::StillOpen => olo_kit::tr!("“{}” is still open on the host.", title),
+        CloseChildTab::Unconfirmed => olo_kit::tr!("“{}” may have closed: Olo Rex Client couldn’t confirm it.", title),
     };
     // (The token was taken when the person chose: a newer action's
     // feedback is never cleared by a late reply; Astra, BUG-1 2.)
@@ -3223,11 +3275,116 @@ pub(crate) enum CloseChildTab {
     /// The row's snapshot is no longer the host's: what it named may be
     /// gone, and its window another pane's.
     Stale,
-    /// Rex refused the close, in its own words.
-    Failed(String),
-    /// Rex may have closed it and the answer was lost: the connection
-    /// or the protocol failed after the ask (Astra, BUG-1 5).
-    Unconfirmed(String),
+    NotSent,
+    Refused,
+    StillOpen,
+    Unconfirmed,
+}
+
+impl CloseChildTab {
+    /// A missing block does not prove the tab is gone. Ask the same
+    /// connection for the complete window list. If the session itself
+    /// is missing, check the server's list before accepting that answer.
+    async fn after_missing(ctrl: &ControlClient, session: &str, window: &str) -> Self {
+        use olo_rex_link::agents::inventory;
+        match ctrl.call_raw("session.view", Some(json!({ "session_id": session }))).await {
+            Ok(view) => match inventory::session(&view.payload, session) {
+                Ok(view) if view.windows.contains(window) => Self::StillOpen,
+                Ok(_) => Self::Closed,
+                Err(_) => Self::Unconfirmed,
+            },
+            Err(olo_rex_client::RexError::Api(error)) if matches!(error.code.as_str(), "session_not_found" | "bad_request") => {
+                if let Ok(list) = ctrl.call_raw("session.list", None).await
+                    && let Ok(ids) = inventory::sessions(&list.payload)
+                    && !ids.iter().any(|id| id == session)
+                {
+                    Self::Closed
+                } else {
+                    Self::Unconfirmed
+                }
+            }
+            _ => Self::Unconfirmed,
+        }
+    }
+}
+
+/// One menu choice can stop a whole tree or a succession of children.
+/// Count only what the service confirmed, including programs that
+/// continued after their tab disappeared.
+#[derive(Default)]
+struct StopReport {
+    closed: usize,
+    missing: bool,
+    refused: bool,
+    running: bool,
+    unknown: bool,
+    stale: bool,
+}
+
+impl StopReport {
+    fn record(&mut self, answer: &bridge::BridgeResponse) {
+        let Some(data) = answer.data.as_ref() else {
+            self.unknown = true;
+            return;
+        };
+        if data["unreached"] == true {
+            self.unknown = true;
+            return;
+        }
+        if !answer.ok
+            && data["code"] == 1
+            && (data["reason"] == "missing_record" || (data.get("reason").is_none() && answer.stderr.as_deref() == Some("olo agent stop: the window is no longer available in this session\n")))
+        {
+            self.missing = true;
+            return;
+        }
+        let Some(stopped) = data["stopped"].as_array() else {
+            self.unknown |= answer.ok;
+            self.refused |= !answer.ok;
+            return;
+        };
+        if !stopped.iter().all(|id| id.as_str().is_some_and(|s| !s.is_empty())) {
+            self.unknown = true;
+            return;
+        }
+        self.closed += stopped.len();
+        let failed = data.get("failed").and_then(Value::as_array);
+        self.refused |= !answer.ok || failed.is_some_and(|items| !items.is_empty());
+        self.unknown |= failed.is_none() && data.get("failed").is_some();
+        match (data["ended"].as_bool(), data["programs"].as_array()) {
+            (Some(ended), Some(programs)) if programs.iter().all(|p| p["ended"].is_boolean()) => {
+                self.running |= !ended || programs.iter().any(|p| p["ended"] == false);
+            }
+            _ => self.unknown = true,
+        }
+    }
+
+    fn message(&self, row_still_there: bool) -> &'static str {
+        let key = if self.closed > 0 && (self.unknown || self.stale) {
+            "Some tabs closed. Olo Rex Client couldn’t confirm the rest."
+        } else if self.closed > 0 && (self.refused || self.missing) {
+            "Some tabs closed. Others stayed open."
+        } else if self.unknown {
+            "Olo Rex Client couldn’t confirm which tabs closed."
+        } else if self.stale {
+            "The list changed. Open the menu again."
+        } else if self.refused {
+            "The host refused the stop request."
+        } else if self.missing && row_still_there {
+            "The host has no record of this tab. You can still choose “Force Close Tab”."
+        } else if self.missing {
+            "This tab is no longer available."
+        } else if self.closed == 0 {
+            "Olo Rex Client couldn’t confirm which tabs closed."
+        } else if self.running {
+            "A program from a closed tab is still running."
+        } else if self.closed == 1 {
+            "The tab closed."
+        } else {
+            "The tabs closed."
+        };
+        olo_kit::words::tr(key)
+    }
 }
 
 struct DividerDrag {
@@ -3289,6 +3446,8 @@ pub struct HubState {
     /// Hosts with a fresh follower generation awaiting its first `Frame::Snapshot`
     /// (bounded by `NEW_PANE_OWNERSHIP_GRACE`).
     agents_snapshot_pending: HashMap<String, Instant>,
+    /// Keep the loss visible through retries until a full list arrives.
+    agents_unavailable: HashSet<String>,
     /// Latest live state reported by the host's agents follower per `(host_key, agent_id)`.
     agent_states: HashMap<(String, String), olo_rex_link::agents::SubagentLiveState>,
     /// Controlling Rex pane for each desktop Agent Screen (from `NAME.owner.json`
@@ -3602,11 +3761,28 @@ impl HubState {
         }
     }
 
+    pub(crate) fn agent_list_status(&self, host: &str) -> Option<&'static str> {
+        let h = self.hosts.get(host)?;
+        if !h.is_local && (!self.settings.host_helper || self.settings.helper_hosts.get(host).is_some_and(|state| state == "off")) {
+            return Some("The host helper is turned off.");
+        }
+        if self.agents_told.contains(host) || !self.agents_follow_gen.contains_key(host) {
+            return None;
+        }
+        Some(if self.agents_snapshot.contains_key(host) {
+            "The agent list is out of date."
+        } else if self.agents_unavailable.contains(host) || !self.agents_snapshot_pending.contains_key(host) {
+            "The agent list is unavailable."
+        } else {
+            "Checking the agent list…"
+        })
+    }
+
     pub(crate) fn child_tab_close_pin(&self, host_key: &str) -> Option<Arc<ChildTabClosePin>> {
         if !self.agents_told.contains(host_key) {
             return None;
         }
-        Some(Arc::new(ChildTabClosePin { control: self.hosts.get(host_key)?.control.clone()?, snapshot: *self.agents_snapshot.get(host_key)? }))
+        Some(Arc::new(ChildTabClosePin { host: host_live_pin_in(&self.hosts, host_key)?, control: self.hosts.get(host_key)?.control.clone()?, snapshot: *self.agents_snapshot.get(host_key)? }))
     }
 
     fn now(&self) -> Instant {
@@ -3751,6 +3927,7 @@ impl HubState {
             agents_follow_gen: HashMap::new(),
             agents_snapshot: HashMap::new(),
             agents_snapshot_pending: HashMap::new(),
+            agents_unavailable: HashSet::new(),
             agent_states: HashMap::new(),
             desktop_screen_owners: HashMap::new(),
             desktop_owner_revision: 0,
@@ -4170,6 +4347,9 @@ struct RexHubInner {
     /// ([`RexHubInner::spawn_block_data_stream`]): each one's is higher
     /// than any before it ([`StreamLeft::task`]).
     stream_gen: std::sync::atomic::AtomicU64,
+    /// A network change wakes the terminal readers, including those on
+    /// a different connection from the host's control channel.
+    stream_network: tokio::sync::watch::Sender<()>,
     /// The host and session each workspace window shows, as chosen
     /// there: kept while its host is disconnected (the window then shows
     /// none), for the order a connection made again attaches in.
@@ -4224,6 +4404,14 @@ struct AgentWatcher {
     target: olo_rex_client::SshTarget,
     pool: Arc<olo_rex_client::SshSessionPool>,
     cancel: tokio::sync::watch::Sender<bool>,
+}
+
+/// A Passwords unlock or restart lets Rex check again. A network
+/// change can still wake this attempt if the system refused the watch.
+#[derive(Default)]
+struct AgentLoginWait {
+    changed: Arc<tokio::sync::Notify>,
+    _watch: Option<olo_kit::watch::Watch>,
 }
 
 /// How long to wait before trying a host again after `attempt` failures:
@@ -4862,7 +5050,7 @@ pub struct Transfer {
 
 pub use olo_rex_term::mouse::{Wheel, arrows, wheel_goes};
 
-/// How many of a pane's bottom rows Keep It Going and Auto Approve read.
+/// How many rows to read before checking for a longer question.
 const AGENT_LOOK: u16 = 30;
 /// How many of them what its agent is doing is read from.
 const ACTIVITY_LOOK: u16 = 16;
@@ -5277,6 +5465,7 @@ impl RexHub {
             notify: notify.clone(),
             spares: Mutex::new(HashMap::new()),
             stream_gen: std::sync::atomic::AtomicU64::new(0),
+            stream_network: tokio::sync::watch::channel(()).0,
             streams_left: Mutex::new(HashMap::new()),
             listeners: Mutex::new(HashMap::new()),
             shown_sessions: Mutex::new(HashMap::new()),
@@ -5502,6 +5691,7 @@ impl RexHub {
             agents_follow_gen: HashMap::new(),
             agents_snapshot: HashMap::new(),
             agents_snapshot_pending: HashMap::new(),
+            agents_unavailable: HashSet::new(),
             agent_states: HashMap::new(),
             desktop_screen_owners: HashMap::new(),
             desktop_owner_revision: 0,
@@ -5687,6 +5877,7 @@ impl RexHub {
             notify: notify.clone(),
             spares: Mutex::new(HashMap::new()),
             stream_gen: std::sync::atomic::AtomicU64::new(0),
+            stream_network: tokio::sync::watch::channel(()).0,
             streams_left: Mutex::new(HashMap::new()),
             listeners: Mutex::new(HashMap::new()),
             shown_sessions: Mutex::new(HashMap::new()),
@@ -5802,6 +5993,7 @@ impl RexHub {
                 for ctrl in to_ask {
                     ctrl.probe();
                 }
+                h.inner.stream_network.send_replace(());
                 // Probe any SSH session keeping a forwarded agent alive so a
                 // route switch that QUIC survives still detects a dead TCP SSH
                 // channel within 5 s and re-forwards automatically.
@@ -7290,9 +7482,8 @@ impl RexHub {
         }
     }
 
-    pub fn create_window(&self, host_key: &str, session_id: &str, cwd: Option<String>, feedback: Option<Feedback>, on_created: Option<Box<dyn FnOnce() + Send>>) {
-        let callback = on_created.map(|f| Box::new(move |_: Option<String>| f()) as Box<dyn FnOnce(Option<String>) + Send>);
-        self.queue_window(host_key, session_id, cwd, feedback, callback, None);
+    pub fn create_window(&self, host_key: &str, session_id: &str, cwd: Option<String>, feedback: Option<Feedback>, on_created: Option<Box<dyn FnOnce(Option<String>) + Send>>) {
+        self.queue_window(host_key, session_id, cwd, feedback, on_created, None);
     }
 
     pub(crate) fn new_workspace_tab(&self, host: &str, view: &SessionView) -> impl Future<Output = Result<String, String>> + Send + 'static + use<> {
@@ -7441,15 +7632,14 @@ impl RexHub {
         let (hk, sid, wid) = (host_key.to_owned(), session_id.to_owned(), window_id.to_owned());
         let (inner, closing) = (self.inner.clone(), self.inner.clone());
         let st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
-        let stands = st.agents_told.contains(&hk)
-            && st.agents_snapshot.get(&hk) == Some(&pin.snapshot)
-            && st.hosts.get(&hk).is_some_and(|host| host.control.as_ref().is_some_and(|ctrl| ctrl.same_connection(&pin.control)));
+        let stands = pin.stands(&st, &hk);
         let endpoint = st.hosts.get(&hk).and_then(|host| host.endpoint.clone());
         // (The request is enqueued on the pinned connection while the lock
         // that said the row still stands is held: a replacement snapshot
         // can't slip between the check and the ask. Its answer is awaited
         // outside the lock.)
-        let ask = if stands { pin.control.send_raw("session.close_window", Some(json!({ "session_id": sid, "window_id": wid }))).map_err(|e| e.to_string()) } else { Err(String::new()) };
+        let ask =
+            if stands { pin.control.send_raw("session.close_window", Some(json!({ "session_id": sid, "window_id": wid }))).map_err(|_| CloseChildTab::NotSent) } else { Err(CloseChildTab::Stale) };
         let task = match ask {
             Ok(reply) => {
                 let ctrl = pin.control.clone();
@@ -7467,30 +7657,17 @@ impl RexHub {
                             }
                             CloseChildTab::Closed
                         }
-                        // (A refusal in Rex's own words, falling back to its
-                        // code where it gave no words; anything else is an
-                        // answer lost on the way, and the window may be
-                        // gone: Astra, BUG-1 5 and 8.)
-                        Err(olo_rex_client::RexError::Api(e)) => {
-                            let why = if e.message.trim().is_empty() { e.code.clone() } else { e.message.clone() };
-                            CloseChildTab::Failed(why)
+                        Err(olo_rex_client::RexError::Api(error)) if matches!(error.code.as_str(), "not_found" | "window_not_found" | "session_not_found" | "block_not_found") => {
+                            CloseChildTab::after_missing(&ctrl, &sid, &wid).await
                         }
-                        Err(e) => {
-                            tracing::warn!("Closing a child tab: the answer was lost: {e}");
-                            CloseChildTab::Unconfirmed(e.to_string())
-                        }
+                        Err(olo_rex_client::RexError::Api(_)) => CloseChildTab::Refused,
+                        Err(_) => CloseChildTab::Unconfirmed,
                     };
                     close_said(feedback, &title, &what);
                     what
                 })
             }
-            Err(why) if !why.is_empty() => self.rt.spawn(async move {
-                let what = CloseChildTab::Failed(why);
-                close_said(feedback, &title, &what);
-                what
-            }),
-            _ => self.rt.spawn(async move {
-                let what = CloseChildTab::Stale;
+            Err(what) => self.rt.spawn(async move {
                 close_said(feedback, &title, &what);
                 what
             }),
@@ -7505,88 +7682,80 @@ impl RexHub {
     /// (Astra, BUG-1 8).
     pub(crate) fn child_tab_close_pin_stands(&self, host_key: &str, pin: &ChildTabClosePin) -> bool {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.agents_told.contains(host_key)
-            && st.agents_snapshot.get(host_key) == Some(&pin.snapshot)
-            && st.hosts.get(host_key).is_some_and(|host| host.control.as_ref().is_some_and(|ctrl| ctrl.same_connection(&pin.control)))
+        pin.stands(&st, host_key)
     }
 
-    /// Verify that `host_key` currently matches a live pinned `(host_instance_id, conn_id)` (Astra #1).
-    pub(crate) fn host_matches_pin(&self, host_key: &str, host_instance_id: u64, conn_id: u64) -> bool {
-        self.inner.host_matches_pin(host_key, host_instance_id, conn_id)
-    }
-
-    /// Capture the live `(host_instance_id, screens_conn_id)` pin for `host_key`
-    /// when rendering a row or building a context menu (Astra #1). Returns `None`
-    /// for missing hosts or disconnected remote hosts (`screens_conn_id == 0`).
-    pub(crate) fn host_live_pin(&self, host_key: &str) -> Option<(u64, u64)> {
-        self.inner.host_live_pin(host_key)
-    }
-
-    /// Gracefully stops and closes a native subagent child tab (and optionally its
-    /// entire descendant subtree bottom-up when `tree` is true).
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn stop_subagent(&self, host_key: &str, session_id: &str, window_id: &str, force: bool, tree: bool) {
-        self.stop_subagent_pinned(host_key, None, session_id, window_id, force, tree);
+        let pin = self.state.lock().unwrap_or_else(|e| e.into_inner()).child_tab_close_pin(host_key);
+        if let Some(pin) = pin {
+            self.stop_subagent_pinned(host_key, pin, session_id, window_id, force, tree, crate::ui::Feedback::for_manage());
+        }
     }
 
-    /// Like [`Self::stop_subagent`], pinning `(host_instance_id, screens_conn_id)`
-    /// captured when a confirmation dialog opened so a host replacement or
-    /// reconnect cannot route the stop to a different server (Astra #5).
-    pub fn stop_subagent_pinned(&self, host_key: &str, pin: Option<(u64, u64)>, session_id: &str, window_id: &str, force: bool, tree: bool) {
-        // Older services see no CLI selector and refuse the request.
-        let args = json!({ "exact_window": window_id, "force": force, "tree": tree, "json": true });
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn stop_subagent_pinned(
+        &self,
+        host_key: &str,
+        pin: Arc<ChildTabClosePin>,
+        session_id: &str,
+        window_id: &str,
+        force: bool,
+        tree: bool,
+        feedback: crate::ui::Feedback,
+    ) -> tokio::task::JoinHandle<&'static str> {
+        self.stop_children(host_key, pin, session_id, vec![window_id.to_owned()], (force, tree), feedback)
+    }
+
+    /// Wait for each answer before stopping the next child. A minder
+    /// stopped before its workers would hand them back to their parent.
+    pub(crate) fn stop_subagents_in_order_pinned(
+        &self,
+        host_key: &str,
+        pin: Arc<ChildTabClosePin>,
+        session_id: &str,
+        window_ids: Vec<String>,
+        feedback: crate::ui::Feedback,
+    ) -> tokio::task::JoinHandle<&'static str> {
+        self.stop_children(host_key, pin, session_id, window_ids, (false, true), feedback)
+    }
+
+    fn stop_children(
+        &self,
+        host_key: &str,
+        pin: Arc<ChildTabClosePin>,
+        session_id: &str,
+        window_ids: Vec<String>,
+        (force, tree): (bool, bool),
+        feedback: crate::ui::Feedback,
+    ) -> tokio::task::JoinHandle<&'static str> {
         let (inner, hk, sid) = (self.inner.clone(), host_key.to_owned(), session_id.to_owned());
         self.rt.spawn(async move {
-            if let Some((want_inst, want_conn)) = pin
-                && !inner.host_matches_pin(&hk, want_inst, want_conn)
-            {
-                tracing::warn!("Refusing stale subagent stop on {hk}: host instance or connection changed");
-                return;
-            }
-            let answer = inner.ask_agents_pinned(&hk, pin, "stop", Some(args), Some(sid), None, None).await;
-            if !answer.ok {
-                tracing::warn!("Stopping a child tab on {hk}: {}", answer.stderr.unwrap_or_default().trim());
-            }
-        });
-    }
-
-    /// Stops several child tabs one after the other, in the order given,
-    /// each with what is under it: a stop is answered before the next is
-    /// asked. Asked each by itself (as `stop_subagent` asks), they went
-    /// on side by side: a minder's stop overtook its agents', and the
-    /// service, which never stops a minder's agents with it, put each
-    /// back under the tab and told the tab's own agent "its minder
-    /// ended: what it asks comes to you again", of agents about to end
-    /// (a code review, 2026-11-27).
-    #[allow(dead_code)]
-    pub fn stop_subagents_in_order(&self, host_key: &str, session_id: &str, window_ids: Vec<String>) {
-        self.stop_subagents_in_order_pinned(host_key, None, session_id, window_ids);
-    }
-
-    /// Like [`Self::stop_subagents_in_order`], pinning `(host_instance_id, conn_id)`
-    /// before EVERY dispatch and abandoning remaining stops if either changes
-    /// mid-sequence (Astra #5).
-    pub fn stop_subagents_in_order_pinned(&self, host_key: &str, pin: Option<(u64, u64)>, session_id: &str, window_ids: Vec<String>) {
-        let (inner, hk, sid) = (self.inner.clone(), host_key.to_owned(), session_id.to_owned());
-        self.rt.spawn(async move {
-            for window_id in window_ids {
-                if let Some((want_inst, want_conn)) = pin
-                    && !inner.host_matches_pin(&hk, want_inst, want_conn)
-                {
-                    tracing::warn!("Aborting remaining subagent stops on {hk}: host instance or connection changed");
+            let mut result = StopReport::default();
+            for window_id in &window_ids {
+                if !pin.stands(&inner.state.lock().unwrap_or_else(|e| e.into_inner()), &hk) {
+                    result.stale = true;
                     break;
                 }
-                let args = json!({ "exact_window": window_id, "tree": true, "json": true });
-                let answer = inner.ask_agents_pinned(&hk, pin, "stop", Some(args), Some(sid.clone()), None, None).await;
-                if !answer.ok {
-                    tracing::warn!("Stopping a child tab on {hk}: {}", answer.stderr.unwrap_or_default().trim());
-                }
+                // Older services see no CLI selector and refuse the request.
+                let args = json!({ "exact_window": window_id, "force": force, "tree": tree, "json": true });
+                let answer = inner.ask_agents_on(&hk, Some(AgentPin::Row(&pin)), "stop", Some(args), Some(sid.clone()), None, None).await;
+                result.record(&answer);
             }
-        });
+            let row_still_there = if result.missing && window_ids.len() == 1 {
+                let st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                pin.stands(&st, &hk) && st.subagents.by_window(&hk, &sid, &window_ids[0]).is_some_and(|e| e.exited_at.is_none())
+            } else {
+                false
+            };
+            let said = result.message(row_still_there);
+            feedback.say(said);
+            said
+        })
     }
 
     /// The tabs of the agents a minder minds now, then the minder's own:
-    /// the order to stop them in ([`Self::stop_subagents_in_order`]).
+    /// the order to stop them in ([`Self::stop_subagents_in_order_pinned`]).
     /// By who minds each (`minded_by`), read when asked: never by where
     /// rows stand in a list, which a filter thins (another minder's
     /// agent stood under this one's row with its own minder filtered
@@ -7969,7 +8138,7 @@ impl RexHub {
     /// with the mark seen on Yes, so a click or an arrow that moves the
     /// mark is no danger: it waits while the mark is elsewhere.
     pub fn send_pointer(&self, key: &BlockKey, data: Vec<u8>) {
-        self.write(key, data, None);
+        self.write(key, data, None, false);
     }
 
     /// The same for a button pressed or let go, which a chooser may
@@ -7987,10 +8156,9 @@ impl RexHub {
         if in_front {
             self.typed(key);
         } else {
-            let _in = self.rt.enter();
-            self.inner.agent_touched(key);
+            self.defer_approval(key);
         }
-        self.write(key, data, None);
+        self.write(key, data, None, false);
     }
 
     /// Whether a pane is the one typed into, in the tab in front of its
@@ -8206,8 +8374,14 @@ impl RexHub {
     }
 
     pub fn write_input(&self, key: &BlockKey, data: Vec<u8>, connection: Option<&ControlClient>) {
-        self.typed(key);
-        self.write(key, data, connection);
+        self.write(key, data, connection, true);
+    }
+
+    /// Give the screen time to reflect a program's paste or a focus
+    /// click without marking the question as answered by the person.
+    pub(crate) fn defer_approval(&self, key: &BlockKey) {
+        let _in = self.rt.enter();
+        self.inner.agent_touched(key);
     }
 
     /// Typed by the person in a pane (a key, text, a paste): a question
@@ -8217,8 +8391,13 @@ impl RexHub {
         self.inner.agent_typed(key);
     }
 
-    fn write(&self, key: &BlockKey, data: Vec<u8>, connection: Option<&ControlClient>) {
+    fn write(&self, key: &BlockKey, data: Vec<u8>, connection: Option<&ControlClient>, typed: bool) {
         if let Some(tx) = self.writer_for_key(key, connection) {
+            // A late clipboard reply for a dropped connection has no
+            // effect on a question shown by its replacement.
+            if typed {
+                self.typed(key);
+            }
             let seq = self.input_typed(key, &data);
             let text = String::from_utf8_lossy(&data).into_owned();
             let _ = tx.send(HostInputOp::Write { session_id: key.session_id.clone(), block_id: key.block_id.clone(), text, seq });
@@ -8257,15 +8436,15 @@ impl RexHub {
         predict_wake(self.rt.handle(), &self.state, block, held, key, &self.notify, at);
     }
 
-    pub fn send_rex_key(&self, key: &BlockKey, event: RexKeyEvent) {
+    pub fn send_rex_key(&self, key: &BlockKey, event: RexKeyEvent, connection: Option<&ControlClient>) {
         // (A key is typed whichever way it goes: these, the keys the
         // server encodes (all of a program's that asked for the kitty
         // protocol's, Escape among them, and every key with Control or
         // Alt), left a question counting down under the person's own
         // key until 2026-11-27: Escape pressed at a question, and
         // Return was still pressed for it four seconds later.)
-        self.typed(key);
-        if let Some(tx) = self.writer_for_key(key, None) {
+        if let Some(tx) = self.writer_for_key(key, connection) {
+            self.typed(key);
             // (A key the host's own bindings are asked about: not one to predict.)
             let seq = self.input_typed(key, &[0x1b]);
             let _ = tx.send(HostInputOp::Key { session_id: key.session_id.clone(), block_id: key.block_id.clone(), event, seq });
@@ -8563,23 +8742,16 @@ impl RexHub {
         });
     }
 
-    /// Reveal an already-decoded absolute path from a remote `file:` URI in
-    /// Tracker using the host's immutable `id:KEY` authority (immune to host
-    /// label renames during IPC) without trimming trailing spaces.
-    fn reveal_remote_abs_path_in_tracker(&self, host_key: &str, abs_path: String, feedback: Feedback) {
+    /// Keep the source connection until Tracker has listed the folder.
+    fn reveal_remote_abs_path_in_tracker(&self, host: Result<String, &'static str>, abs_path: String, feedback: Feedback) {
         let Some(canon) = crate::links::canonical_remote_abs_for_rex(&abs_path) else {
             feedback.problem("Couldn’t open in Tracker.", format!("“{abs_path}” can’t be opened remotely via Tracker."));
             return;
         };
-        let reason = {
-            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            (!crate::files_sock::tracker_reaches(&st, host_key)).then(|| tracker_unreachable_reason(&st, host_key))
+        let target = match host {
+            Ok(host) => olo_kit_base::tracker::RexPath::new(host, &canon).to_uri(),
+            Err(why) => return feedback.problem("Couldn’t open in Tracker.", why),
         };
-        if let Some(why) = reason {
-            feedback.problem("Couldn’t open in Tracker.", why);
-            return;
-        }
-        let target = olo_kit_base::tracker::RexPath::new(format!("{KEY_AUTHORITY}{host_key}"), &canon).to_uri();
         self.rt.spawn_blocking(move || {
             if let Err(e) = olo_kit_base::tracker::open_uri(&target) {
                 feedback.problem("Couldn’t open in Tracker.", e);
@@ -8800,13 +8972,17 @@ impl RexHub {
             }
             return;
         }
-        let (is_local, policy, known_names) = {
+        let (is_local, policy, known_names, reveal) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let h = st.hosts.get(&key.host_key);
             let is_local = h.is_some_and(|h| h.is_local);
             let policy = st.settings.policy_for_host(&key.host_key, is_local);
             let known_names = host_known_names_in(&st.hosts, &key.host_key);
-            (is_local, policy, known_names)
+            let reveal = h
+                .filter(|_| !is_local && crate::links::is_file_url(&url) && crate::files_sock::tracker_reaches(&st, &key.host_key))
+                .and_then(crate::files_sock::reveal_host)
+                .ok_or_else(|| tracker_unreachable_reason(&st, &key.host_key));
+            (is_local, policy, known_names, reveal)
         };
         let name_refs: Vec<&str> = known_names.iter().map(String::as_str).collect();
         match classify_pane_link(is_local, &name_refs, &url) {
@@ -8827,7 +9003,7 @@ impl RexHub {
                 return;
             }
             PaneLinkAction::RevealRemoteAbsPath(path) => {
-                self.reveal_remote_abs_path_in_tracker(&key.host_key, path, feedback);
+                self.reveal_remote_abs_path_in_tracker(reveal, path, feedback);
                 return;
             }
             PaneLinkAction::Invalid(why) => {
@@ -10020,20 +10196,29 @@ impl RexHubInner {
         self.agent_still_wanted_locked(&st, host_key, gen_id, host_inst_id, given_for)
     }
 
-    /// True if `target`'s SSH authentication would use Olo Passwords' agent
-    /// socket (including via symlink alias) and Passwords is currently locked
-    /// (checked via a non-waiting query so unattended recovery never pops up
-    /// the Passwords unlock UI).
-    async fn ssh_auth_passwords_locked(target: &olo_rex_client::SshTarget) -> bool {
-        let Some(sock) = olo_rex_client::ssh::resolve_agent_socket(target.agent_socket.as_deref()) else {
-            return false;
-        };
-        let olo_sock = olo_xdg::ssh_agent_socket();
-        let same_sock = sock == olo_sock || std::fs::canonicalize(&sock).ok().zip(std::fs::canonicalize(&olo_sock).ok()).is_some_and(|(a, b)| a == b);
-        if !same_sock {
-            return false;
-        }
-        tokio::task::spawn_blocking(|| matches!(olo_keychain::call(&olo_keychain::Request::Logins { url: String::new() }), Ok(olo_keychain::Response::Locked))).await.unwrap_or(false)
+    /// Only a confirmed open vault permits a fresh unattended login
+    /// through Passwords. A custom agent has its own policy.
+    async fn agent_login_wait(target: &olo_rex_client::SshTarget) -> Option<AgentLoginWait> {
+        let agent = target.agent_socket.clone();
+        tokio::task::spawn_blocking(move || {
+            let sock = olo_rex_client::ssh::resolve_agent_socket(agent.as_deref())?;
+            let olo_sock = olo_xdg::ssh_agent_socket();
+            if sock != olo_sock && !std::fs::canonicalize(&sock).ok().zip(std::fs::canonicalize(&olo_sock).ok()).is_some_and(|(a, b)| a == b) {
+                return None;
+            }
+            // Subscribe before asking. If Passwords unlocks while its
+            // reply is in flight, notify_one keeps that wakeup for us.
+            let changed = Arc::new(tokio::sync::Notify::new());
+            let wake = changed.clone();
+            let watch = olo_kit::watch::watch([olo_keychain::unlock_path(), olo_keychain::socket_path()], move |_| wake.notify_one());
+            let answer = olo_keychain::call(&olo_keychain::Request::Logins { url: String::new() });
+            if matches!(answer, Ok(olo_keychain::Response::Logins { .. })) {
+                return None;
+            }
+            Some(AgentLoginWait { changed, _watch: watch })
+        })
+        .await
+        .unwrap_or_else(|_| Some(AgentLoginWait::default()))
     }
 
     /// Give this host Passwords' SSH agent if Preferences ▸ Rex allows it:
@@ -10206,22 +10391,28 @@ impl RexHubInner {
                 }
                 let askpass_now = attempt_askpass.take();
                 let silent_retry = askpass_now.is_none();
-                // On unattended retries when Passwords is locked, forbid fresh
-                // SSH logins (`allow_fresh_login = false`) so an already-live
-                // primary can still be reused, while any path that would dial a
-                // new login and wake Passwords' unlock UI fails cleanly with
-                // `SshRefused` and clears the stale socket path.
-                let passwords_locked = silent_retry && Self::ssh_auth_passwords_locked(&target).await;
-                if passwords_locked && !pool.has_live_session(&target) {
-                    tracing::info!("Rex: suspending unattended SSH agent recovery for {host_key} while Passwords is locked");
-                    clear_sock_if_owner(&hub);
-                    return;
-                }
+                net_rx.borrow_and_update();
+                let wait = if silent_retry { Self::agent_login_wait(&target).await } else { None };
                 let forwarded = tokio::select! {
                     biased;
                     _ = cancel_rx.wait_for(|&c| c) => return,
-                    res = pool.forward_agent_watched_opts(&target, askpass_now, !passwords_locked) => res,
+                    res = pool.forward_agent_watched_opts(&target, askpass_now, wait.is_none()) => res,
                 };
+                // A live session can still take a channel while locked.
+                // If it closed or filled up, the pool refused a fresh
+                // login. Wait here, then check the grant and lock again.
+                if let Some(wait) = wait
+                    && matches!(&forwarded, Err(olo_rex_client::RexError::SshRefused(_)))
+                {
+                    clear_sock_if_owner(&hub);
+                    tokio::select! {
+                        biased;
+                        _ = cancel_rx.wait_for(|&c| c) => return,
+                        _ = wait.changed.notified() => {}
+                        Ok(()) = net_rx.changed() => {}
+                    }
+                    continue;
+                }
                 match forwarded {
                     Ok((path, ended_rx)) => {
                         let opened_at = Instant::now();
@@ -10569,10 +10760,9 @@ impl RexHubInner {
         let Some(br) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(bk).cloned() else { return };
         let changed = {
             let mut g = br.lock().unwrap_or_else(|e| e.into_inner());
-            let screen = g.agent_screen();
-            let (name, exe, args) = g.agent_program();
-            let agent = which_agent(name.as_deref(), &exe, &args, &screen);
+            let (agent, screen) = g.agent_screen();
             if agent != g.watch.agent {
+                let (name, exe, args) = g.agent_program();
                 tracing::info!(pane = bk.block_id, ?name, exe, ?args, agent = agent.map(|a| a.name()), "agent in the pane");
             }
             let changed = g.watch.looked(agent, &screen, &help, auto_approve_after(), Instant::now());
@@ -10815,7 +11005,12 @@ impl RexHubInner {
         if let Some(at) = g.watch.next(help, &going()) {
             let (inner, key) = (self.clone(), bk.clone());
             let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
-            g.watch_timer = Some(at_its_time(&rt, at, async move { inner.agent_due(&key).await }));
+            let (pane, owner, pid) = (Arc::downgrade(br), g.frame.owner, g.agent_pid());
+            g.watch_timer = Some(at_its_time(&rt, at, async move {
+                if let Some(br) = pane.upgrade() {
+                    inner.agent_due(&key, &br, owner, pid);
+                }
+            }));
         }
         if g.watch.counting(Instant::now()).is_some() && g.watch_ticker.is_none() {
             let (notify, block) = (self.notify.clone(), br.clone());
@@ -10838,26 +11033,57 @@ impl RexHubInner {
         }
     }
 
-    /// A pane's timer went: what is due, read from its screen as it is
-    /// now, sent as the person would type it (Keep It Going's message,
-    /// then its Return a moment after: all at once, a program may take
-    /// it as pasted text, the Return a new line in it).
-    async fn agent_due(self: &Arc<Self>, bk: &BlockKey) {
-        let help = help_of(bk);
-        let (br, ctrl) = {
+    /// Read the question at the front of the same queue that delivers
+    /// clicks and keys. Until then a click can still stop the countdown.
+    fn agent_due(self: &Arc<Self>, bk: &BlockKey, br: &Arc<Mutex<BlockRuntime>>, owner: u64, pid: Option<u32>) {
+        let (ctrl, tx) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            (st.blocks.get(bk).cloned(), st.hosts.get(&bk.host_key).and_then(|h| h.control.clone()))
+            let Some(host) = st.hosts.get(&bk.host_key) else { return };
+            let (Some(ctrl), Some(tx)) = (&host.control, &host.input_tx) else { return };
+            (ctrl.clone(), tx.clone())
         };
-        let Some(br) = br else { return };
+        let (inner, bk, br) = (Arc::downgrade(self), bk.clone(), br.clone());
+        let _ = tx.send(HostInputOp::Otalk(Box::pin(async move {
+            if let Some(inner) = inner.upgrade() {
+                inner.agent_send(&bk, &br, &ctrl, owner, pid).await;
+            }
+        })));
+    }
+
+    fn same_input_target(&self, bk: &BlockKey, br: &Arc<Mutex<BlockRuntime>>, ctrl: &ControlClient) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.blocks.get(bk).is_some_and(|live| Arc::ptr_eq(live, br)) && st.hosts.get(&bk.host_key).and_then(|h| h.control.as_ref()).is_some_and(|live| live.same_connection(ctrl))
+    }
+
+    async fn agent_send(self: &Arc<Self>, bk: &BlockKey, br: &Arc<Mutex<BlockRuntime>>, ctrl: &ControlClient, owner: u64, pid: Option<u32>) {
+        if !self.same_input_target(bk, br, ctrl) {
+            return;
+        }
+        let help = help_of(bk);
         let todo = {
             let mut g = br.lock().unwrap_or_else(|e| e.into_inner());
-            g.watch_timer = None;
-            let screen = g.agent_screen();
+            if !g.input_ready || !g.data_connected || g.frame.owner != owner || g.agent_pid() != pid || g.has_ended() {
+                return;
+            }
             let question = g.watch.pending.as_ref().map(|p| p.question.clone());
-            g.watch.due(&help, &screen, &going(), Instant::now()).map(|todo| (todo, question))
+            let Some(agent) = g.watch.agent else { return };
+            let (due, screen) = if help.keep_going && agent == crate::agent::Agent::Claude {
+                // The feedback draft keys can be above the last 30 rows.
+                let (screen, unfaint) = g.terminal.active_bottom_text_unfaint(u16::MAX);
+                (g.watch.due_drawn(&help, &screen, &unfaint, &going(), Instant::now()), screen)
+            } else {
+                let screen = if help.keep_going { g.screen_bottom(u16::MAX) } else { g.agent_screen().1 };
+                (g.watch.due(&help, &screen, &going(), Instant::now()), screen)
+            };
+            due.map(|todo| {
+                let now = Instant::now();
+                let (seq, _) = g.predict.typed(&[0x1b], None, now);
+                g.predict.went(seq, now);
+                g.predict.answered(seq, now);
+                (todo, question, g.input_epoch, agent, screen)
+            })
         };
-        if let (Some((todo, question)), Some(ctrl)) = (todo, ctrl) {
-            self.input_by_itself(bk);
+        if let Some((todo, question, epoch, agent, before)) = todo {
             match todo {
                 Do::Return => {
                     tracing::info!(pane = bk.block_id, question = question.unwrap_or_default(), "auto approve: answered Yes");
@@ -10865,35 +11091,69 @@ impl RexHubInner {
                 }
                 Do::Down(answers) => {
                     tracing::info!(pane = bk.block_id, question = question.unwrap_or_default(), answers, "auto approve: its yes for this once is further down; the mark moved to it");
-                    for _ in 0..answers {
-                        let _ = ctrl.terminal_write(&bk.session_id, &bk.block_id, "\x1b[B").await;
-                        tokio::time::sleep(Duration::from_millis(45)).await;
+                    for step in 0..answers {
+                        if step > 0 {
+                            tokio::time::sleep(Duration::from_millis(45)).await;
+                            let g = br.lock().unwrap_or_else(|e| e.into_inner());
+                            if g.input_epoch != epoch || !g.input_ready || g.frame.owner != owner || g.agent_pid() != pid || !g.watch.pending.as_ref().is_some_and(|p| !p.stopped) {
+                                break;
+                            }
+                        }
+                        if ctrl.terminal_write(&bk.session_id, &bk.block_id, "\x1b[B").await.is_err() {
+                            break;
+                        }
                     }
                 }
                 Do::Say(message) => {
-                    tracing::info!(pane = bk.block_id, "keep it going: said \"{message}\"");
-                    let _ = ctrl.terminal_write(&bk.session_id, &bk.block_id, &message).await;
-                    tokio::time::sleep(Duration::from_millis(150)).await;
-                    let _ = ctrl.terminal_write(&bk.session_id, &bk.block_id, "\r").await;
-                    // (Said once more: counted beside the pane on its host,
-                    // for a window that starts again.)
-                    self.keep_panes(&bk.host_key);
+                    if ctrl.terminal_write(&bk.session_id, &bk.block_id, &message).await.is_ok() {
+                        self.keep_panes(&bk.host_key);
+                        // Keep the delay out of the host's input queue. A
+                        // Return sent alongside text can become a newline.
+                        let (inner, bk, br, ctrl) = (Arc::downgrade(self), bk.clone(), br.clone(), ctrl.clone());
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(150)).await;
+                            let Some(inner) = inner.upgrade() else { return };
+                            if !inner.same_input_target(&bk, &br, &ctrl) || !help_of(&bk).keep_going {
+                                return;
+                            }
+                            let answer = {
+                                let g = br.lock().unwrap_or_else(|e| e.into_inner());
+                                if g.input_epoch != epoch || !g.input_ready || !g.data_connected || g.frame.owner != owner || g.agent_pid() != pid || g.has_ended() || g.watch.agent != Some(agent) {
+                                    return;
+                                }
+                                if !olo_agent_screen::can_submit_continuation(agent, &before, &g.screen_bottom(u16::MAX), &message) {
+                                    return;
+                                }
+                                // Enqueue while the check still holds. A click that
+                                // reaches the pane first cancels this Return.
+                                ctrl.send_terminal_write(&bk.session_id, &bk.block_id, "\r")
+                            };
+                            if let Ok(answer) = answer {
+                                let _ = answer.await;
+                            }
+                        });
+                    }
                 }
             }
         }
         (self.notify)(HubNotice::StateChanged);
-        self.agent_schedule(bk, &br, &help);
+        self.agent_schedule(bk, br, &help_of(bk));
     }
 
     /// The pointer pressed in a pane, or its wheel's arrows went to it:
     /// a question counting down there waits for the screen to settle.
     fn agent_touched(self: &Arc<Self>, bk: &BlockKey) {
         let help = help_of(bk);
-        if !help.auto_approve {
+        if !help.any() {
             return;
         }
         let Some(br) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(bk).cloned() else { return };
-        if br.lock().unwrap_or_else(|e| e.into_inner()).watch.touched(Instant::now()) {
+        let moved = {
+            let mut g = br.lock().unwrap_or_else(|e| e.into_inner());
+            g.input_epoch = g.input_epoch.wrapping_add(1);
+            g.watch.touched(Instant::now())
+        };
+        if moved {
             self.agent_schedule(bk, &br, &help);
         }
     }
@@ -10907,7 +11167,18 @@ impl RexHubInner {
             return;
         }
         let Some(br) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(bk).cloned() else { return };
-        let stopped = br.lock().unwrap_or_else(|e| e.into_inner()).watch.typed(Instant::now());
+        let stopped = {
+            let mut g = br.lock().unwrap_or_else(|e| e.into_inner());
+            let now = Instant::now();
+            g.input_epoch = g.input_epoch.wrapping_add(1);
+            // The pane can already display a chooser while its 150 ms
+            // output timer still holds the previous reading.
+            if help.auto_approve && (g.guess_wanted || g.watch.agent.is_none()) {
+                let (agent, screen) = g.agent_screen();
+                g.watch.looked(agent, &screen, &help, auto_approve_after(), now);
+            }
+            g.watch.typed(now)
+        };
         if let Some(key) = stopped.filter(|_| help.auto_approve) {
             if let Some(h) = HELP.lock().unwrap_or_else(|e| e.into_inner()).get_mut(bk) {
                 h.theirs = Some(key);
@@ -10915,20 +11186,6 @@ impl RexHubInner {
             (self.notify)(HubNotice::StateChanged);
         }
         self.agent_schedule(bk, &br, &help_of(bk));
-    }
-
-    /// Something the app itself writes into a terminal (a nudge to an
-    /// agent to keep going): not typed, and not predicted, but the
-    /// terminal's predictions are told that the screen will change by
-    /// it.
-    fn input_by_itself(&self, key: &BlockKey) {
-        if let Some(block) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(key).cloned() {
-            let mut b = block.lock().unwrap_or_else(|e| e.into_inner());
-            let now = Instant::now();
-            let (seq, _) = b.predict.typed(&[0x1b], None, now);
-            b.predict.went(seq, now);
-            b.predict.answered(seq, now);
-        }
     }
 
     fn search_on_worker(&self, block: Arc<Mutex<BlockRuntime>>, generation: u64) {
@@ -12925,7 +13182,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 }
                 Err(e) => {
                     attempt += 1;
-                    let interrupted = screen.is_some() && screen != crate::ui::sign_in::screen() && matches!(&e, olo_rex_client::RexError::Ssh(why) if why == "SSH authentication cancelled");
+                    let interrupted = screen.is_some() && screen != crate::ui::sign_in::screen() && matches!(&e, olo_rex_client::RexError::Ssh(why) if why == "SSH authentication canceled");
                     let manual = crate::alternate::profile().is_some() && !interrupted && routes::needs_attention(&e);
                     let err_msg = if manual { routes::login_error(&endpoint, &e, agent_issue, provider).await } else { e.to_string() };
                     let reconnect_seq = {
@@ -13404,7 +13661,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             if shell {
                 let (fg, bg, cursor, palette, scheme) = themes::to_rex_theme_args(&theme);
                 if let Err(error) = ctrl.terminal_set_theme(&key.session_id, &key.block_id, &fg, &bg, cursor.as_deref(), &palette, scheme).await {
-                    tracing::debug!("Rex: could not set pane colours: {error}");
+                    tracing::debug!("Rex: could not set pane colors: {error}");
                 }
             }
             if colours.changed().await.is_err() {
@@ -13517,6 +13774,8 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     route = Some(selected);
                 }
                 let ep = &route.as_ref().unwrap().endpoint;
+                let remote = !matches!(ep, RexEndpoint::Unix(_) | RexEndpoint::Local { .. });
+                let mut network = inner.stream_network.subscribe();
                 let tell = Self::tell_colours(&ctrl, &bk, &br, colours.clone());
                 tokio::pin!(tell);
                 let got = tokio::select! {
@@ -13624,7 +13883,11 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                             break StreamEnd::LetGo;
                         }
                         _ = &mut tell => break StreamEnd::LetGo,
-                        res=stream.next_frame()=>res,
+                        Ok(()) = network.changed(), if remote => {
+                            stream.probe();
+                            continue;
+                        }
+                        res = stream.next_frame() => res,
                         _ = tokio::time::sleep_until(first_screen_by), if attachment.is_some() => {
                             tracing::info!("Rex: {}'s first screen brought nothing for {:?}: had again", bk.block_id, first_screen_quiet());
                             inner.leave_stream(&bk, &owner, task, &stream);
@@ -15200,6 +15463,10 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             ControlEvent::ClientPromptRequested(req) => self.show_prompt(host_key, ctrl, req),
             ControlEvent::ClientPromptEnded(end) => self.end_prompt(host_key, ctrl, &end.call_id),
             ControlEvent::ClientPerformRequested(req) => {
+                if matches!(req.action.as_str(), "olo.tell" | "olo.targets") {
+                    self.tell_agent(host_key, ctrl, req);
+                    return;
+                }
                 if req.action == "olo.ui" {
                     // Pin the caller before yielding. Opening a new panel
                     // also requires visibility at the time of presentation.
@@ -15220,7 +15487,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 };
                 let (inner, ctrl, host_key) = (self.clone(), ctrl.clone(), host_key.to_owned());
                 tokio::spawn(async move {
-                    match inner.handle_client_perform(&host_key, req.action, req.args, req.session_id, req.block_id, req.requester.principal.pid, clipboard).await {
+                    match inner.handle_client_perform(&host_key, Some(&ctrl), req.action, req.args, req.session_id, req.block_id, req.requester.principal.pid, clipboard).await {
                         Some(answer) => {
                             let _ = ctrl.client_reply_ok(&req.call_id, answer).await;
                         }
@@ -15240,6 +15507,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     async fn handle_client_perform(
         self: &Arc<Self>,
         host_key: &str,
+        sender: Option<&ControlClient>,
         action: String,
         args: Option<Value>,
         session_id: Option<String>,
@@ -15259,11 +15527,22 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         }
 
         if action.starts_with("olo.") {
-            let (is_local, policy) = {
+            let (is_local, policy, reveal) = {
                 let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                let is_local = st.hosts.get(host_key).is_some_and(|h| h.is_local);
+                let host = st.hosts.get(host_key);
+                let is_local = host.is_some_and(|h| h.is_local);
+                let reveal = if action == "olo.open" && args.as_ref().and_then(|a| a.get("target")).and_then(Value::as_str).is_some_and(crate::links::is_file_url) {
+                    if let Some(sender) = sender
+                        && !host.and_then(|h| h.control.as_ref()).is_some_and(|c| c.same_connection(sender))
+                    {
+                        return None;
+                    }
+                    host.and_then(crate::files_sock::reveal_host)
+                } else {
+                    None
+                };
                 let policy = st.settings.policy_for_host(host_key, is_local);
-                (is_local, policy)
+                (is_local, policy, reveal)
             };
             let done = Some(json!({ "ok": true }));
             // A `rex://HOST/PATH` URI from a host (`olo open rex://…`): opened in Tracker.
@@ -15288,12 +15567,16 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 }
                 let (reachable, known_names) = {
                     let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    let reachable = crate::files_sock::tracker_reaches(&st, host_key);
+                    if !st.settings.policy_for_host(host_key, false).allow_open_url {
+                        return None;
+                    }
+                    let reachable = reveal.is_some() && reveal == st.hosts.get(host_key).and_then(crate::files_sock::reveal_host) && crate::files_sock::tracker_reaches(&st, host_key);
                     let names = host_known_names_in(&st.hosts, host_key);
                     (reachable, names)
                 };
                 let name_refs: Vec<&str> = known_names.iter().map(String::as_str).collect();
-                match classify_remote_bridge_file_uri(host_key, reachable, &name_refs, target) {
+                let from = reveal.as_deref().and_then(|host| host.strip_prefix(KEY_AUTHORITY)).unwrap_or(host_key);
+                match classify_remote_bridge_file_uri(from, reachable, &name_refs, target) {
                     Ok(uri) => return Some(self.bridge_calls.answer(bridge::reveal_bridge_uri(uri)).await),
                     Err(stderr) => {
                         return Some(json!({ "ok": false, "stderr": format!("{stderr}\n") }));
@@ -15576,7 +15859,21 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         block_id: Option<String>,
         within: Option<Duration>,
     ) -> bridge::BridgeResponse {
-        use olo_rex_link::agents::wire::{PROTO, Request, Response};
+        self.ask_agents_on(host_key, pin.map(AgentPin::Host), op, args, session_id, block_id, within).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn ask_agents_on(
+        &self,
+        host_key: &str,
+        pin: Option<AgentPin<'_>>,
+        op: &str,
+        args: Option<Value>,
+        session_id: Option<String>,
+        block_id: Option<String>,
+        within: Option<Duration>,
+    ) -> bridge::BridgeResponse {
+        use olo_rex_link::agents::wire::{PROTO, Request};
         let mut req = Request { proto: PROTO, op: op.to_owned(), session: session_id.unwrap_or_default(), block: block_id.unwrap_or_default(), ..Default::default() };
         if let Some(v) = args {
             req.cwd = v.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -15594,9 +15891,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             "stop" | "close" | "kill" => Duration::from_secs(300),
             _ => Duration::from_secs(60),
         });
-        let Ok(line) = serde_json::to_string(&req) else { return bridge::BridgeResponse::err("olo agent: the request couldn't be written\n") };
-        let answer = crate::activity_watch::run_host_link_within_pinned(&self.state, host_key, pin, &["agent", "request"], Some(&(line + "\n")), within).await;
-        let Some(answer) = answer.and_then(|out| serde_json::from_str::<Response>(out.trim()).ok()) else {
+        let Some(answer) = crate::activity_watch::run_host_link_within_pinned(&self.state, host_key, pin, &req, within).await else {
             return bridge::BridgeResponse {
                 ok: false,
                 stdout: None,
@@ -15785,17 +16080,15 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             }
             let was_minded: HashSet<BlockKey> = st.blocks.keys().filter(|bk| bk.host_key == host_key && st.is_minded_subagent(bk)).cloned().collect();
             let lost = st.agents_told.remove(host_key);
+            let first_failure = st.agents_unavailable.insert(host_key.to_owned());
             st.agents_snapshot_pending.remove(host_key);
             let to_emit = Self::reconcile_locked(&mut st, host_key, &was_minded, true, false);
-            (true, lost, to_emit)
+            (true, lost || first_failure, to_emit)
         };
         for notice in to_emit {
             (self.notify)(notice);
         }
-        // (Only where a snapshot actually stood: its rows' Force Close is
-        // off now, so draw them again. A host with no helper never told
-        // one, and a retry that told none must cost nothing at rest:
-        // Astra, BUG-1 6.)
+        // Redraw on a first failure, never on each retry.
         if lost {
             (self.notify)(HubNotice::StateChanged);
         }
@@ -15823,6 +16116,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                         st.subagents.entries.push(crate::subagents::NativeSubagent { host_key: host_key.to_owned(), ..a.entry });
                     }
                     st.agents_snapshot_pending.remove(host_key);
+                    st.agents_unavailable.remove(host_key);
                     st.agents_told.insert(host_key.to_owned());
                     let next = st.agents_snapshot.entry(host_key.to_owned()).or_insert(0);
                     *next = next.wrapping_add(1);
@@ -15863,26 +16157,17 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     async fn hand_over_kept_children(&self, host_key: &str) {
         let path = crate::subagents::kept_before();
         let Ok(raw) = std::fs::read_to_string(&path) else { return };
-        let Ok(mut kept) = serde_json::from_str::<crate::subagents::SubagentRegistry>(&raw) else {
-            let _ = std::fs::remove_file(&path);
-            return;
-        };
-        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut kept.entries).into_iter().partition(|e| e.host_key == host_key);
+        let Ok(kept) = serde_json::from_str::<crate::subagents::SubagentRegistry>(&raw) else { return };
+        let mine: Vec<_> = kept.entries.into_iter().filter(|e| e.host_key == host_key).collect();
         if mine.is_empty() {
             return;
         }
-        let payload = format!("{}\n", json!({ "agents": mine }));
-        let taken = crate::activity_watch::run_host_link(&self.state, host_key, &["agent", "adopt"], Some(&payload)).await.is_some_and(|out| out.contains("Took over"));
-        if !taken {
-            return;
-        }
-        if rest.is_empty() {
-            let _ = std::fs::remove_file(&path);
-        } else {
-            kept.entries = rest;
-            if let Err(e) = kept.save_to(&path) {
-                eprintln!("rex: couldn't rewrite legacy subagents at {}: {e}", path.display());
-            }
+        let request = json!({ "agents": mine });
+        let Some(pin) = self.host_live_pin(host_key) else { return };
+        let reply = self.ask_agents_pinned(host_key, Some(pin), "adopt", Some(request.clone()), None, None, Some(Duration::from_secs(10))).await;
+        let Some(proof) = reply.data.filter(|_| reply.ok && self.host_matches_pin(host_key, pin.0, pin.1)) else { return };
+        if let Err(e) = crate::subagents::SubagentRegistry::finish_adoption(&path, &request, &proof) {
+            eprintln!("rex: couldn't update legacy subagents at {}: {e}", path.display());
         }
     }
 

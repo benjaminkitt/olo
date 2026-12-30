@@ -622,7 +622,7 @@ fn a_padded_empty_list_centres_its_hint_inside_the_well() {
     let w = &hub.windows[&1];
     for scale in SCALES {
         let nodes = room(w, 330, 207, scale);
-        let bar = part(&nodes, "ScrollBar", "Scroll Bar");
+        let bar = part(&nodes, "ScrollBar", olo_kit::words::tr("Scroll Bar"));
         let title = named(&nodes, "No entries");
         near(bar.y + bar.height / 2., title.y + title.height / 2., "empty list after top and bottom padding");
         assert!(!bar.enabled, "The empty list scrolls at {scale}×");
@@ -688,7 +688,7 @@ fn a_grouped_list_fits_a_reading_beside_a_long_numeric_label() {
         let nodes = room(w, 330, 207, scale);
         let ink = lint::drawn(w, review::drawn_text);
         let reading = ink.iter().find(|t| t.label == "42").unwrap_or_else(|| panic!("Missing reading at {scale}× in {ink:?}"));
-        let bar = part(&nodes, "ScrollBar", "Scroll Bar");
+        let bar = part(&nodes, "ScrollBar", olo_kit::words::tr("Scroll Bar"));
         let cell = named(&nodes, "Reading");
         let edge = cell.x + cell.width;
         let gap = (bar.x - edge) * scale;
@@ -936,7 +936,7 @@ fn a_one_row_list_turns_one_card_per_notch_and_keeps_the_thumb_free() {
         near(baseline(&lines, heading), baseline(&lines, card), "the heading and its card");
     }
     let nodes = lint::drawn(w, |cx| olo_kit::agent::tree(cx).nodes);
-    let track = part(&nodes, "ScrollBar", "Scroll Bar");
+    let track = part(&nodes, "ScrollBar", olo_kit::words::tr("Scroll Bar"));
     let from = olo_kit::point(px(track.x + track.width * 0.5), px(track.y + track.height * 0.6));
     let to = olo_kit::point(from.x, from.y + px(1.));
     let left = olo_kit::MouseButton::Left;

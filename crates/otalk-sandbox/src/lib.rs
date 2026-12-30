@@ -435,7 +435,7 @@ impl Runtime {
     /// files, limits and deadline again. An error retires the process.
     pub fn reset_check(self, host: Box<dyn Host>, clock: i64, seed: u64, zone: &str, cancel: Arc<AtomicBool>) -> Res<Self> {
         if cancel.load(Ordering::Acquire) {
-            return Err(error("The action was cancelled."));
+            return Err(error("The action was canceled."));
         }
         if !self.can_reset_check() || !host.isolated() {
             return Err(error("A new check requires a passing case and a fresh isolated host."));
@@ -616,7 +616,7 @@ impl Runtime {
 fn done(p: &mut Process, op: Operation) -> Res<()> {
     match p.command(op)? {
         Output::Done => Ok(()),
-        _ => Err(error("Expected an acknowledgement from the worker.")),
+        _ => Err(error("Expected an acknowledgment from the worker.")),
     }
 }
 fn value(p: &mut Process, op: Operation) -> Res<J> {

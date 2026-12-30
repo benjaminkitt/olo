@@ -144,7 +144,7 @@ pub(crate) enum HelpStep {
 impl AgyAuthManager {
     fn admit(&self, cli: CliKind) -> Result<Option<std::fs::File>, String> {
         let Some(engine) = self.engine.get() else { return Ok(None) };
-        engine.upgrade().ok_or("Cancelled")?.admit_program(cli)
+        engine.upgrade().ok_or("Canceled")?.admit_program(cli)
     }
 
     pub(crate) fn cancel_program(&self, cli: CliKind) {
@@ -397,7 +397,7 @@ impl AgyAuthManager {
                 cleanup_session(&active);
                 let mut snap = active.snapshot.lock().unwrap().clone();
                 snap.state = AgyLoginState::Cancelled;
-                snap.detail = Some(cancelled_detail(cli));
+                snap.detail = Some(SIGN_IN_REPLACED.into());
                 return Ok(snap);
             }
             self.sessions.lock().unwrap().insert(login_id.clone(), active.clone());
@@ -502,13 +502,13 @@ impl AgyAuthManager {
         let snap = {
             // (Under the lock an install holds: a cancel that comes first rules the install
             // out, and one that comes after leaves it Completed.)
-            let _current = self.current.lock().unwrap();
+            let current = self.current.lock().unwrap();
             active.cancelled.store(true, Ordering::SeqCst);
             let mut snap = active.snapshot.lock().unwrap();
             // (A finished sign-in keeps its outcome.)
             if !finished(snap.state) {
                 snap.state = AgyLoginState::Cancelled;
-                snap.detail = Some(cancelled_detail(active.cli));
+                snap.detail = Some(if current.as_deref() == Some(login_id) { cancelled_detail(active.cli) } else { SIGN_IN_REPLACED.into() });
             }
             snap.clone()
         };
@@ -576,9 +576,13 @@ impl AgyAuthManager {
             }
             let mut snap = active.snapshot.lock().unwrap();
             let name = cli_display_name(active.cli);
-            if active.cancelled.load(Ordering::SeqCst) || current.as_deref() != Some(snap.login_id.as_str()) {
+            if active.cancelled.load(Ordering::SeqCst) {
+                // Cancel recorded why this sign-in ended under the same lock.
+                return;
+            }
+            if current.as_deref() != Some(snap.login_id.as_str()) {
                 snap.state = AgyLoginState::Cancelled;
-                snap.detail = Some(cancelled_detail(active.cli));
+                snap.detail = Some(SIGN_IN_REPLACED.into());
                 return;
             }
             // (The admission is held until what the program reads has been checked below.)
@@ -1514,9 +1518,10 @@ fn remove_stale(home: &Path, rel: &'static str) -> Result<(), Missed> {
     }
 }
 
-/// What a sign-in says when it was cancelled, by a person or by a newer sign-in.
+const SIGN_IN_REPLACED: &str = "A new sign-in replaced this one.";
+
 fn cancelled_detail(cli: CliKind) -> String {
-    format!("Sign-in cancelled. Existing {} account unchanged.", cli_display_name(cli))
+    format!("Sign-in canceled. Existing {} account unchanged.", cli_display_name(cli))
 }
 
 #[cfg(test)]
@@ -1988,9 +1993,10 @@ esac
     #[test]
     fn a_cancelled_sign_in_gets_no_link_after_its_end() {
         let root = crate::engine::tests::short_test_dir("ag");
-        gate(&root.join("gate"));
         let fake = root.join("fake-codex");
-        let script = "#!/bin/sh\nd=$(dirname \"$0\")\nexec 3<>\"$d/gate\"\nread -r x <&3\necho 'Open this link: https://auth.openai.com/codex/device'\necho 'Enter this one-time code: WXYZ-98765'\nread -r x <&3\n";
+        // The terminal buffers input even before the child starts reading.
+        // The old FIFO could have no reader when cancellation won the race.
+        let script = "#!/bin/sh\nread -r ready || exit 1\necho 'Open this link: https://auth.openai.com/codex/device'\necho 'Enter this one-time code: WXYZ-98765'\nread -r finish\n";
         std::fs::write(&fake, script).unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let (state_dir, home_dir) = (root.join("state"), root.join("home"));
@@ -2009,16 +2015,16 @@ esac
             snap.state = AgyLoginState::Cancelled;
             snap.detail = Some(said.clone());
         }
-        release(&root.join("gate"));
         // (The link and the code on the program's screen, then the program's end: the driver
         // reads that screen at least once before it removes the staging.)
         let pty = active.pty.lock().unwrap().clone().unwrap();
+        pty.write_input(b"\n".to_vec()).unwrap();
         let guard = Instant::now() + Duration::from_secs(75);
         while !pty.plain_text(48).contains("WXYZ-98765") {
             assert!(Instant::now() < guard, "the program never printed its code");
             std::thread::sleep(Duration::from_millis(20));
         }
-        release(&root.join("gate"));
+        pty.write_input(b"\n".to_vec()).unwrap();
         while active.staging_dir.exists() {
             assert!(Instant::now() < guard, "the sign-in never ended");
             std::thread::sleep(Duration::from_millis(20));
@@ -2076,5 +2082,16 @@ esac
         mgr.submit_code(&second.login_id, "unified:second@example.com").unwrap();
         assert_eq!(settled(&mgr, &second.login_id).state, AgyLoginState::Completed);
         assert_eq!(mgr.status().email.as_deref(), Some("second@example.com"));
+
+        // A replacement must also be explained when the older dialog already has its link.
+        let linked = settled(&mgr, &mgr.start_login().unwrap().login_id);
+        assert_eq!(linked.state, AgyLoginState::AwaitingCode);
+        let last = mgr.start_login().unwrap();
+        let cancelled = mgr.cancel_login(&last.login_id).unwrap();
+        let replaced = mgr.poll_login(&linked.login_id).unwrap();
+        assert_eq!(replaced.state, AgyLoginState::Cancelled);
+        assert_eq!(first.detail.as_deref(), Some("A new sign-in replaced this one."));
+        assert_eq!(replaced.detail, first.detail);
+        assert_eq!(cancelled.detail.as_deref(), Some("Sign-in canceled. Existing Antigravity account unchanged."));
     }
 }

@@ -140,7 +140,7 @@ pub fn render_move_panel(mv: &crate::moving::Move, phase: f32, on_do: impl Fn(&M
                         .child(small(
                             olo_kit::tr!("Your home, your agents’ settings, sign-ins and Rex sessions go straight from {} to the host you choose, not through this computer.", from).to_string(),
                         ))
-                        .child(body(olo_kit::tr!("Afterwards, {} is stopped; its files stay where they are.", from).to_string())),
+                        .child(body(olo_kit::tr!("Afterward, {} is stopped; its files stay where they are.", from).to_string())),
                 )
                 .child(buttons().child(button("Cancel", MoveDo::Cancel)).child(button("Continue", MoveDo::Choose).default(true)))
                 .into_element()

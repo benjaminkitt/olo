@@ -96,6 +96,16 @@ const MAKER_KEPT: Duration = Duration::from_secs(20);
 /// The most connected programs whose makers are kept (`State::makers`).
 const MAKERS_MOST: usize = 4096;
 
+#[derive(Default, Clone)]
+struct SessionReads {
+    // Shared only while a session.view call is in flight. Dropping
+    // this token also invalidates the first read of an empty cache.
+    generation: Option<Arc<()>>,
+    issued: u64,
+    accepted: u64,
+    revision: Option<u64>,
+}
+
 /// A session of the server, as last seen.
 #[derive(Default, Clone)]
 pub struct Sess {
@@ -104,138 +114,30 @@ pub struct Sess {
     pub blocks: HashMap<String, String>,
     pub active: Option<String>,
     /// Whether nothing has been said to change since it was read.
-    fresh: bool,
+    pub(super) fresh: bool,
+    reads: SessionReads,
     /// Whether this connection follows it (its blocks' events, their
     /// streams).
     attached: bool,
 }
 
 impl Sess {
+    pub(super) fn invalidate(&mut self) {
+        self.fresh = false;
+        self.reads.generation = None;
+    }
+
     fn has_anchor(&self, entry: &NativeSubagent) -> bool {
         self.windows.contains(&entry.window_id) && self.blocks.get(&entry.block_id) == Some(&entry.window_id)
     }
-}
-
-fn valid_id(id: &str) -> bool {
-    !id.is_empty() && !id.chars().any(|c| c.is_whitespace() || c.is_control())
-}
-
-fn inventory_id(value: &Value) -> Option<&str> {
-    value.as_str().filter(|id| valid_id(id))
 }
 
 fn session_missing(error: &RexErr) -> bool {
     matches!(error, RexErr::Api { code, .. } if code == "session_not_found")
 }
 
-/// What a `session.view` reply says, validated whole.
-///
-/// A view that contradicts itself is no proof of anything: a reply that
-/// names an active window it doesn't list, or a window's focus, zoom or
-/// layer layout naming a block that window or layer doesn't hold, is
-/// refused as incomplete. So is a missing or duplicated id. Nothing
-/// supplied is nothing checked (Astra, BUG-1 2).
-fn inventory_of(view: &Value, session: &str) -> Result<Sess, RexErr> {
-    let invalid = |problem: &str| RexErr::Api { code: "incomplete_reply".into(), message: format!("session.view {problem}") };
-    if view["session_id"].as_str() != Some(session) {
-        return Err(invalid("did not identify the requested session"));
-    }
-    let windows = view["windows"].as_array().ok_or_else(|| invalid("is missing the windows array"))?;
-    // (Omitted or null optional data is nothing checked; a supplied one
-    // of the wrong shape is a malformed reply, not an omission.)
-    let active = match view.get("active_window_id") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(id)) if valid_id(id) => Some(id.clone()),
-        Some(_) => return Err(invalid("has an invalid active window id")),
-    };
-    let mut inventory = Sess { active, fresh: true, ..Default::default() };
-    for w in windows {
-        let wid = inventory_id(&w["window_id"]).ok_or_else(|| invalid("has an invalid window id"))?;
-        if !inventory.windows.insert(wid.to_owned()) {
-            return Err(invalid("has a duplicate window id"));
-        }
-        let mut in_window: HashSet<&str> = HashSet::new();
-        let layers = w["layers"].as_array().ok_or_else(|| invalid("is missing a window's layers array"))?;
-        for layer in layers {
-            let blocks = layer["blocks"].as_array().ok_or_else(|| invalid("is missing a layer's blocks array"))?;
-            let mut in_layer: HashSet<&str> = HashSet::new();
-            for block in blocks {
-                let bid = inventory_id(&block["block_id"]).ok_or_else(|| invalid("has an invalid block id"))?;
-                if inventory.blocks.insert(bid.to_owned(), wid.to_owned()).is_some() {
-                    return Err(invalid("has a duplicate block id"));
-                }
-                in_layer.insert(bid);
-                in_window.insert(bid);
-            }
-            match layer.get("layout") {
-                None | Some(Value::Null) => {}
-                Some(layout) => {
-                    let leaves = layout_leaves(layout).ok_or_else(|| invalid("has a malformed layout"))?;
-                    for leaf in leaves {
-                        if !in_layer.contains(leaf) {
-                            return Err(invalid("has a layout naming a block its layer doesn't hold"));
-                        }
-                    }
-                }
-            }
-        }
-        for key in ["focused_block_id", "zoomed_block_id"] {
-            match w.get(key) {
-                None | Some(Value::Null) => {}
-                Some(Value::String(id)) if in_window.contains(id.as_str()) => {}
-                Some(Value::String(_)) => return Err(invalid("names a window's block it doesn't hold")),
-                Some(_) => return Err(invalid("has an invalid block reference")),
-            }
-        }
-    }
-    if let Some(active) = &inventory.active
-        && !inventory.windows.contains(active)
-    {
-        return Err(invalid("names an active window it doesn't list"));
-    }
-    Ok(inventory)
-}
-
-/// The blocks a layer's layout tree names, each as the server wrote it.
-///
-/// A node is exactly one of a leaf (a valid `block_id`, its `split`
-/// absent or null) or a split (both `before` and `after`, its
-/// `block_id` absent or null): one that is both, neither, or a split
-/// missing a branch is no layout at all, and neither is one naming a
-/// block twice (Astra, BUG-1 1 and 6). `"split": null` on a leaf is
-/// how the desktop's own `LayoutNode` writes an absent split
-/// (`crates/rex/src/model.rs`), so it is valid.
-fn layout_leaves(layout: &Value) -> Option<HashSet<&str>> {
-    let mut out: HashSet<&str> = HashSet::new();
-    let mut stack = vec![layout];
-    while let Some(node) = stack.pop() {
-        if !node.is_object() {
-            return None;
-        }
-        let block = match node.get("block_id") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(id)) if valid_id(id) => Some(id.as_str()),
-            Some(_) => return None,
-        };
-        match node.get("split") {
-            None | Some(Value::Null) => {
-                // (A block named twice in one layout is no layout: a failed
-                // insert says so, once.)
-                if !out.insert(block?) {
-                    return None;
-                }
-            }
-            Some(split) => {
-                if block.is_some() {
-                    return None;
-                }
-                let split = split.as_object()?;
-                stack.push(split.get("before")?);
-                stack.push(split.get("after")?);
-            }
-        }
-    }
-    Some(out)
+fn incomplete_reply(message: String) -> RexErr {
+    RexErr::Api { code: "incomplete_reply".into(), message }
 }
 
 /// A reading of a child's screen: what it showed, and what that means.
@@ -243,6 +145,7 @@ fn layout_leaves(layout: &Value) -> Option<HashSet<&str>> {
 pub struct Reading {
     out_seq: u64,
     activity: Activity,
+    status_msg: Option<String>,
     pub cls: ScreenClassification,
     pub screen: String,
     /// What the child had been given and not yet been seen at when this
@@ -356,11 +259,27 @@ enum SurveyState {
     Stays,
 }
 
+struct CodexPrompt {
+    given: state::Expected,
+    scan: Arc<Mutex<crate::agent::CodexQueue>>,
+    looked_up: bool,
+}
+
+impl CodexPrompt {
+    fn new(given: state::Expected) -> Self {
+        Self { given, scan: Arc::default(), looked_up: false }
+    }
+}
+
 /// What is kept of a child while it lives (nothing of it is written
 /// down: a new service finds it out again).
 pub struct Live {
+    /// Siblings may start together. Closing a tab needs exclusive
+    /// access until Rex confirms the close or reports an error.
+    pub(super) branch: Arc<tokio::sync::RwLock<()>>,
+    empty_timer: Option<tokio::task::AbortHandle>,
     /// Counts what its program wrote: a reading is of one count.
-    out_seq: u64,
+    pub(super) out_seq: u64,
     pub last_output_at: u64,
     pub last_state_change_at: u64,
     read: Option<Reading>,
@@ -392,6 +311,10 @@ pub struct Live {
     rows: u16,
     pub last_state: Option<SubagentLiveState>,
     pub(super) last_key: Option<String>,
+    /// A complete turn typed in a tab can fit between two idle reads.
+    turn_screen: Option<u64>,
+    rollout_watch: Option<RolloutWatch>,
+    transcript_reader: crate::agent::TranscriptReader,
     check_gen: u64,
     /// Monotonic generation advanced whenever an answer is committed (`approve`
     /// or `send`): tags `latest_event` outside the 2,000-event log ring so
@@ -407,6 +330,9 @@ pub struct Live {
     expects: Option<olo_rex_link::agents::state::Expected>,
     /// The cursor of what the turn it is in, or last ended, answers.
     pub answers: Option<u64>,
+    codex_prompt: Option<CodexPrompt>,
+    /// The failed turn that already received a bulk recovery message.
+    pub(super) recovered: Option<super::ops::Failure>,
     /// Its rest is kept back until then (`state::Rest::Kept`): read
     /// again at whatever it shows meanwhile, and when that time comes.
     held_until: Option<u64>,
@@ -453,17 +379,12 @@ pub struct Live {
     survey: SurveyState,
     /// Monotonic owner token generator for `SurveyState::Claimed`.
     survey_seq: u64,
-    /// Claude Code's offer to send a feedback report it drafted stands
-    /// on its screen, and whoever looks after the child has been told
-    /// of this showing of it (`olo_agent_screen::feedback_draft`).
-    draft_told: bool,
     /// The model and effort its lead was last told it runs, where that
     /// isn't what it was started with (`Service::model_seen`).
     model_told: Option<(String, String)>,
-    /// Another model or effort than it was started with, as its screen
-    /// first showed it, and when: told once it has stood a while
-    /// ([`MODEL_STANDS_MS`]), never from one frame of a screen being drawn.
-    model_first: Option<((String, String), u64)>,
+    /// A different model or effort must stay visible for
+    /// [`MODEL_STANDS_MS`] before we tell the lead.
+    model_check: Option<((String, String), tokio::task::AbortHandle)>,
     /// The approval box that stands (`state::box_hash`), its number among
     /// this child's boxes, and whether an answer has already been written
     /// for this showing (`BoxNow::answered`); none while none stands or
@@ -634,7 +555,7 @@ impl AdoptedBox {
     /// Whether `ap` is this box (its hash `what`): by this build's identity,
     /// or by the build before's with what was recorded of it.
     fn is(&self, ap: &olo_agent_screen::ApprovalPrompt, what: u64) -> bool {
-        self.hash == what as u32 || (self.hash == state::legacy_box_hash(ap) as u32 && self.recorded.as_ref().is_some_and(|r| r.is(ap)))
+        self.hash == what as u32 || (ap.subject.is_none() && self.hash == state::legacy_box_hash(ap) as u32 && self.recorded.as_ref().is_some_and(|r| r.is(ap)))
     }
 }
 
@@ -926,6 +847,8 @@ impl Live {
     fn new() -> Self {
         let now = now_unix_ms();
         Self {
+            branch: Arc::new(tokio::sync::RwLock::new(())),
+            empty_timer: None,
             out_seq: 0,
             last_output_at: now,
             last_state_change_at: now,
@@ -940,11 +863,16 @@ impl Live {
             rows: 0,
             last_state: None,
             last_key: None,
+            turn_screen: None,
+            rollout_watch: None,
+            transcript_reader: Default::default(),
             check_gen: 0,
             event_gen: 0,
             seen_working: false,
             expects: None,
             answers: None,
+            codex_prompt: None,
+            recovered: None,
             held_until: None,
             poke: Arc::new(Notify::new()),
             output_notify: Arc::new(Notify::new()),
@@ -961,9 +889,8 @@ impl Live {
             told: None,
             survey: SurveyState::Idle,
             survey_seq: 0,
-            draft_told: false,
             model_told: None,
-            model_first: None,
+            model_check: None,
             box_now: None,
             boxes: 0,
             last_elsewhere_box: 0,
@@ -989,6 +916,20 @@ impl Live {
         self.survey != SurveyState::Idle
     }
 
+    /// Codex may run under another program which reports its own
+    /// activity. Only the agent's records can establish that it speaks
+    /// OSC 7501. Older versions sent an anonymous record.
+    fn program_status(cli: olo_rex_link::agents::AgentCli, id: &str, record: &Value) -> Option<(String, Activity, Option<String>)> {
+        if cli == olo_rex_link::agents::AgentCli::Codex {
+            let app = record["app"].as_str().filter(|s| !s.is_empty()).or_else(|| record["effective_app"].as_str().filter(|s| !s.is_empty()));
+            let codex = app.map_or_else(|| matches!(id, "" | "default" | "codex") || record["owner"]["name"] == "codex", |app| app.eq_ignore_ascii_case("codex"));
+            if !codex {
+                return None;
+            }
+        }
+        Some((id.to_owned(), Activity::of(record["state"].as_str().unwrap_or_default()), record["msg"].as_str().or_else(|| record["title"].as_str()).map(str::to_owned)))
+    }
+
     fn activity(&self) -> (Activity, Option<String>) {
         self.statuses.iter().max_by_key(|(_, a, _)| a.rank()).map(|(_, a, msg)| (*a, msg.clone())).unwrap_or_default()
     }
@@ -1009,6 +950,11 @@ pub struct ToldGrant {
 pub struct State {
     pub reg: SubagentRegistry,
     pub log: SubagentEventLog,
+    /// The last complete batch of events in the journal. The ring
+    /// contains the pending suffix, even when a write fails.
+    journal_seq: u64,
+    /// A partial append must be replaced before appending again.
+    repair_journal: bool,
     pub live: HashMap<String, Live>,
     pub sessions: HashMap<String, Sess>,
     /// Connections being answered now.
@@ -1025,6 +971,11 @@ pub struct State {
     /// BEFORE writing `TAKEN` (`\n`) so late connections get `NotTaken`
     /// and retry cleanly on the successor.
     pub retiring: bool,
+    /// A shutdown, as opposed to a handover that may resume service.
+    pub(super) ending: bool,
+    /// Tabs Rex has created for a start that has yet to finish.
+    /// Only the final save after the drain may recover these records.
+    pub(super) opening_starts: HashMap<String, NativeSubagent>,
     /// Set atomically after active requests drain and background tasks are
     /// aborted, right before `stop_writer` and `final_save`, so no detached
     /// background task can mutate state or write to disk/PTY across the final
@@ -1084,6 +1035,10 @@ pub struct State {
     /// while a `start` is in flight so concurrent starts and auto-named
     /// minders never collide.
     pub pending_names: HashSet<(String, String, String)>,
+    /// A shared minder can ask to watch before Rex replies to
+    /// `session.new_window`. Keep the panes that were already open so
+    /// their watches never wait for a new minder.
+    pub(super) opening_minder: Option<(String, HashSet<String>)>,
     /// By `(minder_id, agent_id)`: the exact box instance or question of
     /// that agent this minder was last told of (a watch's answer, a
     /// status), bound to `rules_gen`. A minder answers that question and
@@ -1127,6 +1082,10 @@ pub struct State {
     /// via `escalate`. Early shutdown after a report waits until all
     /// pending exits for this minder have been reported.
     pub pending_exit_reports: HashMap<String, HashSet<String>>,
+    /// A worker's last confirmed answer may have left the event log
+    /// before its minder sends the exit report. Only that minder can
+    /// read this copy. Drop it when the report arrives or the minder ends.
+    pub pending_exits: HashMap<String, HashMap<String, SubagentEvent>>,
     /// By shared `minder_id`: number of agents currently mid-launch
     /// under this minder (so concurrent `start --minder` bursts honor
     /// [`minds_most`] without races).
@@ -1156,6 +1115,71 @@ pub fn minder_reports() -> Duration {
     std::env::var("OLO_REX_AGENTS_MINDER_REPORTS_MS").ok().and_then(|v| v.parse().ok()).map_or(MINDER_REPORTS, Duration::from_millis)
 }
 
+/// A worker can ask a question or finish a turn without writing to its
+/// terminal. Watch its current conversation file until the tab closes
+/// or the next inspection takes over.
+struct RolloutWatch(tokio::task::AbortHandle);
+
+impl Drop for RolloutWatch {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+type RolloutFile = tokio::io::unix::AsyncFd<std::os::fd::OwnedFd>;
+
+impl RolloutWatch {
+    /// Arm before reading the file so a completion arriving during
+    /// inspection is either in the reading or wakes the next one.
+    fn arm(path: &std::path::Path) -> Option<std::os::fd::OwnedFd> {
+        use std::os::fd::FromRawFd as _;
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        // SAFETY: inotify returns a new descriptor or -1. The owned
+        // descriptor and the path both outlive inotify_add_watch.
+        unsafe {
+            let raw = libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK);
+            if raw < 0 {
+                return None;
+            }
+            let fd = std::os::fd::OwnedFd::from_raw_fd(raw);
+            let mask = libc::IN_ONESHOT | libc::IN_MODIFY | libc::IN_CLOSE_WRITE | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF;
+            (libc::inotify_add_watch(raw, path.as_ptr(), mask) >= 0).then_some(fd)
+        }
+    }
+
+    fn register(fd: std::os::fd::OwnedFd) -> Option<RolloutFile> {
+        // SAFETY: the reactor owns this nonblocking descriptor until
+        // the one-shot watch fires or the waiting task is dropped.
+        unsafe { RolloutFile::register_with_interest(fd, tokio::io::Interest::READABLE) }.ok()
+    }
+
+    fn new(service: &Arc<Service>, id: &str, file: RolloutFile, deadline: Option<u64>) -> Self {
+        let service = Arc::downgrade(service);
+        let id = id.to_owned();
+        let task = tokio::spawn(async move {
+            if let Some(at) = deadline {
+                let _ = tokio::time::timeout(Duration::from_millis(at.saturating_sub(now_unix_ms())), file.readable()).await;
+            } else {
+                let _ = file.readable().await;
+            }
+            let Some(service) = service.upgrade() else { return };
+            let mut st = service.lock();
+            if st.frozen {
+                return;
+            }
+            if let Some(live) = st.live.get_mut(&id)
+                && live.rollout_watch.as_ref().is_some_and(|watch| watch.0.id() == tokio::task::id())
+            {
+                live.rollout_watch = None;
+                live.last_key = None;
+                live.poke.notify_one();
+            }
+        });
+        Self(task.abort_handle())
+    }
+}
+
 /// How long a conversation file's word that a turn is on is believed
 /// of an agent that shows no life (`state::TURN_ON_MS`; a test's own:
 /// `OLO_REX_AGENTS_TURN_ON_MS`).
@@ -1163,28 +1187,52 @@ fn turn_on_ms() -> u64 {
     std::env::var("OLO_REX_AGENTS_TURN_ON_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(state::TURN_ON_MS)
 }
 
+fn transcript_metadata(entry: &NativeSubagent, info: Option<&Value>) -> Option<std::fs::Metadata> {
+    let path = info.and_then(|v| v["transcript_path"].as_str()).or(entry.transcript_path.as_deref())?;
+    if entry.cli == olo_rex_link::agents::AgentCli::Agy
+        && let Some((_, meta)) = crate::agent::agy_full_transcript(std::path::Path::new(path))
+    {
+        return Some(meta);
+    }
+    std::fs::metadata(path).ok()
+}
+
 /// When a child's conversation file was last written (0: not known).
 fn transcript_written_ms(entry: &NativeSubagent, info: Option<&Value>) -> u64 {
-    info.and_then(|v| v["transcript_path"].as_str())
-        .or(entry.transcript_path.as_deref())
-        .and_then(|p| std::fs::metadata(p).ok())
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_millis() as u64)
+    transcript_metadata(entry, info).and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// A cursorless watch and a confirmed event use the same evidence
+/// that the turn started and finished between two screen reads.
+fn written_turn(entry: &NativeSubagent, info: Option<&Value>) -> Option<state::Written> {
+    let file = transcript_metadata(entry, info)?;
+    Some(state::Written {
+        len: file.len(),
+        over: matches!(info.and_then(|v| v["transcript_state"].as_str()), Some("done" | "idle" | "waiting" | "aborted")),
+        at_ms: file.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64),
+        said: info.is_some_and(|v| v["last_message"].is_string()),
+        turn_ms: info.and_then(|v| v["turn_started_ms"].as_u64()),
+    })
+}
+
+/// Codex clears the previous answer at task_started. A message in
+/// an open turn belongs to that turn even during a quiet stream.
+fn file_turn_on(entry: &NativeSubagent, info: Option<&Value>, tx: Option<&str>, turn_ms: Option<u64>) -> bool {
+    let spoke = info.is_some_and(|v| v["last_message"].is_string());
+    state::turn_on(entry.cli, tx, turn_ms, to_unix_ms(entry.started_at).max(0) as u64, transcript_written_ms(entry, info), spoke, now_unix_ms(), turn_on_ms())
 }
 
 /// How a child stands, by its screen (`cls`) settled with its
 /// conversation's file (`info`: `effective_state`), and, where the screen
 /// reads as at rest, by whether the file says a turn is on all the same
-/// (`state::turn_on`: then it is at work). `output_ms`: when its screen
-/// was last written. One rule for `list`, `status`, `watch` and the
+/// (`state::turn_on`: then it is at work). One rule for `list`, `status`, `watch` and the
 /// events, so that none calls at rest what another calls at work.
 pub(super) fn standing(
     entry: &NativeSubagent,
     cls: &ScreenClassification,
     info: Option<&Value>,
     alive: bool,
-    (output_ms, reports, expects): (u64, bool, Option<state::Expected>),
+    (reports, expects): (bool, Option<state::Expected>),
 ) -> (SubagentLiveState, Option<String>, bool) {
     let turn_ms = info.and_then(|v| v["turn_started_ms"].as_u64());
     // (What the file says of a turn before the one it was given is not
@@ -1193,15 +1241,18 @@ pub(super) fn standing(
     let tx = info.and_then(|v| v["transcript_state"].as_str()).filter(|_| its_turn);
     let tx_error = info.and_then(|v| v["transcript_error"].as_str()).filter(|_| its_turn);
     let (state, error, aborted) = olo_rex_link::agents::effective_state(cls, tx, tx_error, alive);
+    if expects.is_some()
+        && matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done)
+        && matches!(
+            state::rest_now(now_unix_ms(), to_unix_ms(entry.started_at).max(0) as u64, false, cls.summary.as_deref() == Some(state::AT_PROMPT), expects, written_turn(entry, info)),
+            state::Rest::Kept { .. }
+        )
+    {
+        return (SubagentLiveState::Working, None, false);
+    }
     // (The file's own times last, and only where they are asked for: a
     // file is looked up for nobody else.)
-    if state == SubagentLiveState::Idle
-        && !aborted
-        && !reports
-        && entry.cli == olo_rex_link::agents::AgentCli::Codex
-        && tx == Some("working")
-        && state::turn_on(entry.cli, tx, turn_ms, to_unix_ms(entry.started_at).max(0) as u64, transcript_written_ms(entry, info), output_ms, now_unix_ms(), turn_on_ms())
-    {
+    if state == SubagentLiveState::Idle && !aborted && !reports && entry.cli == olo_rex_link::agents::AgentCli::Codex && tx == Some("working") && file_turn_on(entry, info, tx, turn_ms) {
         return (SubagentLiveState::Working, None, false);
     }
     (state, error, aborted)
@@ -1346,7 +1397,7 @@ pub struct Service {
     pub(super) incarnation: u32,
     /// Serializes `adopt` migrations through durable commit so concurrent
     /// desktop migrations never observe unpersisted staged entries.
-    adopt_lock: tokio::sync::Mutex<()>,
+    pub(super) adopt_lock: tokio::sync::Mutex<()>,
     /// Service-level background timer tasks (empty-minder / `end_minder_in`)
     /// aborted atomically at the freeze boundary.
     timers: Mutex<Vec<tokio::task::AbortHandle>>,
@@ -1752,7 +1803,10 @@ impl Service {
 
 /// How long another model or effort stands on a child's screen before its
 /// lead is told of it.
+#[cfg(not(test))]
 const MODEL_STANDS_MS: u64 = 30_000;
+#[cfg(test)]
+const MODEL_STANDS_MS: u64 = 100;
 
 /// What a Codex child was started with and what its screen says it runs
 /// now, where they differ: (started, now), each a model and an effort.
@@ -1771,8 +1825,10 @@ pub(super) fn model_differs(entry: &NativeSubagent, screen: &str) -> Option<((St
     // ("default" on its foot is no effort named: Codex draws it as it
     // starts, before the one it was given shows. Read as a change, every
     // new child was told as one: ShiftUp's lead, 2026-12-01.)
-    let named = |e: &str| if matches!(e.to_ascii_lowercase().as_str(), "none" | "default") { String::new() } else { e.to_owned() };
-    (!same(&entry.model, &model) || !same(&named(&entry.effort), &named(&effort))).then(|| ((entry.model.clone(), entry.effort.clone()), (model, effort)))
+    // Effort names must match in full. Codex offers both high and xhigh.
+    let named = |e: &str| !e.is_empty() && !e.eq_ignore_ascii_case("none") && !e.eq_ignore_ascii_case("default");
+    let changed_effort = named(&entry.effort) && named(&effort) && !entry.effort.eq_ignore_ascii_case(&effort);
+    (!same(&entry.model, &model) || changed_effort).then(|| ((entry.model.clone(), entry.effort.clone()), (model, effort)))
 }
 
 /// The most rows a tail holds, where a box stands on the screen.
@@ -1851,34 +1907,70 @@ pub(super) fn expect_pid_refusal(args: &[String]) -> Option<Response> {
     }
 }
 
-/// Whether the process that asks runs another file of the helper than
-/// this service does, written later (a build put on the host since this
-/// one started). The same file, or an earlier one (a watcher from before
-/// an upgrade, still waiting), is not: the service is never handed back.
-fn asker_is_a_later_build(pid: i32) -> bool {
+/// The publisher uses vYYYY.MM.DD and appends .2, .3 and so on for
+/// further releases on the same day. A malformed tag proves no order.
+fn release_order(tag: &str) -> Option<(u32, u32, u32, u32)> {
+    fn number(s: &str, width: usize) -> Option<u32> {
+        if s.len() != width || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse().ok()
+    }
+    let mut parts = tag.strip_prefix('v')?.split('.');
+    let year = number(parts.next()?, 4)?;
+    let month = number(parts.next()?, 2)?;
+    let day = number(parts.next()?, 2)?;
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) => 29,
+        2 => 28,
+        _ => return None,
+    };
+    let update = match parts.next() {
+        None => 1,
+        Some(n) if !n.starts_with('0') => number(n, n.len()).filter(|&n| n >= 2)?,
+        _ => return None,
+    };
+    (year > 0 && (1..=days).contains(&day) && parts.next().is_none()).then_some((year, month, day, update))
+}
+
+/// Pin the actual requesting helper before it can read the handover
+/// reply and exit. A release uses the helper's tag because Rex can
+/// extract an old helper again and give its file a new write time.
+fn later_helper(proc_root: &std::path::Path, pid: i32, release: Option<&str>, req: &Request) -> Option<(PathBuf, std::fs::File)> {
+    let release = release.filter(|s| !s.is_empty());
+    if req.proto <= PROTO
+        && let Some(current) = release
+    {
+        if req.proto < PROTO || release_order(req.release_tag.as_deref()?)? <= release_order(current)? {
+            return None;
+        }
+    }
+    let peer = proc_root.join(format!("{pid}/exe"));
+    let theirs_at = std::fs::read_link(&peer).ok()?;
+    let pinned = successor_pinned(&theirs_at, &peer).ok()?;
+    if req.proto > PROTO {
+        return Some((theirs_at, pinned));
+    }
+    // Only a different helper installed alongside this one can take
+    // over. A helper from a checkout or another installation cannot.
+    let own = proc_root.join("self/exe");
+    if std::fs::read_link(&own).ok()?.parent() != theirs_at.parent() {
+        return None;
+    }
     use std::os::unix::fs::MetadataExt as _;
-    // (The helper itself, by its file's name, as it is built and as it
-    // is put on a host: `olo-rex-link`, `olo-rex-link-ID-ARCH`. Another
-    // program that speaks to the socket is no build of this one, however
-    // new its file: a test's own request ended the service it was
-    // asking, 2026-11-26.)
-    let Ok(theirs_at) = std::fs::read_link(format!("/proc/{pid}/exe")) else { return false };
-    let name = theirs_at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    if !name.trim_end_matches(" (deleted)").starts_with("olo-rex-link") {
-        return false;
+    let mine = std::fs::metadata(own).ok()?;
+    let theirs = pinned.metadata().ok()?;
+    if (mine.dev(), mine.ino()) == (theirs.dev(), theirs.ino()) {
+        return None;
     }
-    // (And put beside this one: an upgrade, in the folder a host's
-    // helpers are kept in. A build somewhere else is not one: the debug
-    // build of a source tree, asked through from a test session, was
-    // handed the live service of a host with agents at work, 2026-11-26.)
-    let Ok(mine_at) = std::fs::read_link("/proc/self/exe") else { return false };
-    if mine_at.parent() != theirs_at.parent() {
-        return false;
+    // Development builds have no release order. Keep their existing
+    // handover rule, including the first upgrade to a tagged release.
+    if release.is_none() && (theirs.mtime(), theirs.mtime_nsec()) <= (mine.mtime(), mine.mtime_nsec()) {
+        return None;
     }
-    // (Through /proc's own links: a file taken off the disk since, as an
-    // upgrade's tidying does, is still read.)
-    let (Ok(mine), Ok(theirs)) = (std::fs::metadata("/proc/self/exe"), std::fs::metadata(format!("/proc/{pid}/exe"))) else { return false };
-    (mine.dev(), mine.ino()) != (theirs.dev(), theirs.ino()) && (theirs.mtime(), theirs.mtime_nsec()) > (mine.mtime(), mine.mtime_nsec())
+    Some((theirs_at, pinned))
 }
 
 impl Service {
@@ -1914,6 +2006,9 @@ impl Service {
     }
 
     pub fn bump_empty_gen_locked(st: &mut State, minder_id: &str) -> u64 {
+        if let Some(timer) = st.live.get_mut(minder_id).and_then(|live| live.empty_timer.take()) {
+            timer.abort();
+        }
         let g = st.empty_gen.entry(minder_id.to_owned()).or_insert(0);
         *g = g.wrapping_add(1);
         *g
@@ -1947,9 +2042,17 @@ impl Service {
     /// Reads a session's windows and blocks from the server, validated
     /// whole, and publishes nothing: what a presence check stands on is
     /// the reply it read, never what the cache holds a moment later.
-    async fn read_inventory(&self, session: &str) -> Result<Sess, RexErr> {
+    pub(super) async fn read_inventory(&self, session: &str) -> Result<Sess, RexErr> {
         let view = self.rex.call("session.view", json!({ "session_id": session })).await?;
-        inventory_of(&view, session)
+        let inventory = olo_rex_link::agents::inventory::session(&view, session).map_err(incomplete_reply)?;
+        Ok(Sess {
+            windows: inventory.windows,
+            blocks: inventory.blocks,
+            active: inventory.active,
+            fresh: true,
+            reads: SessionReads { revision: inventory.revision, ..Default::default() },
+            ..Default::default()
+        })
     }
 
     /// Reads a session again and keeps it (the reading moved in, not
@@ -1958,28 +2061,60 @@ impl Service {
         self.refresh_saying(session, |_| ()).await
     }
 
-    /// The same, and what `says` decides of the reading, answered before
-    /// it is moved into the cache: a caller decides on what it read, not
-    /// on what the cache holds a moment later, and keeps only its
-    /// decision (Astra, BUG-1 6).
+    /// A session change invalidates every read begun before it. Within
+    /// one generation the newest revision wins. On older servers without
+    /// revisions, keep the reply to the most recent successful request.
     async fn refresh_saying<T>(&self, session: &str, says: impl FnOnce(&Sess) -> T) -> Result<T, RexErr> {
-        let inventory = self.read_inventory(session).await?;
-        let answer = says(&inventory);
-        let mut st = self.lock();
-        let sess = st.sessions.entry(session.to_owned()).or_default();
-        let attached = sess.attached;
-        *sess = Sess { attached, ..inventory };
-        // (A tab an agent made that this reading no longer has closed
-        // unheard: let go of, and what stood under it moved up.)
-        let gone = if !st.frozen && st.reg.tabs.iter().any(|t| t.session_id == session) {
-            let windows = st.sessions.get(session).map(|s| s.windows.clone()).unwrap_or_default();
-            st.reg.close_tabs_gone(HOST, session, &windows, now_unix_ms() as i64)
-        } else {
-            Default::default()
-        };
-        drop(st);
-        self.tabs_closed(gone);
-        Ok(answer)
+        for _ in 0..3 {
+            let (generation, order) = {
+                let mut st = self.lock();
+                let sess = st.sessions.entry(session.to_owned()).or_default();
+                sess.reads.issued += 1;
+                (sess.reads.generation.get_or_insert_with(Default::default).clone(), sess.reads.issued)
+            };
+            let fetched = self.read_inventory(session).await;
+            let mut st = self.lock();
+            let Some(sess) = st.sessions.get_mut(session) else {
+                return Err(RexErr::Protocol("the session closed while Rex was reading its windows".into()));
+            };
+            if sess.reads.generation.as_ref().is_none_or(|current| !Arc::ptr_eq(&generation, current)) {
+                if sess.fresh {
+                    return Ok(says(sess));
+                }
+                continue;
+            }
+            let inventory = match fetched {
+                Ok(inventory) => inventory,
+                Err(e) => {
+                    if !sess.attached && sess.reads.accepted == 0 && sess.reads.issued == order && sess.windows.is_empty() {
+                        st.sessions.remove(session);
+                    }
+                    return Err(e);
+                }
+            };
+            if (inventory.reads.revision, order) < (sess.reads.revision, sess.reads.accepted) {
+                if sess.fresh {
+                    return Ok(says(sess));
+                }
+                continue;
+            }
+            sess.reads.revision = inventory.reads.revision;
+            sess.reads.accepted = order;
+            *sess = Sess { attached: sess.attached, reads: std::mem::take(&mut sess.reads), ..inventory };
+            let answer = says(sess);
+            // A tab can have closed without an event. Only an accepted
+            // view can remove it and move its children.
+            let gone = if !st.frozen && st.reg.tabs.iter().any(|t| t.session_id == session) {
+                let windows = st.sessions.get(session).map(|s| s.windows.clone()).unwrap_or_default();
+                st.reg.close_tabs_gone(HOST, session, &windows, now_unix_ms() as i64)
+            } else {
+                Default::default()
+            };
+            drop(st);
+            self.tabs_closed(gone);
+            return Ok(answer);
+        }
+        Err(RexErr::Protocol("the session changed while Rex was reading its windows".into()))
     }
 
     /// The session as the server has it now (read again only where
@@ -1995,18 +2130,7 @@ impl Service {
     /// present so an incomplete reply never looks like zero live sessions (Astra #5).
     pub async fn session_ids(&self) -> Result<Vec<String>, RexErr> {
         let list = self.rex.call("session.list", Value::Null).await?;
-        let Some(sessions) = list["sessions"].as_array() else {
-            return Err(RexErr::Api { code: "incomplete_reply".into(), message: "session.list reply missing `sessions` array".into() });
-        };
-        let mut seen = HashSet::with_capacity(sessions.len());
-        let mut ids = Vec::with_capacity(sessions.len());
-        for s in sessions {
-            let Some(id) = inventory_id(&s["session_id"]).filter(|id| seen.insert(*id)) else {
-                return Err(RexErr::Api { code: "incomplete_reply".into(), message: "session.list has an invalid or duplicate session id".into() });
-            };
-            ids.push(id.to_owned());
-        }
-        Ok(ids)
+        olo_rex_link::agents::inventory::sessions(&list).map_err(incomplete_reply)
     }
 
     /// The session a block is in, looked for in every session.
@@ -2024,11 +2148,13 @@ impl Service {
     /// Follows a session (its blocks' events, and leave to open their
     /// streams), once.
     async fn attach(&self, session: &str) -> Result<(), RexErr> {
-        if self.lock().sessions.get(session).is_some_and(|s| s.attached) {
+        if self.lock().sessions.entry(session.to_owned()).or_default().attached {
             return Ok(());
         }
         self.rex.call("session.attach", json!({ "session_id": session })).await?;
-        self.lock().sessions.entry(session.to_owned()).or_default().attached = true;
+        let mut st = self.lock();
+        let Some(sess) = st.sessions.get_mut(session) else { return Err(RexErr::Protocol("the session closed while Rex was attaching".into())) };
+        sess.attached = true;
         Ok(())
     }
 
@@ -2062,7 +2188,7 @@ impl Service {
     }
 
     pub async fn look_until(&self, entry: &NativeSubagent, fresh: bool, deadline: Option<tokio::time::Instant>) -> Looked {
-        let (reading, out_seq, activity, status_msg, rows, expected) = {
+        let (reading, out_seq, activity, status_msg, rows, expected, start_expired) = {
             let st = self.lock();
             let alive = entry.exited_at.is_none() && st.reg.by_window(HOST, &entry.session_id, &entry.window_id).is_some();
             let Some(live) = st.live.get(&entry.id).filter(|_| alive) else {
@@ -2113,7 +2239,15 @@ impl Service {
                 };
             }
             let (activity, status_msg) = live.activity();
-            if !fresh && let Some(read) = live.read.as_ref().filter(|r| r.out_seq == live.out_seq && r.activity == activity) {
+            let start_expired = entry.cli == olo_rex_link::agents::AgentCli::Agy && live.expects.is_some_and(|x| now_unix_ms() >= x.until_ms);
+            if !fresh
+                && let Some(read) = live.read.as_ref().filter(|r| {
+                    r.out_seq == live.out_seq
+                        && r.activity == activity
+                        && (activity != Activity::Error || r.status_msg == status_msg)
+                        && !(start_expired && r.cls.summary.as_deref() == Some(state::STARTING))
+                })
+            {
                 let survey_pending = match live.survey {
                     SurveyState::Claimed { .. } => true,
                     SurveyState::Submitted { since, .. } => since.elapsed() < Self::SURVEY_GOES,
@@ -2139,7 +2273,7 @@ impl Service {
                     pre_read_out_seq: read.out_seq,
                 };
             }
-            (live.read.clone(), live.out_seq, activity, status_msg, live.rows, live.expects.map(|x| x.seq))
+            (live.read.clone(), live.out_seq, activity, status_msg, live.rows, live.expects.map(|x| x.seq), start_expired)
         };
         let mut survey = false;
         let mut live_read = false;
@@ -2150,8 +2284,18 @@ impl Service {
                 live_read = true;
                 my_seq = seq;
                 let mut cls = classify_screen_rich(entry.cli, activity, &screen, true);
-                if cls.summary.is_none() {
-                    cls.summary = status_msg;
+                if start_expired && cls.summary.as_deref() == Some(state::STARTING) && olo_agent_screen::is_agy_signing_in(&screen) {
+                    cls.state = SubagentLiveState::WaitingQuestion;
+                    cls.summary = Some("Antigravity is still signing in. Check its tab.".into());
+                }
+                if cls.state == SubagentLiveState::Error
+                    && cls.api_error.is_none()
+                    && let Some(why) = status_msg.as_ref().filter(|s| !s.trim().is_empty())
+                {
+                    cls.api_error = Some(why.clone());
+                    cls.summary = Some(why.clone());
+                } else if cls.summary.is_none() {
+                    cls.summary = status_msg.clone();
                 }
                 (cls, screen)
             }
@@ -2163,6 +2307,7 @@ impl Service {
                 reading.map(|r| (r.cls, r.screen)).unwrap_or_else(|| (starting(), String::new()))
             }
         };
+        let draft = entry.cli.feedback_draft(&screen);
         let mut st = self.lock();
         let (mut out, mut chg, mut pid, mut reports, mut expects) = (0, 0, entry.last_pid, false, None);
         let mut boxed = None;
@@ -2177,11 +2322,14 @@ impl Service {
             ordered = live_read && my_seq > live.accepted_seq;
             if ordered {
                 live.accepted_seq = my_seq;
+                if cls.state == SubagentLiveState::Working && cls.summary.as_deref() != Some(state::STARTING) {
+                    live.recovered = None;
+                }
                 // Recompute the child's current `out_seq` at the time this ordered
                 // reading is stored only if unchanged; keep the pre-RPC `out_seq`
                 // so any output arriving during the RPC invalidates the cache.
                 if cls.state != SubagentLiveState::Exited {
-                    live.read = Some(Reading { out_seq, activity, cls: cls.clone(), screen: screen.clone(), expected, survey, seq: my_seq });
+                    live.read = Some(Reading { out_seq, activity, status_msg, cls: cls.clone(), screen: screen.clone(), expected, survey, seq: my_seq });
                 }
             }
             // Only an ordered live reading can take up expected work and advance
@@ -2221,8 +2369,15 @@ impl Service {
         // (What it numbered, kept with the registry where it changed: a
         // new box, or one gone. Not its countdown, which is no box's.)
         let save = box_record.is_some_and(|rec| Self::box_recorded_locked(&mut st, &entry.id, rec));
+        // A status request can see the field clear before the watcher's
+        // next read. Only accepted frames can start or end a showing.
+        let opened = ordered && !st.frozen && draft.is_some() && st.reg.feedback_drafts.insert(entry.id.clone());
+        let cleared = ordered && !st.frozen && draft.is_none() && !screen.trim().is_empty() && st.reg.feedback_drafts.remove(&entry.id);
         drop(st);
-        if save {
+        if opened && let Some(keys) = draft {
+            self.feedback_draft_seen(entry, &screen, &keys, cls.state);
+        }
+        if save || cleared {
             self.saved();
         }
         if let Some(n) = notify_state {
@@ -2783,6 +2938,9 @@ impl Service {
         let file = self.leave_file(id);
         let lock = self.leave_lock(id);
         let _guard = lock.lock().await;
+        if self.lock().frozen {
+            return Err("the agents service is shutting down".into());
+        }
         self.write_leave_file_atomic(id, text).await.map_err(|e| format!("{}: {e}", file.display()))?;
         let n = list.patterns().len();
         {
@@ -3075,6 +3233,14 @@ impl Service {
         }
         let asked = super::leave::asked(ap.tool.as_deref(), ap.command.as_deref(), &ap.question)?;
         let list = st.leave.get(id)?.as_ref()?;
+        // Keep matching the original text too. An existing anchored
+        // exception may name the arguments without the tool heading.
+        if let Some(subject) = &ap.subject {
+            let subject = subject.split_whitespace().collect::<Vec<_>>().join(" ");
+            if list.excepts(&subject).is_some() {
+                return None;
+            }
+        }
         (list.excepts(&asked).is_none() && ap.choices.iter().filter(|c| c.kind == olo_agent_screen::ChoiceKind::Once).count() == 1).then_some(asked)
     }
 
@@ -3116,7 +3282,7 @@ impl Service {
     pub fn expect_work(&self, entry: &NativeSubagent, cursor: u64, within: Duration, transcript_known: bool) {
         // (How long its conversation's file is now, where it has one:
         // grown later, with its turn over, a turn was there unseen.)
-        let transcript_len = transcript_known.then(|| entry.transcript_path.as_deref().and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len()));
+        let transcript_len = transcript_known.then(|| transcript_metadata(entry, None).map_or(0, |m| m.len()));
         if let Some(live) = self.lock().live.get_mut(&entry.id) {
             let now = now_unix_ms();
             // (A prompt at its start: its turn can have begun from the
@@ -3125,6 +3291,9 @@ impl Service {
             let turn_from_ms = if transcript_known { now } else { to_unix_ms(entry.started_at).max(0) as u64 };
             live.given += 1;
             live.expects = Some(state::Expected { cursor, given_ms: now, until_ms: now + within.as_millis() as u64, transcript_len, turn_from_ms, seq: live.given });
+            if entry.cli == olo_rex_link::agents::AgentCli::Codex {
+                live.codex_prompt = live.expects.map(CodexPrompt::new);
+            }
         }
     }
 
@@ -3160,17 +3329,24 @@ impl Service {
     /// in, its last message whole, the tool call it waits on, what it
     /// runs. What was found of a conversation is kept.
     pub async fn inspect(self: &Arc<Self>, entries: &[NativeSubagent]) -> HashMap<String, Value> {
+        self.inspect_watching(entries, false).await.0
+    }
+
+    async fn inspect_watching(self: &Arc<Self>, entries: &[NativeSubagent], watch: bool) -> (HashMap<String, Value>, Option<RolloutFile>) {
         let entries: Vec<&NativeSubagent> = entries.iter().filter(|e| e.cli.is_agent()).collect();
         if entries.is_empty() {
-            return HashMap::new();
+            return (HashMap::new(), None);
         }
+        let mut readers = Vec::with_capacity(entries.len());
         let items: Vec<crate::agent::InspectItemRequest> = {
             let st = self.lock();
+            readers.extend(entries.iter().map(|e| st.live.get(&e.id).map(|live| live.transcript_reader.clone())));
             entries
                 .iter()
                 .map(|e| crate::agent::InspectItemRequest {
                     id: e.id.clone(),
                     cli: e.cli.binary().to_owned(),
+                    exited: e.exited_at.is_some(),
                     // Never feed an exited record's recycled `last_pid` into live process discovery.
                     shell_pid: if e.exited_at.is_some() { 0 } else { st.live.get(&e.id).and_then(|l| l.pid).or(e.last_pid).unwrap_or(0) },
                     cwd: e.cwd.clone().unwrap_or_default(),
@@ -3181,13 +3357,36 @@ impl Service {
                 .collect()
         };
         // (Files and `/proc`, read off the service's own thread.)
-        let Ok(found) = tokio::task::spawn_blocking(move || crate::agent::inspect_items(&items)).await else { return HashMap::new() };
+        #[cfg(test)]
+        let fixture = self.paths.dir.clone();
+        let Ok((found, file)) = tokio::task::spawn_blocking(move || {
+            let mut file = None;
+            let mut readers = readers.into_iter();
+            let arm = |path: Option<&std::path::Path>| {
+                if watch && let Some(path) = path {
+                    file = RolloutWatch::arm(path);
+                }
+                readers.next().flatten()
+            };
+            #[cfg(test)]
+            let found = crate::agent::inspect_fixture(items, &fixture, arm);
+            #[cfg(not(test))]
+            let found = crate::agent::inspect_watching(&items, arm);
+            (found, file)
+        })
+        .await
+        else {
+            return (HashMap::new(), None);
+        };
         let mut map = HashMap::new();
         let mut changed = false;
         {
             let mut st = self.lock();
             for item in found {
-                let Ok(v) = serde_json::to_value(&item) else { continue };
+                let Ok(mut v) = serde_json::to_value(&item) else { continue };
+                if let Some(turn) = item.codex_turn {
+                    v["codex_turn"] = Value::String(turn);
+                }
                 let Some(id) = v["id"].as_str().map(str::to_owned) else { continue };
                 if !st.frozen {
                     changed |= st.reg.update_discovered(&id, v["cli_session_id"].as_str(), v["session_confidence"].as_str(), v["transcript_path"].as_str(), v["pid"].as_i64().map(|p| p as i32));
@@ -3198,7 +3397,7 @@ impl Service {
         if changed {
             self.save.notify_one();
         }
-        map
+        (map, file.and_then(RolloutWatch::register))
     }
 
     pub fn pending_tools(info: Option<&Value>) -> Vec<Value> {
@@ -3214,22 +3413,19 @@ impl Service {
     /// what its minder (or the child itself) has for the parent. Always
     /// written, as a new event.
     pub fn record_beside(&self, event: SubagentEvent) -> u64 {
+        self.record_beside_if(event, |_| true).unwrap_or_else(|| self.cursor())
+    }
+
+    pub(super) fn record_beside_if(&self, event: SubagentEvent, accept: impl FnOnce(&mut State) -> bool) -> Option<u64> {
         let seq = {
             let mut st = self.lock();
-            if st.frozen {
-                return st.log.latest_seq();
+            if st.frozen || !accept(&mut st) {
+                return None;
             }
             let seq = st.log.push_beside(event.clone());
             let mut event = event;
             event.seq = seq;
             st.reg.event_seq = seq;
-            if let Ok(mut line) = serde_json::to_string(&event) {
-                use std::io::Write as _;
-                line.push('\n');
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.paths.events) {
-                    let _ = f.write_all(line.as_bytes());
-                }
-            }
             // (Followers that asked: told of an escalation as it is
             // written, under the same lock, so a follower's order is the
             // log's.)
@@ -3240,19 +3436,30 @@ impl Service {
         };
         self.save.notify_one();
         self.changed.notify_waiters();
-        seq
+        Some(seq)
     }
 
-    /// Writes an event down and tells who waits: in that order. An event
-    /// a watcher has been told is in the log's file already (one line
-    /// appended, there whatever becomes of this process), so a service
-    /// killed the moment after goes on from that event's number and
-    /// never says it twice.
+    /// Put the event in order and wake the writer and watchers. A
+    /// reply must wait for its cursor to reach the journal before it
+    /// leaves the service.
     pub fn record(&self, event: SubagentEvent) -> u64 {
+        self.record_turn(event, None, None)
+    }
+
+    fn record_turn(&self, event: SubagentEvent, queued: Option<state::Expected>, exit_reply: Option<String>) -> u64 {
         let seq = {
             let mut st = self.lock();
             if st.frozen {
                 return st.log.latest_seq();
+            }
+            if let Some(given) = queued {
+                let Some(live) = st.live.get_mut(&event.id).filter(|l| l.codex_prompt.as_ref().is_some_and(|p| p.given == given)) else { return st.log.latest_seq() };
+                // The later turn has its own answer. It cannot inherit
+                // the original request's cursor.
+                live.answers = None;
+                live.expects = None;
+                live.codex_prompt = None;
+                live.held_until = None;
             }
             let before = st.log.latest_seq();
             let seq = st.log.push(event.clone());
@@ -3260,6 +3467,14 @@ impl Service {
                 let mut event = event;
                 event.seq = seq;
                 st.reg.event_seq = seq;
+                if event.state == SubagentLiveState::Exited
+                    && let Some(minder) = st.reg.minder_of(&event.id).filter(|m| m.is_shared_minder()).map(|m| m.id.clone())
+                {
+                    let mut frozen = event.clone();
+                    frozen.last_message = exit_reply;
+                    st.pending_exit_reports.entry(minder.clone()).or_default().insert(event.id.clone());
+                    st.pending_exits.entry(minder).or_default().insert(event.id.clone(), frozen);
+                }
                 if let Some(live) = st.live.get_mut(&event.id) {
                     live.latest_event = Some(event.clone());
                     live.latest_event_gen = live.event_gen;
@@ -3267,14 +3482,6 @@ impl Service {
                     live.handoff_failures = 0;
                     live.unconfirmed = false;
                     live.confirm_in_flight = None;
-                }
-                // (Under the lock: the file's lines are in the log's order.)
-                if let Ok(mut line) = serde_json::to_string(&event) {
-                    use std::io::Write as _;
-                    line.push('\n');
-                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.paths.events) {
-                        let _ = f.write_all(line.as_bytes());
-                    }
                 }
             }
             seq
@@ -3287,7 +3494,7 @@ impl Service {
     /// Atomically validates that a confirmation task was not superseded
     /// (`check_gen == generation`, `event_gen == expected_event_gen`, and any
     /// approval/trust prompt is still unsuppressed) under the SAME lock that
-    /// pushes and appends the event. Returns `Some(seq)` if recorded.
+    /// records the event. Returns `Some(seq)` if recorded.
     fn record_confirmed(&self, id: &str, generation: u64, expected_event_gen: u64, cls: &ScreenClassification, boxed: Option<&LookedBox>, event: SubagentEvent) -> Option<u64> {
         let seq = {
             let mut st = self.lock();
@@ -3307,6 +3514,9 @@ impl Service {
                 st.reg.event_seq = seq;
             }
             if let Some(live) = st.live.get_mut(id) {
+                if matches!(event.state, SubagentLiveState::Done | SubagentLiveState::Idle | SubagentLiveState::Error) {
+                    live.codex_prompt = None;
+                }
                 live.pending_handoff = false;
                 live.handoff_failures = 0;
                 live.unconfirmed = false;
@@ -3316,13 +3526,6 @@ impl Service {
                     event.seq = seq;
                     live.latest_event = Some(event.clone());
                     live.latest_event_gen = live.event_gen;
-                    if let Ok(mut line) = serde_json::to_string(&event) {
-                        use std::io::Write as _;
-                        line.push('\n');
-                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.paths.events) {
-                            let _ = f.write_all(line.as_bytes());
-                        }
-                    }
                 } else if seq > 0 && live.latest_event.as_ref().is_none_or(|e| e.seq <= seq) {
                     // Duplicate confirmation (e.g., after handover when `live.latest_event`
                     // started as None): populate the live cache with the original `seq` and
@@ -3382,6 +3585,9 @@ impl Service {
         let Some(live) = st.live.get_mut(id) else { return };
         if live.told.as_ref().is_some_and(|(s, m)| *s == state && *m == summary) {
             return;
+        }
+        if live.told.as_ref().is_none_or(|(old, _)| *old != state) {
+            live.last_state_change_at = now_unix_ms();
         }
         live.told = Some((state, summary.clone()));
         // Suppress public follower frames while `begin_attached` is still
@@ -3456,6 +3662,7 @@ impl Service {
 
     /// A child's program ended (`code`), or its tab closed (none).
     pub fn exit(self: &Arc<Self>, id: &str, code: Option<i32>) {
+        let last_reply;
         let moved: Vec<String>;
         let moved_tabs: Vec<String>;
         let orphaned_minded: Vec<String>;
@@ -3480,11 +3687,27 @@ impl Service {
                 if let Some(code) = code {
                     live.exit_code = Some(code);
                 }
+                live.rollout_watch = None;
+                if let Some((_, timer)) = live.model_check.take() {
+                    timer.abort();
+                }
                 live.pending_handoff = false;
                 live.unconfirmed = false;
                 live.confirm_in_flight = None;
             }
             let Some(entry) = st.reg.entries.iter().rev().find(|e| e.id == id).cloned() else { return };
+            // A transcript can be resumed in another tab after exit.
+            // Keep only what this worker had already confirmed.
+            last_reply = st.reg.minder_of(id).filter(|m| m.is_shared_minder()).and_then(|_| {
+                let live = st.live.get(id);
+                if live.is_some_and(|l| l.expects.is_some() || l.latest_event_gen != l.event_gen || l.last_state == Some(SubagentLiveState::Working)) {
+                    return None;
+                }
+                live.and_then(|l| l.latest_event.as_ref())
+                    .or_else(|| st.log.last_state_of(id))
+                    .filter(|ev| matches!(ev.state, SubagentLiveState::Done | SubagentLiveState::Idle | SubagentLiveState::Error))
+                    .and_then(|ev| ev.last_message.clone())
+            });
             // (Its own children go under its parent: said to followers too.)
             moved = st
                 .reg
@@ -3521,9 +3744,13 @@ impl Service {
                 st.told.retain(|(m, _), _| m != &entry.id);
                 st.pending_rules_rev.retain(|(m, _), _| m != &entry.id);
                 st.pending_exit_reports.remove(&entry.id);
+                st.pending_exits.remove(&entry.id);
                 st.unhealthy_minders.remove(&entry.id);
                 st.closing_minders.remove(&entry.id);
                 st.empty_gen.remove(&entry.id);
+                if let Some(timer) = st.live.get_mut(&entry.id).and_then(|live| live.empty_timer.take()) {
+                    timer.abort();
+                }
             }
             if code.is_none()
                 && let Some(live) = st.live.remove(id)
@@ -3545,7 +3772,7 @@ impl Service {
         };
         let mut event = self.event_of(&entry, SubagentLiveState::Exited, Some(summary), "exited".into());
         event.error = error;
-        self.record(event);
+        self.record_turn(event, None, last_reply);
         self.tell_entry(id);
         for child in &moved {
             self.tell_entry(child);
@@ -3587,10 +3814,11 @@ impl Service {
             st.told.retain(|(m, _), _| m != &minder.id);
             st.pending_rules_rev.retain(|(m, _), _| m != &minder.id);
             st.pending_exit_reports.remove(&minder.id);
+            st.pending_exits.remove(&minder.id);
             ids
         };
+        self.saved();
         if !released.is_empty() {
-            self.saved();
             for id in &released {
                 self.notify_child_state(id);
                 self.tell_entry(id);
@@ -3631,28 +3859,12 @@ impl Service {
     /// (`Service::send`). The ShiftUp lead's item 48, 2026-11-27, with
     /// Ben's rule there: "no feedback report is ever sent, and nothing
     /// answers that box by itself".
-    fn feedback_draft_seen(&self, entry: &NativeSubagent, screen: &str) {
-        let Some(agent) = entry.cli.screen_agent() else { return };
-        let shows = olo_agent_screen::feedback_draft(agent, screen);
-        let state = {
-            let mut st = self.lock();
-            let Some(live) = st.live.get_mut(&entry.id) else { return };
-            match (&shows, live.draft_told) {
-                (None, _) => {
-                    live.draft_told = false;
-                    return;
-                }
-                (Some(_), true) => return,
-                (Some(_), false) => live.draft_told = true,
-            }
-            live.last_state.unwrap_or(SubagentLiveState::Idle)
-        };
+    fn feedback_draft_seen(&self, entry: &NativeSubagent, screen: &str, keys: &str, state: SubagentLiveState) {
         // (By its id: a name may have a space in it, and "send worker
         // one --key 0" is another child and a word.)
         let msg = format!(
             "Feedback draft: Claude Code offers to send a feedback report it drafted ({}). Nothing answers it for you and nothing is typed into this child while it shows: `olo agent send {} --key 0` sets it aside.",
-            shows.unwrap_or_default(),
-            entry.id
+            keys, entry.id
         );
         let mut event = self.event_of(entry, state, Some(msg.clone()), String::new());
         event.event = olo_rex_link::agents::minder::ESCALATION.to_owned();
@@ -3670,47 +3882,85 @@ impl Service {
     /// 2026-12-01: a builder started on one model was found on another a
     /// day later, by Codex's own record; `status` still said the first.
     /// BUG-48.)
-    fn model_seen(&self, entry: &NativeSubagent, screen: &str) {
-        let Some((started, now)) = model_differs(entry, screen) else {
-            if let Some(live) = self.lock().live.get_mut(&entry.id).filter(|_| entry.cli == olo_rex_link::agents::AgentCli::Codex && olo_agent_screen::codex_model_now(screen).is_some()) {
-                live.model_told = None;
-                live.model_first = None;
+    fn model_seen(self: &Arc<Self>, entry: &NativeSubagent, looked: &Looked) {
+        if entry.cli != olo_rex_link::agents::AgentCli::Codex {
+            return;
+        }
+        let change = model_differs(entry, &looked.screen).map(|(_, now)| now);
+        if change.is_none() && olo_agent_screen::codex_model_now(&looked.screen).is_none() {
+            return;
+        }
+        let mut st = self.lock();
+        let Some(live) = st.live.get_mut(&entry.id).filter(|l| l.exit_code.is_none() && l.accepted_seq == looked.seq) else { return };
+        if let Some((pending, timer)) = &live.model_check {
+            if change.as_ref() == Some(pending) {
+                return;
             }
+            timer.abort();
+            live.model_check = None;
+        }
+        let Some(now) = change else {
+            live.model_told = None;
             return;
         };
+        if live.model_told.as_ref() == Some(&now) {
+            return;
+        }
+        // The new footer may be the last thing the child writes. Read it
+        // once more after the delay, even if the terminal stays quiet.
+        let service = Arc::downgrade(self);
+        let entry = entry.clone();
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(MODEL_STANDS_MS);
+        let timer = tokio::spawn(async move {
+            tokio::time::sleep_until(deadline).await;
+            if let Some(service) = service.upgrade() {
+                service.confirm_model(&entry).await;
+            }
+        });
+        live.model_check = Some((now, timer.abort_handle()));
+    }
+
+    async fn confirm_model(self: &Arc<Self>, entry: &NativeSubagent) {
+        let (rows, output) = {
+            let st = self.lock();
+            let Some(live) = st.live.get(&entry.id).filter(|l| !st.frozen && l.exit_code.is_none()) else { return };
+            (usize::from(live.rows), live.out_seq)
+        };
+        // This timer only reads. It must never dismiss a survey or type
+        // into the tab to find the footer.
+        let read = self.read_screen_once(entry, rows, None).await;
+        let change = read.as_ref().ok().and_then(|(screen, _)| model_differs(entry, screen));
         let state = {
             let mut st = self.lock();
             let Some(live) = st.live.get_mut(&entry.id) else { return };
-            if live.model_told.as_ref() == Some(&now) {
+            // The child may have reverted and changed back during the
+            // read. The later change has its own full delay.
+            let Some((expected, _)) = live.model_check.take_if(|(_, timer)| timer.id() == tokio::task::id()) else { return };
+            let Ok((_, seq)) = &read else { return };
+            if live.accepted_seq > *seq || live.out_seq != output || change.as_ref().is_none_or(|(_, now)| *now != expected) {
+                if live.accepted_seq < *seq {
+                    live.read = None;
+                }
+                live.poke.notify_one();
                 return;
             }
-            // (Told once it has stood: a foot being drawn, as a child
-            // starts or changes its own settings, says many things.)
-            let at = now_unix_ms();
-            match &live.model_first {
-                Some((seen, since)) if seen == &now && at.saturating_sub(*since) >= MODEL_STANDS_MS => {}
-                Some((seen, _)) if seen == &now => return,
-                _ => {
-                    live.model_first = Some((now.clone(), at));
-                    return;
-                }
-            }
-            live.model_told = Some(now.clone());
             live.last_state.unwrap_or(SubagentLiveState::Idle)
         };
+        let (Ok((screen, seq)), Some((started, now))) = (read, change) else { return };
         let named = |(model, effort): &(String, String)| if effort.is_empty() { model.clone() } else { format!("{model} at {effort}") };
-        let msg = format!(
-            "Model changed: `{}` now runs {}; it was started as {}. Nothing in Olo sets a child's model after its start: it was chosen in its own tab (a picker a message's Return answered, a command, a person). `olo agent status {}` has both.",
-            entry.id,
-            named(&now),
-            named(&started),
-            entry.id
-        );
+        let msg = format!("Model changed. `{}` now runs {}. It was started as {}. Check the tab or run `olo agent status {}` for details.", entry.id, named(&now), named(&started), entry.id);
         let mut event = self.event_of(entry, state, Some(msg.clone()), String::new());
         event.event = olo_rex_link::agents::minder::ESCALATION.to_owned();
         event.last_message = Some(msg);
-        event.tail = tail_of(screen, 10);
-        self.record_beside(event);
+        event.tail = tail_of(&screen, 10);
+        self.record_beside_if(event, |st| {
+            let Some(live) = st.live.get_mut(&entry.id) else { return false };
+            if live.exit_code.is_some() || live.accepted_seq > seq || live.out_seq != output || live.model_check.is_some() {
+                return false;
+            }
+            live.model_told = Some(now);
+            true
+        });
     }
 
     /// What a child's end means for minding.
@@ -3754,11 +4004,6 @@ impl Service {
         }
         let Some(minder) = self.lock().reg.minder_of(&ended.id).cloned() else { return };
         if minder.is_shared_minder() {
-            {
-                let mut st = self.lock();
-                st.pending_exit_reports.entry(minder.id.clone()).or_default().insert(ended.id.clone());
-            }
-            self.saved();
             self.arm_empty_minder_if_idle(&minder.id, minder_reports());
             return;
         }
@@ -3814,6 +4059,9 @@ impl Service {
                 let idle = st.reg.minded_by(&minder.id).is_empty() && st.pending_minds.get(&minder.id).copied().unwrap_or(0) == 0;
                 if still && same_gen && idle && !st.closing_minders.contains(&minder.id) {
                     st.closing_minders.insert(minder.id.clone());
+                    if let Some(live) = st.live.get_mut(&minder.id) {
+                        live.empty_timer = None;
+                    }
                     st.doing += 1;
                     Some(TimerDoingGuard { service: service.clone() })
                 } else {
@@ -3826,6 +4074,16 @@ impl Service {
             }
         })
         .abort_handle();
+        {
+            let mut st = self.lock();
+            if st.empty_gen.get(minder_id) != Some(&epoch) {
+                handle.abort();
+                return;
+            }
+            if let Some(live) = st.live.get_mut(minder_id) {
+                live.empty_timer = Some(handle.clone());
+            }
+        }
         let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
         timers.retain(|h| !h.is_finished());
         timers.push(handle);
@@ -3954,10 +4212,42 @@ impl Service {
         }
     }
 
-    /// Reads a child's screen and, where its state differs from what was
-    /// last made of it, writes that down once it has held ([`CONFIRM`]):
-    /// with its last message whole and the tool it waits on, from its
-    /// transcript.
+    /// Publish the requested turn before the state of a queued turn.
+    /// An active spinner can span both, with no idle frame between them.
+    async fn queued_codex_answer(self: &Arc<Self>, entry: &NativeSubagent) {
+        if entry.cli != olo_rex_link::agents::AgentCli::Codex {
+            return;
+        }
+        let (given, scan) = {
+            let mut st = self.lock();
+            let Some(live) = st.live.get_mut(&entry.id) else { return };
+            let Some(prompt) = &mut live.codex_prompt else { return };
+            if entry.transcript_path.is_none() && (live.pid.is_none() || std::mem::replace(&mut prompt.looked_up, true)) {
+                return;
+            }
+            (prompt.given, prompt.scan.clone())
+        };
+        let path = match &entry.transcript_path {
+            Some(path) => PathBuf::from(path),
+            None => {
+                let inspected = self.inspect(std::slice::from_ref(entry)).await;
+                let Some(path) = inspected.get(&entry.id).and_then(|v| v["transcript_path"].as_str()) else { return };
+                PathBuf::from(path)
+            }
+        };
+        let Ok(Ok(Some(reply))) = tokio::task::spawn_blocking(move || scan.lock().unwrap_or_else(|e| e.into_inner()).before_next(&path, given.turn_from_ms, given.transcript_len)).await else {
+            return;
+        };
+        let state = if reply.error.is_some() { SubagentLiveState::Error } else { SubagentLiveState::Done };
+        let mut event = self.event_of(entry, state, reply.error.clone(), format!("codex:{}", reply.id));
+        event.answers = Some(given.cursor);
+        event.last_message = reply.message;
+        event.error = reply.error;
+        self.record_turn(event, Some(given), None);
+    }
+
+    /// Record a change once it has held for [`CONFIRM`]. Include the
+    /// full last message and any pending tool from the transcript.
     async fn transition(self: &Arc<Self>, id: &str) {
         let (entry, force_fresh) = {
             let st = self.lock();
@@ -3971,6 +4261,7 @@ impl Service {
             let force = st.live.get(id).is_some_and(|l| l.confirm_in_flight.is_none() && (l.pending_handoff || l.unconfirmed));
             (entry, force)
         };
+        self.queued_codex_answer(&entry).await;
         let looked = self.look(&entry, force_fresh).await;
         if self.lock().frozen {
             return;
@@ -4006,9 +4297,9 @@ impl Service {
             }
             return;
         }
+        let turn_screen = (entry.cli == olo_rex_link::agents::AgentCli::Codex && !looked.reports && looked.cls.state == SubagentLiveState::Idle).then(|| olo_agent_screen::fingerprint(&looked.screen));
         let read_expecting = looked.expected;
-        self.feedback_draft_seen(&entry, &looked.screen);
-        self.model_seen(&entry, &looked.screen);
+        self.model_seen(&entry, &looked);
         let cls = looked.cls;
         // Its tab is gone (the server said so of its screen): its end is
         // said once, as an end is said (`exit`), whichever word of it
@@ -4072,6 +4363,7 @@ impl Service {
         // `status` reads the two together. Round 2: Working replaced a
         // question for followers and new snapshots while it still stood.)
         let asked_still;
+        let watch_questions;
         let confirm_token = {
             let mut st = self.lock();
             if st.frozen {
@@ -4082,8 +4374,12 @@ impl Service {
             // gone, and only its confirmation says. Neon and Astra, round 3:
             // the question's dedupe was reset first, and its confirmation
             // wrote the question again.)
-            asked_still =
-                cls.state == SubagentLiveState::Working && cls.approval.is_none() && st.live.get(id).is_some_and(|l| l.told.as_ref().is_some_and(|(s, _)| *s == SubagentLiveState::WaitingQuestion));
+            // A minder can join after the question was asked. After
+            // handover even the journal may no longer contain it.
+            watch_questions = matches!(cls.state, SubagentLiveState::Working | SubagentLiveState::Idle) && entry.cli.is_agent() && st.reg.minder_of(id).is_some();
+            asked_still = cls.state == SubagentLiveState::Working
+                && cls.approval.is_none()
+                && (watch_questions || st.live.get(id).is_some_and(|l| l.told.as_ref().is_some_and(|(s, _)| *s == SubagentLiveState::WaitingQuestion)));
             if !asked_still
                 && cls.state == SubagentLiveState::Working
                 && is_positively_elsewhere(&cls)
@@ -4109,7 +4405,10 @@ impl Service {
                 live.answers = Some(given.cursor);
             }
             let kept = match cls.state {
-                SubagentLiveState::Idle => match state::rest_now(now_unix_ms(), started_ms, live.seen_working, at_prompt, live.expects, None) {
+                SubagentLiveState::Working if entry.cli == olo_rex_link::agents::AgentCli::Agy && cls.summary.as_deref() == Some(state::STARTING) => {
+                    live.expects.map(|x| x.until_ms).filter(|until| *until > now_unix_ms())
+                }
+                SubagentLiveState::Idle | SubagentLiveState::Done => match state::rest_now(now_unix_ms(), started_ms, live.seen_working, at_prompt, live.expects, None) {
                     state::Rest::Kept { until_ms } => Some(until_ms),
                     state::Rest::Told { .. } => None,
                 },
@@ -4130,13 +4429,21 @@ impl Service {
             // an answer given under the indicator ends the question. Round 3:
             // the same screen was passed over, the question told for the rest
             // of the turn.)
-            let needs_confirm_retry = (live.unconfirmed || live.pending_handoff || asked_still) && live.confirm_in_flight.is_none();
-            if live.last_state == Some(cls.state) && live.last_key.as_deref() == Some(key.as_str()) && !was_kept && kept.is_none() && live.expects.is_none() && !needs_confirm_retry {
+            let needs_confirm_retry = (live.unconfirmed || live.pending_handoff || (asked_still && live.rollout_watch.is_none())) && live.confirm_in_flight.is_none();
+            let same = live.last_state == Some(cls.state) && live.last_key.as_deref() == Some(key.as_str());
+            // A clock can change every reading of the same Codex prompt.
+            // The confirmation rereads the screen and the file. Let it
+            // finish unless the prompt or this turn has changed.
+            if same && live.turn_screen.is_some() && turn_screen.is_some() && live.confirm_in_flight == Some(live.check_gen) {
                 return;
             }
+            if same && live.turn_screen == turn_screen && ((!was_kept && kept.is_none() && live.expects.is_none() && !needs_confirm_retry) || (watch_questions && live.confirm_in_flight.is_some())) {
+                return;
+            }
+            live.turn_screen = turn_screen;
+            live.rollout_watch = None;
             live.last_state = Some(cls.state);
             live.last_key = Some(key.clone());
-            live.last_state_change_at = now_unix_ms();
             live.check_gen = live.check_gen.wrapping_add(1);
             if ((kept.is_some() && live.expects.is_none()) || cls.state == SubagentLiveState::Working) && !asked_still {
                 live.unconfirmed = false;
@@ -4157,7 +4464,7 @@ impl Service {
                 }
             });
         }
-        if !(entry.cli == olo_rex_link::agents::AgentCli::Codex && cls.state == SubagentLiveState::Idle && confirm_token.is_some()) && !asked_still {
+        if !(entry.cli == olo_rex_link::agents::AgentCli::Codex && matches!(cls.state, SubagentLiveState::Idle | SubagentLiveState::Done) && confirm_token.is_some()) && !asked_still {
             self.tell(id, cls.state, cls.summary.clone());
         }
         // (A question come or gone: who waits on that looks at once.)
@@ -4240,7 +4547,11 @@ impl Service {
                 service.poke(&id);
                 return;
             }
-            let inspected = service.inspect(std::slice::from_ref(&entry)).await;
+            // A short turn can fit between screen reads. Its final
+            // record can arrive after this idle prompt, with no other
+            // output and no pending send to check again for an answer.
+            let watch_answer = again.cls.state == SubagentLiveState::Idle && (entry.cli != olo_rex_link::agents::AgentCli::Codex || !again.reports);
+            let (inspected, rollout) = service.inspect_watching(std::slice::from_ref(&entry), watch_questions || watch_answer).await;
             // (What took a while to read may have been overtaken.)
             if !current(&service) {
                 return;
@@ -4253,6 +4564,11 @@ impl Service {
             }
             let info = inspected.get(&id);
             let entry = service.lock().reg.entries.iter().rev().find(|e| e.id == id).cloned().unwrap_or(entry);
+            // Inspection may have discovered the rollout for the first time.
+            service.queued_codex_answer(&entry).await;
+            if !current(&service) {
+                return;
+            }
             let last_message = info.and_then(|v| v["last_message"].as_str()).map(str::to_owned);
             let pending = Self::pending_tools(info);
             // Label with the EXACT box key captured on `again`, never re-reading live `box_now`.
@@ -4262,6 +4578,23 @@ impl Service {
             let its_turn = state::of_the_turn_given(turn_ms, given);
             let tx = info.and_then(|v| v["transcript_state"].as_str()).filter(|_| its_turn);
             let (state, error, _) = olo_rex_link::agents::effective_state(&again.cls, tx, info.and_then(|v| v["transcript_error"].as_str()).filter(|_| its_turn), true);
+            let file_turn =
+                state == SubagentLiveState::Idle && !again.reports && entry.cli == olo_rex_link::agents::AgentCli::Codex && tx == Some("working") && file_turn_on(&entry, info, tx, turn_ms);
+            let watched = if let Some(file) = rollout
+                && info.and_then(|v| v["transcript_path"].as_str()) == entry.transcript_path.as_deref()
+                && (matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done) || watch_questions && matches!(state, SubagentLiveState::Working | SubagentLiveState::WaitingQuestion))
+            {
+                let deadline = (file_turn && last_message.is_none()).then(|| transcript_written_ms(&entry, info).saturating_add(turn_on_ms()));
+                let mut st = service.lock();
+                if st.frozen {
+                    return;
+                }
+                let Some(live) = st.live.get_mut(&id).filter(|l| l.check_gen == generation && l.event_gen == confirm_event_gen && l.exit_code.is_none()) else { return };
+                live.rollout_watch = Some(RolloutWatch::new(&service, &id, file, deadline));
+                true
+            } else {
+                false
+            };
             // (A question told, the indicator over it, and its file asks no
             // longer: answered. Working is told as any working reading is,
             // and no event written: no reading of Working writes one. Neon,
@@ -4289,12 +4622,7 @@ impl Service {
                 service.changed.notify_waiters();
                 return;
             }
-            if state == SubagentLiveState::Idle
-                && !again.reports
-                && entry.cli == olo_rex_link::agents::AgentCli::Codex
-                && tx == Some("working")
-                && state::turn_on(entry.cli, tx, turn_ms, to_unix_ms(entry.started_at).max(0) as u64, transcript_written_ms(&entry, info), again.last_output_at, now_unix_ms(), turn_on_ms())
-            {
+            if file_turn {
                 {
                     let mut st = service.lock();
                     if st.frozen {
@@ -4304,26 +4632,27 @@ impl Service {
                     if live.check_gen != generation || live.event_gen != confirm_event_gen {
                         return;
                     }
-                    live.held_until = Some(now_unix_ms() + state::TURN_ON_LOOK_MS);
+                    live.held_until = (!watched).then(|| now_unix_ms() + state::TURN_ON_LOOK_MS);
                     live.seen_working = true;
+                    live.unconfirmed = false;
+                    if let Some(given) = live.expects.filter(|x| again.expected == Some(x.seq)) {
+                        live.answers = Some(given.cursor);
+                        live.expects = None;
+                    }
                 }
                 service.tell(&id, SubagentLiveState::Working, None);
-                tokio::time::sleep(Duration::from_millis(state::TURN_ON_LOOK_MS)).await;
-                if !service.lock().frozen {
-                    drop(confirm_guard);
-                    service.poke(&id);
+                if !watched {
+                    // No known path yet or no inotify slot available.
+                    tokio::time::sleep(Duration::from_millis(state::TURN_ON_LOOK_MS)).await;
+                    if !service.lock().frozen {
+                        drop(confirm_guard);
+                        service.poke(&id);
+                    }
                 }
                 return;
             }
             if matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done) {
-                let over = matches!(info.and_then(|v| v["transcript_state"].as_str()), Some("done" | "idle" | "waiting" | "aborted"));
-                let written = info.and_then(|v| v["transcript_path"].as_str()).or(entry.transcript_path.as_deref()).and_then(|p| std::fs::metadata(p).ok()).map(|m| state::Written {
-                    len: m.len(),
-                    over,
-                    at_ms: m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64),
-                    said: last_message.is_some(),
-                    turn_ms: info.and_then(|v| v["turn_started_ms"].as_u64()),
-                });
+                let written = written_turn(&entry, info);
                 let mut st = service.lock();
                 if st.frozen {
                     return;
@@ -4425,6 +4754,14 @@ impl Service {
                 // still uniquely binds every `--box` / `ToldGrant` token to
                 // this service generation!
                 lb.dedupe_key()
+            } else if state == SubagentLiveState::Done
+                && tx == Some("done")
+                && entry.cli == olo_rex_link::agents::AgentCli::Codex
+                && let Some(turn) = info.and_then(|v| v["codex_turn"].as_str())
+            {
+                // Two manual turns can give the same answer or both
+                // finish silently, without a new send cursor.
+                format!("codex:{turn}")
             } else if !key.is_empty() {
                 key
             } else if state == SubagentLiveState::WaitingQuestion {
@@ -4437,8 +4774,6 @@ impl Service {
             } else {
                 format!("scr:{:x}", olo_agent_screen::fingerprint(&again.screen))
             };
-            let err_for_minder = error.clone();
-            let sum_for_minder = again.cls.summary.clone();
             let mut event = service.event_of(&entry, state, summary_of(state, &again.cls, info), dedupe);
             // (Of a box that couldn't be read, its question and its rows
             // are what there is to tell: the agent's last message, from
@@ -4457,13 +4792,13 @@ impl Service {
             // screen's own "at prompt". Astra and Neon, round 1.)
             let told = event.summary.clone();
             if service.record_confirmed(&id, generation, confirm_event_gen, &again.cls, again.boxed.as_ref(), event).is_some() {
-                service.tell(&id, state, told);
+                service.tell(&id, state, told.clone());
                 if entry.is_shared_minder() {
                     if state == SubagentLiveState::Error {
-                        let how = err_for_minder.as_deref().or(sum_for_minder.as_deref()).unwrap_or("API error");
+                        let how = told.as_deref().unwrap_or("API error");
                         service.release_minded_on_error(&entry, how);
-                    } else {
-                        service.lock().unhealthy_minders.remove(&entry.id);
+                    } else if service.lock().unhealthy_minders.remove(&entry.id) {
+                        service.saved();
                     }
                 }
             }
@@ -4725,14 +5060,7 @@ impl Service {
             if let Ok(s) = &status
                 && live.status_seq == said_before
             {
-                live.statuses = s["records"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|r| {
-                        (r["id"].as_str().unwrap_or_default().to_owned(), Activity::of(r["state"].as_str().unwrap_or_default()), r["msg"].as_str().or_else(|| r["title"].as_str()).map(str::to_owned))
-                    })
-                    .collect();
+                live.statuses = s["records"].as_array().into_iter().flatten().filter_map(|r| Live::program_status(entry.cli, r["id"].as_str().unwrap_or_default(), r)).collect();
                 live.reported |= !live.statuses.is_empty();
             }
         }
@@ -4783,14 +5111,14 @@ impl Service {
                         .iter()
                         .rev()
                         .find(|e| e.session_id == session && st.live.contains_key(&e.id) && (window.is_some_and(|w| e.window_id == w) || block.is_some_and(|b| e.block_id == b)))
-                        .map(|e| e.id.clone())
+                        .map(|e| (e.id.clone(), e.cli))
                 };
                 match kind.as_str() {
                     "window_closed" | "block_closed" => {
                         let (id, closed) = {
                             let mut st = self.lock();
                             if let Some(sess) = st.sessions.get_mut(&session) {
-                                sess.fresh = false;
+                                sess.invalidate();
                             }
                             // (A tab an agent made: its record goes, and
                             // what stood under it moves to its parent.)
@@ -4806,7 +5134,7 @@ impl Service {
                         if let Some((tab, children, tabs)) = closed {
                             self.tabs_closed((vec![tab], children, tabs));
                         }
-                        if let Some(id) = id {
+                        if let Some((id, _)) = id {
                             self.exit(&id, None);
                         }
                     }
@@ -4814,7 +5142,7 @@ impl Service {
                         let waits = {
                             let mut st = self.lock();
                             if let Some(sess) = st.sessions.get_mut(&session) {
-                                sess.fresh = false;
+                                sess.invalidate();
                             }
                             if kind == "window_created"
                                 && let Some(window) = payload["window_id"].as_str()
@@ -4882,30 +5210,31 @@ impl Service {
                     }
                     "block_event" => {
                         let name = payload["event"].as_str().or_else(|| payload["name"].as_str()).unwrap_or_default();
-                        let Some(id) = child_of(&self.lock(), None, payload["block_id"].as_str()) else { return };
+                        let Some((id, cli)) = child_of(&self.lock(), None, payload["block_id"].as_str()) else { return };
                         let inner = if payload["payload"].is_null() { &payload["data"] } else { &payload["payload"] };
                         match name {
                             "program_status_changed" => {
-                                let record = &inner["record"];
-                                let said = (
-                                    inner["id"].as_str().unwrap_or_default().to_owned(),
-                                    Activity::of(record["state"].as_str().unwrap_or_default()),
-                                    record["msg"].as_str().or_else(|| record["title"].as_str()).map(str::to_owned),
-                                );
-                                let before = {
+                                let name = inner["id"].as_str().unwrap_or_default();
+                                let said = Live::program_status(cli, name, &inner["record"]);
+                                let (before, after) = {
                                     let mut st = self.lock();
                                     let Some(live) = st.live.get_mut(&id) else { return };
-                                    let before = live.activity().0;
-                                    live.reported = true;
+                                    let before = live.activity();
+                                    live.reported |= said.is_some();
                                     live.status_seq += 1;
-                                    match live.statuses.iter_mut().find(|(name, _, _)| *name == said.0) {
-                                        Some(old) => *old = said,
-                                        None => live.statuses.push(said),
+                                    match (live.statuses.iter().position(|(key, _, _)| key == name), said) {
+                                        (Some(i), Some(value)) => live.statuses[i] = value,
+                                        (None, Some(value)) => live.statuses.push(value),
+                                        (Some(i), None) => {
+                                            live.statuses.remove(i);
+                                        }
+                                        (None, None) => {}
                                     }
-                                    (before, live.activity().0)
+                                    (before, live.activity())
                                 };
-                                // (What it does now, not each word it says of it.)
-                                if before.0 != before.1 {
+                                // A new error can replace the old one without any terminal output.
+                                // Other changes to the wording can wait for the next read.
+                                if before.0 != after.0 || (after.0 == Activity::Error && before.1 != after.1) {
                                     self.poke(&id);
                                 }
                             }
@@ -4913,7 +5242,7 @@ impl Service {
                                 let gone: Vec<&str> = inner["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
                                 if let Some(live) = self.lock().live.get_mut(&id) {
                                     live.statuses.retain(|(name, _, _)| !gone.contains(&name.as_str()));
-                                    live.reported = true;
+                                    live.reported |= cli != olo_rex_link::agents::AgentCli::Codex || gone.iter().any(|id| matches!(*id, "" | "default" | "codex"));
                                     live.status_seq += 1;
                                 }
                                 self.poke(&id);
@@ -5189,6 +5518,80 @@ impl Service {
         }
     }
 
+    /// A minder can outlive the helper that wrote its command. Only
+    /// replace Olo's complete, executable template. A local edit, link
+    /// or change of permissions must survive an upgrade untouched.
+    fn refresh_minder_command(&self, id: &str, shared: bool, helper: &str) -> std::io::Result<()> {
+        use olo_rex_link::agents::minder;
+        use std::io::{Read as _, Write as _};
+        use std::os::fd::AsRawFd as _;
+        use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+        use std::path::Path;
+
+        if !Self::is_safe_child_id(id) {
+            return Ok(());
+        }
+        let directory = |p: PathBuf| std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(p);
+        let held = |d: &std::fs::File| PathBuf::from(format!("/proc/self/fd/{}", d.as_raw_fd()));
+        let owner = std::fs::metadata(&self.paths.dir)?.uid();
+        let minders = directory(self.paths.dir.join("minders"))?;
+        let dir = directory(held(&minders).join(id))?;
+        if minders.metadata()?.uid() != owner || dir.metadata()?.uid() != owner {
+            return Ok(());
+        }
+        let command = held(&dir).join(minder::COMMAND);
+        let read = || -> std::io::Result<Option<(u64, u64, String)>> {
+            let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&command)?;
+            let meta = f.metadata()?;
+            if !meta.is_file() || meta.nlink() != 1 || meta.uid() != owner || meta.mode() & 0o7777 != 0o700 || meta.len() > 16384 {
+                return Ok(None);
+            }
+            let mut text = String::new();
+            f.take(16385).read_to_string(&mut text)?;
+            Ok(Some((meta.dev(), meta.ino(), text)))
+        };
+        let Some(original) = read()? else { return Ok(()) };
+        let Some(quoted) = original.2.lines().find_map(|line| line.strip_prefix("helper='")?.strip_suffix('\'')) else { return Ok(()) };
+        let old = quoted.replace("'\\''", "'");
+        let path = Path::new(&old);
+        if !path.is_absolute() || !path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name == "olo-rex-link" || name.starts_with("olo-rex-link-")) {
+            return Ok(());
+        }
+        let generated = |program: &str| if shared { minder::multi_script(program) } else { minder::script(program, id) };
+        let previous = generated(&old);
+        // Before shared minders, the one-to-one command invoked the
+        // ordinary send client, which also handled local file options.
+        if original.2 != previous && (shared || original.2 != previous.replacen("agent mind-send", "agent send", 1)) {
+            return Ok(());
+        }
+        let current = generated(helper);
+        if current == original.2 {
+            return Ok(());
+        }
+        let temp = held(&dir).join(format!(".mind.{}.tmp", self.incarnation));
+        let mut out = std::fs::OpenOptions::new().write(true).mode(0o700).create_new(true).open(&temp)?;
+        let result = (|| -> std::io::Result<bool> {
+            out.write_all(current.as_bytes())?;
+            out.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+            out.sync_all()?;
+            drop(out);
+            // A helper can be replaced during an upgrade. Check both
+            // ends again before publishing a command the minder may
+            // immediately run.
+            let running = std::fs::metadata("/proc/self/exe")?;
+            let file = std::fs::metadata(helper)?;
+            if (file.dev(), file.ino()) != (running.dev(), running.ino()) || read()?.as_ref() != Some(&original) {
+                return Ok(false);
+            }
+            std::fs::rename(&temp, &command)?;
+            Ok(true)
+        })();
+        if !matches!(result, Ok(true)) {
+            let _ = std::fs::remove_file(&temp);
+        }
+        result.map(|_| ())
+    }
+
     /// What a new service does with what the last one wrote down: each
     /// child whose tab the server still has is watched again, and each
     /// whose tab is confirmed gone has exited (after a restart of the server
@@ -5304,6 +5707,9 @@ impl Service {
                     // (Astra R2 #5).
                     let logged = logged_box_of(&st.log, &entry.id);
                     live.restore_boxes(logged, st.reg.boxes.get(&entry.id).copied());
+                    if entry.is_shared_minder() && st.log.last_state_of(&entry.id).is_some_and(|ev| ev.state == SubagentLiveState::Error) {
+                        st.unhealthy_minders.insert(entry.id.clone());
+                    }
                     // The turn it was in, as the service before last wrote
                     // of it: its end, told by this one, answers what that
                     // turn answered. (Begun anew, the end of a turn that
@@ -5319,9 +5725,17 @@ impl Service {
                     // was answered with. (A service from before `turns`
                     // writes none: the last two are for its children.)
                     live.answers = st.reg.turns.get(&entry.id).copied().or_else(|| match st.log.last_state_of(&entry.id) {
+                        Some(ev) if ev.dedupe_key.starts_with("codex:") => None,
                         Some(ev) => ev.answers,
                         None => st.log.cursor_at(to_unix_ms(entry.started_at).max(0) as u64),
                     });
+                    if let Some(&given) = st.reg.codex_prompts.get(&entry.id) {
+                        live.codex_prompt = Some(CodexPrompt::new(given));
+                        live.given = given.seq;
+                        if live.answers != Some(given.cursor) {
+                            live.expects = Some(given);
+                        }
+                    }
                     if let Some(minder_id) = st.reg.minder_of(&entry.id).map(|m| m.id.clone())
                         && let Some((last_state, last_seq)) = st.log.last_recorded_of(&entry.id)
                         && (last_state == SubagentLiveState::WaitingApproval
@@ -5336,6 +5750,45 @@ impl Service {
             } else {
                 self.lock().live.insert(entry.id.clone(), Live::new());
                 self.exit(&entry.id, None);
+            }
+        }
+        // Only anchored, live registry relationships identify commands
+        // to refresh. A role label does not confer a minder's rights.
+        let commands: Vec<_> = {
+            let st = self.lock();
+            st.reg
+                .entries
+                .iter()
+                .filter(|m| m.exited_at.is_none() && m.host_key == HOST && anchored.contains(&m.id))
+                .filter_map(|m| {
+                    if m.is_shared_minder() {
+                        return Some((m.id.clone(), true));
+                    }
+                    let id = m.minds.as_ref()?;
+                    let worker = st.reg.entries.iter().find(|w| w.id == *id && w.host_key == HOST && w.session_id == m.session_id && w.exited_at.is_none())?;
+                    (!m.shared_minder && anchored.contains(id) && worker.window_id == m.parent_window_id && st.reg.minder_of(id).is_some_and(|owner| owner.id == m.id)).then(|| (id.clone(), false))
+                })
+                .collect()
+        };
+        if !commands.is_empty() {
+            let service = self.clone();
+            let updated = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                let exe = std::env::current_exe()?;
+                let Some(helper) = exe.to_str().filter(|s| !s.contains(['\n', '\r'])) else { return Ok(()) };
+                for (id, shared) in commands {
+                    if let Err(e) = service.refresh_minder_command(&id, shared, helper)
+                        && e.kind() != std::io::ErrorKind::NotFound
+                    {
+                        logged!("olo agents: kept the existing minder command for {id}: {e}");
+                    }
+                }
+                Ok(())
+            })
+            .await;
+            match updated {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => logged!("olo agents: couldn't identify the current helper for minders: {e}"),
+                Err(e) => logged!("olo agents: couldn't update the minder commands: {e}"),
             }
         }
         // Re-arm the empty-minder timer for any live shared minder left
@@ -5416,7 +5869,12 @@ impl Service {
         expect_work: Option<(u64, Duration)>,
         leave_text: Option<&str>,
     ) -> Result<(NativeSubagent, Option<String>, Option<Result<usize, String>>), String> {
-        if let Err(e) = self.attach(&entry.session_id).await {
+        let interrupted = || format!("the agents service stopped while registering tab {}. Check the tab before starting another worker.", entry.window_id);
+        let attached = self.attach(&entry.session_id).await;
+        if self.lock().frozen {
+            return Err(interrupted());
+        }
+        if let Err(e) = attached {
             if !adopted {
                 let (tab_closed, close_warn) = self.rollback_close_tab(&entry).await;
                 if !tab_closed {
@@ -5472,6 +5930,9 @@ impl Service {
         if let Some(text) = leave_text {
             let lock = self.leave_lock(&entry.id);
             let _leave_guard = lock.lock().await;
+            if self.lock().frozen {
+                return Err(interrupted());
+            }
             match super::leave::LeaveList::parse(text) {
                 Ok(list) => {
                     let file = self.leave_file(&entry.id);
@@ -5507,6 +5968,9 @@ impl Service {
         let mut consumed_minder: Option<String> = None;
         {
             let mut st = self.lock();
+            if st.frozen {
+                return Err(interrupted());
+            }
             if let Some((mid, guard)) = pending_guard.take() {
                 if let Some(n) = st.pending_minds.get_mut(mid) {
                     *n = n.saturating_sub(1);
@@ -5557,6 +6021,9 @@ impl Service {
                 let turn_from_ms = to_unix_ms(entry.started_at).max(0) as u64;
                 live.given = 1;
                 live.expects = Some(state::Expected { cursor, given_ms: now, until_ms: now + within.as_millis() as u64, transcript_len: None, turn_from_ms, seq: 1 });
+                if entry.cli == olo_rex_link::agents::AgentCli::Codex {
+                    live.codex_prompt = live.expects.map(CodexPrompt::new);
+                }
             }
             st.live.insert(entry.id.clone(), live);
             st.idle_since = None;
@@ -5574,6 +6041,9 @@ impl Service {
         // entries). Roll back cleanly on failure, keeping an owned recovery
         // record if Rex refuses to close the live tab.
         if let Err(e) = self.write_now_committing(&[entry.id.as_str()]).await {
+            if self.lock().frozen {
+                return Err(interrupted());
+            }
             logged!("olo agents: failed to persist registry for {}: {e}", entry.id);
             let (tab_closed, close_warning) = if adopted { (true, None) } else { self.rollback_close_tab(&entry).await };
             if tab_closed {
@@ -5596,6 +6066,7 @@ impl Service {
                     st.live.remove(&entry.id);
                     st.leave.remove(&entry.id);
                     if let Some(sess) = st.sessions.get_mut(&entry.session_id) {
+                        sess.invalidate();
                         sess.windows.remove(&entry.window_id);
                         sess.blocks.remove(&entry.block_id);
                     }
@@ -5657,6 +6128,11 @@ impl Service {
                 (None, false)
             }
         };
+        if minder_lost.is_some()
+            && let Some(mid) = consumed_minder
+        {
+            self.arm_empty_minder_if_idle(&mid, minder_reports());
+        }
         self.tell_entry(&entry.id);
         if let Some(code) = deferred_code {
             self.exit(&entry.id, Some(code));
@@ -5672,8 +6148,9 @@ impl Service {
     /// Independent verification for a pathless primary folder-trust prompt:
     /// requires a verified current **foreground** PID (never falling back to
     /// outer launch shell `child.pid` or cached `live.pid`) and readable
-    /// `/proc/{pid}/cwd` matching `primary`. Fails closed (`false`) on RPC
-    /// error, missing foreground PID, or unreadable procfs cwd.
+    /// `/proc/{pid}/cwd` matching `primary` in the control connection's
+    /// PID namespace. If any of that evidence is missing, leave the
+    /// prompt for the person.
     async fn process_cwd_matches_primary(&self, entry: &NativeSubagent, primary: Option<&str>, deadline: tokio::time::Instant) -> bool {
         let Some(primary_norm) = primary.and_then(norm_dir) else { return false };
         let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -5686,7 +6163,14 @@ impl Service {
         let Some(pid) = p["foreground"]["pid"].as_i64().and_then(|v| i32::try_from(v).ok()).filter(|v| *v > 0) else {
             return false;
         };
-        let Ok(proc_cwd) = std::fs::read_link(format!("/proc/{pid}/cwd")) else {
+        #[cfg(test)]
+        let proc_root = self.paths.dir.join("proc");
+        #[cfg(not(test))]
+        let proc_root = std::path::Path::new("/proc");
+        if !self.rex.shares_proc_pids(&proc_root) {
+            return false;
+        }
+        let Ok(proc_cwd) = std::fs::read_link(proc_root.join(format!("{pid}/cwd"))) else {
             return false;
         };
         if norm_dir(&proc_cwd.to_string_lossy()).as_deref() == Some(primary_norm.as_str()) {
@@ -6101,44 +6585,119 @@ impl Service {
         olo_rex_link::agents::wire::is_isolated_agents_dir(std::env::var_os("OLO_REX_AGENTS_DIR").as_deref())
     }
 
-    /// Writes the registry whenever there is something of it to write,
-    /// until it is told to stop (a service at its end: its last write
-    /// is `serve`'s own, after this task is over). One write at a time
-    /// with the others that write it (`write_lock`), so what is written
-    /// last is what is newest. (An event's line is written as it is
-    /// recorded, `record`.)
+    /// The background writer coalesces changes and retries a failed
+    /// save three times. Further changes can wake it after a pause.
+    /// A command that needs a durable reply still saves directly.
     async fn writer(self: Arc<Self>, mut stop: tokio::sync::oneshot::Receiver<()>) {
+        let mut failures = 0usize;
         loop {
             tokio::select! {
                 biased;
                 _ = &mut stop => return,
-                _ = self.save.notified() => {
-                    if let Err(e) = self.write(true).await {
-                        logged!("olo agents: background registry save failed: {e}");
-                    }
+                _ = self.save.notified() => {}
+            }
+            if let Err(e) = self.write(true).await {
+                logged!("olo agents: background save failed: {e}");
+                let pauses = [100, 400, 1600, 5000];
+                let pause = pauses[failures.min(pauses.len() - 1)];
+                failures = failures.saturating_add(1);
+                tokio::select! {
+                    _ = &mut stop => return,
+                    _ = tokio::time::sleep(Duration::from_millis(pause)) => {}
                 }
+                if failures < pauses.len() {
+                    self.saved();
+                }
+            } else {
+                failures = 0;
             }
         }
     }
 
     pub(crate) async fn write_now_committing(self: &Arc<Self>, committing_ids: &[&str]) -> std::io::Result<()> {
-        self.write_with_commit(false, committing_ids).await
+        self.write_with_commit(false, committing_ids, false).await
     }
 
     pub(crate) async fn write_now(self: &Arc<Self>) -> std::io::Result<()> {
-        self.write_with_commit(false, &[]).await
+        self.write_with_commit(false, &[], false).await
     }
 
-    /// Compacts `events.jsonl` when larger than `threshold` bytes without
-    /// losing concurrent appends:
-    /// 1. Snapshot `st.log` in memory up to `snap_seq` (brief lock).
-    /// 2. Write and `sync_all()` the snapshot off-lock to a private
-    ///    `create_new(true).mode(0o600)` temp file (with collision retry and
-    ///    unlink-only-if-created guard).
-    /// 3. Catch up any concurrent appends off-lock (flushing and `sync_all()`
-    ///    off-lock in up to 5 passes), holding `self.lock()` ONLY for the
-    ///    microsecond tail-empty check and `fs::rename(&tmp, &paths.events)`
-    ///    (zero `sync_all()` under `self.lock()`).
+    async fn final_save(self: &Arc<Self>) -> std::io::Result<()> {
+        self.write_with_commit(false, &[], true).await
+    }
+
+    /// The registry and outgoing event replies both pass this point
+    /// on a blocking worker holding the same writer permit. No journal
+    /// I/O or serialization runs under the service state lock.
+    fn append_events(&self, through: u64) -> std::io::Result<()> {
+        use std::io::Write as _;
+        use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
+        let (since, repair) = {
+            let st = self.lock();
+            if st.journal_seq >= through {
+                return Ok(());
+            }
+            (st.journal_seq, st.repair_journal)
+        };
+        let f = std::fs::OpenOptions::new().create(true).read(true).append(true).mode(0o600).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(&self.paths.events)?;
+        let meta = f.metadata()?;
+        if !meta.is_file() {
+            return Err(std::io::Error::other("the agents event log isn't a regular file"));
+        }
+        let mut last = [0];
+        if meta.len() > 0 {
+            f.read_exact_at(&mut last, meta.len() - 1)?;
+        }
+        let tail = {
+            let st = self.lock();
+            if repair || (meta.len() > 0 && last != [b'\n']) || (meta.len() == 0 && since != 0) || st.log.oldest_seq() > since.saturating_add(1) { None } else { Some(st.log.after_seq(since)) }
+        };
+        let Some(tail) = tail else {
+            // Keep only complete events from the bounded ring. Its
+            // oldest sequence tells a watcher about any gap.
+            drop(f);
+            return self.compact_events_if_needed(0);
+        };
+        let Some(to) = tail.last().map(|ev| ev.seq).filter(|&n| n >= through) else {
+            return Err(std::io::Error::other("the requested event isn't in the agents log"));
+        };
+        let mut writer = std::io::BufWriter::new(f);
+        self.lock().repair_journal = true;
+        for event in &tail {
+            serde_json::to_writer(&mut writer, event)?;
+            writer.write_all(b"\n")?;
+        }
+        writer.flush()?;
+        writer.get_ref().sync_data()?;
+        let mut st = self.lock();
+        st.journal_seq = to;
+        st.repair_journal = false;
+        Ok(())
+    }
+
+    async fn journal_through(self: &Arc<Self>, seq: u64) -> std::io::Result<()> {
+        if self.lock().journal_seq >= seq {
+            return Ok(());
+        }
+        let record = async {
+            let permit = self.write_lock.clone().lock_owned().await;
+            if self.lock().journal_seq >= seq {
+                return Ok(());
+            }
+            let service = self.clone();
+            tokio::task::spawn_blocking(move || {
+                let _held = permit;
+                service.append_events(seq)
+            })
+            .await
+            .map_err(|e| std::io::Error::other(format!("event writer failed: {e}")))?
+        };
+        tokio::time::timeout(Duration::from_secs(5), record).await.map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "the agents event log is still being saved"))?
+    }
+
+    /// Compaction runs on the same writer as appends. It catches up
+    /// with events recorded during the first sync. Any later events
+    /// stay in the ring for the next append.
     fn compact_events_if_needed(&self, threshold: u64) -> std::io::Result<()> {
         self.compact_events_with_hook(threshold, || {})
     }
@@ -6149,7 +6708,7 @@ impl Service {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COMPACT_SEQ: AtomicU64 = AtomicU64::new(1);
 
-        if !std::fs::metadata(&self.paths.events).is_ok_and(|m| m.len() > threshold) {
+        if threshold > 0 && !std::fs::metadata(&self.paths.events).is_ok_and(|m| m.len() > threshold) {
             return Ok(());
         }
         let (mut snap_seq, snap_events) = self.lock().log.snapshot();
@@ -6196,32 +6755,21 @@ impl Service {
         f.sync_all()?;
         after_snapshot();
 
-        // Catch up any concurrent appends off-lock, then perform only the
-        // microsecond atomic `rename` under `self.lock()` once the tail is empty
-        // (ZERO `sync_all()` while holding `self.lock()`).
-        for _ in 0..5 {
-            let tail = {
-                let st = self.lock();
-                if st.log.has_gap(snap_seq) {
-                    return Ok(());
-                }
-                let tail = st.log.after_seq(snap_seq);
-                if tail.is_empty() {
-                    drop(f);
-                    std::fs::rename(&tmp, &self.paths.events)?;
-                    guard.armed = false;
-                    return Ok(());
-                }
-                tail
-            };
-            for ev in &tail {
-                let mut line = serde_json::to_string(ev).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-                line.push('\n');
-                f.write_all(line.as_bytes())?;
-                snap_seq = snap_seq.max(ev.seq);
-            }
+        let tail = self.lock().log.after_seq(snap_seq);
+        for event in &tail {
+            serde_json::to_writer(&mut f, event)?;
+            f.write_all(b"\n")?;
+            snap_seq = event.seq;
+        }
+        if !tail.is_empty() {
             f.sync_all()?;
         }
+        drop(f);
+        std::fs::rename(&tmp, &self.paths.events)?;
+        guard.armed = false;
+        let mut st = self.lock();
+        st.journal_seq = snap_seq;
+        st.repair_journal = false;
         Ok(())
     }
 
@@ -6229,17 +6777,22 @@ impl Service {
     /// gate with `OLO_REX_AGENTS_TEST_WRITER_DELAY_MS` or
     /// `OLO_REX_AGENTS_TEST_WRITER_BARRIER` when `OLO_REX_AGENTS_DIR` is set).
     async fn write(self: &Arc<Self>, the_writers: bool) -> std::io::Result<()> {
-        self.write_with_commit(the_writers, &[]).await
+        self.write_with_commit(the_writers, &[], false).await
     }
 
     /// Snapshots committed registry state (plus any `committing_ids` explicitly
     /// being committed by this request, excluding all OTHER provisional entries
     /// so an unrelated writer can never publish a registration that later rolls
     /// back!) and persists `minder-state.json` then `registry.json`.
-    async fn write_with_commit(self: &Arc<Self>, the_writers: bool, committing_ids: &[&str]) -> std::io::Result<()> {
+    async fn write_with_commit(self: &Arc<Self>, the_writers: bool, committing_ids: &[&str], final_save: bool) -> std::io::Result<()> {
         // (Its turn first, then the copy: what is written is what is
         // newest when the write before it has landed.)
         let held = self.write_lock.clone().lock_owned().await;
+        // An operation that queued behind the final write still has the
+        // older in-memory registry. It cannot supersede that write.
+        if !final_save && self.lock().frozen {
+            return if the_writers { Ok(()) } else { Err(std::io::Error::other("the agents service stopped before saving this change")) };
+        }
         let test_ok = the_writers && Self::test_env_allowed();
         let slow = if test_ok { std::env::var("OLO_REX_AGENTS_TEST_WRITER_DELAY_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|ms| *ms > 0).map(|ms| ms.min(5000)) } else { None };
         let barrier = if test_ok {
@@ -6250,11 +6803,25 @@ impl Service {
         } else {
             None
         };
-        let (reg, minder_state, persisted_recovery_ids) = {
+        let (mut reg, minder_state, persisted_recovery_ids, unfinished) = {
             let mut st = self.lock();
             // (Box records go with their children, wherever those went:
             // pruned, trimmed, a start undone. Astra and Neon, round 1.)
             st.reg.drop_orphan_boxes();
+            // The registry limits how many exited workers a long-running
+            // minder can still name. Its private replies must expire too.
+            if !st.pending_exits.is_empty() {
+                let State { reg, pending_exit_reports, pending_exits, .. } = &mut *st;
+                let kept: HashSet<_> = reg.entries.iter().filter(|e| e.exited_at.is_some()).filter_map(|e| Some((e.minded_by.as_deref()?, e.id.as_str()))).collect();
+                pending_exit_reports.retain(|owner, workers| {
+                    workers.retain(|id| kept.contains(&(owner.as_str(), id.as_str())));
+                    !workers.is_empty()
+                });
+                pending_exits.retain(|owner, replies| {
+                    replies.retain(|id, _| pending_exit_reports.get(owner).is_some_and(|ids| ids.contains(id)));
+                    !replies.is_empty()
+                });
+            }
             let ms = MinderStateDisk::from_state(&st);
             let mut reg = st.reg.clone();
             // (Each live child's turn, as it stands now: `SubagentRegistry::turns`.)
@@ -6263,8 +6830,10 @@ impl Service {
                 reg.entries.retain(|e| !st.provisional_ids.contains(&e.id) || committing_ids.contains(&e.id.as_str()));
                 reg.drop_orphan_boxes();
             }
+            reg.codex_prompts = reg.entries.iter().filter(|e| e.exited_at.is_none()).filter_map(|e| Some((e.id.clone(), st.live.get(&e.id)?.codex_prompt.as_ref()?.given))).collect();
             let rec_ids: Vec<String> = reg.entries.iter().filter(|e| st.unsaved_recovery_ids.contains(&e.id)).map(|e| e.id.clone()).collect();
-            (reg, ms, rec_ids)
+            let unfinished = if final_save { std::mem::take(&mut st.opening_starts) } else { HashMap::new() };
+            (reg, ms, rec_ids, unfinished)
         };
         let commit_owned: Vec<String> = committing_ids.iter().map(|s| (*s).to_owned()).collect();
         let service = self.clone();
@@ -6285,6 +6854,10 @@ impl Service {
             }
             if let Some(ms) = slow {
                 std::thread::sleep(Duration::from_millis(ms));
+            }
+            service.append_events(reg.event_seq).map_err(|e| std::io::Error::new(e.kind(), format!("couldn't save the agents event log: {e}")))?;
+            for entry in unfinished.into_values() {
+                service.recover_start(&mut reg, entry)?;
             }
             // Write `minder-state.json` FIRST and publish `registry.json` LAST
             // so `registry.json`'s atomic rename is the registration commit
@@ -6313,6 +6886,59 @@ impl Service {
         })
         .await
         .map_err(|e| std::io::Error::other(format!("writer task failed: {e}")))?
+    }
+
+    /// Only on the final writer, after all earlier commits. Never replace
+    /// a registered tab or its permissions with an unfinished start.
+    fn recover_start(&self, reg: &mut SubagentRegistry, mut entry: NativeSubagent) -> std::io::Result<()> {
+        let conflicts = |other: &NativeSubagent| {
+            other.id == entry.id || (other.host_key == entry.host_key && other.session_id == entry.session_id && (other.window_id == entry.window_id || other.block_id == entry.block_id))
+        };
+        if reg.entries.iter().chain(&reg.tabs).any(conflicts) {
+            return Ok(());
+        }
+        reg.turns.remove(&entry.id);
+        reg.boxes.remove(&entry.id);
+        reg.codex_prompts.remove(&entry.id);
+        // A provisional ID may already have appeared in a tab or a list.
+        // Keep it if its startup approval list can be disabled. A writer
+        // still installing that list must never authorize the recovered tab.
+        let file = self.leave_file(&entry.id);
+        let disabled = file.with_file_name(format!("interrupted-{:08x}.txt", self.incarnation));
+        let lease = self.leave_lock(&entry.id).try_lock_owned();
+        let clean = lease.is_ok()
+            && match std::fs::symlink_metadata(&file) {
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                Ok(meta) if meta.is_file() => matches!(std::fs::symlink_metadata(&disabled), Err(e) if e.kind() == std::io::ErrorKind::NotFound) && std::fs::rename(&file, &disabled).is_ok(),
+                _ => false,
+            };
+        if !clean {
+            let old = entry.id.clone();
+            let root = self.paths.dir.join("minders");
+            std::fs::create_dir_all(&root)?;
+            let mut reserved = false;
+            for _ in 0..64 {
+                let id = olo_rex_link::agents::new_subagent_id();
+                if id == old || reg.entries.iter().chain(&reg.tabs).any(|e| e.id == id) {
+                    continue;
+                }
+                match std::fs::create_dir(root.join(&id)) {
+                    Ok(()) => {
+                        entry.id = id;
+                        reserved = true;
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            if !reserved {
+                return Err(std::io::Error::other("could not reserve a clean ID for an interrupted start"));
+            }
+            logged!("olo agents: recovering tab {} as {} because {} can still have startup permissions", entry.window_id, entry.id, old);
+        }
+        reg.entries.push(entry);
+        Ok(())
     }
 
     // ---- Those that ask ----
@@ -6365,17 +6991,17 @@ impl Service {
         match scope {
             FollowScope::Subtree { child: Some(id), .. } => self.lock().reg.entries.iter().rev().any(|e| e.id == *id && e.exited_at.is_none()),
             FollowScope::Subtree { session, window, block: Some(block), .. } => {
-                self.seen(session).await.is_ok() && self.lock().sessions.get(session).is_some_and(|s| s.blocks.get(block) == Some(window))
+                self.seen(session).await.is_ok() && self.lock().sessions.get(session).is_some_and(|s| s.fresh && s.blocks.get(block) == Some(window))
             }
             _ => true,
         }
     }
 
-    /// Builds a consistent `Frame::Snapshot` under a single lock acquisition
-    /// (avoiding the self-deadlock when a temporary guard lived across `views()`),
-    /// excluding ALL provisional uncommitted entries (both live and ended — Astra #3).
-    fn snapshot(&self) -> Frame {
+    /// Subscribe while the registry is locked so the first update after
+    /// a snapshot cannot show an older state. Leave out provisional entries.
+    fn snapshot(&self) -> (Frame, broadcast::Receiver<Frame>) {
         let st = self.lock();
+        let updates = self.frames.subscribe();
         let cursor = st.log.latest_seq();
         let agents = st
             .reg
@@ -6393,7 +7019,7 @@ impl Service {
             // (The tabs agents made, each under its parent: `tell_tab`.)
             .chain(st.reg.tabs.iter().map(|tab| AgentView { entry: tab.clone(), state: SubagentLiveState::Working, summary: None }))
             .collect();
-        Frame::Snapshot { proto: PROTO, cursor, agents }
+        (Frame::Snapshot { proto: PROTO, cursor, agents }, updates)
     }
 
     /// Validates that an adopted child ID is a single normal filesystem
@@ -6434,6 +7060,7 @@ impl Service {
         // Pre-validate every ID is a safe single path component AND check
         // batch-internal duplicates/conflicts BEFORE staging anything (Astra #3 / Addl #1).
         let mut deduped: Vec<NativeSubagent> = Vec::with_capacity(given.len());
+        let durable_ids: Vec<_> = given.iter().map(|e| e.id.clone()).collect();
         for entry in given {
             if !Self::is_safe_child_id(&entry.id) {
                 return Response::err("adopt", format!("invalid adopted child id `{}`: must be a single path component", entry.id), 2);
@@ -6453,8 +7080,10 @@ impl Service {
         let _adopt_guard = self.adopt_lock.lock().await;
         let mut taken = 0usize;
         let mut ended_added: Vec<String> = Vec::new();
+        let mut confirm_existing = false;
         for mut entry in deduped {
             entry.host_key = HOST.to_owned();
+            entry.forget_guessed_session();
             // Imported records never carry minder privileges or assignments:
             // strip them unconditionally so `adopt` cannot forge a minder.
             entry.shared_minder = false;
@@ -6495,7 +7124,10 @@ impl Service {
                 }
             };
             match dup_check {
-                DupOutcome::DurableDup => continue,
+                DupOutcome::DurableDup => {
+                    confirm_existing = true;
+                    continue;
+                }
                 DupOutcome::UnsavedRecoveryDup => {
                     // Astra #13: Never acknowledge a duplicate whose recovery
                     // record is not yet durably saved on disk!
@@ -6571,7 +7203,7 @@ impl Service {
                 taken += 1;
             }
         }
-        if !ended_added.is_empty() {
+        if !ended_added.is_empty() || confirm_existing {
             let commit_refs: Vec<&str> = ended_added.iter().map(String::as_str).collect();
             if let Err(e) = self.write_now_committing(&commit_refs).await {
                 let mut st = self.lock();
@@ -6587,12 +7219,16 @@ impl Service {
                 self.tell_entry(id);
             }
         }
-        Response::ok(format!("Took over {taken} child record(s).\n"), json!({ "ok": true, "adopted": taken }))
+        Response::ok(format!("Took over {taken} child record(s).\n"), json!({ "ok": true, "adopted": taken, "durable_ids": durable_ids }))
     }
 
     /// One connection: a request, and its answer (or, for `follow`,
     /// everything and then each change until the asker goes).
     async fn serve_one(self: Arc<Self>, stream: UnixStream) {
+        self.serve_from(stream, std::path::Path::new("/proc"), option_env!("OLO_RELEASE_TAG")).await;
+    }
+
+    async fn serve_from(self: Arc<Self>, stream: UnixStream, proc_root: &std::path::Path, release: Option<&str>) {
         let peer_pid = stream.peer_cred().ok().and_then(|c| c.pid());
         // (The account's own alone: the socket's folder is too, and this says so again.)
         if stream.peer_cred().map(|c| c.uid()).ok() != Some(unsafe { libc::geteuid() }) {
@@ -6653,26 +7289,15 @@ impl Service {
             let _ = write.shutdown().await;
             return;
         }
-        // An asker of a later build: its own service takes over. This
-        // one finishes what it is doing, writes down what it knows and
-        // ends; the children are the server's and go on. Later by what
-        // it speaks, or by its file: a helper put on the host after this
-        // one was (an upgrade that speaks the same) is asked through at
-        // once, and a service that had no such word ran the old build for
-        // as long as anything kept it busy: on a host whose agents never
-        // rest, for good (2026-11-26). Not a retire: that is answered by
-        // its own word, which says how the handover went.
-        if req.op != "retire" && (req.proto > PROTO || peer_pid.is_some_and(asker_is_a_later_build)) {
+        // A new protocol still asks the old service to hand over.
+        // Explicit retirement has its own checks and named successor.
+        let next = if req.op == "retire" { None } else { peer_pid.and_then(|pid| later_helper(proc_root, pid, release, &req)) };
+        if req.op != "retire" && (req.proto > PROTO || next.is_some()) {
             match self.held() {
                 None => {
                     let _ = write.write_all(format!("\n{}", said(&Response { ok: false, stdout: String::new(), stderr: String::new(), code: 75, data: json!({ "handover": true }) })).as_bytes()).await;
-                    // (The asker's own helper is the one that takes over:
-                    // started by this service as it ends.)
-                    if let Some(pid) = peer_pid
-                        && let Ok(theirs) = std::fs::read_link(format!("/proc/{pid}/exe"))
-                        && let Ok(pinned) = successor_pinned(&theirs, std::path::Path::new(&format!("/proc/{pid}/exe")))
-                    {
-                        *self.successor.lock().unwrap_or_else(|e| e.into_inner()) = Some((theirs, pinned));
+                    if let Some(next) = next {
+                        *self.successor.lock().unwrap_or_else(|e| e.into_inner()) = Some(next);
                     }
                     self.retire.notify_one();
                     return;
@@ -6710,8 +7335,6 @@ impl Service {
                     return;
                 }
             };
-            // (Asked for before the picture is taken: nothing between the two is missed.)
-            let mut frames = self.frames.subscribe();
             // (Escalations beside the frames, for a follower that asked:
             // `wire::CAP_ESCALATION`. None for one of before.)
             let mut told = req.caps.iter().any(|c| c == olo_rex_link::agents::wire::CAP_ESCALATION).then(|| self.told.subscribe());
@@ -6720,7 +7343,8 @@ impl Service {
             // (The tabs agents made, for a follower that knows one from a
             // child: `wire::CAP_TABS`.)
             let tabs = req.caps.iter().any(|c| c == olo_rex_link::agents::wire::CAP_TABS);
-            let Some(first) = self.scoped_frame(self.snapshot(), &scope, tabs, &mut shown) else { return };
+            let (first, mut frames) = self.snapshot();
+            let Some(first) = self.scoped_frame(first, &scope, tabs, &mut shown) else { return };
             if write.write_all((serde_json::to_string(&first).unwrap_or_default() + "\n").as_bytes()).await.is_err() {
                 return;
             }
@@ -6731,9 +7355,6 @@ impl Service {
                 tokio::select! {
                     _ = self.wait_retiring() => return,
                     note = async { told.as_mut().expect("guarded").recv().await }, if told.is_some() => {
-                        if !self.scope_stands(&scope).await {
-                            return;
-                        }
                         if matches!(note, Err(broadcast::error::RecvError::Closed)) {
                             told = None;
                             continue;
@@ -6744,6 +7365,13 @@ impl Service {
                             last_told = now;
                             notes
                         };
+                        if !notes.is_empty() && let Err(e) = self.journal_through(last_told).await {
+                            logged!("olo agents: cannot forward an unsaved escalation: {e}");
+                            return;
+                        }
+                        if !self.scope_stands(&scope).await {
+                            return;
+                        }
                         for note in notes {
                             if write.write_all((serde_json::to_string(&note).unwrap_or_default() + "\n").as_bytes()).await.is_err() {
                                 return;
@@ -6753,8 +7381,11 @@ impl Service {
                     frame = frames.recv() => {
                         let frame = match frame {
                             Ok(frame) => frame,
-                            // (Fallen behind: everything again, under one lock.)
-                            Err(broadcast::error::RecvError::Lagged(_)) => self.snapshot(),
+                            Err(broadcast::error::RecvError::Lagged(_)) => {
+                                let (snapshot, updates) = self.snapshot();
+                                frames = updates;
+                                snapshot
+                            }
                             Err(broadcast::error::RecvError::Closed) => return,
                         };
                         if !self.scope_stands(&scope).await {
@@ -6813,16 +7444,22 @@ impl Service {
         if tokio::time::timeout(Duration::from_secs(5), write.write_all(b"\n")).await.map_or(true, |r| r.is_err()) {
             return;
         }
-        // (An asker that goes away while a watch is waited for is let
-        // go: nobody waits for it any more. What is done once is done to
-        // its end, asker or no asker.)
+        // A disconnected desktop cannot confirm a delivery. Stop the
+        // routed request before it types more or presses Return. The
+        // sender treats a lost response as uncertain and never replays it.
         // (An asker sends nothing between its request and the answer's end:
         // its end is read for, into a buffer of its own size, and anything it
         // sends then is no part of the protocol and lets the watch go, never
         // gathered into a line that has no end (Astra, round 2). Its receipt
         // is read only after the answer, `RECEIPT_ACK`.)
         let mut sent = [0u8; 64];
-        let answer = if waits {
+        let mut answer = if req.op == "tell-routed" {
+            tokio::select! {
+                biased;
+                _ = lines.read(&mut sent) => None,
+                answer = self.answer(&req, &caller) => Some(answer),
+            }
+        } else if waits {
             tokio::select! {
                 answer = self.answer(&req, &caller) => Some(answer),
                 _ = self.wait_retiring() => None,
@@ -6831,6 +7468,17 @@ impl Service {
         } else {
             Some(self.answer(&req, &caller).await)
         };
+        if let Some(reply) = answer.as_mut()
+            && reply.ok
+            && (waits || req.op == "escalate")
+            && let Some(seq) = reply.data["cursor"].as_u64()
+            && let Err(e) = self.journal_through(seq).await
+        {
+            if let Some(token) = reply.data["receipt"].as_u64() {
+                self.receipt_lost(token);
+            }
+            *reply = Response::err(&req.op, format!("the service could not save this event: {e}"), 1);
+        }
         // End mutation accounting (`st.doing` / `st.active_watches`) as soon as
         // the operation itself finishes, BEFORE writing the reply over the client
         // socket, and bound reply delivery so a stalled client reader can NEVER
@@ -6985,6 +7633,8 @@ fn reap_stale_temps(dir: &std::path::Path) {
 /// pending exit reports without replaying already-delivered events.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct MinderStateDisk {
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    unhealthy_minders: HashSet<String>,
     #[serde(default)]
     seen: Vec<(String, String, u64)>,
     #[serde(default)]
@@ -6997,6 +7647,8 @@ struct MinderStateDisk {
     pending_rules_rev: Vec<(String, String, u64, String)>,
     #[serde(default)]
     pending_exit_reports: HashMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pending_exits: HashMap<String, HashMap<String, SubagentEvent>>,
 }
 
 impl MinderStateDisk {
@@ -7014,12 +7666,14 @@ impl MinderStateDisk {
             marks.iter().filter_map(|((w, a), s)| before_receipt(moved, w, a, *s).map(|s| (w.clone(), a.clone(), s))).collect()
         };
         Self {
+            unhealthy_minders: st.unhealthy_minders.clone(),
             seen: kept(Moved::Seen, &st.seen),
             minding_seen: kept(Moved::Minding, &st.minding_seen),
             watcher_seen: kept(Moved::Watcher, &st.watcher_seen),
             rules_gen: st.rules_gen.clone(),
             pending_rules_rev: st.pending_rules_rev.iter().map(|((m, a), (g, p))| (m.clone(), a.clone(), *g, p.clone())).collect(),
             pending_exit_reports: st.pending_exit_reports.iter().map(|(m, s)| (m.clone(), s.iter().cloned().collect())).collect(),
+            pending_exits: st.pending_exits.clone(),
         }
     }
 
@@ -7076,8 +7730,52 @@ impl MinderStateDisk {
 }
 
 fn load_events(paths: &Paths, start_seq: u64) -> SubagentEventLog {
-    let events: Vec<SubagentEvent> = std::fs::read_to_string(&paths.events).map(|all| all.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()).unwrap_or_default();
-    let log = SubagentEventLog::restored(events, start_seq);
+    use olo_rex_link::agents::events::MAX_EVENT_LOG;
+    use std::io::{BufRead as _, Read as _};
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    // A partial UTF-8 character must affect only its own line. Keep
+    // memory proportional to the ring, even after a long gap between
+    // compactions. Older logs can contain out-of-order rows.
+    let mut events = std::collections::BTreeMap::new();
+    let mut skipped = 0usize;
+    let load = (|| -> std::io::Result<()> {
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&paths.events)?;
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::other("the agents event log isn't a regular file"));
+        }
+        let mut input = std::io::BufReader::new(file);
+        let mut row = Vec::new();
+        loop {
+            row.clear();
+            if (&mut input).take(16 << 20).read_until(b'\n', &mut row)? == 0 {
+                break;
+            }
+            if !row.ends_with(b"\n") {
+                input.skip_until(b'\n')?;
+                skipped += 1;
+                continue;
+            }
+            let Ok(event) = serde_json::from_slice::<SubagentEvent>(&row) else {
+                skipped += 1;
+                continue;
+            };
+            events.entry(event.seq).or_insert(event);
+            if events.len() > MAX_EVENT_LOG {
+                events.pop_first();
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = load
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        logged!("olo agents: couldn't read the event log: {e}");
+    }
+    if skipped != 0 {
+        logged!("olo agents: skipped {skipped} incomplete or invalid event log rows");
+    }
+    let log = SubagentEventLog::restored(events.into_values().collect(), start_seq);
     // (`OLO_REX_AGENTS_TEST_RING`: a ring of so many, for a test that rolls
     // it with a few events.)
     match std::env::var("OLO_REX_AGENTS_TEST_RING").ok().filter(|_| Service::test_env_allowed()).and_then(|v| v.parse::<usize>().ok()) {
@@ -7664,7 +8362,15 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
     // handovers or restarts even if the same child asks an identical prompt first.
     reg.service_gen = reg.service_gen.saturating_add(1);
     let minder_disk = MinderStateDisk::load_from(&paths.dir.join("minder-state.json"));
-    let log = load_events(&paths, reg.event_seq.max(minder_disk.max_seen_seq()));
+    let history = paths.clone();
+    let cursor = reg.event_seq.max(minder_disk.max_seen_seq());
+    let log = match tokio::task::spawn_blocking(move || load_events(&history, cursor)).await {
+        Ok(log) => log,
+        Err(e) => {
+            logged!("olo agents: the event reader stopped: {e}");
+            return ServeExit::exit(1);
+        }
+    };
     let _ = std::fs::remove_file(&paths.socket);
     let mut listener = match UnixListener::bind(&paths.socket) {
         Ok(listener) => listener,
@@ -7746,6 +8452,8 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
         paths: paths.clone(),
         st: Mutex::new(State {
             reg,
+            journal_seq: log.latest_seq(),
+            repair_journal: false,
             log,
             live: HashMap::new(),
             sessions: HashMap::new(),
@@ -7753,6 +8461,8 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
             doing: 0,
             active_watches: 0,
             retiring: false,
+            ending: false,
+            opening_starts: HashMap::new(),
             frozen: false,
             idle_since: None,
             server_sessions: HashSet::new(),
@@ -7761,12 +8471,13 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
             new_windows: HashMap::new(),
             let_go: HashMap::new(),
             closing_minders: HashSet::new(),
-            unhealthy_minders: HashSet::new(),
+            unhealthy_minders: minder_disk.unhealthy_minders,
             empty_gen: HashMap::new(),
             reserved_ids: HashSet::new(),
             provisional_ids: HashSet::new(),
             unsaved_recovery_ids: HashSet::new(),
             pending_names: HashSet::new(),
+            opening_minder: None,
             told: HashMap::new(),
             rules_gen: minder_disk.rules_gen,
             pending_rules_rev: minder_disk.pending_rules_rev.into_iter().map(|(m, a, g, p)| ((m, a), (g, p))).collect(),
@@ -7776,6 +8487,7 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
             pending_receipts: HashMap::new(),
             receipt_seq: 0,
             pending_exit_reports: minder_disk.pending_exit_reports.into_iter().map(|(m, v)| (m, v.into_iter().collect())).collect(),
+            pending_exits: minder_disk.pending_exits,
             pending_minds: HashMap::new(),
             leave: HashMap::new(),
         }),
@@ -7937,6 +8649,7 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
         {
             let mut st = service.lock();
             st.retiring = true;
+            st.ending = why != "handed over";
         }
         drop(listener);
         let _ = std::fs::remove_file(&paths.socket);
@@ -8099,11 +8812,10 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
         }
     }
 
-    // Authoritative freeze boundary: ONLY reached once handover is committed
-    // (preflight succeeded) or on shutdown. Mark `st.frozen = true`, abort Rex
-    // event consumer, timers, and every child task, stop & join `writer`, and
-    // run ONE authoritative post-freeze `write_now()` before closing the
-    // successor's handover pipe!
+    // On shutdown or after a successful handover preflight, stop the
+    // workers and drain the writer. Only final_save can change the
+    // registry after this point. Keep the successor waiting on its
+    // pipe until that save completes.
     {
         let mut st = service.lock();
         st.frozen = true;
@@ -8124,7 +8836,7 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
 
     let _ = stop_writer.send(());
     let _ = writer.await;
-    let final_save = service.write_now().await;
+    let final_save = service.final_save().await;
     if let Err(ref e) = final_save {
         logged!("olo agents: final save failed before ending ({why}): {e}");
     }
@@ -8648,7 +9360,7 @@ mod box_tests {
         let info = |id: &str| json!({ "transcript_state": "waiting", "pending_tools": [{ "id": id, "tool": "AskUserQuestion", "arguments": { "questions": [{ "question": "Ship it to staging first?", "header": "Ship" }] } }] });
         let entry = test_entry("sa-ask", "asker");
         let (a, b) = (info("toolu_a"), info("toolu_b"));
-        let (st, ..) = standing(&entry, &cls, Some(&a), true, (0, false, None));
+        let (st, ..) = standing(&entry, &cls, Some(&a), true, (false, None));
         assert_eq!(st, SubagentLiveState::WaitingQuestion);
         assert_eq!(summary_of(st, &cls, Some(&a)).as_deref(), Some("Ship it to staging first?"));
         // (Shown on the screen, the screen's words: what is drawn is what is asked.)
@@ -8675,11 +9387,29 @@ mod box_tests {
     /// The handler's word for "answer with no payload at all" (a malformed
     /// acknowledgement, as a broken server might send it).
     const NO_PAYLOAD_ACK: &str = "\u{0}no-payload";
+    const CLOSE_WITHOUT_REPLY: &str = "\u{0}disconnect";
+    const DROP_REPLY: &str = "\u{0}drop";
 
     struct MockRex {
         service: Arc<Service>,
         _task: tokio::task::JoinHandle<()>,
         _scratch: tempfile::TempDir,
+    }
+
+    impl MockRex {
+        // The private socket's peer runs in this process. Give the
+        // service its own view of procfs, including the peer's namespace.
+        fn process_view(&self) -> String {
+            let root = self.service.paths.dir.join("proc");
+            let pid = std::process::id();
+            std::fs::create_dir_all(root.join("self/ns")).unwrap();
+            std::fs::create_dir_all(root.join(format!("{pid}/ns"))).unwrap();
+            std::fs::write(root.join("self/status"), format!("NStgid:\t{pid}\n")).unwrap();
+            std::fs::write(root.join("self/ns/pid"), "").unwrap();
+            std::fs::hard_link(root.join("self/ns/pid"), root.join(format!("{pid}/ns/pid"))).unwrap();
+            std::os::unix::fs::symlink(&self.service.paths.dir, root.join(format!("{pid}/cwd"))).unwrap();
+            self.service.paths.dir.display().to_string()
+        }
     }
 
     impl Drop for MockRex {
@@ -8740,6 +9470,10 @@ mod box_tests {
     }
 
     async fn spawn_mock_service(tag: &str, handler: MockHandler) -> MockRex {
+        spawn_mock_revision(tag, None, handler).await
+    }
+
+    async fn spawn_mock_revision(tag: &str, revision: Option<u64>, handler: MockHandler) -> MockRex {
         let (scratch, dir) = crate::scratch::new(tag);
         std::fs::create_dir_all(dir.join("agents")).unwrap();
         let sock = dir.join("rex.sock");
@@ -8766,15 +9500,21 @@ mod box_tests {
                     };
                     let (mut tx, mut rx) = ws.split();
                     // Handshake: expect `hello`, reply `welcome`.
-                    let Some(Ok(Message::Text(_))) = rx.next().await else { return };
-                    let welcome = json!({ "type": "welcome", "protocol": "rex.control.v1", "limits": { "max_message_bytes": 1 << 20 } });
+                    let Some(Ok(Message::Text(hello))) = rx.next().await else { return };
+                    let mut welcome = json!({ "type": "welcome", "protocol": "rex.control.v1", "limits": { "max_message_bytes": 1 << 20 } });
+                    if let Some(max) = revision {
+                        let hello: Value = serde_json::from_str(&hello).unwrap();
+                        welcome["api_revision"] = json!(max.min(hello["api_revision"].as_u64().unwrap()));
+                        welcome["api_min_revision"] = json!(1);
+                        welcome["api_server_revision"] = json!(max);
+                    }
                     if tx.send(Message::Text(welcome.to_string().into())).await.is_err() {
                         return;
                     }
-                    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+                    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
                     let writer = tokio::spawn(async move {
                         while let Some(msg) = out_rx.recv().await {
-                            if tx.send(Message::Text(msg.into())).await.is_err() {
+                            if tx.send(msg).await.is_err() {
                                 break;
                             }
                         }
@@ -8796,9 +9536,14 @@ mod box_tests {
                                 Ok(val) => json!({ "type": "response", "id": id, "ok": true, "payload": val }),
                                 // (A server that says nothing of what it answered: no payload at all.)
                                 Err((NO_PAYLOAD_ACK, _)) => json!({ "type": "response", "id": id, "ok": false }),
+                                Err((DROP_REPLY, _)) => return,
+                                Err((CLOSE_WITHOUT_REPLY, _)) => {
+                                    let _ = out_tx.send(Message::Close(None));
+                                    return;
+                                }
                                 Err((code, message)) => json!({ "type": "response", "id": id, "ok": false, "error": { "code": code, "message": message } }),
                             };
-                            let _ = out_tx.send(resp.to_string());
+                            let _ = out_tx.send(Message::Text(resp.to_string().into()));
                         });
                     }
                     writer.abort();
@@ -8806,7 +9551,10 @@ mod box_tests {
             }
         });
 
-        let (rex, _events) = Rex::connect(&sock).await.expect("mock Rex connect");
+        let (mut rex, _events) = Rex::connect(&sock).await.expect("mock Rex connect");
+        if revision.is_some() {
+            Arc::get_mut(&mut rex).unwrap().answer_within = Duration::from_millis(500);
+        }
         let adir = dir.join("agents");
         let paths = Paths { socket: adir.join("sock"), lock: adir.join("lock"), registry: adir.join("registry.json"), events: adir.join("events.jsonl"), log: adir.join("service.log"), dir: adir };
         let (frames, _) = broadcast::channel(64);
@@ -8817,12 +9565,16 @@ mod box_tests {
             st: Mutex::new(State {
                 reg: SubagentRegistry::default(),
                 log: SubagentEventLog::default(),
+                journal_seq: 0,
+                repair_journal: false,
                 live: HashMap::new(),
                 sessions: HashMap::new(),
                 clients: 0,
                 doing: 0,
                 active_watches: 0,
                 retiring: false,
+                ending: false,
+                opening_starts: HashMap::new(),
                 frozen: false,
                 idle_since: None,
                 server_sessions: HashSet::new(),
@@ -8837,6 +9589,7 @@ mod box_tests {
                 provisional_ids: HashSet::new(),
                 unsaved_recovery_ids: HashSet::new(),
                 pending_names: HashSet::new(),
+                opening_minder: None,
                 told: HashMap::new(),
                 rules_gen: HashMap::new(),
                 pending_rules_rev: HashMap::new(),
@@ -8846,6 +9599,7 @@ mod box_tests {
                 pending_receipts: HashMap::new(),
                 receipt_seq: 0,
                 pending_exit_reports: HashMap::new(),
+                pending_exits: HashMap::new(),
                 pending_minds: HashMap::new(),
                 leave: HashMap::new(),
             }),
@@ -8872,6 +9626,972 @@ mod box_tests {
             clear_serving_build: std::sync::atomic::AtomicBool::new(false),
         });
         MockRex { service, _task: task, _scratch: scratch }
+    }
+
+    #[tokio::test]
+    async fn a_reextracted_helper_cannot_take_an_agents_service_back() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        use std::time::UNIX_EPOCH;
+        let mut mock = spawn_mock_service("helper-order", Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) }))).await;
+        let root = mock._scratch.path();
+        // Keep the service's hold and both executable links in this test.
+        Arc::get_mut(&mut mock.service).unwrap().paths.dir = root.join("agents/local");
+        let proc = root.join("proc");
+        let peer = proc.join(std::process::id().to_string()).join("exe");
+        std::fs::create_dir_all(proc.join("self")).unwrap();
+        std::fs::create_dir_all(peer.parent().unwrap()).unwrap();
+        let file = |name: &str, when| {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let f = std::fs::File::create(&path).unwrap();
+            f.set_modified(UNIX_EPOCH + Duration::from_secs(when)).unwrap();
+            f.set_permissions(std::fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        };
+        let ours = file("olo-rex-link-current", 200);
+        let before = file("olo-rex-link-before", 100);
+        let after = file("olo-rex-link-after", 300);
+        let outside = file("other/olo-rex-link-after", 300);
+        let different = file("some-program", 300);
+        symlink(&ours, proc.join("self/exe")).unwrap();
+        let ask = async |local: Option<&str>, path: &std::path::Path, release: Option<&str>, proto: u32| {
+            if peer.is_symlink() {
+                std::fs::remove_file(&peer).unwrap();
+            }
+            symlink(path, &peer).unwrap();
+            let mut req = json!({"op":"ping","proto":proto});
+            if let Some(tag) = release {
+                req["release_tag"] = json!(tag);
+            }
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let send = async {
+                client.write_all((req.to_string() + "\n").as_bytes()).await.unwrap();
+                let mut line = String::new();
+                client.read_to_string(&mut line).await.unwrap();
+                serde_json::from_str::<Response>(line.trim()).unwrap()
+            };
+            let serve = mock.service.clone().serve_from(server, &proc, local);
+            let (reply, ()) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(send, serve) }).await.expect("private ping");
+            assert_eq!(reply.data["handover"] == true, reply.code == 75, "{reply:?}");
+            reply.code
+        };
+        let old = Some("v2026.12.29.9");
+        let new = Some("v2026.12.29.10");
+        let invalid = Some("v2026.12.29.bad");
+        let mut wrong = Vec::new();
+        for (why, local, path, release, proto, expected) in [
+            ("extracted old release", new, &after, old, PROTO, 0),
+            ("same release", new, &after, new, PROTO, 0),
+            ("legacy or dev helper", new, &after, None, PROTO, 0),
+            ("invalid peer stamp", new, &after, invalid, PROTO, 0),
+            ("invalid local stamp", invalid, &after, new, PROTO, 0),
+            ("update 10 after 9", old, &before, new, PROTO, 75),
+            ("next release day", new, &before, Some("v2026.12.30"), PROTO, 75),
+            ("same file", old, &ours, new, PROTO, 0),
+            ("outside folder", old, &outside, new, PROTO, 0),
+            ("other program", old, &different, new, PROTO, 0),
+            ("legacy incumbent", None, &after, new, PROTO, 75),
+            ("earlier dev helper", None, &before, None, PROTO, 0),
+            ("later dev helper", None, &after, None, PROTO, 75),
+            ("older protocol", new, &after, None, 0, 0),
+            ("new protocol", new, &before, None, PROTO + 1, 75),
+        ] {
+            let code = ask(local, path, release, proto).await;
+            if code != expected {
+                wrong.push(format!("{why} got {code}, expected {expected}"));
+            }
+        }
+        std::fs::write(root.join("host-upgrade.hold"), "active jobs").unwrap();
+        assert_eq!(ask(old, &after, new, PROTO).await, 0);
+        assert_eq!(ask(old, &after, new, PROTO + 1).await, 69);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    struct MessageTarget {
+        mock: MockRex,
+        screen: Arc<Mutex<Value>>,
+        writes: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl MessageTarget {
+        async fn new(cli: olo_rex_link::agents::AgentCli, after_write: Option<&'static str>) -> Self {
+            let screen = Arc::new(Mutex::new(json!({ "content": "● Done.\n────────────────────────\n❯ \n────────────────────────\n" })));
+            let writes = Arc::new(Mutex::new(Vec::new()));
+            let (seen, typed) = (screen.clone(), writes.clone());
+            let mock = spawn_mock_service(
+                "message-target",
+                Arc::new(move |_, method, payload| {
+                    let reply = match method {
+                        "session.list" => json!({ "sessions": [{ "session_id": "sess-1" }] }),
+                        "session.view" => json!({ "session_id": "sess-1", "windows": [
+                            { "window_id": "win-lead", "layers": [{ "blocks": [{ "block_id": "block:blk-lead" }] }] },
+                            { "window_id": "win-sa-w", "layers": [{ "blocks": [{ "block_id": "blk-sa-w" }] }] }
+                        ] }),
+                        "com.superlogical.terminal.format" => seen.lock().unwrap().clone(),
+                        "com.superlogical.terminal.process" if after_write.is_some() => json!({ "foreground": { "pid": 2_000_000_001, "name": cli.binary() } }),
+                        "com.superlogical.terminal.blob_read" => json!({ "id": 1, "total": 100, "data": "x", "eof": false }),
+                        "com.superlogical.terminal.write" => {
+                            typed.lock().unwrap().push(payload["args"]["data"].as_str().unwrap().to_owned());
+                            if let Some(text) = after_write {
+                                *seen.lock().unwrap() = json!({ "content": text });
+                            }
+                            json!({})
+                        }
+                        _ => json!({}),
+                    };
+                    Box::pin(async move { Ok(reply) })
+                }),
+            )
+            .await;
+            let mut worker = test_entry("sa-w", "worker");
+            worker.cli = cli;
+            worker.started_at -= 60_000;
+            {
+                let mut st = mock.service.lock();
+                st.live.insert(worker.id.clone(), Live::new());
+                st.reg.register(worker);
+            }
+            Self { mock, screen, writes }
+        }
+
+        async fn ask(&self, op: &str, args: &[&str]) -> Response {
+            let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:blk-lead".into()), child: None };
+            self.mock.service.agent_op(&Request { op: op.into(), args: args.iter().map(|s| (*s).to_owned()).collect(), ..Default::default() }, &lead).await
+        }
+    }
+
+    const DRAFT: &str = "● Done.\n  1 to review · 2 to send · 0 to dismiss\n────────────────────────\n❯ \n────────────────────────\n";
+
+    #[tokio::test]
+    async fn a_stop_with_an_unreadable_history_keeps_the_file_and_tab() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Command, None).await;
+        let file = target.mock.service.paths.dir.join("saved.txt");
+        std::fs::write(&file, "previous history").unwrap();
+        *target.screen.lock().unwrap() = json!({});
+        let read = target.ask("read", &["worker", "--scrollback"]).await;
+        let stop = target.ask("stop", &["worker", "--force", "--save", file.to_str().unwrap()]).await;
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "previous history");
+        assert!(!read.ok && !stop.ok, "{read:?} {stop:?}");
+        let status = target.ask("status", &["worker", "--json"]).await;
+        assert_eq!(status.data["running"], true);
+    }
+
+    #[tokio::test]
+    async fn a_stop_in_progress_prevents_another_close_and_new_starts_under_that_tab() {
+        let closing = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let closes = Arc::new(AtomicUsize::new(0));
+        let starts = Arc::new(AtomicUsize::new(0));
+        let mock = spawn_mock_service(
+            "closing",
+            Arc::new({
+                let (closing, release, closes, starts) = (closing.clone(), release.clone(), closes.clone(), starts.clone());
+                move |_, method, _| {
+                    let first = method == "session.close_window" && closes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+                    if method == "session.new_window" {
+                        starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    let (closing, release) = (closing.clone(), release.clone());
+                    Box::pin(async move {
+                        if first {
+                            closing.notify_one();
+                            tokio::time::timeout(Duration::from_secs(5), release.notified()).await.expect("release the first close");
+                        }
+                        Ok(json!({}))
+                    })
+                }
+            }),
+        )
+        .await;
+        let mut worker = test_entry("sa-w", "worker");
+        worker.cli = olo_rex_link::agents::AgentCli::Command;
+        {
+            let mut st = mock.service.lock();
+            let mut sess = Sess { fresh: true, ..Sess::default() };
+            sess.windows.extend(["win-lead".into(), worker.window_id.clone()]);
+            st.sessions.insert("sess-1".into(), sess);
+            st.live.insert(worker.id.clone(), Live::new());
+            st.reg.register(worker);
+        }
+        let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("blk-lead".into()), child: None };
+        let stop = Request { op: "stop".into(), args: vec!["worker".into(), "--tree".into(), "--force".into()], ..Default::default() };
+        let start = Request { op: "start".into(), args: ["--command", "--parent", "win-sa-w", "--", "echo"].map(str::to_owned).to_vec(), ..Default::default() };
+        let first = mock.service.agent_op(&stop, &lead);
+        let during = async {
+            tokio::time::timeout(Duration::from_secs(3), closing.notified()).await.expect("first stop reached Rex");
+            let started = mock.service.agent_op(&start, &lead).await;
+            let stopped = mock.service.agent_op(&stop, &lead).await;
+            release.notify_one();
+            (started, stopped)
+        };
+        let (closed, (started, stopped)) = tokio::join!(first, during);
+        assert!(closed.ok && !started.ok && !stopped.ok, "{closed:?} {started:?} {stopped:?}");
+        assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(closes.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_adopted_codex_cannot_claim_another_tabs_thread_by_folder() {
+        use olo_rex_link::agents::AgentCli;
+        let target = MessageTarget::new(AgentCli::Command, None).await;
+        let service = &target.mock.service;
+        let file = service.paths.dir.join("rollout-sibling.jsonl");
+        std::fs::write(&file, "kept").unwrap();
+        let mut old = test_entry("sa-old", "old");
+        old.cli = AgentCli::Codex;
+        old.exited_at = Some(now_unix_ms() as i64);
+        old.session_confidence = Some("daemon".into());
+        old.cli_session_id = Some("sibling".into());
+        old.transcript_path = Some(file.display().to_string());
+        old.resume_id = Some("chosen".into());
+        let mut sibling = test_entry("sa-sibling", "other");
+        sibling.cli = AgentCli::Codex;
+        sibling.exited_at = old.exited_at;
+        sibling.cli_session_id = Some("sibling".into());
+        sibling.transcript_path = old.transcript_path.clone();
+        let mut legacy = json!(sibling);
+        legacy.as_object_mut().unwrap().remove("session_confidence");
+        let batch = json!({"agents": [old, legacy]});
+        let adopted = service.adopt(Some(&batch)).await;
+        assert!(adopted.ok, "{adopted:?}");
+        for reg in [service.lock().reg.clone(), SubagentRegistry::read_from(&service.paths.registry).unwrap()] {
+            let get = |sid| reg.resolve_target_scoped(HOST, Some("sess-1"), None, false, sid).unwrap();
+            let resumed = get("chosen");
+            assert_eq!(resumed.effective_session_id(), Some("chosen"));
+            assert!(resumed.transcript_path.is_none());
+            assert_eq!(get("sibling").id, "sa-sibling");
+            assert_eq!(get("sibling").transcript_path, sibling.transcript_path);
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "kept");
+    }
+
+    #[tokio::test]
+    async fn an_adoption_acknowledges_only_the_children_saved_to_disk() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Command, None).await;
+        let service = &target.mock.service;
+        let mut old = test_entry("sa-old", "old");
+        old.exited_at = Some(now_unix_ms() as i64);
+        let batch = json!({ "agents": [old] });
+        let legacy = service.paths.dir.join("legacy.json");
+        let kept = SubagentRegistry { entries: vec![old.clone()], ..Default::default() };
+        kept.save_to(&legacy).unwrap();
+        for reply in [json!({"ok": true, "adopted": 1}), json!({"ok": true, "adopted": 1, "durable_ids": ["another"]})] {
+            SubagentRegistry::finish_adoption(&legacy, &batch, &reply).unwrap();
+            assert_eq!(SubagentRegistry::load_from(&legacy).entries, kept.entries);
+        }
+        for newly_taken in [1, 0] {
+            let answer = service.adopt(Some(&batch)).await;
+            assert!(answer.ok && answer.data["adopted"] == newly_taken, "{answer:?}");
+            assert_eq!(answer.data["durable_ids"], json!(["sa-old"]));
+            let saved: SubagentRegistry = serde_json::from_slice(&std::fs::read(&service.paths.registry).unwrap()).unwrap();
+            assert!(saved.entries.iter().any(|e| e.id == "sa-old"));
+            if newly_taken == 0 {
+                // An overlapping handover or a newer local edit must
+                // survive a late receipt for a different snapshot.
+                let mut edited = kept.clone();
+                edited.entries[0].title.push_str(" (renamed)");
+                edited.save_to(&legacy).unwrap();
+                SubagentRegistry::finish_adoption(&legacy, &batch, &answer.data).unwrap();
+                assert_eq!(SubagentRegistry::load_from(&legacy).entries, edited.entries);
+                kept.save_to(&legacy).unwrap();
+                SubagentRegistry::finish_adoption(&legacy, &batch, &answer.data).unwrap();
+                assert!(!legacy.exists());
+            }
+        }
+        // The former registry is gone. An in-memory duplicate cannot
+        // confirm that the desktop can remove its only remaining copy.
+        std::fs::remove_file(&service.paths.registry).unwrap();
+        std::fs::create_dir(&service.paths.registry).unwrap();
+        let failed = service.adopt(Some(&batch)).await;
+        assert!(!failed.ok && failed.data["durable_ids"].is_null(), "{failed:?}");
+    }
+
+    #[tokio::test]
+    async fn a_minder_keeps_a_workers_last_confirmed_reply_when_its_tab_closes() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let mut minder = test_entry("sa-m", "minder");
+        minder.shared_minder = true;
+        let worker = {
+            let mut st = service.lock();
+            st.log = SubagentEventLog::default().with_max(1);
+            st.reg.entries[0].minded_by = Some(minder.id.clone());
+            st.reg.entries[0].parent_window_id = minder.window_id.clone();
+            st.live.insert(minder.id.clone(), Live::new());
+            st.reg.register(minder.clone());
+            st.reg.entries[0].clone()
+        };
+        let caller = crate::agentd::ops::Caller {
+            session: Some(minder.session_id.clone()),
+            window: Some(minder.window_id.clone()),
+            window_from_block: true,
+            block: Some(minder.block_id.clone()),
+            child: Some(minder),
+        };
+        let mut done = service.event_of(&worker, SubagentLiveState::Done, None, "answer".into());
+        done.last_message = Some("The fix is in patch.diff".into());
+        service.record(done);
+        service.exit(&worker.id, None);
+        let status = Request { op: "status".into(), args: vec![worker.id.clone(), "--json".into()], ..Default::default() };
+        let first = service.agent_op(&status, &caller).await;
+        assert_eq!(first.data["last_message"], "The fix is in patch.diff", "{first:?}");
+        let other = test_entry("sa-other", "other");
+        service.record(service.event_of(&other, SubagentLiveState::Done, None, "other".into()));
+        let watch = Request { op: "watch".into(), args: ["sa-w", "--on", "exit", "--since", "0", "--timeout", "1", "--json"].map(str::to_owned).to_vec(), ..Default::default() };
+        let exit = service.agent_op(&watch, &caller).await;
+        assert_eq!(exit.data["last_message"], first.data["last_message"], "{exit:?}");
+        let reported = service.agent_op(&Request { op: "escalate".into(), args: vec![worker.id, "Reported".into()], ..Default::default() }, &caller).await;
+        assert!(reported.ok, "{reported:?}");
+        let after = service.agent_op(&status, &caller).await;
+        assert!(after.ok && after.data["last_message"].is_null(), "{after:?}");
+    }
+
+    #[tokio::test]
+    async fn a_minder_watching_before_registration_gets_its_first_worker() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let mut minder = test_entry("sa-m", "minder");
+        minder.shared_minder = true;
+        let req = Request {
+            op: "watch".into(),
+            session: minder.session_id.clone(),
+            block: minder.block_id.clone(),
+            args: ["--all", "--on", "minding", "--since", "0", "--timeout", "1", "--json"].map(str::to_owned).to_vec(),
+            ..Default::default()
+        };
+        // Rex has opened the pane. Its program runs before the service
+        // gets the window id back and registers the minder.
+        let mut sess = Sess { fresh: true, ..Sess::default() };
+        sess.windows.extend(["win-lead".into(), "win-sa-w".into()]);
+        sess.blocks.insert("block:blk-lead".into(), "win-lead".into());
+        service.lock().sessions.insert(minder.session_id.clone(), sess);
+        let launch = service.minder_gate.lock().await;
+        let opening = service.open_minder(&req.session);
+        let ordinary = Request { op: "watch".into(), session: req.session.clone(), block: "block:blk-lead".into(), args: req.args.clone(), ..Default::default() };
+        let lead = tokio::time::timeout(Duration::from_secs(2), service.caller(&ordinary, None)).await.expect("the lead can watch during a launch");
+        assert_eq!(lead.window.as_deref(), Some("win-lead"));
+        // Failure releases the wait without registering a minder.
+        let (failed, ()) = tokio::join!(biased; service.caller(&req, None), async { drop(opening); drop(launch); });
+        let reply = service.agent_op(&req, &failed).await;
+        assert!(!reply.ok && reply.code != 124, "{reply:?}");
+        let launch = service.minder_gate.lock().await;
+        let opening = service.open_minder(&req.session);
+        {
+            let mut st = service.lock();
+            let sess = st.sessions.get_mut(&req.session).unwrap();
+            sess.windows.insert(minder.window_id.clone());
+            sess.blocks.insert(minder.block_id.clone(), minder.window_id.clone());
+        }
+        let (caller, ()) = tokio::join!(biased; service.caller(&req, None), async {
+            let mut st = service.lock();
+            st.live.insert(minder.id.clone(), Live::new());
+            st.reg.register(minder);
+            drop(st);
+            drop(opening);
+            drop(launch);
+        });
+        let attached = target.ask("mind", &["worker", "--with", "minder", "--json"]).await;
+        assert!(attached.ok, "{attached:?}");
+        let reply = service.agent_op(&req, &caller).await;
+        assert!(reply.ok && reply.data["event"] == "minding" && reply.data["id"] == "sa-w", "{reply:?}");
+    }
+
+    #[tokio::test]
+    async fn a_minder_catching_up_after_detach_gets_only_the_current_assignment() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let mut minder = test_entry("sa-m", "minder");
+        minder.shared_minder = true;
+        let req = Request {
+            op: "watch".into(),
+            session: minder.session_id.clone(),
+            block: minder.block_id.clone(),
+            args: ["--all", "--on", "minding", "--since", "0", "--timeout", "1", "--json"].map(str::to_owned).to_vec(),
+            ..Default::default()
+        };
+        {
+            let mut st = service.lock();
+            let mut sess = Sess { fresh: true, ..Sess::default() };
+            sess.windows.extend(["win-lead".into(), "win-sa-w".into(), minder.window_id.clone()]);
+            sess.blocks.insert("block:blk-lead".into(), "win-lead".into());
+            sess.blocks.insert(minder.block_id.clone(), minder.window_id.clone());
+            st.sessions.insert(minder.session_id.clone(), sess);
+            st.live.insert(minder.id.clone(), Live::new());
+            st.reg.register(minder);
+        }
+        let caller = service.caller(&req, None).await;
+        let attach = ["sa-w", "--with", "minder", "--json"];
+        let added = target.ask("mind", &attach).await;
+        assert!(added.ok, "{added:?}");
+        let off = target.ask("mind", &["sa-w", "--off", "--json"]).await;
+        assert!(off.ok, "{off:?}");
+        // An older service could append a delayed start notification
+        // after the lead detached the worker. Replay that journal.
+        service.write_now().await.unwrap();
+        let mut events: Vec<SubagentEvent> = std::fs::read_to_string(&service.paths.events).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let mut late = events.iter().find(|e| e.minding.as_ref().is_some_and(|m| m["action"] == "added")).unwrap().clone();
+        late.seq = events.last().unwrap().seq + 1;
+        events.push(late);
+        service.lock().log = SubagentEventLog::restored(events, 0);
+        let removed = service.agent_op(&req, &caller).await;
+        assert!(removed.ok && removed.data["minding"]["action"] == "removed", "{removed:?}");
+        let attached = target.ask("mind", &attach).await;
+        assert!(attached.ok, "{attached:?}");
+        let current = service.agent_op(&req, &caller).await;
+        assert!(current.ok && current.data["minding"]["action"] == "added" && current.data["cursor"].as_u64() > attached.data["cursor"].as_u64(), "{current:?}");
+    }
+
+    #[tokio::test]
+    async fn a_minder_recovers_a_transcript_question_under_a_working_screen() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let rule = "─".repeat(60);
+        *target.screen.lock().unwrap() = json!({"content": format!("✻ Thinking… (2s)\n{rule}\n❯ \n{rule}\n  esc to interrupt\n")});
+        let path = service.paths.dir.join("worker.jsonl");
+        let ask = |id: &str, question: &str| {
+            let user = json!({"type":"user","timestamp":"2026-11-28T05:00:00Z","message":{"role":"user","content":"check port"}});
+            let tool = json!({"type":"tool_use","id":id,"name":"AskUserQuestion","input":{"questions":[{"question":question}]}});
+            let answer = json!({"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[tool]}});
+            std::fs::write(&path, format!("{user}\n{answer}\n")).unwrap();
+        };
+        ask("first", "Which port?");
+        let mut minder = test_entry("sa-m", "minder");
+        minder.shared_minder = true;
+        let req = Request {
+            op: "watch".into(),
+            session: minder.session_id.clone(),
+            block: minder.block_id.clone(),
+            args: ["--all", "--on", "question", "--since", "0", "--timeout", "3", "--json"].map(str::to_owned).to_vec(),
+            ..Default::default()
+        };
+        let worker = {
+            let mut st = service.lock();
+            let mut sess = Sess { fresh: true, ..Sess::default() };
+            sess.windows.extend(["win-lead".into(), "win-sa-w".into(), minder.window_id.clone()]);
+            sess.blocks.insert(minder.block_id.clone(), minder.window_id.clone());
+            st.sessions.insert(minder.session_id.clone(), sess);
+            st.live.insert(minder.id.clone(), Live::new());
+            let worker = &mut st.reg.entries[0];
+            worker.minded_by = Some(minder.id.clone());
+            worker.parent_window_id = minder.window_id.clone();
+            worker.transcript_path = Some(path.display().to_string());
+            let worker = worker.clone();
+            st.reg.register(minder.clone());
+            worker
+        };
+        // Another 2,000 events reached the journal before handover.
+        // The new service must find the question without the old event.
+        let mut older = service.event_of(&worker, SubagentLiveState::WaitingQuestion, Some("Which port?".into()), "tx:waiting".into());
+        older.seq = 1;
+        let other = service.event_of(&minder, SubagentLiveState::Idle, None, String::new());
+        let mut events = vec![older];
+        events.extend((2..=2001).map(|seq| SubagentEvent { seq, ..other.clone() }));
+        service.lock().log = SubagentEventLog::restored(events, 0);
+        let caller = service.caller(&req, None).await;
+        service.watch_child(&worker);
+        service.poke(&worker.id);
+        let question = service.agent_op(&req, &caller).await;
+        assert!(question.ok && question.data["summary"] == "Which port?", "{question:?}");
+        ask("second", "Which host?");
+        let next = service.agent_op(&req, &caller).await;
+        assert!(next.ok && next.data["summary"] == "Which host?", "{next:?}");
+        service.exit(&worker.id, None);
+    }
+
+    #[tokio::test]
+    async fn a_minder_move_checks_the_whole_leads_name_scope_before_replacing_rules() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let mut minder = test_entry("sa-m", "minder");
+        minder.shared_minder = true;
+        let mut nested = test_entry("sa-n", "worker");
+        nested.parent_window_id = "win-sa-w".into();
+        {
+            let mut st = service.lock();
+            let mut sess = Sess { fresh: true, ..Sess::default() };
+            sess.windows.extend(["win-lead".into(), "win-sa-w".into(), minder.window_id.clone(), nested.window_id.clone()]);
+            sess.blocks.insert("block:blk-lead".into(), "win-lead".into());
+            st.sessions.insert("sess-1".into(), sess);
+            st.live.insert(minder.id.clone(), Live::new());
+            st.reg.register(minder);
+            st.live.insert(nested.id.clone(), Live::new());
+            st.reg.register(nested);
+        }
+        let reply = target.ask("mind", &["sa-n", "--with", "minder", "--rules-text", "new rules", "--json"]).await;
+        assert!(!reply.ok && reply.code == 2, "{reply:?}");
+        let state = target.ask("mind", &["sa-n", "--json"]).await;
+        assert!(state.ok && state.data["rules"].is_null() && state.data["minder"].is_null(), "{state:?}");
+    }
+
+    #[tokio::test]
+    async fn a_minder_that_failed_stays_unavailable_across_handover() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let minder = {
+            let mut st = service.lock();
+            st.reg.entries[0].shared_minder = true;
+            st.reg.entries[0].clone()
+        };
+        service.record(service.event_of(&minder, SubagentLiveState::Error, Some("API Error: 529".into()), "failed".into()));
+        service.reconcile().await.unwrap();
+        {
+            let mut st = service.lock();
+            st.live.insert("sa-n".into(), Live::new());
+            st.reg.register(test_entry("sa-n", "new"));
+        }
+        let reply = target.ask("mind", &["sa-n", "--with", "sa-w", "--json"]).await;
+        assert!(!reply.ok, "{reply:?}");
+        let state = target.ask("mind", &["sa-n", "--json"]).await;
+        assert!(state.ok && state.data["minder"].is_null(), "{state:?}");
+    }
+
+    #[tokio::test]
+    async fn a_codex_program_report_takes_precedence_over_a_launcher() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+        let service = &target.mock.service;
+        *target.screen.lock().unwrap() = json!({ "content": "• All done.\n› Ask Codex to do anything\n" });
+        let entry = service.lock().reg.entries[0].clone();
+        for (id, app, state) in [("launcher", "build", "working"), ("job", "codex", "done")] {
+            service
+                .on_event(Event::Session {
+                    session: entry.session_id.clone(),
+                    kind: "block_event".into(),
+                    payload: json!({ "block_id": entry.block_id, "event": "program_status_changed",
+                    "payload": { "id": id, "record": { "app": app, "state": state } } }),
+                })
+                .await;
+        }
+        let read = service.look(&entry, false).await;
+        assert_eq!(read.cls.state, SubagentLiveState::Done);
+    }
+
+    const CODEX_START: &str = r#"{"timestamp":"2026-01-01T00:00:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"one"}}"#;
+    const CODEX_COMMENT: &str = r#"{"type":"event_msg","payload":{"type":"agent_message","phase":"commentary","message":"I will check."}}"#;
+
+    fn private_codex_rollout(target: &MessageTarget, rows: &str) -> PathBuf {
+        let path = target.mock.service.paths.dir.join("private-turn.jsonl");
+        std::fs::write(&path, rows).unwrap();
+        *target.screen.lock().unwrap() = json!({"content":"• I will check.\n\n› Ask Codex to do anything\n"});
+        let mut st = target.mock.service.lock();
+        st.reg.entries[0].transcript_path = Some(path.display().to_string());
+        st.reg.entries[0].started_at = 1_700_000_000_000;
+        path
+    }
+
+    #[tokio::test]
+    async fn a_large_tool_result_cannot_hide_a_turn_or_answer_a_resumed_prompt() {
+        use olo_rex_link::agents::AgentCli;
+        let output = "r".repeat(700 * 1024);
+        let target = MessageTarget::new(AgentCli::Codex, None).await;
+        let call = json!({"type":"response_item","payload":{"type":"function_call","call_id":"a","name":"shell"}});
+        let result = json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":output}});
+        let rows = format!("{CODEX_START}\n{call}\n{result}\n{CODEX_COMMENT}\n");
+        private_codex_rollout(&target, &rows);
+        let active = target.ask("status", &["worker", "--json"]).await;
+        let mut states = vec![active.data["state"].clone()];
+
+        // A copied conversation can have a new mtime and an old answer.
+        // The answer's start is on the far side of an oversized result.
+        for cli in [AgentCli::Codex, AgentCli::Claude] {
+            let target = MessageTarget::new(cli, None).await;
+            let service = &target.mock.service;
+            let path = service.paths.dir.join("resumed.jsonl");
+            let worker = {
+                let mut st = service.lock();
+                let worker = &mut st.reg.entries[0];
+                worker.transcript_path = Some(path.display().to_string());
+                worker.started_at = 1_790_000_000_000;
+                worker.clone()
+            };
+            service.expect_work(&worker, 0, Duration::from_secs(90), false);
+            let file = if cli == AgentCli::Codex {
+                *target.screen.lock().unwrap() = json!({"content":"• Last reply\n\n› Ask Codex to do anything\n"});
+                let done = json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"one","last_agent_message":"Last reply"}});
+                format!("{rows}{done}\n")
+            } else {
+                let prompt = json!({"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"Old prompt"}});
+                let result = json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":output}]}});
+                let done = json!({"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Last reply"}]}});
+                format!("{prompt}\n{result}\n{done}\n")
+            };
+            std::fs::write(&path, file).unwrap();
+            std::fs::File::open(&path).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+            let resumed = target.ask("status", &["worker", "--json"]).await;
+            states.push(resumed.data["state"].clone());
+        }
+        assert_eq!(states, [json!("working"), json!("working"), json!("working")]);
+    }
+
+    #[tokio::test]
+    async fn a_quiet_codex_stream_and_an_idle_redraw_have_different_turns() {
+        let mut states = Vec::new();
+        for commentary in [true, false] {
+            let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+            let rows = if commentary { format!("{CODEX_START}\n{CODEX_COMMENT}\n") } else { format!("{CODEX_START}\n") };
+            let path = private_codex_rollout(&target, &rows);
+            let quiet = std::time::SystemTime::now() - Duration::from_secs(12);
+            std::fs::File::open(&path).unwrap().set_modified(quiet).unwrap();
+            target.mock.service.lock().live.get_mut("sa-w").unwrap().last_output_at = if commentary { now_unix_ms() - 12_000 } else { now_unix_ms() };
+            let status = target.ask("status", &["worker", "--json"]).await;
+            assert!(status.ok, "{status:?}");
+            states.push(status.data["state"].clone());
+        }
+        assert_eq!(states, [json!("working"), json!("idle")]);
+    }
+
+    #[tokio::test]
+    async fn a_moving_idle_footer_cannot_postpone_confirmation_of_a_codex_reply() {
+        for ticking in [false, true] {
+            let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+            let service = &target.mock.service;
+            let done = json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"one","last_agent_message":"Ready."}});
+            private_codex_rollout(&target, &format!("{CODEX_START}\n{done}\n"));
+            let entry = service.lock().reg.entries[0].clone();
+            service.expect_work(&entry, 0, Duration::from_secs(90), false);
+            // Keep repainting faster than the quarter-second confirmation.
+            // A repeated frame and a ticking footer both leave the same
+            // prompt in place. The watch itself bounds the repaint loop.
+            let repaint = async {
+                let mut tick = 0;
+                loop {
+                    *target.screen.lock().unwrap() = json!({"content":format!("• Ready.\n\n› Ask Codex to do anything\n  gpt-5.4 high · /work · 00:{tick:02}\n")});
+                    service.lock().live.get_mut(&entry.id).unwrap().out_seq += 1;
+                    service.transition(&entry.id).await;
+                    if ticking {
+                        tick += 1;
+                    }
+                    tokio::time::sleep(Duration::from_millis(90)).await;
+                }
+            };
+            let answer = tokio::select! {
+                reply = target.ask("watch", &["worker", "--since", "0", "--on", "done", "--timeout", "3", "--json"]) => reply,
+                () = repaint => unreachable!(),
+            };
+            assert!(answer.ok && answer.data["last_message"] == "Ready." && answer.data["answers"] == 0, "ticking={ticking} {answer:?}");
+            service.exit(&entry.id, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_in_an_open_codex_turn_does_not_start_a_second_wait() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, Some("• Working (2s • esc to interrupt)\n\n› Ask Codex to do anything\n")).await;
+        private_codex_rollout(&target, &format!("{CODEX_START}\n{CODEX_COMMENT}\n"));
+        let status = target.ask("status", &["worker", "--json"]).await;
+        assert_eq!(status.data["state"], "working", "{status:?}");
+        let result = target.ask("send", &["worker", "Check the UI too", "--enter", "--wait", "--json"]).await;
+        assert!(result.ok && result.data["began_turn"] == false, "{result:?}");
+        assert_eq!(*target.writes.lock().unwrap(), ["Check the UI too", "\r"]);
+    }
+
+    #[tokio::test]
+    async fn a_watch_since_the_first_answer_receives_a_turn_typed_in_the_codex_tab() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+        let service = &target.mock.service;
+        let finished = |text: &str| json!({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":text}}).to_string();
+        let first = format!("{CODEX_START}\n{}\n", finished("First answer"));
+        let path = private_codex_rollout(&target, &first);
+        let entry = service.lock().reg.entries[0].clone();
+        service.watch_child(&entry);
+        service.poke(&entry.id);
+        let previous = target.ask("watch", &["worker", "--since", "0", "--on", "done", "--timeout", "3", "--json"]).await;
+        assert!(previous.ok && previous.data["last_message"] == "First answer", "{previous:?}");
+        // The person types directly in the tab. The prompt looks idle
+        // again before the next screen read, without a program report.
+        let second = CODEX_START.replace("one", "two").replace("00:00:00", "00:01:00");
+        let both = format!("{first}{second}\n{}\n", finished("New answer"));
+        std::fs::write(&path, &both).unwrap();
+        *target.screen.lock().unwrap() = json!({"content":"• New answer\n\n› Ask Codex to do anything\n"});
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        service.transition("sa-w").await;
+        let next = target.ask("watch", &["worker", "--since", &previous.data["cursor"].to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
+        assert!(next.ok && next.data["last_message"] == "New answer", "{next:?}");
+
+        // The next turn says exactly the same thing. No new terminal
+        // output or send cursor distinguishes the two answers.
+        let mut cursor = next.data["cursor"].as_u64().unwrap();
+        let mut rows = both;
+        for (id, message) in [("three", Some("New answer")), ("four", None), ("five", None)] {
+            rows.push_str(&second.replace("two", id));
+            rows.push('\n');
+            rows.push_str(&json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":id,"last_agent_message":message}}).to_string());
+            rows.push('\n');
+            std::fs::write(&path, &rows).unwrap();
+            let last = target.ask("watch", &["worker", "--since", &cursor.to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
+            assert!(last.ok && last.data["last_message"].as_str() == message && last.data["cursor"].as_u64() > Some(cursor), "{last:?}");
+            cursor = last.data["cursor"].as_u64().unwrap();
+        }
+        service.exit(&entry.id, None);
+    }
+
+    #[tokio::test]
+    async fn a_watch_follows_a_newly_discovered_rollout_to_its_delayed_completion() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+        let service = &target.mock.service;
+        let sid = "11223344-5566-7788-9900-aabbccddeeff";
+        let sessions = service.paths.dir.join("codex/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let path = sessions.join(format!("rollout-2026-01-01-{sid}.jsonl"));
+        let finished = |id: &str, text: &str| json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":id,"last_agent_message":text}}).to_string();
+        let first = format!("{CODEX_START}\n{}\n", finished("one", "First answer"));
+        std::fs::write(&path, &first).unwrap();
+        *target.screen.lock().unwrap() = json!({"content":"• First answer\n\n› Ask Codex to do anything\n"});
+        let entry = {
+            let mut st = service.lock();
+            let worker = &mut st.reg.entries[0];
+            worker.cli_session_id = Some(sid.into());
+            worker.started_at = 1_700_000_000_000;
+            worker.clone()
+        };
+        service.watch_child(&entry);
+        service.poke(&entry.id);
+        let previous = target.ask("watch", &["worker", "--since", "0", "--on", "done", "--timeout", "3", "--json"]).await;
+        assert!(previous.ok && previous.data["last_message"] == "First answer", "{previous:?}");
+
+        // Only the rollout changes. Wait for the follower's Working
+        // frame before writing the completion, with no terminal redraw.
+        let mut frames = service.frames.subscribe();
+        let active = format!("{first}{}\n{CODEX_COMMENT}\n", CODEX_START.replace("one", "two"));
+        std::fs::write(&path, &active).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Frame::Agent { agent } = frames.recv().await.unwrap()
+                    && agent.entry.id == entry.id
+                    && agent.state == SubagentLiveState::Working
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("no Working report for the next turn in the newly discovered file");
+        std::fs::write(&path, format!("{active}{}\n", finished("two", "Final answer"))).unwrap();
+        let next = target.ask("watch", &["worker", "--since", &previous.data["cursor"].to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
+        assert!(next.ok && next.data["last_message"] == "Final answer", "{next:?}");
+        service.exit(&entry.id, None);
+    }
+
+    #[tokio::test]
+    async fn a_watch_gets_a_late_final_record_on_a_quiet_claude_or_antigravity_tab() {
+        use olo_rex_link::agents::AgentCli;
+        const AGY_PROMPT: &str = "────────────────────\n>\n────────────────────\n? for shortcuts\n";
+        let mut missed = Vec::new();
+        for cli in [AgentCli::Claude, AgentCli::Agy] {
+            let target = MessageTarget::new(cli, (cli == AgentCli::Agy).then_some(AGY_PROMPT)).await;
+            let service = &target.mock.service;
+            let known = service.paths.dir.join("transcript.jsonl");
+            let (file, prompt, done) = if cli == AgentCli::Claude {
+                let prompt = json!({"type":"user","message":{"role":"user","content":"Check the port"}});
+                let done = json!({"type":"assistant","message":{"id":"a","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Port checked."}]}});
+                (known.clone(), prompt, done)
+            } else {
+                *target.screen.lock().unwrap() = json!({"content":AGY_PROMPT});
+                let prompt = json!({"type":"USER_INPUT","content":"Check the port"});
+                std::fs::write(&known, format!("{prompt}\n")).unwrap();
+                (known.with_file_name("transcript_full.jsonl"), prompt, json!({"type":"PLANNER_RESPONSE","response":"Port checked."}))
+            };
+            std::fs::write(&file, format!("{prompt}\n")).unwrap();
+            let entry = {
+                let mut st = service.lock();
+                let worker = &mut st.reg.entries[0];
+                worker.transcript_path = Some(known.display().to_string());
+                worker.clone()
+            };
+            // The turn fit between two screen reads. No pending send
+            // or status request will check the conversation again.
+            service.watch_child(&entry);
+            service.poke(&entry.id);
+            let idle = target.ask("watch", &["worker", "--since", "0", "--on", "idle", "--timeout", "3", "--json"]).await;
+            assert!(idle.ok && idle.data["state"] == "idle", "{cli:?} {idle:?}");
+            std::fs::write(&file, format!("{prompt}\n{done}\n")).unwrap();
+            let answer = target.ask("watch", &["worker", "--since", &idle.data["cursor"].to_string(), "--on", "done", "--timeout", "2", "--json"]).await;
+            if !answer.ok || answer.data["last_message"] != "Port checked." {
+                missed.push((cli, answer));
+            } else if cli == AgentCli::Agy {
+                // A pending send compares the length of the same full
+                // transcript. The compact copy still has only the prompt.
+                let sent = target.ask("send", &["worker", "Check the host", "--enter", "--json"]).await;
+                assert!(sent.ok && sent.data["began_turn"] == true, "{sent:?}");
+                let question = json!({"type":"USER_INPUT","content":"Check the host"});
+                let reply = json!({"type":"PLANNER_RESPONSE","response":"Host checked."});
+                std::fs::write(&file, format!("{prompt}\n{done}\n{question}\n{reply}\n")).unwrap();
+                let next = target.ask("watch", &["worker", "--since", &sent.data["cursor"].to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
+                assert!(next.ok && next.data["last_message"] == "Host checked." && next.data["answers"] == sent.data["cursor"], "{next:?}");
+            }
+            service.exit(&entry.id, None);
+        }
+        assert!(missed.is_empty(), "{missed:?}");
+    }
+
+    #[tokio::test]
+    async fn a_queued_codex_turn_cannot_replace_the_requested_answer() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+        let service = &target.mock.service;
+        let path = service.paths.dir.join("rollout-private.jsonl");
+        let entry = {
+            let mut st = service.lock();
+            st.live.get_mut("sa-w").unwrap().statuses.push(("codex".into(), Activity::Working, None));
+            let worker = &mut st.reg.entries[0];
+            worker.transcript_path = Some(path.display().to_string());
+            worker.started_at = 1_700_000_000_000;
+            worker.clone()
+        };
+        service.expect_work(&entry, 0, Duration::from_secs(90), false);
+        *target.screen.lock().unwrap() = json!({ "content": "• Working (1s • esc to interrupt)\n› Ask Codex to do anything\n" });
+        let event = |ts: &str, payload: Value| json!({ "timestamp": ts, "type": "event_msg", "payload": payload }).to_string();
+        let rows = [
+            event("2020-01-01T00:00:00Z", json!({"type":"task_started", "turn_id":"earlier"})),
+            event("2020-01-01T00:00:01Z", json!({"type":"task_complete", "turn_id":"earlier", "last_agent_message":"Before resume"})),
+            event("2026-01-01T00:00:00Z", json!({"type":"task_started", "turn_id":"first"})),
+            json!({"type":"response_item", "payload":{"type":"function_call_output", "output":"x".repeat(600_000)}}).to_string(),
+            event("2026-01-01T00:00:00.100Z", json!({"type":"task_complete", "turn_id":"earlier", "last_agent_message":"Late duplicate"})),
+            event("2026-01-01T00:00:00.500Z", json!({"type":"task_complete", "turn_id":"first", "last_agent_message":"Requested answer"})),
+            event("2026-01-01T00:00:00.561Z", json!({"type":"task_started", "turn_id":"queued"})),
+        ];
+        let bytes = rows.join("\n") + "\n";
+        // Split the first completion across the two reads. Its start
+        // has already fallen out of the normal 512 KiB transcript tail.
+        let split = bytes.find("Requested answer").unwrap();
+        std::fs::write(&path, &bytes[..split]).unwrap();
+        service.transition(&entry.id).await;
+        std::fs::write(&path, bytes).unwrap();
+        service.transition(&entry.id).await;
+        let reply = target.ask("watch", &["worker", "--since", "0", "--on", "done", "--timeout", "1", "--json"]).await;
+        assert!(reply.ok && reply.data["answers"] == 0 && reply.data["last_message"] == "Requested answer", "{reply:?}");
+    }
+
+    #[tokio::test]
+    async fn a_watch_cannot_finish_a_prompt_with_the_previous_turns_done_status() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+        let service = &target.mock.service;
+        *target.screen.lock().unwrap() = json!({ "content": "• Previous answer.\n› Ask Codex to do anything\n" });
+        let entry = service.lock().reg.entries[0].clone();
+        service.lock().live.get_mut(&entry.id).unwrap().statuses.push(("codex".into(), Activity::Done, None));
+        service.expect_work(&entry, 7, Duration::from_secs(60), true);
+        let reply = target.ask("watch", &["worker", "--on", "done", "--timeout", "1", "--json"]).await;
+        assert_eq!(reply.code, 124, "{reply:?}");
+    }
+
+    #[tokio::test]
+    async fn a_watch_reports_stalled_sign_in_after_the_start_deadline() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Agy, None).await;
+        let service = &target.mock.service;
+        *target.screen.lock().unwrap() = json!({ "content": " Welcome to the Antigravity CLI. You are currently not signed in.\n ⣷  Signing in...\n" });
+        let entry = service.lock().reg.entries[0].clone();
+        service.lock().live.get_mut(&entry.id).unwrap().statuses.push(("antigravity".into(), Activity::Blocked, Some("Sign in required".into())));
+        service.expect_work(&entry, 7, Duration::ZERO, false);
+        let reply = target.ask("watch", &["worker", "--on", "question", "--timeout", "2", "--json"]).await;
+        assert!(reply.ok && reply.data["state"] == "waiting_question", "{reply:?}");
+    }
+
+    #[tokio::test]
+    async fn a_message_to_errored_children_is_typed_once_for_each_failure() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let retry = ["--all-errored", "Continue", "--json"];
+        *target.screen.lock().unwrap() = json!({ "content": "  ⎿  API Error: 529 Overloaded\n────────────────────────\n❯ \n────────────────────────\n" });
+        let (one, two) = tokio::join!(target.ask("send", &retry), target.ask("send", &retry));
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["Continue"], "{one:?} {two:?}");
+        assert_eq!(one.data["count"].as_u64().unwrap() + two.data["count"].as_u64().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_message_from_a_failed_program_survives_the_prompt_footer() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        target.mock.service.lock().live.get_mut("sa-w").unwrap().statuses.push(("claude".into(), Activity::Error, Some("API Error: 401 Unauthorized".into())));
+        let status = target.ask("status", &["worker", "--json"]).await;
+        assert_eq!(status.data["error_status"], 401, "{status:?}");
+        target
+            .mock
+            .service
+            .on_event(Event::Session {
+                session: "sess-1".into(),
+                kind: "block_event".into(),
+                payload: json!({ "block_id": "blk-sa-w", "event": "program_status_changed",
+                "payload": { "id": "claude", "record": { "state": "error", "msg": "API Error: 503 Unavailable" } } }),
+            })
+            .await;
+        let updated = target.ask("status", &["worker", "--json"]).await;
+        assert_eq!(updated.data["error_status"], 503, "{updated:?}");
+    }
+
+    #[tokio::test]
+    async fn an_approval_for_one_file_cannot_answer_the_next_files_question() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let reads = |name: &str| json!({ "content": format!("● Read({name})\n────────────────────────\n Read outside the working directories\n {name}\n Allow this read outside the working directories?\n ❯ 1. Yes\n   2. No (esc)\n") });
+        *target.screen.lock().unwrap() = reads("/work/one");
+        let status = target.ask("status", &["worker", "--json"]).await;
+        let token = status.data["approval"]["box"].as_str().expect("the first file's approval");
+        *target.screen.lock().unwrap() = reads("/work/two");
+        let answer = target.ask("approve", &["worker", "--box", token, "--once", "--json"]).await;
+        assert!(!answer.ok && target.writes.lock().unwrap().is_empty(), "{answer:?}");
+    }
+
+    #[tokio::test]
+    async fn an_approval_still_on_screen_after_rewrapping_has_not_been_dismissed() {
+        const WRAPPED: &str =
+            "● Read(/work/receipt)\n────────────────────────\n Read outside the working directories\n /work/rec\n eipt\n Allow this read outside the working directories?\n ❯ 1. Yes\n   2. No (esc)\n";
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, Some(WRAPPED)).await;
+        *target.screen.lock().unwrap() = json!({ "content": WRAPPED.replace("rec\n eipt", "receipt") });
+        let answer = target.ask("approve", &["worker", "--once", "--json"]).await;
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["\r"], "{answer:?}");
+        assert_eq!(answer.data["dismissed"], false, "{answer:?}");
+    }
+
+    #[tokio::test]
+    async fn a_message_needs_a_complete_screen() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        for reply in [json!({}), json!({ "content": "", "id": 1, "total": 100, "eof": false })] {
+            *target.screen.lock().unwrap() = reply.clone();
+            let sent = target.ask("send", &["worker", "--force", "--key", "2"]).await;
+            assert!(!sent.ok && target.writes.lock().unwrap().is_empty(), "{reply}: {sent:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_stops_at_a_feedback_draft_even_in_a_command_tab() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Command, Some(DRAFT)).await;
+        let sent = target.ask("send", &["worker", "--force", "--key", "x", "--key", "2"]).await;
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["x"], "{sent:?}");
+        assert!(!sent.ok);
+        let sent = target.ask("send", &["worker", "2 checks remain"]).await;
+        assert!(!sent.ok && target.writes.lock().unwrap().len() == 1, "{sent:?}");
+    }
+
+    #[tokio::test]
+    async fn a_message_by_reference_does_not_press_return_into_a_feedback_draft() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, Some(DRAFT)).await;
+        let sent = target.ask("tell", &["block:blk-sa-w", "Please check the logs.", "--wait", "0"]).await;
+        let writes = target.writes.lock().unwrap();
+        assert_eq!(writes.len(), 1, "{sent:?} {writes:?}");
+        assert!(writes[0].contains("Please check the logs.") && !sent.ok);
+    }
+
+    #[tokio::test]
+    async fn a_message_reports_each_feedback_draft_once_across_handover() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let clear = target.screen.lock().unwrap().clone();
+        *target.screen.lock().unwrap() = json!({ "content": DRAFT });
+        service.transition("sa-w").await;
+        let alerts = || service.lock().log.after_seq(0).iter().filter(|e| e.event == olo_rex_link::agents::minder::ESCALATION).count();
+        assert_eq!(alerts(), 1);
+        service.write_now().await.unwrap();
+        let saved = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+        {
+            let mut st = service.lock();
+            st.live.clear();
+            st.reg = saved;
+        }
+        service.reconcile().await.unwrap();
+        service.transition("sa-w").await;
+        assert_eq!(alerts(), 1, "the draft stayed open");
+        *target.screen.lock().unwrap() = clear;
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        let seen = target.ask("status", &["worker", "--json"]).await;
+        assert!(seen.ok && seen.data["feedback_draft"].is_null(), "{seen:?}");
+        *target.screen.lock().unwrap() = json!({ "content": DRAFT });
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        service.transition("sa-w").await;
+        assert_eq!(alerts(), 2, "status saw the first draft go away");
     }
 
     /// Test Finding 1 (hardened in Round 3): Hold a REAL minder `status` RPC
@@ -9150,6 +10870,102 @@ mod box_tests {
         assert!(format_calls.load(std::sync::atomic::Ordering::SeqCst) <= 3, "stationary survey wait made too many RPCs: {}", format_calls.load(std::sync::atomic::Ordering::SeqCst));
     }
 
+    #[tokio::test]
+    async fn a_failed_save_retries_the_last_answer_without_more_terminal_output() {
+        let mock = spawn_mock_service("retry-last", Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) }))).await;
+        let service = &mock.service;
+        let gate = service.write_lock.clone().lock_owned().await;
+        std::fs::create_dir(&service.paths.events).unwrap();
+        let seq = service.record(service.event_of(&test_entry("sa-last", "last"), SubagentLiveState::Done, Some("finished".into()), "answer".into()));
+        let (stop, receiver) = tokio::sync::oneshot::channel();
+        let repair = async {
+            // The writer queues first. Take its permit once the first
+            // attempt fails, then restore storage without another event.
+            drop(gate);
+            let after = service.write_lock.lock().await;
+            assert!(!service.paths.registry.exists());
+            std::fs::remove_dir(&service.paths.events).unwrap();
+            drop(after);
+            while !service.paths.registry.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            stop.send(()).unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(biased; service.clone().writer(receiver), repair);
+        })
+        .await
+        .expect("retry the private write");
+        assert_eq!(SubagentRegistry::read_from(&service.paths.registry).unwrap().event_seq, seq);
+        assert_eq!(load_events(&service.paths, 0).last_state_of("sa-last").unwrap().summary.as_deref(), Some("finished"));
+    }
+
+    #[tokio::test]
+    async fn an_unwritable_event_log_cannot_advance_the_saved_cursor() {
+        let mock = spawn_mock_service("journal", Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) }))).await;
+        let service = &mock.service;
+        let paths = &service.paths;
+        let child = test_entry("sa-journal", "journal");
+        let first = service.record(service.event_of(&child, SubagentLiveState::Working, None, "first".into()));
+        service.write_now().await.unwrap();
+        // Replace the journal alone. The registry and its directory
+        // still accept writes, as they would after a log file error.
+        let saved = paths.events.with_extension("saved");
+        std::fs::rename(&paths.events, &saved).unwrap();
+        std::fs::create_dir(&paths.events).unwrap();
+        let second = service.record(service.event_of(&child, SubagentLiveState::Done, Some("finished".into()), "second".into()));
+        assert!(second > first);
+        assert!(service.write_now().await.is_err(), "the service reported a save without the final answer");
+        assert_eq!(SubagentRegistry::read_from(&paths.registry).unwrap().event_seq, first);
+        std::fs::remove_dir(&paths.events).unwrap();
+        std::fs::rename(saved, &paths.events).unwrap();
+        service.write_now().await.unwrap();
+        service.write_now().await.unwrap();
+        let cursor = SubagentRegistry::read_from(&paths.registry).unwrap().event_seq;
+        assert_eq!(cursor, second);
+        let restored = load_events(paths, cursor).after_seq(0);
+        assert_eq!(restored.iter().map(|e| e.seq).collect::<Vec<_>>(), [first, second]);
+        assert_eq!(restored[1].summary.as_deref(), Some("finished"));
+
+        // A previous writer stopped partway through the next line.
+        // The next complete event still has to replay exactly once.
+        let mut damaged = std::fs::OpenOptions::new().append(true).open(&paths.events).unwrap();
+        std::io::Write::write_all(&mut damaged, b"{\"seq\":99}\n{\"summary\":\"\xc3").unwrap();
+        drop(damaged);
+        let recovered = load_events(paths, cursor);
+        assert_eq!(recovered.after_seq(0).iter().map(|e| e.seq).collect::<Vec<_>>(), [first, second], "a torn UTF-8 character discarded earlier answers");
+        let third = service.record(service.event_of(&child, SubagentLiveState::Working, None, "again".into()));
+        service.write_now().await.unwrap();
+        assert_eq!(load_events(paths, third).after_seq(0).iter().map(|e| e.seq).collect::<Vec<_>>(), [first, second, third]);
+
+        // Hold the writer behind another save while more than an entire
+        // ring arrives. The client must learn that it missed some events.
+        let held = service.write_lock.clone().lock_owned().await;
+        let blocked = service.write_now();
+        tokio::pin!(blocked);
+        tokio::select! {
+            biased;
+            _ = &mut blocked => panic!("the private save should still be queued"),
+            _ = tokio::task::yield_now() => {}
+        }
+        let mut last = third;
+        for i in 0..2005 {
+            last = service.record(service.event_of(&child, SubagentLiveState::Working, Some(i.to_string()), format!("progress-{i}")));
+        }
+        drop(held);
+        tokio::time::timeout(Duration::from_secs(5), blocked).await.expect("save the retained events").unwrap();
+        service.write_now().await.unwrap();
+        let on_disk = load_events(paths, SubagentRegistry::read_from(&paths.registry).unwrap().event_seq);
+        let events = on_disk.after_seq(third);
+        assert!(on_disk.has_gap(third));
+        assert_eq!(events.len(), 2000);
+        assert_eq!(events.last().unwrap().seq, last);
+        assert!(events.windows(2).all(|pair| pair[0].seq + 1 == pair[1].seq));
+        let lines = std::fs::read_to_string(&paths.events).unwrap();
+        let seqs: Vec<_> = lines.lines().map(|l| serde_json::from_str::<SubagentEvent>(l).unwrap().seq).collect();
+        assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]), "a retry duplicated a saved event");
+    }
+
     /// Addendum Items 2 & 3:
     /// (a) `compact_events_if_needed` preserves all events including those present in memory,
     ///     leaves zero temp files behind, and `reap_stale_temps` removes abandoned temp files.
@@ -9191,6 +11007,7 @@ mod box_tests {
         let mut ev1 = mock.service.event_of(&entry, SubagentLiveState::Idle, Some("first".into()), "k1".into());
         ev1.event = "idle".into();
         let s1 = mock.service.record(ev1);
+        mock.service.journal_through(s1).await.unwrap();
         // Append `ev2` MID-COMPACTION (after initial snapshot + `sync_all()`, before catch-up + rename!)
         // so removing the catch-up loop would deterministically lose `s2`!
         let mut s2 = 0u64;
@@ -9261,10 +11078,13 @@ mod box_tests {
         let stop = |window: &str| Request { op: "stop".into(), session: tab.session_id.clone(), obj: Some(json!({ "exact_window": window, "force": true, "json": true })), ..Default::default() };
         let request = stop(&tab.window_id);
         // The tab is gone, but its ID still resolves to the other agent by name.
-        assert!(!svc.agent_op(&request, &caller).await.ok);
+        let missing = svc.agent_op(&request, &caller).await;
+        assert!(!missing.ok);
+        assert_eq!(missing.data["reason"], "missing_record");
         svc.lock().reg.tabs.push(tab.clone());
         caller.session = Some("another".into());
-        assert!(!svc.agent_op(&request, &caller).await.ok);
+        let denied = svc.agent_op(&request, &caller).await;
+        assert!(!denied.ok && denied.data.get("reason").is_none());
         caller.session = Some(tab.session_id.clone());
         caller.child = Some(agent.clone());
         assert!(!svc.agent_op(&request, &caller).await.ok);
@@ -9395,6 +11215,96 @@ mod box_tests {
         assert!(bad.is_empty(), "incorrect results: {bad:#?}");
     }
 
+    #[tokio::test]
+    async fn a_recovered_minder_uses_the_current_restricted_helper_only_for_an_unmodified_command() {
+        use olo_rex_link::agents::{AgentCli, minder};
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
+
+        for case in ["legacy", "shared", "custom", "other-program", "disabled", "link", "hardlink", "linked-dir", "unverified", "role-only"] {
+            let mock = spawn_mock_service(
+                "mind-upgrade",
+                Arc::new(move |_, method, _| {
+                    let response = match method {
+                        "session.list" => json!({"sessions":[{"session_id":"sess-1"}]}),
+                        "session.view" if case == "unverified" => json!({"session_id":"sess-1"}),
+                        "session.view" => json!({"session_id":"sess-1","windows":[
+                            {"window_id":"win-lead","layers":[{"blocks":[{"block_id":"blk-lead"}]}]},
+                            {"window_id":"win-sa-worker","layers":[{"blocks":[{"block_id":"blk-sa-worker"}]}]},
+                            {"window_id":"win-sa-m","layers":[{"blocks":[{"block_id":"blk-sa-m"}]}]}
+                        ]}),
+                        _ => json!({}),
+                    };
+                    Box::pin(async move { Ok(response) })
+                }),
+            )
+            .await;
+            let service = &mock.service;
+            let mut worker = test_entry("sa-worker", "worker");
+            let mut minder = test_entry("sa-m", "minder");
+            worker.cli = AgentCli::Command;
+            minder.cli = AgentCli::Command;
+            minder.role = Some("minder".into());
+            let shared = case == "shared";
+            if shared {
+                minder.shared_minder = true;
+                worker.minded_by = Some(minder.id.clone());
+                worker.parent_window_id = minder.window_id.clone();
+            } else if case != "role-only" {
+                minder.minds = Some(worker.id.clone());
+                minder.parent_window_id = worker.window_id.clone();
+            }
+            let dir = service.paths.dir.join("minders").join(if shared { &minder.id } else { &worker.id });
+            if case == "linked-dir" {
+                std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+                let other = service.paths.dir.join("private-directory");
+                std::fs::create_dir(&other).unwrap();
+                symlink(&other, &dir).unwrap();
+            } else {
+                std::fs::create_dir_all(&dir).unwrap();
+            }
+            let command = dir.join(minder::COMMAND);
+            let old = service.paths.dir.join("previous build's bin").join(if case == "other-program" { "my-wrapper" } else { "olo-rex-link-older" });
+            let old = old.to_str().unwrap();
+            // The one-to-one script before 72a9f9dd3 used ordinary send.
+            let mut original = if shared { minder::multi_script(old) } else { minder::script(old, &worker.id).replacen("agent mind-send", "agent send", 1) };
+            if case == "custom" {
+                original.push_str("# Local rule. Leave this file alone.\n");
+            }
+            if case == "link" {
+                symlink(service.paths.dir.join("private-target"), &command).unwrap();
+            }
+            let mode = if case == "disabled" { 0o600 } else { 0o700 };
+            std::fs::write(&command, &original).unwrap();
+            std::fs::set_permissions(&command, std::fs::Permissions::from_mode(mode)).unwrap();
+            if case == "hardlink" {
+                std::fs::hard_link(&command, dir.join("other-copy")).unwrap();
+            }
+            let before = std::fs::symlink_metadata(&command).unwrap();
+            let mut reg = SubagentRegistry::default();
+            reg.register(worker.clone());
+            reg.register(minder.clone());
+            reg.save_to(&service.paths.registry).unwrap();
+            service.lock().reg = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+            tokio::time::timeout(Duration::from_secs(3), service.reconcile()).await.expect("private minder handover").unwrap();
+
+            let program = std::env::current_exe().unwrap();
+            let helper = program.to_str().unwrap();
+            let expected = match case {
+                "legacy" => minder::script(helper, &worker.id),
+                "shared" => minder::multi_script(helper),
+                _ => {
+                    assert_eq!(before.ino(), std::fs::symlink_metadata(&command).unwrap().ino(), "changed {case}");
+                    original
+                }
+            };
+            assert_eq!(std::fs::read_to_string(&command).unwrap(), expected, "{case}");
+            assert_eq!(std::fs::metadata(&command).unwrap().mode() & 0o777, mode, "{case}");
+            let st = service.lock();
+            let kept = st.reg.entries.iter().find(|e| e.id == minder.id).unwrap();
+            assert_eq!((&kept.minds, kept.shared_minder), (&minder.minds, minder.shared_minder), "{case}");
+        }
+    }
+
     /// What a service does at startup with a persisted live child whose
     /// session's view contradicts itself: the child stays live (the service
     /// says so to followers), and a Stop that cannot close its tab says it
@@ -9429,7 +11339,7 @@ mod box_tests {
         std::fs::write(&svc.paths.registry, serde_json::to_vec(&seeded).unwrap()).unwrap();
         svc.lock().reg = SubagentRegistry::read_from(&svc.paths.registry).unwrap();
         svc.reconcile().await.unwrap();
-        let reported = |svc: &Arc<super::Service>| match svc.snapshot() {
+        let reported = |svc: &Arc<super::Service>| match svc.snapshot().0 {
             olo_rex_link::agents::wire::Frame::Snapshot { agents, .. } => agents.into_iter().find(|a| a.entry.id == entry.id).map(|a| a.state),
             _ => None,
         };
@@ -9539,7 +11449,7 @@ mod box_tests {
         // A4 / N5: `process_cwd_matches_primary` fails closed on RPC error, missing PID, and dead PID
         //          (even when cached `live.pid` is set to our own PID!).
         let cwd_entry = test_entry("sa-cwd", "cwd");
-        let self_cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+        let self_cwd = mock.process_view();
         {
             let mut st = mock.service.lock();
             st.reg.register(cwd_entry.clone());
@@ -9556,6 +11466,20 @@ mod box_tests {
         assert!(!mock.service.process_cwd_matches_primary(&cwd_entry, Some(&self_cwd), dl).await, "unreadable /proc/pid/cwd must fail closed");
         proc_mode.store(3, std::sync::atomic::Ordering::SeqCst);
         assert!(mock.service.process_cwd_matches_primary(&cwd_entry, Some(&self_cwd), dl).await, "matching live /proc/pid/cwd must pass");
+        // A pathless prompt must not use a matching directory under a
+        // reused foreground PID from another PID namespace. Older Rex
+        // replies give only the PID and can still pass the first check.
+        let root = mock.service.paths.dir.join("proc");
+        let pid = std::process::id();
+        let peer_ns = root.join(format!("{pid}/ns/pid"));
+        std::fs::remove_file(&peer_ns).unwrap();
+        std::fs::write(&peer_ns, "").unwrap();
+        assert!(!mock.service.process_cwd_matches_primary(&cwd_entry, Some(&self_cwd), dl).await, "Rex runs in a different PID namespace");
+        std::fs::remove_file(&peer_ns).unwrap();
+        assert!(!mock.service.process_cwd_matches_primary(&cwd_entry, Some(&self_cwd), dl).await, "the peer namespace cannot be read");
+        std::fs::hard_link(root.join("self/ns/pid"), &peer_ns).unwrap();
+        std::fs::write(root.join("self/status"), format!("NStgid:\t{pid}\t{pid}\n")).unwrap();
+        assert!(!mock.service.process_cwd_matches_primary(&cwd_entry, Some(&self_cwd), dl).await, "the sandbox sees its parent's procfs");
 
         // A1: `adopt` returns error (NO "Took over"!) when persistence fails, and writes durably on success.
         let live_adopt = test_entry("sa-live-adopt", "live-adopt");
@@ -10089,15 +12013,20 @@ mod box_tests {
     async fn a_child_on_another_model_than_it_was_started_with_is_seen() {
         let foot = Arc::new(Mutex::new("gpt-6.2-astra high".to_owned()));
         let ft = foot.clone();
+        let (rendered, mut shown) = tokio::sync::watch::channel(String::new());
         let mock = spawn_mock_service(
             "model-now",
             Arc::new(move |_idx, method, _payload| {
-                let (ft, method) = (ft.clone(), method.to_owned());
+                let (ft, rendered, method) = (ft.clone(), rendered.clone(), method.to_owned());
                 Box::pin(async move {
                     match method.as_str() {
                         "session.list" => Ok(json!({ "sessions": [{ "session_id": "sess-1" }] })),
                         "session.view" => Ok(json!({ "session_id": "sess-1", "windows": [{ "window_id": "win-sa-w", "layers": [{ "blocks": [{ "block_id": "blk-sa-w" }] }] }] })),
-                        "com.superlogical.terminal.format" => Ok(json!({ "content": format!("• Done.\n\n› Ask Codex to do anything\n\n  {} · ~/work · Context 91% left\n", ft.lock().unwrap()) })),
+                        "com.superlogical.terminal.format" => {
+                            let footer = ft.lock().unwrap().clone();
+                            rendered.send_replace(footer.clone());
+                            Ok(json!({ "content": format!("• Done.\n\n› Ask Codex to do anything\n\n  {footer} · ~/work · Context 91% left\n") }))
+                        }
                         _ => Ok(json!({})),
                     }
                 })
@@ -10134,14 +12063,24 @@ mod box_tests {
         assert_eq!(told.data["model_changed"], json!(false), "{:?}", told.data);
         assert_eq!(told_of_models(&mock), 0);
 
-        // (Its tab's Codex now on another model and effort: told once that has stood, not at its first frame.)
+        // An effort change alone counts. This one disappears before the
+        // second read, with no output event to report the reversion.
+        let mut alerts = mock.service.told.subscribe();
+        *foot.lock().unwrap() = "gpt-6.2-astra xhigh".to_owned();
+        mock.service.lock().live.get_mut(&worker.id).unwrap().out_seq += 1;
+        let told = mock.service.agent_op(&status, &lead).await;
+        assert_eq!((&told.data["effort_now"], &told.data["model_changed"]), (&json!("xhigh"), &json!(true)));
+        mock.service.transition(&worker.id).await;
+        *foot.lock().unwrap() = "gpt-6.2-astra high".to_owned();
+        tokio::time::timeout(Duration::from_secs(2), shown.wait_for(|s| s == "gpt-6.2-astra high")).await.expect("reread the footer").unwrap();
+
+        // This time the new model and effort stay on screen.
         *foot.lock().unwrap() = "gpt-6.2-sol max".to_owned();
         mock.service.lock().live.get_mut(&worker.id).unwrap().out_seq += 1;
         mock.service.transition(&worker.id).await;
         assert_eq!(told_of_models(&mock), 0, "one frame is not yet a change to tell");
-        mock.service.lock().live.get_mut(&worker.id).unwrap().model_first.as_mut().unwrap().1 -= MODEL_STANDS_MS;
-        mock.service.lock().live.get_mut(&worker.id).unwrap().out_seq += 1;
-        mock.service.transition(&worker.id).await;
+        // The tab stays quiet. Its lead should still receive the change.
+        tokio::time::timeout(Duration::from_secs(2), alerts.recv()).await.expect("model change while quiet").unwrap();
         let told = mock.service.agent_op(&status, &lead).await;
         assert_eq!(
             (&told.data["model"], &told.data["model_now"], &told.data["effort_now"], &told.data["model_changed"]),
@@ -10151,6 +12090,8 @@ mod box_tests {
         );
         let said = mock.service.lock().log.after_seq(0).iter().find(|e| e.event == olo_rex_link::agents::minder::ESCALATION).and_then(|e| e.summary.clone()).unwrap_or_default();
         assert!(said.contains("now runs gpt-6.2-sol at max") && said.contains("started as gpt-6.2-astra at high"), "{said}");
+        let plain = mock.service.agent_op(&Request { op: "status".into(), args: vec!["worker".into()], ..Default::default() }, &lead).await;
+        assert!(plain.stdout.lines().next().is_some_and(|s| s.contains("gpt-6.2-sol") && s.contains("max")), "{plain:?}");
         // (Told once: the same foot again says nothing more.)
         mock.service.lock().live.get_mut(&worker.id).unwrap().out_seq += 1;
         mock.service.transition(&worker.id).await;
@@ -10382,7 +12323,7 @@ mod box_tests {
                     match method.as_str() {
                         "session.list" => Ok(json!({ "sessions": [{ "session_id": "sess-1" }] })),
                         "session.view" => Ok(json!({ "session_id": "sess-1", "windows": [
-                            { "window_id": "win-lead", "layers": [{ "blocks": [{ "block_id": "blk-lead" }] }] },
+                            { "window_id": "win-lead", "layers": [{ "blocks": [{ "block_id": "block:blk-lead" }] }] },
                             { "window_id": "win-other", "layers": [{ "blocks": [{ "block_id": "blk-other" }] }] },
                         ] })),
                         // (A window, and no pane of it.)
@@ -10412,6 +12353,211 @@ mod box_tests {
         assert!(!answer.ok && answer.stderr.contains("closed again"), "{answer:?}");
         assert_eq!(*closed.lock().unwrap(), vec!["win-new".to_owned()]);
         assert!(mock.service.lock().reg.entries.is_empty(), "nothing was started");
+    }
+
+    #[tokio::test]
+    async fn a_lost_creation_reply_can_only_recover_the_same_tab_on_the_same_connection() {
+        for (revision, fault) in [(26, DROP_REPLY), (26, "slow"), (26, "late refusal"), (26, "late refusal then silence"), (26, "both"), (25, DROP_REPLY), (26, CLOSE_WITHOUT_REPLY), (26, "refused")] {
+            let creates = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let seen = creates.clone();
+            let continued = Arc::new(Notify::new());
+            let refused = Arc::new(Notify::new());
+            let late_refusal = matches!(fault, "late refusal" | "late refusal then silence");
+            let closes = Arc::new(AtomicUsize::new(0));
+            let closed = closes.clone();
+            let mock = spawn_mock_revision(
+                "lost-window",
+                Some(revision),
+                Arc::new(move |_, method, payload| {
+                    let mut wait = None;
+                    let mut signal = None;
+                    let result = match method {
+                        "session.new_window" => {
+                            let mut requests = seen.lock().unwrap();
+                            let key = payload["idempotency_key"].as_str().filter(|k| !k.is_empty());
+                            let earlier = key.and_then(|k| requests.iter().position(|p| p["idempotency_key"] == k));
+                            requests.push(payload.clone());
+                            // Rex opened the tab but its response did not arrive.
+                            // A request without its original key opens another.
+                            if late_refusal && requests.len() == 1 {
+                                wait = Some(continued.clone());
+                                signal = Some(refused.clone());
+                                Err(("busy", "private window refusal".into()))
+                            } else if late_refusal && requests.len() == 2 {
+                                continued.notify_one();
+                                wait = Some(refused.clone());
+                                if fault == "late refusal" {
+                                    Ok(json!({"window_id":"win-0","block_ids":["block:worker-0"],"revision":8}))
+                                } else {
+                                    Err((DROP_REPLY, String::new()))
+                                }
+                            } else if fault == "slow" && requests.len() == 1 {
+                                wait = Some(continued.clone());
+                                Ok(json!({"window_id":"win-0","block_ids":["block:worker-0"],"revision":8}))
+                            } else if fault == "slow" && requests.len() == 2 {
+                                continued.notify_one();
+                                Err(("busy", "the first request is still completing".into()))
+                            } else if fault == "both" {
+                                Err((DROP_REPLY, String::new()))
+                            } else if requests.len() == 1 {
+                                Err((fault, "private window refusal".into()))
+                            } else {
+                                let n = earlier.unwrap_or(requests.len() - 1);
+                                Ok(json!({"window_id":format!("win-{n}"),"block_ids":[format!("block:worker-{n}")],"revision":8}))
+                            }
+                        }
+                        "session.close_window" => {
+                            closed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            Ok(json!({}))
+                        }
+                        "session.view" => Ok(json!({"session_id":"sess-1","windows":[
+                            {"window_id":"win-lead","layers":[{"blocks":[{"block_id":"block:lead"}]}]},
+                            {"window_id":"unrelated","label":"worker","layers":[{"blocks":[{"block_id":"block:other"}]}]}
+                        ]})),
+                        _ => Ok(json!({})),
+                    };
+                    Box::pin(async move {
+                        if let Some(continued) = wait {
+                            tokio::time::timeout(Duration::from_secs(2), continued.notified()).await.expect("the other keyed request");
+                        }
+                        if let Some(signal) = signal {
+                            signal.notify_one();
+                        }
+                        result
+                    })
+                }),
+            )
+            .await;
+            let service = &mock.service;
+            let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:lead".into()), child: None };
+            let start = |name: &str| Request { op: "start".into(), args: ["--command", "--name", name, "--", "private-worker"].map(str::to_owned).to_vec(), ..Default::default() };
+            let result = tokio::time::timeout(Duration::from_secs(4), service.agent_op(&start("worker"), &lead)).await.expect("bounded tab creation");
+            if revision == 26 && matches!(fault, DROP_REPLY | "slow" | "late refusal") {
+                assert!(result.ok && result.data["window_id"] == "win-0" && result.data["block_id"] == "block:worker-0", "{result:?}");
+                let saved = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+                assert_eq!(saved.entries.len(), 1);
+                assert_eq!(saved.entries[0].id, result.data["id"]);
+                let another = service.agent_op(&start("second"), &lead).await;
+                assert!(another.ok && another.data["window_id"] == "win-2", "{another:?}");
+                let sent = creates.lock().unwrap();
+                assert_eq!(sent.len(), 3);
+                assert_eq!(sent[0], sent[1]);
+                assert_ne!(sent[2]["idempotency_key"], sent[0]["idempotency_key"]);
+            } else {
+                assert!(!result.ok && service.lock().reg.entries.is_empty(), "{result:?}");
+                let sent = creates.lock().unwrap();
+                assert_eq!(sent.len(), if fault == "both" || late_refusal { 2 } else { 1 }, "an uncertain or refused launch was replayed");
+                if fault == "both" || late_refusal {
+                    assert_eq!(sent[0], sent[1]);
+                    assert_ne!(result.code, 75, "an ambiguous start must not invite an automatic retry");
+                    assert!(!result.stderr.contains("private window refusal"), "an unanswered start was reported as a refusal: {result:?}");
+                }
+                if revision < 26 {
+                    assert!(sent[0].get("idempotency_key").is_none());
+                }
+            }
+            assert_eq!(closes.load(std::sync::atomic::Ordering::SeqCst), 0, "a creation failure closed another tab");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_open_at_shutdown_survives_the_last_registry_save() {
+        for (gate, registered) in [("session.attach", false), ("session.disown_block", false), ("com.superlogical.terminal.size", false), ("session.attach", true)] {
+            let reached = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let created = Arc::new(AtomicUsize::new(0));
+            let mock = spawn_mock_service(
+                "drain-start",
+                Arc::new({
+                    let (reached, release, created) = (reached.clone(), release.clone(), created.clone());
+                    move |_, method, _| {
+                        let (reached, release) = (reached.clone(), release.clone());
+                        let stopping = method == gate;
+                        let result = if method == "session.new_window" {
+                            created.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            json!({"window_id":"win-created","block_ids":["block:worker"],"revision":8})
+                        } else {
+                            json!({})
+                        };
+                        Box::pin(async move {
+                            if stopping {
+                                reached.notify_one();
+                                tokio::time::timeout(Duration::from_secs(5), release.notified()).await.expect("resume the private start");
+                            }
+                            Ok(result)
+                        })
+                    }
+                }),
+            )
+            .await;
+            let service = &mock.service;
+            let mut sess = Sess { fresh: true, ..Sess::default() };
+            sess.windows.insert("win-lead".into());
+            sess.blocks.insert("block:lead".into(), "win-lead".into());
+            service.lock().sessions.insert("sess-1".into(), sess);
+            let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:lead".into()), child: None };
+            let request = Request { op: "start".into(), args: ["--command", "--name", "worker", "--desktop", "inherit", "--", "private-worker"].map(str::to_owned).to_vec(), ..Default::default() };
+            let run = service.agent_op(&request, &lead);
+            tokio::pin!(run);
+            tokio::select! {
+                result = &mut run => panic!("start ended before {gate}: {result:?}"),
+                _ = reached.notified() => {},
+                _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("start never reached {gate}"),
+            }
+            let saved = || SubagentRegistry::read_from(&service.paths.registry).unwrap().entries;
+            service.write_now().await.unwrap();
+            assert!(saved().is_empty(), "an ordinary save published an uncommitted start");
+            {
+                let mut st = service.lock();
+                st.retiring = true;
+                st.ending = true;
+            }
+            if gate == "com.superlogical.terminal.size" {
+                release.notify_one();
+                let result = tokio::time::timeout(Duration::from_secs(3), run).await.expect("the admitted start must finish");
+                assert!(saved().is_empty() && !result.ok && created.load(std::sync::atomic::Ordering::SeqCst) == 0, "{result:?}");
+                continue;
+            }
+            let id = service.lock().reserved_ids.iter().next().cloned().unwrap();
+            let mut known = test_entry("sa-known", "already registered");
+            known.window_id = "win-created".into();
+            known.block_id = "block:worker".into();
+            known.desktop_policy = olo_rex_link::agents::DesktopPolicy::Inherit;
+            let approval = service.leave_file(&id);
+            std::fs::create_dir_all(approval.parent().unwrap()).unwrap();
+            if registered {
+                service.lock().reg.register(known.clone());
+            } else {
+                std::fs::write(&approval, "^one pattern\n").unwrap();
+            }
+            let busy = (gate == "session.disown_block").then(|| service.leave_lock(&id).try_lock_owned().unwrap());
+            // The drain expired while this RPC was still waiting. Save what
+            // the next service can recover before letting the RPC finish.
+            service.lock().frozen = true;
+            service.final_save().await.unwrap();
+            let recovered = saved();
+            if busy.is_some() {
+                // Even a writer that finishes after the final save must
+                // leave the recovered tab without approval authority.
+                std::fs::write(&approval, "^updated pattern\n").unwrap();
+            }
+            release.notify_one();
+            let result = tokio::time::timeout(Duration::from_secs(3), run).await.expect("the admitted start must finish");
+            assert!(!result.ok, "an interrupted activation reported success");
+            if registered {
+                assert_eq!(recovered, vec![known], "an unfinished start replaced an existing record");
+            } else {
+                assert_eq!(recovered.len(), 1, "{gate} left a running tab without a registry record");
+                let worker = &recovered[0];
+                assert_eq!(worker.name.as_deref(), Some("worker"));
+                assert_eq!((&*worker.window_id, &*worker.block_id, &*worker.parent_window_id), ("win-created", "block:worker", "win-lead"));
+                assert_eq!(worker.desktop_policy, olo_rex_link::agents::DesktopPolicy::None);
+                assert_eq!(worker.id == id, busy.is_none());
+                assert!(!worker.is_minder() && worker.minded_by.is_none() && service.leave_of(&worker.id).is_none());
+            }
+            let _ = service.write_now().await;
+            assert_eq!(saved(), recovered, "a late reply or save changed the final registry");
+        }
     }
 
     /// What a lead is told of a child that stands on a box: the whole box.
@@ -10514,19 +12660,33 @@ mod box_tests {
         let idle = format!("● Done.\n{rule}\n❯ \n{rule}\n  ? for shortcuts\n");
         let screen = Arc::new(Mutex::new(idle.clone()));
         let writes = Arc::new(Mutex::new(Vec::<String>::new()));
-        let (sc, wr) = (screen.clone(), writes.clone());
+        let program = Arc::new(AtomicUsize::new(0));
+        let (sc, wr, change) = (screen.clone(), writes.clone(), program.clone());
         let mock = spawn_mock_service(
             "tell",
             Arc::new(move |_idx, method, payload| {
-                let (sc, wr) = (sc.clone(), wr.clone());
+                let (sc, wr, change) = (sc.clone(), wr.clone(), change.clone());
                 let (method, payload) = (method.to_owned(), payload.clone());
                 Box::pin(async move {
                     match method.as_str() {
                         "session.list" => Ok(json!({ "sessions": [{ "session_id": "sess-1" }] })),
-                        "session.view" => Ok(json!({ "session_id": "sess-1", "windows": [{ "window_id": "win-sa-w", "layers": [{ "blocks": [{ "block_id": "blk-sa-w" }] }] }] })),
+                        "session.view" => Ok(json!({ "session_id": "sess-1", "windows": [
+                            { "window_id": "win-sa-w", "layers": [{ "blocks": [{ "block_id": "blk-sa-w" }] }] },
+                            { "window_id": "win-lead", "layers": [{ "blocks": [{ "block_id": "blk-lead" }] }] }
+                        ] })),
+                        "com.superlogical.terminal.process" if payload["block_id"] == "blk-lead" => Ok(json!({"child":{"pid":250,"name":"codex"}})),
+                        "com.superlogical.terminal.process" => {
+                            let state = change.load(std::sync::atomic::Ordering::SeqCst);
+                            let replaced = state == 1 && !wr.lock().unwrap().is_empty();
+                            let shell = json!({"pid": 250, "name":"bash"});
+                            let foreground = if state == 2 { shell.clone() } else { json!({ "pid": if replaced { 301 } else { 300 }, "name": "claude" }) };
+                            Ok(json!({ "child": shell, "foreground": foreground }))
+                        }
                         "com.superlogical.terminal.modes" => Ok(json!({ "modes": [{ "name": "bracketed_paste", "set": true }] })),
                         "com.superlogical.terminal.format" => Ok(json!({ "content": sc.lock().unwrap().clone() })),
                         "com.superlogical.terminal.write" => {
+                            assert_eq!(payload["session_id"], "sess-1");
+                            assert_eq!(payload["block_id"], "blk-sa-w");
                             wr.lock().unwrap().push(payload["args"]["data"].as_str().unwrap_or_default().to_owned());
                             Ok(json!({}))
                         }
@@ -10543,9 +12703,16 @@ mod box_tests {
             st.live.insert(worker.id.clone(), Live::new());
         }
         // (Another agent's pane on the host: no child of the worker's, nor its parent.)
-        let other = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-other".into()), window_from_block: true, block: Some("block:blk-other".into()), child: None };
+        let other =
+            crate::agentd::ops::Caller { session: Some("another-session".into()), window: Some("win-other".into()), window_from_block: true, block: Some("block:blk-other".into()), child: None };
         let tell = |args: &[&str]| Request { op: "tell".into(), args: args.iter().map(|a| (*a).to_owned()).collect(), ..Default::default() };
-        let reference = "rex-agent://dev-box/block:blk-sa-w?name=worker";
+        let reference = "block:blk-sa-w";
+        // A copied reference names the desktop's host, even if a pane
+        // with the same block ID happens to exist on the sending server.
+        let qualified = "rex-agent://dev-box/block:blk-sa-w?name=worker";
+        let refused = mock.service.agent_op(&tell(&[qualified, "Wrong server"]), &other).await;
+        assert_eq!(refused.code, 69);
+        assert!(writes.lock().unwrap().is_empty());
 
         let told = mock.service.agent_op(&tell(&[reference, "The permit fix is in.", "--json"]), &other).await;
         assert!(told.ok, "{told:?}");
@@ -10553,12 +12720,44 @@ mod box_tests {
         let typed = writes.lock().unwrap().clone();
         assert_eq!(typed.len(), 2, "a paste, then Return: {typed:?}");
         assert!(
-            typed[0].starts_with("\x1b[200~[Message from another agent on this host. To answer it: olo agent tell 'rex-agent://dev-box/block:blk-other' ")
-                && typed[0].ends_with("The permit fix is in.\x1b[201~"),
+            typed[0].starts_with("\x1b[200~[Message from another agent on this host. To answer it: olo agent tell 'block:blk-other' ") && typed[0].ends_with("The permit fix is in.\x1b[201~"),
             "{:?}",
             typed[0]
         );
         assert_eq!(typed[1], "\r");
+
+        let routed = |session: &str| Request {
+            op: "tell-routed".into(),
+            obj: Some(json!({
+                "message": {"target": qualified, "text": "First line\nSecond line", "wait": 0, "json": true},
+                "session": session, "window": "win-sa-w", "block": "blk-sa-w", "pid": 300,
+                "from": "rex-agent://id%3Aorigin/block:blk-sa-w?name=One%20agent",
+            })),
+            ..Default::default()
+        };
+        writes.lock().unwrap().clear();
+        let gone = mock.service.agent_op(&routed("old-session"), &other).await;
+        assert!(!gone.ok);
+        assert!(writes.lock().unwrap().is_empty(), "a moved pane didn't receive the message");
+        let remote = mock.service.agent_op(&routed("sess-1"), &other).await;
+        assert!(remote.ok, "{remote:?}");
+        assert_eq!(remote.data["to"]["host"], "dev-box");
+        assert_eq!(remote.data["to"]["session"], "sess-1");
+        let typed = writes.lock().unwrap().clone();
+        assert_eq!(typed.len(), 2);
+        assert!(typed[0].contains("olo agent tell 'rex-agent://id%3Aorigin/block:blk-sa-w?name=One%20agent'"));
+        assert!(typed[0].ends_with("First line\nSecond line\x1b[201~"));
+        assert_eq!(typed[1], "\r");
+        writes.lock().unwrap().clear();
+        program.store(2, std::sync::atomic::Ordering::SeqCst);
+        let shell = mock.service.agent_op(&routed("sess-1"), &other).await;
+        assert!(!shell.ok);
+        assert!(writes.lock().unwrap().is_empty(), "the record still named an agent, but its shell owned the terminal");
+        program.store(1, std::sync::atomic::Ordering::SeqCst);
+        let replaced = mock.service.agent_op(&routed("sess-1"), &other).await;
+        assert!(!replaced.ok);
+        assert_eq!(writes.lock().unwrap().len(), 1, "no Return for the replacement agent");
+        program.store(0, std::sync::atomic::Ordering::SeqCst);
 
         // (A sender whose commands run in Codex's one server for all its
         // windows names that server's pane, whichever window started it,
@@ -10576,7 +12775,16 @@ mod box_tests {
                 let _ = self.0.wait();
             }
         }
-        let server = Ended(std::process::Command::new(dir.join("codex")).args(["app-server", "--listen", "unix://"]).stdin(std::process::Stdio::piped()).spawn().unwrap());
+        let server = Ended(
+            std::process::Command::new(dir.join("codex"))
+                .env_clear()
+                .env("REX_BLOCK", "blk-lead")
+                .env("CODEX_THREAD_ID", "own-thread")
+                .args(["app-server", "--listen", "unix://"])
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
         // (Its name is its own once it has started: a moment.)
         let named = std::time::Instant::now() + Duration::from_secs(10);
         while std::fs::read_to_string(format!("/proc/{}/comm", server.0.id())).map(|c| c.trim() != "codex").unwrap_or(true) && std::time::Instant::now() < named {
@@ -10584,22 +12792,258 @@ mod box_tests {
         }
         let through = Request { peer: Some(server.0.id() as i32), ..tell(&[reference, "From a Codex window."]) };
         let told = mock.service.agent_op(&through, &other).await;
-        drop(server);
         assert!(told.ok, "{told:?}");
         let typed = writes.lock().unwrap().clone();
         assert!(typed[0].contains("[Message from a Codex agent on this host") && !typed[0].contains("blk-other") && typed[0].ends_with("From a Codex window.\x1b[201~"), "{:?}", typed[0]);
 
+        // The shared server inherited a person's pane. A Codex child
+        // without a known thread could be the one issuing the command.
+        let origin = Request { op: "tell-origin".into(), session: "sess-1".into(), block: "blk-lead".into(), obj: Some(json!({"pid":server.0.id()})), ..Default::default() };
+        let own = mock.service.agent_op(&origin, &other).await;
+        assert!(own.ok && own.data["reply"] == false && own.data["desktop"].is_null(), "{own:?}");
+        let mut pending = test_entry("sa-pending", "pending");
+        pending.cli = olo_rex_link::agents::AgentCli::Codex;
+        {
+            let mut st = mock.service.lock();
+            st.live.insert(pending.id.clone(), Live::new());
+            st.reg.register(pending);
+        }
+        let unknown = mock.service.agent_op(&origin, &other).await;
+        assert!(!unknown.ok && unknown.code == 69, "{unknown:?}");
+        mock.service.lock().reg.entries.last_mut().unwrap().cli_session_id = Some("different-thread".into());
+        mock.service.lock().reg.entries.last_mut().unwrap().session_confidence = Some("daemon".into());
+        assert_eq!(mock.service.agent_op(&origin, &other).await.code, 69, "a folder match cannot identify the child that used the shared server");
+        mock.service.lock().reg.entries.last_mut().unwrap().session_confidence = Some("argv".into());
+        let own = mock.service.agent_op(&origin, &other).await;
+        assert!(own.ok && own.data["reply"] == false && own.data["desktop"].is_null(), "{own:?}");
+        mock.service.lock().reserved_ids.insert("sa-new".into());
+        assert_eq!(mock.service.agent_op(&origin, &other).await.code, 69);
+        mock.service.lock().reserved_ids.clear();
+        let adopting = mock.service.adopt_lock.lock().await;
+        assert_eq!(mock.service.agent_op(&origin, &other).await.code, 69);
+        drop(adopting);
+        {
+            let mut st = mock.service.lock();
+            let child = st.reg.entries.last_mut().unwrap();
+            child.block_id = "blk-lead".into();
+            child.window_id = "win-lead".into();
+        }
+        assert_eq!(mock.service.agent_op(&origin, &other).await.code, 69, "an unrelated inherited pane cannot identify the sender");
+        mock.service.lock().reg.entries.last_mut().unwrap().cli_session_id = Some("own-thread".into());
+        let verified = mock.service.agent_op(&origin, &other).await;
+        assert!(verified.ok && verified.data["desktop"] == "none" && verified.data["reply"] == false, "{verified:?}");
+        drop(server);
+
         // (On a question: nothing typed, and said.)
         writes.lock().unwrap().clear();
         *screen.lock().unwrap() = asking_screen("rm -rf build");
-        let held = mock.service.agent_op(&tell(&[reference, "Still there?", "--wait", "0"]), &other).await;
+        let held = mock.service.agent_op(&routed("sess-1"), &other).await;
         assert!(!held.ok && held.code == 3 && held.stderr.contains("is asking a question"), "{held:?}");
         assert!(writes.lock().unwrap().is_empty(), "nothing typed into a question: {:?}", writes.lock().unwrap());
 
         // (No such pane here.)
-        let none = mock.service.agent_op(&tell(&["rex-agent://dev-box/block:blk-gone?name=x", "Hello"]), &other).await;
+        let none = mock.service.agent_op(&tell(&["block:blk-gone", "Hello"]), &other).await;
         assert!(!none.ok && none.code == 1 && none.stderr.contains("no pane"), "{none:?}");
         assert!(writes.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_routed_message_stays_in_its_window_and_never_replays_an_uncertain_write() {
+        use crate::agentd::ops::Caller;
+        let mut wrong = Vec::new();
+        for (case, code, count) in [
+            ("move during wait", 69, 0),
+            ("move before Return", 1, 1),
+            ("move before retry", 1, 2),
+            ("lost paste", 75, 1),
+            ("lost Return", 75, 2),
+            ("lost retry", 75, 3),
+            ("refused", 1, 1),
+            ("sender gone", 0, 0),
+        ] {
+            let writes = Arc::new(Mutex::new(Vec::<String>::new()));
+            let reads = Arc::new(AtomicUsize::new(0));
+            let waiting = Arc::new(Notify::new());
+            let saw_question = waiting.clone();
+            let sent = writes.clone();
+            let mock = spawn_mock_service(
+                "routed-message",
+                Arc::new(move |_, method, payload| {
+                    let (sent, reads, method, payload) = (sent.clone(), reads.clone(), method.to_owned(), payload.clone());
+                    let saw_question = saw_question.clone();
+                    Box::pin(async move {
+                        use std::sync::atomic::Ordering::SeqCst;
+                        let mut writes = sent.lock().unwrap();
+                        match method.as_str() {
+                            "session.view" => {
+                                let moved = match case {
+                                    "move during wait" => reads.load(SeqCst) > 0,
+                                    "move before Return" => !writes.is_empty(),
+                                    "move before retry" => writes.len() >= 2,
+                                    _ => false,
+                                };
+                                Ok(json!({"session_id":"sess-1","windows":[{"window_id":if moved {"other"} else {"original"},"layers":[{"blocks":[{"block_id":"target"}]}]}]}))
+                            }
+                            "com.superlogical.terminal.process" => Ok(json!({"child":{"pid":300,"name":"claude"}})),
+                            "com.superlogical.terminal.format" => {
+                                if reads.fetch_add(1, SeqCst) == 0 && matches!(case, "move during wait" | "sender gone") {
+                                    saw_question.notify_one();
+                                    return Ok(json!({"content":asking_screen("publish")}));
+                                }
+                                let field = if case.ends_with("retry") && writes.len() == 2 { writes[0].as_str() } else { "" };
+                                let rule = "─".repeat(60);
+                                Ok(json!({"content":format!("● Done.\n{rule}\n❯ {field}\n{rule}\n  ? for shortcuts\n")}))
+                            }
+                            "com.superlogical.terminal.write" => {
+                                writes.push(payload["args"]["data"].as_str().unwrap().to_owned());
+                                match (case, writes.len()) {
+                                    ("lost paste", 1) | ("lost Return", 2) | ("lost retry", 3) => Err((CLOSE_WITHOUT_REPLY, "gone".into())),
+                                    ("refused", _) => Err(("denied", "write refused".into())),
+                                    _ => Ok(json!({})),
+                                }
+                            }
+                            _ => Ok(json!({})),
+                        }
+                    })
+                }),
+            )
+            .await;
+            let helper = Caller { session: None, window: None, window_from_block: false, block: None, child: None };
+            let req = Request {
+                op: "tell-routed".into(),
+                obj: Some(json!({
+                    "message":{"target":"rex-agent://dev-box/block:target","text":"Check this change","wait":2,"json":true},
+                    "session":"sess-1","window":"original","block":"target","pid":300,"from":"rex-agent://origin/block:sender"
+                })),
+                ..Default::default()
+            };
+            if case == "sender gone" {
+                let (mut sender, receiver) = UnixStream::pair().unwrap();
+                let serving = tokio::spawn(mock.service.clone().serve_one(receiver));
+                sender.write_all((serde_json::to_string(&req).unwrap() + "\n").as_bytes()).await.unwrap();
+                tokio::time::timeout(Duration::from_secs(5), waiting.notified()).await.expect("delivery waiting on a question");
+                drop(sender);
+                tokio::time::timeout(Duration::from_secs(5), serving).await.expect("sender disconnected").unwrap();
+                if !writes.lock().unwrap().is_empty() {
+                    wrong.push("typed after the sender had gone".into());
+                }
+                continue;
+            }
+            let result = mock.service.agent_op(&req, &helper).await;
+            let sent = writes.lock().unwrap().len();
+            if result.ok || result.code != code || sent != count {
+                wrong.push(format!("{case}: {} writes, code {}, {}", sent, result.code, result.stderr.trim()));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[tokio::test]
+    async fn a_bridge_sender_cannot_claim_another_pane_or_drop_its_child_policy() {
+        use crate::agentd::maker::Ran;
+        use crate::agentd::ops::Caller;
+        let command = Ran::new(true, &[("REX_BLOCK", "block:blk-sa-source"), ("CODEX_THREAD_ID", "fixture")]);
+        let pid = command.shell.id();
+        let mock = spawn_mock_service(
+            "message-origin",
+            Arc::new(move |_, method, _| {
+                let method = method.to_owned();
+                Box::pin(async move {
+                    match method.as_str() {
+                        "com.superlogical.terminal.process" => Ok(json!({"child":{"pid":pid,"name":"claude"}})),
+                        _ => Err(("unexpected", method)),
+                    }
+                })
+            }),
+        )
+        .await;
+        let child = test_entry("sa-source", "restricted");
+        {
+            let mut state = mock.service.lock();
+            state.reg.register(child.clone());
+            let mut live = Live::new();
+            live.pid = Some(pid as i32);
+            state.live.insert(child.id.clone(), live);
+        }
+        let helper = Caller { session: None, window: None, window_from_block: false, block: None, child: None };
+        let mut origin = Request { op: "tell-origin".into(), session: child.session_id.clone(), block: child.block_id.clone(), obj: Some(json!({"pid":command.command})), ..Default::default() };
+        let policy = mock.service.agent_op(&origin, &helper).await;
+        assert!(policy.ok, "{policy:?}");
+        assert_eq!(policy.data["desktop"], "none");
+        origin.block = "block:somebody-else".into();
+        assert!(!mock.service.agent_op(&origin, &helper).await.ok);
+        origin.block = child.block_id;
+        mock.service.lock().reg.entries[0].shared_minder = true;
+        assert!(!mock.service.agent_op(&origin, &helper).await.ok);
+    }
+
+    #[tokio::test]
+    async fn agent_messages_stay_on_one_desktop_and_never_retry_a_lost_delivery() {
+        use crate::agentd::client::bridge;
+        let mode = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let (state, sent) = (mode.clone(), calls.clone());
+        let mock = spawn_mock_service(
+            "agent-bridge",
+            Arc::new(move |_, method, payload| {
+                let mode = state.load(std::sync::atomic::Ordering::SeqCst);
+                let (sent, method, payload) = (sent.clone(), method.to_owned(), payload.clone());
+                Box::pin(async move {
+                    match method.as_str() {
+                        "client.list" => Ok(json!({"clients":[
+                            {"client_id":"client:gone","connection_state":"lost","info":{"kind":"app","name":"Olo Rex"},"session_ids":["source"]},
+                            {"client_id":"client:other","connection_state":"connected","info":{"kind":"app","name":"Olo Rex","label":"Studio"},"session_ids":[if mode == 1 { "source" } else { "other" }]},
+                            {"client_id":"client:desktop","connection_state":"connected","info":{"kind":"app","name":"Olo Rex","label":"client:gone"},"session_ids":["source"]},
+                        ]})),
+                        "client.perform" => {
+                            sent.lock().unwrap().push(payload.clone());
+                            if mode == 3 {
+                                Err(("not_supported", "unknown action".into()))
+                            } else if mode == 2 {
+                                Err(("timeout", "the answer was lost".into()))
+                            } else if payload["action"] == "olo.wait" {
+                                Ok(json!({"result":{"ok":true,"stdout":"delivered\n","data":{"delivered":true}}}))
+                            } else {
+                                Ok(json!({"result":{"pending":"wait-here"}}))
+                            }
+                        }
+                        _ => Err(("unexpected", method)),
+                    }
+                })
+            }),
+        )
+        .await;
+        let req = Request { op: "tell".into(), block: "block:sender".into(), session: "source".into(), ..Default::default() };
+        let args = json!({"target":"rex-agent://lab%20west/block:target","text":"One message","wait":0,"json":true});
+        let send = |wanted: Option<&'static str>| bridge::call(&mock.service.rex, &req, "olo.tell", args.clone(), wanted);
+        let answer = send(None).await;
+        assert!(answer.ok && answer.data["delivered"] == true, "{answer:?}");
+        let made = std::mem::take(&mut *calls.lock().unwrap());
+        assert_eq!(made.len(), 2);
+        assert!(made.iter().all(|p| p["client_id"] == "client:desktop" && p["session_id"] == "source" && p["block_id"] == "block:sender"));
+        assert_eq!(made[0]["args"], args);
+        assert_eq!(made[1]["action"], "olo.wait");
+        assert_eq!(made[1]["args"], json!({"id":"wait-here"}));
+        assert_eq!(send(Some("client:gone")).await.code, 69, "a label cannot claim a disconnected desktop's ID");
+        assert_eq!(send(Some("client:other")).await.code, 69, "the requested desktop has a different session");
+        assert!(calls.lock().unwrap().is_empty());
+        mode.store(1, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(send(None).await.code, 69);
+        assert!(calls.lock().unwrap().is_empty(), "no message went to an ambiguous desktop");
+        for wanted in ["client:other", "Studio"] {
+            assert!(send(Some(wanted)).await.ok);
+            let chosen = std::mem::take(&mut *calls.lock().unwrap());
+            assert_eq!(chosen.len(), 2);
+            assert!(chosen.iter().all(|call| call["client_id"] == "client:other"), "the message and its wait use the selected desktop");
+        }
+        mode.store(3, std::sync::atomic::Ordering::SeqCst);
+        let old = send(None).await;
+        assert_eq!(old.code, 69, "an unsupported action was explicitly refused");
+        assert!(old.stderr.to_lowercase().contains("update"));
+        assert_eq!(std::mem::take(&mut *calls.lock().unwrap()).len(), 1);
+        mode.store(2, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(send(None).await.code, 75);
+        assert_eq!(calls.lock().unwrap().len(), 1, "an uncertain delivery was sent once");
     }
 
     /// Round 3 regression suite covering A1/A5/A6, A2, A4/N1, A9/A16, A10/N8,
@@ -10716,7 +13160,7 @@ mod box_tests {
         assert!(!conf_resp.ok && !conf_resp.stdout.contains("Took over"), "A5: conflicting duplicate ID must error: {conf_resp:?}");
 
         // 2. A10: `process_cwd_matches_primary` fails closed when ONLY `child.pid` is returned (no `foreground.pid`).
-        let self_cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+        let self_cwd = mock.process_view();
         let dl = tokio::time::Instant::now() + Duration::from_secs(2);
         proc_child_only.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(!mock.service.process_cwd_matches_primary(&live_child, Some(&self_cwd), dl).await, "A10: child.pid without foreground.pid must fail closed");
@@ -10739,7 +13183,7 @@ mod box_tests {
             st.provisional_ids.insert("sa-prov".into());
             st.reg.register(test_entry("sa-prov", "prov"));
         }
-        if let Frame::Snapshot { agents, .. } = mock.service.snapshot() {
+        if let Frame::Snapshot { agents, .. } = mock.service.snapshot().0 {
             assert!(!agents.iter().any(|a| a.entry.id == "sa-prov"), "Astra #3: follower snapshot must exclude provisional entries");
         }
         mock.service.write_now().await.unwrap();
@@ -11014,6 +13458,92 @@ mod box_tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    #[tokio::test]
+    async fn a_list_cannot_claim_a_pane_from_a_stale_session_view() {
+        let mut wrong = Vec::new();
+        for race in ["first invalidated", "overlap", "first request newest", "legacy overlap", "destroyed", "moved before list", "moved before stop"] {
+            let waiting = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let closes = Arc::new(AtomicUsize::new(0));
+            let (entered, resume, closed) = (waiting.clone(), release.clone(), closes.clone());
+            let mock = spawn_mock_service(
+                "delayed-list",
+                Arc::new(move |i, method, _| {
+                    let (entered, resume, closed, method) = (entered.clone(), resume.clone(), closed.clone(), method.to_owned());
+                    Box::pin(async move {
+                        if method == "session.close_window" {
+                            closed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }
+                        if method != "session.view" {
+                            return Ok(json!({"content":"ready"}));
+                        }
+                        if i == 0 && !race.starts_with("moved") {
+                            entered.notify_one();
+                            tokio::time::timeout(Duration::from_secs(5), resume.notified()).await.expect("release the first view");
+                        }
+                        if i != 0 && race == "destroyed" {
+                            return Err(("session_not_found", "session closed".into()));
+                        }
+                        let newest = (i == 0) == (race == "first request newest");
+                        let (left, right) = if newest { ("other", "lead") } else { ("lead", "other") };
+                        let mut view = json!({"session_id":"sess-1", "active_window_id":"left", "windows":[
+                            {"window_id":"left","layers":[{"blocks":[{"block_id":left}]}]},
+                            {"window_id":"right","layers":[{"blocks":[{"block_id":right}]}]},
+                            {"window_id":"win-sa-left","layers":[{"blocks":[{"block_id":"blk-sa-left"}]}]},
+                            {"window_id":"win-sa-right","layers":[{"blocks":[{"block_id":"blk-sa-right"}]}]}
+                        ]});
+                        if race != "legacy overlap" {
+                            view["revision"] = json!(if newest { 2 } else { 1 });
+                        }
+                        Ok(view)
+                    })
+                }),
+            )
+            .await;
+            let service = &mock.service;
+            for side in ["left", "right"] {
+                let mut worker = test_entry(&format!("sa-{side}"), &format!("worker-{side}"));
+                worker.parent_window_id = side.to_owned();
+                worker.cli = olo_rex_link::agents::AgentCli::Command;
+                let mut st = service.lock();
+                st.live.insert(worker.id.clone(), Live::new());
+                st.reg.register(worker);
+            }
+            let mut req = Request { session: "sess-1".into(), block: "lead".into(), op: "list".into(), args: vec!["--json".into(), "--fast".into()], ..Default::default() };
+            let invalidate = || Event::Session { session: "sess-1".into(), kind: "session_view_changed".into(), payload: json!({}) };
+            let caller = if race.starts_with("moved") {
+                let caller = service.caller(&req, None).await;
+                service.on_event(invalidate()).await;
+                caller
+            } else {
+                let change = async {
+                    tokio::time::timeout(Duration::from_secs(5), waiting.notified()).await.expect("first session.view");
+                    match race {
+                        "destroyed" => service.on_event(Event::Server { kind: "session_destroyed".into(), payload: json!({"session_id":"sess-1"}) }).await,
+                        "overlap" | "first request newest" | "legacy overlap" => service.refresh("sess-1").await.unwrap(),
+                        _ => service.on_event(invalidate()).await,
+                    }
+                    release.notify_one();
+                };
+                tokio::join!(service.caller(&req, None), change).0
+            };
+            if race == "moved before stop" {
+                req.op = "stop".into();
+                req.args = ["left", "--tree", "--force", "--json"].map(str::to_owned).to_vec();
+            }
+            let reply = service.agent_op(&req, &caller).await;
+            let correct = match race {
+                "destroyed" => !reply.ok,
+                "moved before stop" => !reply.ok && closes.load(std::sync::atomic::Ordering::SeqCst) == 0,
+                _ => reply.ok && reply.data["parent_certain"] == true && reply.data["parent_window_id"] == "right" && reply.data["subagents"][0]["id"] == "sa-right",
+            };
+            if !correct {
+                wrong.push(format!("{race}: ok={}, parent={}, child={}, error={}", reply.ok, reply.data["parent_window_id"], reply.data["subagents"][0]["id"], reply.stderr.trim()));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     /// A pane's window is known by a fresh reading of its session alone:
     /// where the session has changed and can't be read again, a follower
     /// naming the pane is told nothing; and one whose pane has moved since
@@ -11053,6 +13583,7 @@ mod box_tests {
                     active: Some("win-lead".into()),
                     fresh: false,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             let ours = test_entry("sa-ours", "ours");
@@ -11129,6 +13660,7 @@ mod box_tests {
                     active: Some("win-lead".into()),
                     fresh: true,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             let ours = test_entry("sa-ours", "ours");
@@ -11184,6 +13716,16 @@ mod box_tests {
         if !more.contains("\"sa-ours\"") {
             wrong.push(format!("the following, after what its follower sent: {more}"));
         }
+        // Fill the follower's 64 slots without yielding. Its next update
+        // must follow the replacement snapshot, even with old frames queued.
+        for i in 0..80 {
+            mock.service.tell("sa-ours", SubagentLiveState::WaitingQuestion, Some(format!("question {i}")));
+        }
+        let (_, snapshot) = line(&mut r).await;
+        assert!(snapshot.contains("\"agents\"") && snapshot.contains("question 79"), "{snapshot}");
+        mock.service.tell("sa-ours", SubagentLiveState::Idle, Some("answered".into()));
+        let (_, next) = line(&mut r).await;
+        assert!(next.contains("answered"), "after a replacement snapshot: {next}");
         // A watch whose asker sends a line with no end before its answer: let go at once.
         let began = Instant::now();
         let (mut r, mut w) = open(Request {
@@ -11267,6 +13809,7 @@ mod box_tests {
                     active: Some("win-lead".into()),
                     fresh: false,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             let ours = test_entry("sa-ours", "ours");
@@ -11378,7 +13921,14 @@ mod box_tests {
             let mut st = mock.service.lock();
             st.sessions.insert(
                 "sess-1".into(),
-                Sess { windows: HashSet::from(["win-lead".into()]), blocks: HashMap::from([("blk-lead".into(), "win-lead".into())]), active: Some("win-lead".into()), fresh: true, attached: true },
+                Sess {
+                    windows: HashSet::from(["win-lead".into()]),
+                    blocks: HashMap::from([("blk-lead".into(), "win-lead".into())]),
+                    active: Some("win-lead".into()),
+                    fresh: true,
+                    attached: true,
+                    ..Sess::default()
+                },
             );
         }
         let escalation = |name: &str, parent: &str| {
@@ -11464,6 +14014,7 @@ mod box_tests {
                     active: Some("win-lead".into()),
                     fresh: true,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             st.reg.register(child.clone());
@@ -11512,6 +14063,75 @@ mod box_tests {
         // (A label that isn't one is no label: the tab's, as before.)
         let bad = mock.service.agent_op(&watch(standing(), Some("no spaces allowed")), &lead).await;
         assert_eq!(bad.code, 124, "{bad:?}");
+    }
+
+    #[tokio::test]
+    async fn a_watch_buffered_on_the_host_is_replayed_if_the_desktop_never_confirms_it() {
+        use olo_rex_link::agents::wire::{WATCH_RECEIVED, WATCH_RELAY, WatchDelivery};
+        use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        *target.screen.lock().unwrap() = json!({"content":asking_screen("check the project")});
+        let child = service.lock().reg.entries[0].clone();
+        let looked = service.look(&child, false).await;
+        let mut event = service.event_of(&child, SubagentLiveState::WaitingApproval, Some("check the project".into()), "ap:standing".into());
+        event.approval = looked.cls.approval.as_ref().map(|ap| Service::approval_json_of(ap, &[], looked.boxed.as_ref()));
+        service.record(event);
+        let later = service.record(service.event_of(&test_entry("sa-other", "other"), SubagentLiveState::Working, None, "w".into())).to_string();
+        let args = ["worker", "--since", &later, "--on", "approval", "--watcher", "private-desktop", "--timeout", "1", "--json"];
+        let request = Request { proto: PROTO, op: "watch".into(), session: "sess-1".into(), block: "block:blk-lead".into(), args: args.map(str::to_owned).to_vec(), ..Default::default() };
+        for (unwritable, confirm) in [(true, false), (false, false), (false, true)] {
+            if unwritable {
+                std::fs::create_dir(&service.paths.events).unwrap();
+            }
+            let (proxy, host) = tokio::net::UnixStream::pair().unwrap();
+            let (pipe, mut desktop) = tokio::net::UnixStream::pair().unwrap();
+            desktop.write_all(format!("{WATCH_RELAY} {}\n", serde_json::to_string(&request).unwrap()).as_bytes()).await.unwrap();
+            let serving = tokio::spawn(service.clone().serve_one(host));
+            let forwarding = tokio::task::spawn_blocking(move || {
+                let (proxy, pipe) = (proxy.into_std().unwrap(), pipe.into_std().unwrap());
+                proxy.set_nonblocking(false).unwrap();
+                pipe.set_nonblocking(false).unwrap();
+                crate::agentd::client::forward_watch_on(proxy, pipe);
+            });
+            tokio::time::timeout(Duration::from_secs(8), async {
+                let finished = async move {
+                    forwarding.await.unwrap();
+                    serving.await.unwrap();
+                };
+                tokio::pin!(finished);
+                if !confirm {
+                    // The pipe accepts the whole line, but the desktop is gone.
+                    // Leave the bytes buffered until the proxy and service finish.
+                    desktop.shutdown().await.unwrap();
+                    finished.as_mut().await;
+                }
+                let mut reader = tokio::io::BufReader::new(desktop.take(64 * 1024));
+                let mut response = String::new();
+                reader.read_line(&mut response).await.unwrap();
+                assert_eq!(response, format!("{WATCH_RELAY}\n"));
+                response.clear();
+                reader.read_line(&mut response).await.unwrap();
+                let delivery: WatchDelivery = serde_json::from_str(&response).unwrap();
+                let data = &delivery.answer.data;
+                if unwritable {
+                    assert!(!delivery.held && !delivery.answer.ok && delivery.answer.code == 1, "{delivery:?}");
+                    std::fs::remove_dir(&service.paths.events).unwrap();
+                    return;
+                }
+                assert!(delivery.held && delivery.answer.ok && data["id"] == "sa-w" && data["standing"] == true, "{delivery:?}");
+                assert!(data.get("receipt").is_none());
+                assert!(load_events(&service.paths, 0).last_state_of("sa-w").is_some(), "the reply preceded its journal record");
+                if confirm {
+                    reader.get_mut().get_mut().write_all(WATCH_RECEIVED).await.unwrap();
+                    finished.await;
+                }
+            })
+            .await
+            .expect("private watch proxy and service");
+        }
+        let after = target.ask("watch", &args).await;
+        assert_eq!(after.code, 124, "the same approval was delivered after confirmation: {after:?}");
     }
 
     /// when a tab-minder or lead starts multiple children back-to-back (or bumps its
@@ -11569,6 +14189,7 @@ mod box_tests {
                     active: Some("win-tabm".into()),
                     fresh: true,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             st.reg.register(minder.clone());
@@ -11775,6 +14396,7 @@ mod box_tests {
                     active: Some("win-lead".into()),
                     fresh: true,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             st.reg.register(minder.clone());
@@ -12227,6 +14849,7 @@ mod box_tests {
                     active: Some("win-tm".into()),
                     fresh: true,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             st.reg.register(tm.clone());

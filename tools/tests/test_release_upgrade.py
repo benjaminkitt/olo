@@ -22,6 +22,41 @@ def private_env(work, *commands, **env):
 
 
 class UpgradeTest(unittest.TestCase):
+    def test_release_in_a_checkout_with_an_apostrophe(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        image = script[script.index('in_image() {'):script.index('step "1. the commit"')]
+        failure = script[script.index("suite_failed() {"):script.index("CACHE_SAID=")]
+        harness = r"""
+set -euo pipefail
+engine() { while [ "$1" != "$IMAGE_ID" ]; do shift; done; shift; "$@"; }
+guest() { "$@"; }
+say() { :; }
+fail() { [ "$1" = "expected failure" ]; }
+MACHINE=guest DOCKER=engine IMAGE_ID=test-image OLO_PLATFORM=linux/amd64
+CONTAINER_OPTS=() USERNS=() NOPROXY=() GIT_OBJECTS=() JATO_BUDGET=()
+SRC_AT=. TARGET_AT=. REGISTRY_AT=. JATO_AT=. JATO_CACHE_AT=.
+""" + image + failure.replace("/var/tmp/olo-test-budget-", "./olo-test-budget-") + r"""
+IN='test "$#" = 0 && echo built' in_image
+suite_failed "expected failure" "test output"
+"""
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+            work = Path(tmp)
+            folders = [work / name for name in ("Olo's release", "Developer's repo", "Git's folder")]
+            env = private_env(work, "sh", "id", "mkdir", "rm", "cp", "grep", "tail", "sed",
+                              ROOT=folders[0], REPO=folders[1], GIT_DIR_OF_ALL=folders[2] / ".git",
+                              WORK=folders[0], LOG=work / "log")
+            git = work / "git"
+            git.write_text("""#!/bin/sh
+[ "$#" = 5 ] && [ "$1 $2 $3 $4" = "config --global --add safe.directory" ] && echo "$5"
+""")
+            git.chmod(0o700)
+            log = work / "olo-test-budget-1.build"
+            log.write_text("private test log")
+            result = subprocess.run(["/bin/bash", "-c", harness], cwd=work, env=env, timeout=5, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), [*map(str, folders), "built"])
+            self.assertEqual((folders[0] / "suite" / log.name).read_text(), log.read_text())
+
     def test_publication_uses_the_files_checked_in_this_run(self):
         script = (TOOLS / "publish-release.sh").read_text()
         pack = script[script.index('step "3.'):script.index('step "3b.')]

@@ -2430,10 +2430,10 @@ fn live_codex_queued_message_stays_working_and_bg_or_resumed_rests() {
         }
         assert!(saw_bg_line, "Codex never showed running command status line");
         let draft = "LINE_1: follow-up check\nLINE_2: second line\nLINE_3: third line\nLINE_4: fourth line\nLINE_5: fifth line\nLINE_6: sixth line\nLINE_7: seventh line\nLINE_8: eighth line";
-        let _ = rig.run_olo(&["agent", "send", "queued-tool", draft, "--paste", "--json"]).await;
+        rig.run_olo_json(&["agent", "send", "queued-tool", draft, "--paste", "--json"]).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         let st_draft = rig.run_olo_json(&["agent", "status", "queued-tool", "--json"]).await;
-        let _ = rig.run_olo(&["agent", "send", "queued-tool", "--key", "Tab", "--json"]).await;
+        rig.run_olo_json(&["agent", "send", "queued-tool", "--key", "Tab", "--json"]).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         let st_queued = rig.run_olo_json(&["agent", "status", "queued-tool", "--json"]).await;
         let _ = rig.run_olo(&["agent", "stop", "queued-tool", "--force", "--json"]).await;
@@ -2476,20 +2476,28 @@ fn live_codex_queued_message_stays_working_and_bg_or_resumed_rests() {
             let st_mid = rig.run_olo_json(&["agent", "status", "kill-midturn", "--json"]).await;
             if let Some(s) = st_mid["cli_session_id"].as_str()
                 && st_mid["transcript_path"].is_string()
+                && st_mid["state"] == "working"
+                && rig.mock.requests().iter().any(|r| r.body.contains("Start turn and get killed."))
             {
                 sid = s.to_owned();
                 break;
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        assert!(!sid.is_empty(), "kill-midturn never created rollout session");
-        let _ = rig.run_olo(&["agent", "stop", "kill-midturn", "--force", "--json"]).await;
+        assert!(!sid.is_empty(), "the requested turn never reached the private Codex endpoint");
+        rig.run_olo_json(&["agent", "stop", "kill-midturn", "--force", "--json"]).await;
 
         let a = codex_start("resumed-rest", &["--resume", &sid]);
         let _ = rig.run_olo_json(&a.iter().map(String::as_str).collect::<Vec<_>>()).await;
-        tokio::time::sleep(Duration::from_millis(2500)).await;
-        let st_res = rig.run_olo_json(&["agent", "status", "resumed-rest", "--json"]).await;
-        let _ = rig.run_olo(&["agent", "stop", "resumed-rest", "--force", "--json"]).await;
-        assert_ne!(st_res["state"], "working", "resumed-after-kill Codex at rest must NEVER be stuck working: {st_res}");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let status = rig.run_olo_json(&["agent", "status", "resumed-rest", "--json"]).await;
+            if status["cli_session_id"] == sid && matches!(status["state"].as_str(), Some("idle" | "done")) {
+                break;
+            }
+            assert!(!matches!(status["state"].as_str(), Some("error" | "exited")) && Instant::now() < deadline, "the resumed Codex did not reach its prompt: {status}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        rig.run_olo_json(&["agent", "stop", "resumed-rest", "--force", "--json"]).await;
     });
 }

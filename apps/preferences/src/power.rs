@@ -768,7 +768,7 @@ fn mode_choices(ui: &mut Ui, power: Option<&PowerStatus>, facts: Option<&Facts>,
         let at_once = ui.collect(|ui| {
             ui.check("Limit the built-in display to 60 Hz", power.limits_refresh(mode), move |s, v| s.power.choose(mode, |c| c.limit_refresh = Some(v)));
             ui.check("Dim the built-in display when idle", power.dims_at_rest(mode), move |s, v| s.power.choose(mode, |c| c.dim_at_rest = Some(v)));
-            ui.check_wrapped("Favour the front app as you type and click", power.boosts_after_input(mode), move |s, v| s.power.choose(mode, |c| c.boost_after_input = Some(v)));
+            ui.check_wrapped("Favor the front app as you type and click", power.boosts_after_input(mode), move |s, v| s.power.choose(mode, |c| c.boost_after_input = Some(v)));
         });
         crate::windows::section(ui, "Apply immediately", at_once);
     }

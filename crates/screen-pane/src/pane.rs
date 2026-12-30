@@ -50,6 +50,7 @@ use crate::{
 pub const HEADER_H: f32 = 40.0;
 const COMPACT_HEADER_H: f32 = 28.0;
 const NARROW_HEADER_WRAP_W: f32 = 460.0;
+const INLINE_TABS_W: f32 = 640.0;
 const HEADER_BTN_GAP: f32 = 8.0;
 const COMPACT_WELL_PAD: f32 = 6.0;
 
@@ -91,7 +92,7 @@ fn plan_pane_chrome(pane_w: f32, pane_h: f32, is_live_running: bool, live_only_w
     //    right onto the TabView's top strip and use uniform 6 pt margins around the
     //    Live well so the preview gets nearly double the area (Opus #7 / Neon-look #12).
     if is_live_running && pane_h < 226.0 {
-        return PaneChromeLayout { outer_py: 6.0, outer_gap: 6.0, hide_subtitle: true, hide_footer_caption: true, compact_inline_tabs: pane_w >= 640.0, wrap_buttons: false, live_only: false };
+        return PaneChromeLayout { outer_py: 6.0, outer_gap: 6.0, hide_subtitle: true, hide_footer_caption: true, compact_inline_tabs: pane_w >= INLINE_TABS_W, wrap_buttons: false, live_only: false };
     }
     // 2. Tight height (~226..262 pt): hide subtitle to keep Live well generous.
     if is_live_running && pane_h < 262.0 {
@@ -172,6 +173,23 @@ fn screen_location(info: &ScreenInfo) -> Option<String> {
         None if info.capabilities.show_location => Some(tr!("on this computer").to_owned()),
         None => None,
     }
+}
+
+/// Name the screen and, when needed, which host it runs on.
+pub fn screen_target(title: &str, host: Option<&str>, show_local: bool) -> String {
+    let name = tr!("“{}”", title);
+    match host {
+        Some(host) => tr!("{} on {}", name, host),
+        None if show_local => tr!("{} on this computer", name),
+        None => name,
+    }
+}
+
+/// Keep the question in the alert's heading in Rex and Agent Screens.
+pub fn stop_confirmation(target: &str) -> String {
+    let question = tr!("Stop the screen {}?", target);
+    let consequence = tr!("The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.");
+    format!("{question}\n\n{consequence}")
 }
 
 fn screen_state_word(info: &ScreenInfo) -> &'static str {
@@ -297,7 +315,7 @@ pub fn capture_stop_expectations_strict(
     verified_empty: bool,
 ) -> Result<(Option<u64>, Option<u64>), String> {
     if !is_local && started.is_none() {
-        return Err("Couldn’t confirm which running session to stop because its start time isn’t known yet.".into());
+        return Err(tr!("{} will keep running because its session start time is unknown.", tr!("This screen")));
     }
     let observed = match (replay_last_used, info_last_used) {
         (Some(a), Some(b)) => Some(a.max(b)),
@@ -2536,11 +2554,8 @@ impl ScreenPane {
                 return;
             }
         };
-        let where_str = screen_location(&info).map_or_else(String::new, |location| format!(" {location}"));
-        let message = tr!(
-            "Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.",
-            info.display_name(), where_str
-        );
+        let target = screen_target(info.display_name(), screen_host_label(&info), info.capabilities.show_location);
+        let message = stop_confirmation(&target);
         let me = cx.view_ref();
         let id = info.id.clone();
         let captured_gen = self.source_binding_gen;
@@ -3200,6 +3215,7 @@ impl ScreenPane {
         .min_w_0()
         .h_full();
 
+        let control_btn = (self.shown_tab() == Tab::Live).then_some(control_btn);
         div()
             .flex()
             .flex_row()
@@ -3207,7 +3223,7 @@ impl ScreenPane {
             .gap(px(m::SPACING))
             .h(px(olo_kit::widgets::SMALL_BUTTON_HEIGHT))
             .child(face)
-            .child(div().flex_shrink_0().flex().flex_row().items_center().gap(px(HEADER_BTN_GAP)).child(control_btn).child(overflow_btn))
+            .child(div().flex_shrink_0().flex().flex_row().items_center().gap(px(HEADER_BTN_GAP)).children(control_btn).child(overflow_btn))
             .into_any_element()
     }
 
@@ -4192,60 +4208,95 @@ fn workspace_alerts_keep_the_chosen_place_and_show_each_reason_once() {
         format!("Some windows didn’t reach {}. They are on your desktop.", place.label)
     };
     let report = |failures: &[(u64, &str, bool)], stayed| give_result_alert(Some(&place.label), Ok(workspace_alert_report(failures, stayed)));
-    let all_failed = [(101, "display disconnected", false), (102, "display disconnected", false), (103, "window closed after arrival", true)];
-    assert_eq!(report(&all_failed, false).unwrap(), format!("{all}\n\ndisplay disconnected"));
-    assert_eq!(report(&all_failed[..1], false).unwrap(), format!("{some}\n\ndisplay disconnected"));
+    let missing = "no display \"DP:2\"";
+    let display = if german { "Bildschirm DP:2 ist nicht mehr verfügbar." } else { "Display DP:2 is no longer available." };
+    let timeout = if german { "Fensterserver antwortet nicht." } else { "Window Server isn’t answering." };
+    let all_failed = [(101, missing, false), (102, missing, false), (103, "window closed after arrival", true)];
+    assert_eq!(report(&all_failed, false).unwrap(), format!("{all}\n\n{display}"));
+    assert_eq!(report(&all_failed[..1], false).unwrap(), format!("{some}\n\n{display}"));
     let stayed = tr!("Some windows stayed on the agent screen.");
-    let mixed = [(101, "display disconnected", false), (102, "display disconnected", false), (103, "compositor request timed out", false)];
-    assert_eq!(report(&mixed, true).unwrap(), format!("{stayed}\n\nTracker refused the move\n\n{some}\n\ndisplay disconnected\n\ncompositor request timed out"));
+    let mixed = [(101, missing, false), (102, missing, false), (103, "compositor request timed out", false)];
+    assert_eq!(report(&mixed, true).unwrap(), format!("{stayed} {some}\n\nTracker refused the move\n\n{display}\n\n{timeout}"));
     assert!(report(&all_failed[2..], false).is_none());
     assert!(give_result_alert(None, Ok(workspace_alert_report(&mixed, false))).is_none());
+}
+
+/// Translate the screen and compositor diagnostics at the window. The CLI
+/// keeps the original reasons in its move report.
+fn move_explanation(error: &str) -> String {
+    let reason =
+        error.strip_prefix("the person's display: ").or_else(|| error.strip_prefix("screen ")?.split_once(": ").filter(|(name, _)| screens::valid_name(name)).map(|(_, why)| why)).unwrap_or(error);
+    if let Some(name) = reason.strip_prefix("no display named ").or_else(|| reason.strip_prefix("no display ")) {
+        let name = serde_json::from_str::<String>(name).unwrap_or_else(|_| name.to_owned());
+        return tr!("Display {} is no longer available.", name);
+    }
+    if let Some(name) = reason.strip_prefix("screen ").and_then(|s| s.strip_suffix(" is busy. Try again.")) {
+        return tr!("{} is busy. Try moving its windows again later.", name.trim_matches('"'));
+    }
+    match reason {
+        "" => tr!("Try again.").to_owned(),
+        "window owner could not be verified" => tr!("Agent Screens couldn’t tell which app that window belongs to.").to_owned(),
+        "no such window" => tr!("{} couldn’t find that window.", tr!("Agent Screens")),
+        _ if reason.starts_with("compositor ") => tr!("{} isn’t answering.", tr!("Window Server")),
+        _ if reason.starts_with("invalid compositor reply: ") || reason.starts_with("unexpected reply ") => tr!("The window server sent an unexpected reply.").to_owned(),
+        _ if reason.starts_with("no workspace at index ") || reason.starts_with("workspace ") && reason.contains(" is outside the desktop's ") => {
+            tr!("The selected workspace is no longer available.").to_owned()
+        }
+        _ if reason.starts_with("screen ") && reason.ends_with(" has no windows to give") => tr!("There are no windows to move on this screen.").to_owned(),
+        _ if reason.starts_with("there's no screen ") || reason.starts_with("the session for screen ") || reason.ends_with("refusing to move its windows") => {
+            tr!("The screen or its connection changed. Try again.").to_owned()
+        }
+        _ => error.to_owned(),
+    }
 }
 
 pub(crate) fn give_result_alert(place: Option<&str>, result: Result<moving::Outcome, String>) -> Option<String> {
     let outcome = match result {
         Ok(outcome) => outcome,
-        Err(error) => {
-            let mut message = tr!("The windows couldn’t be moved.").to_owned();
-            let detail = error.trim();
-            if !detail.is_empty() {
-                message.push_str("\n\n");
-                message.push_str(detail);
-            }
-            return Some(message);
-        }
+        Err(error) => return Some(format!("{}\n\n{}", tr!("The windows couldn’t be moved."), move_explanation(error.trim()))),
     };
-    let mut parts = Vec::new();
-    let mut seen = HashSet::new();
+    let mut headings = Vec::new();
+    let mut reasons = Vec::new();
     if !outcome.stayed.is_empty() {
-        parts.push(tr!("Some windows stayed on the agent screen.").to_owned());
-        parts.extend(outcome.stayed.iter().filter(|s| seen.insert(&s.why)).map(|s| s.why.clone()));
+        let heading = if outcome.went.is_empty() { tr!("The windows couldn’t be moved.") } else { tr!("Some windows stayed on the agent screen.") };
+        headings.push(heading.to_owned());
+        // Applications supply their own refusal text.
+        reasons.extend(outcome.stayed.into_iter().map(|s| s.why));
     }
     if let Some(place) = place {
         let mut on_desktop: usize = outcome.went.iter().map(|went| went.windows.len()).sum();
         let mut failed = 0;
-        let mut reasons = Vec::new();
-        seen.clear();
         for failure in outcome.went.iter().flat_map(|went| &went.not_placed) {
             if failure.confirmed_absent {
                 on_desktop -= 1;
             } else {
                 failed += 1;
-                if seen.insert(&failure.why) {
-                    reasons.push(failure.why.clone());
-                }
+                reasons.push(move_explanation(&failure.why));
             }
         }
         if failed != 0 {
-            parts.push(if outcome.stayed.is_empty() && failed == on_desktop {
+            headings.push(if headings.is_empty() && failed == on_desktop {
                 tr!("The windows didn’t reach {}. They are on your desktop.", place)
             } else {
                 tr!("Some windows didn’t reach {}. They are on your desktop.", place)
             });
-            parts.extend(reasons);
         }
     }
-    (!parts.is_empty()).then(|| parts.join("\n\n"))
+    if headings.is_empty() {
+        return None;
+    }
+    // The kit draws the first paragraph in bold. Keep both consequences
+    // together when some windows stayed and others missed their workspace.
+    let mut message = headings.join(" ");
+    let mut seen = HashSet::new();
+    for reason in reasons {
+        if !reason.is_empty() && !seen.contains(&reason) {
+            message.push_str("\n\n");
+            message.push_str(&reason);
+            seen.insert(reason);
+        }
+    }
+    Some(message)
 }
 
 impl View for ScreenPane {
@@ -4267,29 +4318,42 @@ impl View for ScreenPane {
         let compact_page = pane_h < 260.0;
         let short_shares = compact_page && shown == Tab::Passwords && matches!(info.capabilities.passwords, PasswordsMode::Local(_));
         let mut layout = plan_pane_chrome(pane_w, pane_h, running && shown == Tab::Live, self.live_only_when_cramped);
-        if short_shares {
+        if compact_page && shown != Tab::Live {
             layout.hide_subtitle = true;
             layout.outer_py = m::TIGHT;
             layout.outer_gap = m::TIGHT;
+            layout.wrap_buttons = false;
         }
         let tabs = self.state.tabs();
         let labels: Vec<SharedString> = tabs.iter().map(|t| SharedString::from(t.label())).collect();
         let i = tabs.iter().position(|t| *t == shown).unwrap_or(0);
         let mut tab_view = TabView::new("screen-tabs", labels, i);
         let mut inset = m::WINDOW_INSET;
-        if self.beside_sheet && !running {
+        if self.beside_sheet && !running || pane_w < NARROW_HEADER_WRAP_W {
             let whole = tab_view.whole_width();
             inset = ((pane_w - whole) / 2.0).floor().clamp(0.0, m::WINDOW_INSET);
             if pane_w < whole {
                 tab_view = tab_view.fit_names();
             }
         }
-        // The tab view keeps its own inset inside the pane's margins.
-        let area_w = (pane_w - 2.0 * (inset + m::WINDOW_INSET)).max(120.0);
+        // Only a recording needs room for Search and playback. Keep the
+        // tabs in place as the person switches to Stats or Passwords.
+        let area_h = layout.tab_content_height(pane_h, self.hide_header_actions);
+        let inline_recording = shown != Tab::Live
+            && pane_w >= INLINE_TABS_W
+            && area_h < m::CONTROL_HEIGHT + m::TIGHT + olo_kit::widgets::list_height(1, m::LIST_ROW, false)
+            && self.replay.as_ref().is_some_and(|replay| {
+                let r = replay.read(cx);
+                r.loaded() && r.unavailable().is_none() && (!r.actions().is_empty() || r.has_frames())
+            });
+        let page_inset = if inline_recording { m::WINDOW_INSET - layout.outer_py } else { m::WINDOW_INSET };
+        let area_w = (pane_w - 2.0 * (inset + page_inset)).max(120.0);
         if let Some(replay) = &self.replay {
+            let area_h = if inline_recording { pane_h - 2.0 * m::WINDOW_INSET - olo_kit::widgets::TAB_HEIGHT } else { area_h };
             replay.update(cx, |r, cx| {
-                if r.width != area_w || r.running != running || r.compact_empty != compact_page {
+                if r.width != area_w || r.height != area_h || r.running != running || r.compact_empty != compact_page {
                     r.width = area_w;
+                    r.height = area_h;
                     r.running = running;
                     r.compact_empty = compact_page;
                     cx.invalidate();
@@ -4343,29 +4407,29 @@ impl View for ScreenPane {
                 p.set_tab(*tab, cx);
             }
         }));
-        if layout.compact_inline_tabs && shown == Tab::Live {
-            // Opus #7 / Neon-look #12 / Astra #22 (`tile-h-third`): merge title,
-            // compact inline status (or control refusal note), and `[Take Control] [Screen ▾]`
-            // onto the TabView's top strip right of the tabs, with uniform 6 pt margin on
-            // all four sides of the Live well inside `fill_page`.
+        let tab_body = if inline_recording || layout.hide_footer_caption && shown == Tab::Live {
+            let pad = if inline_recording { olo_kit::widgets::tabs::fill_reach() - layout.outer_py } else { COMPACT_WELL_PAD };
             let mut pages: Vec<Element> = Vec::with_capacity(tab_count);
-            let mut live_el = Some(div().size_full().p(px(COMPACT_WELL_PAD)).child(content).into_any_element());
+            let mut page = Some(div().size_full().p(px(pad)).child(content).into_any_element());
             for idx in 0..tab_count {
                 if idx == i {
-                    pages.push(live_el.take().unwrap());
+                    pages.push(page.take().unwrap());
                 } else {
                     pages.push(div().into_any_element());
                 }
             }
-            let tab_body = tab_view.pages(pages).fill_page(i).into_any_element();
-            let tab_outer_w = (self.width.unwrap_or(960.0) - 2.0 * m::WINDOW_INSET).max(200.0);
+            tab_view.pages(pages).fill_page(i).into_any_element()
+        } else {
+            tab_view.child(content).into_any_element()
+        };
+        if inline_recording || layout.compact_inline_tabs && shown == Tab::Live {
+            let tab_outer_w = pane_w - 2.0 * inset;
             let tabs_right = tab_view_tabs_right_edge(&tab_strs, tab_outer_w);
             let inline_bar = self.compact_inline_bar(&info, cx);
             return div()
                 .size_full()
-                .px(px(m::WINDOW_INSET))
-                .pt(px(6.0))
-                .pb(px(6.0))
+                .px(px(inset))
+                .py(px(layout.outer_py))
                 .flex()
                 .flex_col()
                 .child(
@@ -4381,20 +4445,6 @@ impl View for ScreenPane {
                 .into_any_element();
         }
         let header = self.header(layout, pane_w - 2.0 * inset, cx);
-        let tab_body = if layout.hide_footer_caption && shown == Tab::Live {
-            let mut pages: Vec<Element> = Vec::with_capacity(tab_count);
-            let mut live_el = Some(div().size_full().p(px(COMPACT_WELL_PAD)).child(content).into_any_element());
-            for idx in 0..tab_count {
-                if idx == i {
-                    pages.push(live_el.take().unwrap());
-                } else {
-                    pages.push(div().into_any_element());
-                }
-            }
-            tab_view.pages(pages).fill_page(i).into_any_element()
-        } else {
-            tab_view.child(content).into_any_element()
-        };
         div().size_full().px(px(inset)).py(px(layout.outer_py)).flex().flex_col().gap(px(layout.outer_gap)).child(header).child(div().flex_1().min_h_0().child(tab_body)).into_any_element()
     }
 }
@@ -4972,6 +5022,76 @@ mod tests {
     }
 
     #[test]
+    fn history_playback_stays_inside_narrow_and_short_tiles() {
+        if crate::private_test_process(concat!(module_path!(), "::history_playback_stays_inside_narrow_and_short_tiles"), "pane-tiles-") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let mut clipped = Vec::new();
+        // The viewer leaves 804 points beside its list. The last two
+        // panes are Armada's horizontal tiles.
+        for (width, height) in [(350., 725.), (350., 198.), (548., 224.), (804., 614.), (884., 198.), (716., 178.), (716., 112.)] {
+            let (callbacks, history) = mpsc::channel();
+            let mut source = MockSource::local_running("work");
+            Arc::get_mut(&mut source).unwrap().history_callbacks = Some(callbacks);
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("History", width, height), move |cx| {
+                let mut pane = ScreenPane::new(Tab::History, cx);
+                pane.set_source(Some(source), cx);
+                pane.set_tab(Tab::History, cx);
+                pane
+            });
+            let history = history.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+            let mut actions = Vec::new();
+            if width == 804. {
+                actions.extend([10, 20, 30].map(|at| history::Action { at, kind: "click".into(), ..Default::default() }));
+            }
+            actions.push(history::Action { at: 100, kind: "run".into(), args: vec!["olo-tracker".into()], ..Default::default() });
+            history(HistoryEvent::loaded(actions, true, Arc::default()));
+            olo_kit::lint::until_drawn(&window, "loaded history", |pane, cx| pane.latest_used(cx).is_some_and(|(_, time)| time == 100));
+            let nodes = olo_kit::lint::nodes(&window);
+            let action = nodes.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.contains("olo-tracker")));
+            if action.is_none_or(|n| n.offscreen || n.height < m::LIST_ROW || n.y + n.height > height - m::TIGHT) {
+                clipped.push((width, height, "olo-tracker", action.map(|n| (n.x, n.y, n.width, n.height))));
+            }
+            if width == 804. {
+                let label = olo_kit::words::count(4, "1 action", "{n} actions");
+                let count = nodes.iter().find(|n| n.role == "Label" && n.name.as_ref() == Some(&label)).unwrap();
+                assert!(count.x + count.width <= width - 2.0 * m::WINDOW_INSET + 0.5, "{count:?}");
+            }
+            for name in [tr!("Play"), tr!("Follow Live")] {
+                let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name));
+                if button.is_none_or(|n| n.offscreen || n.x + n.width > width - m::WINDOW_INSET || n.y + n.height > height - m::WINDOW_INSET) {
+                    clipped.push((width, height, name, button.map(|n| (n.x, n.y, n.width, n.height))));
+                }
+            }
+            window.close();
+        }
+        assert!(clipped.is_empty(), "{clipped:?}");
+    }
+
+    #[test]
+    fn a_short_passwords_tab_keeps_open_passwords_inside_the_tab() {
+        let test = concat!(module_path!(), "::a_short_passwords_tab_keeps_open_passwords_inside_the_tab");
+        if crate::private_test_process_with(test, "pane-passwords-", |cmd| {
+            cmd.env("OLO_KEYCHAIN_SOCKET", "absent.sock");
+        }) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Screens", 350., 198.), |cx| {
+            let mut pane = ScreenPane::new(Tab::Passwords, cx);
+            pane.set_source(Some(MockSource::local_running("work")), cx);
+            pane.set_tab(Tab::Passwords, cx);
+            pane
+        });
+        let open = tr!("Open Passwords");
+        olo_kit::lint::until_drawn(&window, "the unavailable Passwords service", move |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some(open)));
+        let button = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(open)).unwrap();
+        window.close();
+        assert!(!button.offscreen && button.height >= m::CONTROL_HEIGHT && button.y + button.height <= 198. - m::WINDOW_INSET, "{button:?}");
+    }
+
+    #[test]
     fn german_history_shows_the_time_filter_and_the_selected_speed_beside_the_screen_list() {
         let test = concat!(module_path!(), "::german_history_shows_the_time_filter_and_the_selected_speed_beside_the_screen_list");
         if crate::private_test_process_with(test, "pane-replay-", |cmd| {
@@ -5068,7 +5188,7 @@ mod tests {
         };
         let stale = alerts();
         change_pane(&window, |pane, cx| pane.give(None, cx));
-        asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Err("second screen refused the move".into())).unwrap();
+        asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Err("screen second: compositor request timed out".into())).unwrap();
         olo_kit::lint::until_drawn(&window, "the second move reply", |pane, _| !pane.state.giving);
         let current = alerts();
         change_pane(&window, |pane, cx| pane.give(None, cx));
@@ -5077,7 +5197,8 @@ mod tests {
         let partial = alerts();
         window.close();
         assert!(stale.is_empty(), "a move on the previous screen opened an alert");
-        assert!(current.iter().flatten().any(|node| node.name.as_deref().is_some_and(|name| name.contains("second screen refused the move"))));
+        let timed_out = tr!("{} isn’t answering.", tr!("Window Server"));
+        assert!(current.iter().flatten().any(|node| node.name.as_ref() == Some(&timed_out)));
         assert!(partial.iter().flatten().any(|node| node.name.as_deref() == Some(tr!("Some windows stayed on the agent screen."))));
         assert_eq!(partial.iter().flatten().filter(|node| node.name.as_deref() == Some("Tracker refused the move")).count(), 1);
     }

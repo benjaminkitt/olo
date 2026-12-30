@@ -17,6 +17,7 @@ use olo_rex_client::{
     activity::{ActivitySnapshot, BodySegment, PaneQuery, SearchMatch, Speaker, TailFrame, ToolStatus, TranscriptDoc, TranscriptEntry, tail_command},
     helper::{Asked, ask as helper_ask, put as helper_put},
 };
+use olo_rex_link::agents::wire::{self, Response as AgentResponse, WATCH_HELLO_WITHIN, WATCH_RECEIVED, WATCH_RELAY, WATCH_REPLY_MAX, WATCH_REQUEST_MAX, WatchDelivery};
 use olo_sync::Mutex;
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -598,15 +599,6 @@ fn start_transcript_stream(hub: &Arc<RexHub>, bk: BlockKey, target: ViewTarget, 
     session.lock().unwrap_or_else(|e| e.into_inner()).abort = Some(abort);
 }
 
-/// Runs `olo-rex-link <args...>` on `host_key` (locally or over SSH via the
-/// deployed remote helper), piping optional `stdin_payload` and returning stdout.
-pub async fn run_host_link(state: &Arc<Mutex<crate::hub::HubState>>, host_key: &str, args: &[&str], stdin_payload: Option<&str>) -> Option<String> {
-    run_host_link_within(state, host_key, args, stdin_payload, std::time::Duration::from_secs(10)).await
-}
-
-/// [`run_host_link`], waited for as long as `within` (a host's agents
-/// service asked something that takes its time: a watch, a stop that
-/// saves a long scrollback).
 /// Whether Olo's helper may be run on a host at all: never by the
 /// demo (`OLO_REX_DEMO`), whose hosts and children are made up. Its
 /// "This computer" is the computer it runs on, and what it asked of its
@@ -618,75 +610,193 @@ fn may_ask_hosts() -> bool {
     !crate::server::demo_mode()
 }
 
-pub async fn run_host_link_within(state: &Arc<Mutex<crate::hub::HubState>>, host_key: &str, args: &[&str], stdin_payload: Option<&str>, within: std::time::Duration) -> Option<String> {
-    run_host_link_within_pinned(state, host_key, None, args, stdin_payload, within).await
+/// The default helper has this build's ID. An explicitly named
+/// local executable can be older. Ask that file each time, since the
+/// override can change without a new connection.
+async fn local_watch_protocol(helper: &Path) -> Option<bool> {
+    if std::env::var_os(LOCAL_HELPER_ENV).is_none_or(|v| v.is_empty()) {
+        return Some(true);
+    }
+    tokio::time::timeout(WATCH_HELLO_WITHIN, async {
+        let mut child =
+            tokio::process::Command::new(helper).args(["agent", "--protocol", WATCH_RELAY]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().ok()?;
+        let mut reply = String::new();
+        child.stdout.take()?.take(64).read_to_string(&mut reply).await.ok()?;
+        if !child.wait().await.ok()?.success() {
+            return None;
+        }
+        match reply.trim() {
+            WATCH_RELAY => Some(true),
+            "1" => Some(false),
+            _ => None,
+        }
+    })
+    .await
+    .ok()?
 }
 
-/// Like [`run_host_link_within`], additionally pinning `(host_instance_id, conn_id)`
-/// (where `conn_id == 0` checks instance + endpoint only, e.g. for local hosts) so
-/// a queued or multi-step agent stop never executes on a replacement host or
-/// reconnected endpoint (Astra #5).
+/// Keep the watch's return channel open until the desktop has parsed
+/// the complete answer and checked that the request still belongs to
+/// this connection. A lost reply must leave the service's watermark
+/// available for the next watch.
+async fn watch_reply(
+    read: impl tokio::io::AsyncRead + Unpin,
+    mut write: impl tokio::io::AsyncWrite + Unpin,
+    request: &str,
+    relay: bool,
+    within: std::time::Duration,
+    current: impl Fn() -> bool,
+) -> Option<AgentResponse> {
+    let mut read = BufReader::new(read);
+    let deadline = tokio::time::Instant::now() + within;
+    if request.len() + WATCH_RELAY.len() + 1 > WATCH_REQUEST_MAX {
+        return Some(AgentResponse::err("watch", "the watch request is too long", 2));
+    }
+    let hello = async {
+        if !current() {
+            return None;
+        }
+        if relay {
+            write.write_all(format!("{WATCH_RELAY} ").as_bytes()).await.ok()?;
+        }
+        write.write_all(request.as_bytes()).await.ok()?;
+        if relay {
+            write.flush().await.ok()?;
+            let expected = format!("{WATCH_RELAY}\n");
+            let mut got = vec![0; expected.len()];
+            read.read_exact(&mut got).await.ok()?;
+            (got == expected.as_bytes()).then_some(())
+        } else {
+            // An older local override reads until EOF and returns one
+            // plain response. It has no desktop acknowledgement.
+            write.shutdown().await.ok()
+        }
+    };
+    match tokio::time::timeout(within.min(WATCH_HELLO_WITHIN), hello).await {
+        Ok(Some(())) => {}
+        Ok(None) => return None,
+        Err(_) => return Some(AgentResponse::err("watch", "timed out waiting for the host helper to confirm the watch protocol", 69)),
+    }
+    // A local process sees EOF only when we drop its stdin pipe.
+    // Keep it open only for a helper that can receive a receipt.
+    let channel = relay.then_some(write);
+    let mut line = Vec::new();
+    tokio::time::timeout_at(deadline, (&mut read).take(WATCH_REPLY_MAX as u64).read_until(b'\n', &mut line)).await.ok()?.ok()?;
+    if !line.ends_with(b"\n") {
+        return None;
+    }
+    let Some(mut write) = channel else {
+        return serde_json::from_slice(&line).ok().filter(|_| current());
+    };
+    let WatchDelivery { held, answer } = serde_json::from_slice(&line).ok()?;
+    if !current() {
+        return None;
+    }
+    if held {
+        if !answer.ok || !answer.data["id"].is_string() || !answer.data["cursor"].is_u64() || !answer.data["event"].is_string() {
+            return None;
+        }
+        // Wait for the helper to pass the receipt to the service before
+        // dropping its process or SSH channel. A lost acknowledgement
+        // can cause redelivery but cannot take back this parsed answer.
+        let finish = async {
+            write.write_all(WATCH_RECEIVED).await?;
+            write.flush().await?;
+            write.shutdown().await?;
+            read.read(&mut [0u8; 1]).await
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(6), finish).await;
+    }
+    Some(answer)
+}
+
+/// Run the host's agent helper on the original endpoint. Both local
+/// pipes and SSH use the same watch exchange.
 pub async fn run_host_link_within_pinned(
     state: &Arc<Mutex<crate::hub::HubState>>,
     host_key: &str,
-    pin: Option<(u64, u64)>,
-    args: &[&str],
-    stdin_payload: Option<&str>,
+    pin: Option<crate::hub::AgentPin<'_>>,
+    request: &wire::Request,
     within: std::time::Duration,
-) -> Option<String> {
+) -> Option<AgentResponse> {
     if !may_ask_hosts() {
         return None;
     }
+    let watch = matches!(request.op.as_str(), "watch" | "wait");
+    let payload = serde_json::to_string(request).ok()? + "\n";
     let check_pin = |st: &crate::hub::HubState| -> Option<bool> {
         let h = st.hosts.get(host_key)?;
-        if let Some((want_inst, want_conn)) = pin
-            && (h.host_instance_id != want_inst || (!h.is_local && want_conn != 0 && h.screens_conn_id != want_conn))
-        {
+        if pin.is_some_and(|pin| !pin.stands(st, host_key)) {
             return None;
         }
         Some(h.is_local)
     };
-    let is_local = {
+    let (is_local, socket, control, connection) = {
         let st = state.lock().unwrap_or_else(|e| e.into_inner());
-        check_pin(&st)?
+        let h = st.hosts.get(host_key)?;
+        (check_pin(&st)?, h.server_socket.clone(), h.control.clone(), (h.host_instance_id, h.screens_conn_id))
+    };
+    let current = || {
+        let st = state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(h) = st.hosts.get(host_key) else { return false };
+        check_pin(&st) == Some(is_local)
+            && (h.host_instance_id, h.screens_conn_id) == connection
+            && h.server_socket == socket
+            && control.as_ref().is_none_or(|old| !old.is_closed() && h.control.as_ref().is_some_and(|c| c.same_connection(old)))
     };
     if is_local {
         let helper = local_helper_ready().await?;
+        let relay = watch && local_watch_protocol(&helper).await?;
+        // The helper may take time to load. A reconnect can leave the
+        // same local host key pointing at a different Rex server.
+        if pin.is_some() {
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
+            let h = st.hosts.get(host_key)?;
+            if !check_pin(&st)? || h.server_socket != socket || !h.control.as_ref()?.same_connection(control.as_ref()?) || control.as_ref()?.is_closed() {
+                return None;
+            }
+        }
         let mut cmd = tokio::process::Command::new(&helper);
-        // (The server Rex is connected to, never the account's default.)
-        if let Some(sock) = server_socket(state, host_key) {
+        if let Some(sock) = &socket {
             cmd.env("REX_SERVER_SOCKET", sock);
         }
-        let mut child = cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().ok()?;
+        cmd.args(["agent", "request"]);
+        if relay {
+            cmd.arg(WATCH_RELAY);
+        }
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().ok()?;
+        if watch {
+            return watch_reply(child.stdout.take()?, child.stdin.take()?, &payload, relay, within, current).await;
+        }
         if let Some(mut stdin) = child.stdin.take() {
-            if let Some(payload) = stdin_payload {
-                let _ = stdin.write_all(payload.as_bytes()).await;
-            }
+            check_pin(&state.lock().unwrap_or_else(|e| e.into_inner()))?;
+            stdin.write_all(payload.as_bytes()).await.ok()?;
             let _ = stdin.shutdown().await;
         }
         let out = tokio::time::timeout(within, child.wait_with_output()).await.ok()?.ok()?;
-        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+        serde_json::from_slice(&out.stdout).ok()
     } else {
         let (target, pool, askpass) = ensure_remote_helper(state, host_key).await.ok()?;
-        // Re-verify pin AFTER `ensure_remote_helper` (which may await SSH setup)
-        // so a host replacement during setup never runs the stop on the new host.
         if pin.is_some() {
-            let st = state.lock().unwrap_or_else(|e| e.into_inner());
-            check_pin(&st)?;
+            check_pin(&state.lock().unwrap_or_else(|e| e.into_inner()))?;
         }
         let mut cmd = olo_rex_client::helper::file(crate::link::ID);
-        for a in args {
+        cmd.push_str(" agent request");
+        if watch {
             cmd.push(' ');
-            cmd.push_str(&shell_escape_arg(a));
+            cmd.push_str(&shell_escape_arg(WATCH_RELAY));
         }
         let mut stream = pool.exec_io(&target, askpass, &cmd).await.ok()?;
-        if let Some(payload) = stdin_payload {
-            stream.write_all(payload.as_bytes()).await.ok()?;
+        if watch {
+            let (read, write) = tokio::io::split(stream);
+            return watch_reply(read, write, &payload, true, within, current).await;
         }
+        check_pin(&state.lock().unwrap_or_else(|e| e.into_inner()))?;
+        stream.write_all(payload.as_bytes()).await.ok()?;
         let _ = stream.shutdown().await;
         let mut buf = String::new();
         let _ = tokio::time::timeout(within, stream.read_to_string(&mut buf)).await;
-        Some(buf)
+        serde_json::from_str(buf.trim()).ok()
     }
 }
 
@@ -951,6 +1061,63 @@ fn open_demo_transcript(bk: BlockKey, title: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_watch_is_acknowledged_only_after_the_desktop_reads_a_complete_current_reply() {
+        use std::time::Duration;
+
+        async fn exchange(relay: bool, reply: &str, same_connection: bool) -> (Option<AgentResponse>, Vec<u8>) {
+            let (write, helper) = tokio::net::unix::pipe::pipe().unwrap();
+            let (mut output, read) = tokio::net::unix::pipe::pipe().unwrap();
+            let request = "{\"proto\":1,\"op\":\"watch\"}\n";
+            let current = std::cell::Cell::new(true);
+            let within = if reply.is_empty() { Duration::from_millis(100) } else { Duration::from_secs(2) };
+            let receiving = watch_reply(read, write, request, relay, within, || current.replace(same_connection));
+            let replying = async {
+                let mut helper = BufReader::new(helper);
+                let mut payload = String::new();
+                if relay {
+                    helper.read_line(&mut payload).await.unwrap();
+                    assert_eq!(payload, format!("{WATCH_RELAY} {request}"));
+                } else {
+                    // The older helper waits for EOF before reading the request.
+                    helper.read_to_string(&mut payload).await.unwrap();
+                    assert_eq!(payload, request);
+                }
+                if !reply.is_empty() {
+                    output.write_all(reply.as_bytes()).await.unwrap();
+                    drop(output);
+                }
+                let mut acknowledgement = Vec::new();
+                helper.take(64).read_to_end(&mut acknowledgement).await.unwrap();
+                acknowledgement
+            };
+            tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(receiving, replying) }).await.expect("private watch channel")
+        }
+
+        let answer = AgentResponse::ok(String::new(), serde_json::json!({"id":"sa-w","event":"approval","cursor":7}));
+        let plain = format!("{}\n", serde_json::to_string(&answer).unwrap());
+        let wrapped = |held| format!("{WATCH_RELAY}\n{}\n", serde_json::json!({"held":held,"answer":answer}));
+        let delivered = wrapped(true);
+        let (received, ack) = exchange(true, &delivered, true).await;
+        assert_eq!(received.unwrap().data, answer.data);
+        assert_eq!(ack, WATCH_RECEIVED);
+        for (relay, reply) in [(false, plain.clone()), (true, wrapped(false))] {
+            let (received, ack) = exchange(relay, &reply, true).await;
+            assert_eq!(received.unwrap().data, answer.data);
+            assert!(ack.is_empty());
+        }
+        let partial = format!("{WATCH_RELAY}\n{}\n", serde_json::json!({"held":true,"answer":{"ok":true}}));
+        for (reply, same_connection) in [(delivered.trim_end(), true), (partial.as_str(), true), (&plain, true), (&delivered, false)] {
+            let (received, ack) = exchange(true, reply, same_connection).await;
+            assert!(received.is_none() && ack.is_empty());
+        }
+        // An unexpected older helper waits for EOF. The prefixed request
+        // is invalid as plain JSON even when the timeout closes the pipe.
+        let (failed, ack) = exchange(true, "", true).await;
+        assert_eq!(failed.unwrap().code, 69);
+        assert!(ack.is_empty());
+    }
 
     /// What is in `dir` besides `path` (an extraction's temporary, if one
     /// was left).

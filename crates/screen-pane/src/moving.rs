@@ -1224,7 +1224,7 @@ mod tests {
             let failure = &report.went[0].not_placed[0];
             assert_eq!((failure.window, failure.confirmed_absent, failure.why.as_str()), (101, false, "window owner could not be verified"));
             let alert = crate::pane::give_result_alert(Some("Workspace 2"), Ok(report)).unwrap();
-            assert!(alert.ends_with("\n\nwindow owner could not be verified"));
+            assert!(alert.ends_with("\n\nAgent Screens couldn’t tell which app that window belongs to."));
         });
     }
 
@@ -1508,9 +1508,10 @@ mod tests {
             assert!(wire.get("note").is_none());
             assert_eq!(wire["not_placed"], json!([{"window": 101, "why": "workspace unavailable"}, {"window": 103, "why": "display no longer connected"}]));
             assert_eq!(placed.into_iter().collect::<Vec<_>>(), [101, 102, 103].map(|id| (id, 1, Some("output".into()))));
+            let refusal = report.stayed[0].why.clone();
             let alert = crate::pane::give_result_alert(Some("D1 Workspace 2"), Ok(report)).unwrap();
-            let placement = "Some windows didn’t reach D1 Workspace 2. They are on your desktop.\n\ndisplay no longer connected";
-            assert!(alert.ends_with(placement), "the viewer dropped the workspace placement failures: {alert:?}");
+            let heading = "Some windows stayed on the agent screen. Some windows didn’t reach D1 Workspace 2. They are on your desktop.";
+            assert_eq!(alert, format!("{heading}\n\n{refusal}\n\ndisplay no longer connected"));
             assert!(!alert.contains("workspace unavailable"), "a confirmed closed window belongs only in the agent receipt");
         });
     }
@@ -1548,7 +1549,8 @@ mod tests {
             assert!(report.stayed.is_empty());
             let failures = &report.went[0].not_placed;
             assert_eq!(failures.iter().map(|failure| (failure.window, failure.confirmed_absent)).collect::<Vec<_>>(), [(101, false), (102, false)]);
-            assert_eq!(crate::pane::give_result_alert(Some("Workspace 2"), Ok(report)).unwrap(), "The windows didn’t reach Workspace 2. They are on your desktop.\n\ncompositor request timed out");
+            assert!(failures.iter().all(|failure| failure.why == "compositor request timed out"));
+            assert_eq!(crate::pane::give_result_alert(Some("Workspace 2"), Ok(report)).unwrap(), "The windows didn’t reach Workspace 2. They are on your desktop.\n\nWindow Server isn’t answering.");
         });
     }
 

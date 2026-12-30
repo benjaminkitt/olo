@@ -91,7 +91,7 @@ impl Models {
         let load =
             |name: &str, shape: [usize; 4]| -> TractResult<Plan> { tract_onnx::onnx().model_for_path(dir.join(name))?.with_input_fact(0, f32::fact(shape).into())?.into_optimized()?.into_runnable() };
         let detect = load("yunet.onnx", [1, 3, DETECT, DETECT]).map_err(|e| format!("the face detector: {e}"))?;
-        let embed = load("sface.onnx", [1, 3, FACE, FACE]).map_err(|e| format!("the face recogniser: {e}"))?;
+        let embed = load("sface.onnx", [1, 3, FACE, FACE]).map_err(|e| format!("the face recognizer: {e}"))?;
         Ok(Models { detect, embed })
     }
 

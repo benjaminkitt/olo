@@ -27,6 +27,9 @@ pub struct Kept {
     /// Those whose text is known whole (asked of the phone itself, not
     /// taken from a listing, which has only a message's beginning).
     pub whole: Vec<String>,
+    /// Older versions could mark two sent replies with the same
+    /// preview as one. False until the service checks the sent folder.
+    pub replies_checked: bool,
     pub contacts: Vec<Person>,
 }
 
@@ -73,14 +76,18 @@ mod tests {
 
     use super::*;
 
-    /// Kept for its phone alone, the person's alone, and gone when
-    /// forgotten. (One test: the place is the process's environment.)
+    /// The service loads only this phone’s messages, keeps the file
+    /// private and removes it when the phone is unpaired.
     #[test]
     fn kept_for_its_phone_and_the_person_alone() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-phone-kept-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        // SAFETY: the only test that reads or sets it.
-        unsafe { std::env::set_var("OLO_PHONE_KEPT", dir.join("phone/kept.json")) };
+        let test = std::thread::current().name().unwrap().to_owned();
+        if !olo_kit::lint::own_program_in_own_state(&test, |child| {
+            child.env_remove("OLO_PHONE_KEPT");
+        }) {
+            return;
+        }
+        let dir = olo_kit::lint::own_state_dir();
+        assert_eq!(path(), dir.join("phone/kept.json"));
         assert_eq!(load("02:00:00:00:F0:01"), None);
         let kept = Kept {
             phone: "02:00:00:00:F0:01".into(),
@@ -95,6 +102,7 @@ mod tests {
             }],
             seen: vec!["20".into()],
             whole: vec!["20".into()],
+            replies_checked: true,
             contacts: vec![Person { name: "Mira Kovač".into(), phones: vec!["+1 (415) 555-0134".into()], emails: Vec::new() }],
         };
         save(&kept).unwrap();
@@ -108,6 +116,5 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.join("phone")).unwrap().count(), 1);
         forget();
         assert_eq!(load("02:00:00:00:F0:01"), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

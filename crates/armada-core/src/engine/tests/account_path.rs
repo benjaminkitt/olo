@@ -1,20 +1,21 @@
 use super::*;
 use std::{fs, path::Path};
 
+#[path = "../../../../../tools/dev/test_invocation.rs"]
+mod invocation;
+
 // Give this test a chosen login shell and the service PATH. The test runner and its other
 // threads keep their environment, including any installed tools.
 fn service(shell: &str) -> bool {
-    if std::env::var_os("OLO_ARMADA_TEST_SHELL").is_some() {
+    let thread = std::thread::current();
+    let test = thread.name().unwrap();
+    let call = invocation::Invocation { marker: "OLO_ARMADA_TEST_SHELL", test, args: &["--exact", test, "--nocapture"] };
+    if call.is_child() {
+        crate::harness::TEST_LOGIN_SHELL.set(shell.to_owned()).unwrap();
         return true;
     }
-    let result = olo_armada_proto::fds::command(std::env::current_exe().unwrap())
-        .env("PATH", "/usr/bin:/bin")
-        .env("OLO_ARMADA_TEST_SHELL", shell)
-        .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-        .output()
-        .unwrap();
-    let out = String::from_utf8_lossy(&result.stdout);
-    assert!(result.status.success() && out.contains("1 passed"), "{out}{}", String::from_utf8_lossy(&result.stderr));
+    let mut command = olo_armada_proto::fds::command(std::env::current_exe().unwrap());
+    pool_check(call.prepare(command.env("PATH", "/usr/bin:/bin")), POOL_GUARD).unwrap();
     false
 }
 

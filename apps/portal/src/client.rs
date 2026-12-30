@@ -44,7 +44,7 @@ fn call(conn: &zbus::blocking::Connection, method: &str, token: &str, body: &(im
     let (code, results): (u32, HashMap<String, OwnedValue>) = message.body().deserialize().map_err(|e| e.to_string())?;
     match code {
         0 => Ok(results),
-        1 => Err(format!("{method}: cancelled")),
+        1 => Err(format!("{method}: canceled")),
         _ => Err(format!("{method}: failed")),
     }
 }
@@ -185,8 +185,16 @@ pub fn cursor_test(node: u32, secs: u64) -> Result<(), String> {
                     pod::Property::new(sys::SPA_PARAM_META_size, pod::Value::Int(size as i32)),
                 ],
             });
-            let Ok(bytes) = pod::serialize::PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &meta).map(|b| b.0.into_inner()) else { return };
-            let mut params: Vec<&pod::Pod> = pod::Pod::from_bytes(&bytes).into_iter().collect();
+            // Exercise the smallest queue the portal offers. An extra
+            // cursor-only buffer can otherwise hide a lost picture.
+            let buffers = pod::Value::Object(pod::Object {
+                type_: utils::SpaTypes::ObjectParamBuffers.as_raw(),
+                id: pw::spa::param::ParamType::Buffers.as_raw(),
+                properties: vec![pod::Property::new(sys::SPA_PARAM_BUFFERS_buffers, pod::Value::Int(2))],
+            });
+            let bytes = [meta, buffers].map(|p| pod::serialize::PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &p).map(|b| b.0.into_inner()));
+            let [Ok(meta), Ok(buffers)] = bytes else { return };
+            let mut params: Vec<&pod::Pod> = [&meta, &buffers].into_iter().filter_map(|bytes| pod::Pod::from_bytes(bytes)).collect();
             let _ = s.update_params(&mut params);
         })
         .process({
@@ -202,7 +210,8 @@ pub fn cursor_test(node: u32, secs: u64) -> Result<(), String> {
                     let buffer = (*b).buffer;
                     let mut seen = seen.borrow_mut();
                     let d = &*(*buffer).datas;
-                    if (*d.chunk).size == 0 {
+                    let pixels = (*d.chunk).size != 0;
+                    if !pixels {
                         seen.cursor_only += 1;
                     } else {
                         seen.frames += 1;
@@ -218,7 +227,8 @@ pub fn cursor_test(node: u32, secs: u64) -> Result<(), String> {
                             }
                             let at = (c.position.x, c.position.y);
                             if seen.last != Some(at) {
-                                println!("cursor at {at:?}, hotspot ({}, {})", c.hotspot.x, c.hotspot.y);
+                                let payload = if pixels { "with frame" } else { "cursor only" };
+                                println!("cursor at {at:?}, hotspot ({}, {}), {payload}", c.hotspot.x, c.hotspot.y);
                                 seen.last = Some(at);
                             }
                             if c.bitmap_offset != 0 {
@@ -253,6 +263,7 @@ pub fn cursor_test(node: u32, secs: u64) -> Result<(), String> {
             utils::Rectangle { width: 16384, height: 16384 }
         ),
         pod::property!(P::VideoFramerate, Choice, Range, Fraction, utils::Fraction { num: 30, denom: 1 }, utils::Fraction { num: 0, denom: 1 }, utils::Fraction { num: 240, denom: 1 }),
+        pod::property!(P::VideoMaxFramerate, Fraction, utils::Fraction { num: 30, denom: 1 }),
     );
     let offered = pod::serialize::PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &pod::Value::Object(format)).map_err(|e| format!("{e:?}"))?.0.into_inner();
     let mut params: Vec<&pod::Pod> = pod::Pod::from_bytes(&offered).into_iter().collect();

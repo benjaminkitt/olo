@@ -24,12 +24,13 @@ use olo_armada_proto::activity::{
     ACTIVITY_PAGE_MAX, ActivityCounts, ActivityFind, ActivityItem, ActivityKind, ActivityPage, ActivityReading, ActivitySort, ActivitySortBy, ActivityState, ActivityTarget, FIND_KEYS, FIND_MOST,
     NoSearch, PinCounted, act, activity_of,
 };
-use olo_armada_proto::files::{Delivery, DeliveryKind, size_said};
+use olo_armada_proto::files::{Delivery, DeliveryKind};
 use olo_armada_proto::{DaemonStatus, Request, ResponseData};
 use olo_kit::menu::Menu;
 use olo_kit::search::{Facet, FilterBar, SearchEvent, SearchField, search_field};
 use olo_kit::widgets::{Button, Cell, Column, ColumnListView, ListModel, StringView};
 use olo_kit::{Cx, Element, FontWeight, InteractiveElement as _, IntoElement as _, Painter, ParentElement as _, SharedString, Styled as _, View as _, div, metrics as m, px, style, theme};
+use olo_kit_base::files::format_size;
 
 use crate::activity_marks::{self, Marks};
 use crate::arrivals::Arrival;
@@ -1002,7 +1003,7 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
             (n, false) => tr!("{} changed the pin “{}” {} times", last, title, n),
         },
         W::FileSent { name, size, note } => {
-            let amount = if *size < 1000 { format!("{size} B") } else { size_said(*size) };
+            let amount = if *size < 1000 { format!("{size} B") } else { format_size(*size) };
             with_text(tr!("{} sent {} ({})", who, name, amount), note.as_deref().unwrap_or_default())
         }
         W::PinAdded { title } => tr!("{} pinned “{}”", who, title),
@@ -1067,7 +1068,7 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
         }
         W::JobResult { name, status, code } => match status {
             JobStatus::Succeeded => tr!("Job {} passed", name),
-            JobStatus::Cancelled => tr!("Job {} was cancelled", name),
+            JobStatus::Cancelled => tr!("Job {} was canceled", name),
             _ => match code {
                 Some(code) => tr!("Job {} failed (exit {})", name, code),
                 None => tr!("Job {} failed (no exit code)", name),
@@ -1114,9 +1115,9 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
             // (In English the host's own word for the colour, “teal”; in another language
             // the catalog's “Teal”, so the line has no English word in it.)
             let colour = crate::accent::hue(Some(accent)).filter(|_| words::current().code != "en").map_or_else(|| accent.clone(), |hue| crate::accent::said(hue).to_string());
-            tr!("{} changed the accent colour of the project “{}” to {}", who, name, colour)
+            tr!("{} changed the accent color of the project “{}” to {}", who, name, colour)
         }
-        W::RemovedAccent { name } => tr!("{} removed the accent colour of the project “{}”", who, name),
+        W::RemovedAccent { name } => tr!("{} removed the accent color of the project “{}”", who, name),
         W::SetScrollback { lines } => words::fill(&words::grouped_count(u64::from(*lines), "{} set scrollback on this host to {n} lines.", "{} set scrollback on this host to {n} lines."), &[&who]),
         W::AppliedManifest { name } => tr!("{} changed the project “{}” from a manifest", who, name),
         W::MadeLead { handle, fork: true } => tr!("{} made the fork {} the project’s lead", who, handle),
@@ -1207,8 +1208,8 @@ fn translated_activity(item: &ActivityItem) -> Option<String> {
         let job = line.strip_prefix("job ")?;
         return if let Some(name) = job.strip_suffix(" passed") {
             Some(tr!("Job {} passed", name))
-        } else if let Some(name) = job.strip_suffix(" was cancelled") {
-            Some(tr!("Job {} was cancelled", name))
+        } else if let Some(name) = job.strip_suffix(" was canceled").or_else(|| job.strip_suffix(" was cancelled")) {
+            Some(tr!("Job {} was canceled", name))
         } else if let Some(name) = job.strip_suffix(" may be waiting at its terminal for an answer") {
             Some(tr!("Job {} may be waiting for an answer in its terminal", name))
         } else if let Some(name) = job.strip_suffix(" failed (no exit code)") {
@@ -1814,7 +1815,9 @@ impl ArmadaApp {
             // (In English too: an account's row has its reset in local time, and a message's
             // its words with none of their Markdown marks.)
             use olo_armada_proto::activity::ActivityWording as W;
-            let ours = matches!(item.wording.as_deref(), Some(W::Account { .. } | W::Message { .. } | W::Replied { .. }));
+            // Older hosts also send the previous English spelling in the event's line.
+            let ours = matches!(item.wording.as_deref(), Some(W::Account { .. } | W::Message { .. } | W::Replied { .. } | W::ChangedAccent { .. } | W::RemovedAccent { .. }))
+                || (item.kind == ActivityKind::Job && item.line.ends_with(" was cancelled"));
             if (translate || ours)
                 && let Some(line) = translated_activity(item)
             {
@@ -2741,6 +2744,7 @@ impl ArmadaApp {
             ActivityMsg::RemoveFiles => {
                 let ids: Vec<String> = self.activity_chosen_files().into_iter().map(|f| f.item_id).collect();
                 if !ids.is_empty() {
+                    self.focus_confirmation(cx);
                     self.activity.confirm = Some(ids);
                     cx.invalidate();
                 }
@@ -2895,8 +2899,9 @@ impl ArmadaApp {
         }
         let n = chosen.len() as u64;
         let text = chosen.iter().map(|item| olo_armada_proto::activity::reference(&tree, &project, item, host.as_deref())).collect::<Vec<_>>().join("\n");
-        olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text));
-        self.say(olo_kit::words::count(n, "Copied a reference to 1 item.", "Copied references to {n} items."), false, cx);
+        let selected = self.activity.selected.clone();
+        let said = olo_kit::words::count(n, "Copied a reference to 1 item.", "Copied references to {n} items.");
+        self.copy_and_say(text, said, cx, move |app| app.activity.selected == selected);
     }
 
     /// Save the selected files in order on one worker for this host.
@@ -3208,7 +3213,7 @@ impl ArmadaApp {
             let pr = &saving.progress;
             let label = if pr.count > 1 { olo_kit::tr!("Saving {} of {}: {}…", pr.index, pr.count, pr.name) } else { olo_kit::tr!("Saving {}…", pr.name) };
             let fraction = if pr.total > 0 { pr.done as f32 / pr.total as f32 } else { 0.0 };
-            let bar = olo_kit::widgets::StatusBar::new(fraction).label(label).trailing(olo_kit::tr!("{} of {}", size_said(pr.done), size_said(pr.total))).color(style::neutral_bar(&p)).bar_height(8.0);
+            let bar = olo_kit::widgets::StatusBar::new(fraction).label(label).trailing(olo_kit_base::files::format_progress(pr.done, pr.total)).color(style::neutral_bar(&p)).bar_height(8.0);
             let stop = Button::new("Stop").small().tip("Stop saving: what was saved is kept, the file being saved isn’t.").on_click(cx.msg(Msg::Activity(ActivityMsg::Stop(saving.stop.clone()))));
             page = page.child(div().flex().flex_row().items_end().gap(px(m::SPACING)).w_full().flex_shrink_0().child(div().flex_1().min_w_0().child(bar)).child(div().flex_shrink_0().child(stop)));
         }
@@ -3223,7 +3228,7 @@ impl ArmadaApp {
             // (Cancel the default, Return's and Escape's, on the right: a stray Return removed
             // the file from the host for everyone, found-3.)
             let remove = Button::new(if n == 1 { "Remove File" } else { "Remove Files" }).enabled(!self.activity_save_busy()).on_click(cx.msg(Msg::Activity(ActivityMsg::ConfirmRemove)));
-            let actions = crate::keep_or_go(cx, remove, "Cancel", Msg::Activity(ActivityMsg::CancelRemove));
+            let actions = self.confirmation_buttons(cx, remove, "Cancel", Msg::Activity(ActivityMsg::CancelRemove));
             page = page.child(crate::beos_alert_card("activity-remove-alert", "warning", WARNING_AMBER, title, vec![StringView::new(detail).small(true).dim(true).wrap(true).into_element()], actions));
         }
 
@@ -3472,7 +3477,7 @@ fn files_alone(files: Vec<Delivery>, shown: &Shown) -> ActivityPage {
                 known_by: None,
                 answered_by: None,
                 wording: None,
-                line: format!("{}{note}", olo_kit::tr!("{} sent {} ({})", f.from_handle, f.name, size_said(f.size))),
+                line: format!("{}{note}", olo_kit::tr!("{} sent {} ({})", f.from_handle, f.name, format_size(f.size))),
                 target: ActivityTarget::File { item_id: f.item_id.clone() },
                 state: ActivityState::Open,
                 count: 1,
@@ -3672,9 +3677,9 @@ pub(crate) mod tests {
             ("dana made the project “Maple”, in ~/src", W::MadeProject { name: "Maple".into(), folder: "~/src".into() }),
             ("dana renamed the project “Oak” to “Maple”", W::RenamedProject { from: "Oak".into(), to: "Maple".into() }),
             ("dana changed the folder of the project “Maple” to ~/src", W::MovedProject { name: "Maple".into(), folder: "~/src".into() }),
-            ("dana changed the accent colour of the project “Maple” to teal", W::ChangedAccent { name: "Maple".into(), accent: "teal".into() }),
-            ("dana changed the accent colour of the project “Maple” to orange", W::ChangedAccent { name: "Maple".into(), accent: "orange".into() }),
-            ("dana removed the accent colour of the project “Maple”", W::RemovedAccent { name: "Maple".into() }),
+            ("dana changed the accent color of the project “Maple” to teal", W::ChangedAccent { name: "Maple".into(), accent: "teal".into() }),
+            ("dana changed the accent color of the project “Maple” to orange", W::ChangedAccent { name: "Maple".into(), accent: "orange".into() }),
+            ("dana removed the accent color of the project “Maple”", W::RemovedAccent { name: "Maple".into() }),
             ("dana set scrollback on this host to 25,000 lines.", W::SetScrollback { lines: 25_000 }),
             ("dana changed the project “Maple” from a manifest", W::AppliedManifest { name: "Maple".into() }),
             ("dana made the fork studio the project’s lead", W::MadeLead { handle: agent(), fork: true }),
@@ -3940,6 +3945,23 @@ pub(crate) mod tests {
     /// Each menu item as a person reads it: its words, its command and whether it is on.
     fn said(menu: &Menu) -> Vec<(String, String, bool)> {
         menu.entries("olo.armada").entries.into_iter().map(|e| (e.label, e.command, e.enabled)).collect()
+    }
+
+    #[test]
+    fn a_refused_activity_copy_does_not_report_copied_references() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = marking_window("activity-copy", vec![item(2), item(1)]);
+        crate::tree_rows::refused_copy(|| {
+            ask(&window, |app, cx| {
+                app.activity.selected = BTreeSet::from([2, 1]);
+                app.activity_sync_rows();
+                app.command("activity.copy_reference", cx);
+            })
+        });
+        let result = ask(&window, |app, _| app.toast.clone());
+        window.close();
+        assert_eq!(result, Some(("Couldn’t be copied".into(), true)));
     }
 
     /// The Item menu is one list, the same on the menu bar, over a row and under the
@@ -5264,8 +5286,8 @@ pub(crate) mod tests {
             (ActivityKind::Agent, "ana", "ana started: folder hooks", "Start von ana · Die Einstellungen dieses Ordners führen 1 Programm aus: check"),
             (ActivityKind::People, "dana", "dana started lead", "dana hat lead gestartet"),
             (ActivityKind::People, "dana", "dana made the project “Website”, in ~/src", "dana hat das Projekt „Website“ in ~/src erstellt"),
-            (ActivityKind::People, "dana", "dana changed the accent colour of the project “Website” to teal", "dana hat die Akzentfarbe des Projekts „Website“ auf Blaugrün geändert"),
-            (ActivityKind::People, "dana", "dana removed the accent colour of the project “Website”", "dana hat die Akzentfarbe des Projekts „Website“ entfernt"),
+            (ActivityKind::People, "dana", "dana changed the accent color of the project “Website” to teal", "dana hat die Akzentfarbe des Projekts „Website“ auf Blaugrün geändert"),
+            (ActivityKind::People, "dana", "dana removed the accent color of the project “Website”", "dana hat die Akzentfarbe des Projekts „Website“ entfernt"),
         ];
         ask(&window, move |app, cx| {
             app.connecting = true;
@@ -5301,9 +5323,11 @@ pub(crate) mod tests {
                         };
                     } else if line == "dana started lead" {
                         wire["wording"] = serde_json::json!({"kind":"later", "handle":"lead"});
-                    } else if line.contains("changed the accent colour") {
+                    } else if line.contains("changed the accent color") {
+                        wire["line"] = "dana changed the accent colour of the project “Website” to teal".into();
                         wire["wording"] = serde_json::json!({"kind":"changed_accent", "name":"Website", "accent":"teal"});
-                    } else if line.contains("removed the accent colour") {
+                    } else if line.contains("removed the accent color") {
+                        wire["line"] = "dana removed the accent colour of the project “Website”".into();
                         wire["wording"] = serde_json::json!({"kind":"removed_accent", "name":"Website"});
                     }
                     serde_json::from_value::<ActivityItem>(wire).unwrap()
@@ -6256,7 +6280,7 @@ pub(crate) mod tests {
         let from = Arc::downgrade(&conn);
         let writer = Saved::default().writer();
         let app = file_control_window(vec![row], conn, &writer, &[("large", &path)]);
-        let large_card = olo_kit::tr!("This picture is {} (too large to preview here). Save it to open it.", size_said(file.size));
+        let large_card = olo_kit::tr!("This picture is {} (too large to preview here). Save it to open it.", format_size(file.size));
         let preview = move |nodes: &[olo_kit_base::commands::UiNode]| {
             preview_picture_state(nodes, "large.bmp")
                 .map(|ready| if ready { "picture" } else { "error" })
@@ -6526,7 +6550,7 @@ pub(crate) mod tests {
         // 3. Archive/other file -> name, size, kind, saved status, and full >240-char note.
         pick_seqs(&[7]);
         let nodes = wait_nodes(&|ns| has_label(ns, "bundle.zip") && has_label(ns, "TAIL_NOTE_MARKER"), "other file card preview");
-        assert!(has_label(&nodes, &size_said(4096)), "missing file size");
+        assert!(has_label(&nodes, &format_size(4096)), "missing file size");
         assert!(has_label(&nodes, olo_kit::files::kind_for_name("bundle.zip", false, 0).name()), "missing file kind");
 
         // 4. Live pin -> rendered via Agent Pins box ("Build Status", "18 of 18") + jump button.
@@ -7125,7 +7149,7 @@ pub(crate) mod tests {
         pick(1);
         let nodes = wait_nodes(&|ns| ns.iter().any(|n| n.name.as_deref() == Some("billing-export.zip")), "zip card preview");
         let preview_labels: Vec<&str> = nodes.iter().filter(|n| !matches!(n.role.as_str(), "Row" | "Button")).filter_map(|n| n.name.as_deref()).collect();
-        let size_str = size_said(2048);
+        let size_str = format_size(2048);
         for once in ["billing-export.zip", size_str.as_str(), "Not saved on this computer", "Archive"] {
             let count = preview_labels.iter().filter(|s| s.contains(once)).count();
             assert_eq!(count, 1, "expected {once:?} exactly once in preview labels, got {count}: {preview_labels:?}");

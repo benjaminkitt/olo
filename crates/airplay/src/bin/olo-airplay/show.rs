@@ -106,7 +106,7 @@ pub(crate) struct What {
 /// name (as Agent Screens list them).
 fn agent_screen(name: &str) -> Option<(String, bool)> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let file = olo_xdg::legacy::runtime_file(&runtime, "olo-screens").join(format!("{name}.json"));
+    let file = olo_xdg::screens_runtime_dir(&runtime).join(format!("{name}.json"));
     let said: serde_json::Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
     Some((said.get("wayland_display")?.as_str()?.to_owned(), said.get("sound").and_then(serde_json::Value::as_bool).unwrap_or(false)))
 }

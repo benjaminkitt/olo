@@ -25,7 +25,7 @@ use std::time::Duration;
 use olo_armada_proto::activity::{
     ActivityDetail, ActivityItem, ActivityKind, ActivityState, ActivityTarget, DetailAnswer, DetailAnsweredBy, DetailNote, DetailPinPress, DetailTool, DetailUnknownScreen,
 };
-use olo_armada_proto::files::{Delivery, FileAnswer, FileAsk, MAX_FILES_HEADER, hidden, size_said};
+use olo_armada_proto::files::{Delivery, FileAnswer, FileAsk, MAX_FILES_HEADER, hidden};
 use olo_armada_proto::job_log::{JobLogAsk, Stripper};
 use olo_armada_proto::{AgentState, BoardSection, JobRecord, JobStatus, Request, ResponseData};
 use olo_kit::files::Kind as FileKind;
@@ -34,6 +34,7 @@ use olo_kit::{
     Child, Cx, Element, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, RenderImage, ScrollHandle, SharedString, Styled as _, TextRun, canvas, div,
     metrics as m, px, style, theme,
 };
+use olo_kit_base::files::format_size;
 use olo_theme::ThemeMode;
 use sha2::Digest as _;
 
@@ -829,7 +830,7 @@ impl ArmadaApp {
 
         let kind = olo_kit::files::kind_for_name(&file.name, false, 0);
         let mode = classify_file(&file.name);
-        let mut full_parts = vec![file.name.clone(), size_said(file.size), olo_kit::words::tr(kind.name()).to_owned()];
+        let mut full_parts = vec![file.name.clone(), format_size(file.size), olo_kit::words::tr(kind.name()).to_owned()];
         let mut card_parts = Vec::new();
         if let Some(w) = who {
             full_parts.push(w.clone());
@@ -851,7 +852,7 @@ impl ArmadaApp {
                 self.preview_frame(make_head(full_parts), None, pane_h, body)
             }
             FileMode::Picture => {
-                let extra = Some(olo_kit::tr!("This picture is {} (too large to preview here). Save it to open it.", size_said(file.size)));
+                let extra = Some(olo_kit::tr!("This picture is {} (too large to preview here). Save it to open it.", format_size(file.size)));
                 let body = self.preview_file_card(&file, kind, saved_path.as_deref(), extra);
                 self.preview_frame(make_head(card_parts), None, pane_h, body)
             }
@@ -1078,7 +1079,7 @@ impl ArmadaApp {
             Load::Ready(preview) => {
                 let mut segs = Vec::new();
                 if let Some(total) = preview.truncated_from {
-                    segs.push(Segment::label(format!("{}\n\n", olo_kit::tr!("Showing the first {} of {}. Save the file to read the rest.", size_said(FILE_TEXT_PREVIEW_MAX), size_said(total)))));
+                    segs.push(Segment::label(format!("{}\n\n", olo_kit::tr!("Showing the first {} of {}. Save the file to read the rest.", format_size(FILE_TEXT_PREVIEW_MAX), format_size(total)))));
                 }
                 if !preview.text.is_empty() {
                     segs.push(Segment::body(preview.text));
@@ -1120,7 +1121,7 @@ impl ArmadaApp {
         .w(px(32.0))
         .h(px(32.0))
         .flex_shrink_0();
-        let meta = format!("{} · {}", size_said(file.size), olo_kit::words::tr(kind.name()));
+        let meta = format!("{} · {}", format_size(file.size), olo_kit::words::tr(kind.name()));
         let saved = match saved_path {
             Some(path) => olo_kit::tr!("Saved as {}", path.display()),
             None => olo_kit::words::tr("Not saved on this computer").to_owned(),
@@ -1470,7 +1471,7 @@ impl ArmadaApp {
             DetailNote::RunsEvery { secs } => Some(olo_kit::tr!("Runs every {} s", secs)),
             DetailNote::FilesAttached { count } if *count > 0 => Some(olo_kit::words::count(*count, "With 1 file attached", "With {n} files attached")),
             DetailNote::AttachedFiles { files } if !files.is_empty() => {
-                let names: Vec<String> = files.iter().map(|f| format!("{} ({})", f.name, size_said(f.size))).collect();
+                let names: Vec<String> = files.iter().map(|f| format!("{} ({})", f.name, format_size(f.size))).collect();
                 Some(olo_kit::tr!("Attached files: {}", names.join(", ")))
             }
             DetailNote::SentAsCommand => Some(olo_kit::words::tr("Sent as harness command").to_owned()),

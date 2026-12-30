@@ -285,7 +285,7 @@ def exercise(session, title, place, owner, *, check, wait_for, record, action, p
         def unchanged():
             until = time.monotonic() + .45
             while time.monotonic() < until:
-                check(source(place)[2] is None, "The pane zoomed after the gesture was cancelled.")
+                check(source(place)[2] is None, "The pane zoomed after the gesture was canceled.")
                 time.sleep(.035)
 
         focus(place, owner, 0)

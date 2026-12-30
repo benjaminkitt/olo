@@ -146,6 +146,8 @@ pub enum MessageMsg {
 pub struct Pasting {
     key: String,
     to: DraftTo,
+    // If the field switches drafts, the parked text has no caret.
+    replace: Option<(String, std::ops::Range<usize>)>,
 }
 
 /// Whom a draft's words go to.
@@ -219,6 +221,11 @@ enum Outcome {
     NoAnswer(String),
 }
 
+enum FileWarning {
+    Drop(String),
+    Left { agent_id: String, why: String },
+}
+
 /// A bar's own: its field, each agent's draft, whose draft the field holds now, and what
 /// the status line says of its last message (to take away when the person types again).
 /// Files go with it ([`crate::attachments`]): what is attached is part of the draft, put by
@@ -246,6 +253,8 @@ pub struct MessageRow {
     pub(crate) with: Option<MessageTo>,
     /// Why nobody is, where it names nobody: its hint's first words.
     nobody: Option<String>,
+    /// In a short tab the reason has no line above the field.
+    short: bool,
     /// What is dragged over it now: files it would attach (it outlines itself), or why it
     /// won't take what it is (said in its line).
     dragged: Option<Result<(), String>>,
@@ -253,7 +262,7 @@ pub struct MessageRow {
     /// back may still be in its agent's folder, by the draft it is of ([`MessageTo::key`]): said
     /// in its line while that draft is in the field, until the person types, sends, attaches or
     /// drags something else over it there.
-    refused: HashMap<String, String>,
+    refused: HashMap<String, FileWarning>,
     /// Past messages sent by this person from this bar, oldest first, keyed by
     /// [`MessageTo::key`]. Source of truth is the daemon's `inbox` (`Request::MessageHistory`),
     /// with accepted sends appended here at once for zero-latency stepping.
@@ -320,6 +329,7 @@ impl MessageRow {
             answering: false,
             with: None,
             nobody: None,
+            short: false,
             dragged: None,
             refused: HashMap::new(),
             history: HashMap::new(),
@@ -495,7 +505,7 @@ impl ArmadaApp {
         if let Some(draft) = draft {
             self.message_row(from).field.update(cx, move |f, cx| {
                 // The field moves between agents. Its undo history and
-                // any pending paste belong to the draft we just parked.
+                // any pending paste belong to the previous draft.
                 f.clear_secret(cx);
                 f.set_text(draft, cx);
                 f.caret_to_end(cx);
@@ -685,7 +695,7 @@ impl ArmadaApp {
             MessageFrom::Status => return self.status_addressed(),
             MessageFrom::Agent => self.current_agent_ref().map(|a| to(a, None)),
             // (The lead: it is about the pins as a whole, which the daemon names.)
-            MessageFrom::Pins => self.project_lead().map(|a| to(a, Some(olo_armada_proto::SentAbout::Pins))),
+            MessageFrom::Pins => self.lead_to_show().map(|a| to(a, Some(olo_armada_proto::SentAbout::Pins))),
         };
         StatusTo { to, not_here: None, command: false, selected: 0 }
     }
@@ -758,17 +768,20 @@ impl ArmadaApp {
             None if from == MessageFrom::Agent => DraftTo::Agent(self.agents.iter().find(|a| self.message_key(&a.tree_id, &a.handle) == key).map(|a| a.agent_id.clone())),
             None => DraftTo::Agent(self.bar_addressed(from).to.map(|to| to.agent_id)),
         };
+        let field = self.message_row(from).field.read(cx);
+        let range = field.selection();
+        let replace = (range.start < field.text().len()).then(|| (field.text().to_owned(), range));
         self.coming(from, &key);
         cx.invalidate();
         let me = cx.messenger();
         Some(move |item: Option<olo_kit::ClipboardItem>| {
-            me.send(Msg::Message(MessageMsg::Pasted(from, Pasting { key, to }, item.and_then(|item| item.text()))));
+            me.send(Msg::Message(MessageMsg::Pasted(from, Pasting { key, to, replace }, item.and_then(|item| item.text()))));
         })
     }
 
     /// The clipboard's answer to a paste: put in its draft, in the field or kept, where that
     /// goes to whom it went to as Paste was chosen, and nowhere else.
-    fn text_pasted(&mut self, from: MessageFrom, Pasting { key, to }: Pasting, text: Option<String>, cx: &mut Cx<Self>) {
+    fn text_pasted(&mut self, from: MessageFrom, Pasting { key, to, replace }: Pasting, text: Option<String>, cx: &mut Cx<Self>) {
         let still = match (&to, self.answers(from, &key)) {
             (DraftTo::Answer { id, agent_id }, Some(now)) => (id, agent_id) == (&now.id, &now.agent_id),
             (DraftTo::Agent(Some(agent_id)), None) => self.draft_goes_to(from, &key, agent_id),
@@ -780,7 +793,14 @@ impl ArmadaApp {
                 self.message_row(from).field.update(cx, |f, cx| f.insert(&text, cx));
             } else {
                 let text = text.replace("\r\n", "\n").replace('\r', "\n");
-                self.message_row_mut(from).drafts.entry(key.clone()).or_default().push_str(&text);
+                let draft = self.message_row_mut(from).drafts.entry(key.clone()).or_default();
+                if let Some((before, range)) = replace
+                    && before == *draft
+                {
+                    draft.replace_range(range, &text);
+                } else {
+                    draft.push_str(&text);
+                }
             }
         }
         self.came(from, &key, cx);
@@ -830,6 +850,7 @@ impl ArmadaApp {
         row.answering = answers.is_some();
         row.with = to.clone().or(would);
         row.nobody = nobody.as_ref().map(|hints| hints[0].clone());
+        row.short = short;
         let handle = to.as_ref().map_or("", |to| to.handle.as_str());
         let me = self.config.user.handle.clone();
         let refused = to.as_ref().is_some_and(|to| self.agents.iter().any(|a| a.tree_id == to.tree_id && a.handle == to.handle && a.refused.is_some()));
@@ -873,7 +894,7 @@ impl ArmadaApp {
         } else {
             vec![olo_kit::tr!("Message {} as {}: it’s told who wrote and from where…", handle, me), olo_kit::tr!("Message {} as {}…", handle, me), olo_kit::tr!("Message {}…", handle)]
         };
-        let hint = hints.iter().find(|hint| fits(hint)).or(hints.last()).cloned().unwrap_or_default();
+        let hint = hints.iter().find(|hint| fits(hint)).cloned().unwrap_or_else(|| olo_kit::words::tr("Message…").to_owned());
         let row = self.message_row(from);
         row.field.update(cx, |f, cx| f.set_hint(hint, cx));
         // (Where the keyboard is now: the field's own `is_focused` is where its body last found
@@ -968,7 +989,8 @@ impl ArmadaApp {
         // (What is dragged over it that it won't take, what was dropped on it and wasn't
         // attached, or files that may still be on the host: over the rest, while it is so.)
         let over = match (&row.dragged, row.refused.get(&key)) {
-            (Some(Err(why)), _) | (_, Some(why)) => Some(why.clone()),
+            (Some(Err(why)), _) | (_, Some(FileWarning::Drop(why))) => Some(why.clone()),
+            (_, Some(FileWarning::Left { agent_id, why })) if to.as_ref().is_some_and(|to| &to.agent_id == agent_id) => Some(why.clone()),
             _ => over,
         };
         let taking = matches!(row.dragged, Some(Ok(())));
@@ -1123,7 +1145,7 @@ impl ArmadaApp {
         row.dragged = None;
         row.nothing_refused();
         if let (Some(key), Some(why)) = (row.holds.clone(), why) {
-            row.refused.insert(key, why);
+            row.refused.insert(key, FileWarning::Drop(why));
         }
     }
 
@@ -1183,9 +1205,10 @@ impl ArmadaApp {
                     }
                     Err(unsent) if self.goes_back(from, &unsent.message, cx) => {
                         let key = unsent.message.key.clone();
+                        let warning = unsent.left.map(|why| FileWarning::Left { agent_id: unsent.message.agent_id.clone(), why });
                         self.give_back(from, unsent.message, cx);
-                        if let Some(left) = unsent.left {
-                            self.message_row_mut(from).refused.insert(key, left);
+                        if let Some(warning) = warning {
+                            self.message_row_mut(from).refused.insert(key, warning);
                         }
                     }
                     // (Its row says it, on its agent's page. One that isn't listed has none; what
@@ -1275,7 +1298,16 @@ impl ArmadaApp {
         }
         // (To the agent the bar named, whose draft it is: a row pressed and Send pressed
         // before the bar was drawn again sent one agent's words to the other.)
-        let (Some(to), Some(key)) = (self.message_row(from).named.clone(), self.message_row(from).holds.clone()) else { return };
+        let row = self.message_row(from);
+        let (Some(to), Some(key)) = (row.named.clone(), row.holds.clone()) else {
+            if row.short
+                && let Some(why) = row.nobody.clone()
+            {
+                self.message_said(from, (why, true));
+                cx.invalidate();
+            }
+            return;
+        };
         // (Nor where what it answers has changed since, so that it writes to another or to
         // nobody: Reply pressed, the answer let go, a host of an older build connected.)
         let would = self.bar_addressed(from).to;
@@ -1665,12 +1697,12 @@ mod tests {
         assert!(shows(&window, "Standup"), "the pin isn't shown over the bar");
         write(&window, "Can the billing pin say what blocks it?");
         send(&window);
-        let sent = loop {
+        let sent = || loop {
             if let Request::Send { selector, text, about, place, .. } = asked.recv_timeout(WAIT).expect("a Send asked of the host") {
                 break (selector.handles, text, about, place);
             }
         };
-        assert_eq!(sent, (vec!["lead".to_owned()], "Can the billing pin say what blocks it?".to_owned(), Some(SentAbout::Pins), Some("Olo Agent Armada's Agent Pins tab".to_owned())));
+        assert_eq!(sent(), (vec!["lead".to_owned()], "Can the billing pin say what blocks it?".to_owned(), Some(SentAbout::Pins), Some("Olo Agent Armada's Agent Pins tab".to_owned())));
 
         // No lead: Send is off, and why is said as the person writes; a lead that is a
         // command, in the Status bar's words.
@@ -1703,6 +1735,30 @@ mod tests {
         let saved: SavedWindowState = serde_json::from_str(&saved).unwrap();
         let window = open(Some(saved), conn.clone(), 680.0, vec![pinned.clone()]);
         assert_eq!(ask(&window, |app, cx| app.pins_message.field.read(cx).text().to_owned()), "Kept for later");
+
+        // The daemon can name the only top-level agent. A newer listing
+        // may have added a second candidate or lost the one it named.
+        ask(&window, |app, cx| {
+            app.trees[0].owner_role_handle = None;
+            app.trees[0].lead = Some("lead".into());
+            cx.invalidate();
+        });
+        assert!(send_off(&window), "two agents could lead");
+        ask(&window, |app, cx| {
+            app.agents = vec![agent("a")];
+            cx.invalidate();
+        });
+        assert!(send_off(&window), "the named agent left");
+        ask(&window, |app, cx| {
+            app.trees[0].lead = Some("a".into());
+            cx.invalidate();
+        });
+        write(&window, "Which pins need review?");
+        assert!(!send_off(&window), "the daemon named the only eligible agent");
+        send(&window);
+        let (handles, _, about, _) = sent();
+        assert_eq!(handles, ["a"]);
+        assert_eq!(about, Some(SentAbout::Pins));
         window.close();
 
         // With the sidebar hidden the section picker takes a row. The pin stays.
@@ -2562,11 +2618,12 @@ mod tests {
                 app.connecting = true;
                 app.connected_host_id = Some("local".into());
                 app.active_tree = Some("site".into());
+                let handle = "release-compatibility-review";
                 let mut project = project("site", "Site", 1);
-                project.owner_role_handle = Some("lead".into());
+                project.owner_role_handle = Some(handle.into());
                 app.trees = vec![project];
-                app.agents = vec![agent("lead")];
-                app.selected_agent = Some("lead".into());
+                app.agents = vec![agent(handle)];
+                app.selected_agent = Some(handle.into());
                 app.status = Some(olo_armada_proto::DaemonStatus { message_files: true, ..status(true) });
                 app.tab = MainTab::Agent;
                 let key = app.draft_key(MessageFrom::Agent).unwrap();
@@ -2593,6 +2650,13 @@ mod tests {
             let (least, _) = drawn_at(&window, crate::MIN_WIDTH, |nodes| field_w(nodes) > 0.0);
             assert!(!has_pair(&least), "{lang}: history buttons did not give way at least width");
             assert!(field_w(&least) >= 80.0, "{lang}: field too narrow at least width ({})", field_w(&least));
+            // The handle alone is wider than this field. Its empty hint
+            // must still fit a single line beside Send.
+            let field = field_node(&least).unwrap();
+            let width = field.width;
+            let rows = ask(&window, move |app, cx| app.agent_message.field.read(cx).rows_at(px(width)));
+            assert_eq!(rows, 1, "{lang}: the hint wrapped in the {width} pt field");
+            assert!(field.height <= m::CONTROL_HEIGHT, "{lang}: the empty field is {} pt tall", field.height);
             ask(&window, |app, cx| assert!(app.command("message.earlier", cx)));
             assert_eq!(ask(&window, |app, cx| app.agent_message.field.read(cx).text().to_owned()), "earlier line");
 

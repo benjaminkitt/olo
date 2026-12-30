@@ -246,20 +246,14 @@ impl Tune {
             return None;
         }
         let head = OLO_HEAD;
-        Some(match self {
+        let script = match self {
             Tune::Sessions => format!(
-                "set -e\nf=/etc/ssh/sshd_config.d/00-olo.conf\n\
-                 grep -qiE '^[[:space:]]*Include[[:space:]].*sshd_config\\.d' /etc/ssh/sshd_config || {{ echo 'Rex: This host’s sshd_config reads no sshd_config.d folder.'; exit 1; }}\n\
+                "f=/etc/ssh/sshd_config.d/00-olo.conf\n\
+                 grep -qiE '^[[:space:]]*Include[[:space:]].*sshd_config\\.d' /etc/ssh/sshd_config || olo_fail 'This host’s sshd_config reads no sshd_config.d folder.'\n\
                  mkdir -p /etc/ssh/sshd_config.d\n\
-                 {ssh_keep}\n\
-                 olo_mine || {{ echo \"Rex: $f is there and isn’t Olo’s: it was left as it is.\"; exit 1; }}\n\
-                 olo_keep\n\
-                 printf '%s\\n' {} 'MaxSessions {SESSIONS}' > \"$f.new\" && mv -f \"$f.new\" \"$f\"\n\
-                 if ! sshd -t; then olo_back; echo 'Rex: The SSH server refused the setting; it was taken out again.'; exit 1; fi\n\
-                 olo_kept\n\
-                 systemctl reload sshd 2> /dev/null || systemctl reload ssh\n",
-                shell_word(head),
-                ssh_keep = SSH_KEEP.replace("@HEAD@", &shell_word(head))
+                 olo_change \"$f\" 'MaxSessions {SESSIONS}'\n\
+                 sshd -t || olo_fail 'The SSH server refused the setting.'\n\
+                 systemctl reload sshd 2> /dev/null || systemctl reload ssh\n"
             ),
             // (To start with (`s`), Olo's number alone, never what
             // something has: a container's root has a billion (Docker's
@@ -286,19 +280,16 @@ impl Tune {
                  (ulimit -Hn \"$h\") 2> /dev/null || h=$(ulimit -Hn)\n\
                  [ \"$s\" -gt \"$h\" ] && s=$h\n\
                  mkdir -p /etc/security/limits.d /etc/systemd/system.conf.d /etc/systemd/user.conf.d /etc/systemd/logind.conf.d\n\
-                 printf '%s\\n' {head} \"* soft nofile $s\" \"* hard nofile $h\" \"root soft nofile $s\" \"root hard nofile $h\" > /etc/security/limits.d/90-olo.conf\n\
-                 printf '%s\\n' {head} '[Manager]' \"DefaultLimitNOFILE=$s:$h\" 'DefaultTasksMax=infinity' > /etc/systemd/system.conf.d/90-olo.conf\n\
-                 printf '%s\\n' {head} '[Manager]' \"DefaultLimitNOFILE=$s:$h\" > /etc/systemd/user.conf.d/90-olo.conf\n\
-                 printf '%s\\n' {head} '[Login]' 'UserTasksMax=infinity' > /etc/systemd/logind.conf.d/90-olo.conf\n\
-                 systemctl daemon-reexec\n\
-                 if command -v su > /dev/null 2>&1 && ! su - root -c true > /dev/null 2>&1; then rm -f /etc/security/limits.d/90-olo.conf; echo 'Rex: A sign-in was refused with the new limits; they were taken out again.'; exit 1; fi\n",
-                head = shell_word(head)
+                 olo_change /etc/security/limits.d/90-olo.conf \"* soft nofile $s\" \"* hard nofile $h\" \"root soft nofile $s\" \"root hard nofile $h\"\n\
+                 olo_change /etc/systemd/system.conf.d/90-olo.conf '[Manager]' \"DefaultLimitNOFILE=$s:$h\" 'DefaultTasksMax=infinity'\n\
+                 olo_change /etc/systemd/user.conf.d/90-olo.conf '[Manager]' \"DefaultLimitNOFILE=$s:$h\"\n\
+                 olo_change /etc/systemd/logind.conf.d/90-olo.conf '[Login]' 'UserTasksMax=infinity'\n\
+                 if command -v su > /dev/null 2>&1 && ! su - root -c true > /dev/null 2>&1; then olo_fail 'The host refused a sign-in with the new limits.'; fi\n\
+                 systemctl daemon-reexec\n"
             ),
             Tune::TempFiles => {
                 let each = |f: &dyn Fn(&str) -> String, between: &str| TEMP_NAMES.iter().map(|n| f(n)).collect::<Vec<_>>().join(between);
                 TEMP_APPLY
-                    .replace("@SSHKEEP@", SSH_KEEP)
-                    .replace("@HEAD@", &shell_word(head))
                     .replace("@EXPORT@", &shell_word(&format!("export {}", each(&|n| format!("{n}={TEMP_DIR}"), " "))))
                     .replace("@SETENV@", &each(&|n| shell_word(&format!("setenv {n} {TEMP_DIR}")), " "))
                     .replace("@LINES@", &each(&|n| shell_word(&format!("{n}={TEMP_DIR}")), " "))
@@ -370,25 +361,31 @@ impl Tune {
                     lines.push(format!("{} = {}", v.name, v.wanted));
                 }
                 let lines: Vec<String> = lines.iter().map(|l| shell_word(l)).collect();
-                format!("set -e\nmkdir -p /etc/sysctl.d\nprintf '%s\\n' {} {} > {file}\nsysctl -q -p {file}\n", shell_word(head), lines.join(" "))
+                format!("mkdir -p /etc/sysctl.d\nolo_change {file} {}\nsysctl -q -p {file}\n", lines.join(" "))
             }
-        })
+        };
+        Some(self.protect(script))
+    }
+
+    fn protect(self, script: String) -> String {
+        match self {
+            Self::Shell | Self::RexLimits => script,
+            _ => format!("{}\n{script}\nolo_commit\n", TWEAK_FILES.replace("@HEAD@", &shell_word(OLO_HEAD))),
+        }
     }
 
     /// The script that takes it back: Olo's files gone, the running
     /// system told what it had (a kernel setting, from what the file
     /// noted) or to read its settings again.
     pub fn undo(self) -> String {
-        match self {
-            // (Olo's own file only: one of the host's own at that name stays.)
-            Tune::Sessions => format!(
-                "f=/etc/ssh/sshd_config.d/00-olo.conf\n{}\nif olo_mine; then rm -f \"$f\"; systemctl reload sshd 2> /dev/null || systemctl reload ssh; else echo \"Rex: $f isn’t Olo’s: it was left as it is.\"; exit 1; fi\n",
-                SSH_KEEP.replace("@HEAD@", &shell_word(OLO_HEAD))
-            ),
-            Tune::Files => format!("rm -f {}\nsystemctl daemon-reexec\n", self.files().join(" ")),
+        let script = match self {
+            Tune::Sessions => "olo_change /etc/ssh/sshd_config.d/00-olo.conf\nsystemctl reload sshd 2> /dev/null || systemctl reload ssh\n".into(),
+            Tune::Files => format!("for f in {}; do olo_change \"$f\"; done\nsystemctl daemon-reexec\n", self.files().join(" ")),
             Tune::TempFiles => format!(
-                "ssh=0; [ -f /etc/ssh/sshd_config.d/00-olo-tmpdir.conf ] && ssh=1\nsys=0; [ -f /etc/systemd/system.conf.d/90-olo-tmpdir.conf ] && sys=1\nrm -f {}\n\
-                 [ $ssh = 1 ] && {{ systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || true; }}\n[ $sys = 1 ] && {{ systemctl daemon-reexec 2> /dev/null || true; }}\ntrue\n",
+                "ssh=0; [ -f /etc/ssh/sshd_config.d/00-olo-tmpdir.conf ] && ssh=1\nsys=0; [ -f /etc/systemd/system.conf.d/90-olo-tmpdir.conf ] && sys=1\n\
+                 for f in {}; do olo_change \"$f\"; done\n\
+                 if [ $ssh = 1 ]; then systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || true; fi\n\
+                 if [ $sys = 1 ]; then systemctl daemon-reexec 2> /dev/null || true; fi\n",
                 self.files().join(" ")
             ),
             Tune::RexLimits => REX_UNDO.replace("@HEAD@", &shell_word(OLO_HEAD)).replace("@SYS_DROPIN@", REX_SYSTEM_DROPIN),
@@ -397,9 +394,15 @@ impl Tune {
                 let file = self.files()[0];
                 // (A ratio's bytes put back to nothing gives the say
                 // back to the ratio, as the kernel has it.)
-                format!("[ -f {file} ] || exit 0\nsed -n 's/^# was: \\(.*\\) = \\([0-9][0-9]*\\)$/\\1=\\2/p' {file} | while read -r was; do sysctl -q -w \"$was\" || true; done\nrm -f {file}\n")
+                format!(
+                    "olo_change {file}\n\
+                     if [ -n \"$olo_dir\" ]; then\n\
+                       sed -n 's/^# was: \\(.*\\) = \\([0-9][0-9]*\\)$/\\1=\\2/p' \"$olo_dir/original\" | while read -r was; do sysctl -q -w \"$was\"; done\n\
+                     fi\n"
+                )
             }
-        }
+        };
+        self.protect(script)
     }
 }
 
@@ -419,20 +422,180 @@ pub const TEMP_ON_DISK: &str = "temporary files";
 /// their output: most of what agents on a host leave behind).
 pub const TEMP_NAMES: [&str; 5] = ["TMPDIR", "TMP", "TEMP", "TEMPDIR", "CLAUDE_CODE_TMPDIR"];
 
-/// How a tweak writes its file in the SSH server's folder (`$f`) without
-/// losing anything of the host's: `olo_mine` (nothing is there, or what is
-/// there is Olo's, by its first line); `olo_keep` (what is there kept under
-/// another name, the file itself, which the SSH server doesn't read);
-/// `olo_back` (the SSH server refused what was written: what was there
-/// before is back, or the new file gone where there was none); `olo_kept`
-/// (it took it: the kept one goes). The file was written over where it
-/// stood and deleted when `sshd -t` failed, for any reason: a file of the
-/// host's own at that name was lost, and so was Olo's own earlier setting.
-const SSH_KEEP: &str = r#"olo_old=""
-olo_mine() { { [ ! -e "$f" ] && [ ! -L "$f" ]; } || [ "$(head -n 1 "$f" 2> /dev/null)" = @HEAD@ ]; }
-olo_keep() { olo_old=""; if [ -e "$f" ]; then olo_old="$f.olo-was"; ln -f "$f" "$olo_old"; fi; }
-olo_back() { if [ -n "$olo_old" ]; then mv -f "$olo_old" "$f"; else rm -f "$f"; fi; olo_old=""; }
-olo_kept() { [ -z "$olo_old" ] || rm -f "$olo_old"; olo_old=""; }"#;
+/// The host runs one script per tweak. Keep each old file beside its
+/// destination until every change in that tweak has passed its checks.
+/// Each move goes into a private folder. A hard link publishes a file
+/// or restores it only if no other writer has claimed the destination.
+/// For a personal Rex service, its owner runs these same checks.
+macro_rules! tweak_files {
+    () => {
+        r#"set -e
+olo_head=@HEAD@
+olo_changes=""
+olo_dir=""
+olo_done=0
+olo_limits=0
+olo_backup=""
+olo_restored=1
+olo_fail() { printf 'Rex: %s\n' "$1"; exit 1; }
+olo_owned() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(head -n 1 "$1")" = "$olo_head" ]
+}
+olo_same() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$1" -ef "$2" ] && cmp -s "$1" "$3"
+}
+# Take a name into a private folder on the same filesystem. A regular
+# destination means a directory that appeared at the last moment stays put.
+olo_take() {
+  ln -T -- "$1/blank" "$1/$2" && mv -f -- "$3" "$1/$2"
+}
+olo_back() {
+  if ln -T -- "$1" "$2" 2>/dev/null; then
+    rm -f -- "$1"
+  else
+    olo_restored=0
+    if [ -n "$olo_backup" ] && [ "$1" -ef "$olo_backup" ]; then
+      printf 'Rex: The previous settings couldn’t be put back: they are kept at %s (move that file to %s).\n' "$olo_backup" "$2"
+      olo_backup=""
+      rm -f -- "$1"
+    else
+      printf 'Rex: Could not restore %s. The saved file is at %s\n' "$2" "$1"
+    fi
+  fi
+}
+olo_release() {
+  od=$1
+  of=$(cat "$od/path")
+  if [ "$olo_done" = 0 ]; then
+    # Check the bytes as well as the inode. An editor can save in place.
+    if olo_same "$of" "$od/new" "$od/expected"; then
+      if olo_take "$od" retired "$of"; then
+        if olo_same "$od/retired" "$od/new" "$od/expected"; then
+          rm -f -- "$od/retired"
+        else
+          olo_back "$od/retired" "$of"
+        fi
+      else
+        olo_restored=0
+        printf 'Rex: Could not undo the change to %s.\n' "$of"
+      fi
+    elif [ -e "$od/new" ] && [ ! "$of" -ef "$od/seen" ] && { [ -e "$of" ] || [ -L "$of" ]; }; then
+      olo_restored=0
+      printf 'Rex: %s was changed by something else as this ran: it was left as it is.\n' "$of"
+    fi
+    if [ -L "$od/old" ] || { [ -e "$od/old" ] && [ ! "$od/old" -ef "$od/blank" ]; }; then
+      olo_back "$od/old" "$of"
+    fi
+  else
+    rm -f -- "$od/old"
+  fi
+  for name in old retired; do
+    if [ "$od/$name" -ef "$od/blank" ]; then rm -f -- "$od/$name"; fi
+  done
+  if [ -n "$olo_backup" ] && [ "$olo_backup" -ef "$od/seen" ]; then rm -f -- "$olo_backup"; fi
+  rm -f -- "$od/path" "$od/new" "$od/expected" "$od/seen" "$od/original" "$od/blank"
+  rmdir "$od" 2>/dev/null || true
+}
+olo_cleanup() {
+  trap '' HUP INT TERM
+  set +e
+  # Only Rex limits can have a user-supplied path. The other tweaks
+  # use fixed names under /etc, all without spaces.
+  if [ "$olo_limits" = 1 ]; then
+    if [ -n "$olo_dir" ]; then olo_release "$olo_dir"; fi
+  else
+    for od in $olo_changes; do olo_release "$od"; done
+  fi
+  olo_dir=""
+  olo_changes=""
+}
+olo_exit() {
+  rc=$?
+  trap - EXIT
+  olo_cleanup
+  exit "$rc"
+}
+trap olo_exit EXIT
+trap 'exit 1' HUP INT TERM
+olo_skip() {
+  olo_changes=${olo_changes#* }
+  olo_release "$olo_dir"
+}
+# With no contents, take the file away. Otherwise publish the checked
+# candidate without overwriting a file another writer may have saved.
+olo_change() {
+  olo_file=$1; shift
+  olo_dir=""
+  olo_present=0
+  if [ -e "$olo_file" ] || [ -L "$olo_file" ]; then
+    olo_present=1
+    olo_owned "$olo_file" || olo_fail "$olo_file isn’t Olo’s. Rex left it alone."
+  elif [ "$#" = 0 ]; then
+    return 0
+  fi
+  command -v cmp >/dev/null || olo_fail "Install cmp before changing the host’s settings."
+  olo_dir=$(mktemp -d "${olo_file%/*}/.olo-change.XXXXXXXX")
+  olo_changes="$olo_dir $olo_changes"
+  printf '%s\n' "$olo_file" > "$olo_dir/path"
+  : > "$olo_dir/blank"
+  if [ "$olo_present" = 1 ]; then
+    ln -T -- "$olo_file" "$olo_dir/seen"
+    olo_owned "$olo_dir/seen" || olo_fail "$olo_file changed during setup."
+    cat "$olo_dir/seen" > "$olo_dir/original"
+    if [ "$olo_limits" = 1 ]; then
+      # Keep the recovery name beside the service drop-in, even if
+      # the directory becomes read-only while systemd reloads.
+      backup=${olo_file%/*}/.${olo_file##*/}.${olo_dir##*.}
+      ln -T -- "$olo_dir/seen" "$backup"
+      olo_backup=$backup
+    fi
+  fi
+  if [ "$#" != 0 ]; then
+    printf '%s\n' "$olo_head" "$@" > "$olo_dir/expected"
+    cat "$olo_dir/expected" > "$olo_dir/new"
+    case "$olo_file" in
+      */sudoers.d/*)
+        chmod 0440 "$olo_dir/new"
+        if ! visudo -cf "$olo_dir/new" >/dev/null 2>&1; then
+          olo_skip
+          echo 'Rex: sudo rejected the temporary folder setting. Commands run with sudo still use /tmp.'
+          return 0
+        fi ;;
+    esac
+  fi
+  if [ -e "$olo_dir/seen" ]; then
+    olo_same "$olo_file" "$olo_dir/seen" "$olo_dir/original" || olo_fail "$olo_file changed during setup."
+    olo_take "$olo_dir" old "$olo_file"
+    olo_same "$olo_dir/old" "$olo_dir/seen" "$olo_dir/original" || olo_fail "$olo_file changed during setup."
+  fi
+  if [ -f "$olo_dir/new" ]; then
+    ln -T -- "$olo_dir/new" "$olo_file" || olo_fail "Could not install $olo_file. Check the file on the host."
+  fi
+}
+olo_check() {
+  od=$1
+  of=$(cat "$od/path")
+  if [ -e "$od/old" ]; then
+    olo_same "$od/old" "$od/seen" "$od/original" || olo_fail "$of was edited during setup."
+  fi
+  if [ -e "$od/new" ]; then
+    olo_same "$of" "$od/new" "$od/expected" || olo_fail "$of was edited during setup."
+  elif [ -e "$of" ] || [ -L "$of" ]; then
+    olo_fail "$of was replaced during setup."
+  fi
+}
+olo_commit() {
+  if [ "$olo_limits" = 1 ]; then
+    olo_check "$olo_dir"
+  else
+    for od in $olo_changes; do olo_check "$od"; done
+  fi
+  olo_done=1
+}
+"#
+    };
+}
+const TWEAK_FILES: &str = tweak_files!();
 
 /// [`Tune::TempFiles`] applied: a file of Olo's own for each way a
 /// program comes by its environment. A sign-in's shell (`profile.d`,
@@ -448,27 +611,25 @@ olo_kept() { [ -z "$olo_old" ] || rm -f "$olo_old"; olo_old=""; }"#;
 const TEMP_APPLY: &str = r#"set -e
 [ -d @DIR@ ] && [ -w @DIR@ ] || { echo 'Rex: This host has no @DIR@ to write to.'; exit 1; }
 mkdir -p /etc/profile.d /etc/environment.d /etc/systemd/system.conf.d
-printf '%s\n' @HEAD@ @EXPORT@ > /etc/profile.d/90-olo-tmpdir.sh
-printf '%s\n' @HEAD@ @SETENV@ > /etc/profile.d/90-olo-tmpdir.csh
-printf '%s\n' @HEAD@ @LINES@ > /etc/environment.d/90-olo-tmpdir.conf
-printf '%s\n' @HEAD@ '[Manager]' @DEFAULT@ > /etc/systemd/system.conf.d/90-olo-tmpdir.conf
-systemctl daemon-reexec 2> /dev/null || true
+olo_change /etc/profile.d/90-olo-tmpdir.sh @EXPORT@
+olo_change /etc/profile.d/90-olo-tmpdir.csh @SETENV@
+olo_change /etc/environment.d/90-olo-tmpdir.conf @LINES@
+olo_change /etc/systemd/system.conf.d/90-olo-tmpdir.conf '[Manager]' @DEFAULT@
 f=/etc/ssh/sshd_config.d/00-olo-tmpdir.conf
 if grep -qiE '^[[:space:]]*Include[[:space:]].*sshd_config\.d' /etc/ssh/sshd_config 2> /dev/null; then
   mkdir -p /etc/ssh/sshd_config.d
-  @SSHKEEP@
-  if olo_mine; then
-  olo_keep
-  printf '%s\n' @HEAD@ @SSH@ > "$f.new" && mv -f "$f.new" "$f"
-  if sshd -t 2> /dev/null; then olo_kept; systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || true; else olo_back; echo 'Rex: The SSH server took no SetEnv: a command run over SSH with no sign-in keeps /tmp.'; fi
-  else echo "Rex: $f is there and isn’t Olo’s: it was left as it is, and a command run over SSH with no sign-in keeps /tmp."; fi
+  olo_change "$f" @SSH@
+  if sshd -t 2> /dev/null; then
+    systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || true
+  else
+    olo_skip
+    echo 'Rex: The SSH server rejected SetEnv. Commands run without a sign-in still use /tmp.'
+  fi
 fi
-f=/etc/sudoers.d/90-olo-tmpdir
 if [ -d /etc/sudoers.d ] && grep -qE '^[#@]includedir[[:space:]]+/etc/sudoers\.d' /etc/sudoers 2> /dev/null && command -v visudo > /dev/null 2>&1; then
-  printf '%s\n' @HEAD@ @KEEP@ > "$f.new"
-  chmod 0440 "$f.new"
-  if visudo -cf "$f.new" > /dev/null 2>&1; then mv -f "$f.new" "$f"; else rm -f "$f.new"; echo 'Rex: sudo took no env_keep: what is run with sudo keeps /tmp.'; fi
+  olo_change /etc/sudoers.d/90-olo-tmpdir @KEEP@
 fi
+systemctl daemon-reexec 2> /dev/null || true
 "#;
 
 /// Shared inspection script embedded verbatim into both [`LOOK`] and
@@ -607,6 +768,12 @@ for d in $dropins; do
   if [ "$d" = "$olo_file" ] && [ "$has_olo" = "1" ]; then
     olo_in_dropins=1
     continue
+  fi
+  # systemd loads only one drop-in of each name, even if the two files
+  # change different settings.
+  if [ "${d##*/}" = "${olo_file##*/}" ]; then
+    set +f
+    refuse "Changing Rex limits would hide $d."
   fi
   check_regular_file "$d" || { set +f; refuse "A drop-in for rex.service ($d) couldn’t be read safely."; }
   if awk '
@@ -991,46 +1158,17 @@ rex_apply_one=$(cat <<'__OLO_APPLY_ONE__'
 set -e
 umask 022
 scope=$1; OLO_HEAD=$2; SYS_DROPIN=$3; WW=$4; WP=$5; WS=$6; WB=$7; BUS_WHO=${8:-}
-rex_done=0; rex_said=0; tmp_file=""; st_file=""; prev_file=""; keep_prev=0; moved=0; had_prev=0
+"##,
+    tweak_files!(),
+    r##"olo_limits=1
+rex_done=0; rex_said=0
 rex_fail() {
   rex_said=1
   printf 'Rex: %s\n' "$1"
   exit 1
 }
-# What this run installed, taken out again: the previous file (the very
-# file, kept beside the target under another name before anything was
-# changed) back at its name, or the new one removed where there was none.
-# Only while the target is still what this run installed: a file saved
-# there by someone else since is left as it is. Where the previous file
-# can't be put back it is KEPT, and said where (it was deleted with the
-# backup while the message said "restored").
-restore_prev() {
-  [ "$moved" = "1" ] || return 0
-  moved=0
-  if [ ! "$target_file" -ef "$tmp_file" ]; then
-    printf 'Rex: %s\n' "$target_file was changed by something else as this ran: it was left as it is."
-    [ "$had_prev" = "1" ] && { keep_prev=1; printf 'Rex: %s\n' "The previous settings are kept at $prev_file."; }
-    return 1
-  fi
-  if [ "$had_prev" = "1" ]; then
-    if mv -f -- "$prev_file" "$target_file"; then
-      prev_file=""
-    else
-      keep_prev=1
-      printf 'Rex: %s\n' "The previous settings couldn’t be put back: they are kept at $prev_file (move that file to $target_file)."
-      return 1
-    fi
-  else
-    rm -f -- "$target_file" || return 1
-  fi
-  return 0
-}
 cleanup_one() {
-  # (Ended before it was done, by a signal or a time limit: put back.)
-  if [ "$rex_done" != "1" ] && [ "$moved" = "1" ]; then restore_prev || true; fi
-  [ -n "$tmp_file" ] && rm -f -- "$tmp_file" 2>/dev/null || true
-  [ -n "$st_file" ] && rm -f -- "$st_file" 2>/dev/null || true
-  [ -n "$prev_file" ] && [ "$keep_prev" != "1" ] && rm -f -- "$prev_file" 2>/dev/null || true
+  olo_cleanup
   if [ "$rex_done" != "1" ] && [ "$rex_said" != "1" ]; then
     printf '%s\n' 'Rex: Couldn’t apply Rex’s limits.'
   fi
@@ -1038,11 +1176,6 @@ cleanup_one() {
 trap cleanup_one EXIT
 rex_tm() {
   if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi
-}
-rex_is_olo() {
-  [ -f "$1" ] && [ ! -L "$1" ] || return 1
-  IFS= read -r _h < "$1" 2>/dev/null || return 1
-  [ "$_h" = "$OLO_HEAD" ]
 }
 if [ "$scope" = "user" ]; then
   if [ ! -S "${XDG_RUNTIME_DIR:-}/bus" ]; then
@@ -1083,7 +1216,8 @@ new_cmd=$(printf '%s\n%s\n' "$unit_cmd" "$loaded_cmd" | awk -v ww="$WW" -v wp="$
     a = dec_norm(a); b = dec_norm(b)
     if (a == "0" || b == "0") return "0"
     if (length(a) != length(b)) return (length(a)>length(b) ? a : b)
-    return (a >= b ? a : b)
+    # Keep awk from rounding large limits to the same floating-point number.
+    return (("x" a) >= ("x" b) ? a : b)
   }
   function scan_limits(s, res,   w, n, i, skip, k, v) {
     res["w"] = "64"; res["p"] = "64"; res["s"] = "64"; res["b"] = "1024"
@@ -1147,19 +1281,8 @@ if [ "$scope" = "user" ]; then
 else
   [ ! -L "$target_dir" ] || rex_fail "$target_dir is a symbolic link; refusing to write there."
 fi
-# (Olo's previous file kept before anything changes: the file itself, by
-# another name beside it — no copy to make room for when it must go back,
-# its mode and times its own — and what is kept is what was looked at.)
-if rex_is_olo "$target_file"; then
-  prev_file=$(mktemp -u "$target_dir/.90-olo-limits.conf.XXXXXX") && ln -- "$target_file" "$prev_file" || { prev_file=""; rex_fail "Couldn’t keep the previous $target_file."; }
-  rex_is_olo "$prev_file" || rex_fail "$target_file changed as it was read; nothing was written."
-  had_prev=1
-fi
 mkdir -p -- "$target_dir" || rex_fail "Couldn’t create $target_dir."
 [ -d "$target_dir" ] && [ ! -L "$target_dir" ] || rex_fail "$target_dir isn’t a regular directory."
-tmp_file=$(mktemp "$target_dir/.90-olo-limits.conf.XXXXXX") || rex_fail "Couldn’t stage $target_file."
-printf '%s\n' "$OLO_HEAD" "# packaged: $unit_cmd" '[Service]' 'ExecStart=' "ExecStart=$new_cmd" > "$tmp_file" || rex_fail "Couldn’t write $target_file."
-chmod 0644 "$tmp_file" || rex_fail "Couldn’t set permissions on $target_file."
 verify_loaded() {
   _post=$(sh -c "$REX_INSPECT_SH" sh "$scope" "$OLO_HEAD" "$SYS_DROPIN" 2>/dev/null) || return 1
   _pst=$(read_kv "$_post" status)
@@ -1168,30 +1291,18 @@ verify_loaded() {
 }
 rollback() {
   _msg=$1
-  if [ "$moved" = "1" ]; then
-    # (Said as it went: "restored" only where it was.)
-    restore_prev || _msg=${_msg%; previous settings were restored.}.
-    if [ "$scope" = "user" ]; then
-      rex_tm 10 systemctl --user daemon-reload >/dev/null 2>&1 || true
-    else
-      rex_tm 10 systemctl daemon-reload >/dev/null 2>&1 || true
-    fi
+  olo_cleanup
+  trap 'exit 1' HUP INT TERM
+  [ "$olo_restored" = 1 ] || _msg=${_msg%; previous settings were restored.}.
+  if [ "$scope" = "user" ]; then
+    rex_tm 10 systemctl --user daemon-reload >/dev/null 2>&1 || true
+  else
+    rex_tm 10 systemctl daemon-reload >/dev/null 2>&1 || true
   fi
   rex_fail "$_msg"
 }
+olo_change "$target_file" "# packaged: $unit_cmd" '[Service]' 'ExecStart=' "ExecStart=$new_cmd"
 set +e
-# (`tmp_file` stays, another name of the file installed: by it the target
-# is known to be this run's own still, `restore_prev`.)
-if [ "$had_prev" = "1" ]; then
-  # Over Olo's own previous file, the one kept above, and no other.
-  [ "$target_file" -ef "$prev_file" ] || rollback "$target_file changed as this ran; nothing was written."
-  st_file=$(mktemp -u "$target_dir/.90-olo-limits.conf.XXXXXX") && ln -- "$tmp_file" "$st_file" && mv -f -- "$st_file" "$target_file" || rollback "Couldn’t install $target_file; previous settings were kept."
-  st_file=""
-else
-  # Where there was none: never over a file that came to be since.
-  ln -- "$tmp_file" "$target_file" || rollback "Couldn’t install $target_file: a file is there now that wasn’t, and was left as it is."
-fi
-moved=1
 if [ "$scope" = "user" ]; then
   rex_tm 10 systemctl --user daemon-reload || rollback "Couldn’t reload your systemd user manager; previous settings were restored."
   verify_loaded || rollback "Your systemd user manager didn’t load the expected command for rex.service; previous settings were restored."
@@ -1199,6 +1310,7 @@ else
   rex_tm 10 systemctl daemon-reload || rollback "systemd couldn’t reload its units; previous settings were restored."
   verify_loaded || rollback "systemd didn’t load the expected command for rex.service; previous settings were restored."
 fi
+olo_commit
 rex_done=1
 __OLO_APPLY_ONE__
 )
@@ -1237,7 +1349,8 @@ rex_done=1
 /// run directly as the account). Never removes foreign files, symlinks, or
 /// directories; reloads systemd (rolling back on reload error); never
 /// restarts any Rex server; emits `Rex: …` on every non-zero exit.
-const REX_UNDO: &str = r#"set -e
+const REX_UNDO: &str = concat!(
+    r#"set -e
 umask 022
 OLO_HEAD=@HEAD@
 SYS_DROPIN=@SYS_DROPIN@
@@ -1321,29 +1434,17 @@ rex_undo_one=$(cat <<'__OLO_UNDO_ONE__'
 set -e
 umask 022
 scope=$1; OLO_HEAD=$2; SYS_DROPIN=$3; BUS_WHO=${4:-}
-rex_done=0; rex_said=0; aside=""; keep_aside=0
+"#,
+    tweak_files!(),
+    r#"olo_limits=1
+rex_done=0; rex_said=0
 rex_fail() {
   rex_said=1
   printf 'Rex: %s\n' "$1"
   exit 1
 }
-# Olo's file, taken away under another name beside its own (`aside`), back
-# at its name: never over a file that has the name since. Where it can't go
-# back it is kept, and said where.
-put_aside_back() {
-  [ -n "$aside" ] || return 0
-  if ln -- "$aside" "$target_file" 2>/dev/null; then
-    rm -f -- "$aside"; aside=""
-    return 0
-  fi
-  keep_aside=1
-  printf 'Rex: %s\n' "The previous settings couldn’t be put back: they are kept at $aside (move that file to $target_file)."
-  return 1
-}
 cleanup_undo() {
-  # (Ended before it was done, by a signal or a time limit: put back.)
-  if [ "$rex_done" != "1" ] && [ "$keep_aside" != "1" ]; then put_aside_back || true; fi
-  [ -n "$aside" ] && [ "$keep_aside" != "1" ] && rm -f -- "$aside" 2>/dev/null || true
+  olo_cleanup
   if [ "$rex_done" != "1" ] && [ "$rex_said" != "1" ]; then
     printf '%s\n' 'Rex: Couldn’t put Rex’s limits back.'
   fi
@@ -1449,26 +1550,22 @@ if ! rex_is_olo "$target_file"; then
 fi
 rollback_undo() {
   _msg=$1
-  put_aside_back || _msg=${_msg%; previous settings were restored.}.
+  olo_cleanup
+  trap 'exit 1' HUP INT TERM
+  [ "$olo_restored" = 1 ] || _msg=${_msg%; previous settings were restored.}.
   undo_reload >/dev/null 2>&1 || true
   rex_fail "$_msg"
 }
+olo_change "$target_file"
+[ -n "$olo_dir" ] || rex_fail "$target_file changed as it was read."
 set +e
-# (Taken away by name, not removed: what was taken is then looked at, and
-# only Olo's own goes. A file saved in its place between the look above
-# and here is put back, never deleted.)
-_as=$(mktemp -u "$target_dir/.90-olo-limits.conf.XXXXXX") && mv -- "$target_file" "$_as" || rex_fail "Couldn’t remove $target_file."
-aside=$_as
-if ! rex_is_olo "$aside"; then
-  put_aside_back || true
-  rex_fail "$target_file changed as it was read; nothing was removed."
-fi
 if [ "$scope" = "user" ]; then
   undo_reload || rollback_undo "Couldn’t reload your systemd user manager; previous settings were restored."
 else
   undo_reload || rollback_undo "systemd couldn’t reload its units; previous settings were restored."
 fi
 check_after_undo ": left as it was." || rollback_undo "$undo_err"
+olo_commit
 rex_done=1
 __OLO_UNDO_ONE__
 )
@@ -1497,7 +1594,8 @@ else
   rex_run_checked rex_run_user sh -c "$rex_undo_one" sh user "$OLO_HEAD" "$SYS_DROPIN" "$_bus_who"
 fi
 rex_done=1
-"#;
+"#
+);
 
 pub use olo_host_setup::BRUSH;
 
@@ -2391,6 +2489,113 @@ true
 mod tests {
     use super::*;
 
+    // Run the host's scripts against disposable files. The only programs
+    // that apply settings or check services here are shell functions.
+    struct TweakHost(tempfile::TempDir);
+
+    impl TweakHost {
+        fn new() -> Self {
+            let host = Self(crate::script_dir());
+            for tune in [Tune::Sessions, Tune::Files, Tune::Kernel, Tune::Writeback, Tune::Memory, Tune::TempFiles] {
+                for name in tune.files() {
+                    std::fs::create_dir_all(host.file(name).parent().unwrap()).unwrap();
+                }
+            }
+            std::fs::write(host.file("/etc/ssh/sshd_config"), "Include /etc/ssh/sshd_config.d/*.conf\n").unwrap();
+            std::fs::write(host.file("/etc/sudoers"), format!("@includedir {}\n", host.file("/etc/sudoers.d").display())).unwrap();
+            host
+        }
+
+        fn file(&self, name: &str) -> std::path::PathBuf {
+            self.0.path().join(name.trim_start_matches('/'))
+        }
+
+        fn run(&self, script: &str, checking: &str) -> (bool, String) {
+            let root = self.0.path();
+            let script = format!(
+                r#"check() {{ {checking}
+}}
+ulimit() {{ echo 1048576; }}
+su() {{ return 0; }}
+sshd() {{ return 0; }}
+visudo() {{ return 0; }}
+systemctl() {{ if [ "$1" = show ]; then echo 1048576; else check; fi; }}
+sysctl() {{ if [ "$1" = -n ]; then echo 1048576; else check "$@"; fi; }}
+{script}"#
+            )
+            .replace("-d /var/tmp", "-d .")
+            .replace("-w /var/tmp", "-w .")
+            .replace("/etc/", &format!("{}/etc/", root.display()));
+            let out = std::process::Command::new("/bin/sh").env_clear().env("PATH", "/usr/bin:/bin").current_dir(root).args(["-c", &script]).output().unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+        }
+    }
+
+    #[test]
+    fn host_tweaks_leave_the_hosts_files_alone_on_apply_and_put_back() {
+        let tuning = Tuning::read(AS_IT_COMES);
+        for tune in [Tune::Files, Tune::Kernel, Tune::Memory, Tune::Writeback, Tune::TempFiles] {
+            let host = TweakHost::new();
+            for name in tune.files() {
+                std::fs::write(host.file(name), "local setting\n").unwrap();
+            }
+            for script in [tune.apply(&tuning).unwrap(), tune.undo()] {
+                let (ok, said) = host.run(&script, "return 0");
+                for name in tune.files() {
+                    assert_eq!(std::fs::read_to_string(host.file(name)).as_deref().ok(), Some("local setting\n"), "{name}: {said}");
+                }
+                assert!(!ok, "{tune:?} reported success over a local setting");
+            }
+        }
+    }
+
+    #[test]
+    fn host_tweaks_restore_the_whole_previous_file_set_after_a_refusal() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let host = TweakHost::new();
+        let files = Tune::Files.files();
+        let older = format!("{OLO_HEAD}\n# older\n");
+        let file = host.file(files[0]);
+        std::fs::write(&file, &older).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let before = std::fs::metadata(&file).unwrap();
+        for script in [Tune::Files.apply(&Tuning::read(AS_IT_COMES)).unwrap(), Tune::Files.undo()] {
+            let (ok, said) = host.run(&script, "return 1");
+            assert!(!ok, "{said}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), older);
+            let after = std::fs::metadata(&file).unwrap();
+            assert_eq!((after.ino(), after.mode()), (before.ino(), before.mode()));
+            assert!(files[1..].iter().all(|name| !host.file(name).exists()), "{said}");
+        }
+        let foreign = host.file(files[3]);
+        std::fs::write(&foreign, "mine").unwrap();
+        let (ok, said) = host.run(&Tune::Files.apply(&Tuning::read(AS_IT_COMES)).unwrap(), "return 0");
+        assert!(!ok, "{said}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), older);
+        assert_eq!(std::fs::read_to_string(&foreign).unwrap(), "mine");
+    }
+
+    #[test]
+    fn host_tweaks_keep_concurrent_edits_and_report_the_saved_original() {
+        let tuning = Tuning::read(AS_IT_COMES);
+        let original = format!("{OLO_HEAD}\n# earlier\n");
+        let name = Tune::Memory.files()[0];
+        for edit in [format!("echo changed > {name}"), format!("echo changed > replacement; mv replacement {name}")] {
+            let host = TweakHost::new();
+            std::fs::write(host.file(name), &original).unwrap();
+            let (ok, said) = host.run(&Tune::Memory.apply(&tuning).unwrap(), &format!("{edit}; return 1"));
+            assert!(!ok, "{said}");
+            assert_eq!(std::fs::read_to_string(host.file(name)).unwrap(), "changed\n");
+            assert!(
+                said.split_whitespace()
+                    .map(|word| std::path::Path::new(word.trim_end_matches('.')))
+                    .any(|path| { path.starts_with(host.0.path()) && std::fs::read_to_string(path).ok().as_ref() == Some(&original) }),
+                "no recovery path for the previous settings in {said:?}"
+            );
+        }
+    }
+
     /// The SSH-session tweak never loses a file in the SSH server's folder:
     /// one of the host's own at Olo's name is refused and left, by Apply
     /// and by Put Back; Olo's own earlier setting is back as it was when
@@ -2552,14 +2757,16 @@ mod tests {
                kept kernel: # was: fs.aio-max-nr = 65536\nkept kernel: fs.aio-max-nr = 1048576\n";
         let t = Tuning::read(&tuned);
         assert!(t.of(Tune::Kernel).kept && !t.of(Tune::Kernel).met());
-        let script = Tune::Kernel.apply(&t).unwrap();
-        assert!(
-            script.contains(&format!(
-                "{} '# was: fs.aio-max-nr = 65536' 'fs.aio-max-nr = 1048576' '# was: fs.inotify.max_user_watches = 524288' 'fs.inotify.max_user_watches = 2147483647' \
-                 '# was: fs.inotify.max_user_instances = 128' 'fs.inotify.max_user_instances = 2147483647' '# was: fs.inotify.max_queued_events = 16384' 'fs.inotify.max_queued_events = 1048576' > /etc/sysctl.d/90-olo-kernel.conf",
-                shell_word(OLO_HEAD)
-            )),
-            "{script}"
+        let host = TweakHost::new();
+        let (ok, said) = host.run(&Tune::Kernel.apply(&t).unwrap(), "return 0");
+        assert!(ok, "{said}");
+        let actual = std::fs::read_to_string(host.file(Tune::Kernel.files()[0])).unwrap();
+        assert_eq!(
+            actual,
+            format!(
+                "{OLO_HEAD}\n# was: fs.aio-max-nr = 65536\nfs.aio-max-nr = 1048576\n# was: fs.inotify.max_user_watches = 524288\nfs.inotify.max_user_watches = 2147483647\n\
+                 # was: fs.inotify.max_user_instances = 128\nfs.inotify.max_user_instances = 2147483647\n# was: fs.inotify.max_queued_events = 16384\nfs.inotify.max_queued_events = 1048576\n"
+            )
         );
     }
 
@@ -2621,17 +2828,15 @@ mod tests {
             assert!(parses(&tune.apply(&t).unwrap()), "{}", tune.apply(&t).unwrap());
             assert!(parses(&tune.undo()), "{}", tune.undo());
         }
-        // The file as `apply` writes it, by its own printf, read back as `undo` reads it.
-        let scratch = crate::script_dir();
-        let dir = scratch.path().to_owned();
-        let file = dir.join("90-olo-memory.conf");
-        let script = Tune::Memory.apply(&t).unwrap();
-        let printf = script.lines().find(|l| l.starts_with("printf")).unwrap().replace("/etc/sysctl.d/90-olo-memory.conf", file.to_str().unwrap());
-        assert!(std::process::Command::new("sh").args(["-c", &printf]).status().unwrap().success());
+        let host = TweakHost::new();
+        let (ok, said) = host.run(&Tune::Memory.apply(&t).unwrap(), "return 0");
+        assert!(ok, "{said}");
+        let file = host.file(Tune::Memory.files()[0]);
         let written = std::fs::read_to_string(&file).unwrap();
         assert_eq!(written.lines().skip(1).collect::<Vec<_>>(), ["# was: vm.swappiness = 60", "vm.swappiness = 10", "# was: vm.vfs_cache_pressure = 100", "vm.vfs_cache_pressure = 50"]);
-        let was = std::process::Command::new("sed").args(["-n", r"s/^# was: \(.*\) = \([0-9][0-9]*\)$/\1=\2/p"]).arg(&file).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&was.stdout), "vm.swappiness=60\nvm.vfs_cache_pressure=100\n");
+        let (ok, said) = host.run(&Tune::Memory.undo(), r#"echo "$3""#);
+        assert!(ok && !file.exists(), "{said}");
+        assert_eq!(said, "vm.swappiness=60\nvm.vfs_cache_pressure=100\n");
     }
 
     #[test]
@@ -2668,17 +2873,16 @@ mod tests {
         assert!(in_memory.short().contains(&Tune::TempFiles));
         let script = Tune::TempFiles.apply(&in_memory).unwrap();
         let all = "TMPDIR=/var/tmp TMP=/var/tmp TEMP=/var/tmp TEMPDIR=/var/tmp CLAUDE_CODE_TMPDIR=/var/tmp";
-        for must in [
-            format!("'export {all}' > /etc/profile.d/90-olo-tmpdir.sh"),
-            "'setenv TMPDIR /var/tmp' 'setenv TMP /var/tmp'".to_owned(),
-            "'TMPDIR=/var/tmp' 'TMP=/var/tmp' 'TEMP=/var/tmp' 'TEMPDIR=/var/tmp' 'CLAUDE_CODE_TMPDIR=/var/tmp' > /etc/environment.d/90-olo-tmpdir.conf".to_owned(),
-            format!("'[Manager]' 'DefaultEnvironment={all}' > /etc/systemd/system.conf.d/90-olo-tmpdir.conf"),
-            format!("'SetEnv {all}' > \"$f.new\" && mv -f \"$f.new\" \"$f\""),
-            "sshd -t".to_owned(),
-            "'Defaults env_keep += \"TMPDIR TMP TEMP TEMPDIR CLAUDE_CODE_TMPDIR\"' > \"$f.new\"".to_owned(),
-            "visudo -cf \"$f.new\"".to_owned(),
-        ] {
-            assert!(script.contains(&must), "{must}\n{script}");
+        let host = TweakHost::new();
+        let (ok, said) = host.run(&script, "return 0");
+        assert!(ok, "{said}");
+        let ssh = std::fs::read_to_string(host.file("/etc/ssh/sshd_config.d/00-olo-tmpdir.conf")).unwrap();
+        assert_eq!(ssh, format!("{OLO_HEAD}\nSetEnv {all}\n"));
+        let sudo = std::fs::read_to_string(host.file("/etc/sudoers.d/90-olo-tmpdir")).unwrap();
+        assert_eq!(sudo, format!("{OLO_HEAD}\nDefaults env_keep += \"TMPDIR TMP TEMP TEMPDIR CLAUDE_CODE_TMPDIR\"\n"));
+        assert!(host.run(&Tune::TempFiles.undo(), "return 0").0);
+        for name in Tune::TempFiles.files() {
+            assert!(!host.file(name).exists(), "{name}");
         }
         assert!(none_left(&script), "every name put in: {script}");
         // On disk already (its `/tmp` is a disk's, or it says where): nothing to do.
@@ -3195,6 +3399,78 @@ exit 1
         }
     }
 
+    #[test]
+    fn rex_server_limits_keep_an_in_place_edit_on_failed_reload() {
+        let f = RexFixture::new();
+        let apply = f.rex_apply_script("shared", "alice");
+        let (ok, out, err) = f.run_sh(&apply, &[]);
+        assert!(ok, "{out}\n{err}");
+        let file = f.sys_dropin();
+        let original = std::fs::read_to_string(&file).unwrap();
+        f.write_state("sys_reload_does", &format!("rm -f -- \"$0\"; echo changed > '{}'", file.display()));
+        f.write_state("sys_reload_fail", "1");
+        let (ok, out, _) = f.run_sh(&apply, &[]);
+        assert!(!ok, "{out}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "changed\n");
+        assert!(
+            std::fs::read_dir(file.parent().unwrap()).unwrap().flatten().any(|p| { out.contains(p.path().to_str().unwrap()) && std::fs::read_to_string(p.path()).as_ref().ok() == Some(&original) }),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn rex_server_limits_never_restore_into_a_replacement_directory() {
+        let f = RexFixture::new();
+        let (ok, out, err) = f.run_sh(&f.rex_apply_script("shared", "alice"), &[]);
+        assert!(ok, "{out}\n{err}");
+        let file = f.sys_dropin();
+        let original = std::fs::read_to_string(&file).unwrap();
+        f.write_state("sys_reload_does", &format!("mkdir -p '{}'", file.display()));
+        f.write_state("sys_reload_fail", "1");
+        let (ok, out, _) = f.run_sh(&Tune::RexLimits.undo(), &[("OLO_REX_MODE", "shared")]);
+        assert!(!ok, "{out}");
+        assert!(std::fs::read_dir(&file).unwrap().next().is_none(), "{out}");
+        assert!(
+            std::fs::read_dir(file.parent().unwrap()).unwrap().flatten().any(|p| { out.contains(p.path().to_str().unwrap()) && std::fs::read_to_string(p.path()).as_ref().ok() == Some(&original) }),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn rex_server_limits_recover_when_interrupted_during_install() {
+        let f = RexFixture::new();
+        // The disposable writer receives TERM as soon as ln publishes
+        // its file, before the next shell command can run.
+        let script = f.rex_apply_script("shared", "alice").replace(
+            "scope=$1; OLO_HEAD=$2; SYS_DROPIN=$3; WW=",
+            r#"ln() {
+  command ln "$@" || return 1
+  for dest do :; done
+  if [ "$dest" = "$target_file" ]; then kill -TERM "$$"; fi
+}
+scope=$1; OLO_HEAD=$2; SYS_DROPIN=$3; WW="#,
+        );
+        let (ok, out, err) = f.run_sh(&script, &[]);
+        assert!(!ok && !f.sys_dropin().exists(), "{out}\n{err}");
+    }
+
+    #[test]
+    fn rex_server_limits_never_hide_a_vendor_drop_in() {
+        let f = RexFixture::new();
+        let env = [("OLO_REX_USER", "alice")];
+        let before = f.look_rex(&env);
+        let apply = Tune::RexLimits.apply(&before).unwrap();
+        let path = f.root.join("usr/lib/systemd/system/rex.service.d/90-olo-limits.conf");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "[Service]\nLimitNOFILE=8192\n").unwrap();
+        f.write_state("sys_dropins", path.to_str().unwrap());
+        let (ok, out, err) = f.run_sh(&apply, &env);
+        assert!(!ok && !f.sys_dropin().exists(), "Apply would hide the vendor setting: {out}\n{err}");
+        let after = f.look_rex(&env);
+        assert!(after.rex_limits.blocked.as_ref().is_some_and(|reason| reason.contains("90-olo-limits.conf")));
+        assert!(Tune::RexLimits.apply(&after).is_none());
+    }
+
     /// Fixture-tree tests for `LOOK`, `REX_APPLY`, and `REX_UNDO`:
     /// covers every refusal of Point 2 (asserting no file written and none
     /// removed), decimal-string merge of huge integers & `0`, stale refresh
@@ -3226,16 +3502,16 @@ exit 1
             assert!(!f.usr_dropin().exists(), "shared apply must write ONLY the system file");
             assert!(!f.etc_usr_dropin().exists(), "must never write /etc/systemd/user");
 
-            // Stale refresh: package drops --max-windows and --max-blocks and adds --log-level info.
-            // Refreshing MUST keep 9007199254740993 and 0!
+            // The new packaged limit differs from the old one by one,
+            // below the precision of awk's floating-point comparison.
             let new_sys = format!("{}/usr/bin/rex server run --listen /run/rex/server.sock --log-level info", f.root.display());
-            std::fs::write(f.root.join("usr/lib/systemd/system/rex.service"), format!("[Service]\nExecStart={new_sys}\n")).unwrap();
+            std::fs::write(f.root.join("usr/lib/systemd/system/rex.service"), format!("[Service]\nExecStart={new_sys} --max-windows 9007199254740992\n")).unwrap();
             let stale = f.look_rex(&[("OLO_REX_USER", "alice")]);
             assert!(stale.rex_limits.stale && stale.of(Tune::RexLimits).met() && stale.short().contains(&Tune::RexLimits), "{:?}", stale.rex_limits);
             let (ok, out, err) = f.run_sh(&Tune::RexLimits.apply(&stale).unwrap(), &[("OLO_REX_USER", "alice")]);
             assert!(ok, "stale refresh failed: {out}\n{err}");
             let refreshed_txt = std::fs::read_to_string(f.sys_dropin()).unwrap();
-            assert!(refreshed_txt.contains(&format!("# packaged: {new_sys}")), "{refreshed_txt}");
+            assert!(refreshed_txt.contains(&format!("# packaged: {new_sys} --max-windows 9007199254740992")), "{refreshed_txt}");
             assert!(
                 refreshed_txt.contains(&format!("ExecStart={new_sys} --max-windows 9007199254740993 --max-panes 128 --max-sessions 128 --max-blocks 0")),
                 "stale refresh must keep configured limits: {refreshed_txt}"

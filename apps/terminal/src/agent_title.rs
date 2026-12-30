@@ -85,7 +85,7 @@ pub fn set_for(asker: &Asker, title: &str, cwd: Option<&Path>) -> Result<String,
     if asker.shared && cwd.is_none() {
         return Err("Say which folder you are working in (cwd): this agent's requests come through a server all its sessions share, so only the folder says which tab is yours.".into());
     }
-    let tab = find_tab(asker, cwd).ok_or("This session isn't in an Olo Terminal tab (or Terminal's setting for it is off).")?;
+    let tab = find_tab(asker, cwd).ok_or("Terminal couldn’t identify a single tab for this session. Check the folder and the tab title setting.")?;
     hand_over(&tab, title)?;
     Ok(if title.is_empty() { "The tab's title is its own again.".into() } else { format!("The tab is titled \u{201c}{title}\u{201d}.") })
 }

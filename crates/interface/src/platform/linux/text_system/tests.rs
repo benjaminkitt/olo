@@ -1,5 +1,10 @@
 use super::*;
 
+#[path = "../../../../../../tools/dev/test_dir.rs"]
+mod test_dir;
+#[path = "../../../../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 fn font_catalog(fonts: Vec<Vec<u8>>) -> OloTextSystem {
     let system = OloTextSystem::new();
     {
@@ -71,6 +76,64 @@ fn monospaced_catalog_excludes_proportional_faces() {
     assert_eq!(system.monospaced_font_names(), ["Noto Sans Mono"]);
     assert!(system.monospaced_font_styles("Noto Sans").unwrap().styles.is_empty(), "a saved proportional family must not reach Terminal");
     assert!(system.monospaced_font_styles("Gone").unwrap().styles.is_empty());
+}
+
+/// Terminal asks for the family chosen in Preferences each time the choice
+/// changes. The program that asks has fontconfig's folder to itself.
+#[test]
+fn a_font_installed_while_the_program_runs_is_found() {
+    let test = "platform::linux::text_system::tests::a_font_installed_while_the_program_runs_is_found";
+    let invocation = test_invocation::Invocation { marker: "OLO_TEST_FONTS_INSTALLED", test, args: &["--exact", test, "--test-threads=1"] };
+    let fonts = |home: &std::path::Path| home.join("fonts");
+    if !invocation.is_child() {
+        let home = test_dir::new("fonts-installed-");
+        std::fs::create_dir(fonts(home.path())).unwrap();
+        let config = home.path().join("fonts.conf");
+        std::fs::write(&config, format!("<?xml version=\"1.0\"?><fontconfig><dir>{}</dir></fontconfig>", fonts(home.path()).display())).unwrap();
+        let ran = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env("FONTCONFIG_FILE", config).env("HOME", home.path()).output().unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&ran.stderr));
+        return;
+    }
+
+    // Olo's own fixed-width face, under a name no computer has.
+    let install = |name: &str| {
+        let renamed = |from: &str, to: &str, data: &mut [u8]| {
+            let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<_>>();
+            for (from, to) in [(from.as_bytes().to_vec(), to.as_bytes().to_vec()), (utf16(from), utf16(to))] {
+                for at in 0..=data.len() - from.len() {
+                    if data[at..].starts_with(&from) {
+                        data[at..at + to.len()].copy_from_slice(&to);
+                    }
+                }
+            }
+        };
+        let mut data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fonts/NotoSansMono[wght].ttf")).unwrap();
+        assert_eq!(name.len(), "Noto Sans Mono".len(), "renamed in place");
+        renamed("Noto Sans Mono", name, &mut data);
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        std::fs::write(fonts(&home).join(format!("{name}.ttf")), data).unwrap();
+    };
+    let system = OloTextSystem::new();
+    let face = |family: &str| {
+        let styles = system.monospaced_font_styles(family).unwrap();
+        system.font_id(&styles.select("Bold", crate::FontWeight::NORMAL).unwrap().normal.font(family.to_owned())).unwrap()
+    };
+    install("Olo Test First");
+    let first = face("Olo Test First");
+    assert!(system.monospaced_font_styles("Olo Test Later").unwrap().styles.is_empty());
+
+    install("Olo Test Later");
+    let later = face("Olo Test Later");
+    let family = |id: FontId| {
+        let state = system.0.read();
+        state.sources[state.instances[id.0].source].family.clone()
+    };
+    assert_eq!((family(first), family(later)), ("Olo Test First".into(), "Olo Test Later".into()));
+    // The text drawn in the first keeps its face.
+    assert_eq!(face("Olo Test First"), first);
+    let names = system.all_font_names();
+    assert_eq!(names.iter().filter(|name| name.starts_with("Olo Test")).collect::<Vec<_>>(), ["Olo Test First", "Olo Test Later"]);
 }
 
 // Limit each search to the records declared in the bundled font.

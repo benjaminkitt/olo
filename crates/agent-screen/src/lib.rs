@@ -721,6 +721,27 @@ fn agy_work_hint(l: &str) -> bool {
     left.split(" · ").any(is_work_seg)
 }
 
+/// A short pane can show only the lower rule and the cancel hint.
+/// A narrow one can wrap that hint in the middle of a word. Neither
+/// gives us a field to type into.
+fn agy_clipped_work_hint(lines: &[&str]) -> bool {
+    let Some(rule) = lines.iter().rposition(|l| agy_rule(l) || matches!(l.trim(), "──" | "───")) else { return false };
+    let footer = &lines[rule + 1..];
+    if footer.is_empty() || footer.len() > 12 {
+        return false;
+    }
+    let mut hint = String::new();
+    for row in footer {
+        let row = row.trim();
+        let left = row.split_once("  ").map_or(row, |(left, _)| left).split('·').next().unwrap_or_default();
+        hint.extend(left.chars().filter(|c| !c.is_whitespace()).take(12));
+        if hint.len() > 11 {
+            return false;
+        }
+    }
+    hint.eq_ignore_ascii_case("esctocancel")
+}
+
 /// Scans upward from Antigravity's input-box upper rule (`top`) for its
 /// braille status spinner (`agy_status`), stepping over empty lines,
 /// `└ Tip:` lines, indented multi-step checklist items (`  ⎿  ✓ ...`,
@@ -1123,7 +1144,7 @@ pub fn classify(agent: Agent, screen: &str) -> State {
         // `State::Working`.
         let lines: Vec<&str> = screen.lines().collect();
         let Some((top, bottom, chat)) = agy_input_box(&lines) else {
-            return State::Idle;
+            return if agy_clipped_work_hint(&lines) { State::Working } else { State::Idle };
         };
         let footer_from = agy_footer_start(&lines, bottom);
         let hinted = chat && lines[footer_from..].iter().any(|l| agy_work_hint(l));
@@ -1202,7 +1223,7 @@ pub fn classify(agent: Agent, screen: &str) -> State {
         _ => {
             !dialog_frag
                 && ((bottom6.contains("esc to interrupt")
-                    && (at_prompt(agent, screen)
+                    && (live_field
                         || non_empty.iter().rev().take(6).any(|l| {
                             let t = l.trim_start();
                             !t.starts_with('❯') && !t.starts_with('>') && t.to_ascii_lowercase().contains("esc to interrupt)")
@@ -2015,6 +2036,39 @@ pub fn field_empty_drawn(agent: Agent, screen: &str, unfaint: &str) -> bool {
     plain(&typed) && below
 }
 
+/// Keep It Going sends Return after the message to avoid pasting a
+/// newline. In the meantime a chooser, a feedback box or another draft
+/// can take the keyboard without a change of foreground process.
+/// `before` is the screen whose empty field accepted the message.
+pub fn can_submit_continuation(agent: Agent, before: &str, screen: &str, message: &str) -> bool {
+    if message.trim().is_empty()
+        || classify(agent, screen) != State::Idle
+        || parse_question(agent, screen).is_some()
+        || has_survey_fragment(agent, screen)
+        || parse_survey(agent, screen).is_some()
+        || parse_full_permissions_warning(screen).is_some()
+        || (agent == Agent::Codex && codex_faster_model_picker(screen).is_some())
+    {
+        return false;
+    }
+    let Some(echo) = field_text(agent, screen) else { return false };
+    // A remote pane may still show the original prompt. Once anything
+    // changes, the field must show the entire message, including any
+    // text that wrapped at the right edge.
+    if screen == before {
+        return true;
+    }
+    let mut rest = message.trim();
+    for row in echo.lines() {
+        if row.is_empty() {
+            return false;
+        }
+        let Some(tail) = rest.strip_prefix(row) else { return false };
+        rest = tail.trim_start();
+    }
+    rest.is_empty()
+}
+
 /// A question its agent asks that Auto Approve may answer Yes to: one
 /// asking leave to go on ("Do you want to proceed?", "Do you want to make
 /// this edit to …?", Codex's "Would you like to run the following
@@ -2459,17 +2513,9 @@ pub fn has_survey_fragment(agent: Agent, screen: &str) -> bool {
     false
 }
 
-/// Claude Code's offer to send a feedback report it has drafted: one
-/// line of three keys, "1 to review · 2 to send · 0 to dismiss", the
-/// last thing above its field. Not a survey and never set aside for
-/// anyone: the ShiftUp lead's item 48 (2026-11-27), with Ben's rule
-/// there: "no feedback report is ever sent, and nothing answers that box
-/// by itself". While it shows, a message beginning "2 …" would send the
-/// report, so nothing is typed into that screen and whoever looks after
-/// the agent is told. Its line as drawn, if it shows: the three keys in
-/// their order and nothing else on the line, at the screen's foot. (Read
-/// from the words the lead quoted, not yet from a capture of the box:
-/// where it is drawn otherwise it isn't seen, which is today's state.)
+/// Claude Code shows three keys above its field when it drafts a
+/// feedback report. A message beginning with “2” would send it. Keep
+/// input out of that box and report the keys, joining wrapped rows.
 pub fn feedback_draft(agent: Agent, screen: &str) -> Option<String> {
     feedback_draft_at(agent, screen).map(|(_, keys)| keys)
 }
@@ -2489,30 +2535,35 @@ pub fn feedback_draft_in_front(agent: Agent, screen: &str) -> bool {
 
 /// [`feedback_draft`], and the line its keys are on.
 fn feedback_draft_at(agent: Agent, screen: &str) -> Option<(usize, String)> {
-    if agent != Agent::Claude {
+    if agent != Agent::Claude || !screen.contains('0') {
         return None;
     }
-    // (The last thing above its field: the line under it, blanks aside,
-    // is the rule over the field, or the field itself. The same words
-    // printed in what it wrote, a bullet's line or a line of a list
-    // further up, are not the box: taken for it, every message to a
-    // healthy agent was refused, and the `0` it was told to press was
-    // typed into its field. A code review, 2026-11-27.)
+    // Start at the field. A long unsent message can put the keys far
+    // above the footer. An example in the answer can have its own border.
     let lines: Vec<&str> = screen.lines().collect();
-    let rule = |l: &str| l.trim().chars().filter(|c| *c == '─').count() >= 20;
-    let field = |l: &str| {
+    // The keys can arrive before Claude draws the lower rule. Require
+    // a field marker even then so a quoted example box cannot claim it.
+    let mark = lines.iter().rposition(|l| {
         let t = l.trim_start();
-        t.starts_with('❯') || t.starts_with("│ >") || t.starts_with("╭")
-    };
-    let from = lines.len().saturating_sub(40);
-    (from..lines.len()).rev().find_map(|i| {
-        let words = lines[i].split_whitespace().collect::<Vec<_>>().join(" ");
-        let keys = words.trim_start_matches(['│', ' ']).trim_end_matches(['│', ' ']);
-        let rest = keys.strip_prefix("1 to review")?.strip_suffix("0 to dismiss")?;
-        // (Between them: the middle key and what divides the three, nothing more.)
+        t.starts_with('❯') || t.starts_with("│ >") || t.starts_with("│ ❯")
+    })?;
+    let above = |row: usize| lines[..row].iter().rposition(|l| !l.trim().is_empty());
+    let over = above(mark)?;
+    let edge = lines[over].trim();
+    let last = if (edge.starts_with('─') && edge.ends_with('─')) || (edge.starts_with('╭') && drawn_only(edge)) { above(over)? } else { over };
+    let row = |i: usize| lines[i].trim().trim_matches('│').trim();
+    if !row(last).ends_with('s') {
+        return None;
+    }
+    (last.saturating_sub(7)..=last).rev().find_map(|i| {
+        if !row(i).starts_with('1') {
+            return None;
+        }
+        let keys = (i..=last).flat_map(|n| row(n).split_whitespace()).collect::<Vec<_>>().join(" ");
+        let joined = keys.split_whitespace().collect::<String>();
+        let rest = joined.strip_prefix("1toreview")?.strip_suffix("0todismiss")?;
         let middle = rest.trim_matches(|c: char| !c.is_alphanumeric());
-        let over_the_field = lines[i + 1..].iter().find(|l| !l.trim().is_empty()).is_some_and(|l| rule(l) || field(l));
-        (middle == "2 to send" && over_the_field).then(|| (i, keys.to_owned()))
+        (middle == "2tosend").then(|| (i, if i == last { keys } else { "1 to review · 2 to send · 0 to dismiss".to_owned() }))
     })
 }
 
@@ -2579,6 +2630,10 @@ pub struct ApprovalPrompt {
     pub key_was: u64,
     pub question: String,
     pub tool: Option<String>,
+    /// Rows identifying the request when its command alone cannot.
+    /// A file read can name the file above a generic question. Two
+    /// tools can show the same arguments under different headings.
+    pub subject: Option<String>,
     pub command: Option<String>,
     /// Set when the terminal folded long output (e.g. agy's `"⋯ 28 lines hidden"`).
     pub folded_lines: Option<usize>,
@@ -3759,7 +3814,8 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     // Approve answered it at the first one's time: Rex's
     // `a_question_is_answered_when_its_time_comes` said so from the day
     // the key was made of the box's parts alone; found 2026-11-29.)
-    if command.is_none() {
+    let mut subject = Vec::new();
+    if command.is_none() || (agent == Agent::Claude && tool.is_none()) {
         let ruled = |l: &str| {
             let t = l.trim();
             t.starts_with("────────") && t.chars().all(|c| c == '─')
@@ -3794,6 +3850,7 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
                 if warning || t.to_ascii_lowercase().starts_with("tip:") || is_dash(l) {
                     continue;
                 }
+                subject.push(t);
                 t.hash(&mut h);
             }
         } else if let Some(at) = header_slice.iter().rposition(|l| named(unmarked(l))) {
@@ -3803,6 +3860,7 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
             let mut open = 0i32;
             for (i, l) in header_slice[at..].iter().take(8).enumerate() {
                 let t = if i == 0 { unmarked(l) } else { l.trim() };
+                subject.push(t);
                 t.hash(&mut h);
                 open += t.matches('(').count() as i32 - t.matches(')').count() as i32;
                 if open <= 0 {
@@ -3812,8 +3870,9 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
         }
     }
 
+    let subject = (!subject.is_empty()).then(|| subject.join("\n"));
     let command_whole = shows_whole(command.as_deref(), folded_lines);
-    Some(ApprovalPrompt { key: h.finish(), key_was, question: question_text, tool, command, folded_lines, choices, selected_index: Some(selected_index), auto_block_secs, command_whole })
+    Some(ApprovalPrompt { key: h.finish(), key_was, question: question_text, tool, subject, command, folded_lines, choices, selected_index: Some(selected_index), auto_block_secs, command_whole })
 }
 
 /// Codex 0.177.1 may draw a folder and a title in place of a context meter.
@@ -4316,7 +4375,9 @@ pub fn error_line(screen: &str) -> Option<String> {
         let t = l.trim_start();
         ['❯', '›'].iter().any(|m| t.strip_prefix(*m).is_some_and(|rest| !rest.trim().is_empty())) || t.strip_prefix("> ").is_some_and(|rest| !rest.trim().is_empty())
     };
-    screen.lines().rev().filter(|l| !l.trim().is_empty()).take(60).take_while(|l| !said(l)).find_map(|l| {
+    let lines: Vec<_> = screen.lines().collect();
+    let end = claude_field_row(&lines).unwrap_or(lines.len());
+    lines[..end].iter().rev().filter(|l| !l.trim().is_empty()).take(60).take_while(|l| !said(l)).find_map(|l| {
         let words = l.trim().trim_start_matches(['●', '•', '⎿', '└', '│', '*', ' ']).trim();
         words.get(..9).is_some_and(|head| head.eq_ignore_ascii_case("api error")).then(|| words.to_owned())
     })
@@ -4332,8 +4393,9 @@ pub fn parse_api_error(agent: Agent, screen: &str) -> Option<String> {
     }
     let lines = foreground_rows(agent, screen);
     let prompt_idxs = prompt_line_indices(agent, &lines);
+    let end = if agent == Agent::Claude { claude_field_row(&lines).unwrap_or(lines.len()) } else { lines.len() };
     let mut seen_non_chrome = 0usize;
-    for (idx, raw) in lines.iter().enumerate().rev() {
+    for (idx, raw) in lines[..end].iter().enumerate().rev() {
         let line = raw.trim();
         if line.is_empty() {
             continue;
@@ -4347,7 +4409,7 @@ pub fn parse_api_error(agent: Agent, screen: &str) -> Option<String> {
         let is_user_turn_line = (line.starts_with(['❯', '›', '»']) || line.starts_with("> ")) && {
             let body = line.trim_start_matches(['❯', '›', '»', '>', ' ', '\u{a0}']).trim();
             let bl = body.to_ascii_lowercase();
-            !body.is_empty() && !bl.starts_with("ask ") && !bl.starts_with("try \"") && !bl.starts_with("accept-edits mode") && !bl.starts_with("auto mode") && !bl.starts_with("plan mode")
+            !body.is_empty() && !(agent == Agent::Codex && bl == "ask codex to do anything") && !(agent == Agent::Antigravity && agy_mode_hint(body))
         };
         if is_user_turn_line {
             break;
@@ -4359,8 +4421,9 @@ pub fn parse_api_error(agent: Agent, screen: &str) -> Option<String> {
         if low_raw.contains("? for shortcuts") || low_raw.contains("← for agents") || low_raw.contains("shift+tab to cycle") || low_raw.starts_with("gpt-") {
             continue;
         }
-        // Codex's turn-completion summary or a non-error assistant reply means the current turn succeeded!
-        if agent == Agent::Codex && (low_raw.contains("worked for ") || (line.starts_with("• ") && !low_raw.contains("error") && !low_raw.contains("failed") && !low_raw.contains("interrupted"))) {
+        // Codex marks its own errors with a square. A bullet starts
+        // the assistant's prose, even if it quotes a stream failure.
+        if agent == Agent::Codex && (low_raw.contains("worked for ") || line.starts_with("• ")) {
             break;
         }
         seen_non_chrome += 1;
@@ -4368,9 +4431,9 @@ pub fn parse_api_error(agent: Agent, screen: &str) -> Option<String> {
             break;
         }
         if let Some(after_sq) = line.strip_prefix("■ ").map(str::trim).filter(|s| !s.is_empty()) {
-            // Skip Codex's expected user-denial notice ("Conversation interrupted - tell the model what to do differently")
-            // if a turn isn't failed; wait: when an API/stream error actually happens, Codex prints "■ stream disconnected" / "■ unexpected status".
-            // Keep real errors (including stream/API failures), and still report genuine unrecovered interrupts only when it's the current turn's tail!
+            if agent == Agent::Codex && (after_sq == "Conversation interrupted" || after_sq.starts_with("Conversation interrupted - ")) {
+                return None;
+            }
             return Some(after_sq.to_owned());
         }
         let l = line.trim_start_matches(['⎿', '●', '•', '✗', '✕', '⚠', ' ']).trim();
@@ -5000,6 +5063,14 @@ mod tests {
         assert!(is_agy_signing_in(&splash(" ⣷  Signing in\n ...")));
         assert!(!is_agy_signing_in(&splash(" ⣷  Signing\n invoices")), "another word");
         assert!(!is_agy_signing_in(&splash(" ⣷  Designing\n interfaces")));
+        for short in ["────────\nesc to cancel", "──\nes\nc \nto\n c\nan\nce\nl", "───\n>\n───\nesc\nto \ncan\ncel"] {
+            assert_eq!(classify(Agent::Antigravity, short), State::Working, "{short}");
+            assert!(!at_prompt(Agent::Antigravity, short));
+        }
+        for idle in ["────────\nactivated bash mode · esc to cancel", "────────\n> Draft\n────────\nesc to cancel\n────────\n? for shortcuts"]
+        {
+            assert_eq!(classify(Agent::Antigravity, idle), State::Idle, "{idle}");
+        }
         for steps in [1, 4, 7] {
             let checklist: String = (0..steps).map(|i| format!("     ● Step {i} of the plan\n")).collect();
             let screen = format!("⡿  Generating...\n{checklist}{AGY_RULE}\n> Accept-edits mode\n{AGY_RULE}\n");
@@ -5890,6 +5961,16 @@ mod tests {
     }
 
     #[test]
+    fn a_codex_error_quoted_while_working_is_still_prose() {
+        for quoted in ["API Error: investigating the retry", "The stream disconnected last time"] {
+            let screen = format!("› Explain the outage\n• {quoted}\n› Ask Codex to do anything\n");
+            assert_eq!(parse_api_error(Agent::Codex, &screen), None);
+            let failed = screen.replace("• ", "■ ");
+            assert_eq!(parse_api_error(Agent::Codex, &failed).as_deref(), Some(quoted));
+        }
+    }
+
+    #[test]
     fn parses_folder_trust_structured_approvals_api_errors_and_usage() {
         let rule = "────────────────────────────────────────";
         let dashed = "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌";
@@ -6452,6 +6533,11 @@ mod tests {
         assert_eq!(error_line(&before), None);
         let quoted = format!("❯ go on\n  ⎿  API Error: 529 Overloaded\n  ⎿  the fixture expects API Error: 401\n{rule}\n❯ \n{rule}\n");
         assert_eq!(error_line(&quoted).as_deref(), Some("API Error: 529 Overloaded"));
+        let draft = format!("  ⎿  API Error: 529 Overloaded\n{rule}\n❯ next question\n  API Error: 401 in an example\n{rule}\n");
+        assert_eq!(error_line(&draft).as_deref(), Some("API Error: 529 Overloaded"));
+        assert_eq!(parse_api_error(Agent::Claude, &draft).as_deref(), Some("API Error: 529 Overloaded"));
+        let answered = before.replace("try again", "Ask the maintainer");
+        assert_eq!(parse_api_error(Agent::Claude, &answered), None);
     }
 
     /// Claude Code's drafted feedback report (the ShiftUp lead's item 48):
@@ -6488,6 +6574,18 @@ mod tests {
         // Over a field with several lines typed in it: still the box.
         let typed = format!("● Done.\n\n  1 to review · 2 to send · 0 to dismiss\n{rule}\n❯ a first line\n  a second\n  a third\n{rule}\n  ? for shortcuts\n");
         assert!(feedback_draft(Agent::Claude, &typed).is_some());
+        assert!(feedback_draft(Agent::Claude, &typed.replace("a first line", "1. Review my notes")).is_some());
+        let tall = typed.replace("  a third\n", &"  more text\n".repeat(50));
+        assert!(!at_prompt(Agent::Claude, &tall));
+        let wrapped = boxed.replace(" · 2 to send", " ·\n  2 to send");
+        assert!(!at_prompt(Agent::Claude, &wrapped));
+        let hard_wrap = boxed.replace("0 to dismiss", "0 to dis\n  miss");
+        assert!(!at_prompt(Agent::Claude, &hard_wrap));
+        assert!(feedback_draft(Agent::Claude, &format!("  1 to review · 2 to send · 0 to dismiss\n{rule}\n❯ ")).is_some());
+        for example in ["╭────────╮\n│ sample │\n╰────────╯", "──────────────────── end of example"] {
+            let quoted = boxed.replace("0 to dismiss\n", &format!("0 to dismiss\n{example}\n● Done.\n"));
+            assert!(at_prompt(Agent::Claude, &quoted), "{quoted}");
+        }
         // Words that quote it, a line with more on it, a line with a key missing: not the box.
         assert!(feedback_draft(Agent::Claude, &boxed.replace("  1 to review", "● The box says \"1 to review")).is_none());
         assert!(feedback_draft(Agent::Claude, &boxed.replace("0 to dismiss", "0 to dismiss, it says")).is_none());

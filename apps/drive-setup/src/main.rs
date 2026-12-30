@@ -1336,7 +1336,9 @@ impl DriveSetup {
                         }
                         disks::write_image(&disk.path, &image, &flag, &mut |p| {
                             let f = p.done as f32 / p.total.max(1) as f32;
-                            report(Some(f), format!("{} of {}, {}/s", format_size(p.done), format_size(p.total), format_size(p.rate as u64)));
+                            let progress = olo_kit::tr!("{} of {}", format_size(p.done), format_size(p.total));
+                            let rate = olo_kit::tr!("{}/s", format_size(p.rate as u64));
+                            report(Some(f), olo_kit::tr!("{}, {}", progress, rate));
                         })?;
                         Ok(Some(Item::Disk(disk.path.clone())))
                     },

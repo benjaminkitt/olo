@@ -42,7 +42,7 @@ impl Registry {
         let head = self.read_revision(app, &live.revision)?;
         let mut previous = head.parent;
         while let Some(id) = previous {
-            ensure!(!cancelled(), "Review cancelled.");
+            ensure!(!cancelled(), "Review canceled.");
             let row = self.read_revision(app, &id)?;
             if row.snapshot.published != head.snapshot.published {
                 let mut draft = self.restore_snapshot(&live, row.snapshot, false)?;

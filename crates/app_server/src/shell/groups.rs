@@ -490,7 +490,7 @@ fn waiting_to_draw(w: &WindowElement) -> bool {
 /// modal xdg-dialog, or is tagged `floating` (the kit's
 /// `WindowOptions::dialog`, Quick Look). (Not any xdg-dialog: GTK 4 gives
 /// every window one, its main windows too.)
-pub(super) fn is_dialog(t: &smithay::wayland::shell::xdg::ToplevelSurface) -> bool {
+pub(crate) fn is_dialog(t: &smithay::wayland::shell::xdg::ToplevelSurface) -> bool {
     use smithay::wayland::{
         compositor,
         shell::xdg::{XdgToplevelSurfaceData, dialog::ToplevelDialogHint},

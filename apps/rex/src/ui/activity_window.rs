@@ -215,7 +215,13 @@ impl RexWindow {
             cx.request_close();
             return div();
         }
-        self.render_sidebar(f32::from(cx.viewport_size().width), None, cx).on_window_key_down(|event, cx| {
+        let mut panel = self.render_sidebar(f32::from(cx.viewport_size().width), None, cx);
+        self.due.at(self.notice.until(), cx, |_, cx| cx.invalidate());
+        if let Some(text) = self.notice.text() {
+            let notice = StringView::new(text.clone()).size(style::SMALL_SIZE).wrap(true);
+            panel = panel.child(widgets::separator()).child(div().w_full().flex_shrink_0().px(px(m::SPACING)).py(px(m::TIGHT)).child(notice));
+        }
+        panel.on_window_key_down(|event, cx| {
             let k = &event.keystroke;
             if !k.composing && !k.modifiers.modified() && k.key == "escape" {
                 cx.stop_propagation();
@@ -288,6 +294,35 @@ mod tests {
 
     fn identity(handle: &WindowHandle<RexWindow>) -> WinId {
         drawn(handle, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.id).unwrap())
+    }
+
+    #[test]
+    fn a_detached_activity_reply_stays_in_the_window_that_asked() {
+        let Some(desk) = client_tests::Desk::open_otalk("ui::activity_window::tests::a_detached_activity_reply_stays_in_the_window_that_asked") else { return };
+        let owner = open(&desk.window);
+        let panel = panel(owner).unwrap();
+        let id = identity(&panel);
+        let message = olo_kit::tr!("“{}” wasn’t closed: the list changed since you opened the menu. Try again.", "Check the project’s build and test results");
+        for mode in [olo_theme::ThemeMode::Light, olo_theme::ThemeMode::Dark] {
+            theme::set_standalone_mode(mode);
+            for (scale, w, h) in [(1., 300., 210.), (1.25, 320., 224.), (1.5, 380., 480.), (1.75, 400., 256.), (2., 420., 260.)] {
+                let size = olo_kit::size(px(w), px(h));
+                drawn(&panel, move |cx| {
+                    cx.set_headless_scale(scale);
+                    cx.resize_window(size);
+                });
+                olo_kit::lint::until_drawn(&panel, "the detached Activity window", move |_: &mut RexWindow, cx| !cx.resize_pending() && cx.viewport_size() == size && cx.scale_factor() == scale);
+                Feedback::start(id).say(&message);
+                drawn(&panel, |_| ());
+                let text = message.clone();
+                let bounds = drawn(&panel, move |cx| cx.agent_nodes().into_iter().find(|n| n.name.as_ref().is_some_and(|s| s.as_ref() == text.as_str())).map(|n| n.bounds));
+                let bounds = bounds.expect("Activity must show the result of the menu choice");
+                assert!(bounds.left() >= px(0.) && bounds.right() <= size.width && bounds.top() >= px(0.) && bounds.bottom() <= size.height, "{bounds:?}");
+                assert!(bounds.size.height > px(STATUS_ROW_H), "the whole message needs more than one line");
+            }
+        }
+        assert!(drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.notice.text().is_none()).unwrap()));
+        close(owner);
     }
 
     #[test]

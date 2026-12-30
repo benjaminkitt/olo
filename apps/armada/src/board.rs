@@ -589,46 +589,6 @@ impl ArmadaApp {
         // Refresh still fits beside all five views in Russian at 684 points.
         let footer_width = page_w - views_width - back - 3.0 * m::SPACING;
         let one_row = avail_h < 200.0 && page_w >= 684.0 && footer_width >= WITH_REFRESH && reading_view(view);
-        if one_row {
-            head = head.child(div().w(px(m::SPACING)).flex_shrink_0()).child(div().flex_1().min_w_0().child(self.build_board_footer(cx, footer_width)));
-        } else {
-            head = head.child(div().flex_1().min_w_0());
-            // (The board in a line, in the room the views leave, the gaps either side of
-            // the room between them too: a part that doesn't fit gives way whole, never a
-            // word cut. The count of items goes first (the Items heading says it again),
-            // then what is blocked; what waits on the person stays to the last. Shown
-            // whatever the width, "· 1 blocked" ran past the window's edge in a vertical
-            // third.)
-            let room = page_w - views_width - 2.0 * m::SPACING - back;
-            // (How many items, where the items are: over the Jobs view "0 items" counted
-            // nothing it shows, and read as its own count.)
-            let items = reading_view(view).then(|| olo_kit::words::count(self.board.len() as u64, "1 item", "{n} items"));
-            let waits = (waiting > 0).then(|| olo_kit::words::count(waiting as u64, "1 decision for you", "{n} decisions for you"));
-            let stuck = (blocked > 0).then(|| olo_kit::words::count(blocked as u64, "1 blocked", "{n} blocked"));
-            let mut tries = vec![(items.clone(), waits.clone(), stuck.clone())];
-            if items.is_some() && (waits.is_some() || stuck.is_some()) {
-                tries.push((None, waits.clone(), stuck.clone()));
-            }
-            if waits.is_some() && stuck.is_some() {
-                tries.push((None, waits, None));
-            }
-            let fits = tries.into_iter().map(|(items, waits, stuck)| board_line_words(items, waits, stuck)).find(|words| board_line_width(words) <= room);
-            if let Some(words) = fits {
-                // (What waits on the person, in ink and with the amber mark: the most
-                // important words in the tab were small grey ones in its corner.)
-                let quiet = |text: String| div().flex_shrink_0().child(StringView::new(text).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
-                let mut line = div().flex().flex_row().items_center().gap(px(BOARD_LINE_GAP)).flex_shrink_0();
-                for word in words {
-                    line = match word {
-                        BoardLineWord::Quiet(text) => line.child(quiet(text)),
-                        BoardLineWord::Waits(text) => line
-                            .child(status_mark_el(StatusMark::Warning, theme::palette().panel_background))
-                            .child(div().flex_shrink_0().child(StringView::new(text).small(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW))),
-                    };
-                }
-                head = head.child(line);
-            }
-        }
 
         // The message bar at the foot (a fifth of the tab at most); over it the footer of the
         // List and the Board; and between the head and them, the view, with the selected
@@ -661,6 +621,43 @@ impl ArmadaApp {
             _ => m::LABEL_ROW + m::TIGHT + olo_kit::widgets::list_height(3, m::LIST_ROW, true),
         };
         let (pane_h, body_h) = if reading { split_heights(&self.status_split, middle_h, rest) } else { (0.0, middle_h) };
+
+        if one_row {
+            head = head.child(div().w(px(m::SPACING)).flex_shrink_0()).child(div().flex_1().min_w_0().child(self.build_board_footer(cx, footer_width)));
+        } else {
+            head = head.child(div().flex_1().min_w_0());
+            // The Items heading carries the count when it fits. Leave
+            // room for pending decisions and blocked items beside the views.
+            let room = page_w - views_width - 2.0 * m::SPACING - back;
+            let counted = view == BoardView::List && over != Over::Instead && Self::table_headings(body_h, false).0;
+            let items = (reading && !counted).then(|| olo_kit::words::count(self.board.len() as u64, "1 item", "{n} items"));
+            let waits = (waiting > 0).then(|| olo_kit::words::count(waiting as u64, "1 decision for you", "{n} decisions for you"));
+            let stuck = (blocked > 0).then(|| olo_kit::words::count(blocked as u64, "1 blocked", "{n} blocked"));
+            let mut tries = vec![(items.clone(), waits.clone(), stuck.clone())];
+            if items.is_some() && (waits.is_some() || stuck.is_some()) {
+                tries.push((None, waits.clone(), stuck.clone()));
+            }
+            if waits.is_some() && stuck.is_some() {
+                tries.push((None, waits, None));
+            }
+            let fits = tries.into_iter().map(|(items, waits, stuck)| board_line_words(items, waits, stuck)).find(|words| board_line_width(words) <= room);
+            if let Some(words) = fits {
+                // (What waits on the person, in ink and with the amber mark: the most
+                // important words in the tab were small grey ones in its corner.)
+                let quiet = |text: String| div().flex_shrink_0().child(StringView::new(text).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
+                let mut line = div().flex().flex_row().items_center().gap(px(BOARD_LINE_GAP)).flex_shrink_0();
+                for word in words {
+                    line = match word {
+                        BoardLineWord::Quiet(text) => line.child(quiet(text)),
+                        BoardLineWord::Waits(text) => line
+                            .child(status_mark_el(StatusMark::Warning, theme::palette().panel_background))
+                            .child(div().flex_shrink_0().child(StringView::new(text).small(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW))),
+                    };
+                }
+                head = head.child(line);
+            }
+        }
+
         let body = match view {
             BoardView::List => self.build_board_list(cx, avail_w, body_h),
             BoardView::Board => self.build_board_columns(cx, avail_w),
@@ -1213,6 +1210,14 @@ mod tests {
             assert_eq!(nodes.iter().any(|n| n.name.as_deref() == Some("Items")), heading, "{height}");
             assert_eq!(nodes.iter().any(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some("Item")), titles, "{height}");
         }
+        ask(&window, |app, cx| {
+            app.board.clear();
+            cx.invalidate();
+        });
+        crate::projects::test_host::drawn_sized(&window, 1060.0, 680.0, |_| true);
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+        let empty = olo_kit::words::count(0, "1 item", "{n} items");
+        assert_eq!(lines.iter().filter(|(text, ..)| *text == empty).count(), 1, "the empty List should show its count once: {lines:?}");
         window.close();
     }
 
@@ -1237,6 +1242,7 @@ mod tests {
     /// size come back with the window. The tab's badge counts the decisions that wait.
     #[test]
     fn what_is_selected_goes_with_a_message_to_its_owner_or_the_lead() {
+        use crate::projects::test_host::calls_of;
         let _lint = olo_kit::lint::Lint::new();
         let dir = TestDir::new("status-bar-test");
         let sock = dir.join("d.sock");
@@ -1378,30 +1384,27 @@ mod tests {
             cx.invalidate();
         });
 
-        // Dismiss: several asked first, the count said, nothing taken until it is said.
+        // Wait for every call the command started before checking which
+        // entries the host was asked to remove. Typing notices can arrive too.
+        let removed = || {
+            asked
+                .try_iter()
+                .filter_map(|request| match request {
+                    Request::BoardRemove { entry_id, .. } => Some(entry_id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
         select(&window, &[0, 2]);
-        ask(&window, |app, cx| app.message(Msg::DismissSelectedBoardEntries, cx));
+        calls_of(&window, |app, cx| app.message(Msg::DismissSelectedBoardEntries, cx));
         assert!(shows(&window, "Dismiss 2 items?"), "no question for two");
-        // (Other asks pass meanwhile: the person's typing is told, as any.)
-        let early: Vec<Request> = std::iter::from_fn(|| asked.recv_timeout(std::time::Duration::from_millis(300)).ok()).collect();
-        assert!(!early.iter().any(|r| matches!(r, Request::BoardRemove { .. })), "dismissed before the person said so");
-        ask(&window, |app, cx| app.message(Msg::ExecuteConfirm, cx));
-        let mut removed = Vec::new();
-        while removed.len() < 2 {
-            if let Request::BoardRemove { entry_id, .. } = asked.recv_timeout(WAIT).expect("both dismissed") {
-                removed.push(entry_id);
-            }
-        }
-        assert_eq!(removed, ["e1", "e3"]);
+        assert!(removed().is_empty(), "dismissed before the person said so");
+        calls_of(&window, |app, cx| app.message(Msg::ExecuteConfirm, cx));
+        assert_eq!(removed(), ["e1", "e3"]);
         // One: at once.
         select(&window, &[1]);
-        ask(&window, |app, cx| app.message(Msg::DismissSelectedBoardEntries, cx));
-        let one = loop {
-            if let Request::BoardRemove { entry_id, .. } = asked.recv_timeout(WAIT).expect("one dismissed at once") {
-                break entry_id;
-            }
-        };
-        assert_eq!(one, "e2");
+        calls_of(&window, |app, cx| app.message(Msg::DismissSelectedBoardEntries, cx));
+        assert_eq!(removed(), ["e2"]);
 
         // The draft and the pane's size come back with the window.
         write(&window, "Kept for later");

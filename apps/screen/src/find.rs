@@ -190,6 +190,31 @@ fn repeats(a: &UiNode, b: &UiNode) -> bool {
     a.role == b.role && a.name == b.name && a.value == b.value && a.x == b.x && a.y == b.y
 }
 
+fn candidates(nodes: &[UiNode]) -> impl Iterator<Item = (usize, &UiNode)> {
+    nodes.iter().enumerate().filter(|&(i, n)| (i == 0 || !repeats(&nodes[i - 1], n)) && ((n.width > 0.0 && n.height > 0.0) || n.command.is_some()))
+}
+
+/// The exact --window, --role and --name match for each node, before
+/// the outline hides any rows. A name can match either field. Count a
+/// node with the same name and value only once for that label.
+pub fn indices(nodes: &[UiNode]) -> Vec<Option<usize>> {
+    let mut indices = vec![None; nodes.len()];
+    let mut roles = std::collections::HashMap::new();
+    for (i, n) in candidates(nodes) {
+        let names = roles.entry(n.role.to_ascii_lowercase()).or_insert_with(std::collections::HashMap::new);
+        let mut advance = |label| {
+            let count = names.entry(label).or_insert(0);
+            *count += 1;
+            *count - 1
+        };
+        let role = advance(None);
+        let name = n.name.as_deref().map(|s| advance(Some(s)));
+        let value = n.value.as_deref().filter(|&s| n.name.as_deref() != Some(s)).map(|s| advance(Some(s)));
+        indices[i] = Some(name.or(value).unwrap_or(role));
+    }
+    indices
+}
+
 /// Everything in `trees` that matches, best first: exact names before
 /// names that only contain it. Nodes with no area (scrolled away) are left
 /// out, and so is a node repeating the one before it.
@@ -198,13 +223,8 @@ pub fn matches(trees: &[ScreenTree], q: &Query) -> Vec<Found> {
     let mut same = Vec::new();
     let mut partial = Vec::new();
     for t in trees {
-        let mut last: Option<&UiNode> = None;
-        for (i, n) in t.nodes.iter().enumerate() {
-            let repeat = last.is_some_and(|l| repeats(l, n));
-            last = Some(n);
-            // (No area, nothing to click: but for what a command does.)
-            let placeless = (n.width <= 0.0 || n.height <= 0.0) && n.command.is_none();
-            if repeat || placeless || !q.role_ok(n) || !q.text_ok(n) {
+        for (i, n) in candidates(&t.nodes) {
+            if !q.role_ok(n) || !q.text_ok(n) {
                 continue;
             }
             match &q.name {
@@ -430,7 +450,7 @@ pub fn after(s: &Screen) -> After {
 /// The focused window and what in it has the focus, as they are now.
 fn focus_now(s: &Screen) -> After {
     let Ok(windows) = s.windows() else { return After { window: None, focused: None } };
-    let trees = windows.iter().find(|w| w.focused).and_then(|w| trees(s, Some(w.id)).ok()).unwrap_or_default();
+    let trees = windows.iter().find(|w| w.focused).and_then(|w| crate::focused_trees(&windows, w)).unwrap_or_default();
     focus_of(&windows, &trees)
 }
 

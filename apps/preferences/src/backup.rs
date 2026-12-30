@@ -1068,7 +1068,7 @@ impl Overlap {
 }
 
 fn cancelled_message() -> String {
-    olo_kit::tr!("{}.", olo_kit::words::tr("Cancelled"))
+    olo_kit::tr!("{}.", olo_kit::words::tr("Canceled"))
 }
 
 fn unreadable(path: &Path, error: io::Error) -> io::Error {
@@ -3444,9 +3444,9 @@ pub fn import_selected(
             notes.push(olo_kit::words::tr("Token Manager: its accounts came in paused. Turn them on here once the other computer’s Token Manager no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.").into());
         }
         notes.push(if wifi.is_some() {
-            olo_kit::words::tr("Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.").into()
+            olo_kit::words::tr("Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.").into()
         } else {
-            olo_kit::words::tr("Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.").into()
+            olo_kit::words::tr("Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.").into()
         });
         if settings.as_ref().is_some_and(|s| s.keyboard.profile.platform == olo_protocol::shortcuts::Platform::Mac) {
             notes.push(
@@ -7006,8 +7006,8 @@ mod tests {
                 let made = import(&ours, &backup, None, &Here { files: &files, ..me }, &|_, _| {}, &cancel);
                 if times > 1 {
                     match made {
-                        Err(ImportError::Refused(why)) if !another => assert_eq!(why, "Cancelled.", "{case}"),
-                        Err(ImportError::Left(left)) if another => assert_eq!((left.failed.as_str(), left.retry, left.written), ("Cancelled.", Retry::Now, 1), "{case}"),
+                        Err(ImportError::Refused(why)) if !another => assert_eq!(why, "Canceled.", "{case}"),
+                        Err(ImportError::Left(left)) if another => assert_eq!((left.failed.as_str(), left.retry, left.written), ("Canceled.", Retry::Now, 1), "{case}"),
                         other => panic!("{case}: {:?}", other.map(drop)),
                     }
                     assert_eq!(replaced, 3, "{case}");
@@ -11527,7 +11527,7 @@ mod tests {
                 let st = state_of(v).unwrap();
                 st.unlock.update(cx, |field, cx| field.set_text("previous password", cx));
                 if export {
-                    st.work(true, true, |send, _| send(Report::Exported("draft".into(), Err("Cancelled".into()))));
+                    st.work(true, true, |send, _| send(Report::Exported("draft".into(), Err("Canceled".into()))));
                 } else {
                     let src = first.clone();
                     st.work(false, false, move |send, _| {

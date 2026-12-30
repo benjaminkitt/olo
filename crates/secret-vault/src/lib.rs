@@ -38,7 +38,7 @@ pub enum Error {
     Linked,
     #[error("The vault changed. Review the selection again.")]
     Conflict,
-    #[error("The vault operation was cancelled.")]
+    #[error("The vault operation was canceled.")]
     Cancelled,
     #[error("The vault refused access.")]
     Denied,

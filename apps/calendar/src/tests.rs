@@ -216,6 +216,33 @@ fn an_approved_create_rechecks_write_access_after_sync() {
 }
 
 #[test]
+fn search_and_view_tabs_follow_the_calendar_sources() {
+    if !own_home() {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let view = window(None);
+    let check = |available| {
+        let nodes = lint::drawn(&view, |cx| cx.agent_nodes());
+        let enabled = |role: &str, name: &str| nodes.iter().find(|n| n.role == role && n.name.as_ref().is_some_and(|s| s.as_str() == name)).unwrap_or_else(|| panic!("missing {role} {name}")).enabled;
+        if !available {
+            assert!(enabled("Button", "Add an Account…"));
+        }
+        assert_eq!(enabled("TextInput", "Search"), available);
+        for mode in Mode::ALL {
+            assert_eq!(enabled("Tab", mode.name()), available);
+        }
+        assert_eq!(lint::drawn(&view, |cx| cx.command("mode:week")), available);
+    };
+    check(false);
+    on(&view, |v, cx| v.message(Msg::Loaded(vec![ada()], v.book.cals.clone()), cx));
+    check(true);
+    on(&view, |v, cx| v.message(Msg::Loaded(vec![], vec![]), cx));
+    check(false);
+    view.close();
+}
+
+#[test]
 fn a_double_click_near_the_foot_of_the_month_opens_the_same_event() {
     use olo_kit::MouseButton;
     if !own_home() {

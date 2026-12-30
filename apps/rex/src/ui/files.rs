@@ -46,7 +46,7 @@ impl Prompt<Option<usize>> {
     async fn confirm_link(mut self) -> Result<(), String> {
         // A refusal ends the prompt. Only Open queues a link operation.
         if self.choice().await? != Some(0) {
-            return Err("Opening the link was cancelled.".into());
+            return Err("Opening the link was canceled.".into());
         }
         self.permit.waiting()
     }

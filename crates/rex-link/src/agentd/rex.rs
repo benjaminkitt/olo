@@ -22,9 +22,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::client::generate_key;
 use tokio_tungstenite::tungstenite::http;
 
-/// The API revision spoken (the server's own, 19, and whatever it still
-/// takes below that).
-const API_REVISION: u32 = 19;
+/// Rex added idempotent window creation in revision 26. Older servers
+/// can still select any earlier revision.
+const API_REVISION: u32 = 26;
 const CONTROL: &str = "rex.control.v1";
 const TERMINAL: &str = "rex.data.terminal.v1";
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
@@ -86,8 +86,23 @@ pub enum Event {
 }
 
 enum Out {
-    Call { id: String, body: String, reply: oneshot::Sender<Result<Value, RexErr>> },
+    Call { id: String, body: String, reply: oneshot::Sender<Result<Value, RexErr>>, send_by: Option<tokio::time::Instant> },
     Forget(String),
+}
+
+/// A keyed create can have two replies in flight. Retire the other
+/// request when one succeeds, or when the caller goes away.
+struct Pending<'a> {
+    tx: &'a mpsc::UnboundedSender<Out>,
+    id: Option<String>,
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.id.take() {
+            let _ = self.tx.send(Out::Forget(id));
+        }
+    }
 }
 
 /// The control connection.
@@ -96,6 +111,9 @@ pub struct Rex {
     next: AtomicU64,
     socket: PathBuf,
     max_message: usize,
+    control_pid: Option<i32>,
+    keyed_creation: bool,
+    pub(super) answer_within: Duration,
 }
 
 async fn opened(socket: &Path) -> Result<UnixStream, RexErr> {
@@ -159,32 +177,101 @@ impl Rex {
             return Err(RexErr::Protocol(format!("protocol {}", welcome["protocol"])));
         }
         let max_message = welcome["limits"]["max_message_bytes"].as_u64().unwrap_or(1 << 20) as usize;
+        let keyed_creation =
+            welcome["api_revision"].as_u64() == Some(26) && welcome["api_min_revision"].as_u64().is_none_or(|n| n <= 26) && welcome["api_server_revision"].as_u64().is_none_or(|n| n >= 26);
+        let control_pid = ws.get_ref().peer_cred().ok().and_then(|peer| peer.pid()).filter(|pid| *pid > 0);
         let (tx, rx) = mpsc::unbounded_channel();
         let (events_tx, events) = mpsc::unbounded_channel();
         tokio::spawn(run(ws, rx, events_tx, observe));
-        Ok((Arc::new(Self { tx, next: AtomicU64::new(1), socket: socket.to_owned(), max_message }), events))
+        Ok((Arc::new(Self { tx, next: AtomicU64::new(1), socket: socket.to_owned(), max_message, control_pid, keyed_creation, answer_within: ANSWER_WITHIN }), events))
+    }
+
+    /// A PID reported by Rex is a local procfs index only if the
+    /// control peer and the service share a PID namespace and procfs
+    /// uses its numbering. A sandbox may mount its parent's procfs.
+    pub(super) fn shares_proc_pids(&self, root: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        let Some(pid) = self.control_pid else { return false };
+        let Ok(status) = std::fs::read_to_string(root.join("self/status")) else { return false };
+        let Some(ids) = status.lines().find_map(|line| line.strip_prefix("NStgid:")) else { return false };
+        // One ID per namespace from the procfs mount to this process.
+        if ids.trim().parse::<u32>().ok() != Some(std::process::id()) {
+            return false;
+        }
+        let Ok(ours) = std::fs::metadata(root.join("self/ns/pid")) else { return false };
+        let Ok(peer) = std::fs::metadata(root.join(format!("{pid}/ns/pid"))) else { return false };
+        (peer.dev(), peer.ino()) == (ours.dev(), ours.ino())
     }
 
     /// One request and its answer's payload.
     pub async fn call(&self, method: &str, payload: Value) -> Result<Value, RexErr> {
-        self.call_within(method, payload, ANSWER_WITHIN).await
+        self.call_within(method, payload, self.answer_within).await
     }
 
     pub async fn call_within(&self, method: &str, payload: Value, within: Duration) -> Result<Value, RexErr> {
+        self.request(method, &payload, within, None).await
+    }
+
+    /// Rex remembers a successful creation by method, principal and
+    /// key for a short time. Keep both requests on this control socket
+    /// with exactly the same payload. The original reply stays eligible
+    /// until the original deadline, including if the repeat is refused.
+    pub(super) async fn new_window(&self, mut payload: Value) -> Result<Value, RexErr> {
+        const METHOD: &str = "session.new_window";
+        if !self.keyed_creation {
+            return self.call(METHOD, payload).await;
+        }
+        // A fresh 16-byte nonce for this start only. No key received
+        // from a caller can select another start's answer.
+        payload["idempotency_key"] = json!(generate_key());
+        let start = tokio::time::Instant::now();
+        let repeat_by = start + Duration::from_secs(2);
+        let first = self.request(METHOD, &payload, self.answer_within, None);
+        tokio::pin!(first);
+        let delay = Duration::from_secs(1).min(self.answer_within / 3);
+        tokio::select! {
+            biased;
+            result = &mut first => return result,
+            _ = tokio::time::sleep(delay) => {}
+        }
+        let remaining = self.answer_within.saturating_sub(start.elapsed());
+        if remaining.is_zero() || tokio::time::Instant::now() >= repeat_by {
+            return first.await;
+        }
+        let second = self.request(METHOD, &payload, remaining, Some(repeat_by));
+        tokio::pin!(second);
+        // Once both requests are out, a refusal only answers one of
+        // them. A success on either identifies the tab. Silence on the
+        // other leaves the start unconfirmed even after a refusal.
+        let (answer, pending) = tokio::select! {
+            biased;
+            result = &mut second => (result, first),
+            result = &mut first => (result, second),
+        };
+        match answer {
+            Ok(created) => Ok(created),
+            Err(error) => match pending.await {
+                Err(RexErr::Api { .. }) => Err(error),
+                other => other,
+            },
+        }
+    }
+
+    async fn request(&self, method: &str, payload: &Value, within: Duration, send_by: Option<tokio::time::Instant>) -> Result<Value, RexErr> {
         let id = self.next.fetch_add(1, Ordering::Relaxed).to_string();
         let body = if payload.is_null() { json!({ "type": "request", "id": id, "method": method }) } else { json!({ "type": "request", "id": id, "method": method, "payload": payload }) }.to_string();
         if body.len() > self.max_message {
             return Err(RexErr::Protocol(format!("{method}: a request of {} bytes, more than the server takes ({})", body.len(), self.max_message)));
         }
         let (reply, answer) = oneshot::channel();
-        self.tx.send(Out::Call { id: id.clone(), body, reply }).map_err(|_| RexErr::Closed("the connection's loop ended".into()))?;
+        self.tx.send(Out::Call { id: id.clone(), body, reply, send_by }).map_err(|_| RexErr::Closed("the connection's loop ended".into()))?;
+        let mut pending = Pending { tx: &self.tx, id: Some(id) };
         match tokio::time::timeout(within, answer).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => Err(RexErr::Closed("the connection's loop ended".into())),
-            Err(_) => {
-                let _ = self.tx.send(Out::Forget(id));
-                Err(RexErr::Timeout)
+            Ok(received) => {
+                pending.id = None;
+                received.map_err(|_| RexErr::Closed("the connection's loop ended".into()))?
             }
+            Err(_) => Err(RexErr::Timeout),
         }
     }
 
@@ -219,57 +306,72 @@ impl Rex {
 
     /// [`Self::screen`] bounded by a total wall-clock budget `within`.
     pub async fn screen_within(&self, session: &str, block: &str, rows: usize, within: Duration) -> Result<String, RexErr> {
-        let deadline = tokio::time::Instant::now() + within;
-        let rem = || deadline.saturating_duration_since(tokio::time::Instant::now());
-        let first_rem = rem();
-        if first_rem.is_zero() {
-            return Err(RexErr::Timeout);
-        }
-        let first = self.terminal_within(session, block, "format", json!({ "format": "text", "trim": true, "max_bytes": SCREEN_MOST }), first_rem).await?;
-        let mut text = first["content"].as_str().unwrap_or_default().to_owned();
-        if let Some(id) = first["id"].as_u64() {
-            // (More than was sent: the end of it, from a place that
-            // begins a character. The history before it isn't the
-            // screen's.)
-            let total = first["total"].as_u64().unwrap_or(0) as usize;
-            let mut offset = total.saturating_sub(SCREEN_MOST / 4).max(text.len().min(total));
-            let mut end = String::new();
-            for _ in 0..8 {
-                let left = rem();
-                if left.is_zero() {
-                    return Err(RexErr::Timeout);
-                }
-                let piece = self.terminal_within(session, block, "blob_read", json!({ "id": id, "offset": offset }), left).await?;
-                let data = piece["data"].as_str().unwrap_or_default();
-                offset += data.len();
-                end.push_str(data);
-                if piece["eof"].as_bool().unwrap_or(true) || data.is_empty() {
-                    break;
-                }
-            }
-            // (From the first whole line of it.)
-            text = end.split_once('\n').map(|(_, rest)| rest.to_owned()).unwrap_or(end);
-        }
+        let text = self.capture(session, block, "text", Some(tokio::time::Instant::now() + within)).await?;
         Ok(last_lines(&text, rows))
     }
 
     /// All a terminal has, history too (`read --scrollback`, `stop
     /// --save`).
     pub async fn scrollback(&self, session: &str, block: &str, format: &str) -> Result<String, RexErr> {
-        let most = self.max_message.saturating_sub(1024).clamp(1, 960 * 1024);
-        let first = self.terminal(session, block, "format", json!({ "format": format, "trim": true, "max_bytes": most })).await?;
-        let mut text = first["content"].as_str().unwrap_or_default().to_owned();
-        if let Some(id) = first["id"].as_u64() {
-            loop {
-                let piece = self.terminal(session, block, "blob_read", json!({ "id": id, "offset": text.len() })).await?;
-                let data = piece["data"].as_str().unwrap_or_default();
-                text.push_str(data);
-                if piece["eof"].as_bool().unwrap_or(true) || data.is_empty() {
-                    break;
-                }
-            }
+        self.capture(session, block, format, None).await
+    }
+
+    /// A screen read must reach the last row before any key can be
+    /// sent. A scrollback export needs the entire capture.
+    async fn capture(&self, session: &str, block: &str, format: &str, screen_deadline: Option<tokio::time::Instant>) -> Result<String, RexErr> {
+        #[derive(serde::Deserialize)]
+        struct Capture {
+            content: String,
+            id: Option<u64>,
+            total: Option<usize>,
+            eof: Option<bool>,
         }
-        Ok(text)
+        let invalid = || RexErr::Protocol("incomplete terminal capture".into());
+        let remaining = || {
+            let left = screen_deadline.map_or(ANSWER_WITHIN, |by| by.saturating_duration_since(tokio::time::Instant::now()));
+            if left.is_zero() { Err(RexErr::Timeout) } else { Ok(left) }
+        };
+        let screen = screen_deadline.is_some();
+        let most = if screen { SCREEN_MOST } else { self.max_message.saturating_sub(1024).clamp(1, 960 * 1024) };
+        let first = self.terminal_within(session, block, "format", json!({ "format": format, "trim": true, "max_bytes": most }), remaining()?).await?;
+        let Capture { mut content, id, total, eof } = serde_json::from_value(first).map_err(|_| invalid())?;
+        let Some(total) = total else {
+            return if id.is_none() && eof != Some(false) { Ok(content) } else { Err(invalid()) };
+        };
+        if content.len() > total || eof.is_some_and(|end| end != (content.len() == total)) {
+            return Err(invalid());
+        }
+        if content.len() == total {
+            return Ok(content);
+        }
+        let id = id.ok_or_else(invalid)?;
+        let mut offset = content.len();
+        let skip_history = screen && total - offset > SCREEN_MOST / 4;
+        if skip_history {
+            offset = total - SCREEN_MOST / 4;
+            content.clear();
+        }
+        let mut chunks = 0;
+        while offset < total {
+            if screen && chunks == 8 {
+                return Err(invalid());
+            }
+            let piece = self.terminal_within(session, block, "blob_read", json!({ "id": id, "offset": offset }), remaining()?).await?;
+            let data = piece["data"].as_str().ok_or_else(invalid)?;
+            if piece["id"] != id || piece["total"] != total || data.is_empty() || data.len() > total - offset {
+                return Err(invalid());
+            }
+            offset += data.len();
+            if piece["eof"] != (offset == total) {
+                return Err(invalid());
+            }
+            content.push_str(data);
+            chunks += 1;
+        }
+        if skip_history && let Some((_, tail)) = content.split_once('\n') {
+            return Ok(tail.to_owned());
+        }
+        Ok(content)
     }
 
     /// A terminal's stream, for a session this connection has attached
@@ -344,8 +446,8 @@ async fn run(mut ws: WebSocketStream<UnixStream>, mut rx: mpsc::UnboundedReceive
     let why = loop {
         tokio::select! {
             out = rx.recv() => match out {
-                Some(Out::Call { id, body, reply }) => {
-                    if reply.is_closed() {
+                Some(Out::Call { id, body, reply, send_by }) => {
+                    if reply.is_closed() || send_by.is_some_and(|by| tokio::time::Instant::now() >= by) {
                         continue;
                     }
                     pending.insert(id, reply);

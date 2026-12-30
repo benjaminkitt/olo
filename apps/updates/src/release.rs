@@ -90,7 +90,7 @@ pub fn message(app: &mut OsUpdates, msg: Msg, cx: &mut Cx<OsUpdates>) {
         }
         Msg::Cancelled(r) => match r {
             Ok(()) => {
-                app.say("What waited for the next start was cancelled.", false);
+                app.say("What waited for the next start was canceled.", false);
                 app.load(false, cx);
             }
             Err(e) => app.say(e, true),

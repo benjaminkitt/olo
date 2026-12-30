@@ -187,6 +187,7 @@ A job is a command the host runs for an agent or for you, which outlives a turn.
 A key with no name
 A letter goes on everything you can pick: controls, menu items, windows, Deskbar. Type one to pick it, or to letter what’s inside; Backspace goes back, Esc puts them away.
 A little room
+A login server gives each person a Rex server of their own account. Setting it up needs root.
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 A lot of room
 A message won’t let it go on. Type the go-ahead in its terminal.
@@ -217,9 +218,13 @@ A picture of your own
 A port is a number from 1 to 65535.
 A port is forwarded from a host other than this computer, through a session there: connect to one and open a session first.
 A process needs at least one core.
+A program from a closed tab is still running.
 A program is given your words alone: files go with a message to an agent.
 A program that asks for more may have as many as this host’s own settings give.
 A project needs a folder on the host.
+A project needs a name.
+A project’s name can’t hold a control character.
+A project’s name is at most {} letters.
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 A red dot beside a window’s or a tab’s name says something there is unread.
 A red dot beside a window’s or a tab’s name says something there is unread. It goes the moment you look.
@@ -343,6 +348,7 @@ Add the one-time code this page shows to your login {}?
 Add to Collector
 Add to the Vault
 Add to the Vault…
+Add {} to the rex group
 Add “{}” to Favorites
 Added
 Added By
@@ -368,15 +374,15 @@ Administrator Commands
 Advanced…
 After
 After BeOS: glossy, bright and friendly.
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
-After Mac OS 9: black outlines, lilac greys.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
+After Mac OS 9: black outlines, lilac grays.
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
 After a minute
 After tap and drag:
 After the active window
 After {n} minutes
 After {n} seconds
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 Again
 Again:
 Against Cloudflare’s speed test servers: four connections each way, eight seconds each.
@@ -387,6 +393,7 @@ Agent Programs
 Agent Screen
 Agent Screen Logs
 Agent Screen “{}” is waiting for a code
+Agent Screens Control menu
 Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 Agent Screens Aren’t Set Up on {}
@@ -476,7 +483,9 @@ Allow {} to control this computer?
 Allow {} to delete “{}” from {}?
 Allow {} to move “{}” from {} to {}?
 Allow {} to move “{}” to the Archive?
+Allow {} to sign in
 Allow {} to sign in to your hosts with your SSH keys?
+Allow {}’s programs to keep running
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Allowed with {}
 Along the Bottom
@@ -491,6 +500,8 @@ Also copy your {} folders in /var/tmp ({})
 Also copy ~/.cache (rebuilt as it’s used)
 Also for subagents watched by a minder
 Also from the Deskbar: click the cup.
+Also give Brush to the {} accounts already on {}
+Also give Brush to {}, the account already on {}
 Also here: {}
 Also leave out:
 Also remove Olo Agent Armada state and logs
@@ -576,8 +587,8 @@ Another program has the phone’s message profiles (BlueFerry’s or GNOME’s o
 Another program is changing packages (pacman, perhaps in a terminal). Try again once it’s done.
 Another program is using {}.
 Another program set the fans’ curves
-Another program’s photo was cancelled because Camera’s window was out of sight.
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 Another skill of this name is there
 Answer
 Answer 1Password’s op command
@@ -682,7 +693,7 @@ Armada will move the Vault. Backups made before the move may still contain the o
 Armada will remove the custom launch arguments.
 Arranging
 Arrived out of order
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 As Board
 As It Should Be ({})
 As List
@@ -743,6 +754,7 @@ Asking the host for this project’s agents.
 Asking the host what screens it has.
 Asking the host…
 Asking whether {} can use sudo
+Asking {} about its backup service…
 Asking {} for its mail settings…
 Asking…
 Asks a question
@@ -768,14 +780,14 @@ At the Start
 At the Top
 At the start
 At the time it's due
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 At {}
 At {} pixels per inch, each pixel's red, green and blue stripes are drawn separately, as ClearType does: a third of a pixel's sharpness across.
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 At {}. Give it the code from {}?
 Attach
 Attach Files
@@ -887,6 +899,8 @@ Olo skipped the backup’s copy of {} because the login keyring entry changed du
 Import it to restore {}.
 {n} passwords and sign-ins
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+Backup Service Stopped
+Backup Service Update Required
 Backup didn’t finish
 Backup stopped
 Backups
@@ -931,8 +945,8 @@ Blue:
 Bluetooth
 Bluetooth couldn't be turned on or off.
 Bluetooth couldn’t open the phone’s messages ({}).
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Bluetooth is off.
 Bluetooth isn’t answering.
 Bluetooth isn’t running on this computer.
@@ -1051,9 +1065,9 @@ Cancel echo from the speakers
 Cancel the job {}?
 Cancel {n} Jobs
 Cancel {n} jobs?
-Cancelled
-Cancelled the job {}.
-Cancelled {n} jobs.
+Canceled
+Canceled the job {}.
+Canceled {n} jobs.
 Cannot download olo-armadad on this host
 Can’t Reach Olo Agent Armada on This Computer
 Can’t Reach Screens on This Computer
@@ -1063,6 +1077,7 @@ Can’t come back as it was: {} and {} more.
 Can’t come back as it was: {}.
 Can’t move {} to {}
 Can’t reach {}
+Can’t run
 Can’t sign in
 Cap unwritten data in memory
 Caps Lock
@@ -1141,6 +1156,7 @@ Checking for updates…
 Checking out {} of {} files
 Checking programs, services, devices and Olo settings.
 Checking sudo on {}…
+Checking the agent list…
 Checking the backup
 Checking the connection…
 Checking the packages…
@@ -1153,6 +1169,7 @@ Choices
 Choose
 Choose All
 Choose Another Folder…
+Choose Another Host…
 Choose Conversation…
 Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
 Choose None
@@ -1317,6 +1334,11 @@ Coding agents’ settings left as they are
 Collapse
 Collapse All
 Collapse All Pins
+Collapse Screens
+Collapse Subagents
+Collapse screens
+Collapse subagents
+Collapse {}
 Collection:
 Collector
 Collector: drag files and folders here
@@ -1324,10 +1346,9 @@ Collector: {} — {}
 Color
 Colors
 Colors in:
-Colour
-Colour:
-Coloured by use: green unused, red used up.
-Colours:
+Color:
+Colored by use: green unused, red used up.
+Colors:
 Column View
 Columns
 Command
@@ -1380,6 +1401,8 @@ Connect GitHub for Pull Requests…
 Connect Google Drive…
 Connect Remote Host…
 Connect a camera, and it shows here.
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+Connect as your own account, not as root.
 Connect automatically when you put them in near this computer
 Connect it again, or choose another in the Camera menu.
 Connect it again, or use another camera.
@@ -1392,6 +1415,8 @@ Connect to a host before making a project.
 Connect to a host before opening a terminal.
 Connect to a host before signing in to a provider.
 Connect to this host to see its files.
+Connect to {} to see how it is set.
+Connect to {} to set up or manage its backups.
 Connect when Olo Rex Client starts
 Connect with a Token…
 Connect your phone
@@ -1781,7 +1806,7 @@ Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measure
 Desktop
 Desktop (Preferences)
 Desktop Background
-Desktop Colour
+Desktop Color
 Destination
 Details
 Developer Tools
@@ -1811,7 +1836,8 @@ Open the URL in your browser, sign in, and paste the authorization code below.
 Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
 Exchanging authorization code with {}…
 Existing {} account was left untouched.
-Sign-in cancelled. Existing {} account unchanged.
+A new sign-in replaced this one.
+Sign-in canceled. Existing {} account unchanged.
 {} sign-in timed out after 10 minutes.
 {} sign-in exited before completing (exit {}).
 Provider rejected that authorization code. Try signing in again or paste a fresh code.
@@ -1820,6 +1846,8 @@ Antigravity could not reach Google to finish signing in. Check this host’s net
 Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
 Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
 The host couldn’t start sign-in. Try again in a moment.
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
 This sign-in is no longer available. Start a new sign-in.
 The host couldn’t send the code to the sign-in program. Start a new sign-in.
 The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
@@ -1833,6 +1861,7 @@ Authorization code must be a single line without control characters.
 {} sign-in has ended. Start a new sign-in.
 The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 Direct sign-in
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
 Direct host sign-in ({})
 Disable Copy-on-Write on index.db
 Disable copy-on-write
@@ -2134,6 +2163,8 @@ Ethernet
 Even Columns
 Even Out the Voice's Level
 Even With the Lid Closed
+Even after {} logs out, which {} couldn’t allow alone here.
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
 Even out the tiles
 Even out the voice's level
 Events:
@@ -2168,6 +2199,7 @@ Every list's to-dos show here.
 Every month
 Every program Olo Agent Armada starts has ~/tmp as its temporary folder (TMPDIR), each agent a folder of its own in it.
 Every regular account
+Every session open on the shared server ends.
 Every step ran, and it still needs: {}.
 Every step ran.
 Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
@@ -2202,12 +2234,17 @@ Exited with status {}.
 Expand
 Expand All
 Expand All Pins
+Expand Screens
+Expand Subagents
+Expand screens
+Expand subagents
+Expand {}
 Export
 Export Flattened PDF
 Export Flattened PDF…
 Export Video
 Export Video…
-Export cancelled.
+Export canceled.
 Exporting… {}%
 Export…
 Expression
@@ -2264,8 +2301,8 @@ Fastest
 Fastmail
 Fastmail didn’t take the address and app password: {}
 Favorites
-Favour the front app as you type and click
-Favoured
+Favor the front app as you type and click
+Favored
 Feb
 Fedora
 Fedora {} is out too: after this upgrade, the next.
@@ -2303,7 +2340,7 @@ Files: {}
 File…
 Fill It In
 Fill Password…
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 Filter
 Filter…
 Find
@@ -2415,6 +2452,7 @@ For {} · process {}
 For {}, sent with this pin’s next press
 For {}.
 For:
+Force Close Tab
 Force End
 Force Quit {} Processes…
 Force Quit…
@@ -2517,6 +2555,7 @@ Background programs give up their memory first
 Give it a name.
 Give the Vault its own account to protect the files that hold its passwords and keys.
 Give the item a title.
+Give the rex account a shell
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 Give your SSH keys only to a host you trust as much as this computer.
 Give your SSH keys only to a host\nyou trust as much as this computer.
@@ -2614,6 +2653,7 @@ Haskell
 Hasn’t answered for over a minute
 Hasn’t answered for over {} minutes
 Hasn’t answered for {} seconds
+Have {}’s Rex server start by itself
 Header & Footer…
 Header Row
 Heading 1
@@ -2698,7 +2738,7 @@ How cloudy will it be tomorrow?
 How cold will it get tonight?
 How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 How the host knew them isn’t kept with this
 How warm will it get today?
 How windy will it be today?
@@ -2746,6 +2786,7 @@ If Chrome is open, quit it to switch copies.
 If Passwords asks, allow it there.
 If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
+If the machine loses power, up to a minute of what was just written can be lost.
 If you wait, Agent Screens updates by itself when the screens have stopped.
 Ignore
 Ignore Spelling
@@ -2771,7 +2812,7 @@ Imported “{}” into the Vault: every agent of this project can use it.
 Imported “{}” into the Vault: only this project’s lead can use it until this host is set up again.
 Importing {} of {}…
 Import…
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 In Downloads ▸ Rex ▸ {}.
 In Google Cloud, signed in as the account, make its app, “Olo (its address)”:
 In HDR on a display whose HDR is on: its lights shine brighter than the rest.
@@ -2795,6 +2836,8 @@ In points. Bigger Text and Smaller Text, in the View menu, change it too.
 In step
 In the Scratchpad
 In the Tray
+The archive is damaged or isn’t in the expected format. {}
+Olo can’t read this archive.
 In the archive
 In the command palette, type /ask and a question: the answer shows there with code to copy (its number, then Return). Space asks a follow-up.
 In the emoji picker ({}), describe what you want to say and press ⌘↩ for five emoji that say it.
@@ -2834,7 +2877,7 @@ Indent Less
 Indent More
 Index file (Btrfs)
 Info and Above
-Ink Colour
+Ink Color
 Input
 Input level
 Inputs
@@ -2854,6 +2897,8 @@ Install It
 Install Now
 Install Olo’s Bridge
 Install Olo’s Skill for Agents
+Install Rex for your account
+Install Rex’s package
 Install Skills
 Install Them
 Install When Restarting
@@ -2887,6 +2932,7 @@ Installing {}…
 Installing…
 Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 Installs {}, which this host lacks.
 Install…
@@ -2946,13 +2992,18 @@ It looks like name@example.org.
 It may be in another conversation than the one recorded, and that couldn’t be proven: {}.
 It needs at least three palms and three fingers among the touches it learns from. Train again and do each exercise as its film shows.
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
+It reads its accounts again.
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 It runs with no terminal: nothing reads what is typed.
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 It sits across the whole tab now.
 It sits in the columns now.
 It starts when {} starts.
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+It starts with the machine, or when Rex first connects.
 It stopped before it was done.
 It takes only what nothing else wants, the processor’s time and the disk’s: never in your way, though slower while you work.
 It takes {} at most: take one off to attach another.
@@ -3024,6 +3075,8 @@ Not delivered: {} has left the project
 Not delivered: {} have left the project
 Not delivered: {} is a command and takes no messages
 Not saved: choose which “{}” to keep.
+A hidden copy may remain at “{}”.
+Not shown. Agents can’t sign in through SSH with it.
 Not shown. Agents can sign in through SSH with it once it is shared.
 Not shown. Agents sign in through SSH with it.
 Not shown. Nothing uses it while Key Use is Disabled.
@@ -3111,6 +3164,7 @@ Start Recording
 Take Photo
 Tapped alone:
 That camera isn’t connected.
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
 That message is archived, or the host no longer has it.
 The Hyper key (✦) includes Shift
 The Hyper key (✦) includes ⇧ Shift
@@ -3152,6 +3206,7 @@ Update Olo on {} to see this item’s other fields here.
 Use Saved
 Vault Details
 Video
+Remove the other copy of Rex
 Remove the partial files from {n} interrupted downloads.
 Clean pacman’s package cache?
 Websites
@@ -3160,6 +3215,7 @@ While “{}” is in front, the keys you press go to it, so Olo’s shortcuts wo
 Write a comment
 Write a comment…
 Your account can’t read {}.
+Your own Rex server there, as your account. No root needed.
 another app was in use
 attachments
 attachments and sections
@@ -3223,6 +3279,8 @@ Update Passwords and try again.
 Update without these packages?
 These packages need something that can’t be found: {}. The rest can be updated without them, which Arch calls a partial upgrade.
 Don’t Update
+Update once the running screens below are stopped.
+Update once they are stopped.
 Update the Rest
 Which package should provide {}?
 The update needs {}, and several packages provide it. Choose the one to install.
@@ -3298,7 +3356,7 @@ Job {} passed
 Job {} started
 The selected jobs had already ended.
 The job had already ended.
-Job {} was cancelled
+Job {} was canceled
 Jobs
 Jobs List
 Join
@@ -3359,6 +3417,7 @@ Keeping what’s done…
 Keeps a build’s files in memory and running programs out of swap.
 Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
+Keeps programs’ scratch files on disk where /tmp is in memory.
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 Keeps typing quick over a slow link.
 Keeps your olo-armadad user daemon and its projects’ agents running across SSH disconnects and reboots.
@@ -3396,8 +3455,8 @@ Keyboards
 Keys
 Keys and Typing
 Key’s PIN:
-Kilometres
-Kilometres an Hour
+Kilometers
+Kilometers an Hour
 Kind
 Kind:
 Kitty images:
@@ -3487,6 +3546,7 @@ Olo couldn’t read this computer’s list of keyboard layouts.
 {} is kept for “Release keyboard capture”. Choose other keys.
 {} releases it
 {}, can’t be changed
+{}, {} after Rex restarts
 {}: keyboards there use {} too.
 Couldn’t load {}. Olo is using {}.
 This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
@@ -3497,8 +3557,10 @@ The login screen uses this computer’s layout, {}.
 This computer’s keyboard is {}
 Olo is set to English (US).
 Keep English (US)
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
 {}’s replies show here.
 “Release keyboard capture” always needs keys. It still has {}.
+“{}” is still open on the host.
 “{}” uses these keys on this layout.
 No key types {} on this layout.
 Lead Agent Configuration
@@ -3549,8 +3611,10 @@ Let this host sign in to other hosts with your SSH keys
 Let your other devices reach this computer’s sessions over Tailscale
 Let {} run containers
 Let {} use Token Manager?
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
 Lets a build’s many small writes reach the disk together.
 Lets agents there use your accounts, even with this computer off.
+Lets builds and agents open many files and start many tasks at once.
 Lets coding agents title their Terminal tab.
 Lets programs there use links, Passwords, SSH keys and Agent Screens here.
 Lets xdg-open, notify-send and copy and paste commands there act here.
@@ -3788,6 +3852,7 @@ Measuring {}’s home
 Media errors
 Medical Record
 Medium
+Members of the rex group may use the shared server.
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 Membership
 Memory
@@ -3814,15 +3879,15 @@ Messages are coming. Contacts follow once Sync Contacts is on.
 Messages: each as it comes, answered in place
 Message…
 Meter
-Metres
-Metres a Second
+Meters
+Meters a Second
 Mice
 Microphone boost:
 Microphone:
 Middle click (three: secondary)
 Miles
 Miles an Hour
-Millimetres
+Millimeters
 Mini Icon View
 Mirror of {}
 Misses
@@ -3969,6 +4034,7 @@ Name
 Name looked up in
 Name or contents
 Name or text
+Name the account to connect as: ssh://you@host
 Name, vault, username or address
 Name:
 Named, it's a heading: its name at the left, the line going on from it.
@@ -4031,6 +4097,16 @@ New Section…
 New Session
 New Sign-In Link
 New Signature…
+Close {}
+Child tabs of {} ({})
+Group {}
+Tab Width
+Scroll Bar
+Scroll Up
+Scroll Down
+Scroll Left
+Scroll Right
+{n} child tabs
 New Tab
 New Tab in Group
 New Terminal
@@ -4232,6 +4308,7 @@ No widgets: add one below.
 No {} for this account.
 No, Exit
 No: it did no better ({}), so the weights before stay
+Nobody can sign in through it until it is started again. Open sessions keep running.
 Nobody holds it.
 Nobody is in the rex group.
 Nobody waits.
@@ -4319,7 +4396,9 @@ Not opened: from a terminal, only web and mail links open (this one is {}).
 Not paired
 Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
-Not recognised. Try again
+Not reached over SSH
+Not read
+Not recognized. Try again
 Software updates and Reload Olo need an Olo session.
 Not running under olo-session.
 Not running: Codex starts it with its first window.
@@ -4436,6 +4515,7 @@ Now lift your hands, and rest them again as you type.
 Now point or tap with a finger above it: {} more.
 Now point or tap with a finger of your other hand: {} more.
 Now {}{}: the processors {} at up to {}%, {}.
+Now, and whenever the machine starts.
 Now:
 Now: kept in Passwords as “{}”.
 Now: {}
@@ -4496,14 +4576,18 @@ Olo Programs
 Olo Rex Client
 Olo Rex Client Preferences…
 Olo Rex Client Settings…
+Only a host reached over SSH (ssh://you@host) is set up from here.
 Only accounts in {} can sign in. Rex keeps any existing default account.
 Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.
 Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client and Its Server
 Olo Rex Client and Preferences are of different releases. Quit both and open them again.
 Olo Rex Client and Preferences are of different releases: open both again
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
 Olo Rex Client changes {} as {}:
 Olo Rex Client connects to a host once it has an address.
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client has no such window for this host.
 Olo Rex Client isn’t running
 Olo Rex Client isn’t running. It adds the host, sets it up and connects to it: open it, then add the host here.
@@ -4635,6 +4719,7 @@ On “{}”: allow this computer to see your messages and contacts when it asks 
 On: brush starts olo-complete as you next type in it.
 On: packages come from it
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
 One a day for:
 One a month for:
 One a week for:
@@ -4643,7 +4728,7 @@ One an hour for:
 One differs from the next by
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 One of {}'s quotas
 One-Time Code
 One-Time Codes
@@ -5138,6 +5223,7 @@ Rain and snow
 Raise Limit…
 Raise Soft Limit to Hard
 Raise the limits on open files and file watches
+Raises the kernel’s ceilings that file watchers and large programs hit.
 Ran for
 Ran {n} jobs again.
 Range
@@ -5150,6 +5236,7 @@ Reaches:
 React
 Read
 Read Quota Now
+Read Settings
 Read and set the clipboard
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 Read from the screen (the harness’s hook didn’t report it).
@@ -5164,6 +5251,7 @@ Reading /etc/hosts…
 Reading Activity…
 Reading Project…
 Reading Your Password Store
+Reading backup settings from {}…
 Reading battery…
 Reading file…
 Reading hardware…
@@ -5255,6 +5343,7 @@ Reload
 Reload Olo
 Reload Server Configuration
 Reload Without the Cache
+Reload the login server
 Reloading…
 Reloads olo-armadad.service: the daemon re-executes itself and keeps every agent and terminal running. (A daemon from before in-place updates is restarted instead; its agents can be resumed.)
 Remind:
@@ -5332,6 +5421,7 @@ Removed.
 Removes /etc/olo-agent-armada now that all Olo Agent Armada components are gone.
 Removes /etc/sudoers.d/olo-agent-armada where a Set Up wrote it, and nothing else: one written by hand is left, and named. Agents here then run nothing as root; what they started as root runs on till it ends.
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Removes the installed Olo Agent Armada binaries from /usr/local/bin.
 Remove…
@@ -5409,6 +5499,8 @@ Restart the Window Server?\n\nThe screen goes blank for a moment while every win
 Restart to update
 Restart, Asking First
 Restarted Codex service (pid {}).
+Restarting ends every tab’s program. To restart:
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
 Restarting or stopping it ends every session.
 Restarting or stopping it leaves open sessions running.
 Restarting…
@@ -5460,8 +5552,12 @@ Rex Server…
 Rex and Olo on this host.
 Rex and Olo there:
 Rex isn’t installed
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
 Rex server
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Rex’s own installer puts it in ~/.local/bin.
 Rex’s own server. It can’t be disconnected or removed.
+Rex’s service changed after these limits were set. Apply them again.
 Rich Text (RTF)…
 Right
 Right Arrow
@@ -5724,6 +5820,7 @@ Sep
 Separated by spaces
 Server
 Server delivers at
+Server window
 Server:
 Servers of Your Own
 Servers of your own are asked in place of what each network hands out, on every link. Search domains are tried after a short name: nas, then nas.corp.example.
@@ -5997,7 +6094,7 @@ Slots
 Slots & Locks
 Slow
 Slower
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 Slowest
 Slowest compiles
 Small
@@ -6025,12 +6122,14 @@ Software Update…
 Software can't be installed here
 Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 Some items are left out…
 Some items may still be in “{}”, but Tracker couldn’t read that folder.
 Some of what changed takes effect only once the computer starts again.
 Some of what was inside was removed.
 Some room
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+Some tabs closed. Others stayed open.
 Some waiting
 Sonnet 5.5
 Sorry, that didn't work. Please try again.
@@ -6079,6 +6178,8 @@ Start or end of the document
 Start or end of the line
 Start the Agent
 Start the agent before elevating it.
+Start the login server
+Start the shared server
 Start this step over
 Start typing
 Start with To Do and Doing
@@ -6132,6 +6233,8 @@ Stop All
 Stop Controlling
 Stop Deleting
 Stop Ignoring
+Stop Minder & Its Subagents…
+Stop Minder…
 Stop Process
 Stop Recording
 Sharing your screen
@@ -6143,9 +6246,12 @@ Sharing {} with {}
 Stop Remote Control
 Stop Saving
 Stop Scanning
+Stop Server and Set Up
 Stop Screen
 Stop Screen…
 Stop Sharing
+Stop Subagent
+Stop Subagent & Children
 Stop Tidying
 Stop Updating
 Stop Updating…
@@ -6158,6 +6264,7 @@ Stop charging at {}% (and start again below {}%)
 Stop saving: what was saved is kept, the file being saved isn’t.
 Stop syncing with {}? Its items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
+Stop the shared server
 Stop the upload: what came of it is taken away on the host.
 Stop {n} Screens
 Stop {} before updating Agent Screens.
@@ -6166,7 +6273,18 @@ Stop {} of {} Screens
 Stop {} to choose its conversation.
 Stop {} to update Agent Screens without interrupting running sessions.
 Stop “{}” updating itself?
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
+Stop the login server
+Stop the screen {}?
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+Stop {n} screens?
+The agent list is out of date.
+The agent list is unavailable.
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+{} will keep running because its history can’t be read.
+{} and {} will keep running because their histories can’t be read.
+{} and {} more will keep running because their histories can’t be read.
+{} will keep running because its session start time is unknown.
+{} will keep running because their session start times are unknown.
 Stopped
 Stopped after ending too often
 Stopped and removed
@@ -6175,6 +6293,7 @@ Stopped before step {} of {}
 Stopped before step {} of {} ({}). No further changes were made.
 Stopped part way, {}
 Stopped the screen {}.
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Stopped {n} screens.
 Stopped · {}
 Stopped.
@@ -6346,6 +6465,7 @@ Terminal Unlocked
 Terminal leaves a settings file it can’t read as it is: what’s turned on for coding agents in Preferences ▸ Terminal isn’t in it until it’s mended or moved aside, and the setting turned off and on again.
 Terminal shows each tab’s pull request on GitHub and whether its checks pass.
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
+Terminals on the shared server run as rex, which the package makes without one.
 Terra 6.1
 Test
 Tested
@@ -6370,6 +6490,7 @@ That is the official Olo repository.
 That isn't a telephone number or an address.
 That isn't a value.
 That isn't one of the repository's worktrees.
+That isn’t an SSH address: ssh://you@host
 That isn’t the backup’s password.
 That isn’t a Copr project’s name.
 That job is another project’s.
@@ -6442,6 +6563,7 @@ The authentication helper is unavailable.
 The backup can’t be opened: {}.
 The backup goes on by itself once it’s back, from where it got to.
 The backup is damaged.
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
 The backup {} didn’t finish: {}
 The backup’s password is needed to open it.
 The backups can’t be listed: {}.
@@ -6510,10 +6632,14 @@ The host didn’t say what kind of computer it is.
 The host didn’t show its terminal.
 The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
+The host has no record of this tab. You can still choose “Force Close Tab”.
+The host helper is turned off.
 The host is still reading its older history, once after an update. This search runs again when that is done.
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 The host ran it again but didn’t say as what.
 The host reads its history once after an update, to list it here: {}% read.
+The host refused the stop request.
+The host refused to close “{}”.
 The host release changed. Check Agent Screens again.
 The host said nothing for {} seconds.
 The host sent an unexpected upload answer. Start the upload again.
@@ -6548,11 +6674,14 @@ The last install didn't go through: {}
 The last message’s files are still being put in the agent’s folder. Attach more once they are.
 The last whole one was {}
 The latest is below; {} lists the rest.
+The list changed. Open the menu again.
 The list of Google accounts couldn’t be saved ({}).
 The log can't be opened: {}
 The log stopped coming: {}
 The login keyring couldn't be read: {}
 The login server isn’t running.
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+The login server takes its place.
 The look of every icon, window and control, in every app, and a wallpaper to match.
 The look's own
 The loss is a number, in percent.
@@ -6645,6 +6774,8 @@ The service runs while {} lingers, as it does.
 The service runs while {} lingers, which a step above turns on.
 The session didn’t answer: {}
 The shared server isn’t running.
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
 The shell has ended.
 The shortcut you just gave keys can have a second, pressed after them: the first keys begin a group of shortcuts, the second picks one.
 The sign-in was declined — nothing imported.
@@ -6659,6 +6790,7 @@ The system wouldn’t write it.
 The system’s reason: {}.
 The system’s services (updates, indexing) can still run there.
 The system’s services are kept off it too.
+The tabs closed.
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 The terminal didn’t open: {}
 The terminal you typed in had ended, so what you typed wasn’t sent to it.
@@ -6775,6 +6907,7 @@ This computer’s git doesn’t say who you are.
 This computer’s kernel can’t load another scheduler (sched_ext: Linux 6.12 and later have it), so the kernel’s own schedules.
 This conversation belongs to {}. {} cannot resume it.
 This display reports no modes.
+This ends every session on the shared server, and every program running in them.
 This event
 This file was removed from the host and wasn’t saved on this computer.
 This folder has {n} Codex rules files
@@ -6917,6 +7050,7 @@ To the previous display
 To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+To watch this screen live on “{}”, choose {}.
 To {}
 To {}.
 To-Do
@@ -6951,6 +7085,106 @@ Token Manager is on.
 Token Manager is running on “{}”, with 1 account. Click to open it.
 Token Manager is running on “{}”, with {} accounts. Click to open it.
 Token Manager is running on “{}”. Click to open it.
+That account left Token Manager while its sign-in was read.
+That account isn’t in Token Manager any more.
+The sign-in couldn’t be imported.
+The keyring is locked. Nothing was imported.
+An API key can’t be imported as a subscription.
+The sign-in timed out. Nothing was imported.
+The sign-in ended. Nothing was imported.
+There’s no sign-in there: sign in first.
+Claude Code is signed in with an API key, not a subscription.
+Codex is signed in with an API key, not ChatGPT.
+{} isn’t a sign-in this version understands.
+{} is too big to be a sign-in.
+{} isn’t a file.
+Token Manager doesn’t serve {}.
+A newer sign-in for that account was taken meanwhile.
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+An account needs a name.
+It’s answering a request now; pause it and try again when that’s done.
+Token Manager’s accounts aren’t open yet.
+Token Manager’s accounts aren’t open.
+Token Manager’s gateway isn’t running yet.
+Token Manager’s saver has stopped.
+Saving Token Manager’s accounts is taking longer than it should.
+Couldn’t acquire the shared pool store lock.
+This copy of Token Manager has handed over.
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager’s folder can’t be read: {}
+Couldn’t read Token Manager’s accounts: {}
+Couldn’t save Token Manager’s accounts: {}
+Couldn’t sync Token Manager’s folder: {}
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+Token Manager’s key is damaged.
+Token Manager’s file is damaged.
+Token Manager’s file can’t be opened with its key.
+No such account.
+Its sign-in isn’t saved yet.
+Its sign-in is kept on {}’s Token Manager.
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+A previous reset claim still needs to be reconciled.
+This account is unavailable.
+No reset credit to use for it now.
+It was signed in as another account as its reset was claimed.
+This account's Claude organization isn't known: sign in again.
+The claim is taking longer than it should; look again in a minute.
+Token Manager couldn’t keep the claim before making it: {}
+One of those accounts isn’t in Token Manager any more.
+One of those accounts left Token Manager meanwhile.
+{}’s sign-in is kept on {}.
+{} is signed out here: sign in to it first.
+A reset credit is being claimed for {}. Try again in a minute.
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+{} has no sign-in here that another pool could keep.
+That they were given couldn’t be saved here ({}), so nothing was given.
+This Token Manager doesn’t serve {}.
+{} came with no sign-in.
+They couldn’t be saved here ({}), so nothing was taken.
+Token Manager didn’t answer in time; nothing was given.
+Another sign-in to {} began on this computer, and took this one’s place.
+The sign-in timed out: nothing came back from the browser.
+The sign-in to {} was declined in the browser.
+{}’s sign-in page said: {}
+The sign-in page couldn’t be opened in your browser: {}
+{}’s sign-in came back with no token.
+{}’s sign-in came back with nothing to renew it by.
+Paste the authorization code or callback URL first.
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+That code is from a different sign-in link. Copy the link above and sign in from it.
+That doesn’t contain an authorization code before ‘#’.
+That doesn’t look like an authorization code or callback URL.
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+The {} sign-in timed out.
+{} ended in Terminal before it was signed in.
+The sign-in’s folder is gone: sign in again.
+Token Manager couldn’t follow the {} sign-in.
+Token Manager couldn’t follow the sign-in: {}
+Couldn’t wait for the sign-in: {}
+Couldn’t wait for the sign-in on this computer: {}
+Couldn’t finish the sign-in: {}
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+The sign-in was declined. Nothing was imported.
+Couldn’t read {}: {}
+Sign In to {} Again
+Sign In to {} with Link
+Sign In to {} with Link…
+Paste code (code#state) or callback URL
+Paste callback URL (http://127.0.0.1:1455/…) or code
+Paste authorization code or callback URL
+Authorization code
+Signing In…
+You can’t sign in with the sample accounts in this preview.
+Sign in to {} on {}
+Sign in to {}
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+2. After you sign in, paste the code shown in the browser.
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. After you sign in, paste the authorization code or callback URL.
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
 Token Manager is stopping.
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager isn’t on “{}”. Click to set it up.
@@ -7183,6 +7417,7 @@ Update Agent Screens
 Update Agent Screens ({} → {})
 Update Agent Screens (→ {})
 Update Agent Screens now?
+Update All
 Update Interval
 Update Now
 Update Now…
@@ -7225,6 +7460,7 @@ Update and Reload
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Update available
 Update every:
+Update failed
 Update failed: {} ({})
 Update hands over to the new one: nothing it’s answering is cut.
 Update installs it, with Rex’s installer.
@@ -7245,6 +7481,7 @@ Updates Token Manager on this host ({} → {}) as {} using in-place handover so 
 Updates Token Manager on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
 Updates Token Manager on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
 Updates are downloaded and wait for the computer to restart: they’re installed then.
+Updates automatically next time you connect.
 Update…
 Updating Agent Screens brings it in step with the daemon.
 Updating Agent Screens enables taking control and stopping screens cleanly.
@@ -7379,6 +7616,7 @@ Your home folder on {} is backed up every hour, leaving out what can be download
 Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
 Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
+Backup service is installed on {}.
 Backup service isn’t running
 Restore To
 Connect Google Drive
@@ -7554,10 +7792,10 @@ What {} must not forget: given to it again each time it compacts its context, so
 What's checked off shows here, the newest first.
 What's due after today, the soonest first, each by its day.
 What's due today, and anything overdue, shows here.
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 What's next (or on now): when, what and where, and what comes after it.
 What's on the Clipboard
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 What's unread and what waits in apps, as cards to work through.
 What's waiting (red)
 Whatever the model says: it adds palms, never takes these away.
@@ -7746,7 +7984,7 @@ Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
 Your home folder
 Your home folder is backed up every hour, leaving out what can be downloaded or built again. Once it’s set up, you can change any of it.
@@ -7869,19 +8107,20 @@ behind
 being controlled
 bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hints, from a tiny model of your own commands
 built most, the last 24 hours
 busy
 by {}, of {}
 by {}, {}
 bypassing Token Manager
-cancelled
-cancelled before it started
-cancelled by {}
-cancelled by {} before it started
+canceled
+canceled before it started
+canceled by {}
+canceled by {} before it started
 cannot connect to {}: {}
+can’t apply here
 can’t be offered to SSH: {}
 can’t be read
 can’t be read: it’s a folder
@@ -7935,6 +8174,7 @@ every 6 hours
 every day
 every hour
 every {n} minutes
+excluding
 exit code {}
 exited
 fan {} refused Olo’s curve
@@ -7976,6 +8216,7 @@ in {n} days
 in {n} minutes
 in {}
 install {n} packages
+installed, not what new accounts are given
 installing
 invalid SSH private key from op://: {}
 is cut off at line {} column {}
@@ -8022,6 +8263,21 @@ its updates are failing
 its working folder, {}, and all in it
 it’s a link, and its name comes from the launcher it leads to
 just now
+{} GB
+{} TB
+{}/s
+{} µs
+{} Hz
+{} MHz
+{} GHz
+{} W
+{} V
+{} rpm
+{} fps
+{}k
+Kache: {} of cacheable compilations were hits in the last 24 hours
+Kache had no compilations to cache in the last 24 hours
+{} in its store
 kache is stopped
 kache is stopped: builds go on uncached
 kache is stopped: it failed
@@ -8055,6 +8311,7 @@ lock {}
 low
 medium
 minimum and maximum both {}%
+mirrored
 misses, the last 24 hours
 more than {} files in ~/.ssh Set Up didn’t look in
 more than {} other private keys in ~/.ssh
@@ -8069,7 +8326,12 @@ no SSH keys
 no agents
 no display ports
 no limit
+no limit on blocks
+no limit on panes
+no limit on sessions
+no limit on tabs
 no limit to its space
+no longer applied
 no network: it goes on once there’s one
 no sessions open
 no wired network: it waits for one
@@ -8107,6 +8369,8 @@ of {} and {} more
 of {} it may use
 of {} · {} swap used
 offline: sent when back
+older build in use
+older build on host
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada and home directory removed
 olo-agent-armada existed before setup (left untouched)
@@ -8179,6 +8443,7 @@ plugged in
 plugged in, not charging
 process {}
 pull request #{} {}{}
+put back
 putting it in place
 quitting in {} s at most
 read-only
@@ -8312,6 +8577,8 @@ through QUIC
 through SSH
 tidying
 timed out connecting to SSH at {}:{}
+to push from here.
+to sync edits both ways, or
 today
 today at {}
 today or tomorrow
@@ -8327,6 +8594,7 @@ tomorrow.io’s answer wasn’t a forecast.
 tomorrow.io’s limit for your key is reached for now{}
 too large; not read
 took {} ms
+top level only
 turned off
 turned off for every host
 typing in {}’s message bar
@@ -8375,6 +8643,7 @@ with the {n} files changed in it and not committed
 with {}
 without {}
 without {}, {} and {} more
+work, family
 working
 written {}
 yes
@@ -8415,10 +8684,12 @@ your own picture
 {n} backups chosen.
 {n} banked resets
 {n} blocked
+{n} blocks
 {n} can’t sign in
 {n} changes
 {n} cloned
 {n} coming up
+{n} conflict copies
 {n} conversations
 {n} couldn’t be done
 {n} critical problems
@@ -8622,6 +8893,7 @@ Quiet by schedule
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {} begun in the last minute (swipes, pinches, holds)
 {} bytes
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
 {} can use passwordless sudo on this computer.
 {} can use passwordless sudo on {}.
 {} can use sudo there without a password, so Olo Rex Client signs in as {}@{} and runs these with sudo. Nothing is changed until sudo works.
@@ -8669,6 +8941,7 @@ Quiet by schedule
 {} didn’t answer
 {} didn’t answer. Check the port, or try again later.
 {} didn’t download: {}
+{} didn’t say how it is set.
 {} didn’t say how its limits stand.
 {} didn’t take the user name and password ({}).
 {} different commands, of {} run
@@ -9123,7 +9396,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {}’s command is taken off:
 {}’s command, not a job
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
-{}’s data centre
+{}’s data center
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
 {}’s package manager checked Rex’s repository when this window opened.
 {}’s quota was reset.
@@ -9203,6 +9476,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 “{}” is asking something else to pair.
 “{}” is connected, but its messages aren’t answering. Olo keeps trying.
 “{}” is disconnected.
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
 “{}” is imported.
 “{}” is no longer in the Vault, and there is nothing else to type.
 “{}” is no longer in the Vault: choose another.
@@ -9363,8 +9637,8 @@ BGR stripes
 Vertical RGB stripes
 Vertical BGR stripes
 None (no stripes to use)
-Grey-scale, hinted
-Grey-scale, as designed
+Grayscale, hinted
+Grayscale, as designed
 Dry
 storms {}%
 cloud {}% from {}
@@ -9748,7 +10022,7 @@ Disk space
 Disk volume {} uses {}-bit encryption
 Versions
 Installed as
-Licence
+License
 Home page
 Issued
 Fixes
@@ -9968,6 +10242,9 @@ May as a month
 Connecting to the login service…
 Enter your password
 Signing in
+Sign-in timed out after 10 minutes.
+The scheduler stopped sign-in.
+The sign-in program couldn’t start.
 No account added
 Account added
 This account is already active.
@@ -9997,8 +10274,8 @@ Can’t check passwords ({})
 Can’t unlock
 Swipe your finger or enter your password
 Touch ID or enter your password
-Fingerprint not recognised
-Your face wasn’t recognised.
+Fingerprint not recognized
+Your face wasn’t recognized.
 This computer is locked.
 until {}
 now, until {}
@@ -10106,7 +10383,7 @@ Try again, or leave it out: Olo is on the login screen's session menu either way
 Try again, or leave it out.
 Olo's boot splash couldn't be drawn
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
 Olo installs in your home folder (~/.local). Choose Olo or GNOME each time you log in.
 The new version will replace Olo {}.
@@ -10228,7 +10505,7 @@ GNOME's keyboard settings daemon ({})
 GNOME's media keys daemon ({})
 GNOME's power daemon ({})
 GNOME's XSettings daemon ({})
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOME's dconf service ({}), where olo-dconf answers
 GNOME's portal backend ({}), where olo-portal is the backend
 GTK's portal backend ({}), where olo-portal is the backend
@@ -10472,7 +10749,7 @@ Every program that follows files as they change (Tracker, Preferences, Calendar,
 Only {} changes may wait for a program that follows files
 A program that follows files as they change is told of each, and up to {} may wait for it to read them. Past that, it has to look at every file again.
 Only {} files may be open at once on this computer
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 Olo's limits on following files are an older Olo's
 Olo keeps how many programs may follow files as they change, and how many files, in /{}, which is read as the computer starts. What is there gives fewer than Olo gives now, so the next start would have fewer again.
 Raise the Limit lets programs follow as many files as they need, with up to {} changes waiting for each, now and at every start (a file followed holds a little of the kernel's memory, and only while it's followed).
@@ -10541,7 +10818,7 @@ The desktop and background work are kept apart
 This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
 The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Background programs can't be kept apart from the desktop
 Let Olo Divide Sessions
 Olo's window server waits its turn among the programs that draw with the Intel GPU. Moved to the front, its drawing goes ahead of theirs.
@@ -10663,9 +10940,9 @@ Olo and its apps run on the other graphics, so nothing is missing day to day; an
 Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 The NVIDIA driver package ({}) is installed. Restart the computer. If the card still has no active driver, check that the NVIDIA module was built and loaded for the current kernel.
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
 Install NVIDIA's Driver
 NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra repository in /etc/pacman.conf, and Olo Doctor can install it.
@@ -10674,13 +10951,13 @@ No driver is active for the NVIDIA graphics card
 Intel graphics decodes every video
 Intel's video driver is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.
 Intel graphics can't decode videos
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Install the Video Driver
 RPM Fusion's full driver for it is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.
 Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their patents), so those videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. RPM Fusion's full driver decodes them on the Intel GPU, with a quarter of a core.
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 Install the Full Video Driver
 Intel graphics can't decode H.264 and HEVC
 Windows' graphics memory stays in memory
@@ -10903,7 +11180,7 @@ Browser saves downloads in your Downloads folder.
 Browser can be moved once its private windows and the windows of its other profiles are closed.
 Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 Browser cannot grant this permission.
 Browser can’t save bookmarks, history or tabs.
 Browser cleared this site’s data.
@@ -11294,6 +11571,10 @@ Reload in Running Agents
 Armada will ask for the tool list without running any tools.
 Changes apply when agents next start.
 Choose a shared Vault field.
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+Olo already provides a skill with this name.
+That name is already in use in this scope.
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
 Choose the folder on the host that contains SKILL.md.
 Only Codex signs in here. Other programs sign in at each agent’s terminal.
 Enter arguments as a JSON array of strings.
@@ -11670,7 +11951,7 @@ Apply immediately
 At screen edges
 Auto-tiling
 Banners and Deskbar
-Bell count colour:
+Bell count color:
 Between windows
 Choose Current workspace to remove only the workspace rule.
 Opacity
@@ -11857,6 +12138,10 @@ This host cannot update Agent Screens through Armada.
 Trust local project files
 Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Check the skills.config list in the Codex settings and startup options.
 Updating Olo’s skills…
 Use literal arguments without shell commands or expansions.
 Use the Vault for secrets. Armada checks each name before saving.
@@ -11977,6 +12262,8 @@ Edit Skill
 Remove this skill from Armada and keep its source folder?
 Choose at least one project.
 Select the projects for this shared entry.
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+The skill or its projects changed. Refresh the skill list and try again.
 The saved skill has changed. Import it again.
 Choose programs that read skills.
 Only imported skills can be changed here.
@@ -12337,7 +12624,7 @@ unlimited
 GPU Clock
 app_server hasn't said yet, or this session has no displays of its own (a headless one).
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 On, but olo-complete isn’t running: brush starts it as you next type in it.
 TCP's bytes, each second
 TCP's bytes, each second (other users' need full access)
@@ -12396,7 +12683,7 @@ Stop sharing this item before changing Key Use.
 Tags
 The Vault changed. Open the item again.
 This signing request expired.
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 {n} signing requests
 {} on {} · Run {}
 {} wants to sign {} {}
@@ -12511,6 +12798,9 @@ Some windows stayed on the agent screen.
 The windows didn’t reach {}. They are on your desktop.
 Some windows didn’t reach {}. They are on your desktop.
 The windows couldn’t be moved.
+There are no windows to move on this screen.
+The selected workspace is no longer available.
+The window server sent an unexpected reply.
 Account Details
 Actions…
 Archive or Unarchive Activity
@@ -12793,6 +13083,7 @@ The computer didn’t shut down, and nothing was closed.
 Saved
 {} · Not saved
 Not saved
+“{}” isn’t a folder.
 There isn’t enough room on the disk for “{}”.
 You don’t have permission to change “{}”.
 You don’t have permission to save in “{}”.
@@ -12821,23 +13112,23 @@ Cancel Log Out
 Cancel Restart
 Cancel Shut Down
 {} isn’t answering.
-Log out cancelled
-Restart cancelled
-Shut down cancelled
+Log out canceled
+Restart canceled
+Shut down canceled
 {} stopped before it answered.
-Accent Colour
-Accent colour:
-The project’s accent colour wasn’t changed: {}
-The accent colour of “{}” wasn’t changed: {}
+Accent Color
+Accent color:
+The project’s accent color wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 {} on {}, {}
 {} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
-{} changed the accent colour of the project “{}” to {}
-{} removed the accent colour of the project “{}”
+{} changed the accent color of the project “{}” to {}
+{} removed the accent color of the project “{}”
 Rich Text (RTF)
 fonts
 text sizes
-colours
+colors
 underline
 alignment
 indents
@@ -13191,7 +13482,7 @@ Bold and italic
 Bottom
 Bright colors for bold text
 Cancel Update Review
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Change Channel
 Change Rex channel
 Channel:
@@ -13559,8 +13850,8 @@ Couldn’t reach the desktop settings service.
 Couldn’t restore the forward
 Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
-Forward selection cancelled.
-Host selection cancelled.
+Forward selection canceled.
+Host selection canceled.
 Hosts ({}/{})
 Keep related terminals together in a session. You can leave setup at any time and return from the Olo Rex Client menu.
 Listed host
@@ -13589,7 +13880,7 @@ The host or its connection changed. Choose the host again.
 The host was disconnected.
 The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
-The request was cancelled.
+The request was canceled.
 The selected host is unavailable.
 The sign-in message was too long.
 The workspace closed.
@@ -13811,7 +14102,7 @@ Open setup in the OTalk Rex client.
 Opening {} in a new tab…
 Place in Tab
 Place the prompt, then press Return in the terminal to send it.
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 Prompt
 Reading settings…
 Removing the skill…
@@ -13888,7 +14179,7 @@ Open App
 Open in Rex
 Opening Rex…
 Opening app…
-Opening cancelled.
+Opening canceled.
 Opening preview…
 Opening request…
 Opening the tab in Rex…
@@ -13899,7 +14190,7 @@ Reopen this request’s {} terminal.
 Resume Draft
 Resume Latest
 Review failed
-Saving cancelled.
+Saving canceled.
 Switch…
 Terminal width
 The local Rex server did not answer.
@@ -13946,7 +14237,7 @@ Help me bring my {} keyboard shortcuts to Olo Rex Client. Run `rex skill show` t
 Migrate Shortcuts
 Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
-Opening the agent was cancelled.
+Opening the agent was canceled.
 Opening {} on the right…
 Place in Pane
 Rex couldn’t confirm the selected pane in time.
@@ -13974,7 +14265,7 @@ Copied to the clipboard.
 Copied {} of {} items. {}
 Copy Mode closed.
 Copy Pane Link
-Copy movement cancelled.
+Copy movement canceled.
 Could not attach to the destination. {}
 Couldn’t check the session’s programs. {}
 Couldn’t close the session.
@@ -14016,6 +14307,7 @@ Rex Diagnostics…
 Rex confirmed {} of {} closes. Check what is still open before trying again.
 Rex confirmed {} of {} closes. Check what is still open before trying again. Use Undo Close to restore the last one.
 Rex could not verify the latest move.
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
 Rex couldn’t paste the text.
 Rex server {}
 Running programs ({})  {}
@@ -14078,7 +14370,7 @@ This server cannot undo a close.
 This server cannot undo the close.
 This window is already closing.
 Too many file transfers are in progress.
-Transfer cancelled.
+Transfer canceled.
 Unknown program
 Upload Folder
 Upload to {} in {}.
@@ -14166,8 +14458,8 @@ Invalid selection index.
 Missing source file.
 No available viewer can open this selection.
 No file block was created.
-Opening the link was cancelled.
-Paste cancelled.
+Opening the link was canceled.
+Paste canceled.
 Return to the shell prompt before changing folders.
 Rex can’t change folders in this program. Use Insert Path instead.
 Rex can’t display this kind of pane ({}).
@@ -14338,6 +14630,65 @@ Start…
 Stop…
 Allow…
 Olo Passwords has no SSH keys to offer
+Adding {} to the rex group
+Allowing {} to sign in
+Apply the suggested settings
+Apply “{}”
+Applying the suggested settings
+Applying “{}”
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Brush is then taken off.
+Brush stays installed: {} still use it.
+Brush stays installed: {} still uses it.
+Connections already open aren’t touched.
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+It starts now, and whenever the machine starts.
+It stays stopped, even when the machine restarts, until you start it here.
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo’s file is taken away, and the host’s own settings again.
+Olo’s files are taken away, and the host’s own settings again.
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Open files and temporary files take effect from each program’s next sign-in or start.
+Open sessions keep running.
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+Programs use /tmp again, from their next sign-in or start.
+Put back “{}”
+Putting back “{}”
+Removing {}
+Restart the login server
+Restart the shared server
+Restarting the login server
+Restarting the shared server
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Starting the login server
+Starting the shared server
+Stopping the login server
+Stopping the shared server
+Take {} out of the rex group
+Taking {} out of the rex group
+The SSH server reads its settings again; open connections stay.
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+The shared server’s limit file ({}) stays as it is.
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+Updating Rex
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Your own Rex server keeps its limits.
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+{}’s own Rex server keeps its limits.
+“{}” is removed from “accounts” and “defaults”.
 Computer:
 Host name or IP address
 Use the account and Remote Desktop password on the other computer.
@@ -14593,7 +14944,6 @@ Left image
 Left only
 Left size
 Left…
-License
 Line Width
 Loading font…
 Manufacturer
@@ -15998,7 +16348,7 @@ Restore the app and its layers from before the update. Later edits stay in sourc
 Restore version {}
 Restore version {} and its layers in every window? Your documents stay in place.
 Restoring the previous version…
-Review cancelled.
+Review canceled.
 Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
 Stop Comparing
 The app stayed on its current version. Check the details in Overview.
@@ -16117,7 +16467,7 @@ On behalf of “{}”
 Open {} in Rex
 Read Documents
 Read {}
-Review cancelled. Access is unchanged.
+Review canceled. Access is unchanged.
 Revoke
 Revoke Access
 Revoke Access?
@@ -16218,6 +16568,9 @@ Ask with Rex
 Save here for later
 Your records and notes stay out of the prompt.
 No reply yet. Your request is saved here.
+Edit canceled.
+Request cleared.
+Request saved.
 Request saved here.
 Write a request of up to 16 KiB.
 Checking for a reply…
@@ -16228,7 +16581,7 @@ Choose an agent in Rex.
 Choose an agent in Rex. Your request is saved here.
 Rex couldn’t open. Your request is saved here.
 Request not saved. {}
-Check cancelled.
+Check canceled.
 The review is still open.
 Review the reply before accepting it.
 The reply failed its checks. The app is unchanged.
@@ -16236,13 +16589,13 @@ The reply changed. Refresh the review.
 Refresh Review
 Applying the reply…
 The reply is no longer available.
-Apply cancelled.
+Apply canceled.
 Stop Preview
 Opening the preview windows…
 Closing the preview…
 Preview open
 Preview closed.
-Preview cancelled.
+Preview canceled.
 Couldn’t open the preview windows. {}
 No source files changed.
 Changed files
@@ -16263,82 +16616,14 @@ Unexpected “{}”
 Personal server
 Shared server mode
 Login server mode
-Your own Rex server there, as your account. No root needed.
-One Rex server run as the rex account, for the people in its group. Setting it up needs root.
-A login server gives each person a Rex server of their own account. Setting it up needs root.
-Only a host reached over SSH (ssh://you@host) is set up from here.
-That isn’t an SSH address: ssh://you@host
-Name the account to connect as: ssh://you@host
-Connect as your own account, not as root.
-Stop Server and Set Up
-Every session open on the shared server ends.
-Allow {}’s programs to keep running
-Even after {} logs out, which {} couldn’t allow alone here.
-Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
-Have {}’s Rex server start by itself
-It starts with the machine, or when Rex first connects.
-It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
-Install Rex for your account
-Rex’s own installer puts it in ~/.local/bin.
-Install Rex’s package
-Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
-Remove the other copy of Rex
-Removes the copy in /usr/local/bin, so only the package’s Rex runs.
-Allow {} to sign in
 The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
-Stop the shared server
-The login server takes its place.
-Start the login server
-Now, and whenever the machine starts.
-Reload the login server
-It reads its accounts again.
-Give the rex account a shell
-Terminals on the shared server run as rex, which the package makes without one.
-Stop the login server
-The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
-Start the shared server
-Add {} to the rex group
-Members of the rex group may use the shared server.
-This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
-This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
-It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-Connect as an account of your own, not as root: root is asked for only to set the server up.
-That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
-The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
 Set Up Account Items {}
 {n} remembered
 {n} conflicts
-Restart the login server
-Take {} out of the rex group
-Starting the login server
-Stopping the login server
-Restarting the login server
-Allowing {} to sign in
-Removing {}
-Adding {} to the rex group
-Taking {} out of the rex group
-It starts now, and whenever the machine starts.
-It stays stopped, even when the machine restarts, until you start it here.
-Open sessions keep running.
 Their sessions will run as {}, with that account’s own files and rights.
-Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
-{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
-Restart the shared server
-Starting the shared server
-Stopping the shared server
-Restarting the shared server
-This ends every session on the shared server, and every program running in them.
-Nobody can sign in through it until it is started again. Open sessions keep running.
-{} can no longer sign in through the login server. Their open sessions keep running until they end.
 "{}" is taken out of "accounts" and "defaults"
-{n} child tabs
-Child tabs of {} ({})
-Close {}
 Rex Sidebar
 Olo’s bridge
-Tab Width
 “{}” was written for version {}. Ask the agent to check it with version {}.
 “{}” was written for versions {} through {}. Ask the agent to check it with version {}.
 The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.

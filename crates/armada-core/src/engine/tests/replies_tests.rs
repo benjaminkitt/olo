@@ -873,6 +873,97 @@ fn opened(dir: &std::path::Path) -> Arc<ArmadaEngine> {
     ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "kim".into(), dir.join("run")).unwrap()
 }
 
+fn watch_role(eng: &Arc<ArmadaEngine>, since: Option<u64>, ack_seq: Option<u64>, auto_ack: bool) -> RpcReply {
+    let watch = Request::Watch {
+        tree_id: "t".into(),
+        role_cursor: Some("lead".into()),
+        since,
+        ack_seq,
+        auto_ack,
+        kinds: vec![EventKind::DaemonNotice],
+        handles: Vec::new(),
+        timeout_secs: 0,
+        limit: 1,
+        full: false,
+    };
+    ask(eng, &person("sam"), watch)
+}
+
+fn notice(eng: &Arc<ArmadaEngine>, text: &str) -> u64 {
+    eng.db.append_event("t", None, None, EventKind::DaemonNotice, text, serde_json::Value::Null, None).unwrap().seq
+}
+
+#[test]
+fn a_watch_role_can_replay_a_page_without_losing_its_place() {
+    let (eng, _dir) = test_engine();
+    let start = eng.db.latest_seq("t").unwrap();
+    let first = notice(&eng, "first");
+    let second = notice(&eng, "second");
+    assert!(watch_role(&eng, None, Some(second), false).ok);
+    let next = |since| {
+        let Some(ResponseData::Events { events, .. }) = watch_role(&eng, since, None, true).data else { panic!("no events page") };
+        events.into_iter().map(|event| event.seq).collect::<Vec<_>>()
+    };
+    assert_eq!(next(Some(start)), [first]);
+    let third = notice(&eng, "third");
+    assert_eq!(next(None), [third], "a replay moved the role's cursor backwards");
+}
+
+#[test]
+fn a_watch_role_asked_from_u64_max_returns_no_old_events() {
+    let (eng, _dir) = test_engine();
+    let last = notice(&eng, "last");
+    let Some(ResponseData::Events { events, cursor, .. }) = watch_role(&eng, Some(u64::MAX), None, false).data else { panic!("no events page") };
+    assert_eq!((cursor, events.len()), (last, 0));
+}
+
+#[test]
+fn a_watch_role_cannot_acknowledge_events_that_have_not_happened() {
+    let (eng, _dir) = test_engine();
+    let last = notice(&eng, "last");
+    let refused = watch_role(&eng, None, Some(last + 10), false);
+    assert!(!refused.ok && refused.error.is_some(), "the host accepted a future cursor");
+    let next = notice(&eng, "next");
+    let Some(ResponseData::Events { events, .. }) = watch_role(&eng, None, Some(last), false).data else { panic!("no events page") };
+    assert_eq!(events.first().map(|event| event.seq), Some(next));
+}
+
+#[test]
+fn a_watch_role_can_repair_an_impossible_cursor_but_keeps_a_pruned_one() {
+    let (eng, _dir) = test_engine();
+    let first = notice(&eng, "first");
+    let second = notice(&eng, "second");
+    // Older hosts saved any number given to --ack, even one never issued.
+    let row = i64::try_from(second).unwrap();
+    eng.db.with_conn(|c| c.execute("INSERT INTO cursors(tree_id,role,last_seq,updated_at) VALUES('t','lead',?1,0)", [row + 100]).unwrap());
+    let Some(ResponseData::Events { events, .. }) = watch_role(&eng, None, Some(first), false).data else { panic!("no events page") };
+    assert_eq!(events.first().map(|event| event.seq), Some(second));
+    assert!(watch_role(&eng, None, Some(second), false).ok);
+
+    // Retention follows timestamps. A clock change can leave the first
+    // event in the project after it removes the second.
+    eng.db.with_conn(|c| c.execute("UPDATE events SET ts = 0 WHERE seq = ?1", [row]).unwrap());
+    eng.db.purge_retention("t", 1).unwrap();
+    assert_eq!(eng.db.latest_seq("t").unwrap(), first);
+    assert!(watch_role(&eng, None, Some(first), false).ok);
+    assert!(watch_role(&eng, None, Some(second), false).ok);
+    assert_eq!(eng.db.get_role_cursor("t", "lead").unwrap(), second);
+}
+
+#[test]
+fn a_watch_role_reports_a_failed_acknowledgment() {
+    let (eng, _dir) = test_engine();
+    let last = notice(&eng, "waiting");
+    eng.db.with_conn(|c| c.execute_batch("CREATE TRIGGER full BEFORE INSERT ON cursors BEGIN SELECT RAISE(ABORT, 'full'); END").unwrap());
+    let direct = watch_role(&eng, None, Some(last), false);
+    let automatic = watch_role(&eng, None, None, true);
+    assert!(!direct.ok && direct.error.is_some(), "the host said it saved the acknowledgment");
+    assert!(!automatic.ok && automatic.error.is_some(), "the host said it saved the page");
+    eng.db.with_conn(|c| c.execute_batch("DROP TRIGGER full").unwrap());
+    let Some(ResponseData::Events { events, .. }) = watch_role(&eng, None, None, true).data else { panic!("no events page") };
+    assert_eq!(events.first().map(|event| event.seq), Some(last));
+}
+
 /// A watch gives an agent the messages it may read and no other, each as an event and as what
 /// was given: those it wrote or got, and the lead all. One made in the name of an agent removed
 /// is given none of the old one's. Everyone is given what quotes no message, and every cursor

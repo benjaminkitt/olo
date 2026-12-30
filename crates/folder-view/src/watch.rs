@@ -42,6 +42,7 @@ const GATHER: Duration = Duration::from_millis(30);
 enum Request {
     Watch(BTreeSet<PathBuf>),
     Reread(Vec<PathBuf>),
+    AfterSet(Box<dyn FnOnce() + Send>),
 }
 
 pub struct Watcher {
@@ -86,10 +87,21 @@ impl Watcher {
         self.send(Request::Reread(paths));
     }
 
+    /// Take an initial reading on the watch thread after the current
+    /// set has been tried, before it reports later changes. This also
+    /// runs for an unchanged set or a watch the kernel refused.
+    pub fn after_set(&self, read: impl FnOnce() + Send + 'static) {
+        self.send(Request::AfterSet(Box::new(read)));
+    }
+
     fn send(&self, request: Request) {
-        if self.tx.send(request).is_ok() {
-            // SAFETY: writing one byte to our own non-blocking pipe.
-            unsafe { libc::write(self.wake.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
+        match self.tx.send(request) {
+            Ok(()) => {
+                // SAFETY: writing one byte to our own non-blocking pipe.
+                unsafe { libc::write(self.wake.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
+            }
+            Err(mpsc::SendError(Request::AfterSet(read))) => olo_kit::pool::run(read).detach(),
+            Err(_) => {}
         }
     }
 }
@@ -415,9 +427,11 @@ fn run(fd: OwnedFd, wake: OwnedFd, rx: mpsc::Receiver<Request>, send: impl Fn(Ve
                 return; // the Watcher was dropped
             }
             let mut latest = None;
+            let mut initial = Vec::new();
             loop {
                 match rx.try_recv() {
                     Ok(Request::Watch(set)) => latest = Some(set),
+                    Ok(Request::AfterSet(read)) => initial.push(read),
                     Ok(Request::Reread(paths)) => {
                         for path in paths {
                             if let Some(dir) = path.parent() {
@@ -434,6 +448,9 @@ fn run(fd: OwnedFd, wake: OwnedFd, rx: mpsc::Receiver<Request>, send: impl Fn(Ve
                 s.reconcile(&set);
                 s.follow_missing();
                 s.follow_above();
+            }
+            for read in initial {
+                read();
             }
         }
         if fds[0].revents != 0 {

@@ -13,6 +13,7 @@
 
 use std::time::{Duration, Instant};
 
+use olo_kit::{style, words::tr};
 use olo_protocol::glance::{Body, Entry, Glance, Request, Slot, Timeline};
 
 use crate::data;
@@ -52,14 +53,15 @@ pub fn timeline(r: &Request, snap: &data::Snapshot, now: i64) -> Timeline {
 pub fn glance(snap: &data::Snapshot, span: usize) -> Glance {
     let running = snap.unit.as_ref().map(|u| u.running());
     let day = &snap.day;
-    let value = match (running, day.rate()) {
-        (Some(false), _) => "off".to_owned(),
-        (_, Some(r)) => format!("{}%", (r * 100.0).round()),
+    let rate = day.rate();
+    let value = match (running, rate) {
+        (Some(false), _) => tr("off").to_owned(),
+        (_, Some(r)) => style::percent((r * 100.0).round(), 0),
         (_, None) => "—".to_owned(),
     };
     let mut detail = Vec::new();
     if let Some(p) = &snap.pool {
-        detail.push(olo_kit::tr!("{} of {} slots", p.compiles + p.tests, p.size));
+        detail.push(olo_kit::tr!("{} of {} slots", style::integer(p.compiles + p.tests), style::integer(p.size)));
     }
     let over = snap.daemon.as_ref().is_some_and(|d| d.limit > 0 && d.size > d.limit);
     let note = match running {
@@ -80,20 +82,19 @@ pub fn glance(snap: &data::Snapshot, span: usize) -> Glance {
             Slot { label, icon: None, value: style_count(h.iter().sum()), level: (cacheable > 0).then(|| h[0] as f32 / cacheable as f32) }
         })
         .collect();
-    let tip = format!(
-        "Kache: {}{}{}.",
-        match (running, day.rate()) {
-            (Some(false), _) => "stopped".to_owned(),
-            (_, Some(r)) => format!("{}% of what could be cached came from it in the last 24 hours", (r * 100.0).round()),
-            _ => "no builds in the last 24 hours".to_owned(),
-        },
-        {
-            let mut all = detail.clone();
-            all.extend(snap.daemon.as_ref().map(|d| format!("{} in its store", data::bytes(d.size))));
-            if all.is_empty() { String::new() } else { format!("; {}", all.join(", ")) }
-        },
-        note.as_ref().map(|n| format!("; {}", n.to_lowercase())).unwrap_or_default()
-    );
+    let mut tip = Vec::new();
+    if running != Some(false) {
+        tip.push(if rate.is_some() {
+            olo_kit::tr!("Kache: {} of cacheable compilations were hits in the last 24 hours", value)
+        } else {
+            tr("Kache had no compilations to cache in the last 24 hours").to_owned()
+        });
+    }
+    tip.extend(note.iter().cloned());
+    tip.extend(detail.iter().cloned());
+    if let Some(d) = &snap.daemon {
+        tip.push(olo_kit::tr!("{} in its store", data::bytes(d.size)));
+    }
     Glance {
         icon: Some("kache".into()),
         value,
@@ -101,14 +102,14 @@ pub fn glance(snap: &data::Snapshot, span: usize) -> Glance {
         detail: detail.join(" · "),
         note,
         body: (!slots.is_empty()).then_some(Body::Slots { slots, hue: Some(olo_theme::Hue::Green) }),
-        tip,
+        tip: tip.join(" · "),
         ..Glance::default()
     }
 }
 
 /// A count, short: "840", "1.2k".
 fn style_count(n: u32) -> String {
-    if n >= 1000 { format!("{:.1}k", n as f64 / 1000.0) } else { n.to_string() }
+    if n >= 1000 { olo_kit::tr!("{}k", style::decimal(f64::from(n) / 1000.0)) } else { n.to_string() }
 }
 
 #[cfg(test)]
@@ -128,6 +129,33 @@ mod tests {
                 let rows = crate::Kache::rows(&snapshot.recent);
                 assert_eq!((&*rows[0][0], &*slots[0].label), (time, tick));
             }
+        });
+    }
+
+    #[test]
+    fn french_widget_uses_the_same_rate_and_store_size_in_its_tip() {
+        crate::test_language::in_language("fr", || {
+            let mut snap = data::made_up(1_794_800_000_000);
+            snap.day.hits = 900;
+            snap.day.misses = 300;
+            snap.day.hours = vec![[900, 300, 0, 0]];
+            let g = glance(&snap, 1);
+            assert_eq!(g.value, "75\u{a0}%");
+            assert!(g.tip.contains(&g.value) && g.tip.contains("24 heures") && g.tip.contains("88,0 Go"), "{}", g.tip);
+            let Some(Body::Slots { slots, .. }) = g.body else { panic!() };
+            assert_eq!(slots[0].value, "1,2\u{a0}k");
+            snap.day.hits = 8_400_000 * 12;
+            snap.day.misses = 2_800_000 * 12;
+            snap.day.hours = vec![[8_400_000, 2_800_000, 0, 0]; 12];
+            let request = Request { widget: 1, kind: "status".into(), options: [("span".into(), "12".into())].into(), size: Default::default() };
+            let hours = timeline(&request, &snap, 1_794_800_000);
+            let Some(Body::Slots { slots, .. }) = &hours.entries[0].glance.body else { panic!() };
+            assert_eq!(slots.len(), 12);
+            assert!(slots.iter().all(|s| s.value == "11\u{202f}200,0\u{a0}k" && s.level == Some(0.75)), "{slots:?}");
+            snap.unit.as_mut().unwrap().active = "inactive".into();
+            let stopped = glance(&snap, 1);
+            assert_eq!(stopped.value, "désactivé");
+            assert!(stopped.tip.contains("arrêté") && !stopped.tip.contains("stopped"), "{}", stopped.tip);
         });
     }
 

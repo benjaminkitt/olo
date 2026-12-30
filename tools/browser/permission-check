@@ -42,7 +42,7 @@ def test_inputs(desk, url, dest):
     desk.ipc("activate", id=initial)
     until(desk.window)
     title(desk, "NotAllowedError")
-    print("Losing sight of the prompt cancelled the camera request")
+    print("Losing sight of the prompt canceled the camera request")
 
     request("camera")
     desk.point(592, 437)
@@ -138,7 +138,7 @@ def check_site_names(desk, port, dest):
     assert not desk.ask(tree=True)
     desk.key(28)  # Cancel is the only button that fits and takes Return.
     title(desk, "NotAllowedError")
-    print("The site names differed in both places. Return in the small window cancelled the request.")
+    print("The site names differed in both places. Return in the small window canceled the request.")
 
 
 def main():

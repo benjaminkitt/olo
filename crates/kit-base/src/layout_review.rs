@@ -342,12 +342,16 @@ pub fn review(parts: &Parts, width: f32, height: f32, ppp: f32) -> Vec<Finding> 
     texts_over(parts, screen, &mut out);
     texts_over_controls(parts, &mut out);
     overflow(parts, ppp, &mut out);
-    crowded(parts, screen, ppp, &mut out);
+    // The track has its own role. Its arrows are buttons, including
+    // the two at the ends of a scrolling menu.
+    let (_, arrows) = crate::words::tr_together(["Scroll Up", "Scroll Down", "Scroll Left", "Scroll Right"]);
+    let bars: Vec<_> = parts.controls.iter().filter(|c| c.role == "ScrollBar" || (c.role == "Button" && arrows.contains(&c.name.as_str()))).map(Control::shown).collect();
+    crowded(parts, screen, ppp, &bars, &mut out);
     window_edges(parts, screen, &mut out);
     crowded_lines(parts, ppp, &mut out);
     control_edges(parts, ppp, &mut out);
     uneven_gaps(parts, ppp, &mut out);
-    after_commit(parts, &mut out);
+    after_commit(parts, &bars, &mut out);
     same_ids(parts, &mut out);
     label_columns(parts, &mut out);
     out.sort_by_key(|f| f.level);
@@ -752,7 +756,7 @@ fn items(p: &Parts) -> Vec<(Rect, String, bool, f32)> {
 /// row): what a word apart from the line's words isn't crowded.
 const LINE_LINK: f32 = crate::metrics::LABEL_ROW;
 
-fn crowded(p: &Parts, screen: Rect, ppp: f32, out: &mut Vec<Finding>) {
+fn crowded(p: &Parts, screen: Rect, ppp: f32, bars: &[Rect], out: &mut Vec<Finding>) {
     let all = items(p);
     let touching = SAME.max(1.0 / ppp);
     // (What scrolls passes its own scroll bar: a list's row at the foot
@@ -760,7 +764,6 @@ fn crowded(p: &Parts, screen: Rect, ppp: f32, out: &mut Vec<Finding>) {
     // isn't crowded with the bar. Something its scroller clips, beside a
     // bar's part outside the clip: OS Updates' list in a third of a
     // screen, 2026-11-19.)
-    let bars: Vec<Rect> = p.controls.iter().filter(|c| c.role == "ScrollBar" || (c.role == "Button" && SCROLL_ARROWS.contains(&c.name.as_str()))).map(|c| c.shown()).collect();
     let scrolls_past = |r: &Rect, bar: &Rect| bars.contains(bar) && p.controls.iter().any(|c| c.shown() == *r && !c.clip.expand(SAME).contains_rect(*bar));
     // (A view across the window, a document's or a list's, sets its own
     // insets: under a menu bar it's flush, as BeOS has it.)
@@ -1149,17 +1152,14 @@ fn uneven_gaps(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
 
 /// What a commit row's buttons say: they act on what's above them.
 const COMMITS: [&str; 5] = ["Apply", "Revert", "Save", "Save Changes", "Done"];
-/// A scroll bar's arrows, as the kit names them to agents.
-const SCROLL_ARROWS: [&str; 4] = ["Scroll Up", "Scroll Down", "Scroll Left", "Scroll Right"];
 
 /// A commit row (Apply, Revert…) with something close under it. The row acts on what's above it and ends that group, so what
 /// follows is a new section, `metrics::SECTION` under it; closer, the
 /// row reads as the start of what follows (Preferences ▸ Power ▸ Graphics' Screen
 /// Recordings box was 15 pt under its Apply, as close as the rows above
 /// were to each other).
-fn after_commit(p: &Parts, out: &mut Vec<Finding>) {
+fn after_commit(p: &Parts, bars: &[Rect], out: &mut Vec<Finding>) {
     let all = items(p);
-    let bars: Vec<Rect> = p.controls.iter().filter(|c| c.role == "ScrollBar" || (c.role == "Button" && SCROLL_ARROWS.contains(&c.name.as_str()))).map(|c| c.shown()).collect();
     let mut rows: Vec<f32> = Vec::new();
     // (Enabled or not: a dimmed Apply ends its group all the same. Push
     // buttons, a commit row's: a toolbar's Save is an icon, not one.)
@@ -1573,7 +1573,7 @@ fn off_centre(p: &Parts, out: &mut Vec<Finding>) {
         let d = if all == r { middle } else { all.center().y } - band.center().y;
         if d.abs() > 1.0 {
             let way = if d > 0.0 { "low" } else { "high" };
-            let text = format!("{name} sits {:.0} px {way} in its {:.0}-px band: centre it", d.abs(), band.height());
+            let text = format!("{name} sits {:.0} px {way} in its {:.0}-px band: center it", d.abs(), band.height());
             push(out, finding(Level::Review, "off-centre", text, band));
         }
     }

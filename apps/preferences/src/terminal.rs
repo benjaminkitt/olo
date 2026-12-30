@@ -194,8 +194,8 @@ fn font_style(ui: &mut Ui, divider: f32, family: &str, fonts_loaded: bool) {
 
 /// Under where the tabs go: the chosen tab in its group's colour.
 fn tint_chosen_tab(ui: &mut Ui) {
-    ui.check("Fill the chosen tab with its group’s colour", ui.s.terminal.tint_chosen_tab(), |s, v| s.terminal.tint_chosen_tab = Some(v));
-    ui.note("In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.");
+    ui.check("Fill the chosen tab with its group’s color", ui.s.terminal.tint_chosen_tab(), |s, v| s.terminal.tint_chosen_tab = Some(v));
+    ui.note("In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.");
 }
 
 /// Terminal makes missing folders. A file or a dangling link in their

@@ -71,7 +71,7 @@ impl Compiler {
         let source = files::joined(inputs.app, inputs.checks);
         let checks_from = inputs.app.len();
         let error = |p| Failed { problems: vec![p], checks_from, source: source.clone() };
-        let stop = || if cancelled() { Err(error(Problem::new(Span::default(), "Compilation cancelled."))) } else { Ok(()) };
+        let stop = || if cancelled() { Err(error(Problem::new(Span::default(), "Compilation canceled."))) } else { Ok(()) };
         stop()?;
         if self.target.compiler != COMPILER_VERSION || self.target.host != HOST_API {
             return Err(error(Problem::new(Span::default(), "Unsupported otalk compiler or host API.")));

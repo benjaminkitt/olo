@@ -9,6 +9,7 @@
 use olo_kit::{
     WindowOptions,
     lint::{Lint, assert_clean},
+    words::label_name,
 };
 use olo_protocol::{Mode, OutputInfo, PowerStatus, Settings};
 
@@ -272,7 +273,7 @@ fn the_pointer_menu_keeps_its_theme_while_appearance_reopens() {
         let settings = settings.clone();
         lint.tree_after(&options, move |cx| PanelView::new(panel, settings.clone(), cx), |_, _| {})
             .into_iter()
-            .find(|node| node.role == "ComboBox" && node.name.as_deref() == Some(olo_kit::tr!("Pointer:").trim_end_matches(':')))
+            .find(|node| node.role == "ComboBox" && node.name.as_deref() == Some(label_name(olo_kit::words::tr("Pointer:"))))
             .and_then(|node| node.value)
     };
     assert_eq!(pointer_shown().as_deref(), Some("Studio Pointer"));
@@ -341,7 +342,7 @@ fn ui_lint_security_controls_are_on_their_own_tabs() {
         for (tab, nodes) in lint.trees(&options, move |cx| PanelView::new(panel, Settings::default(), cx)) {
             for node in nodes {
                 if let Some(name) = node.name {
-                    locations.entry(name.trim_end_matches(':').to_owned()).or_default().push((panel, tab.clone().unwrap_or_default()));
+                    locations.entry(label_name(&name).to_owned()).or_default().push((panel, tab.clone().unwrap_or_default()));
                 }
             }
         }
@@ -394,7 +395,7 @@ fn ui_lint_never_pauses_the_saved_controls_only_on_a_supported_host() {
             continue;
         }
         let (_, nodes) = tree.iter().find(|(name, _)| name.as_deref() == Some("Screen Lock")).unwrap();
-        let enabled = |name: &str| nodes.iter().find(|n| n.name.as_deref().is_some_and(|s| s.trim_end_matches(':') == name)).map(|n| n.enabled);
+        let enabled = |name: &str| nodes.iter().find(|n| n.name.as_deref().is_some_and(|s| label_name(s) == name)).map(|n| n.enabled);
         assert_eq!(enabled("Never lock by itself"), Some(policy.is_some()));
         for name in ["Password lock", "Lock after the screen saver starts", "Lock when the displays turn off", "Lock when you walk away"] {
             assert_eq!(enabled(name), Some(policy != Some(true)), "{name}");
@@ -532,7 +533,9 @@ fn preferences_home_lists_every_panel_and_finds_settings_in_both_tabs() {
             assert_eq!(buttons.iter().filter(|s| **s == name).count(), 1, "{panel:?}: {buttons:?}");
         }
     }
-    for (query, panel) in [("hot corners", Panel::HotCorners), ("trackpad", Panel::Touchpad), ("mail model", Panel::Mail)] {
+    for (query, panel) in
+        [("hot corners", Panel::HotCorners), ("trackpad", Panel::Touchpad), ("mail model", Panel::Mail), ("desktop colour", Panel::Backgrounds), ("favour the front app", Panel::Power)]
+    {
         let nodes = lint.tree_after(&options, crate::Launcher::new, move |v, cx| v.search.update(cx, |s, cx| s.choose(query, cx)));
         assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains(olo_kit::words::tr(panel.title())))), "{query}: {nodes:?}");
     }
@@ -1147,7 +1150,7 @@ fn ui_lint_display_colour() {
         }
         view
     });
-    assert_clean("Display's Colour tab", &found);
+    assert_clean("Display's Color tab", &found);
 }
 
 /// The selected values in Display use the catalog even when a reason or
@@ -1167,7 +1170,7 @@ fn ui_lint_display_automatic_choices_are_localized() {
             ("Farbstreifen", "Automatisch: Unbekannt (von Olo geschätzt)"),
             ("Text", "Automatisch: Graustufen mit Hinting"),
         ],
-        "en" => &[("Use as", "Extended desktop"), ("Technology", "Automatic: Mini-LED LCD (Olo's guess)"), ("Stripes", "Automatic: Unknown (Olo's guess)"), ("Text", "Automatic: Grey-scale, hinted")],
+        "en" => &[("Use as", "Extended desktop"), ("Technology", "Automatic: Mini-LED LCD (Olo's guess)"), ("Stripes", "Automatic: Unknown (Olo's guess)"), ("Text", "Automatic: Grayscale, hinted")],
         "ja" => &[("使用方法：", "拡張デスクトップ"), ("回転：", "標準")],
         "ru" => &[("Использовать как", "Расширенный рабочий стол"), ("Поворот", "Стандарт")],
         _ => return,
@@ -1377,7 +1380,7 @@ fn ui_lint_rex_host() {
             };
             let fields = nodes("settings");
             let grants = nodes("permissions");
-            let named = |node: &olo_kit::commands::UiNode, text: &'static str| node.name.as_deref().is_some_and(|s| s.trim_end_matches(':') == olo_kit::words::tr(text));
+            let named = |node: &olo_kit::commands::UiNode, text: &'static str| node.name.as_deref().is_some_and(|s| label_name(s) == olo_kit::words::tr(text));
             assert_eq!(fields.iter().find(|n| named(n, "Address") && n.role == "TextInput").map(|n| n.enabled), Some(remote), "{key}: {fields:?}");
             assert!(!fields.iter().any(|n| named(n, "Open links on this computer")));
             assert!(!grants.iter().any(|n| named(n, "Address")));
@@ -1458,6 +1461,37 @@ fn ui_lint_rex_windows() {
     }
     seen("a host’s backup restore".into(), lint.window(&windows::backup_restore_options(), |cx| windows::BackupRestoreWindow::of("dev-box", cx)));
     assert_clean("Olo Rex Client’s windows of a host", &found);
+}
+
+#[test]
+fn a_long_rex_setup_keeps_back_and_set_up_in_view() {
+    use olo_kit::{lint, point, px};
+
+    use crate::{rex_live, rex_windows as windows};
+
+    let _lint = Lint::new();
+    fresh();
+    rex_live::made_up_state(olo_rex_manage::Page::Setup, "confirm-sudo");
+    // A 1920 × 1080 display at 1.5× leaves 656 points for the sheet.
+    lint::set_room_for_tests(Some(656.));
+    let window = olo_kit::open_window(windows::add_host_options(), windows::AddHostWindow::made_up);
+    lint::settle(&window);
+    let nodes = lint::nodes(&window);
+    let frame = lint::drawn(&window, |cx| lint::frame_scroll(cx.window_id()).map(|(_, limit)| limit.height));
+    lint::drawn(&window, |cx| cx.headless_wheel(point(px(100.), px(140.)), point(px(0.), px(1000.)))).recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    lint::settle(&window);
+    let end = lint::nodes(&window);
+    window.close();
+    lint::set_room_for_tests(None);
+    assert!(frame.is_none_or(|range| f32::from(range) <= 0.5), "the entire setup window scrolls by {frame:?}");
+    let bar = nodes.iter().find(|n| n.role == "ScrollBar" && n.enabled).expect("the setup steps can scroll");
+    let scrolled = end.iter().find(|n| n.role == "ScrollBar" && n.enabled).unwrap();
+    assert_ne!(bar.value, scrolled.value, "the wheel should reach the last setup step");
+    for name in ["Back", "Set Up"] {
+        let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr(name))).unwrap();
+        assert!(!button.offscreen && button.y >= bar.y + bar.height && button.y + button.height <= 656., "{button:?}");
+        assert!(end.iter().any(|n| n.role == "Button" && n.name == button.name && !n.offscreen && n.y == button.y));
+    }
 }
 
 /// Add an IMAP Account in each of its states. (Every field is there in
@@ -1685,7 +1719,7 @@ fn ui_lint_settings_index() {
                         (Panel::Performance, _) => "TextInput",
                         _ => "ComboBox",
                     };
-                    assert!(nodes.iter().any(|n| n.role == role && n.name.as_deref().unwrap_or("").trim_end_matches(':') == kind), "missing {kind} control");
+                    assert!(nodes.iter().any(|n| n.role == role && label_name(n.name.as_deref().unwrap_or("")) == kind), "missing {kind} control");
                 } else {
                     assert!(nodes.iter().any(|n| n.role == "Group" && n.name.as_deref() == group), "missing {group:?} thresholds");
                 }
@@ -1734,7 +1768,7 @@ fn ui_lint_settings_index() {
                 ROLES.contains(&n.role.as_str())
                     || panel == Panel::Windows && tab.as_deref() == Some("App Rules") && n.role == "ColumnHeader" && matches!(n.name.as_deref(), Some("Always float" | "Open on"))
             }) {
-                let name = n.name.as_deref().unwrap_or("").trim().trim_end_matches(':').trim().to_owned();
+                let name = label_name(n.name.as_deref().unwrap_or("").trim_start()).to_owned();
                 // (A list's rows are what's in it, not settings: a device's
                 // buttons, a made-up one's name.)
                 // (A row scrolled out of sight is under nothing: the kit

@@ -735,15 +735,15 @@ impl Weather {
             (
                 "Wind",
                 vec![
-                    unit("Kilometres an Hour", "units:kmh", u.speed == units::Speed::Kmh),
+                    unit("Kilometers an Hour", "units:kmh", u.speed == units::Speed::Kmh),
                     unit("Miles an Hour", "units:mph", u.speed == units::Speed::Mph),
-                    unit("Metres a Second", "units:ms", u.speed == units::Speed::Ms),
+                    unit("Meters a Second", "units:ms", u.speed == units::Speed::Ms),
                     unit("Knots", "units:kt", u.speed == units::Speed::Knots),
                 ],
             ),
-            ("Cloud Heights", vec![unit("Metres", "units:m", u.height == units::Height::Metres), unit("Feet", "units:ft", u.height == units::Height::Feet)]),
-            ("Visibility", vec![unit("Kilometres", "units:km", u.distance == units::Distance::Km), unit("Miles", "units:mi", u.distance == units::Distance::Miles)]),
-            ("Precipitation", vec![unit("Millimetres", "units:mm", u.precipitation == units::Precipitation::Mm), unit("Inches", "units:in", u.precipitation == units::Precipitation::Inches)]),
+            ("Cloud Heights", vec![unit("Meters", "units:m", u.height == units::Height::Metres), unit("Feet", "units:ft", u.height == units::Height::Feet)]),
+            ("Visibility", vec![unit("Kilometers", "units:km", u.distance == units::Distance::Km), unit("Miles", "units:mi", u.distance == units::Distance::Miles)]),
+            ("Precipitation", vec![unit("Millimeters", "units:mm", u.precipitation == units::Precipitation::Mm), unit("Inches", "units:in", u.precipitation == units::Precipitation::Inches)]),
             ("Pressure", vec![unit("Hectopascals", "units:hpa", u.pressure == units::Pressure::Hpa), unit("Inches of Mercury", "units:inhg", u.pressure == units::Pressure::InHg)]),
         ];
         let mut units_menu = Menu::new("Units").item("All Metric", "units:metric").checked(u == Units::METRIC).item("All Imperial", "units:imperial").checked(u == Units::IMPERIAL);

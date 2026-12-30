@@ -22,7 +22,14 @@ struct Holder {
     fallback: FocusHandle,
     list: FocusHandle,
     line: bool,
+    /// A banner above the list, made as the list is: a box in a box.
+    banner: bool,
+    /// What in the banner takes keys, if it asks something.
+    answer: FocusHandle,
+    asks: bool,
     list_shown: bool,
+    /// The list is given a new focus handle each time it's made.
+    fresh: bool,
 }
 
 impl View for Holder {
@@ -32,6 +39,12 @@ impl View for Holder {
         let mut page = div().size_full().flex().flex_col().child(div().w(px(80.0)).h(px(24.0)).track_focus(&self.fallback));
         if self.line {
             page = page.child(div().child("The lead has every item."));
+        }
+        if self.banner {
+            page = page.child(div().w(px(200.0)).h(px(20.0)).child(if self.asks { div().size_full().track_focus(&self.answer) } else { div().size_full() }));
+        }
+        if self.fresh {
+            self.list = FocusHandle::new();
         }
         if self.list_shown {
             page = page.child(div().w(px(200.0)).h(px(60.0)).child(div().size_full().track_focus(&self.list)));
@@ -68,7 +81,7 @@ fn what_has_the_keyboard_keeps_it_when_made_again_elsewhere() {
     let window: WindowHandle<Holder> = olo_interface::open_window(WindowSpec::new("Focus kept", 240.0, 160.0), move |cx| {
         let fallback = FocusHandle::new();
         fallback.focus_if_none(cx);
-        Holder { fallback, list: FocusHandle::new(), line: false, list_shown: true }
+        Holder { fallback, list: FocusHandle::new(), line: false, banner: false, answer: FocusHandle::new(), asks: false, list_shown: true, fresh: false }
     });
     // The list given the keyboard, with no line above it.
     let given = step(&window, |holder, cx| holder.list.focus(cx));
@@ -85,6 +98,44 @@ fn what_has_the_keyboard_keeps_it_when_made_again_elsewhere() {
         cx.invalidate();
     });
     assert_eq!(gone, (true, false), "the line gone: the list keeps the keyboard");
+    // A banner of the same make above it takes the list's place, and the
+    // list is made after it.
+    let banner = step(&window, |holder, cx| {
+        holder.banner = true;
+        cx.invalidate();
+    });
+    assert_eq!(banner, (true, false), "a banner shown above the list: the list keeps the keyboard");
+    let gone = step(&window, |holder, cx| {
+        holder.banner = false;
+        cx.invalidate();
+    });
+    assert_eq!(gone, (true, false), "the banner gone: the list keeps the keyboard");
+    // A banner given the keyboard as it comes has it, though the list had
+    // it in that place.
+    let asked = step(&window, |holder, cx| {
+        holder.banner = true;
+        holder.asks = true;
+        holder.answer.focus(cx);
+        cx.invalidate();
+    });
+    assert_eq!(asked, (false, false), "a banner that asked for the keyboard: the list gave it up");
+    let (tx, rx) = mpsc::channel();
+    window.update(move |holder, cx| {
+        let _ = tx.send(holder.answer.is_focused(cx));
+    });
+    assert!(rx.recv_timeout(WAIT).expect("the window answers"), "and the banner has it");
+    let answered = step(&window, |holder, cx| {
+        holder.banner = false;
+        holder.list.focus(cx);
+        cx.invalidate();
+    });
+    assert_eq!(answered, (true, false), "the list given the keyboard back");
+    // Made again in its place with a new handle, it's the same list.
+    let fresh = step(&window, |holder, cx| {
+        holder.fresh = true;
+        cx.invalidate();
+    });
+    assert_eq!(fresh, (true, false), "the list with a new handle: it keeps the keyboard");
     // The list itself gone: not held for it; the fallback has the keys.
     let away = step(&window, |holder, cx| {
         holder.list_shown = false;
@@ -97,5 +148,16 @@ fn what_has_the_keyboard_keeps_it_when_made_again_elsewhere() {
         cx.invalidate();
     });
     assert_eq!(back, (false, true), "the list shown again later: the fallback keeps the keyboard");
+    // Gone with a banner in its place that takes no keys: not the
+    // banner's, so the fallback has it.
+    let given = step(&window, |holder, cx| holder.list.focus(cx));
+    assert_eq!(given, (true, false), "the list has the keyboard again");
+    let replaced = step(&window, |holder, cx| {
+        holder.list_shown = false;
+        holder.banner = true;
+        holder.asks = false;
+        cx.invalidate();
+    });
+    assert_eq!(replaced, (false, true), "a banner in the list's place: the fallback has the keyboard");
     window.close();
 }

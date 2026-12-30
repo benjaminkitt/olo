@@ -4578,7 +4578,7 @@ fn event_item(ev: &ArmadaEvent, now: &Now, words: bool) -> Option<ActivityItem> 
             let job: olo_armada_proto::JobRecord = serde_json::from_value(ev.payload.clone()).ok()?;
             let line = match job.status {
                 olo_armada_proto::JobStatus::Succeeded => format!("job {} passed", job.name),
-                olo_armada_proto::JobStatus::Cancelled => format!("job {} was cancelled", job.name),
+                olo_armada_proto::JobStatus::Cancelled => format!("job {} was canceled", job.name),
                 _ => format!("job {} failed ({})", job.name, job.exit_code.map_or_else(|| "no exit code".to_owned(), |c| format!("exit {c}"))),
             };
             let wording = words.then(|| {
@@ -5100,7 +5100,7 @@ mod tests {
         }
         let page = list(&eng, &person("sam"), &[ActivityKind::Job], false);
         let lines = page.items.iter().map(|i| i.line.as_str()).collect::<Vec<_>>();
-        assert_eq!(lines, ["job build-j-8 failed (exit 101)", "job build-j-6 passed", "job build-j-5 was cancelled", "job build-j-4 passed", "job build-j-1 failed (exit 101)"]);
+        assert_eq!(lines, ["job build-j-8 failed (exit 101)", "job build-j-6 passed", "job build-j-5 was canceled", "job build-j-4 passed", "job build-j-1 failed (exit 101)"]);
         super::super::tests::ended(eng);
     }
 
@@ -7257,17 +7257,21 @@ mod tests {
             ask(&at.eng, &person("kim"), Request::PinRemove { tree_id: "site".into(), name: "build".into() }).unwrap();
             let rename = |name: &str| Request::ProjectEdit { tree_id: "site".into(), name: Some(name.into()), root_cwd: None, make_folder: false, accent: None };
             let make = |name: &str| Request::ProjectCreate { name: name.into(), root_cwd: at._dir.to_string_lossy().into_owned(), make_folder: false, accent: None };
+            let send = |change| super::super::tests::ask(&at.eng, &person("kim"), change);
             let kept = |change| {
-                let why = ask(&at.eng, &person("kim"), change).unwrap_err();
-                assert!(why.contains("db_error") && why.contains("The change was made") && !why.contains("nothing was changed"), "{why}");
+                let reply = send(change);
+                assert_eq!((reply.ok, reply.error_code.as_deref()), (false, Some("db_error")), "{:?}", reply.error);
+                let why = reply.error.as_deref().unwrap();
+                assert!(why.contains("The change was made") && !why.contains("nothing was changed"), "{why}");
             };
             kept(rename("Front"));
             kept(make("Cellar"));
             at.held(|| {
-                // An edit starts an immediate transaction to check the owner. The lock
-                // on the attached database stops it before it can save the new name.
-                let why = ask(&at.eng, &person("kim"), rename("Shop Front")).unwrap_err();
-                assert!(why.contains("busy") && why.contains("nothing was changed"), "{why}");
+                // The edit needs an immediate transaction across all attached databases.
+                // Creation writes to the main database before it reads the locked pin counts.
+                let refused = send(rename("Shop Front"));
+                assert_eq!((refused.ok, refused.error_code.as_deref()), (false, Some("busy")), "{:?}", refused.error);
+                assert!(refused.error.as_deref().unwrap().contains("nothing was changed"), "{:?}", refused.error);
                 assert_eq!(at.eng.db.get_tree("site").unwrap().name, "Front");
                 kept(make("Stock Room"));
             });
@@ -10684,8 +10688,8 @@ mod tests {
             people(&tree_id),
             vec![
                 did("sam", "made b-1 the project’s lead".into(), ActivityTarget::Agent { handle: "b-1".into() }),
-                did("ana", "removed the accent colour of the project “Storefront”".into(), ActivityTarget::Unknown),
-                did("sam", "changed the accent colour of the project “Storefront” to teal".into(), ActivityTarget::Unknown),
+                did("ana", "removed the accent color of the project “Storefront”".into(), ActivityTarget::Unknown),
+                did("sam", "changed the accent color of the project “Storefront” to teal".into(), ActivityTarget::Unknown),
                 did("ana", "changed the folder of the project “Storefront” to ~/web".into(), ActivityTarget::Unknown),
                 did("sam", "renamed the project “Shop” to “Storefront”".into(), ActivityTarget::Unknown),
                 did("sam", format!("made the project “Shop”, in {shop}"), ActivityTarget::Unknown),

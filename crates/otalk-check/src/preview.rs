@@ -229,7 +229,7 @@ enum Replay {
 
 fn replay_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others: &[Arc<Program>], cancel: StopFlag, mode: Replay) -> Result<Replayed> {
     validate(fixture, steps)?;
-    ensure!(!cancel.load(Ordering::Relaxed), "The preview was cancelled.");
+    ensure!(!cancel.load(Ordering::Relaxed), "The preview was canceled.");
     let deadline = Instant::now() + Duration::from_secs(10);
     // Keep the step deadline and the VM's per-callback limits. A person
     // can leave an interactive comparison open beyond the step deadline.
@@ -322,11 +322,11 @@ fn replay_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others:
     };
     let mut inputs = steps.to_vec();
     for (index, (step, recorded)) in steps.iter().zip(&mut inputs).enumerate() {
-        ensure!(!cancel.load(Ordering::Relaxed), "The preview was cancelled.");
+        ensure!(!cancel.load(Ordering::Relaxed), "The preview was canceled.");
         ensure!(Instant::now() < deadline, "The preview timed out.");
         replay(step, recorded).map_err(|cause| PreviewStepError { index, cause })?;
     }
-    ensure!(!cancel.load(Ordering::Relaxed), "The preview was cancelled.");
+    ensure!(!cancel.load(Ordering::Relaxed), "The preview was canceled.");
     ensure!(Instant::now() < deadline, "The preview timed out.");
     prepare_controls(&mut view.nodes, true);
     let drafts = if matches!(mode, Replay::Interactive) { focus.into_drafts() } else { vec![] };

@@ -568,6 +568,9 @@ A letter goes on everything you can pick: controls, menu items, windows, Deskbar
 A little room
 狭め
 
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+ログインサーバーが各ユーザーに、その人のアカウントで動く専用の Rex サーバーを用意します。設定には root 権限が必要です。
+
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 赤外線カメラを見るだけで、Terminalのsudo、管理者の承認、Passwords、画面ロックの解除にパスワードの代わりとして使えます。赤外線だけで判定するので、画面に映した写真では解除できません。
 
@@ -658,6 +661,9 @@ A port is forwarded from a host other than this computer, through a session ther
 A process needs at least one core.
 プロセスには少なくとも1つのコアが必要です。
 
+A program from a closed tab is still running.
+閉じたタブのプログラムがまだ実行中です。
+
 A program is given your words alone: files go with a message to an agent.
 プログラムには文章だけが渡されます。ファイルはエージェントへのメッセージに添えて送ります。
 
@@ -666,6 +672,15 @@ A program that asks for more may have as many as this host’s own settings give
 
 A project needs a folder on the host.
 プロジェクトにはホスト上のフォルダーが必要です。
+
+A project needs a name.
+プロジェクト名を入力してください。
+
+A project’s name can’t hold a control character.
+プロジェクト名に制御文字は使えません。
+
+A project’s name is at most {} letters.
+プロジェクト名は {} 文字以内で入力してください。
 
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 すでに録画中です。\n\nOloが一度に行う録画は1つだけです。別の録画を始めるには、まず「録画…」メニューで「録画を停止」を選んでください。
@@ -1036,6 +1051,9 @@ Add to the Vault
 Add to the Vault…
 保管庫に追加…
 
+Add {} to the rex group
+{} を rex グループに追加
+
 Add “{}” to Favorites
 「{}」をお気に入りに追加
 
@@ -1111,10 +1129,10 @@ After
 After BeOS: glossy, bright and friendly.
 BeOSを手本にした、光沢のある明るく親しみやすいデザイン。
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 BeOSを手本にした、光沢のある明るいデザイン。昼は空を思わせるグレー、夜は海のような青。
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 Mac OS 9を手本にした、黒い輪郭と淡い紫がかったグレー。
 
 After Mac OS X's Aqua: shinier and bluer, with soft outlines.
@@ -1135,7 +1153,7 @@ other: {n}分後
 After {n} seconds
 other: {n}秒後
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 その後、{}は停止します。ファイルはそのまま残ります。
 
 Again
@@ -1167,6 +1185,9 @@ Agent Screen Logs
 
 Agent Screen “{}” is waiting for a code
 エージェント画面「{}」がコードを待っています
+
+Agent Screens Control menu
+操作
 
 Agent Screens
 エージェント画面
@@ -1435,8 +1456,14 @@ Allow {} to move “{}” from {} to {}?
 Allow {} to move “{}” to the Archive?
 {}に「{}」をアーカイブに移動することを許可しますか？
 
+Allow {} to sign in
+{} のログインを許可
+
 Allow {} to sign in to your hosts with your SSH keys?
 {}がSSH鍵を使ってホストにサインインするのを許可しますか？
+
+Allow {}’s programs to keep running
+{} のプログラムの継続実行を許可
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 「{}」に{}{}の使用を許可しますか？「常に許可」を選ぶと、「ファイル」▸「許可したアプリ…」で取り消すまでアクセスできます。
@@ -1479,6 +1506,12 @@ Also for subagents watched by a minder
 
 Also from the Deskbar: click the cup.
 Deskbarのカップをクリックしても操作できます。
+
+Also give Brush to the {} accounts already on {}
+既存の {} 個のアカウントにも {} で Brush を設定
+
+Also give Brush to {}, the account already on {}
+既存のアカウント {} にも {} で Brush を設定
 
 Also here: {}
 ほかにも: {}
@@ -1735,10 +1768,10 @@ Another program is using {}.
 Another program set the fans’ curves
 別のプログラムがファン曲線を設定しています
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 「カメラ」のウィンドウが見えていなかったため、ほかのプログラムの写真はキャンセルされました。
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 「カメラ」のウィンドウが見えていなかったため、ほかのプログラムのビデオはキャンセルされました。
 
 Another skill of this name is there
@@ -2053,7 +2086,7 @@ Arranging
 Arrived out of order
 順不同で受信
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 BeOS R5風のアイコン。8ビットの色で平らな面を塗り、黒い線で縁取ります。
 
 As Board
@@ -2236,6 +2269,9 @@ Asking the host…
 Asking whether {} can use sudo
 {} がsudoを使えるか確認中
 
+Asking {} about its backup service…
+{} のバックアップサービスを確認中…
+
 Asking {} for its mail settings…
 {}にメール設定を問い合わせています…
 
@@ -2311,7 +2347,7 @@ At the start
 At the time it's due
 期限の時刻
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 この画素密度ではヒンティングで文字の線とベースラインをピクセルの境界にそろえます。文字が鮮明になり、色にじみが出ません。
 
 At {}
@@ -2323,7 +2359,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 1インチあたり{}ピクセルでは、個々のピクセルを見分けられません。macOSのRetinaディスプレイと同じく、文字を設計どおりに描画します。
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 1インチあたり{}ピクセルではヒンティングで文字の線とベースラインをピクセルの境界にそろえます。文字が鮮明になり、色にじみが出ません。
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2332,7 +2368,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 1インチあたり{}ピクセルではヒンティングで文字の線とベースラインをピクセルの境界にそろえます。ピクセルに色の縞がないため、縞ごとの描画は行いません。
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 1インチあたり{}ピクセルではヒンティングで文字の線とベースラインをピクセルの境界にそろえます。色の縞の順番が不明なため、縞ごとの描画は行いません。
 
 At {}. Give it the code from {}?
@@ -2668,6 +2704,12 @@ other: パスワードとログイン情報 {n} 件
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
 other: 設定のバックアップ後に {n} 個のファイルが作成されました。以前のバックアップからは、これらのファイルの元の内容を復元できません。
 
+Backup Service Stopped
+バックアップサービスは停止中です
+
+Backup Service Update Required
+バックアップサービスの更新が必要です
+
 Backup didn’t finish
 バックアップ未完了
 
@@ -2800,10 +2842,10 @@ Bluetoothのオン/オフを切り替えられませんでした。
 Bluetooth couldn’t open the phone’s messages ({}).
 Bluetoothで電話のメッセージを開けませんでした（{}）。
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Bluetooth機器とTouch IDの指紋はコンピューターごとに登録します。ここでもう一度ペアリングと指紋登録を行ってください。
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Bluetooth機器、Wi-Fiネットワーク、Touch IDの指紋はコンピューターごとに登録します。ここでもう一度ペアリング、接続、指紋登録を行ってください。
 
 Bluetooth is off.
@@ -3160,13 +3202,13 @@ other: {n}件のジョブをキャンセル
 Cancel {n} jobs?
 other: {n}件のジョブをキャンセルしますか？
 
-Cancelled
+Canceled
 キャンセル済み
 
-Cancelled the job {}.
+Canceled the job {}.
 ジョブ{}をキャンセルしました。
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 other: {n}件のジョブをキャンセルしました。
 
 Cannot download olo-armadad on this host
@@ -3195,6 +3237,9 @@ Can’t move {} to {}
 
 Can’t reach {}
 {}に接続できません
+
+Can’t run
+実行できません
 
 Can’t sign in
 サインインできません
@@ -3430,6 +3475,9 @@ Checking programs, services, devices and Olo settings.
 Checking sudo on {}…
 {} のsudoを確認中…
 
+Checking the agent list…
+エージェント一覧を確認中…
+
 Checking the backup
 バックアップを検証中
 
@@ -3465,6 +3513,9 @@ Choose All
 
 Choose Another Folder…
 別のフォルダーを選択…
+
+Choose Another Host…
+別のホストを選択…
 
 Choose Conversation…
 会話を選択…
@@ -3958,6 +4009,21 @@ Collapse All
 Collapse All Pins
 すべてのピンを折りたたむ
 
+Collapse Screens
+画面を折りたたむ
+
+Collapse Subagents
+サブエージェントを折りたたむ
+
+Collapse screens
+画面を折りたたむ
+
+Collapse subagents
+サブエージェントを折りたたむ
+
+Collapse {}
+{}を折りたたむ
+
 Collection:
 コレクション:
 
@@ -3979,16 +4045,13 @@ Colors
 Colors in:
 色の表示先:
 
-Colour
-色
-
-Colour:
+Color:
 色:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 使用量を色で表示します。緑は未使用、赤は使い切った状態です。
 
-Colours:
+Colors:
 色:
 
 Column View
@@ -4147,6 +4210,12 @@ Connect Remote Host…
 Connect a camera, and it shows here.
 カメラを接続すると、ここに表示されます。
 
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+自分のアカウントで接続してください。Rex が root 権限を求めるのはサーバーの設定時だけです。
+
+Connect as your own account, not as root.
+root ではなく、自分のアカウントで接続してください。
+
 Connect automatically when you put them in near this computer
 このコンピューターの近くで装着したら自動接続
 
@@ -4182,6 +4251,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 ファイルを見るには、このホストに接続してください。
+
+Connect to {} to see how it is set.
+{} に接続して設定を確認してください。
+
+Connect to {} to set up or manage its backups.
+{} に接続してバックアップを設定、管理してください。
 
 Connect when Olo Rex Client starts
 Olo Rex Clientの起動時に接続する
@@ -5350,7 +5425,7 @@ Desktop (Preferences)
 Desktop Background
 デスクトップ背景
 
-Desktop Colour
+Desktop Color
 デスクトップの色
 
 Destination
@@ -5440,7 +5515,10 @@ Exchanging authorization code with {}…
 Existing {} account was left untouched.
 現在の {} アカウントに変更はありません。
 
-Sign-in cancelled. Existing {} account unchanged.
+A new sign-in replaced this one.
+新しいサインインが始まったため、このサインインは終了しました。
+
+Sign-in canceled. Existing {} account unchanged.
 サインインをキャンセルしました。現在の {} アカウントに変更はありません。
 
 {} sign-in timed out after 10 minutes.
@@ -5466,6 +5544,12 @@ Antigravity がこの Google アカウントのプランを尋ねています。
 
 The host couldn’t start sign-in. Try again in a moment.
 ホストでサインインを開始できませんでした。少し待ってもう一度お試しください。
+
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+ここでは Linux 用の Rex を設定します。接続先のシステムが異なります。Rex のドキュメントを参照してください。
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+ここでは Linux 用の Rex を設定します。接続先は {} です。このシステムについては Rex のドキュメントを参照してください。
 
 This sign-in is no longer available. Start a new sign-in.
 このサインインはもう利用できません。もう一度サインインしてください。
@@ -5505,6 +5589,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 直接サインイン
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+直接バックアップには SSH 接続が必要です。Olo は別の方法で {} に接続しています。
 
 Direct host sign-in ({})
 ホストへの直接サインイン（{}）
@@ -6409,6 +6496,12 @@ Even Out the Voice's Level
 Even With the Lid Closed
 ふたを閉じたときも
 
+Even after {} logs out, which {} couldn’t allow alone here.
+{} がログアウトした後もプログラムは動作します。{} の権限だけでは許可できませんでした。
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+{} がログアウトした後もプログラムは動作します。このコンピューターには polkit がないため、{} の権限だけでは許可できません。
+
 Even out the tiles
 タイルを均等にする
 
@@ -6510,6 +6603,9 @@ Olo Agent Armada が起動するすべてのプログラムは ~/tmp を一時�
 
 Every regular account
 すべての通常アカウント
+
+Every session open on the shared server ends.
+共有サーバーで開いているすべてのセッションが終了します。
 
 Every step ran, and it still needs: {}.
 すべての手順を実行しましたが、次が未完了です：{}。
@@ -6613,6 +6709,21 @@ Expand All
 Expand All Pins
 すべてのピンを展開
 
+Expand Screens
+画面を展開
+
+Expand Subagents
+サブエージェントを展開
+
+Expand screens
+画面を展開
+
+Expand subagents
+サブエージェントを展開
+
+Expand {}
+{}を展開
+
 Export
 エクスポート
 
@@ -6628,7 +6739,7 @@ Export Video
 Export Video…
 動画を書き出す…
 
-Export cancelled.
+Export canceled.
 書き出しをキャンセルしました。
 
 Exporting… {}%
@@ -6799,10 +6910,10 @@ Fastmailがアドレスとアプリ用パスワードを受け付けませんで
 Favorites
 お気に入り
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 キー入力やクリックのたびに前面のアプリを優先する
 
-Favoured
+Favored
 優先
 
 Feb
@@ -6916,7 +7027,7 @@ Fill It In
 Fill Password…
 パスワードを入力…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 選択中のタブをグループの色で塗る
 
 Filter
@@ -7252,6 +7363,9 @@ For {}.
 For:
 対象:
 
+Force Close Tab
+タブを強制的に閉じる
+
 Force End
 強制終了
 
@@ -7558,6 +7672,9 @@ Give the Vault its own account to protect the files that hold its passwords and 
 Give the item a title.
 項目にタイトルを付けてください。
 
+Give the rex account a shell
+rex アカウントにシェルを設定
+
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 SSH鍵とクリップボードは、このコンピューターと\n同じくらい信頼できるホストにのみ許可してください。
 
@@ -7849,6 +7966,9 @@ Hasn’t answered for over {} minutes
 Hasn’t answered for {} seconds
 {}秒間応答がありません
 
+Have {}’s Rex server start by itself
+{} の Rex サーバーを自動起動
+
 Header & Footer…
 ヘッダーとフッター…
 
@@ -8101,7 +8221,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 通話中に話すか「試す」を選ぶと、マイクの音量を測定します。
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list's color.
 今日が期限のタスクの数と、その最初のいくつか。期限超過を先に、それぞれリストの色で表示します。
 
 How the host knew them isn’t kept with this
@@ -8245,6 +8365,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 タッチパッドに何も表示されなければ、袖は触れていません。スペースキーでこの手順をスキップできます。
 
+If the machine loses power, up to a minute of what was just written can be lost.
+電源が切れると、直前の最大 1 分間に書き込んだデータが失われることがあります。
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 待つと、画面が停止した時点でエージェント画面が自動で更新されます。
 
@@ -8320,7 +8443,7 @@ Importing {} of {}…
 Import…
 インポート…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 暗い配色でも選択中のタブが目立つよう、色を落とした色合いで塗ります。グループに属さないタブはターミナルの色のままです。
 
 In Downloads ▸ Rex ▸ {}.
@@ -8391,6 +8514,12 @@ In the Scratchpad
 
 In the Tray
 トレイ内
+
+The archive is damaged or isn’t in the expected format. {}
+アーカイブが破損しているか、想定された形式と異なります。{}
+
+Olo can’t read this archive.
+Olo はこのアーカイブを読み取れません。
 
 In the archive
 アーカイブ内
@@ -8509,7 +8638,7 @@ Index file (Btrfs)
 Info and Above
 Info 以上
 
-Ink Colour
+Ink Color
 インクの色
 
 Input
@@ -8568,6 +8697,12 @@ Oloブリッジをインストール
 
 Install Olo’s Skill for Agents
 エージェント用Oloスキルをインストール
+
+Install Rex for your account
+自分のアカウントに Rex をインストール
+
+Install Rex’s package
+Rex のパッケージをインストール
 
 Install Skills
 スキルをインストール
@@ -8667,6 +8802,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Olo ホストヘルパーを ~/.local/share/olo/rex-link へ {} としてインストールします（SHA-256 検証済み）。
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+新規アカウント用に bash と互換性のある高速なログインシェルをインストールします。
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 systemd サービス（KillMode=process、SIGURG によるホットアップグレード）をインストールして起動し、デーモンが応答するのを待ちます。
@@ -8845,14 +8983,23 @@ It needs at least three palms and three fingers among the touches it learns from
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 設定音量に関係なく最大音量の25%で鳴ります。消音中は鳴りません。
 
+It reads its accounts again.
+サーバーがアカウントの一覧を読み直します。
+
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 {}を置き換えます。Oloがダウンロード（約{} MB）してインストールし、その場で再起動します。設定は維持されますが、これ以降のバージョンで追加された機能は再度アップグレードするまで利用できなくなります。
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+接続先では Rex が認識できない Linux が動作しています。Rex は Ubuntu と Fedora で自動設定できます。それ以外のシステムでは Rex のドキュメントを参照し、手動で設定してください。
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 このコンピューターのRexサーバーを動かすアプリです。開くと、他のデバイスからこれらのセッションに接続できるようにできます。
 
 It runs with no terminal: nothing reads what is typed.
 ターミナルなしで実行しています：入力したものを読むものはありません。
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+接続先では {} が動作しています。Rex は Ubuntu と Fedora で自動設定できます。それ以外のシステムでは Rex のドキュメントを参照し、手動で設定してください。
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 {}を送っています。カメラが読み取れるのはMJPEG、YUYV、NV12です。
@@ -8865,6 +9012,12 @@ It sits in the columns now.
 
 It starts when {} starts.
 {}の起動時に自動で開始します。
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+コンピューターの起動時か、Rex が最初に接続したときに起動し、{} がログアウトした後も動作します。
+
+It starts with the machine, or when Rex first connects.
+コンピューターの起動時か、Rex が最初に接続したときに起動します。
 
 It stopped before it was done.
 完了する前に止まりました。
@@ -9078,6 +9231,12 @@ Not delivered: {} is a command and takes no messages
 
 Not saved: choose which “{}” to keep.
 保存していません：どちらの「{}」を残すか選んでください。
+
+A hidden copy may remain at “{}”.
+「{}」に隠しファイルとしてコピーが残っている可能性があります。
+
+Not shown. Agents can’t sign in through SSH with it.
+表示しません。エージェントはこの鍵で SSH にサインインできません。
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 表示しません。共有すると、エージェントがこの鍵で SSH にサインインできます。
@@ -9340,6 +9499,9 @@ Tapped alone:
 That camera isn’t connected.
 そのカメラは接続されていません。
 
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+接続先に curl も wget もありません。Rex のインストーラーをダウンロードするには、先にどちらかをインストールしてください。
+
 That message is archived, or the host no longer has it.
 そのメッセージはアーカイブ済みか、もうホストにありません。
 
@@ -9463,6 +9625,9 @@ Vault Details
 Video
 ビデオ
 
+Remove the other copy of Rex
+もう一方の Rex を削除
+
 Remove the partial files from {n} interrupted downloads.
 other: 中断された{n}件のダウンロードが残したものを削除します。
 
@@ -9486,6 +9651,9 @@ Write a comment…
 
 Your account can’t read {}.
 お使いのアカウントは{}を読み取れません。
+
+Your own Rex server there, as your account. No root needed.
+接続先で自分のアカウントを使って専用の Rex サーバーを実行します。root 権限は不要です。
 
 another app was in use
 別のアプリが使用中でした
@@ -9675,6 +9843,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 
 Don’t Update
 更新しない
+
+Update once the running screens below are stopped.
+更新する前に、下の実行中の画面を停止してください。
+
+Update once they are stopped.
+停止してから更新してください。
 
 Update the Rest
 残りを更新
@@ -9901,7 +10075,7 @@ The selected jobs had already ended.
 The job had already ended.
 ジョブはすでに終了していました。
 
-Job {} was cancelled
+Job {} was canceled
 ジョブ {} はキャンセルされました
 
 Jobs
@@ -10084,6 +10258,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 他のアプリのパスワードを保存し、ログイン時にロックを解除します。
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+/tmp がメモリー上にある場合、プログラムの一時ファイルをディスクに保存します。
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 大量の同期書き込みやdiscardがNVMeドライブに集中しても読み込み遅延を抑えます。Linux標準の「none」はバックグラウンドの書き出ししか制限しません（queue/scheduler）。
 
@@ -10195,10 +10372,10 @@ Keys and Typing
 Key’s PIN:
 キーのPIN:
 
-Kilometres
+Kilometers
 キロメートル
 
-Kilometres an Hour
+Kilometers an Hour
 時速キロメートル
 
 Kind
@@ -10468,6 +10645,9 @@ other: {}が返信を {n} 件送りました
 {}, can’t be changed
 {}、変更できません
 
+{}, {} after Rex restarts
+{}、Rex の再起動後は {}
+
 {}: keyboards there use {} too.
 {}のキーボードでも{}を使います。
 
@@ -10498,11 +10678,17 @@ Olo は英語 (US)に設定されています。
 Keep English (US)
 英語 (US)のままにする
 
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+{} のバックアップサービスは古い Olo のものです。ここでバックアップを管理するには更新してください。設定とバックアップはそのまま残ります。
+
 {}’s replies show here.
 {}の返信はここに表示されます。
 
 “Release keyboard capture” always needs keys. It still has {}.
 「キーボードのキャプチャを解除」には必ずキーが必要です。{}のままです。
+
+“{}” is still open on the host.
+「{}」はホストでまだ開いています。
 
 “{}” uses these keys on this layout.
 この配列では「{}」がこのキーを使います。
@@ -10654,11 +10840,17 @@ Let {} run containers
 Let {} use Token Manager?
 {}に Token Manager を使わせますか？
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+タブ、ペイン、セッションの上限を増やします。Rex の既定のタブ数の上限は 64 です。
+
 Lets a build’s many small writes reach the disk together.
 ビルド時の細かい書き込みをまとめてディスクへ反映します。
 
 Lets agents there use your accounts, even with this computer off.
 このコンピューターの電源が切れていても、リモートのエージェントがアカウントを使えます。
+
+Lets builds and agents open many files and start many tasks at once.
+ビルドとエージェントが多数のファイルを開き、多くのタスクを同時に開始できるようにします。
 
 Lets coding agents title their Terminal tab.
 コーディングエージェントがTerminalのタブ名を設定できるようにします。
@@ -11371,6 +11563,9 @@ Medical Record
 Medium
 中
 
+Members of the rex group may use the shared server.
+rex グループのメンバーは共有サーバーを利用できます。
+
 Members of the rex group use the shared server, where every terminal runs as the rex account. Changes take effect the next time they sign in.
 rexグループのメンバーは共有サーバーを使い、端末はすべてrexアカウントで動作します。変更は次回のサインイン時に反映されます。
 
@@ -11449,10 +11644,10 @@ Message…
 Meter
 メーター
 
-Metres
+Meters
 メートル
 
-Metres a Second
+Meters a Second
 メートル毎秒
 
 Mice
@@ -11473,7 +11668,7 @@ Miles
 Miles an Hour
 マイル毎時
 
-Millimetres
+Millimeters
 ミリメートル
 
 Mini Icon View
@@ -11914,6 +12109,9 @@ Name or contents
 Name or text
 名前またはテキスト
 
+Name the account to connect as: ssh://you@host
+ssh://you@host のように、接続に使うアカウントを指定してください。
+
 Name, vault, username or address
 名前、保管場所、ユーザー名、またはアドレス
 
@@ -12099,6 +12297,36 @@ New Sign-In Link
 
 New Signature…
 新しい署名…
+
+Close {}
+{} を閉じる
+
+Child tabs of {} ({})
+{} の子タブ（{}）
+
+Group {}
+グループ {}
+
+Tab Width
+タブの幅
+
+Scroll Bar
+スクロールバー
+
+Scroll Up
+上にスクロール
+
+Scroll Down
+下にスクロール
+
+Scroll Left
+左にスクロール
+
+Scroll Right
+右にスクロール
+
+{n} child tabs
+other: 子タブ {n} 個
 
 New Tab
 新しいタブ
@@ -12703,6 +12931,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 改善がなかったため（{}）、以前の重みを使います
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+再び起動するまで、このサーバー経由では誰もログインできません。開いているセッションはそのまま続きます。
+
 Nobody holds it.
 保持しているものはありません。
 
@@ -12964,7 +13195,13 @@ Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
 引き上げなし: ここでは sudo を使えません
 
-Not recognised. Try again
+Not reached over SSH
+SSH 接続なし
+
+Not read
+未取得
+
+Not recognized. Try again
 認識できません。もう一度お試しください
 
 Software updates and Reload Olo need an Olo session.
@@ -13315,6 +13552,9 @@ Now point or tap with a finger of your other hand: {} more.
 Now {}{}: the processors {} at up to {}%, {}.
 現在{}{}：CPUは{}、最大{}%、{}。
 
+Now, and whenever the machine starts.
+今すぐ起動し、コンピューターの起動時にも毎回起動します。
+
 Now:
 現在:
 
@@ -13495,6 +13735,9 @@ Olo Rex Clientの環境設定…
 Olo Rex Client Settings…
 Olo Rex Clientの設定…
 
+Only a host reached over SSH (ssh://you@host) is set up from here.
+ここで設定できるのは SSH（ssh://you@host）で接続できるホストだけです。
+
 Only accounts in {} can sign in. Rex keeps any existing default account.
 {} にあるアカウントだけがサインインできます。Rex はデフォルトのアカウントを変更しません。
 
@@ -13513,11 +13756,20 @@ Olo Rex Clientと環境設定のバージョンが異なります。両方を終
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Clientと環境設定のバージョンが異なります。両方を開き直してください
 
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client は SSH 経由で root として設定を変更します。Olo は別の方法で {} に接続しています。
+
 Olo Rex Client changes {} as {}:
 Olo Rex Clientは{1}として{0}を変更します：
 
 Olo Rex Client connects to a host once it has an address.
 Olo Rex Clientは、アドレスが設定されるとホストに接続します。
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client はホストに「{}」を閉じるよう要求できませんでした。
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client はどのタブが閉じたかを確認できませんでした。
 
 Olo Rex Client has no such window for this host.
 Olo Rex Clientには、このホスト用のそのウインドウはありません。
@@ -13912,6 +14164,9 @@ On: packages come from it
 Once set up, each of these can stand for your password wherever it’s asked: in Passwords, sudo in Terminal and administrator requests, and with a face or a finger, at the lock and login screens too. Whichever you use first counts.
 設定すると、いずれもパスワードを求められる場所でパスワードの代わりに使えます。Passwords、Terminalのsudo、管理者の承認に使え、顔や指ではロック画面とログイン画面でも使えます。最初に使った方法が有効になります。
 
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+rex グループのメンバーが、rex アカウントで動く 1 台の Rex サーバーを共有します。設定には root 権限が必要です。
+
 One a day for:
 1日1件の保存期間:
 
@@ -13936,7 +14191,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 同じアプリでタイトルと本文が同じなら、表示中・未読の通知を置き換えます。
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
 タグ、グラフ、タブグループ、Terminalの{}などを区別する色です。
 
 One of {}'s quotas
@@ -15421,6 +15676,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 オープンファイル数とファイル監視の上限を引き上げ
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+ファイル監視や大きなプログラムが達するカーネルの上限を引き上げます。
+
 Ran for
 実行時間
 
@@ -15456,6 +15714,9 @@ Read
 
 Read Quota Now
 利用枠を今すぐ取得
+
+Read Settings
+設定を読み取る
 
 Read and set the clipboard
 クリップボードの読み書き
@@ -15498,6 +15759,9 @@ Reading Project…
 
 Reading Your Password Store
 パスワードストアを読み込み中
+
+Reading backup settings from {}…
+{} のバックアップ設定を読み込み中…
 
 Reading battery…
 バッテリー情報を取得中…
@@ -15772,6 +16036,9 @@ Reload Server Configuration
 Reload Without the Cache
 キャッシュを使わずに再読み込み
 
+Reload the login server
+ログインサーバーを再読み込み
+
 Reloading…
 再読み込み中…
 
@@ -16002,6 +16269,9 @@ Removes /etc/sudoers.d/olo-agent-armada where a Set Up wrote it, and nothing els
 
 Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/olo untouched.
 QUIC ブリッジのラッパーと “oa” のシンボリックリンクを削除します。~/.local/bin/olo には手を加えません。
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+/usr/local/bin のコピーを削除し、パッケージ版の Rex だけが動くようにします。
 
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Olo Agent Armada 専用の sudoers ドロップインファイルを削除します。
@@ -16234,6 +16504,12 @@ Restart, Asking First
 Restarted Codex service (pid {}).
 Codexサービスを再起動しました（pid {}）。
 
+Restarting ends every tab’s program. To restart:
+全タブのプログラムが終了します。再起動するには次を実行します
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+再起動すると全員のタブのプログラムが終了します。再起動するには {} を開いてください。
+
 Restarting or stopping it ends every session.
 再起動または停止すると、すべてのセッションが終了します。
 
@@ -16387,11 +16663,23 @@ Rex and Olo there:
 Rex isn’t installed
 Rexがインストールされていません
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex は root として {} の設定を読み取ります。操作を選ぶまで変更は行いません。
+
 Rex server
 Rexサーバー
 
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Rex のインストーラーがシステムのパッケージマネージャーに Rex のリポジトリを追加し、rex パッケージをインストールします。以後はシステムと一緒に Rex も更新されます。
+
+Rex’s own installer puts it in ~/.local/bin.
+Rex のインストーラーが ~/.local/bin に Rex を配置します。
+
 Rex’s own server. It can’t be disconnected or removed.
 Rex自身のサーバーです。切断や削除はできません。
+
+Rex’s service changed after these limits were set. Apply them again.
+上限の設定後に Rex のサービスが変わりました。上限をもう一度適用してください。
 
 Rich Text (RTF)…
 リッチテキスト（RTF）…
@@ -17178,6 +17466,9 @@ Server
 
 Server delivers at
 サーバーからの転送速度
+
+Server window
+サーバーウィンドウ
 
 Server:
 サーバー:
@@ -17998,7 +18289,7 @@ Slow
 Slower
 遅く
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 速度を抑えて静かに冷却します。CPUは省電力を優先し、ファームウェアが電力上限を下げます。バッテリーが最も長持ちします。
 
 Slowest
@@ -18082,7 +18373,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 接続済みの一部のアカウントでGoogle Driveが許可されていません。対象のアカウントで再サインインし、アクセスを許可してください。
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 一部のファイルにSELinuxのラベルを付けられませんでした：{}
 
 Some items are left out…
@@ -18099,6 +18390,12 @@ Some of what was inside was removed.
 
 Some room
 標準の幅
+
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+一部のタブは閉じました。Olo Rex Client は残りのタブが閉じたかを確認できませんでした。
+
+Some tabs closed. Others stayed open.
+一部のタブは閉じましたが、残りは開いたままです。
 
 Some waiting
 一部が待機中
@@ -18243,6 +18540,12 @@ Start the Agent
 
 Start the agent before elevating it.
 権限を昇格する前にエージェントを起動してください。
+
+Start the login server
+ログインサーバーを起動
+
+Start the shared server
+共有サーバーを起動
 
 Start this step over
 この手順をやり直す
@@ -18403,6 +18706,12 @@ Stop Deleting
 Stop Ignoring
 無視を解除
 
+Stop Minder & Its Subagents…
+マインダーと配下のサブエージェントを停止…
+
+Stop Minder…
+マインダーを停止…
+
 Stop Process
 プロセスを停止
 
@@ -18436,6 +18745,9 @@ Stop Saving
 Stop Scanning
 スキャンを停止
 
+Stop Server and Set Up
+サーバーを停止して設定
+
 Stop Screen
 画面を停止
 
@@ -18444,6 +18756,12 @@ Stop Screen…
 
 Stop Sharing
 共有を停止
+
+Stop Subagent
+サブエージェントを停止
+
+Stop Subagent & Children
+サブエージェントとその子を停止
 
 Stop Tidying
 整理を停止
@@ -18481,6 +18799,9 @@ Stop syncing with {}? Its items are removed from this computer, along with chang
 Stop syncing with {}? Their items are removed from this computer, along with changes made here and not yet sent. Nothing in 1Password changes.
 {}との同期を停止しますか？ 対象アカウントの項目と未送信の変更をこのコンピューターから削除します。1Passwordの内容はそのままです。
 
+Stop the shared server
+共有サーバーを停止
+
 Stop the upload: what came of it is taken away on the host.
 アップロードを停止します。届いた分はホストから取り除かれます。
 
@@ -18505,8 +18826,41 @@ Stop {} to update Agent Screens without interrupting running sessions.
 Stop “{}” updating itself?
 「{}」の自動更新を停止しますか？
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-「{}」{}を停止しますか？エージェントのプログラムが閉じ、未保存の作業は失われます。「画面を開始」で履歴とともに開き直せます。
+Stop the login server
+ログインサーバーを停止
+
+Stop the screen {}?
+画面 {} を停止しますか？
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+エージェントのプログラムが閉じ、未保存の作業は失われます。「画面を開始」で履歴とともに画面を開き直せます。
+
+Stop {n} screens?
+other: {n} 個の画面を停止しますか？
+
+The agent list is out of date.
+エージェント一覧は最新ではありません。
+
+The agent list is unavailable.
+エージェント一覧を取得できません。
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+エージェントのプログラムが閉じ、未保存の作業は失われます。「画面を開始」で各画面を履歴とともに開き直せます。
+
+{} will keep running because its history can’t be read.
+{} は履歴を読み取れないため、引き続き実行されます。
+
+{} and {} will keep running because their histories can’t be read.
+{} と {} は履歴を読み取れないため、引き続き実行されます。
+
+{} and {} more will keep running because their histories can’t be read.
+{} と他の {} 個の画面は履歴を読み取れないため、引き続き実行されます。
+
+{} will keep running because its session start time is unknown.
+{} はセッションの開始時刻が不明なため、引き続き実行されます。
+
+{} will keep running because their session start times are unknown.
+{} は各セッションの開始時刻が不明なため、引き続き実行されます。
 
 Stopped
 停止中
@@ -18531,6 +18885,9 @@ Stopped part way, {}
 
 Stopped the screen {}.
 画面 {} を停止しました。
+
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex、エージェント、サービス、タイマー、crontab も停止します。SSH は接続を維持します。
 
 Stopped {n} screens.
 other: 画面 {n} 個を停止しました。
@@ -19045,6 +19402,9 @@ Terminalは各タブに対応するGitHubのプルリクエストとチェック
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 この画面のTerminalで開いたシェルは画面とともに終了します。作業を残すには、自分のセッションでTerminalを開いてください
 
+Terminals on the shared server run as rex, which the package makes without one.
+共有サーバーの端末は rex アカウントで動作しますが、パッケージはこのアカウントをシェルなしで作成します。
+
 Terra 6.1
 Terra 6.1
 
@@ -19116,6 +19476,9 @@ That isn't a value.
 
 That isn't one of the repository's worktrees.
 このリポジトリのワークツリーではありません。
+
+That isn’t an SSH address: ssh://you@host
+SSH アドレスが無効です。ssh://you@host の形式で入力してください。
 
 That isn’t the backup’s password.
 バックアップのパスワードが違います。
@@ -19333,6 +19696,9 @@ The backup goes on by itself once it’s back, from where it got to.
 The backup is damaged.
 バックアップが破損しています。
 
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+{} のバックアップサービスが停止しています。予定したバックアップを再開し、ここで設定を管理するにはサービスを起動してください。
+
 The backup {} didn’t finish: {}
 {}のバックアップが完了しませんでした：{}
 
@@ -19537,6 +19903,12 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 ホストがファイル一覧を待っています。アップロードをやり直してください。
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+このタブはホストに登録されていません。「タブを強制的に閉じる」は引き続き選択できます。
+
+The host helper is turned off.
+ホストのヘルパーはオフです。
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 ホストは更新後に一度だけ行う古い履歴の読み込みを続けています。完了すると、この検索をもう一度実行します。
 
@@ -19548,6 +19920,12 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 ホストは更新後に一度だけ履歴を読み込み、ここに一覧表示します: {}% 読み込み済み。
+
+The host refused the stop request.
+ホストが停止要求を拒否しました。
+
+The host refused to close “{}”.
+ホストが「{}」を閉じる要求を拒否しました。
 
 The host release changed. Check Agent Screens again.
 ホストのリリースが変わりました。エージェント画面をもう一度確認してください。
@@ -19651,6 +20029,9 @@ The last whole one was {}
 The latest is below; {} lists the rest.
 最新のものは下記のとおりです。残りは{}で表示できます。
 
+The list changed. Open the menu again.
+一覧が変更されました。メニューを開き直してください。
+
 The list of Google accounts couldn’t be saved ({}).
 Googleアカウントの一覧を保存できませんでした（{}）。
 
@@ -19665,6 +20046,12 @@ The login keyring couldn't be read: {}
 
 The login server isn’t running.
 ログインサーバーは停止しています。
+
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+ログインサーバーには systemd が必要ですが、接続先では動作していません。OpenRC での設定方法は Rex のドキュメントを参照してください。
+
+The login server takes its place.
+代わりにログインサーバーが動作します。
 
 The look of every icon, window and control, in every app, and a wallpaper to match.
 すべてのアプリのアイコン、ウィンドウ、コントロールの外観と、それに合う壁紙。
@@ -19942,6 +20329,12 @@ The session didn’t answer: {}
 The shared server isn’t running.
 共有サーバーは停止しています。
 
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+共有サーバーには systemd が必要ですが、接続先では動作していません。OpenRC での設定方法は Rex のドキュメントを参照してください。
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+ログインサーバーが /run/rex に残したファイルを削除し、代わりに共有サーバーを起動します。各アカウントのサーバーは動作を続けます。
+
 The shell has ended.
 シェルは終了しました。
 
@@ -19983,6 +20376,9 @@ The system’s services (updates, indexing) can still run there.
 
 The system’s services are kept off it too.
 システムのサービスもこのコアを使用しません。
+
+The tabs closed.
+タブが閉じました。
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 ターミナルが{}をコピーしました。ターミナルのコピーの上限（{}）を超えているため、クリップボードは変わっていません。
@@ -20331,6 +20727,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 このディスプレイから表示モードの情報を取得できません。
+
+This ends every session on the shared server, and every program running in them.
+共有サーバーのすべてのセッションと、そこで実行中のすべてのプログラムが終了します。
 
 This event
 この予定
@@ -20758,6 +21157,9 @@ To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 プロジェクトのエージェントを見るには、Olo Agent Armada の「エージェント画面」を開きます。
 
+To watch this screen live on “{}”, choose {}.
+「{}」のこの画面をライブで見るには、「{}」を選んでください。
+
 To {}
 {}へ
 
@@ -20859,6 +21261,306 @@ Token Manager is running on “{}”, with {} accounts. Click to open it.
 
 Token Manager is running on “{}”. Click to open it.
 「{}」でToken Managerが動作中です。クリックして開きます。
+
+That account left Token Manager while its sign-in was read.
+サインイン情報の読み取り中にアカウントがToken Managerから削除されました。
+
+That account isn’t in Token Manager any more.
+このアカウントはすでにToken Managerから削除されています。
+
+The sign-in couldn’t be imported.
+サインイン情報を読み込めませんでした。
+
+The keyring is locked. Nothing was imported.
+キーリングがロックされています。何も読み込まれませんでした。
+
+An API key can’t be imported as a subscription.
+APIキーをサブスクリプションとして読み込むことはできません。
+
+The sign-in timed out. Nothing was imported.
+サインインがタイムアウトしました。何も読み込まれませんでした。
+
+The sign-in ended. Nothing was imported.
+サインインが終了しました。何も読み込まれませんでした。
+
+There’s no sign-in there: sign in first.
+サインイン情報がありません。先にサインインしてください。
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Codeはサブスクリプションの代わりにAPIキーでサインインしています。
+
+Codex is signed in with an API key, not ChatGPT.
+CodexはChatGPTの代わりにAPIキーでサインインしています。
+
+{} isn’t a sign-in this version understands.
+このバージョンでは{}のサインイン情報を認識できません。
+
+{} is too big to be a sign-in.
+{}はサインイン情報としては大きすぎます。
+
+{} isn’t a file.
+{}はファイルではありません。
+
+Token Manager doesn’t serve {}.
+Token Managerは{}に対応していません。
+
+A newer sign-in for that account was taken meanwhile.
+その間にこのアカウントの新しいサインイン情報が読み込まれました。
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+{}を読み取りましたが、まだ保存できませんでした（{}）。自動で再試行します。
+
+An account needs a name.
+アカウント名を入力してください。
+
+It’s answering a request now; pause it and try again when that’s done.
+リクエストを処理中です。アカウントを一時停止し、処理が終わってからやり直してください。
+
+Token Manager’s accounts aren’t open yet.
+Token Managerはまだアカウントを開いていません。
+
+Token Manager’s accounts aren’t open.
+Token Managerのアカウントが開いていません。
+
+Token Manager’s gateway isn’t running yet.
+Token Managerのゲートウェイはまだ起動していません。
+
+Token Manager’s saver has stopped.
+Token Managerの保存処理が停止しました。
+
+Saving Token Manager’s accounts is taking longer than it should.
+Token Managerのアカウントの保存に予想以上の時間がかかっています。
+
+Couldn’t acquire the shared pool store lock.
+共有プールの保存領域をロックできませんでした。
+
+This copy of Token Manager has handed over.
+このToken Managerは別のインスタンスに処理を引き継ぎました。
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Managerはバックアップからアカウントを復元し、開き直しました。
+
+Token Manager’s folder can’t be read: {}
+Token Managerのフォルダーを読み取れません（{}）。
+
+Couldn’t read Token Manager’s accounts: {}
+Token Managerのアカウントを読み取れませんでした（{}）。
+
+Couldn’t save Token Manager’s accounts: {}
+Token Managerのアカウントを保存できませんでした（{}）。
+
+Couldn’t sync Token Manager’s folder: {}
+Token Managerのフォルダーを同期できませんでした（{}）。
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+ログインキーリングにToken Managerの鍵がないため、アカウントを開けません。
+
+Token Manager’s key is damaged.
+Token Managerの鍵が壊れています。
+
+Token Manager’s file is damaged.
+Token Managerのファイルが壊れています。
+
+Token Manager’s file can’t be opened with its key.
+Token Managerの鍵でファイルを開けません。
+
+No such account.
+このアカウントは存在しません。
+
+Its sign-in isn’t saved yet.
+サインイン情報がまだ保存されていません。
+
+Its sign-in is kept on {}’s Token Manager.
+サインイン情報は{}のToken Managerに保存されています。
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+{}のToken Managerがサインイン情報を保存し、リセット用クレジットを使用します。
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{}がこのアカウントのリセット用クレジットを使用し、サインイン情報を保存しています。
+
+A previous reset claim still needs to be reconciled.
+前回のリセット申請の結果を確認する必要があります。
+
+This account is unavailable.
+このアカウントは利用できません。
+
+No reset credit to use for it now.
+このアカウントで今使えるリセット用クレジットはありません。
+
+It was signed in as another account as its reset was claimed.
+リセットの申請中に別のアカウントでサインインしました。
+
+This account's Claude organization isn't known: sign in again.
+このアカウントのClaude組織が不明です。もう一度サインインしてください。
+
+The claim is taking longer than it should; look again in a minute.
+申請に時間がかかっています。1分後にもう一度確認してください。
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Managerは申請の送信前に記録を保存できませんでした（{}）。
+
+One of those accounts isn’t in Token Manager any more.
+選択したアカウントの1つはすでにToken Managerにありません。
+
+One of those accounts left Token Manager meanwhile.
+その間にアカウントの1つがToken Managerから削除されました。
+
+{}’s sign-in is kept on {}.
+{}のサインイン情報は{}に保存されています。
+
+{} is signed out here: sign in to it first.
+ここでは{}からサインアウトしています。先にサインインしてください。
+
+A reset credit is being claimed for {}. Try again in a minute.
+{}のリセット用クレジットを使用中です。1分後にやり直してください。
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+ここには{}のサインイン情報がまだ保存されていません。しばらくしてからやり直してください。
+
+{} has no sign-in here that another pool could keep.
+ここには他のプールが保存できる{}のサインイン情報がありません。
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+ここに引き渡しの記録を保存できなかったため（{}）、何も引き渡しませんでした。
+
+This Token Manager doesn’t serve {}.
+このToken Managerは{}に対応していません。
+
+{} came with no sign-in.
+{}にはサインイン情報が含まれていませんでした。
+
+They couldn’t be saved here ({}), so nothing was taken.
+ここにアカウントを保存できなかったため（{}）、何も受け取りませんでした。
+
+Token Manager didn’t answer in time; nothing was given.
+Token Managerが時間内に応答しませんでした。何も引き渡しませんでした。
+
+Another sign-in to {} began on this computer, and took this one’s place.
+このコンピューターで{}への新しいサインインが始まり、今回の操作は取り消されました。
+
+The sign-in timed out: nothing came back from the browser.
+ブラウザーから応答がなく、サインインがタイムアウトしました。
+
+The sign-in to {} was declined in the browser.
+ブラウザーで{}へのサインインが拒否されました。
+
+{}’s sign-in page said: {}
+{}のサインインページに「{}」と表示されました。
+
+The sign-in page couldn’t be opened in your browser: {}
+ブラウザーでサインインページを開けませんでした（{}）。
+
+{}’s sign-in came back with no token.
+{}へのサインインでトークンが返されませんでした。
+
+{}’s sign-in came back with nothing to renew it by.
+{}へのサインインで更新用のトークンが返されませんでした。
+
+Paste the authorization code or callback URL first.
+先に認証コードまたはコールバックURLを貼り付けてください。
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+そのコールバックURLは別のサインインリンクのものです。上のリンクをコピーして、そこからサインインしてください。
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+そのURLに認証コードが見つかりません。ブラウザーのコールバックアドレス全体か、コードそのものを貼り付けてください。
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+そのコードは別のサインインリンクのものです。上のリンクをコピーして、そこからサインインしてください。
+
+That doesn’t contain an authorization code before ‘#’.
+「#」の前に認証コードがありません。
+
+That doesn’t look like an authorization code or callback URL.
+入力内容は認証コードやコールバックURLの形式ではありません。
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{}に{}でサインインしています。Token Managerでは{}に該当し、{}（{}）とは異なります。{}に{}でサインインしてから「再サインイン」を選択してください。
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+{}に{}でサインインしています。{}でのサインインが必要です。{}に{}でサインインしてから、{}の「再サインイン」を選択してください。または「アカウントを追加」で{}を追加してください。
+
+The {} sign-in timed out.
+{}へのサインインがタイムアウトしました。
+
+{} ended in Terminal before it was signed in.
+サインインが完了する前にターミナルで{}が終了しました。
+
+The sign-in’s folder is gone: sign in again.
+サインイン用のフォルダーがありません。もう一度サインインしてください。
+
+Token Manager couldn’t follow the {} sign-in.
+Token Managerは{}へのサインイン状況を確認できませんでした。
+
+Token Manager couldn’t follow the sign-in: {}
+Token Managerはサインイン状況を確認できませんでした（{}）。
+
+Couldn’t wait for the sign-in: {}
+サインインの完了を待てませんでした（{}）。
+
+Couldn’t wait for the sign-in on this computer: {}
+このコンピューターでサインインの完了を待てませんでした（{}）。
+
+Couldn’t finish the sign-in: {}
+サインインを完了できませんでした（{}）。
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codexはこのコンピューターのポート{}でサインインの応答を受け取ります。このポートを使っているプログラムを閉じて、もう一度サインインしてください。多くの場合、ターミナルでCodexのサインインが待機中です。
+
+The sign-in was declined. Nothing was imported.
+サインインが拒否されました。何も読み込まれませんでした。
+
+Couldn’t read {}: {}
+{}を読み取れませんでした（{}）。
+
+Sign In to {} Again
+{}に再サインイン
+
+Sign In to {} with Link
+リンクで{}にサインイン
+
+Sign In to {} with Link…
+リンクで{}にサインイン…
+
+Paste code (code#state) or callback URL
+コード（code#state）かコールバックURLを貼り付けてください
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+コールバックURL（http://127.0.0.1:1455/…）かコードを貼り付けてください
+
+Paste authorization code or callback URL
+認証コードかコールバックURLを貼り付けてください
+
+Authorization code
+認証コード
+
+Signing In…
+サインイン中…
+
+You can’t sign in with the sample accounts in this preview.
+このプレビューのサンプルアカウントではサインインできません。
+
+Sign in to {} on {}
+{}にサインイン（ホストは{}）
+
+Sign in to {}
+{}にサインイン
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. リンクをコピーし、ブラウザーで開いてサインインします。プライベートウィンドウや別のプロファイルも使えます。
+
+2. After you sign in, paste the code shown in the browser.
+2. サインイン後、ブラウザーに表示されたコードを貼り付けます。
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. サインイン後にブラウザーが開くローカルアドレスではページが読み込まれません。アドレスバーのURL全体か、URL内のコードを貼り付けます。
+
+2. After you sign in, paste the authorization code or callback URL.
+2. サインイン後、認証コードかコールバックURLを貼り付けます。
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+サインアウトするとToken Managerが停止する場合があります。動作を続けるには、管理者にrootで{}を実行するよう依頼してください。
 
 Token Manager is stopping.
 Token Managerを終了しています。
@@ -21556,6 +22258,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 今すぐエージェント画面を更新しますか？
 
+Update All
+すべて更新
+
 Update Interval
 更新間隔
 
@@ -21682,6 +22387,9 @@ Update available
 Update every:
 更新間隔:
 
+Update failed
+更新に失敗
+
 Update failed: {} ({})
 更新に失敗: {}（{}）
 
@@ -21741,6 +22449,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 更新のダウンロードが完了しました。コンピューターを再起動するとインストールします。
+
+Updates automatically next time you connect.
+次回の接続時に自動更新します。
 
 Update…
 アップデート…
@@ -22143,6 +22854,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 {} を Google Drive（{}）から切断しますか？ バックアップを停止し、{} からログイン情報を削除します。Drive 上のバックアップは残ります。再接続するとバックアップを再開したり復元したりできます。
+
+Backup service is installed on {}.
+{} にバックアップサービスをインストール済みです。
 
 Backup service isn’t running
 バックアップサービスが実行されていません
@@ -22669,7 +23383,7 @@ What's due after today, the soonest first, each by its day.
 What's due today, and anything overdue, shows here.
 今日が期限のタスクと期限を過ぎたタスクが表示されます。
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 ほとんどのコンテンツが使うsRGBは、本来の色で表示します。広色域はそれに対応したコンテンツで使います。
 
 What's next (or on now): when, what and where, and what comes after it.
@@ -22678,7 +23392,7 @@ What's next (or on now): when, what and where, and what comes after it.
 What's on the Clipboard
 クリップボードの内容
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What's still to come today, in order, each in its calendar's color; then the days after.
 今日これからの予定を時刻順に、それぞれのカレンダーの色で表示します。その後に翌日以降の予定が続きます。
 
 What's unread and what waits in apps, as cards to work through.
@@ -23245,7 +23959,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 ブラウザがそのアカウントでサインインしていました。先にそちらでサインアウトするか、ページが開いたら「アカウント」▸「サインインリンクをコピー」を選び、プライベートウインドウに貼り付けてください。
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 顔を認識できませんでした。パスワードを入力してください。
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -23614,13 +24328,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} を GitHub のプロジェクトからダウンロードし、Olo が把握しているビルドと照合して、アカウントに割り当てる前に試します。あなた自身のアカウントのシェルは変更しません。
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 brushは入力したコマンドの後に灰色で候補を表示します。このコンピューターで使ったコマンドから学ぶ小さなモデルを使います。現在のシェルは{}です。Olo Doctorでbrushに変更できます。
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 brushは入力中のコマンドに続く候補を灰色で表示します。自分のコマンドを学ぶ小さなモデルが、入力内容、フォルダー、直前のコマンド、時刻、曜日を考慮し、使うほど学習します。
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 自分のコマンドから学習したbrushの入力候補
 
 built most, the last 24 hours
@@ -23638,20 +24352,23 @@ by {}, {}
 bypassing Token Manager
 Token Manager を経由していません
 
-cancelled
+canceled
 キャンセル済み
 
-cancelled before it started
+canceled before it started
 開始前にキャンセル済み
 
-cancelled by {}
+canceled by {}
 {}がキャンセル
 
-cancelled by {} before it started
+canceled by {} before it started
 開始前に{}がキャンセル
 
 cannot connect to {}: {}
 {} に接続できません：{}
+
+can’t apply here
+ここでは適用できません
 
 can’t be offered to SSH: {}
 SSHに提供できません: {}
@@ -23812,6 +24529,9 @@ every hour
 every {n} minutes
 other: {n}分ごと
 
+excluding
+除外
+
 exit code {}
 終了コード{}
 
@@ -23934,6 +24654,9 @@ in {}
 
 install {n} packages
 other: {n}個のパッケージをインストール
+
+installed, not what new accounts are given
+インストール済み、新規アカウントの既定ではありません
 
 installing
 インストール中
@@ -24073,6 +24796,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 たった今
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/秒
+
+{} µs
+{} µs
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} rpm
+
+{} fps
+{} fps
+
+{}k
+{}千
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+過去24時間にKacheがキャッシュできたコンパイルのうち、{}でキャッシュの結果を再利用しました
+
+Kache had no compilations to cache in the last 24 hours
+過去24時間にKacheがキャッシュできるコンパイルはありませんでした
+
+{} in its store
+キャッシュに{}
+
 kache is stopped
 kacheは停止中
 
@@ -24172,6 +24940,9 @@ medium
 minimum and maximum both {}%
 最小・最大とも{}%
 
+mirrored
+ミラーリング
+
 misses, the last 24 hours
 過去24時間のキャッシュミス
 
@@ -24214,8 +24985,23 @@ no display ports
 no limit
 制限なし
 
+no limit on blocks
+ブロック数の上限なし
+
+no limit on panes
+ペイン数の上限なし
+
+no limit on sessions
+セッション数の上限なし
+
+no limit on tabs
+タブ数の上限なし
+
 no limit to its space
 容量制限なし
+
+no longer applied
+適用されていません
 
 no network: it goes on once there’s one
 ネットワークなし：接続時に再開します
@@ -24327,6 +25113,12 @@ of {} · {} swap used
 
 offline: sent when back
 オフライン：再接続時に送信
+
+older build in use
+旧バージョンを使用中
+
+older build on host
+ホストに旧バージョンあり
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada と /home/olo-agent-armada を指定どおり保持
@@ -24543,6 +25335,9 @@ process {}
 
 pull request #{} {}{}
 プルリクエスト#{} {}{}
+
+put back
+元に戻しました
 
 putting it in place
 配置中
@@ -24943,6 +25738,12 @@ tidying
 timed out connecting to SSH at {}:{}
 {}:{} へのSSH接続がタイムアウトしました
 
+to push from here.
+でここから送信します。
+
+to sync edits both ways, or
+で双方向に同期するか、
+
 today
 今日
 
@@ -24987,6 +25788,9 @@ too large; not read
 
 took {} ms
 {} ミリ秒かかりました
+
+top level only
+最上位のみ
 
 turned off
 オフ
@@ -25132,6 +25936,9 @@ without {}
 without {}, {} and {} more
 {}、{}、ほか{}件なし
 
+work, family
+例　work, family
+
 working
 作業中
 
@@ -25252,6 +26059,9 @@ other: 予備のリセット {n} 回
 {n} blocked
 other: ブロック中 {n} 件
 
+{n} blocks
+other: {n} 個のブロック
+
 {n} can’t sign in
 other: サインインできない {n}件
 
@@ -25263,6 +26073,9 @@ other: {n}件クローン済み
 
 {n} coming up
 other: 今後の予定 {n} 件
+
+{n} conflict copies
+other: 競合コピー {n} 件
 
 {n} conversations
 other: {n}件の会話
@@ -25873,6 +26686,9 @@ other: {n} 作業中
 {} bytes
 {}バイト
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} はログインサーバー経由でログインできなくなります。開いているセッションは終了するまで続きます。
+
 {} can use passwordless sudo on this computer.
 {} は このコンピューターでパスワードなしの sudo を使えます。
 
@@ -26013,6 +26829,9 @@ other: {n} 作業中
 
 {} didn’t download: {}
 {}をダウンロードできませんでした：{}
+
+{} didn’t say how it is set.
+{} から設定の情報が届きませんでした。
 
 {} didn’t say how its limits stand.
 {}から上限の設定状況が返されませんでした。
@@ -27376,7 +28195,7 @@ Tailscale経由で{}
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 ホストにこのバージョンの Olo Agent Armada が入ると、{}の会話をここで選べます。
 
-{}’s data centre
+{}’s data center
 {}のデータセンター
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -27615,6 +28434,9 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 
 “{}” is disconnected.
 「{}」は切断されています。
+
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+「{}」は非表示です。「表示 ▸ 隠しファイルを表示する」をオンにしてください。
 
 “{}” is imported.
 「{}」をインポートしました。
@@ -28096,10 +28918,10 @@ Vertical BGR stripes
 None (no stripes to use)
 使用できるストライプなし
 
-Grey-scale, hinted
+Grayscale, hinted
 グレースケール（ヒンティングあり）
 
-Grey-scale, as designed
+Grayscale, as designed
 グレースケール（字形どおり）
 
 Dry
@@ -29251,7 +30073,7 @@ Versions
 Installed as
 インストール理由
 
-Licence
+License
 ライセンス
 
 Home page
@@ -29911,6 +30733,15 @@ Enter your password
 Signing in
 サインイン中
 
+Sign-in timed out after 10 minutes.
+サインインが10分でタイムアウトしました。
+
+The scheduler stopped sign-in.
+スケジューラーがサインインを中断しました。
+
+The sign-in program couldn’t start.
+サインイン用のプログラムを起動できませんでした。
+
 No account added
 アカウントは追加されませんでした
 
@@ -29998,10 +30829,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 Touch IDを使うか、パスワードを入力してください
 
-Fingerprint not recognised
+Fingerprint not recognized
 指紋を認識できませんでした
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 顔を認識できませんでした。
 
 This computer is locked.
@@ -30325,7 +31156,7 @@ Olo の起動画面を描画できませんでした。
 Olo couldn't be made your session ({}): choose it from the login screen's gear.
 Olo をセッションに設定できませんでした（{}）。ログイン画面の歯車から Olo を選んでください。
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Olo のライセンスをお読みください。インストールには同意が必要です。
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -30691,7 +31522,7 @@ GNOMEの電源管理デーモン（{}）
 GNOME's XSettings daemon ({})
 GNOMEのXSettingsデーモン（{}）
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOMEの色管理デーモン（{}）
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -31423,7 +32254,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 このコンピューターで同時に開けるファイルは{}個だけです
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 すべてのプログラムが開いているファイルの合計が上限の{}個に達すると、どのプログラムも新たにファイルを開けません。
 
 Olo's limits on following files are an older Olo's
@@ -31630,7 +32461,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 このセッションは設定前に始まったか、ログイン画面が分割を見送ったため、まだ分かれていません。Oloのログイン画面からログインし直してください。分かれない場合はログイン画面が理由をジャーナルに記録します（journalctl -t olo-login）。
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Oloのログイン画面でセッションをデスクトップとバックグラウンド処理に分けると、バックグラウンドのプログラムはCPUが空いたときに動作し、メモリ不足時には最初にメモリを解放します（{}の「{}」）。systemdがこの分割を保つにはログインセッションの設定が必要です。修正すると設定を書き込み、次のセッションから有効になります。ログインし直すか再起動してください。
 
 Background programs can't be kept apart from the desktop
@@ -31996,13 +32827,13 @@ NVIDIA ドライバーパッケージ（{}）はインストール済みです�
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 セキュアブートが有効です。モジュールの署名に使われた鍵をカーネルが信頼しているか確認してください。
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 修正すると、システムのリポジトリからNVIDIAドライバー（{}）とカーネルヘッダーをインストールし、このカーネル用にビルドします。完了後に再起動してください。署名鍵の登録を求められたら、ドライバーの鍵を登録してください（セキュアブート）。
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 修正すると、システムのリポジトリからNVIDIAドライバー（{}）とカーネルヘッダーをインストールし、このカーネル用にビルドします。完了後に再起動してください。
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 修正すると、システムのNVIDIAリポジトリからこのカーネル用のNVIDIAドライバー（{}）をインストールします。完了後に再起動してください。署名鍵の登録を求められたら、ドライバーの鍵を登録してください（セキュアブート）。
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -32029,7 +32860,7 @@ Intelのビデオドライバーはインストール済みです。H.264、HEVC
 Intel graphics can't decode videos
 Intelグラフィックスで動画をデコードできません
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Intelのビデオドライバー（{}）がないため、プロセッサーで動画をデコードするか、NVIDIAカードのスリープを解除して使います。4Kで毎秒60フレームの場合、プロセッサーでは1コアを使い切ります。修正すると、システムのリポジトリからドライバーをインストールします。その後に開く動画はIntelのGPUでデコードされ、使うのは1コアの4分の1です。
 
 Install the Video Driver
@@ -32044,10 +32875,10 @@ FedoraのIntelグラフィックス用ドライバーは特許の関係でH.264�
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 rpmfusion.orgの手順に従ってRPM Fusionの「free」と「nonfree」リポジトリを追加し、{}をインストールしてください。
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 修正すると、RPM Fusionからドライバー（{}）をインストールします。その後に開く動画はこのドライバーを使います。
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 修正すると、rpmfusion.orgの手順に従ってリリースパッケージからRPM Fusionのリポジトリを追加し、ドライバー（{}）をインストールします。その後に開く動画はこのドライバーを使います。
 
 Install the Full Video Driver
@@ -32716,7 +33547,7 @@ Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
 他のプロファイルのウィンドウを閉じると、Browser を移動できます。
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 ウィンドウが表示されていなかったため、Browser がリクエストをキャンセルしました。
 
 Browser cannot grant this permission.
@@ -33889,6 +34720,18 @@ Changes apply when agents next start.
 Choose a shared Vault field.
 保管庫の共有フィールドを選択してください。
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+SKILL.md と通常のファイルを含み、リンクのない、読み取り可能なスキルフォルダーを選択してください。
+
+Olo already provides a skill with this name.
+Olo にはすでに同じ名前のスキルがあります。
+
+That name is already in use in this scope.
+この範囲ではこの名前はすでに使われています。
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada はホストの skills フォルダーに書き込めませんでした。アクセス権と空き容量を確認してください。
+
 Choose the folder on the host that contains SKILL.md.
 ホストでSKILL.mdを含むフォルダーを選択してください。
 
@@ -35017,7 +35860,7 @@ Auto-tiling
 Banners and Deskbar
 バナーと Deskbar
 
-Bell count colour:
+Bell count color:
 ベルの件数の色:
 
 Between windows
@@ -35578,6 +36421,18 @@ Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 保存した Claude プラグインが変更されました。ホストの skills/bundles フォルダーを確認してください。
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Codex のホームには絶対パスを指定してください。エージェントのフォルダーの外にある、.git を含まないフォルダーを選んでください。
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada は Codex のスキルへのリンクを設定できませんでした。Codex のホームにある skills/olo-armada-managed を確認してください。
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada は Codex の設定を読み取れませんでした。Codex のホームとプロジェクトの .codex フォルダーにある config.toml を確認してください。
+
+Check the skills.config list in the Codex settings and startup options.
+Codex の設定と起動オプションで skills.config のリストを確認してください。
+
 Updating Olo’s skills…
 Olo のスキルを更新中…
 
@@ -35937,6 +36792,12 @@ Choose at least one project.
 
 Select the projects for this shared entry.
 この項目を共有するプロジェクトを選択してください。
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+スキル名は英字か数字で始め、半角英数字、ハイフン、アンダースコアを使って 64 文字以内で入力してください。
+
+The skill or its projects changed. Refresh the skill list and try again.
+スキルまたはそのプロジェクトが変更されました。スキル一覧を更新して、もう一度お試しください。
 
 The saved skill has changed. Import it again.
 保存したスキルが変更されました。もう一度読み込んでください。
@@ -37018,7 +37879,7 @@ app_server からの情報がまだないか、このセッションには専用
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 フレームが落ちるたびに、app_server が描画時間とその内訳、垂直帰線期間からの表示の遅れ、ほかの遅延要因を記録します。「Logs」で「frames」を検索してください。記録は app_server の再起動まで続きます。
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 brush の灰色の候補は、このコンピューターでコマンドを学習した小さなモデルから表示できます。入力内容、フォルダー、このシェルのコマンド履歴、時刻、曜日を考慮します。「環境設定」▸「Terminal」で有効にできます。
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
@@ -37195,7 +38056,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 この署名依頼の期限が切れました。
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 この署名依頼は回答済みか取り消されています。
 
 {n} signing requests
@@ -37539,6 +38400,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 ウィンドウを移動できませんでした。
+
+There are no windows to move on this screen.
+この画面には移動できるウィンドウがありません。
+
+The selected workspace is no longer available.
+選択したワークスペースはもう利用できません。
+
+The window server sent an unexpected reply.
+ウィンドウサーバーから予期しない応答がありました。
 
 Account Details
 アカウントの詳細
@@ -38386,6 +39256,9 @@ Saved
 Not saved
 未保存
 
+“{}” isn’t a folder.
+「{}」はフォルダーではありません。
+
 There isn’t enough room on the disk for “{}”.
 ディスクに「{}」を保存する空き容量がありません。
 
@@ -38470,28 +39343,28 @@ Cancel Shut Down
 {} isn’t answering.
 {}が応答しません。
 
-Log out cancelled
+Log out canceled
 ログアウトをキャンセルしました
 
-Restart cancelled
+Restart canceled
 再起動をキャンセルしました
 
-Shut down cancelled
+Shut down canceled
 システム終了をキャンセルしました
 
 {} stopped before it answered.
 {}は応答する前に終了しました。
 
-Accent Colour
+Accent Color
 アクセントカラー
 
-Accent colour:
+Accent color:
 アクセントカラー:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 プロジェクトのアクセントカラーは変更されませんでした：{}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 「{}」のアクセントカラーは変更されませんでした：{}
 
 {} on {}, {}
@@ -38503,10 +39376,10 @@ The accent colour of “{}” wasn’t changed: {}
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 「{}」は信頼できるネットワークでのみ使用してください。同じネットワークの別の機器が代わりに応答し、再生または表示する内容を受け取る可能性があります。
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} がプロジェクト「{}」のアクセントカラーを {} に変更しました
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} がプロジェクト「{}」のアクセントカラーを解除しました
 
 Rich Text (RTF)
@@ -38518,7 +39391,7 @@ fonts
 text sizes
 文字サイズ
 
-colours
+colors
 色
 
 underline
@@ -39580,7 +40453,7 @@ Bright colors for bold text
 Cancel Update Review
 更新内容の確認をキャンセル
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Rex を変更する前にキャンセルしました。
 
 Change Channel
@@ -40684,10 +41557,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 利用できる場合は Display P3 を使用
 
-Forward selection cancelled.
+Forward selection canceled.
 転送の選択をキャンセルしました。
 
-Host selection cancelled.
+Host selection canceled.
 ホストの選択をキャンセルしました。
 
 Hosts ({}/{})
@@ -40774,7 +41647,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 プロキシからの HTTP 応答が不完全です。
 
-The request was cancelled.
+The request was canceled.
 リクエストをキャンセルしました。
 
 The selected host is unavailable.
@@ -41440,7 +42313,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 プロンプトを挿入し、ターミナルで Return キーを押して送信してください。
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 プロンプトの挿入をキャンセルしました。
 
 Prompt
@@ -41671,7 +42544,7 @@ Rex を開いています…
 Opening app…
 アプリを開いています…
 
-Opening cancelled.
+Opening canceled.
 開く操作をキャンセルしました。
 
 Opening preview…
@@ -41704,7 +42577,7 @@ Resume Latest
 Review failed
 確認に失敗しました
 
-Saving cancelled.
+Saving canceled.
 保存をキャンセルしました。
 
 Switch…
@@ -41845,7 +42718,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 「ペインを開く」で右側にエージェントが起動します。プロンプトを送るタイミングは自分で決められます。
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 エージェントを開く操作をキャンセルしました。
 
 Opening {} on the right…
@@ -41929,7 +42802,7 @@ Copy Mode closed.
 Copy Pane Link
 ペインのリンクをコピー
 
-Copy movement cancelled.
+Copy movement canceled.
 コピーモードでの移動を取り消しました。
 
 Could not attach to the destination. {}
@@ -42054,6 +42927,9 @@ Rex が {1} 件中 {0} 件の終了を確認しました。再試行する前に
 
 Rex could not verify the latest move.
 Rex は直前の移動を確認できませんでした。
+
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex は入力内容を新しいタブに送信できませんでした。もう一度入力する前に、どのタブが開いているか確認してください。
 
 Rex couldn’t paste the text.
 Rex はテキストをペーストできませんでした。
@@ -42241,7 +43117,7 @@ This window is already closing.
 Too many file transfers are in progress.
 同時に転送中のファイルが多すぎます。
 
-Transfer cancelled.
+Transfer canceled.
 転送を取り消しました。
 
 Unknown program
@@ -42505,10 +43381,10 @@ No available viewer can open this selection.
 No file block was created.
 ファイルブロックが作成されませんでした。
 
-Opening the link was cancelled.
+Opening the link was canceled.
 リンクを開く操作を取り消しました。
 
-Paste cancelled.
+Paste canceled.
 ペーストを取り消しました。
 
 Return to the shell prompt before changing folders.
@@ -43020,6 +43896,183 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwordsに提供できるSSH鍵がありません
+
+Adding {} to the rex group
+{} を rex グループに追加中
+
+Allowing {} to sign in
+{} のログインを許可中
+
+Apply the suggested settings
+推奨設定を適用
+
+Apply “{}”
+「{}」を適用
+
+Applying the suggested settings
+推奨設定を適用中
+
+Applying “{}”
+「{}」を適用中
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo は GitHub のプロジェクトから Brush をダウンロードし、既知のビルドと照合して動作を確認してからアカウントに割り当てます。
+
+Brush is then taken off.
+その後、Brush をアンインストールします。
+
+Brush stays installed: {} still use it.
+{} がまだ Brush を使っているため、インストールしたままにします。
+
+Brush stays installed: {} still uses it.
+{} がまだ Brush を使っているため、インストールしたままにします。
+
+Connections already open aren’t touched.
+現在の接続は維持されます。
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+すべての設定は再起動後も保持されます。「詳細設定」の「元に戻す…」で以前の設定に戻せます。すでに高い値は引き下げません。
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+「詳細設定」の「元に戻す…」を選ぶと、新規アカウント用のシェルと、Rex が変更した各アカウントのシェルがそれぞれ元に戻ります。
+
+It starts now, and whenever the machine starts.
+今すぐサーバーを起動し、以後はコンピューターの起動時にも起動します。
+
+It stays stopped, even when the machine restarts, until you start it here.
+ここで起動するまで、コンピューターを再起動してもサーバーは停止したままです。
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+新規アカウント用のシェルと、Rex が変更した各アカウントのシェルがそれぞれ元に戻ります。
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo のファイルを削除します。Rex サーバーは次回起動時に元の上限に戻ります。今は再起動しません。
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo のファイルを削除します。共有 Rex サーバーは次回起動時に元の上限に戻ります。今は再起動しません。
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo のファイルを削除し、ホスト本来の設定に戻します。
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo のファイルを削除し、ホスト本来の設定に戻します。
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+変更するのはこのホスト上のあなたの Rex サーバーだけです。他のアカウントに影響はありません。新しい上限は次回起動時に反映されます。「詳細設定」の「元に戻す…」で以前の上限に戻せます。再起動するとすべてのタブでプログラムが終了します。
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+あなたの上限設定ファイルだけを削除します。他のアカウントに影響はありません。あなたの Rex サーバーは次回起動時に元の上限に戻ります。実行中のサーバーは再起動しません。
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+変更するのはこのホスト上の {} の Rex サーバーだけです。他のアカウントに影響はありません。新しい上限は次回起動時に反映されます。「詳細設定」の「元に戻す…」で以前の上限に戻せます。再起動するとすべてのタブでプログラムが終了します。
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+{} の上限設定ファイルだけを削除します。他のアカウントに影響はありません。{} の Rex サーバーは次回起動時に元の上限に戻ります。実行中のサーバーは再起動しません。
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+開くファイルと一時ファイルの設定は、各プログラムの次回のサインイン時または起動時に反映されます。
+
+Open sessions keep running.
+開いているセッションはそのまま続きます。
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+各プログラムは次回のサインイン時または起動時から /var/tmp を使います。コンピューターの再起動時に /tmp は空になりますが、/var/tmp の内容は残ります。
+
+Programs use /tmp again, from their next sign-in or start.
+各プログラムは次回のサインイン時または起動時から再び /tmp を使います。
+
+Put back “{}”
+「{}」を元に戻す
+
+Putting back “{}”
+「{}」を元に戻しています
+
+Removing {}
+「{}」を削除中
+
+Restart the login server
+ログインサーバーを再起動
+
+Restart the shared server
+共有サーバーを再起動
+
+Restarting the login server
+ログインサーバーを再起動中
+
+Restarting the shared server
+共有サーバーを再起動中
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Rex サーバーは次回の起動時に新しい上限を使います。再起動するとすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+{} の共有 Rex サーバーは次回の起動時に新しい上限を使います。再起動すると全員のすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Rex のサービスが変更されました。Olo は現在の上限を保持して新しいサービスに合わせて設定ファイルを作り直します。変更は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウインドウから再起動してください。
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex のサービスが変更されました。Olo は現在の上限を保持してあなたの設定ファイルを作り直します。変更するのはこのホスト上のあなたの Rex サーバーだけです。他のアカウントに影響はありません。再起動するとすべてのタブでプログラムが終了します。
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex のサービスが変更されました。Olo は現在の上限を保持して {} の設定ファイルを作り直します。変更するのはこのホスト上の {} の Rex サーバーだけです。他のアカウントに影響はありません。再起動するとすべてのタブでプログラムが終了します。
+
+Starting the login server
+ログインサーバーを起動中
+
+Starting the shared server
+共有サーバーを起動中
+
+Stopping the login server
+ログインサーバーを停止中
+
+Stopping the shared server
+共有サーバーを停止中
+
+Take {} out of the rex group
+{} を rex グループから削除
+
+Taking {} out of the rex group
+{} を rex グループから削除中
+
+The SSH server reads its settings again; open connections stay.
+SSH サーバーが設定を読み直します。現在の接続は維持されます。
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+新しい値は再起動後も保持されます。「詳細設定」の「元に戻す…」で以前の値に戻せます。
+
+The shared server’s limit file ({}) stays as it is.
+共有サーバーの上限設定ファイル（{}）は変更しません。
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+表は次回の起動時の設定です。実行中のサーバーはまだ以前の上限を使っています。
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+{} は次回のログインから共有サーバーを利用できます。共有サーバーの端末はすべて rex アカウントで動作します。
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+新しい上限は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウインドウから再起動してください。「詳細設定」の「元に戻す…」で以前の上限に戻せます。
+
+Updating Rex
+Rex を更新中
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+あなたの Rex サーバーは次回の起動時に新しい上限を使います。再起動するとすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
+
+Your own Rex server keeps its limits.
+あなたの個人用 Rex サーバーは現在の上限を維持します。
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+{} は次回のログインから共有サーバーを利用できなくなります。開いているセッションは終了するまで続きます。
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+{} の Rex サーバーは次回の起動時に新しい上限を使います。再起動するとすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
+
+{}’s own Rex server keeps its limits.
+{} の個人用 Rex サーバーは現在の上限を維持します。
+
+“{}” is removed from “accounts” and “defaults”.
+「accounts」と「defaults」から「{}」を削除します。
 
 Computer:
 コンピューター:
@@ -43785,9 +44838,6 @@ Left size
 
 Left…
 左…
-
-License
-ライセンス
 
 Line Width
 線の太さ
@@ -48001,7 +49051,7 @@ Restore version {} and its layers in every window? Your documents stay in place.
 Restoring the previous version…
 以前のバージョンに復元中…
 
-Review cancelled.
+Review canceled.
 確認をキャンセルしました。
 
 Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
@@ -48358,7 +49408,7 @@ Read Documents
 Read {}
 {} を読み取る
 
-Review cancelled. Access is unchanged.
+Review canceled. Access is unchanged.
 確認をキャンセルしました。アクセス権は変更されていません。
 
 Revoke
@@ -48661,6 +49711,15 @@ Your records and notes stay out of the prompt.
 No reply yet. Your request is saved here.
 まだ返信はありません。依頼はここに保存されています。
 
+Edit canceled.
+編集をキャンセルしました。
+
+Request cleared.
+依頼内容を消去しました。
+
+Request saved.
+依頼を保存しました。
+
 Request saved here.
 依頼をここに保存しました。
 
@@ -48691,7 +49750,7 @@ Rex を開けませんでした。依頼はここに保存されています。
 Request not saved. {}
 依頼を保存できませんでした。{}
 
-Check cancelled.
+Check canceled.
 確認をキャンセルしました。
 
 The review is still open.
@@ -48715,7 +49774,7 @@ Applying the reply…
 The reply is no longer available.
 この返信はもう利用できません。
 
-Apply cancelled.
+Apply canceled.
 適用をキャンセルしました。
 
 Stop Preview
@@ -48733,7 +49792,7 @@ Preview open
 Preview closed.
 プレビューを閉じました。
 
-Preview cancelled.
+Preview canceled.
 プレビューをキャンセルしました。
 
 Couldn’t open the preview windows. {}
@@ -48796,137 +49855,8 @@ Shared server mode
 Login server mode
 ログイン
 
-Your own Rex server there, as your account. No root needed.
-接続先で自分のアカウントを使って専用の Rex サーバーを実行します。root 権限は不要です。
-
-One Rex server run as the rex account, for the people in its group. Setting it up needs root.
-rex グループの全員で、rex アカウントで動く 1 台の Rex サーバーを共有します。設定には root 権限が必要です。
-
-A login server gives each person a Rex server of their own account. Setting it up needs root.
-ログインサーバーが各ユーザーに、その人のアカウントで動く専用の Rex サーバーを用意します。設定には root 権限が必要です。
-
-Only a host reached over SSH (ssh://you@host) is set up from here.
-ここで設定できるのは SSH で接続するホストだけです（ssh://you@host）。
-
-That isn’t an SSH address: ssh://you@host
-SSH アドレスの形式が正しくありません。例：ssh://you@host
-
-Name the account to connect as: ssh://you@host
-接続に使うアカウントを指定してください。例：ssh://you@host
-
-Connect as your own account, not as root.
-root ではなく、自分のアカウントで接続してください。
-
-Stop Server and Set Up
-サーバーを停止して設定
-
-Every session open on the shared server ends.
-共有サーバーで開いているすべてのセッションが終了します。
-
-Allow {}’s programs to keep running
-{} のプログラムの実行を継続
-
-Even after {} logs out, which {} couldn’t allow alone here.
-{} のログアウト後も実行を続けます。{} にはこの設定を有効にする権限がありませんでした。
-
-Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
-{} のログアウト後も実行を続けます。このマシンには polkit がないため、{} だけでは許可できません。
-
-Have {}’s Rex server start by itself
-{} の Rex サーバーを自動起動
-
-It starts with the machine, or when Rex first connects.
-マシンの起動時か、Rex の初回接続時に起動します。
-
-It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
-マシンの起動時か、Rex の初回接続時に起動し、{} のログアウト後も動作します。
-
-Install Rex for your account
-自分のアカウントに Rex をインストール
-
-Rex’s own installer puts it in ~/.local/bin.
-Rex のインストーラーが ~/.local/bin に配置します。
-
-Install Rex’s package
-Rex パッケージをインストール
-
-Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
-Rex のインストーラーがシステムのパッケージマネージャーに Rex のリポジトリを追加し、rex パッケージをインストールします。以後はシステムと一緒に Rex も更新されます。
-
-Remove the other copy of Rex
-もう一方の Rex を削除
-
-Removes the copy in /usr/local/bin, so only the package’s Rex runs.
-/usr/local/bin のコピーを削除し、パッケージ版の Rex だけを実行します。
-
-Allow {} to sign in
-{} のログインを許可
-
 The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
 ログインサーバーでは、ファイルに記載されたアカウントだけがログインできます。次の項目を /etc/rex/accounts.jsonc に追加します。
-
-Stop the shared server
-共有サーバーを停止
-
-The login server takes its place.
-代わりにログインサーバーを使います。
-
-Start the login server
-ログインサーバーを起動
-
-Now, and whenever the machine starts.
-今すぐ起動し、次回からはマシンの起動時に毎回起動します。
-
-Reload the login server
-ログインサーバーを再読み込み
-
-It reads its accounts again.
-アカウント一覧を読み直します。
-
-Give the rex account a shell
-rex アカウントにシェルを設定
-
-Terminals on the shared server run as rex, which the package makes without one.
-共有サーバーの端末は rex アカウントで動作しますが、パッケージはこのアカウントをシェルなしで作成します。
-
-Stop the login server
-ログインサーバーを停止
-
-The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
-ログインサーバーが /run/rex に残したファイルを削除し、共有サーバーに切り替えます。各アカウントのサーバーは動作を続けます。
-
-Start the shared server
-共有サーバーを起動
-
-Add {} to the rex group
-{} を rex グループに追加
-
-Members of the rex group may use the shared server.
-rex グループのメンバーは共有サーバーを利用できます。
-
-This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
-この設定は Linux 用です。接続先では {} が動作しています。設定方法は Rex のドキュメントをご覧ください。
-
-This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
-この設定は Linux 用です。接続先のシステムでの設定方法は Rex のドキュメントをご覧ください。
-
-It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-接続先では {} が動作しています。Rex は Ubuntu と Fedora で自動設定できます。それ以外のシステムでは Rex のドキュメントを参照し、手動で設定してください。
-
-Connect as an account of your own, not as root: root is asked for only to set the server up.
-自分のアカウントで接続してください。root 権限を求めるのはサーバーの設定時だけです。
-
-That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
-Rex のインストーラーをダウンロードするための curl も wget もありません。接続先にどちらかを先にインストールしてください。
-
-The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-共有サーバーには systemd が必要ですが、接続先で動作していません。OpenRC での設定方法は Rex のドキュメントをご覧ください。
-
-It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-接続先では Rex が認識できない Linux が動作しています。Rex は Ubuntu と Fedora で自動設定できます。それ以外のシステムでは Rex のドキュメントを参照し、手動で設定してください。
-
-The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-ログインサーバーには systemd が必要ですが、接続先で動作していません。OpenRC での設定方法は Rex のドキュメントをご覧ください。
 
 Set Up Account Items {}
 {}件を設定
@@ -48937,92 +49867,17 @@ other: {n}件の選択を保存済み
 {n} conflicts
 other: {n}件の競合
 
-Restart the login server
-ログインサーバーを再起動
-
-Take {} out of the rex group
-{} を rex グループから削除
-
-Starting the login server
-ログインサーバーを起動中
-
-Stopping the login server
-ログインサーバーを停止中
-
-Restarting the login server
-ログインサーバーを再起動中
-
-Allowing {} to sign in
-{} のログインを許可中
-
-Removing {}
-{} を削除中
-
-Adding {} to the rex group
-{} を rex グループに追加中
-
-Taking {} out of the rex group
-{} を rex グループから削除中
-
-It starts now, and whenever the machine starts.
-今すぐ起動し、次回からはマシンの起動時に毎回起動します。
-
-It stays stopped, even when the machine restarts, until you start it here.
-ここで起動するまで、マシンを再起動してもサーバーは停止したままです。
-
-Open sessions keep running.
-開いているセッションはそのまま続きます。
-
 Their sessions will run as {}, with that account’s own files and rights.
 セッションは {} として実行され、このアカウントのファイルと権限を使います。
 
-Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
-{} は次回のログインから共有サーバーを利用できます。共有サーバーの端末はすべて rex アカウントで動作します。
-
-{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
-{} は次回のログインから共有サーバーを利用できなくなります。開いているセッションは終了するまで続きます。
-
-Restart the shared server
-共有サーバーを再起動
-
-Starting the shared server
-共有サーバーを起動中
-
-Stopping the shared server
-共有サーバーを停止中
-
-Restarting the shared server
-共有サーバーを再起動中
-
-This ends every session on the shared server, and every program running in them.
-共有サーバーの全セッションと、そこで実行中のすべてのプログラムが終了します。
-
-Nobody can sign in through it until it is started again. Open sessions keep running.
-再び起動するまで、このサーバー経由では誰もログインできません。開いているセッションはそのまま続きます。
-
-{} can no longer sign in through the login server. Their open sessions keep running until they end.
-{} はログインサーバー経由でログインできなくなります。開いているセッションは終了するまで続きます。
-
 "{}" is taken out of "accounts" and "defaults"
 「{}」を「accounts」と「defaults」から削除します
-
-{n} child tabs
-other: {n} 個の子タブ
-
-Child tabs of {} ({})
-{}の子タブ（{}）
-
-Close {}
-{}を閉じる
 
 Rex Sidebar
 Rexのサイドバー
 
 Olo’s bridge
 Oloブリッジ
-
-Tab Width
-タブの幅
 
 “{}” was written for version {}. Ask the agent to check it with version {}.
 「{}」はバージョン {} 用に作成されました。バージョン {} での動作確認をエージェントに依頼してください。

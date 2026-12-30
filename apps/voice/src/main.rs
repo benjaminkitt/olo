@@ -71,7 +71,7 @@ fn print_status(state: &State, settings: &Settings) {
         println!("  listening to: {} ({m})", state.microphone_label.as_deref().unwrap_or(m));
     }
     println!(
-        "  {}; echo cancelling now: {}; adds {} ms; a frame takes {} µs; dropouts: {}",
+        "  {}; echo canceling now: {}; adds {} ms; a frame takes {} µs; dropouts: {}",
         if state.active { "recording" } else { "idle" },
         on(state.echo_cancelling),
         state.latency_ms,

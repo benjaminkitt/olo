@@ -142,7 +142,7 @@ fn read(window: &WindowHandle<ArmadaApp>) -> (String, Option<String>) {
 
 /// The strip's node in what is drawn, as agents find it.
 fn strip(nodes: &[olo_kit_base::commands::UiNode]) -> Option<olo_kit_base::commands::UiNode> {
-    let name = olo_kit::words::label_name(tr("Accent colour:"));
+    let name = olo_kit::words::label_name(tr("Accent color:"));
     nodes.iter().find(|n| n.role == "Status" && n.name.as_deref() == Some(name)).cloned()
 }
 
@@ -159,10 +159,10 @@ fn accent_rows(menus: &[olo_kit::Menu]) -> (Vec<(String, bool, bool)>, Option<St
         .iter()
         .flat_map(|m| m.items.iter())
         .find_map(|item| match item {
-            MenuItem::Submenu(m) if m.title.as_ref() == tr("Accent Colour") => Some(m.clone()),
+            MenuItem::Submenu(m) if m.title.as_ref() == tr("Accent Color") => Some(m.clone()),
             _ => None,
         })
-        .expect("Project has no Accent Colour");
+        .expect("Project has no Accent Color");
     let rows = colours.items.iter().filter_map(|item| if let MenuItem::Action(a) = item { Some((a.command.to_string(), a.checked, a.enabled)) } else { None }).collect();
     (rows, colours.detail.map(|d| d.to_string()))
 }
@@ -265,7 +265,7 @@ fn a_projects_accent_colour_is_shown_read_and_changed_from_the_project_menu() {
         app.command("project.accent.purple", cx);
         app.command("project.accent.pink", cx);
     });
-    let refused = olo_kit::tr!("The project’s accent colour wasn’t changed: {}", "the store is busy");
+    let refused = olo_kit::tr!("The project’s accent color wasn’t changed: {}", "the store is busy");
     assert!(comes_to_show(&window, &refused), "the refusal isn't said");
     // The background Activity read can fail after the colour change.
     ask(&window, |app, cx| {
@@ -372,7 +372,7 @@ fn colours_chosen_quickly_reach_the_host_one_at_a_time_in_the_order_chosen() {
     chosen_behind(&window, &["purple"], "Purple was asked while Pink was");
     pink.answer(false);
     let purple = host.asked("shop", "purple", "a refusal dropped the colour chosen after it");
-    assert!(comes_to_show(&window, &olo_kit::tr!("The project’s accent colour wasn’t changed: {}", "the store is busy")), "the refusal isn't said");
+    assert!(comes_to_show(&window, &olo_kit::tr!("The project’s accent color wasn’t changed: {}", "the store is busy")), "the refusal isn't said");
     purple.answer(true);
     assert!(comes_to_read(&window, &shop("purple").0, shop("purple").1.as_deref()), "Purple isn't shown: {:?}", read(&window));
     window.close();
@@ -439,7 +439,7 @@ fn a_refusal_names_its_project_once_the_window_shows_another() {
     ask(&window, |app, cx| app.message(Msg::SelectTree(1), cx));
     assert!(comes_to(&window, "a", Some("site")), "Site isn't shown");
     pink.answer(false);
-    assert!(comes_to_show(&window, &olo_kit::tr!("The accent colour of “{}” wasn’t changed: {}", "Shop", "the store is busy")), "the refusal doesn't name Shop");
+    assert!(comes_to_show(&window, &olo_kit::tr!("The accent color of “{}” wasn’t changed: {}", "Shop", "the store is busy")), "the refusal doesn't name Shop");
     window.close();
 }
 
@@ -490,7 +490,7 @@ fn a_colour_waiting_on_a_host_reaches_it_while_the_window_is_on_another() {
     assert!(comes_to_read(&window, &shop(0, "purple").0, shop(0, "purple").1.as_deref()), "a's news of Purple isn't shown: {:?}", read(&window));
     pink.answer(false);
     let teal = a.asked("shop", "teal", "Teal, chosen back on a while Pink was asked, wasn't asked after it");
-    assert!(comes_to_show(&window, &olo_kit::tr!("The project’s accent colour wasn’t changed: {}", "the store is busy")), "the refusal isn't said");
+    assert!(comes_to_show(&window, &olo_kit::tr!("The project’s accent color wasn’t changed: {}", "the store is busy")), "the refusal isn't said");
     teal.answer(true);
     assert!(comes_to_read(&window, &shop(0, "teal").0, shop(0, "teal").1.as_deref()), "a's Teal isn't shown: {:?}", read(&window));
     window.close();

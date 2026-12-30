@@ -140,7 +140,7 @@ impl Progress {
 
     pub fn tick(&mut self, count: usize) -> Result<(), String> {
         if self.stop.load(Ordering::Relaxed) {
-            return Err("Cancelled".into());
+            return Err("Canceled".into());
         }
         if self.last.elapsed() >= Duration::from_millis(125) {
             self.send.send(Message(Event::Progress(self.id, count)));

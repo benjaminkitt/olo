@@ -252,7 +252,9 @@ pub struct TerminalView {
     prediction_base: u64,
     last_prediction: u64,
     overlay: Option<Overlay>,
-    /// When the predictions next wait on time, and the timer that says so.
+    /// A wheel sends eased steps without a final touch event.
+    wheel_until: Option<Instant>,
+    /// The next redraw for the wheel, a prediction or a held frame.
     wake: Option<(Instant, olo_kit::TimerId)>,
     /// The person's choices (the text's size, the theme), and the colours they give.
     look: TermLook,
@@ -300,6 +302,7 @@ pub struct TerminalView {
     reads_only: bool,
     /// What a refused key says, until its time is up or typing goes elsewhere.
     notice: Option<(String, olo_kit::TimerId)>,
+    pending_copy: Option<Arc<()>>,
     on_input: Option<OnInput>,
     on_resize: Option<OnResize>,
     on_colors: Option<OnColors>,
@@ -372,6 +375,7 @@ impl TerminalView {
             prediction_base: 0,
             last_prediction: 0,
             overlay: None,
+            wheel_until: None,
             wake: None,
             look: TermLook::default(),
             theme: None,
@@ -399,6 +403,7 @@ impl TerminalView {
             cursor_shown: true,
             reads_only: false,
             notice: None,
+            pending_copy: None,
             on_input,
             on_resize,
             on_colors: None,
@@ -690,6 +695,7 @@ impl TerminalView {
     }
 
     fn show_notice(&mut self, said: String, cx: &mut Cx<Self>) {
+        self.pending_copy = None;
         if let Some((_, timer)) = self.notice.take() {
             cx.cancel(timer);
         }
@@ -702,6 +708,7 @@ impl TerminalView {
     }
 
     fn clear_notice(&mut self, cx: &mut Cx<Self>) {
+        self.pending_copy = None;
         if let Some((_, timer)) = self.notice.take() {
             cx.cancel(timer);
             cx.invalidate();
@@ -775,10 +782,11 @@ impl TerminalView {
         }
         if (cols, rows) != (self.cols, self.rows) {
             let (cw, ch) = self.cell_px();
-            let mut drawn = self.drawn.borrow_mut();
+            let drawn = self.drawn.get_mut();
             if drawn.term.resize(cols, rows, u32::from(cw), u32::from(ch)).is_ok() {
                 drawn.frame_current = false;
                 (self.cols, self.rows) = (cols, rows);
+                self.grid_resized();
                 changed = true;
             }
         }
@@ -977,6 +985,7 @@ impl TerminalView {
         // shown before, a new shell's first prompt was drawn at the foot of the pane, the
         // last one's scroll under it.)
         self.visual = PaneVisualState::default();
+        self.wheel_until = None;
     }
 
     /// Nothing typed so far is drawn ahead of its echo any more, and a late receipt for it
@@ -1498,7 +1507,8 @@ impl TerminalView {
         }
     }
 
-    /// Insert text at its place among pending clipboard reads.
+    /// Insert fixture text at its place among pending clipboard reads.
+    #[cfg(test)]
     pub fn paste_text(&mut self, text: String, cx: &mut Cx<Self>) {
         if self.pastes.waiting() {
             let ticket = self.reserve_paste(cx);
@@ -1522,6 +1532,13 @@ impl TerminalView {
     fn selection_changed(&self) {
         self.selected.set(self.has_selection());
         self.selection_rev.set(self.selection_rev.get().wrapping_add(1));
+    }
+
+    fn grid_resized(&self) {
+        // Ghostty tracks the selected text through a rewrap. The mouse
+        // anchor is a cell in the old grid and could now point at another word.
+        self.visual.drag_anchor.set(None);
+        self.selection_changed();
     }
 
     pub fn select_all(&mut self, cx: &mut Cx<Self>) {
@@ -1689,6 +1706,15 @@ impl TerminalView {
         if goes == Wheel::Scrollback {
             let mut drawn = self.drawn.borrow_mut();
             self.visual.scroll_smooth(delta, ch, &mut drawn.term);
+            // Wayland ends a touchpad gesture explicitly. For an eased
+            // wheel, use the same pause that separates turns there.
+            self.wheel_until = if matches!(e.touch_phase, olo_kit::TouchPhase::Ended) {
+                Some(self.redraw_now())
+            } else if e.kind == olo_kit::ScrollKind::Wheel {
+                Some(self.redraw_now() + Duration::from_millis(150))
+            } else {
+                None
+            };
             drawn.frame_current = false;
             drop(drawn);
             cx.invalidate();
@@ -1747,6 +1773,7 @@ impl TerminalView {
             let _ = drawn.term.resize(cols, rows, cw, ch);
             drawn.frame_current = false;
         }
+        self.grid_resized();
         cx.invalidate();
         if let Some(cb) = self.on_resize.clone().filter(|_| !self.blank) {
             cb(cols, rows, cx);
@@ -1789,6 +1816,7 @@ impl TerminalView {
             let theme = themes::resolve_theme(&self.look, &palette);
             if self.theme.as_ref() != Some(&theme) {
                 let _ = self.drawn.borrow_mut().term.apply_theme(&theme);
+                self.recolor_picture(&theme);
                 if let Some(cb) = self.on_colors.clone() {
                     cb(&theme, cx);
                 }
@@ -1822,7 +1850,11 @@ impl TerminalView {
         if self.held.is_none() && (held.is_none() || self.staged) {
             self.capture(held.is_some(), cx);
         }
-        let mut wake = held.map(|left| now + left);
+        if self.wheel_until.is_some_and(|end| now >= end) {
+            self.visual.align_scroll();
+            self.wheel_until = None;
+        }
+        let mut wake = held.map(|left| now + left).into_iter().chain(self.wheel_until).min();
         #[cfg(test)]
         if self.redraw_time.is_some() {
             // The test delivers the wake when it advances the clock.
@@ -1996,7 +2028,7 @@ impl View for TerminalView {
                 let (next, changed) = self.predict.tick(Instant::now());
                 self.wake_at(next, cx);
                 // (Drawn again all the same where a frame was being held back.)
-                if changed || self.updating_since.is_some() {
+                if changed || self.updating_since.is_some() || self.wheel_until.is_some() {
                     cx.invalidate();
                 }
             }

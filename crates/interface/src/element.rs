@@ -1000,8 +1000,9 @@ pub trait InteractiveElement: Sized {
     /// Drawn over everything else in the window, wherever it is in the
     /// tree, cut by nothing but the window, and first under the pointer:
     /// a list that drops from a field over what's below it (a search's
-    /// suggestions). Laid out where it is as anything else. With
-    /// [`Self::occlude`] nothing under it gets the pointer.
+    /// suggestions). Laid out where it is as anything else, and moved with
+    /// what it's in as that scrolls. With [`Self::occlude`] nothing under
+    /// it gets the pointer.
     fn raised(mut self) -> Self {
         self.interactivity().raised = true;
         self

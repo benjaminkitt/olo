@@ -25,12 +25,15 @@ pub struct ConversationProbe {
     pub mtime_ms: i64,
 }
 
+#[cfg(test)]
+pub(crate) static TEST_LOGIN_SHELL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// The shell the daemon's account signs in to (its passwd entry's), `/bin/sh` when it has none
 /// or it isn't there to run.
 pub(crate) fn login_shell() -> String {
     #[cfg(test)]
-    if let Ok(shell) = std::env::var("OLO_ARMADA_TEST_SHELL") {
-        return shell;
+    if let Some(shell) = TEST_LOGIN_SHELL.get() {
+        return shell.clone();
     }
     // (Its own copy of the record: `accounts` says why never `getpwuid`'s.)
     // SAFETY: getuid has no preconditions.
@@ -3231,7 +3234,11 @@ pub(crate) fn classify_screen_with_clock(cli: CliKind, screen_text: &str, prev_s
             olo_agent_screen::State::Idle => (AgentState::Idle, compacted),
         }
     } else if cli == CliKind::Pi {
-        // First-class Pi TUI state detection (idle prompt vs active streaming/thinking spinner).
+        // Before Pi draws anything, its first prompt cannot end a turn.
+        // Counting it would hide the first answer in the new session.
+        if matches!(prev_state, AgentState::Starting) && screen_text.trim().is_empty() {
+            return (AgentState::Starting, compacted);
+        }
         let tail_lines: Vec<&str> = screen_text.lines().rev().take(8).collect();
         let active_spinner = tail_lines.iter().any(|l| {
             let t = l.trim();
@@ -3903,8 +3910,7 @@ mod tests {
 
     #[test]
     fn codex_faster_model_guard_opens_only_its_config() {
-        let id = new_id();
-        let dir = crate::engine::tests::TestDir::at(std::env::temp_dir().join(format!("codex-keys-{}", &id[id.len() - 8..])));
+        let dir = crate::engine::tests::short_test_dir("codex-keys");
         let home = dir.join("dana");
         let cwd = home.join("projects/studio");
         let local = cwd.join(".codex/config.toml");

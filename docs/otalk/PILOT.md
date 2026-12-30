@@ -170,7 +170,7 @@ reopens the calculator. If you already have a demo profile, skip
 `demo` for that app and use `open` directly.
 
 * **Departures** shows times in bold. The 06:25 train has a five-minute
-  delay and the 06:40 train is cancelled. Sort by destination or search
+  delay and the 06:40 train is canceled. Sort by destination or search
   for a train. Its status and selection follow it.
 * **Mixer** shows the left and right levels as you move the sliders.
   Set all three channels to full volume to see the peak colors. Switch
@@ -1196,7 +1196,7 @@ windows of this app and use the exact `acknowledge-start APP SERIAL`
 arguments from `after_checking`. This clears the receipt. It cannot
 undo the action.
 
-`disable APP` stops new launches. `plan-removal APP` lists dependants
+`disable APP` stops new launches. `plan-removal APP` lists dependents
 and exports. Close all windows of the app before running `remove APP`.
 It unregisters the app and clears its remembered permissions. Reinstall
 the same package to recover its source history and data.

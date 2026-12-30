@@ -941,7 +941,7 @@ impl Glances {
             };
             return olo_kit::glance::inbox_height_for(has_card_or_receipt, *preview, w.size);
         }
-        olo_kit::glance::height(gl, w.size)
+        olo_kit::glance::height_in(gl, w.size, crate::WIDTH - 2.0 * crate::TRAY_TEXT)
     }
 
     /// Its tip in words.

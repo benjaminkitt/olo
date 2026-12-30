@@ -616,9 +616,9 @@ fn a_form_at_the_bottom_stays_there_when_a_second_row_fits() {
         on(w, move |_, cx| cx.headless_wheel(at, olo_kit::point(px(0.), px(48.)))).recv_timeout(lint::DRAWN_GUARD).unwrap();
     }
     let last = lint::drawn(w, |cx| olo_kit::agent::tree(cx).nodes);
-    assert_eq!(part(&last, "ScrollBar", "Scroll Bar").value.as_deref(), Some("1.00"));
+    assert_eq!(part(&last, "ScrollBar", olo_kit::words::tr("Scroll Bar")).value.as_deref(), Some("1.00"));
     let wide = room(w, 840, 470, 1.);
-    assert_eq!(part(&wide, "ScrollBar", "Scroll Bar").value.as_deref(), Some("1.00"));
+    assert_eq!(part(&wide, "ScrollBar", olo_kit::words::tr("Scroll Bar")).value.as_deref(), Some("1.00"));
     near(named(&wide, "Channels").y, named(&wide, "Effects level").y, "channel at the new end");
     w.close();
 }
@@ -640,7 +640,7 @@ fn restoring_a_short_form_keeps_its_last_row_in_view() {
         on(w, move |_, cx| cx.headless_wheel(at, olo_kit::point(px(0.), px(48.)))).recv_timeout(lint::DRAWN_GUARD).unwrap();
     }
     let last = lint::drawn(w, |cx| olo_kit::agent::tree(cx).nodes);
-    assert_eq!(part(&last, "ScrollBar", "Scroll Bar").value.as_deref(), Some("1.00"));
+    assert_eq!(part(&last, "ScrollBar", olo_kit::words::tr("Scroll Bar")).value.as_deref(), Some("1.00"));
     let saved = on(w, |w, cx| w.save_state(cx)).unwrap();
     let offset = on(w, |w, _| w.controls.offsets()["channels"].1);
     w.close();
@@ -651,7 +651,7 @@ fn restoring_a_short_form_keeps_its_last_row_in_view() {
     wait(w);
     let nodes = room(w, 330, 470, 1.);
     near(on(w, |w, _| w.controls.offsets()["channels"].1), offset, "restored last row");
-    assert_eq!(part(&nodes, "ScrollBar", "Scroll Bar").value.as_deref(), Some("1.00"));
+    assert_eq!(part(&nodes, "ScrollBar", olo_kit::words::tr("Scroll Bar")).value.as_deref(), Some("1.00"));
     w.close();
 }
 

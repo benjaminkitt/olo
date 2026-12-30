@@ -375,6 +375,27 @@ pub fn render_server_panel<V: crate::Holds>(
     )
 }
 
+/// Confirmations and failures use the same translated action title.
+pub fn action_title(action: &Action) -> String {
+    action_name(action, false)
+}
+
+/// A setting has a translated name of its own. Keep account names
+/// intact even if they happen to be words in the catalog.
+fn action_name(action: &Action, working: bool) -> String {
+    use olo_kit::words::{of_said, tr};
+    match (action, working) {
+        (Action::Remove(name), false) => olo_kit::tr!("Remove {}", name),
+        (Action::Remove(name), true) => olo_kit::tr!("Removing {}", name),
+        (Action::Tune(kinds), false) if kinds.len() == 1 => olo_kit::tr!("Apply “{}”", tr(kinds[0].title())),
+        (Action::Tune(kinds), true) if kinds.len() == 1 => olo_kit::tr!("Applying “{}”", tr(kinds[0].title())),
+        (Action::Untune(kind), false) => olo_kit::tr!("Put back “{}”", tr(kind.title())),
+        (Action::Untune(kind), true) => olo_kit::tr!("Putting back “{}”", tr(kind.title())),
+        (_, false) => of_said(&action.title()),
+        (_, true) => of_said(&action.doing()),
+    }
+}
+
 /// What the window shows at a stage that isn't its pages: a host being
 /// looked at, a key to choose for root, a question before a change, the
 /// change under way, and what didn't go; each an alert's icon, what it
@@ -538,7 +559,7 @@ pub fn render_stage(
                     Err(reason) => {
                         return Some(wrap(
                             "warning",
-                            vec![alert_title(olo_kit::words::tr("Rex update unavailable").to_string()).into_element(), gap(m::SPACING), body(olo_kit::words::of(reason).to_string())],
+                            vec![alert_title(olo_kit::words::tr("Rex update unavailable").to_string()).into_element(), gap(m::SPACING), body(olo_kit::words::of_said(&reason))],
                             button_row().child(button("Back", ServerDo::Back).default(true)),
                         ));
                     }
@@ -546,7 +567,7 @@ pub fn render_stage(
             } else if let Action::Allow(person) = action {
                 olo_kit::tr!("Sessions run as {}, with that account’s files and permissions. Rex keeps any existing default account.", person.name)
             } else {
-                action.what_on(server, Some(&managed.name))
+                action.what_on_with(server, Some(&managed.name), olo_kit::words::of_said)
             };
             let warning = action.warning(server);
             let costly = warning.is_some();
@@ -575,15 +596,15 @@ pub fn render_stage(
                         .child(StringView::new(olo_kit::words::tr("To restart:").to_owned()).height(m::LABEL_ROW))
                         .child(StringView::new(cmd.to_owned()).mono(true).size(parts::COMMAND_SIZE).height(m::LABEL_ROW).beside(style::PLAIN_SIZE))
                         .into_element();
-                    said.extend([gap(m::TIGHT), body(olo_kit::words::of(prose.to_owned()).to_string()), gap(m::TIGHT), restart_line]);
+                    said.extend([gap(m::TIGHT), body(prose.to_owned()), gap(m::TIGHT), restart_line]);
                 } else if matches!(action, Action::Tune(_) | Action::Untune(_)) {
                     // (A change of settings: its title and its cost in the
                     // primary ink, how it goes in the quieter words under
                     // them, so the table reads next: five lines of primary
                     // were a wall, Opus's look of Wave 2A.)
-                    said.extend([gap(m::TIGHT), small(olo_kit::words::of_said(&what)).into_element()]);
+                    said.extend([gap(m::TIGHT), small(what).into_element()]);
                 } else {
-                    said.extend([gap(m::TIGHT), body(olo_kit::words::of_said(&what))]);
+                    said.extend([gap(m::TIGHT), body(what)]);
                 }
             }
             // Who, where somebody is to be chosen: the alert's title,
@@ -610,8 +631,10 @@ pub fn render_stage(
             if let Some(extra) = extra.take() {
                 said.extend([gap(m::SPACING), extra]);
             }
-            let shown = action.shown(server);
-            let shown = if matches!(action, Action::Remove(_)) { olo_kit::words::of_said(&shown) } else { shown };
+            let shown = match action {
+                Action::Remove(name) => olo_kit::tr!("“{}” is removed from “accounts” and “defaults”.", name),
+                _ => action.shown(server),
+            };
             // (A change of limits is shown as what changes, not as the
             // script that does it, which is a page long.)
             let limits = matches!(action, Action::Tune(_) | Action::Untune(_));
@@ -645,7 +668,7 @@ pub fn render_stage(
             wrap(if costly { "warning" } else { "info" }, said, button_row().child(button("Cancel", ServerDo::Back).default(safe)).child(button(action.verb(), ServerDo::Go).default(!safe)))
         }
         Stage::Working { action, said } => waiting(
-            olo_kit::tr!("{} on {}…", action_progress(action), managed.name).into(),
+            olo_kit::tr!("{} on {}…", action_name(action, true), managed.name).into(),
             match action {
                 Action::Update | Action::ChangeChannel(_) => olo_kit::tr!("Updating Rex as {}", confirm_actor(action, server, managed)),
                 Action::Start(_) | Action::Stop(_) | Action::Restart(_) => olo_kit::tr!("Running systemctl as {}", managed.root()),
@@ -654,7 +677,7 @@ pub fn render_stage(
                 Action::Tune(_) | Action::Untune(_) => olo_kit::tr!("Changing the machine’s settings as {}", confirm_actor(action, server, managed)),
             }
             .into(),
-            Some(if action.is_update() { olo_kit::words::of(said.clone()).to_string() } else { said.clone() }),
+            Some(if action.is_update() && said == olo_rex_client::manage::upgrade::CHECKING { olo_kit::words::tr(olo_rex_client::manage::upgrade::CHECKING).to_string() } else { said.clone() }),
             if action.is_update() && said == olo_rex_client::manage::upgrade::CHECKING {
                 olo_kit::words::tr("You can cancel before installation starts.").to_string()
             } else {
@@ -675,21 +698,6 @@ pub fn render_stage(
         }
         _ => return None,
     })
-}
-
-/// The same action appears in the confirmation and in any failure.
-pub fn action_title(action: &Action) -> String {
-    match action {
-        Action::Remove(name) => olo_kit::tr!("Remove {}", name),
-        _ => olo_kit::words::of_said(&action.title()),
-    }
-}
-
-fn action_progress(action: &Action) -> String {
-    match action {
-        Action::Remove(name) => olo_kit::tr!("Removing {}", name),
-        _ => olo_kit::words::of_said(&action.doing()),
-    }
 }
 
 /// Who writes the settings on the host for `action`: the connected account

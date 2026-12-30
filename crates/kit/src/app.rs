@@ -992,7 +992,12 @@ impl Frame {
             })
             // A chord's menus said as it comes, before anything in the
             // window has it (`menu::chord_coming`).
-            .capture_key_down(crate::menu::chord_coming)
+            .capture_key_down(|e, cx| {
+                if !e.is_held {
+                    crate::tip::key_down(cx);
+                }
+                crate::menu::chord_coming(e, cx);
+            })
             // The menu bar's keys, when nothing in the window took them
             // (a text field's ⌘C is its own).
             .on_key_down(|e, cx| {

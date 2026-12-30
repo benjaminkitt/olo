@@ -244,6 +244,9 @@ impl Pane {
         }
         self.require("drop")?;
         self.permit.begin()?;
+        if self.is_terminal() {
+            self.before_input();
+        }
         let answer = self.call("drop", Some(args)).await?;
         if !answer.is_object() && !answer.is_null() {
             return Err("The destination returned an invalid drop response.".into());
@@ -290,6 +293,9 @@ impl Pane {
                 self.input_program().await?;
             }
             self.check()?;
+            if self.is_terminal() {
+                self.before_input();
+            }
             target.finish_write().await.map_err(message)?;
             target.finish_transfer().await.map_err(message)?;
         }

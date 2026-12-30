@@ -860,7 +860,7 @@ pub struct Waited {
 
 /// What the demo says when asked to sign in: its accounts are made up, and
 /// nothing of the person's (their keyring, Terminal) is touched.
-const DEMO_SIGN_IN: &str = "The demo’s accounts are made up: nothing is signed in.";
+const DEMO_SIGN_IN: &str = "You can’t sign in with the sample accounts in this preview.";
 
 /// What a pool's window is told by whoever acts for it: what its footer
 /// says, the clients' switches, and how the pool's service stands.
@@ -899,7 +899,11 @@ impl Told {
     /// What the footer says of a sign-in that couldn't be taken in, and
     /// its whole for the alert, numbered on from the last.
     pub fn failed(&mut self, whole: String) {
-        self.note = Some((failed_short(&whole), true).into());
+        self.failed_shown(failed_short(&whole), olo_kit::words::of_said(&whole));
+    }
+
+    pub(crate) fn failed_shown(&mut self, short: String, whole: String) {
+        self.note = Some((short, true).into());
         let n = self.import_failed.as_ref().map_or(1, |(n, _)| n + 1);
         self.import_failed = Some((n, whole));
     }
@@ -915,20 +919,20 @@ impl Told {
 /// What the footer says of a sign-in that couldn't be taken in, short
 /// enough never to be cut beside the buttons (its whole in a stop alert:
 /// `Told::import_failed`).
-fn failed_short(why: &str) -> String {
+pub(crate) fn failed_short(why: &str) -> String {
     let low = why.to_ascii_lowercase();
     if low.contains("keyring") && (low.contains("locked") || low.contains("shut")) {
-        "Keyring locked — nothing imported.".into()
+        olo_kit::words::tr("The keyring is locked. Nothing was imported.").into()
     } else if low.contains("api key") {
-        "An API key, not a subscription — nothing imported.".into()
+        olo_kit::words::tr("An API key can’t be imported as a subscription.").into()
     } else if low.contains("declined") {
-        "The sign-in was declined — nothing imported.".into()
+        olo_kit::words::tr("The sign-in was declined. Nothing was imported.").into()
     } else if low.contains("timed out") {
-        "The sign-in timed out — nothing imported.".into()
+        olo_kit::words::tr("The sign-in timed out. Nothing was imported.").into()
     } else if low.contains("ended in terminal") {
-        "The sign-in ended — nothing imported.".into()
+        olo_kit::words::tr("The sign-in ended. Nothing was imported.").into()
     } else {
-        "The sign-in couldn’t be imported.".into()
+        olo_kit::words::tr("The sign-in couldn’t be imported.").into()
     }
 }
 
@@ -1449,7 +1453,7 @@ impl Hub {
     fn import_local(&mut self, p: Provider, target: Option<String>) {
         // (The demo touches nothing of the person's: no keyring asked.)
         if demo_enabled() {
-            return self.set_note(Some((DEMO_SIGN_IN.to_owned(), false).into()));
+            return self.set_note(Some((olo_kit::words::tr(DEMO_SIGN_IN).to_owned(), false).into()));
         }
         // (Its number as it's asked: one begun after, for its account, is
         // the one taken, whichever is read first; Astra's review, #31. None
@@ -1473,7 +1477,7 @@ impl Hub {
     fn sign_in_separately(&mut self, p: Provider, target: Option<String>) {
         // (The demo touches nothing of the person's: no page opened.)
         if demo_enabled() {
-            return self.set_note(Some((DEMO_SIGN_IN.to_owned(), false).into()));
+            return self.set_note(Some((olo_kit::words::tr(DEMO_SIGN_IN).to_owned(), false).into()));
         }
         if let Some(w) = self.waiting.take() {
             w.cancel.cancel();
@@ -1700,6 +1704,7 @@ impl Hub {
     /// one goes through again (Astra's review, 2026-11-28: it was the
     /// gateway's error, "Gateway Stopped", and stayed).
     fn said_save(&mut self, error: Option<String>) {
+        let error = error.map(|why| olo_kit::words::of_said(&why));
         if error == self.save_said {
             return;
         }
@@ -2001,7 +2006,7 @@ impl Hub {
                 self.set_note(Some(
                     match r {
                         Ok(()) => (client_switched(prov, on, restarted), false),
-                        Err(e) => (e, true),
+                        Err(e) => (olo_kit::words::of_said(&e), true),
                     }
                     .into(),
                 ));
@@ -2011,7 +2016,7 @@ impl Hub {
                 self.set_note(Some(
                     match r {
                         Ok(m) => (m, false),
-                        Err(e) => (e, true),
+                        Err(e) => (olo_kit::words::of_said(&e), true),
                     }
                     .into(),
                 ));
@@ -2058,10 +2063,9 @@ impl Hub {
                     let_go(&self.open, read);
                 } else if let Err(e) = &read.found {
                     // (Short in the footer, whole in its alert, once.)
-                    let e = e.clone();
-                    self.set_note(Some((failed_short(&e), true).into()));
+                    self.set_note(Some((failed_short(e), true).into()));
                     let n = self.import_failed.as_ref().map_or(1, |(n, _)| n + 1);
-                    self.import_failed = Some((n, e));
+                    self.import_failed = Some((n, olo_kit::words::of_said(e)));
                 } else {
                     // (In play, read, until it's in the vault: `Open::read`.)
                     self.take_in(read);
@@ -2089,7 +2093,8 @@ impl Hub {
                                     // to be kept until it is. (Chosen once:
                                     // each try that fails again leaves the
                                     // list where the person has it.)
-                                    let why = e.trim_end_matches('.');
+                                    let shown = olo_kit::words::of_said(e);
+                                    let why = shown.trim_end_matches(['.', '。', '।']);
                                     self.set_note(Some((olo_kit::tr!("Token Manager couldn’t save {} ({}). It will try again in 30 seconds.", k.name, why), true).into()));
                                     if self.joined.as_ref().is_none_or(|(id, _)| *id != k.id) {
                                         let n = self.joined.as_ref().map_or(1, |(_, n)| n + 1);
@@ -2142,7 +2147,7 @@ impl Hub {
                 self.restarting_codex = false;
                 self.codex_note = Some(match r {
                     Ok(pid) => (olo_kit::tr!("Restarted Codex service (pid {}).", pid).to_string(), false),
-                    Err(e) => (e, true),
+                    Err(e) => (olo_kit::words::of_said(&e), true),
                 });
             }
             Msg::WaitEnded(token) => {
@@ -2176,7 +2181,7 @@ impl Hub {
 
 /// A host's service as the demo shows it, for pictures of what only a
 /// host's window says (`OLO_POOL_DEMO_SERVICE=stopped|none|outdated|
-/// unreachable|update|installing`, with `OLO_POOL_DEMO_HOST`).
+/// unreachable|update|logout|installing`, with `OLO_POOL_DEMO_HOST`).
 fn demo_service() -> Option<Service> {
     if !demo_enabled() {
         return None;
@@ -2189,6 +2194,7 @@ fn demo_service() -> Option<Service> {
         "outdated" => Service { stands: Stands::Outdated, ..running },
         "unreachable" => Service { stands: Stands::Unreachable, detail: Some("ssh: connect to host build port 22: Connection timed out".into()), ..Service::default() },
         "update" => Service { update: true, ..running },
+        "logout" => Service { detail: Some(crate::remote::logout_notice("sam")), ..running },
         "installing" => Service { stands: Stands::NotInstalled, doing: Some(olo_kit::words::tr("Installing…").to_string()), ..Service::default() },
         _ => return None,
     })
@@ -5309,7 +5315,8 @@ impl PoolWindow {
             state_row = state_row.child(StringView::new("·").color(sec).height(DETAIL_ROW)).child(div().flex_1().min_w_0().child(StringView::new(brief).color(sec).cut(true).height(DETAIL_ROW)));
         }
         let mut stands_block = div().w_full().flex().flex_col().gap(px(2.0)).child(state_row);
-        if let Some(detail) = detail {
+        let logout = service.detail.as_ref().filter(|_| runs && service.doing.is_none() && pool.error.is_none());
+        for detail in logout.cloned().into_iter().chain(detail) {
             stands_block = stands_block.child(div().w_full().max_w(px(MEASURE)).pl(px(INDENT)).child(StringView::new(detail).size(style::SMALL_SIZE).color(sec).wrap(true)));
         }
         let heading = match &self.of.host {
@@ -5351,7 +5358,7 @@ impl PoolWindow {
             let claude_count = match (running.is_some(), claude_procs.len()) {
                 (false, _) => String::new(),
                 (true, 0) => olo_kit::words::tr("Idle").to_string(),
-                (true, n) => olo_kit::tr!("{} running", n).to_string(),
+                (true, n) => olo_kit::words::count(n as u64, "1 running", "{n} running"),
             };
             let codex_count = match daemon {
                 None if running.is_none() => String::new(),
@@ -5361,7 +5368,7 @@ impl PoolWindow {
                 // look, 2026-11-28, #8.)
                 Some(d) => match d.connections.pool + d.connections.direct {
                     0 => olo_kit::words::tr("No sessions").to_string(),
-                    n => olo_kit::tr!("{} running", n).to_string(),
+                    n => olo_kit::words::count(n as u64, "1 running", "{n} running"),
                 },
             };
             let row = |check: CheckBox, said: String, ink: Hsla| {
@@ -5468,7 +5475,7 @@ impl PoolWindow {
         }
         let count = match (running.is_some(), sessions.len()) {
             (false, _) | (true, 0) => String::new(),
-            (true, n) => olo_kit::tr!("{} running", n).to_string(),
+            (true, n) => olo_kit::words::count(n as u64, "1 running", "{n} running"),
         };
         let mut list = div().w_full().flex().flex_col();
         if sessions.is_empty() {
@@ -6919,6 +6926,26 @@ mod tests {
         assert_eq!(plain.name_len, 0);
     }
 
+    #[test]
+    fn the_service_tab_counts_each_running_client_and_the_sessions_in_german() {
+        crate::test_language::in_language("de", || {
+            let _lint = olo_kit::lint::Lint::new();
+            let shared = Shared::new(olo_token_pool::store::Saved::default(), None, olo_token_pool::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
+            let window = olo_kit::open_window(WindowOptions::new("Token Manager", 780., 720.), move |cx| {
+                let of = Of { host: Some("Studio".into()), act: Rc::new(|_| {}) };
+                let told = Told { clients: Some([true, true]), service: Service { stands: Stands::Running, ..Default::default() }, ..Default::default() };
+                let mut view = PoolWindow::new(shared, of, told, Tab::Service, cx);
+                let mut running = demo_data().running;
+                running.daemon.as_mut().unwrap().connections.pool = 1;
+                view.message(WinMsg::FoundRunning(Box::new(running)), cx);
+                view
+            });
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            window.close();
+            assert_eq!(lines.iter().filter(|(text, _, _)| text == "1 läuft").count(), 3, "{lines:?}");
+        });
+    }
+
     /// The footer's notes come from the catalogue: a sign-in's with the
     /// account's name kept in place, and a client's switch as one sentence
     /// of the language (they were English in every language; the code
@@ -6929,6 +6956,65 @@ mod tests {
             let n = Note::signed_in("Pat", false, false);
             assert_eq!((n.text.as_str(), n.name_at, n.name_len), ("Pat ist Token Manager beigetreten.", 0, 3));
             assert_eq!(client_switched(Provider::Codex, true, Some(true)), "Codex nutzt jetzt den Token Manager (Dienst neu gestartet).");
+        });
+    }
+
+    #[test]
+    fn a_missing_sign_in_account_is_explained_in_the_windows_language() {
+        use olo_token_pool::{
+            host::{Ask, answer},
+            model::Credential,
+        };
+        in_every_language(|language| {
+            let (proxy, _messages) = listening();
+            let mut hub = a_hub(proxy);
+            let target = Some("gone".to_owned());
+            let op = hub.ops.lock().unwrap().begin(target.as_deref());
+            let account = Account::new("candidate".into(), "Work".into(), Provider::Codex);
+            let credential = Credential { access: "unused".into(), refresh: None, expires_at: None, account_id: None };
+            let why = hub.shared.take_sign_in(target.as_deref(), account, credential, SignedInAs::default(), |_| true).unwrap_err();
+            assert_eq!(why, "That account left Token Manager while its sign-in was read.");
+            hub.handle(Box::new(Msg::Taken(Taken { op, target, outcome: Err(why.clone()) })));
+            let note = hub.note.as_ref().unwrap();
+            assert!(note.error);
+            assert_eq!(note.text == why, language == "en", "local sign-in in {language}");
+
+            let response = answer(&hub.shared, Ask::SignIn { id: "gone".into() });
+            let why = response["error"].as_str().unwrap();
+            assert_eq!(why, "That account isn’t in Token Manager any more.");
+            let mut told = Told::default();
+            told.failed(why.to_owned());
+            assert_eq!(told.import_failed.unwrap().1 == why, language == "en", "host sign-in alert in {language}");
+            assert_eq!(told.note.unwrap().text == "The sign-in couldn’t be imported.", language == "en", "sign-in summary in {language}");
+        });
+    }
+
+    #[test]
+    fn claim_failures_use_the_windows_language_and_keep_host_names_and_diagnostics() {
+        in_every_language(|language| {
+            let (proxy, _messages) = listening();
+            let mut hub = a_hub(proxy);
+            let mut account = Account::new("id".into(), "Work".into(), Provider::Claude);
+            let keeper = "Open / Work 02";
+            account.kept_on = Some(keeper.into());
+            hub.shared.pool.lock().unwrap().saved.accounts = vec![account];
+            let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            let why = rt.block_on(hub.shared.redeem("id")).unwrap_err();
+            assert_eq!(why, format!("Its sign-in is kept on {keeper}’s Token Manager, which claims its resets."));
+            hub.handle(Box::new(Msg::Done(Err(why.clone()))));
+            let note = &hub.note.as_ref().unwrap().text;
+            assert_eq!(note == &why, language == "en", "claim in {language}");
+            assert!(note.contains(keeper), "{language}: {note}");
+            let diagnostic = "HTTP 503 (X-test-id 2345)";
+            hub.handle(Box::new(Msg::Done(Err(diagnostic.to_owned()))));
+            assert_eq!(hub.note.as_ref().unwrap().text, diagnostic);
+            let refused = olo_token_pool::ownership::Hold::Managed.message("Codex");
+            hub.handle(Box::new(Msg::CodexRestarted(Err(refused.clone()))));
+            let (notice, failed) = hub.codex_note.as_ref().unwrap();
+            assert!(*failed && notice.contains("Codex"));
+            assert_eq!(notice == &refused, language == "en", "restart in {language}");
+            hub.handle(Box::new(Msg::CodexRestarted(Err(diagnostic.to_owned()))));
+            assert_eq!(hub.codex_note.as_ref().unwrap().0, diagnostic);
         });
     }
 

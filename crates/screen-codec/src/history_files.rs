@@ -82,6 +82,60 @@ pub fn lock_recorder(screen: BorrowedFd<'_>) -> io::Result<OwnedFd> {
     lock_file(screen, "recorder.lock", FlockOperation::NonBlockingLockExclusive)
 }
 
+/// What must still belong to the stopped screen after its recorder
+/// finishes. The recorder can add frames while holding its lock.
+#[derive(PartialEq, Eq)]
+pub struct StoppedHistory {
+    directory: FileIdentity,
+    settings: Option<ActionStamp>,
+    actions: Option<ActionStamp>,
+    generation: Option<ActionStamp>,
+    recorder: Option<ActionStamp>,
+}
+
+impl StoppedHistory {
+    fn read(screen: BorrowedFd<'_>) -> io::Result<Self> {
+        Ok(Self {
+            directory: file_identity(screen)?,
+            settings: file_stamp(screen, "screen.json")?,
+            actions: action_stamp(screen)?,
+            generation: file_stamp(screen, GENERATION)?,
+            recorder: file_stamp(screen, "recorder.lock")?,
+        })
+    }
+
+    pub fn unchanged(&self, current: BorrowedFd<'_>) -> io::Result<bool> {
+        Ok(*self == Self::read(current)?)
+    }
+}
+
+/// Stop can return while the recorder is closing its last segment.
+/// Only on contention, release the lifecycle locks and give it up to
+/// two seconds. The caller must then take the lifecycle locks again
+/// and check both the session and the history at its current name.
+pub fn lock_stopped_recorder(screen: BorrowedFd<'_>, deadline: Instant, release: impl FnOnce()) -> io::Result<(OwnedFd, Option<StoppedHistory>)> {
+    match lock_recorder(screen) {
+        Ok(lock) => return Ok((lock, None)),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+        Err(error) => return Err(error),
+    }
+    let file = open_lock_file(screen, "recorder.lock")?;
+    let before = StoppedHistory::read(screen)?;
+    release();
+    let until = deadline.min(Instant::now() + Duration::from_secs(2));
+    let mut delay = Duration::from_millis(2);
+    loop {
+        match fs::flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok((file, Some(before))),
+            Err(Errno::AGAIN) if Instant::now() < until => {
+                std::thread::sleep(delay.min(until.saturating_duration_since(Instant::now())));
+                delay = (delay * 2).min(Duration::from_millis(32));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 /// Serialize appends and replacements of the action log across processes.
 /// The stable lock file survives replacement of actions.jsonl.
 pub fn lock_actions(screen: BorrowedFd<'_>, wait: bool) -> io::Result<OwnedFd> {
@@ -559,14 +613,18 @@ pub fn queue_action(root: PathBuf, name: String, line: String) -> io::Result<Act
 }
 
 pub fn action_stamp(screen: BorrowedFd<'_>) -> io::Result<Option<ActionStamp>> {
-    let file = match fs::openat(screen, ACTIONS, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty()) {
+    file_stamp(screen, ACTIONS)
+}
+
+fn file_stamp(screen: BorrowedFd<'_>, name: &str) -> io::Result<Option<ActionStamp>> {
+    let file = match fs::openat(screen, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty()) {
         Ok(file) => File::from(file),
         Err(Errno::NOENT) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let meta = file.metadata()?;
     if !meta.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "actions.jsonl is not a regular file"));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{name} is not a regular file")));
     }
     Ok(Some((meta.dev(), meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec())))
 }

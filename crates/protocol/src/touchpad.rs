@@ -115,7 +115,7 @@ pub const PROFILES: &[(&str, &str, &str)] = &[
     ("macbook", "MacBook", "Palm-proof clicks, hovering fingers ignored, Mac-like scrolling"),
     ("magic-trackpad", "Magic Trackpad", "Mac-like scrolling and momentum, libinput's palm rejection"),
     ("thinkpad", "ThinkPad", "Palms stay palms (the touchpad's own word, kept until they lift), Olo's palm model for this touchpad"),
-    ("standard", "Standard", "libinput's own behaviour, as on most Linux desktops"),
+    ("standard", "Standard", "libinput's own behavior, as on most Linux desktops"),
     ("custom", "Custom", "Your own tuning"),
 ];
 

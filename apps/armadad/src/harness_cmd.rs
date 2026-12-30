@@ -78,7 +78,7 @@ fn run_command(args: &[String], json: bool) -> Result<i32, (i32, String)> {
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer).map_err(|e| (1, e.to_string()))?;
         if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-            eprintln!("Cancelled");
+            eprintln!("Canceled");
             return Ok(0);
         }
     }

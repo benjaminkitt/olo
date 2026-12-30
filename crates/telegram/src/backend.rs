@@ -100,6 +100,7 @@ pub enum Cmd {
     SaveFile {
         chat: ChatId,
         id: MsgId,
+        attachment: Option<AttachmentId>,
         to: PathBuf,
     },
     /// Chats, people and messages matching `query`.
@@ -145,9 +146,9 @@ pub enum Pic {
     Avatar(ChatId),
     /// A message's picture (a photo's, a video's first frame, a
     /// sticker), as large as a bubble shows it.
-    Thumb(ChatId, MsgId),
+    Thumb(ChatId, MsgId, Option<AttachmentId>),
     /// A message's whole file.
-    File(ChatId, MsgId),
+    File(ChatId, MsgId, Option<AttachmentId>),
 }
 
 /// How the connection is.
@@ -183,6 +184,17 @@ pub enum Event {
     Chat(Chat),
     ChatGone(ChatId),
     Folders(Vec<Folder>),
+    /// Last run's page, while the latest page is still on its way.
+    CachedMessages {
+        chat: ChatId,
+        msgs: Vec<Message>,
+    },
+    /// This read ended without a replacement page.
+    HistoryEnded {
+        chat: ChatId,
+        topic: Option<MsgId>,
+        older: bool,
+    },
     /// A page of messages, newest last; `more`: older ones are left.
     /// `before` is the page asked for (None: the latest).
     Messages {
@@ -205,6 +217,10 @@ pub enum Event {
     Sent {
         local: u64,
         msg: Message,
+    },
+    /// A simultaneous update already delivered or removed the sent message.
+    SendConfirmed {
+        local: u64,
     },
     SendFailed {
         local: u64,
@@ -299,12 +315,71 @@ impl Backend {
     /// there's none). Events go to `sink`, on the backend's threads.
     pub fn start(sink: impl Fn(Event) + Send + Sync + 'static) -> Backend {
         let (to, from) = tokio::sync::mpsc::unbounded_channel();
-        let sink: Sink = Arc::new(sink);
+        // A page, a download and the connection status can arrive on
+        // different threads. Sign-out ends this login's event stream.
+        let subscriber = olo_sync::Mutex::new(Some(sink));
+        let sink: Sink = Arc::new(move |event| {
+            let mut subscriber = subscriber.lock().unwrap();
+            if let Some(send) = subscriber.as_ref() {
+                let last = matches!(event, Event::Status(Status::SignedOut));
+                send(event);
+                if last {
+                    subscriber.take();
+                }
+            }
+        });
         if std::env::var_os("OLO_TELEGRAM_DEMO").is_some() {
             crate::demo::spawn(from, sink);
         } else {
             crate::net::spawn(from, sink);
         }
         Backend { to }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signing_out_ends_one_backends_events_but_a_reconnect_gets_its_own_chats() {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+
+        crate::account::in_private_account(|_| {
+            assert_eq!(std::env::var("OLO_TELEGRAM_DEMO").as_deref(), Ok("1"));
+            let run = |sign_out: bool| {
+                let (tx, rx) = mpsc::channel();
+                let backend = Backend::start(move |e| tx.send(e).unwrap());
+                backend.send(Cmd::Chats);
+                if sign_out {
+                    backend.send(Cmd::SignOut);
+                    // A last page is in flight when Telegram confirms sign-out.
+                    backend.send(Cmd::Chats);
+                }
+                drop(backend);
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let mut online = false;
+                let mut saw_chats = false;
+                let mut ended = false;
+                loop {
+                    match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                        Ok(_) if ended => panic!("the signed-out backend delivered another event"),
+                        Ok(Event::Status(Status::Online)) => online = true,
+                        Ok(Event::Chats { chats, .. }) => saw_chats |= !chats.is_empty(),
+                        Ok(Event::Status(Status::SignedOut)) => ended = true,
+                        Ok(_) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => panic!("the demo backend did not finish"),
+                    }
+                }
+                assert!(online && saw_chats);
+                assert_eq!(ended, sign_out);
+            };
+            run(true);
+            run(false);
+        });
     }
 }

@@ -1845,7 +1845,7 @@ fn kept_chord(chord: Chord) -> Option<&'static str> {
     if MODIFIER_KEYS.contains(&chord.key) {
         return Some("A modifier key alone can't start a command.");
     } else if chord.key == ESCAPE {
-        return Some("Escape is kept for cancelling.");
+        return Some("Escape is kept for canceling.");
     }
     Reserved::of(chord).map(|kept| match kept {
         Reserved::Rescue => "These keys are kept for Olo Rescue.",

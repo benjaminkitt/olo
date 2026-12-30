@@ -180,7 +180,7 @@ impl Refused {
             Refused::NoDisplay => "No display shows Camera's window, so nobody would see the camera come on or the countdown.",
             Refused::ScreenOff => "The screen is locked or asleep, so nobody would see the countdown.",
             Refused::OutOfSight => "Camera's window is out of sight, so nobody would see the countdown.",
-            Refused::Cancelled => "The countdown was cancelled in Camera's window.",
+            Refused::Cancelled => "The countdown was canceled in Camera's window.",
             Refused::Declined => "The capture wasn't confirmed in Camera's window.",
             Refused::Closed => "Camera's window was closed before the capture.",
             Refused::NoCamera => "The camera didn't start within 15 seconds.",
@@ -924,8 +924,8 @@ impl Camera {
         if why.out_of_sight() {
             self.note = Some(
                 match mode {
-                    Mode::Photo => tr!("Another program’s photo was cancelled because Camera’s window was out of sight."),
-                    Mode::Video => tr!("Another program’s video was cancelled because Camera’s window was out of sight."),
+                    Mode::Photo => tr!("Another program’s photo was canceled because Camera’s window was out of sight."),
+                    Mode::Video => tr!("Another program’s video was canceled because Camera’s window was out of sight."),
                 }
                 .to_string(),
             );
