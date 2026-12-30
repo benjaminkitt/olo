@@ -19693,7 +19693,11 @@ spaces when another filter changes. Four tests, each failing on main
   lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes.
+- **Proposed tests and build measurements (P3).** Compare Jato
+  0.23 test thread counts and environment hashes across workers.
+  Consider tests for a single button under a Passwords field,
+  outgoing Deskbar signals, all four edges of a Flat page icon,
+  Telegram video length and Screenshot sibling file modes.
 
 #### Features and enhancements
 
@@ -23774,9 +23778,10 @@ spaces when another filter changes. Four tests, each failing on main
   dates. Chrome translates its download notices. Phone and Weather
   translate the text they prepare for Copy. See Done for Terminal,
   Tracker, Activity Monitor, Olo Doctor and the earlier Preferences
-  and shortcut fixes. The Localization item tracks remaining GUI
-  messages. Arabic, right-to-left layout and which app names to
-  translate remain separate decisions.
+  and shortcut fixes. The December 30 catalog review covered the
+  remaining messages in that list. See Done for the Viewer controls,
+  the Rex editor and the Calendar fields. Arabic, right-to-left
+  layout and which app names to translate remain separate decisions.
   **So far** (2026-11-18; HACKING.md, "Words in the person's
   language"): the kit's layer (`olo_kit::words`: catalogs by the
   English, literals handed to widgets translated with nothing said,
@@ -31989,6 +31994,19 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Viewer's video editor in narrow and short tiles.**~~ Export and
+  Done stay visible in a vertical third. In a horizontal third the
+  timeline moves beside the video, keeping the picture on screen
+  and the playback controls clear of the menu. The full status is
+  available when a quarter tile only fits part of it.
+- ~~**Generated GUI messages and playback controls.**~~ The December 30
+  check covered the on-screen messages in the localization review.
+  All twelve translations have matching placeholders. Viewer and
+  Quick Look name playback controls in the window language. Viewer
+  translates the trim length and export result. Switching languages
+  leaves Show in Tracker pointing at the same copy. Commands, their
+  diagnostics, filenames and saved chapter titles keep their text.
 
 - ~~**Wayland windows and staged video on Linux GLES.**~~ The
   display thread owns the EGL context. The looper can replace a
