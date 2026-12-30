@@ -124,9 +124,27 @@ pub enum Msg {
     CleanedUp(Result<String, String>),
 }
 
-/// What `doing` says while the store is cleaned up or `index.db` is rewritten.
-const CLEANING_UP: &str = "Cleaning up the store…";
-const REWRITING_INDEX: &str = "Rewriting index.db…";
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Work {
+    Start,
+    Stop,
+    Restart,
+    CleanUp,
+    RewriteIndex,
+}
+
+impl Work {
+    fn label(self) -> &'static str {
+        use olo_kit::words::tr;
+        match self {
+            Self::Start => tr("Starting kache…"),
+            Self::Stop => tr("Stopping kache…"),
+            Self::Restart => tr("Restarting kache…"),
+            Self::CleanUp => tr("Cleaning up the store…"),
+            Self::RewriteIndex => tr("Rewriting index.db…"),
+        }
+    }
+}
 
 struct Kache {
     section: Section,
@@ -135,7 +153,7 @@ struct Kache {
     looking: bool,
     again: bool,
     /// What's being done (a restart, a clean-up), and the last word.
-    doing: Option<&'static str>,
+    doing: Option<Work>,
     note: Option<(String, bool)>,
     /// Each stepped setting's steps (`data::steps`) and the one chosen;
     /// each switch's state.
@@ -222,9 +240,9 @@ impl Kache {
             return;
         }
         self.doing = Some(match method {
-            "StopUnit" => "Stopping kache…",
-            "StartUnit" => "Starting kache…",
-            _ => "Restarting kache…",
+            "StopUnit" => Work::Stop,
+            "StartUnit" => Work::Start,
+            _ => Work::Restart,
         });
         cx.work(move || data::service(method), Msg::Service);
         cx.invalidate();
@@ -234,7 +252,7 @@ impl Kache {
         if self.doing.is_some() {
             return;
         }
-        self.doing = Some(CLEANING_UP);
+        self.doing = Some(Work::CleanUp);
         cx.work(data::clean_up, Msg::CleanedUp);
         cx.invalidate();
     }
@@ -243,7 +261,7 @@ impl Kache {
         if self.doing.is_some() {
             return;
         }
-        self.doing = Some(REWRITING_INDEX);
+        self.doing = Some(Work::RewriteIndex);
         cx.work(move || data::set_index_nocow(nocow), Msg::CleanedUp);
         cx.invalidate();
     }
@@ -268,13 +286,13 @@ impl Kache {
         let values = self.values();
         if data::demo() {
             self.saved_values = values;
-            self.say("Saved (made up). Restart kache for it to take them.", false);
+            self.say(olo_kit::words::tr("Saved (demo). Restart kache to use these settings."), false);
             return cx.invalidate();
         }
         match data::save_settings(&values) {
             Ok(()) => {
                 self.saved_values = values;
-                self.say("Saved. kache takes them as it starts again: Restart.", false);
+                self.say(olo_kit::words::tr("Saved settings take effect when kache restarts."), false);
             }
             Err(e) => self.say(e, true),
         }
@@ -396,7 +414,7 @@ impl Kache {
     /// What's being done, or the last word, under a section.
     fn status_line(&self) -> Option<Element> {
         let (text, failed) = match (&self.doing, &self.note) {
-            (Some(d), _) => ((*d).to_owned(), false),
+            (Some(d), _) => (d.label().to_owned(), false),
             (None, Some((t, f))) => (t.clone(), *f),
             (None, None) => return None,
         };
@@ -454,7 +472,7 @@ impl Kache {
             .gap(px(m::SPACING))
             // (Cleaning up a large store takes the daemon seconds to
             // minutes, how far unsaid: its button shows it working.)
-            .child(if self.doing == Some(CLEANING_UP) {
+            .child(if self.doing == Some(Work::CleanUp) {
                 Button::new("Clean Up Now").working(None)
             } else {
                 Button::new("Clean Up Now").enabled(!busy && snap.daemon.is_some()).on_click(cx.listener(|v: &mut Kache, _: &ClickEvent, cx| v.clean_up(cx)))
@@ -757,7 +775,7 @@ impl Kache {
         let footer = if let (2, Some(index)) = (at, btrfs) {
             let want = !index.nocow;
             let label = if index.nocow { "Restore copy-on-write" } else { "Disable copy-on-write" };
-            let action = if self.doing == Some(REWRITING_INDEX) {
+            let action = if self.doing == Some(Work::RewriteIndex) {
                 Button::new(label).working(None)
             } else {
                 Button::new(label).enabled(self.doing.is_none()).on_click(cx.listener(move |v: &mut Kache, _: &ClickEvent, cx| v.set_index_nocow(want, cx)))
@@ -938,8 +956,11 @@ impl View for Kache {
             Msg::Service(r) => {
                 self.doing = None;
                 match r {
-                    Ok(u) if u.active == "failed" => self.say("kache failed as it started: its log says why (File ▸ Open kache's Log).", true),
-                    Ok(u) => self.say(if u.running() { "kache is running." } else { "kache is stopped." }, false),
+                    Ok(u) if u.active == "failed" => {
+                        let path = olo_kit::words::menu_path(&["File", "Open kache’s Log"]);
+                        self.say(olo_kit::tr!("kache couldn’t start. Choose {} to see why.", path), true);
+                    }
+                    Ok(u) => self.say(if u.running() { olo_kit::words::tr("kache is running.") } else { olo_kit::words::tr("kache is stopped.") }, false),
                     Err(e) => self.say(e, true),
                 }
                 self.look(cx);

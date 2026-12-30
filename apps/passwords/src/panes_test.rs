@@ -9,6 +9,85 @@ use crate::test_app::{button, click, click_everywhere, drawn, everywhere, hold, 
 
 type Main = WindowHandle<view::MainView>;
 
+#[test]
+fn back_and_forward_keep_each_vaults_own_selection() {
+    let Some(_main) = start(std::thread::current().name().unwrap(), [1000, 600]) else { return };
+    let work = item("Tickets", ItemCategory::Login, vec![]);
+    let mut home = item("Maps", ItemCategory::Login, vec![]);
+    home.vault_id = "home".into();
+    hold(&[work.clone(), home.clone()]);
+    let mut a = app();
+    a.set_source(Source::Vault(work.vault_id.clone()));
+    a.set_source(Source::Vault(home.vault_id.clone()));
+    let visit = |a: &mut Passwords| (a.source.clone(), a.selected.clone());
+    a.command("back");
+    assert_eq!(visit(&mut a), (Source::Vault(work.vault_id), Some(work.id)));
+    a.command("forward");
+    assert_eq!(visit(&mut a), (Source::Vault(home.vault_id), Some(home.id)));
+}
+
+#[test]
+fn back_and_forward_follow_a_renamed_vault_without_losing_the_search() {
+    let Some(_main) = start_own(std::thread::current().name().unwrap(), [1000, 600]) else { return };
+    let work = VaultOverview { id: "local-work".into(), title: "Work".into(), ..app().vaults[0].clone() };
+    let mut login = item("Travel", ItemCategory::Login, vec![]);
+    login.vault_id = work.id.clone();
+    hold(std::slice::from_ref(&login));
+    let mut a = app();
+    a.vaults.push(work.clone());
+    a.set_source(Source::Vault(work.id.clone()));
+    a.set_search("travel".into(), true);
+    a.set_source(Source::All);
+    a.set_search(String::new(), true);
+    let saved = VaultOverview { id: "shared-work".into(), ..work.clone() };
+    let vaults = vec![a.vaults[0].clone(), saved.clone()];
+    a.apply_reply(Reply::Vaults { vaults, accounts: HashMap::new(), renamed: HashMap::from([(work.id, saved.id.clone())]) });
+    drop(a);
+    login.vault_id = saved.id.clone();
+    hold(&[login]);
+    let mut a = app();
+    a.command("back");
+    assert_eq!(a.source, Source::Vault(saved.id));
+    assert_eq!(a.search, "travel");
+    a.command("forward");
+    assert_eq!(a.source, Source::All);
+    assert_eq!(a.search, "");
+}
+
+#[test]
+fn back_and_forward_follow_a_renamed_item_when_its_old_id_is_reused() {
+    let Some(_main) = start(std::thread::current().name().unwrap(), [1000, 600]) else { return };
+    let login = |title: &str| item(title, ItemCategory::Login, vec![]);
+    let first = login("Mail");
+    let middle = login("Calendar");
+    let saved = login("Tickets");
+    let mut local = saved.clone();
+    local.id = "local-ticket".into();
+    let mut other = login("Other vault");
+    other.vault_id = "another".into();
+    other.id = local.id.clone();
+
+    // Tickets was visited under both IDs. The adjacent visits will
+    // become identical, and another visit is ahead of the cursor.
+    hold(&[saved.clone(), first.clone()]);
+    app().select(Some(first.id.clone()));
+    app().select(Some(saved.id.clone()));
+    hold(&[first.clone(), local.clone(), middle.clone()]);
+    app().select(Some(local.id.clone()));
+    app().select(Some(middle.id.clone()));
+    app().select(Some(local.id.clone()));
+    app().command("back");
+    app().apply_reply(Reply::Renamed { old: local.id.clone(), new: saved.id.clone() });
+    hold(&[middle, first, saved, other]);
+    let visits = ["back", "back", "forward", "forward", "forward"].map(|command| {
+        let mut a = app();
+        a.command(command);
+        a.selected_overviews().remove(0).title
+    });
+    assert_eq!(visits, ["Tickets", "Mail", "Tickets", "Calendar", "Tickets"]);
+    assert!(!app().can_go(1));
+}
+
 /// Typed where the keyboard is, and drawn.
 fn type_in(main: &Main, text: &'static str) {
     drawn(main, move |cx| cx.headless_text_input(TextInputEvent::Insert(text.into())));

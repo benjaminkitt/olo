@@ -576,8 +576,9 @@ pub fn commands_path() -> PathBuf {
     if std::env::var_os("OLO_APP_SERVER_SETTINGS").is_none() {
         return settings.with_file_name("commands.json");
     }
-    let stem = settings.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    settings.with_file_name(format!("{stem}.commands.json"))
+    let mut name = settings.file_stem().unwrap_or_default().to_owned();
+    name.push(".commands.json");
+    settings.with_file_name(name)
 }
 
 /// The login screen's session (`olo-session --greeter`, which says so in
@@ -1399,9 +1400,13 @@ pub(crate) fn replace_file<T, E: From<std::io::Error>>(path: &std::path::Path, m
     std::fs::create_dir_all(folder_of(path))?;
     let into = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(folder_of(path))?;
     let dir = PathBuf::from(format!("/proc/self/fd/{}", into.as_raw_fd()));
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // The destination may already use all the bytes allowed for a name.
+    let name = path.file_name().unwrap_or_default();
     for _ in 0..32 {
-        let tmp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let tmp = dir.join(format!(".olo.{}.{}.tmp", std::process::id(), TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        if tmp.file_name() == Some(name) {
+            continue;
+        }
         let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -1412,7 +1417,7 @@ pub(crate) fn replace_file<T, E: From<std::io::Error>>(path: &std::path::Path, m
             file.set_permissions(std::fs::Permissions::from_mode(mode & 0o777))?;
             file.sync_all()?;
             let held = may(&into)?;
-            std::fs::rename(&tmp, dir.join(path.file_name().unwrap_or_default()))?;
+            std::fs::rename(&tmp, dir.join(name))?;
             Ok(held)
         };
         let written = put();
@@ -6376,6 +6381,51 @@ mod settings_tests {
         });
     }
 
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_non_utf8_settings_name_keeps_its_shortcuts_apart_from_another_screens() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let path = OsStr::from_bytes(b"screens/desk-\xff.settings.json");
+        crate::test_panels::isolated_with_env("desktop::settings_tests::a_non_utf8_settings_name_keeps_its_shortcuts_apart_from_another_screens", &[("OLO_APP_SERVER_SETTINGS", path)], || {
+            let settings = config_path();
+            std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+            let other = settings.with_file_name("desk-�.settings.commands.json");
+            let theirs = r#"[{"name":"Other","command":"/bin/true","keys":["Cmd+W"]}]"#;
+            std::fs::write(&other, theirs).unwrap();
+            assert!(load_commands(&KeyboardSettings::default(), "{}", |_| None).is_empty());
+            let mine = CommandShortcut { name: "Speak".into(), command: "/bin/true".into(), keys: vec!["Cmd+Q".into()], ..Default::default() };
+            save_commands(std::slice::from_ref(&mine), None, None, &mut None, false, || true).unwrap();
+            assert_eq!(std::fs::read_to_string(other).unwrap(), theirs);
+            assert!(settings.with_file_name(OsStr::from_bytes(b"desk-\xff.settings.commands.json")).is_file());
+            let read = load_commands(&KeyboardSettings::default(), "{}", |_| None);
+            assert!(matches!(read.as_slice(), [one] if one.is(&mine)));
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_full_length_commands_filename_allows_saves_and_an_explicit_clear() {
+        use crate::test_panels::{Rig, isolated_with_env};
+        use olo_protocol::Reply;
+        let stem = "a".repeat(255 - ".commands.json".len());
+        let settings = format!("screens/{stem}.json");
+        isolated_with_env("desktop::settings_tests::a_full_length_commands_filename_allows_saves_and_an_explicit_clear", &[("OLO_APP_SERVER_SETTINGS", settings)], || {
+            std::fs::create_dir_all(config_path().parent().unwrap()).unwrap();
+            let mut rig = Rig::start();
+            let add = || vec![CommandShortcut { name: "Read".into(), command: "/bin/true".into(), keys: vec!["Cmd+F9".into()], ..Default::default() }];
+            assert_eq!(rig.replace_commands(add()), Reply::Ok);
+            assert_eq!(rig.replace_commands(Vec::new()), Reply::Ok);
+            assert!(commands_in(&std::fs::read_to_string(commands_path()).unwrap()).unwrap().is_empty());
+            assert_eq!(rig.replace_commands(add()), Reply::Ok);
+            // A broken file is not an empty list. Leave its contents and
+            // the last working command in place on a refused clear.
+            std::fs::write(commands_path(), b"[").unwrap();
+            assert!(matches!(rig.replace_commands(Vec::new()), Reply::Error { .. }));
+            assert_eq!(std::fs::read(commands_path()).unwrap(), b"[");
+            assert_eq!(rig.state.commands.len(), 1);
+        });
+    }
+
     /// A named Agent Screen's settings file has a commands file of its own
     /// beside it, never the shared `commands.json`; and a commands file
     /// that exists but can't be read is no reason to take the settings'
@@ -6414,7 +6464,7 @@ mod settings_tests {
             std::fs::create_dir_all(dir).unwrap();
             let other = dir.join("other");
             std::fs::write(&other, "unchanged").unwrap();
-            let stale = dir.join(format!(".commands.json.{}.0.tmp", std::process::id()));
+            let stale = dir.join(format!(".olo.{}.0.tmp", std::process::id()));
             symlink(&other, &stale).unwrap();
             // SAFETY: only this test runs in the child process. Its private
             // folder remains inaccessible to other users.

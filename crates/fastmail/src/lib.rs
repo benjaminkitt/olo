@@ -202,6 +202,10 @@ pub fn forget_password(address: &str) {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -211,8 +215,8 @@ mod tests {
     /// none is, its ticks added to), removed with its password.
     #[test]
     fn accounts_added_ticked_adopted_and_removed() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-fastmail-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = test_dir::new("olo-fastmail-");
+        let dir = scratch.path().join("config");
         // SAFETY: the one test in this binary reading them.
         unsafe {
             std::env::set_var("OLO_FASTMAIL_ACCOUNTS", dir.join("fastmail-accounts.json"));
@@ -238,6 +242,5 @@ mod tests {
         remove("ann@example.org").unwrap();
         assert_eq!(accounts().iter().map(|a| a.address.as_str()).collect::<Vec<_>>(), ["bob@example.net"]);
         assert_eq!(password("ann@example.org"), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

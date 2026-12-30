@@ -970,7 +970,7 @@ impl IntoElement for FilterBar {
                 cells[at].push(
                     control(SharedString::from(format!("{}-clear", self.id)), w, m::CONTROL_HEIGHT, move |g, r, s| {
                         let p = theme::palette();
-                        let ink = if s.hovered { c(p.keyboard_navigation) } else { c(p.hues.blue) };
+                        let ink = if s.hovered { c(olo_theme::readable(p.keyboard_navigation, p.panel_background, 4.5)) } else { style::link_ink(&p, p.panel_background) };
                         let words = style::label(g, r.left() + px(m::TEXT_INSET), r.center().y, style::Align::Left, clear, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
                         if s.focused {
                             crate::widgets::buttons::focus_underline(g, words, &p);

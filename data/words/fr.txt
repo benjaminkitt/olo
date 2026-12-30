@@ -13092,6 +13092,9 @@ Modèle de bruit :
 Noise model: {}
 Modèle de bruit : {}
 
+Noise suppression is unavailable. The microphone still works.
+La réduction du bruit est indisponible. Le microphone fonctionne toujours.
+
 None
 Aucun
 
@@ -14849,6 +14852,42 @@ Paumes et doigts en survol
 
 Palms caught
 Paumes repérées
+
+Home in the Disk Usage chart
+Perso
+
+The new model
+Nouveau modèle
+
+Olo’s own model
+Modèle d’Olo
+
+Size alone
+Taille seule
+
+Starting kache…
+Démarrage de kache…
+
+Stopping kache…
+Arrêt de kache…
+
+Restarting kache…
+Redémarrage de kache…
+
+Cleaning up the store…
+Nettoyage du stockage…
+
+kache couldn’t start. Choose {} to see why.
+Impossible de démarrer kache. Choisissez {} pour savoir pourquoi.
+
+kache is running.
+kache est en cours d’exécution.
+
+kache is stopped.
+kache est arrêté.
+
+Saved (demo). Restart kache to use these settings.
+Réglages enregistrés (démo). Redémarrez kache pour les appliquer.
 
 Palms while typing
 Paumes pendant la frappe
@@ -32542,6 +32581,9 @@ La réparation installe le service à un emplacement que seul l’administrateur
 
 rtkit isn't installed
 rtkit n’est pas installé
+
+Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.
+Olo Doctor installe et démarre rtkit pour qu’app_server, la session et Deskbar puissent s’exécuter avec une priorité plus élevée.
 
 The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
 Le superviseur de performances donne la priorité à app_server, à la session et à Deskbar avec rtkit. Sans ce paquet, nommé rtkit sous Fedora, Debian et Ubuntu, leur priorité reste normale.

@@ -2348,13 +2348,28 @@ fn rtkit(roots: &Roots, r: &mut Report) {
         // (Not answering, busy: nothing said this look; it said "systemd
         // couldn't be asked" and was gone at the next.)
         Err(e) => tracing::info!("doctor: systemd didn't say how rtkit is: {e}"),
-        Ok(s) if !s.loaded => r.findings.push(Finding {
-            id: "rtkit".into(),
-            severity: Severity::Advice,
-            title: en!("rtkit isn't installed").into(),
-            detail: en!("The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.").into(),
-            fix: None,
-        }),
+        Ok(s) if !s.loaded => {
+            // Arch's resolver counts an installed provider as installed.
+            let available =
+                crate::distro::of(&roots.fs) == crate::distro::System::Arch && (roots.packages)(&["rtkit"]).is_some_and(|found| found.iter().any(|(name, installed)| name == "rtkit" && !installed));
+            let detail = if available {
+                en!("Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.")
+            } else {
+                en!(
+                    "The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority."
+                )
+            };
+            let fix = available.then(|| Fix {
+                label: en!("Install the Service").into(),
+                root: true,
+                steps: vec![
+                    Step::InstallPackages { names: vec!["rtkit".into()] },
+                    Step::Unit { name: unit.into(), action: UnitAction::Reload },
+                    Step::Unit { name: unit.into(), action: UnitAction::Start },
+                ],
+            });
+            r.findings.push(Finding { id: "rtkit".into(), severity: Severity::Advice, title: en!("rtkit isn't installed").into(), detail: detail.into(), fix });
+        }
         Ok(s) if !s.active => {
             let mut steps = vec![Step::Unit { name: unit.into(), action: UnitAction::Start }];
             if !s.enabled {
@@ -6193,7 +6208,7 @@ fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     let power = |value: &str| -> Vec<Step> {
         std::iter::once(sys.join("power/control")).chain(hubs.iter().map(|h| sys.join(h).join("power/control"))).map(|path| Step::WriteSysfs { path, value: value.into() }).collect()
     };
-    if rule && xhci.power_control.as_deref() == Some("on") {
+    if rule && xhci.power_control.as_deref() == Some("on") && hubs.iter().all(|hub| read(&xhci.dir.join(hub).join("power/control")).as_deref() == Some("on")) {
         let title = "The Thunderbolt 5 ports' USB is kept awake";
         r.fine.push(Fine {
             title: title.into(),
@@ -8220,6 +8235,31 @@ mod tests {
         });
     }
 
+    #[test]
+    fn arch_offers_rtkit_only_when_the_package_is_available_and_missing() {
+        let (fs, mut roots) = machine("arch-rtkit");
+        std::fs::create_dir_all(fs.join("etc")).unwrap();
+        std::fs::write(fs.join("etc/os-release"), "ID=cachyos\nID_LIKE=arch\n").unwrap();
+        roots.units = Box::new(|_| Ok(UnitState::default()));
+        assert!(scan(&roots).find("rtkit").unwrap().fix.is_none());
+        for installed in [true, false] {
+            roots.packages = Box::new(move |names| Some(names.iter().filter(|n| **n == "rtkit").map(|n| (n.to_string(), installed)).collect()));
+            let mut report = scan(&roots);
+            fixes_this_system_makes(&mut report, &fs);
+            let fix = report.action("rtkit");
+            if installed {
+                assert!(fix.is_none());
+            } else {
+                let fix = fix.expect("the repository has rtkit");
+                assert!(fix.root);
+                let unit = |action| Step::Unit { name: "rtkit-daemon.service".into(), action };
+                assert_eq!(fix.steps, [Step::InstallPackages { names: vec!["rtkit".into()] }, unit(UnitAction::Reload), unit(UnitAction::Start)]);
+            }
+        }
+        std::fs::write(fs.join("etc/os-release"), "ID=debian\n").unwrap();
+        assert!(scan(&roots).action("rtkit").is_none());
+    }
+
     /// What Olo needs to run, missing: said with the packages, the fix
     /// installs them; nothing said where Olo isn't installed or
     /// PackageKit doesn't answer.
@@ -8773,8 +8813,15 @@ mod tests {
         let r = scan(&roots);
         let f = r.find("usb2:thunderbolt5:0000:a9:00.0").expect("awake only until the next start");
         assert!(matches!(&f.fix.as_ref().unwrap().steps[0], Step::WriteFile { content, .. } if content == THUNDERBOLT_USB_RULE));
-        // With the rule: as it should be, and a way back.
+        // An installed rule doesn't prove that both root hubs stayed awake.
         w("etc/udev/rules.d/75-olo-thunderbolt-usb.rules", THUNDERBOLT_USB_RULE);
+        w(&format!("{dev}/usb5/power/control"), "auto\n");
+        w(&format!("{dev}/usb6/power/control"), "on\n");
+        let r = scan(&roots);
+        let f = r.find("usb2:thunderbolt5:0000:a9:00.0").expect("the USB 2 root hub can still sleep");
+        assert!(f.fix.as_ref().unwrap().steps.iter().any(|s| matches!(s, Step::WriteSysfs { path, value } if path.ends_with("usb5/power/control") && value == "on")));
+        assert!(!r.fine.iter().any(|f| f.title == "The Thunderbolt 5 ports' USB is kept awake"));
+        w(&format!("{dev}/usb5/power/control"), "on\n");
         let r = scan(&roots);
         assert!(r.find("usb2:thunderbolt5:0000:a9:00.0").is_none());
         assert!(r.fine.iter().any(|f| f.title == "The Thunderbolt 5 ports' USB is kept awake"));

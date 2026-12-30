@@ -4,16 +4,17 @@
 //! (A test of its own: it holds this program's open files down, which
 //! would trouble any other test running beside it.)
 
-use std::{path::PathBuf, sync::mpsc, time::Duration};
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+use std::{sync::mpsc, time::Duration};
 
 use olo_watch::watch;
 
 #[test]
 fn a_refusal_is_not_kept() {
-    let dir = PathBuf::from(format!("/var/tmp/olo-kit-watch-refused-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("state.json");
+    let dir = test_dir::new("olo-watch-refused-");
+    let file = dir.path().join("state.json");
 
     // This program may open no more files: the kernel refuses an inotify
     // instance as it does when the account's are all in use (EMFILE). A
@@ -49,5 +50,4 @@ fn a_refusal_is_not_kept() {
     let _w = watch([file.clone()], move |p| tx.send(p.to_vec()).unwrap()).expect("tried again, and given");
     std::fs::write(&file, "1").unwrap();
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("the file followed"), [file]);
-    let _ = std::fs::remove_dir_all(&dir);
 }

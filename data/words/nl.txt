@@ -13092,6 +13092,9 @@ Ruismodel:
 Noise model: {}
 Ruismodel: {}
 
+Noise suppression is unavailable. The microphone still works.
+Ruisonderdrukking is niet beschikbaar. De microfoon werkt nog steeds.
+
 None
 Geen
 
@@ -14849,6 +14852,42 @@ Handpalmen en zwevende vingers
 
 Palms caught
 Herkende handpalmen
+
+Home in the Disk Usage chart
+Thuis
+
+The new model
+Nieuw model
+
+Olo’s own model
+Model van Olo
+
+Size alone
+Alleen grootte
+
+Starting kache…
+kache starten…
+
+Stopping kache…
+kache stoppen…
+
+Restarting kache…
+kache opnieuw starten…
+
+Cleaning up the store…
+Opslag opschonen…
+
+kache couldn’t start. Choose {} to see why.
+kache kon niet starten. Kies {} om te zien waarom.
+
+kache is running.
+kache is actief.
+
+kache is stopped.
+kache is gestopt.
+
+Saved (demo). Restart kache to use these settings.
+Opgeslagen (demo). Start kache opnieuw om deze instellingen toe te passen.
 
 Palms while typing
 Handpalmen tijdens typen
@@ -32542,6 +32581,9 @@ De reparatie installeert de dienst waar alleen de beheerder hem kan wijzigen ({}
 
 rtkit isn't installed
 rtkit is niet geïnstalleerd
+
+Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.
+Olo Doctor installeert en start rtkit zodat app_server, de sessie en Deskbar met een hogere prioriteit kunnen draaien.
 
 The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
 Prestatiebeheer geeft app_server, de sessie en Deskbar via rtkit voorrang. Zonder het pakket rtkit (Fedora, Debian en Ubuntu) geldt de normale prioriteit.

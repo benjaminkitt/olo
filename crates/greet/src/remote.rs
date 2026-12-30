@@ -181,24 +181,23 @@ mod tests {
     #[test]
     fn only_a_root_owned_file_names_the_enrolled_person() {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = PathBuf::from(format!("/var/tmp/olo-greet-enrolled-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(enrolled(&dir, false), None, "nobody until enrolled");
-        let path = enrolled_path(&dir);
+        let scratch = crate::test_dir::new("olo-greet-enrolled-");
+        let dir = scratch.path();
+        assert_eq!(enrolled(dir, false), None, "nobody until enrolled");
+        let path = enrolled_path(dir);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "sam\n").unwrap();
-        assert_eq!(enrolled(&dir, false).as_deref(), Some("sam"));
+        assert_eq!(enrolled(dir, false).as_deref(), Some("sam"));
         // (Others may write it: refused whoever owns it, root too, so
         // this holds whoever runs the test.)
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o646)).unwrap();
-        assert_eq!(enrolled(&dir, true), None, "a file others may write names nobody");
+        assert_eq!(enrolled(dir, true), None, "a file others may write names nobody");
         // SAFETY: geteuid has no failure.
         if unsafe { libc::geteuid() } != 0 {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-            assert_eq!(enrolled(&dir, true), None, "a file root doesn't own names nobody");
+            assert_eq!(enrolled(dir, true), None, "a file root doesn't own names nobody");
         }
         std::fs::write(&path, "-rf\n").unwrap();
-        assert_eq!(enrolled(&dir, false), None, "not a user name");
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(enrolled(dir, false), None, "not a user name");
     }
 }

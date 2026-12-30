@@ -1376,11 +1376,8 @@ impl DiskUsage {
             chart::paint_hub(gx, &g, style::c(hub_fill), style::c(mix(p.panel_text, p.panel_background, 0.5)));
             let t = scan.tree.read().unwrap();
             let n = &t.nodes[folder as usize];
-            // (The home folder's name in the middle stays "Home": the middle is
-            // small, and "Benutzerordner", "Carpeta personal" and "Dossier
-            // personnel" are cut there; a short form for tight places is
-            // to come, docs/TODO.md.)
-            let title = if folder == ROOT && t.root == home() { "Home".to_owned() } else { n.name.to_string() };
+            let is_home = folder == ROOT && t.root == home();
+            let title = if is_home { olo_kit::words::tr("Home").to_owned() } else { n.name.to_string() };
             let amount = format_size(n.size);
             // In the box inscribed in the middle, cut short to it (a long
             // name): two lines where it's tall enough, as it is for any
@@ -1393,7 +1390,14 @@ impl DiskUsage {
             let ink = style::c(p.document_text);
             let two = hub.size.height >= row + px(HUB_LINES);
             if two {
-                style::label_fit(gx, g.center.x, g.center.y - px(HUB_LINES / 2.0), style::Align::Center, title.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), ink, hub.size.width);
+                let bold = style::ui_font(FontWeight::BOLD);
+                // Keep the full folder name in the agent tree even when only a short label fits.
+                let label = if is_home && style::text_width(title.clone(), style::PLAIN_SIZE, bold.clone()) > hub.size.width {
+                    olo_kit::words::tr_keyed("Home in the Disk Usage chart", "Home").to_owned()
+                } else {
+                    title.clone()
+                };
+                style::label_fit(gx, g.center.x, g.center.y - px(HUB_LINES / 2.0), style::Align::Center, label, style::PLAIN_SIZE, bold, ink, hub.size.width);
             }
             if hub.size.height >= row {
                 let y = if two { g.center.y + px(HUB_LINES / 2.0) } else { g.center.y };

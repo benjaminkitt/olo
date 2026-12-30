@@ -309,22 +309,64 @@ fn opening_a_directory_link_after_its_target_is_gone_keeps_the_original_folder()
 
 #[test]
 fn the_rex_browser_keeps_hosts_with_the_same_label_distinct() {
+    use serde_json::json;
     let Some(listener) = private_rex() else { return };
     let listing = std::thread::spawn(|| fs::list(std::path::Path::new("rex://"), false));
     assert!(pending(&listener, 10000), "waiting for the host list");
-    let hosts = serde_json::json!([
+    let hosts = json!([
         {"label": "Build", "authority": "id:Prod", "state": "connected"},
         {"label": "Build", "authority": "id:prod", "state": "connected"},
+        {"label": "Local", "authority": "id:far", "state": "connected"},
         {"label": "local", "authority": "id:other", "state": "connected"},
         {"label": "Old server", "state": "connected"}
     ]);
-    assert_eq!(answer(&listener, serde_json::json!({"ok": true, "hosts": hosts}))["op"], "hosts");
+    assert_eq!(answer(&listener, json!({"ok": true, "hosts": hosts}))["op"], "hosts");
     let entries = listing.join().unwrap().unwrap();
-    assert_eq!(entries.len(), 4);
-    for (label, authority) in [("Build", "id:Prod"), ("Build", "id:prod"), ("local", "id:other"), ("Old server", "Old server")] {
+    assert_eq!(entries.len(), 5);
+    let (opened, next) = std::sync::mpsc::channel();
+    let ended = lint::program_that_ends(move |app| {
+        let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
+        olo_kit::message_handler(app, move |message, _| {
+            let before = hub.windows.len();
+            hub.message(message);
+            if let Some(Shown { win: Win::Folder(window), .. }) = hub.windows.get(before) {
+                opened.send(window.clone()).unwrap();
+            }
+        });
+    });
+    let mut windows = Vec::new();
+    for (label, authority) in [("Build", "id:Prod"), ("Build", "id:prod"), ("Local", "id:far"), ("local", "id:other"), ("Old server", "Old server")] {
         let row = entries.iter().find(|e| e.path == fs::RexPath::new(authority, "/").to_path_buf()).unwrap_or_else(|| panic!("missing host {authority}"));
         assert!(row.label().contains(label) && row.label().contains(authority), "{}", row.label());
+        // Tracker resolves a supplied path and opens a browser row by different routes.
+        let path = row.path.clone();
+        let resolved = std::thread::spawn(move || found(&path, false));
+        assert!(pending(&listener, 10000), "waiting for stat on {authority}");
+        let stat = answer(&listener, json!({"ok":true, "host":authority, "exists":true, "entry":{"is_dir":true}}));
+        assert_eq!(stat["op"], "stat");
+        assert_eq!(stat["host"], authority);
+        assert_eq!(stat["path"], "/");
+        assert!(matches!(resolved.join().unwrap(), Found::Folder(dir) if dir == row.path));
+
+        // Keep earlier windows open. Reusing a same-named host's window would skip the listing.
+        assert!(row.is_dir && fs::is_remote(&row.path));
+        fs::open(row);
+        let window = next.recv_timeout(lint::DRAWN_GUARD).expect("a separate window for the chosen host");
+        assert!(pending(&listener, 10000), "waiting for list on {authority}");
+        let list = answer(&listener, json!({"ok":true, "host":authority, "entries":[{"name":"Project","is_dir":true}]}));
+        assert_eq!(list["op"], "list");
+        assert_eq!(list["host"], authority);
+        assert_eq!(list["path"], "/");
+        lint::until_drawn(&window, "the selected host's folder", |view, _| !view.loading && !view.entries.is_empty());
+        let (folder, child) = lint::drawn(&window, |cx| cx.update_main_view(|view: &mut FolderWin, _| (view.location(), view.entries[0].path.clone())).unwrap());
+        assert_eq!(folder, row.path);
+        assert_eq!(child, fs::RexPath::new(authority, "/Project").to_path_buf());
+        windows.push(window);
     }
+    for window in windows {
+        window.close();
+    }
+    ended.recv_timeout(lint::DRAWN_GUARD).expect("Tracker closed");
 }
 
 #[test]

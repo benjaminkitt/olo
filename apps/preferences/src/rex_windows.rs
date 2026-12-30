@@ -912,7 +912,6 @@ impl View for AddHostWindow {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let p = theme::palette();
         let disconnected = self.disconnected(cx);
         let said = if disconnected { Of::Nothing } else { rex_live::setup() };
         if !disconnected && (matches!(said, Of::Other) || rex_live::from_before(Page::Setup) || !rex_live::there()) {
@@ -947,7 +946,7 @@ impl View for AddHostWindow {
                                 None => title,
                             })
                             .size(style::SMALL_SIZE)
-                            .color(style::c(p.failure))
+                            .color(crate::form::problem_ink())
                             .wrap(true),
                         ),
                     ),

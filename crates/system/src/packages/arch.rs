@@ -21,6 +21,28 @@ fn package(p: &olo_pacman::Package, name: &str, installed: bool) -> Package {
     Package { id: format!("{name};{};{};{}", p.version, p.arch, p.repo), installed, summary: p.desc.clone() }
 }
 
+/// When pacman installed this exact package. A different package providing
+/// the same service must never inherit the original package’s Undo.
+pub fn installed_at(root: &Path, name: &str) -> std::io::Result<Option<u64>> {
+    let prefix = format!("{name}-");
+    let config = Config::read(root)?;
+    for item in std::fs::read_dir(config.db_path.join("local"))? {
+        let item = item?;
+        if !item.file_name().as_encoded_bytes().starts_with(prefix.as_bytes()) {
+            continue;
+        }
+        let text = std::fs::read_to_string(item.path().join("desc"))?;
+        let package = olo_pacman::Package::parse(&text, "");
+        if package.name.is_empty() || (package.name == name && package.install_date <= 0) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        if package.name == name {
+            return Ok(Some(package.install_date as u64));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn resolve(root: &Path, names: &[&str]) -> Result<Vec<Package>, String> {
     let config = Config::read(root).map_err(|e| e.to_string())?;
     let have = local(&config.db_path).map_err(|e| e.to_string())?;
@@ -142,6 +164,7 @@ mod tests {
         let found = resolve(root, &["zlib", "garden", "amber"]).unwrap();
         let answers: Vec<_> = found.iter().map(|p| (p.name(), p.version(), p.installed)).collect();
         assert_eq!(answers, [("zlib", "1-1", true), ("garden", "1-1", true), ("amber", "2-1", false)]);
+        assert_eq!(installed_at(root, "zlib").unwrap(), None, "zlib-ng-compat only provides zlib");
         let waiting = updates(root).unwrap();
         assert_eq!(waiting.len(), 1);
         assert_eq!((waiting[0].name(), waiting[0].version()), ("garden", "2-1"));

@@ -28,6 +28,7 @@ use crate::{
 
 /// The id an applied fix's undo goes by: the finding's, after this.
 pub const PREFIX: &str = "applied:";
+const RTKIT_INSTALL: &str = "rtkit-install";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Applied {
@@ -229,9 +230,15 @@ impl Pending {
 }
 
 /// Keep the last fix for a finding, if it has anything to undo or say.
-pub fn add(entry: Applied) -> io::Result<()> {
+pub fn add(mut entry: Applied) -> io::Result<()> {
     if entry.undo.is_empty() && entry.kept.is_empty() {
         return Ok(());
+    }
+    // Installing rtkit can succeed even if starting it fails. A later
+    // Start must keep the package Undo. Only the package transaction
+    // knows whether Doctor actually installed it.
+    if entry.id == "rtkit" && entry.undo.iter().any(|step| matches!(step, Step::RemovePackages { names } if names == &["rtkit"])) {
+        entry.id = RTKIT_INSTALL.into();
     }
     update(|entries| {
         entries.retain(|a| a.id != entry.id);
@@ -257,15 +264,43 @@ pub fn of(id: &str) -> Option<&str> {
     id.strip_prefix(PREFIX)
 }
 
+fn same_rtkit(root: &Path, at: u64) -> io::Result<bool> {
+    Ok(olo_system::packages::arch::installed_at(root, "rtkit")?.is_some_and(|installed| installed <= at))
+}
+
+/// The package can change while the report is open. Check the installation
+/// the person chose on the worker, before requesting the administrator.
+pub(crate) fn prepare(root: &Path, id: &str, applied_at: Option<u64>) -> Result<(), String> {
+    if of(id) == Some(RTKIT_INSTALL) && !applied_at.is_some_and(|at| same_rtkit(root, at).unwrap_or(false)) {
+        return Err(olo_kit::en!("Stopped before anything was changed.").into());
+    }
+    crate::checks::prepare(id)
+}
+
 pub(crate) fn with_history(scan: impl FnOnce() -> Report) -> Report {
+    with_history_at(Path::new("/"), scan)
+}
+
+fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
     // The scan can observe a problem that another Doctor fixes before
     // the last check finishes. Only the old entry can have gone stale.
     let before = read(&path());
     let mut report = scan();
+    let mut unverified = None;
     let current = before.and_then(|before| {
         let gone: Vec<Applied> = before
             .into_iter()
             .filter(|a| {
+                if a.id == RTKIT_INSTALL {
+                    return match same_rtkit(root, a.at) {
+                        Ok(same) => !same,
+                        Err(_) => {
+                            // Hide the action until the database can be read again.
+                            unverified = Some(a.clone());
+                            false
+                        }
+                    };
+                }
                 report.find(&a.id).is_some()
                     || report.undo.iter().any(|u| u.id.strip_prefix("undo:").or_else(|| u.id.strip_suffix(":undo")).or_else(|| u.id.strip_suffix("-undo")) == Some(a.id.as_str()))
             })
@@ -289,7 +324,7 @@ pub(crate) fn with_history(scan: impl FnOnce() -> Report) -> Report {
         }
     };
     for a in current {
-        if a.undo.is_empty() {
+        if a.undo.is_empty() || unverified.as_ref() == Some(&a) {
             continue;
         }
         let id = format!("{PREFIX}{}", a.id);
@@ -375,6 +410,49 @@ pub(crate) mod tests {
 
     fn fix(id: &str) -> Applied {
         Applied { id: id.into(), title: id.into(), label: "Fix".into(), at: 1, root: false, undo: vec![], kept: vec!["Kept".into()] }
+    }
+
+    #[test]
+    fn a_failed_start_preserves_undo_for_the_rtkit_package_doctor_installed() {
+        use crate::{
+            checks::{Finding, Severity},
+            fix::UnitAction,
+        };
+        use std::fs;
+
+        if !own_history("a_failed_start_preserves_undo_for_the_rtkit_package_doctor_installed") {
+            return;
+        }
+        let guest = crate::test_dir::new("doctor-rtkit-");
+        let root = guest.path();
+        let desc = root.join("var/lib/pacman/local/rtkit-1-1/desc");
+        fs::create_dir_all(root.join("etc")).unwrap();
+        fs::create_dir_all(desc.parent().unwrap()).unwrap();
+        fs::write(root.join("etc/pacman.conf"), "[options]\n").unwrap();
+        let installed = |at: u64| fs::write(&desc, format!("%NAME%\nrtkit\n\n%VERSION%\n1-1\n\n%INSTALLDATE%\n{at}\n")).unwrap();
+        let stopped =
+            || Report { findings: vec![Finding { id: "rtkit".into(), title: "rtkit isn't running".into(), detail: String::new(), severity: Severity::Problem, fix: None }], ..Report::default() };
+        let remove = Step::RemovePackages { names: vec!["rtkit".into()] };
+        let added = Applied { undo: vec![remove.clone()], at: 15, ..fix("rtkit") };
+        add(added.clone()).unwrap();
+        assert!(with_history_at(root, stopped).action("applied:rtkit-install").is_none(), "the package record cannot be read");
+        installed(10);
+        let report = with_history_at(root, stopped);
+        assert_eq!(report.action("applied:rtkit-install").expect("package undo after the failed start").steps, std::slice::from_ref(&remove));
+        let stop = Step::Unit { name: "rtkit-daemon.service".into(), action: UnitAction::Stop };
+        add(Applied { undo: vec![stop.clone()], ..fix("rtkit") }).unwrap();
+        let report = with_history_at(root, Report::default);
+        assert_eq!(report.action("applied:rtkit").unwrap().steps, [stop]);
+        assert_eq!(report.action("applied:rtkit-install").unwrap().steps, [remove]);
+        let undo = || prepare(root, "applied:rtkit-install", Some(report.applied["applied:rtkit-install"].at));
+        assert!(undo().is_ok());
+        installed(20);
+        assert!(undo().is_err(), "the open report cannot uninstall the newer package");
+        assert!(with_history_at(root, Report::default).action("applied:rtkit-install").is_none(), "a newer installation belongs to the user");
+        add(added).unwrap();
+        fs::remove_dir_all(desc.parent().unwrap()).unwrap();
+        assert!(with_history_at(root, stopped).undo.is_empty(), "the package has gone");
+        assert!(all().is_empty());
     }
 
     #[test]

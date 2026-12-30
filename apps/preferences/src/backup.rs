@@ -5624,7 +5624,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     let (password, again) = (st.password.read(ui.cx).text().to_owned(), st.again.read(ui.cx).text().to_owned());
     let sealed = st.sealed;
     let ready = !sealed || (!password.is_empty() && password == again);
-    let ink = |ok: bool| if ok { c(p.panel_text) } else { c(p.failure) };
+    let ink = |ok: bool| if ok { c(p.panel_text) } else { crate::form::problem_ink() };
 
     let items = ui.collect(|ui| {
         if st.tab == 0 {
@@ -5699,9 +5699,9 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             // height).
             let status = match &st.phase {
                 Phase::Working { export: true, done, total, cancel, cancellable } => progress(*done, *total, cancel, *cancellable).into_element(),
-                _ if sealed && !again.is_empty() && password != again => line(olo_kit::words::tr("The two passwords aren’t the same.").into(), c(p.failure)).into_element(),
+                _ if sealed && !again.is_empty() && password != again => line(olo_kit::words::tr("The two passwords aren’t the same.").into(), crate::form::problem_ink()).into_element(),
                 _ => match &st.exported {
-                    Some((false, text)) => StringView::new(text.clone()).wrap(true).color(c(p.failure)).into_element(),
+                    Some((false, text)) => StringView::new(text.clone()).wrap(true).color(crate::form::problem_ink()).into_element(),
                     Some((ok, text)) => line(text.clone(), ink(*ok)).into_element(),
                     None => div().into_element(),
                 },
@@ -5830,7 +5830,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                 // changed: its last line centred on Import.
                 _ if matches!(st.imported, Some((false, _))) => {
                     let said = st.imported.as_ref().map(|(_, said)| said.clone()).unwrap_or_default();
-                    div().pb(px((m::CONTROL_HEIGHT - style::PLAIN_SIZE * style::LINE_HEIGHT) / 2.0)).child(StringView::new(said).wrap(true).color(c(p.failure))).into_element()
+                    div().pb(px((m::CONTROL_HEIGHT - style::PLAIN_SIZE * style::LINE_HEIGHT) / 2.0)).child(StringView::new(said).wrap(true).color(crate::form::problem_ink())).into_element()
                 }
                 _ => match st.before.clone() {
                     Some(before) if st.chosen.is_none() => Button::new(olo_kit::tracker::LABEL)

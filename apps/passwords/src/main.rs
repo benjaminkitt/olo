@@ -1234,8 +1234,9 @@ impl Passwords {
         }
         self.close_editor();
         self.source = source;
-        self.keep_selection_listed();
+        // Choosing the first item in a new vault updates its own visit.
         self.places.visit(self.place());
+        self.keep_selection_listed();
         self.changed();
     }
 
@@ -3746,6 +3747,11 @@ impl Passwords {
             Reply::Locked(source, need) => self.needs(source, need),
             Reply::Cleanup(pending) => self.cleanup = recovery::Cleanup::from(pending),
             Reply::Renamed { old, new } => {
+                self.places.remap(|place| {
+                    if place.selected.as_ref() == Some(&old) {
+                        place.selected = Some(new.clone());
+                    }
+                });
                 if self.selected.as_deref() == Some(old.as_str()) {
                     self.selected = Some(new.clone());
                 }
@@ -3812,6 +3818,15 @@ impl Passwords {
                     }
                 };
                 follow(&mut self.source);
+                if !renamed.is_empty() {
+                    self.places.remap(|place| {
+                        if let Source::Vault(id) = &mut place.source
+                            && let Some(new) = renamed.get(id).filter(|v| ids.contains(v.as_str()))
+                        {
+                            id.clone_from(new);
+                        }
+                    });
+                }
                 for then in self.ahead() {
                     if let Then::Source(source) = then {
                         follow(source);

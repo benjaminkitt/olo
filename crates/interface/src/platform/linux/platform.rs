@@ -277,9 +277,9 @@ fn guess_ascii(keycode: Keycode, shift: bool) -> Option<char> {
         (57, _) => 'n',
         (58, _) => 'm',
         (59, false) => ',',
-        (59, true) => '>',
+        (59, true) => '<',
         (60, false) => '.',
-        (60, true) => '<',
+        (60, true) => '>',
         (61, false) => '/',
         (61, true) => '?',
 
@@ -483,6 +483,20 @@ impl crate::Capslock {
 mod tests {
     use super::*;
     use crate::{Point, px};
+
+    #[test]
+    fn shifted_comma_and_period_keep_their_shortcuts_on_a_cyrillic_layout() {
+        xkbcommon::loaded().unwrap();
+        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let map = xkb::Keymap::new_from_names(&context, "", "", "ru", "", None, xkb::KEYMAP_COMPILE_NO_FLAGS).unwrap();
+        let mut state = State::new(&map);
+        state.update_key(Keycode::new(50), xkb::KeyDirection::Down);
+        let key = |code| {
+            let event = crate::Keystroke::from_xkb(&state, crate::Modifiers::from_xkb(&state), Keycode::new(code));
+            (event.key, event.key_char)
+        };
+        assert_eq!([key(59), key(60)], [("<".into(), Some("Б".into())), (">".into(), Some("Ю".into()))]);
+    }
 
     #[test]
     fn test_is_within_click_distance() {

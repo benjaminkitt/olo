@@ -181,6 +181,23 @@ fn wins() -> MutexGuard<'static, Wins> {
 
 static TERMINAL: OnceLock<Mutex<Terminal>> = OnceLock::new();
 
+/// A key held after releasing Command can still arrive with Control set.
+/// Keep the menu's presses out of the terminal until the keys come up.
+#[derive(Default)]
+struct MenuPresses(HashMap<MenuKey, String>);
+
+#[derive(PartialEq, Eq, Hash)]
+enum MenuKey {
+    Code(u32),
+    Name(String),
+}
+
+impl MenuKey {
+    fn of(cx: &WindowCx, key: &olo_kit::Keystroke) -> Self {
+        cx.physical_keycode().map(Self::Code).unwrap_or_else(|| Self::Name(view::Key::of(key).name.to_owned()))
+    }
+}
+
 /// Terminal, locked: every window's state and what's done with it. (Not
 /// while it's held already, and held for nothing that waits. A window
 /// opened as Terminal starts waits here until it's made.)
@@ -1472,13 +1489,32 @@ impl Terminal {
         // shell as Ctrl+C, interrupting what ran there and copying
         // nothing (half a second after a double-click, with every core
         // busy building).
-        if command {
+        let pressed = MenuKey::of(w, k);
+        if !e.is_held {
+            // The release may have gone to another window.
+            w.window_state::<MenuPresses>().0.remove(&pressed);
+        }
+        let shortcut = if command {
             if let Some(menus) = self.menus(id) {
                 menu::menus_beginning(w, menus);
             }
-            if menu::shortcut_command(w, k).is_some() {
-                return;
+            menu::shortcut_command(w, k)
+        } else {
+            None
+        };
+        if e.is_held
+            && let Some(action) = w.window_state::<MenuPresses>().0.get(&pressed)
+        {
+            // Bigger Text can repeat until it reaches its limit. A repeat
+            // cannot turn into a different command or a shell keystroke.
+            if shortcut.as_ref() != Some(action) {
+                w.stop_propagation();
             }
+            return;
+        }
+        if let Some(action) = shortcut {
+            w.window_state::<MenuPresses>().0.insert(pressed, action);
+            return;
         }
         let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
         // Ctrl+Tab and Ctrl+Page Up/Down go through the tabs, as in other
@@ -1523,6 +1559,11 @@ impl Terminal {
     }
 
     fn key_up(&mut self, id: WindowId, e: &KeyUpEvent, w: &mut WindowCx) {
+        let pressed = MenuKey::of(w, &e.keystroke);
+        if w.window_state::<MenuPresses>().0.remove(&pressed).is_some() {
+            w.stop_propagation();
+            return;
+        }
         let Some(Win::Term(t)) = self.windows.get(&id) else { return };
         let key = view::Key::of(&e.keystroke);
         if view::key(&t.tab().session, key, false, false) {

@@ -907,7 +907,7 @@ fn idle_ui(ui: &mut Ui, facts: Option<&Facts>, st: &State) {
             // under the box's words where it shows.)
             if let Some(why) = failure {
                 let indent = if limit.is_some() { m::MARK_SIZE + m::MARK_GAP } else { 0.0 };
-                ui.add(div().pl(px(indent)).child(StringView::new(why).wrap(true).color(olo_kit::style::c(olo_kit::theme::palette().failure))));
+                ui.add(div().pl(px(indent)).child(StringView::new(why).wrap(true).color(crate::form::problem_ink())));
             }
         }
     });

@@ -1935,7 +1935,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     (f.center.0 as f64, f.center.1 as f64, Some(f))
                 }
                 None => {
-                    let (x, y) = point(rest, "click")?;
+                    let (x, y) = screen_point(&s, rest, "click")?;
                     (x, y, None)
                 }
             };
@@ -1949,9 +1949,10 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             Ok(())
         })(),
         "move" => (|| {
-            let (x, y) = point(rest, "move")?;
-            input(vec![SyntheticEvent::Move { x, y }])?;
-            tell_after(&screen()?, quick)
+            let s = screen()?;
+            let (x, y) = screen_point(&s, rest, "move")?;
+            s.input(vec![SyntheticEvent::Move { x, y }])?;
+            tell_after(&s, quick)
         })(),
         "down" => (|| {
             let (x, y) = point(rest, "down")?;
@@ -2700,6 +2701,14 @@ fn into_view(s: &screens::Screen, q: &find::Query, f: find::Found) -> Result<fin
 fn pair(a: &str) -> Option<(f64, f64)> {
     let (x, y) = a.split_once(',')?;
     Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
+fn screen_point(screen: &screens::Screen, rest: &[String], what: &str) -> Result<(f64, f64), String> {
+    let (x, y) = point(rest, what)?;
+    if !(0.0..f64::from(screen.width)).contains(&x) || !(0.0..f64::from(screen.height)).contains(&y) {
+        return Err(format!("{what} at {x},{y} is outside screen {} ({}×{} logical points)", screen.name, screen.width, screen.height));
+    }
+    Ok((x, y))
 }
 
 /// Where, as agents write it: `X Y`, `X,Y` or `--at X,Y` (the screen's
@@ -4968,6 +4977,39 @@ mod tests {
         assert_eq!((field.window, field.name.as_deref(), field.center), (7, Some("Email"), (150., 70.)));
         assert!(!reads.try_iter().any(|full| full), "quick focus requested every control");
         assert_eq!(trees(&screen, Some(7)).unwrap()[0].nodes.len(), 2);
+    }
+
+    #[test]
+    fn clicks_and_moves_stay_inside_the_screens_logical_bounds() {
+        if private_cli_test("tests::clicks_and_moves_stay_inside_the_screens_logical_bounds") {
+            return;
+        }
+        let name = "edges";
+        let child = live_cli_fixture(name);
+        let mut descriptor = write_cli_fixture_screen(name, &child, [1; 16]);
+        descriptor["scale"] = json!(1.5);
+        std::fs::write(screens::dir().join(format!("{name}.json")), descriptor.to_string()).unwrap();
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let (inputs, sent) = std::sync::mpsc::channel();
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| match serde_json::from_str::<Request>(line).unwrap() {
+            Request::ListWindows => json!({"type":"windows", "windows":[]}),
+            Request::Synthetic { events } => {
+                inputs.send(events).unwrap();
+                json!({"type":"ok"})
+            }
+            other => panic!("unexpected request {other:?}"),
+        });
+        cli(&args(&["click", name, "799.75,599.5", "--quick"])).unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), screens::click(799.75, 599.5, screens::LEFT, 1));
+        cli(&args(&["move", name, "0", "0", "--quick"])).unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), [SyntheticEvent::Move { x: 0., y: 0. }]);
+        for command in ["click", "move"] {
+            for point in ["800,0", "0,600", "-0.1,1", "1,-1", "NaN,2", "2,inf"] {
+                let result = cli(&args(&[command, name, "--at", point, "--quick"])).unwrap();
+                assert!(result.is_err(), "{command} {point} was accepted on an 800 by 600 screen");
+                assert!(sent.try_recv().is_err(), "{command} {point} reached the compositor");
+            }
+        }
     }
 
     #[test]

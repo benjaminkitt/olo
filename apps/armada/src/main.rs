@@ -6595,7 +6595,8 @@ impl View for ArmadaApp {
         self.helm.deck.hide(cx);
         self.refresh_details();
         let win_w = f32::from(cx.viewport_size().width).max(MIN_WIDTH);
-        let win_h = f32::from(cx.viewport_size().height).max(MIN_HEIGHT);
+        // A horizontal third can be shorter than the window's requested minimum.
+        let win_h = f32::from(cx.viewport_size().height);
         // (Its keys as a terminal's window gets them: Olo Agent Armada is one of Olo's
         // terminals to the keyboard, `app_keys::OLO_TERMINALS`.)
         let menus = self.menus(cx);
@@ -6697,6 +6698,7 @@ impl View for ArmadaApp {
         let top = if matches!(panes, Panes::Both(_)) && !self.is_disconnected() {
             match self.tab {
                 MainTab::Board | MainTab::Pins | MainTab::Activity | MainTab::Vault => (self.sidebar_header(cx) - m::CONTROL_HEIGHT) / 2.0,
+                MainTab::Screens => (self.sidebar_header(cx) - m::SMALL_BUTTON_HEIGHT) / 2.0,
                 MainTab::TokenPool => (self.sidebar_header(cx) - m::LABEL_ROW) / 2.0,
                 _ => edge,
             }
@@ -10500,7 +10502,11 @@ fn side_empty(icon: &'static str, title: impl Into<SharedString>, detail: impl I
 }
 
 fn empty_state(icon: &'static str, title: impl Into<SharedString>, detail: impl Into<SharedString>, compact: bool, measure: f32, more: Vec<Element>, ground: Option<Rgba>) -> Element {
-    let title_s = olo_kit::words::of(title);
+    let heading = div().w_full().text_center().font_weight(FontWeight::BOLD).child(olo_kit::words::of(title)).into_element();
+    empty_state_with_heading(icon, heading, detail, compact, measure, more, ground)
+}
+
+fn empty_state_with_heading(icon: &'static str, heading: Element, detail: impl Into<SharedString>, compact: bool, measure: f32, more: Vec<Element>, ground: Option<Rgba>) -> Element {
     let detail: SharedString = detail.into();
     // (No words under the title, and something under them: no empty line between, which
     // stood a line's height under "Reading Project…" before its ring.)
@@ -10533,7 +10539,7 @@ fn empty_state(icon: &'static str, title: impl Into<SharedString>, detail: impl 
     // (Its words' three lines kept room for where nothing follows them; what follows
     // comes right under them.)
     let detail_least = if more.is_empty() { 48.0 } else { 0.0 };
-    content = content.child(div().w_full().text_center().font_weight(FontWeight::BOLD).child(title_s));
+    content = content.child(heading);
     if said {
         content = content.child(div().w_full().min_h(px(detail_least)).text_center().text_size(px(style::DETAIL_SIZE)).text_color(style::secondary_text(&theme::palette())).child(detail_s));
     }

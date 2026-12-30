@@ -36,7 +36,7 @@ use std::{
 };
 
 use olo_kit::{
-    Child, Cx, ParentElement as _, SharedString, Styled as _, WindowCx, div, metrics as m, px, style, theme,
+    Child, Cx, ParentElement as _, SharedString, Styled as _, WindowCx, div, metrics as m, px, style,
     widgets::{Button, CheckBox, MenuField, RadioButton, Slider, StringView, TabView, TextControl, TextField, TextFieldEvent, open_alert},
 };
 use olo_protocol::performance::{PerformanceSettings, Thresholds};
@@ -979,7 +979,6 @@ fn preemption_words(mode: &str) -> String {
 fn kernel_tab(ui: &mut Ui, shared: &Arc<Mutex<Kernel>>, scheduled_by: Option<&str>, disks_only: bool) {
     let k = shared.lock().unwrap().clone();
     let Some(state) = k.state else { return ui.note("Reading…") };
-    let p = theme::palette();
     let busy = k.applying.is_some();
     ui.note("Changes affect the whole computer and require administrator approval.");
     let mut boxes = kernel_boxes(&state, scheduled_by);
@@ -1031,7 +1030,7 @@ fn kernel_tab(ui: &mut Ui, shared: &Arc<Mutex<Kernel>>, scheduled_by: Option<&st
     }
     match (&k.applying, &k.said) {
         (Some(_), _) => ui.note("Setting it: an administrator’s password is asked…"),
-        (None, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(style::c(p.failure))),
+        (None, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(crate::form::problem_ink())),
         (None, Some(Ok(text))) => ui.note(text.clone()),
         _ => {}
     }
@@ -1092,7 +1091,7 @@ fn scheduler_tab(ui: &mut Ui, shared: &Arc<Mutex<Scheduler>>) {
         ui.note("LAVD favors short waits but may slow the desktop during heavy builds.");
         match (&sch.applying, &sch.said) {
             (Some(_), _) => ui.note("Setting it: an administrator’s password is asked…"),
-            (None, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(style::c(theme::palette().failure))),
+            (None, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(crate::form::problem_ink())),
             _ => ui.note(olo_kit::words::of_said(&state.now())),
         }
         ui.note("Changes affect the whole computer and require administrator approval.");
@@ -1165,7 +1164,7 @@ fn kept_core_box(ui: &mut Ui, shared: &Arc<Mutex<Scheduler>>) {
         }
         match (&sch.keeping, &sch.keep_said) {
             (true, _) => ui.note("Setting it: an administrator’s password is asked…"),
-            (false, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(style::c(theme::palette().failure))),
+            (false, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(crate::form::problem_ink())),
             _ => {}
         }
     });
@@ -1368,7 +1367,7 @@ fn unreadable(ui: &mut Ui) {
             }
         });
     });
-    let said = StringView::new(text).color(style::c(theme::palette().failure)).size(style::DETAIL_SIZE).wrap(true);
+    let said = StringView::new(text).color(crate::form::problem_ink()).size(style::DETAIL_SIZE).wrap(true);
     ui.add(div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(said)).child(show));
 }
 

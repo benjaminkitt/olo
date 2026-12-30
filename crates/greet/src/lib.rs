@@ -26,6 +26,10 @@ pub mod remote;
 pub mod sessions;
 pub mod users;
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     io::{self, Read, Write},
     path::PathBuf,

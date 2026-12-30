@@ -13000,6 +13000,9 @@ Noise model:
 Noise model: {}
 降噪模型：{}
 
+Noise suppression is unavailable. The microphone still works.
+降噪功能無法使用。麥克風仍可正常使用。
+
 None
 無
 
@@ -14754,6 +14757,42 @@ Palms and Hovering Fingers
 
 Palms caught
 辨識出的手掌
+
+Home in the Disk Usage chart
+個人
+
+The new model
+新模型
+
+Olo’s own model
+Olo 的模型
+
+Size alone
+只看大小
+
+Starting kache…
+正在啟動 kache…
+
+Stopping kache…
+正在停止 kache…
+
+Restarting kache…
+正在重新啟動 kache…
+
+Cleaning up the store…
+正在清理儲存空間…
+
+kache couldn’t start. Choose {} to see why.
+無法啟動 kache。請選擇「{}」查看原因。
+
+kache is running.
+kache 正在執行。
+
+kache is stopped.
+kache 已停止。
+
+Saved (demo). Restart kache to use these settings.
+已儲存（示範）。請重新啟動 kache 以套用這些設定。
 
 Palms while typing
 打字時的手掌
@@ -32199,6 +32238,9 @@ The fix installs it as a program only the administrator can change ({}).
 
 rtkit isn't installed
 未安裝 rtkit
+
+Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.
+Olo Doctor 會安裝並啟動 rtkit，讓 app_server、工作階段和 Deskbar 能以更高的優先順序執行。
 
 The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
 效能監控程式透過 rtkit 提高 app_server、工作階段和 Deskbar 的優先順序。沒有此套件（在 Fedora、Debian 和 Ubuntu 上均為 rtkit）時，它們以一般優先順序執行。

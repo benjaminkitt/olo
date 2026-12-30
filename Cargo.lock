@@ -8212,6 +8212,7 @@ dependencies = [
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 
@@ -8523,6 +8524,7 @@ dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
  "jiff",
+ "libc",
  "olo-fastmail",
  "olo-google",
  "olo-net",
@@ -8533,6 +8535,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "ureq",
 ]
@@ -8622,7 +8625,9 @@ dependencies = [
 name = "olo-chime"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "olo-protocol",
+ "tempfile",
 ]
 
 [[package]]
@@ -8710,6 +8715,7 @@ dependencies = [
  "memchr",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -8988,8 +8994,10 @@ dependencies = [
 name = "olo-ec-storm"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "olo-crash",
  "olo-kmod",
+ "tempfile",
 ]
 
 [[package]]
@@ -9076,10 +9084,12 @@ dependencies = [
 name = "olo-fastmail"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "olo-system",
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -9219,8 +9229,10 @@ dependencies = [
 name = "olo-gpu-memory"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "olo-crash",
  "olo-kmod",
+ "tempfile",
 ]
 
 [[package]]
@@ -9230,6 +9242,7 @@ dependencies = [
  "libc",
  "olo-crash",
  "olo-kmod",
+ "tempfile",
 ]
 
 [[package]]
@@ -9240,6 +9253,7 @@ dependencies = [
  "libloading",
  "serde",
  "serde_json",
+ "tempfile",
  "zeroize",
 ]
 
@@ -9427,6 +9441,7 @@ dependencies = [
  "psl",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "url",
  "zeroize",
@@ -9695,6 +9710,7 @@ dependencies = [
  "data-encoding",
  "getrandom 0.3.4",
  "hmac 0.13.0",
+ "libc",
  "olo-crash",
  "olo-sync",
  "rusqlite",
@@ -9702,6 +9718,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2 0.11.1",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "url",
@@ -9821,9 +9838,11 @@ dependencies = [
 name = "olo-palm"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "olo-protocol",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -10133,9 +10152,11 @@ version = "0.1.0"
 dependencies = [
  "fontdb",
  "krilla",
+ "libc",
  "olo-kit",
  "olo-sync",
  "olo-theme",
+ "tempfile",
  "tracing",
  "ttf-parser",
 ]
@@ -11306,6 +11327,7 @@ dependencies = [
  "olo-crash",
  "serde",
  "serde_json",
+ "tempfile",
  "zbus",
  "zvariant",
 ]

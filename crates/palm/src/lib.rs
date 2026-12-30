@@ -719,6 +719,10 @@ pub fn lua(m: &PalmModel) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -727,9 +731,8 @@ mod tests {
     /// over; and training on them with today's.
     #[test]
     fn kept_runs_read_back() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-palm-runs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = test_dir::new("olo-palm-runs-");
+        let dir = scratch.path().to_owned();
         let run = |name: &str, kind: Kind, contacts: &[Labelled]| {
             let bytes = serde_json::to_vec(&Run { from_touch: true, kind: kind.id().to_owned(), contacts: contacts.to_vec() }).unwrap();
             std::fs::write(dir.join(name), bytes).unwrap();
@@ -747,7 +750,6 @@ mod tests {
         assert_eq!((n, newest.len()), (2, b.len() + c.len()));
         assert_eq!(kept_runs(std::slice::from_ref(&dir), Kind::ThinkPad, 8).0, 1);
         assert_eq!(kept_runs(&[dir.join("none")], Kind::MacBook, 8).0, 0);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Contacts like a MacBook pad's: fingers small, light and moving;

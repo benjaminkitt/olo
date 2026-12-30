@@ -2595,8 +2595,11 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   ⌘] on a Mac, Alt+← and Alt+→ on Windows); and the mouse's back and
   forward buttons on the window's root
   (`MouseButton::Navigate(NavigationDirection::Back)`), each going where
-  its command goes. Passwords has it; Tracker keeps its own (its folders),
-  with the same keys. Where a place can go away while it is in the
+  its command goes. When sync assigns a new ID to an item or vault,
+  Passwords calls `History::remap` to update past and future visits.
+  It merges adjacent visits to the same place and keeps the current
+  place selected. Tracker keeps its own folder history with the same
+  keys. Where a place can go away while it is in the
   history (a tab closed, a host disconnected), `step(by, still)` and
   `can_step` pass over the places `still` says are gone (and keep them:
   a host comes back); `places` and `with_places` save a history and
@@ -3164,8 +3167,8 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   group of tabs, moves to another workspace (`move_to_workspace`, or
   `go_with` for a parent put away) or to its app's workspace
   (`place_on_app_workspace`), and when the parent is placed or
-  recentred (`recentre_children`). A drag, resize, tile or Zoom by the
-  person moves no child, and a child the person moved isn't recentred
+  recentered (`recentre_children`). A drag, resize, tile or Zoom by the
+  person moves no child, and a child the person moved isn't recentered
   but still goes to its parent's workspace. A window moved to another
   display's workspace takes its children: those still where they were
   put are centered over it there, those the person moved keep their
@@ -6435,12 +6438,14 @@ it.
   asked for after a copy waits until that copy is answered, so it gets
   what was copied, or what was there before where that was refused: it is
   done as the answer comes, so a copy made after it isn't what it gets.
-  Every copy and paste is answered once, and never inline, but for a
-  secret that no thread could be started to take off again: that error
-  comes inline, and nothing is copied. Where the
-  display has gone, or goes before it has answered, a worker gives the
-  answer (refused, nothing to paste), after those of all asked for before
-  (`clipboard::Owed`). An app that quits
+  Every copy and paste gets one answer. Only a secret whose expiry
+  thread can't start gets an inline error. Nothing is copied then.
+  If the display goes away before it answers, a worker refuses the
+  copy or returns an empty paste in request order (`clipboard::Owed`).
+  On Linux, if no worker can start and no looper remains to retry,
+  the display's timer thread delivers these replies. A callback
+  should send a message and return without waiting. If a late callback
+  panics, the thread still delivers the next reply. An app that quits
   while what's on the clipboard is its own runs on with its windows
   gone (`quit` closes them) until something else is copied or it
   takes its own off, so what it copied can still be pasted; launched
@@ -33822,14 +33827,20 @@ there, and must never do them.
 `olo_xdg::session::real()` says whether this program is in the real
 session, and `olo_system::env::at_the_computer()` that and not on an
 agent's screen (`OLO_SCREEN`). **By the display the program is on**:
-olo-session on a seat (`--tty-udev`) keeps a mark in the runtime folder
-while it runs (`olo-real-session`: its display's name and its pid;
-written as it starts, before anything else is, and as it resumes after
-an upgrade; emptied as it ends; one whose maker isn't an olo-session
-any more says nothing), and a program is in the real session if that
-is the display its `OLO_SOCKET` or `WAYLAND_DISPLAY` names. Where no
-session has said, or the program has no display, it goes by
-`OLO_REAL_SESSION`, the variable olo-session hands down.
+On a seat (`--tty-udev`), olo-session writes its display name and PID
+to `olo-real-session` in the runtime folder at startup and after an
+upgrade. A program recognizes that session by the display named in
+its `OLO_SOCKET` or `WAYLAND_DISPLAY`. With no display or no verified
+session marker, it uses `OLO_REAL_SESSION` from its environment.
+
+Two logins can overlap. The marker keeps the same two lines for older
+programs. New sessions also record the display name, PID and start
+time in `olo-real-session.logins`. Writers take a separate lock while
+updating these files. If the newer login ends first, it restores the
+most recent earlier login whose process and start time still match.
+For a login from an older release, the PID file for that display
+must also agree. The last logout clears the marker. A session that
+cannot verify the previous login leaves its services in place.
 
 It went by that variable alone until 2026-11-12, and the variable
 reaches only what descends from olo-session by an unbroken line of
@@ -33956,30 +33967,18 @@ also says which session is the person's). Each starts with a comment
 that says which session wrote it, `# Written by olo-session PID START`
 (START is when that process started, in the kernel's ticks since boot).
 
-A session that ends (`graphical::step_down`) empties its own mark in
-`olo-real-session` and cuts its own files down to that first line. Both
-buses skip a file without a `[D-BUS Service]` group and go on to the
-next folder's file for the name, so another desktop's session has its own
-programs again. dbus-broker logs an error line for each such file when it
-reads its configuration. The files stay until the next Olo session
-replaces them, or go with the runtime folder. They are not removed
-because Linux can't remove a name only while it is still a certain
-file's: a session that starts at that moment would lose its file, or miss
-it while the old session looked whose it was. Cutting an open file
-changes that file alone, and a session always writes a new one
-(`olo_xdg::hold`), so the two need no lock.
+At logout, `graphical::step_down` gives up the display and calls
+`Service::leave`. The session changes the last digit of START in its
+own service files, so the comment no longer identifies a live writer.
+The service definitions stay usable while another login needs them.
 
-While another Olo session is the person's (`session::another_is_real`),
-the ending one cuts nothing, whoever wrote the files, because that
-session relies on them. That session cuts them as it ends. For this, a
-session cuts every file whose line names a session that isn't running,
-and none whose line names one that is, or may be. The first to end can
-still be running by then, so as it ends it changes the last digit of
-START in its own files (`Service::leave`): the line names no running
-process from then on. It does so before it looks at the other's mark,
-and the other empties its mark before it looks at the files. So of two
-sessions that end at the same moment, one always sees that the other has
-ended, and cuts what is left.
+The last session shortens each file to its comment if its writer
+has ended. Both buses skip a file without a `[D-BUS Service]` group
+and look in the next folder for the name. dbus-broker logs an error
+for each such file when it reads its configuration. The files stay
+until the next login replaces them or the runtime folder goes away.
+The session changes only the open file it checked (`olo_xdg::hold`).
+If a new login has already replaced it, the new file stays intact.
 
 A file for either prompter name that isn't exactly what Olo writes, or is
 a link, is someone else's: it is left as it is, with a line in the log.
@@ -49836,8 +49835,16 @@ Rex server, as every Rex client offers its own
     made, so one put in its place meanwhile is somebody's, left and never
     said Olo's; and a lock or a record that can't be had stops `install`
     whole (nothing made or written) and leaves every folder to `remove`,
-    said either way (round 2, 2026-11-29). What stays open: a folder
-    checked and then taken away by its name, and an inode used again.
+    said either way (round 2, 2026-11-29).
+
+    To remove an empty folder, the helper keeps it and its parent
+    open while moving the folder to a temporary name in that parent.
+    It checks the device and inode of what moved. If a different entry
+    moved or a file arrived in the meantime, the helper restores the
+    original name. If someone else has taken that name, the helper
+    keeps both entries and reports the temporary path. Between runs,
+    the file system can reuse an inode for another folder at the same
+    path. The saved `PATH DEV INO` record cannot tell those folders apart.
   - *The bridge's skill where the others look*: Rex puts
     `olo-rex-bridge` in `~/.claude/skills`, which only Claude Code
     reads; Codex and Antigravity read `~/.agents/skills`. Where the
@@ -54936,8 +54943,15 @@ first, and from its screen where it says nothing:
   daemon keeps its start: read from its process (`/proc/PID/stat`, on
   the boot's clock, which counts a sleep). Where nothing can be known
   (no start, a file system that gives no time of making) the notice says
-  which. Pi's sessions aren't read (no host it was tried on has Pi):
-  nothing of a Pi agent's is recorded, said at its first turn's end.
+  which.
+- **Pi sessions.** Armada passes `--session-id` to Pi on a resume.
+  For a fresh start it supplies a new ID unless the agent's flags
+  choose a session or disable recording. The daemon looks for Pi's
+  JSONL file in the configured session folder or a working folder's
+  subdirectory. It checks the session ID and working folder in the
+  open file's header. It can count and deliver a reply even if the
+  turn finishes between two looks at the screen. The tests use a
+  stand-in Pi.
 - **Nothing read of a harness is changed by the reading.** Antigravity's
   databases are read from copies, with their `-wal`, in the daemon's
   own `reads` folder (read where they were, a database got a `-wal` and
@@ -54963,9 +54977,10 @@ first, and from its screen where it says nothing:
   project, whatever its lines say: each line's `cwd` follows the shell,
   and a file begun while the shell stood elsewhere (after `/clear`, or
   the new file a conversation carried on is given) names that folder
-  first. Found under another project alone, it is that one's. One whose
-  record can't be checked (none here, unreadable, Pi's) is resumed as
-  recorded, and that is said.
+  first. Found under another project alone, it is that one's.
+  When Armada can resume by ID without a local record, it tells the
+  project that it couldn't verify the folder. A managed account
+  requires a verified record.
 
 ### Messages by the harness's own roads (ARMADA-HOST-1 D, 2026-12-08)
 

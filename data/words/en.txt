@@ -4331,6 +4331,7 @@ Noise Model
 Noise control:
 Noise model:
 Noise model: {}
+Noise suppression is unavailable. The microphone still works.
 None
 None (flat)
 None asked for yet: type in brush
@@ -4916,6 +4917,18 @@ Palm-proof clicks, hovering fingers ignored, Mac-like scrolling
 Palms
 Palms and Hovering Fingers
 Palms caught
+Home in the Disk Usage chart
+The new model
+Olo’s own model
+Size alone
+Starting kache…
+Stopping kache…
+Restarting kache…
+Cleaning up the store…
+kache couldn’t start. Choose {} to see why.
+kache is running.
+kache is stopped.
+Saved (demo). Restart kache to use these settings.
 Palms while typing
 Pane
 Pane Height
@@ -10731,6 +10744,7 @@ Olo's healer, a small system service, notices, starts it again (and joins the ne
 The fix installs it as a program only the administrator can change ({}), and has NetworkManager keep the chip's own address while it scans.
 The fix installs it as a program only the administrator can change ({}).
 rtkit isn't installed
+Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.
 The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
 rtkit isn't running
 The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit; while it's down they run at the normal priority. The fix starts it and has it start at boot.

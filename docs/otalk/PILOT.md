@@ -672,7 +672,7 @@ and your edits in a local file. Opening that file with `olo ui open`
 creates a panel for the program that opens it.
 
 **Review Update When Idle…** waits until all the client’s windows are
-out of sight and uploads have finished. You can minimise the windows
+out of sight and uploads have finished. You can minimize the windows
 and leave the shells running. Cancel the request with the close button
 on the status line. Software Update shows what would change and asks
 before installing anything. Rex server updates are separate.

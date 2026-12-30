@@ -135,7 +135,7 @@ so the next run receives a handover. Kind defaults and the caller's
 limits still apply. Keep `--parent` for a child. Use `oa agent set` or
 `oa assist` for smaller edits.
 ```bash
-oa project list                                            # Name, id, how many run, lead, accent colour (where one has one), folder (an agent sees its own; a lead every one, another's without its folder)
+oa project list                                            # Name, id, how many run, lead, accent color (where one has one), folder (an agent sees its own; a lead every one, another's without its folder)
 oa project create NAME --folder DIR [--make-folder] [--accent COLOUR]   # Its id said; --make-folder makes DIR
 oa project rename <TREE_ID> NAME
 oa project folder <TREE_ID> DIR [--make-folder]            # Agents already running stay where they are
@@ -1174,7 +1174,7 @@ oa vault check-signing TREE ITEM ROLE OWNER/REPO TAG PIN   # check this run's gr
 oa vault sign TREE ITEM ROLE OWNER/REPO TAG PIN            # read the CRX digest or release manifest on stdin
 # With Ask Before Signing, a person has up to 90 seconds to approve this signature in Vault.
 # check-signing never asks. Both commands need a grant for this run, repository and release tag.
-# If the person declines or the request expires or is cancelled, stop and tell your lead. Never answer it yourself.
+# If the person declines or the request expires or is canceled, stop and tell your lead. Never answer it yourself.
 oa vault share <TREE_ID> <ITEM_ID>... --for 1h              # a person shares items for an hour; --off stops sharing
 
 # Providers (Token Manager on/off per harness + Direct Account Sign-In; auto-restarts & resumes live agents)

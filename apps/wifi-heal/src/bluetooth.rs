@@ -411,8 +411,8 @@ mod tests {
         assert_eq!(probe_oom("btintel_pcie 0000:00:14.7: probe with driver btintel_pcie failed with error -19"), None);
         assert_eq!(probe_oom("iwlwifi 0000:00:14.3: probe with driver iwlwifi failed with error -12"), None);
 
-        let root = PathBuf::from(format!("/var/tmp/olo-wifi-heal-bt-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::test_dir::new("olo-wifi-heal-bt-");
+        let root = scratch.path();
         let drv = root.join("bus/pci/drivers/btintel_pcie");
         std::fs::create_dir_all(&drv).unwrap();
         // Unbound Intel PCI Bluetooth controller -> detected.
@@ -425,10 +425,9 @@ mod tests {
         std::fs::create_dir_all(&wifi).unwrap();
         std::fs::write(wifi.join("class"), "0x028000\n").unwrap();
         std::fs::write(wifi.join("vendor"), "0x8086\n").unwrap();
-        assert_eq!(unbound_pci_controllers_in(&root), vec![("0000:00:14.7".into(), "btintel_pcie".into())]);
+        assert_eq!(unbound_pci_controllers_in(root), vec![("0000:00:14.7".into(), "btintel_pcie".into())]);
         // Once bound, no longer reported as unbound.
         std::os::unix::fs::symlink(&drv, bt.join("driver")).unwrap();
-        assert!(unbound_pci_controllers_in(&root).is_empty());
-        let _ = std::fs::remove_dir_all(&root);
+        assert!(unbound_pci_controllers_in(root).is_empty());
     }
 }

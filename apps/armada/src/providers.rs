@@ -975,12 +975,19 @@ impl ArmadaApp {
         let can_sign_in = chosen.as_ref().is_some_and(|c| c.cli_available && matches!(c.cli, CliKind::Claude | CliKind::Codex | CliKind::Antigravity));
         let with_idx = usize::from(!chosen.as_ref().is_some_and(|c| c.use_token_pool));
         let with_label = chosen.as_ref().map_or_else(|| olo_kit::words::tr("Signs in with:").to_owned(), |c| olo_kit::tr!("{} signs in with:", c.display_name));
-        let mut with_field = MenuField::new("armada-program-signs-in-with", vec![SharedString::from("Token Manager"), SharedString::from("Its own sign-in")], with_idx)
-            .opener(&self.pool_pane.mode_menu)
-            .enabled(can_choose);
-        // (Its words before it where there is room for them and its longest choice whole:
-        // "Its own sign…" in a third of the screen's width. Named for agents either way.)
-        with_field = if programs_w >= 400.0 { with_field.label(with_label) } else { with_field.name(with_label) };
+        let pi = selected == Some(CliKind::Pi);
+        let direct = if pi { "Its endpoint settings" } else { "Its own sign-in" };
+        let mut with_field =
+            MenuField::new("armada-program-signs-in-with", vec![SharedString::from("Token Manager"), SharedString::from(direct)], with_idx).opener(&self.pool_pane.mode_menu).enabled(can_choose);
+        // Keep Pi's full method visible. Give up the label first, then its
+        // disabled Sign In button. The field keeps its accessible name.
+        let (show_label, show_sign_in) = if pi {
+            let room = programs_w - with_field.natural_width() - olo_kit::widgets::button_width("Sign In…", false) - m::SPACING;
+            (room >= olo_kit::widgets::divider_for(&[&with_label]), room >= 0.)
+        } else {
+            (programs_w >= 400., true)
+        };
+        with_field = if show_label { with_field.label(with_label) } else { with_field.name(with_label) };
         if let Some(cli) = selected {
             with_field = with_field.on_change(cx.msg_with(move |i: &usize| Msg::SetProviderPool(cli, *i == 0)));
         }
@@ -1002,6 +1009,8 @@ impl ArmadaApp {
         let mut controls = div().flex().flex_row().items_center().gap(px(m::SPACING)).w_full().child(with_field);
         if wide && let Some(why) = why_not {
             controls = controls.child(div().flex_1().min_w_0().child(StringView::new(why).small(true).beside(style::PLAIN_SIZE).dim(true).cut_words(true).height(m::LABEL_ROW)));
+        } else if pi {
+            controls = controls.justify_between();
         } else {
             controls = controls.child(div().flex_1());
         }
@@ -1113,14 +1122,16 @@ impl ArmadaApp {
             return self.account_page(cli, section.into_element(), inner_w, page_h, tall, cx);
         }
 
-        let mut sign_in = Button::new("Sign In…").enabled(can_sign_in);
-        if let Some(help) = chosen.as_ref().and_then(|c| c.pi_help()) {
-            sign_in = sign_in.tip(olo_kit::words::tr(help));
+        if show_sign_in {
+            let mut sign_in = Button::new("Sign In…").enabled(can_sign_in);
+            if let Some(help) = chosen.as_ref().and_then(|c| c.pi_help()) {
+                sign_in = sign_in.tip(olo_kit::words::tr(help));
+            }
+            controls = controls.child(match selected {
+                Some(cli) => sign_in.on_click(cx.msg(Msg::OpenProviderLoginDialog(cli))),
+                None => sign_in,
+            });
         }
-        controls = controls.child(match selected {
-            Some(cli) => sign_in.on_click(cx.msg(Msg::OpenProviderLoginDialog(cli))),
-            None => sign_in,
-        });
 
         // (Its list is as tall as its programs; in a tile too short for that it has the
         // room there is, two rows at the least, and scrolls.)
@@ -1588,6 +1599,9 @@ mod tests {
             let nodes = &trees[0].1;
             let row = nodes.iter().filter(|n| n.role == "Row").filter_map(|n| n.name.as_deref()).find(|s| s.contains("Pi")).unwrap();
             assert!(row.contains(status), "{row}");
+            let mode = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some("Pi signs in with")).expect("Pi's sign-in method");
+            assert!(row.contains("Its endpoint settings"), "{row}");
+            assert_eq!((mode.value.as_deref(), mode.enabled), (Some("Its endpoint settings"), false));
             assert!(!nodes.iter().any(|n| n.name.as_deref() == Some("Sign In…") && n.enabled));
             if status == "Check Pi settings" {
                 assert!(nodes.iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("auth.json"))));

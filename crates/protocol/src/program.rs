@@ -239,35 +239,51 @@ pub fn started(pid: i32) -> io::Result<Option<u64>> {
 
 /// [`started`], of the computer whose files are in `root`.
 pub fn started_in(root: &Path, pid: i32) -> io::Result<Option<u64>> {
-    Ok(told(root, pid)?.map(|(.., start)| start))
+    Ok(told(root, pid)?.map(|p| p.start))
 }
 
 /// The parent of process `pid`, and when `pid` itself started
 /// ([`started`]).
 pub fn born(pid: i32) -> io::Result<Option<(i32, u64)>> {
-    Ok(told(Path::new("/"), pid)?.map(|(_, parent, start)| (parent, start)))
+    Ok(told(Path::new("/"), pid)?.map(|p| (p.parent, p.start)))
+}
+
+/// The parent of an unreaped child, if it is still the same zombie.
+/// An exec by another thread can keep the PID and start tick.
+pub fn zombie_parent(pid: i32, start: u64) -> io::Result<Option<i32>> {
+    Ok(told(Path::new("/"), pid)?.filter(|p| p.start == start && p.zombie).map(|p| p.parent))
 }
 
 /// What process `pid` is called by the kernel, and when it started
 /// ([`started`]): both of one process, since they are read at once.
 pub fn called(pid: i32) -> io::Result<Option<(String, u64)>> {
-    Ok(told(Path::new("/"), pid)?.map(|(name, _, start)| (name, start)))
+    Ok(told(Path::new("/"), pid)?.map(|p| (p.name, p.start)))
 }
 
-/// The name, the parent and the start of process `pid`.
-fn told(root: &Path, pid: i32) -> io::Result<Option<(String, i32, u64)>> {
+struct Stat {
+    name: String,
+    parent: i32,
+    start: u64,
+    zombie: bool,
+}
+
+fn told(root: &Path, pid: i32) -> io::Result<Option<Stat>> {
     let stat = match std::fs::read(root.join(format!("proc/{pid}/stat"))) {
         Ok(stat) => stat,
         // (Gone before it was opened, or before it was read.)
         Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
         Err(e) => return Err(e),
     };
-    // (After the name, which may hold anything: the 2nd and the 20th field
-    // from its closing bracket.)
+    // The name may contain a closing bracket. After its last one the
+    // state, parent, thread count and start tick are fields 1, 2, 18 and 20.
     let stat = String::from_utf8_lossy(&stat);
     let told = stat.rsplit_once(')').and_then(|(name, rest)| {
         let mut fields = rest.split_ascii_whitespace();
-        Some((name.split_once('(')?.1.to_owned(), fields.nth(1)?.parse().ok()?, fields.nth(17)?.parse().ok()?))
+        let state = fields.next()?;
+        let parent = fields.next()?.parse().ok()?;
+        let threads = fields.nth(15)?;
+        let start = fields.nth(1)?.parse().ok()?;
+        Some(Stat { name: name.split_once('(')?.1.to_owned(), parent, start, zombie: state == "Z" && threads == "1" })
     });
     told.map(Some).ok_or_else(|| io::ErrorKind::InvalidData.into())
 }

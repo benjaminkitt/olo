@@ -50,12 +50,12 @@ impl Budget {
 
     fn with_units(state: PathBuf, quota: u64, real: bool, read: crate::Weight, set: crate::SetWeight) -> Self {
         let limited = real
-            .then(|| std::fs::read(&state).ok())
+            .then(|| olo_protocol::performance::read_regular(&state).ok())
             .flatten()
             .and_then(|data| {
-                serde_json::from_slice(&data).ok().or_else(|| {
+                serde_json::from_str(&data).ok().or_else(|| {
                     // Older supervisors recorded the names alone.
-                    let names = serde_json::from_slice::<Vec<String>>(&data).ok()?;
+                    let names = serde_json::from_str::<Vec<String>>(&data).ok()?;
                     Some(names.into_iter().map(|unit| (unit, quota)).collect())
                 })
             })
@@ -148,6 +148,25 @@ mod tests {
                 }),
             )
         }
+    }
+
+    #[test]
+    fn a_pipe_in_place_of_the_quota_record_does_not_hold_up_startup() {
+        let dir = crate::fixtures::scratch("olo-quota-");
+        let state = dir.path().join("background-power-quota.json");
+        let name = std::ffi::CString::new(state.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: name is a terminated path in this test's folder.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let writer = std::fs::File::options().read(true).write(true).open(&state).unwrap();
+        let (send, done) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let budget = Unit::default().open(&state, 500_000);
+            send.send(budget.pending()).unwrap();
+        });
+        let result = done.recv_timeout(std::time::Duration::from_secs(4));
+        drop(writer);
+        assert_eq!(result, Ok(false));
+        worker.join().unwrap();
     }
 
     #[test]

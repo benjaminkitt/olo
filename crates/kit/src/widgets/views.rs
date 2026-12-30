@@ -661,10 +661,11 @@ impl IntoElement for Tag {
         canvas(move |g, b| {
             let p = theme::palette();
             let (paint, ink) = match fill {
-                Some(f) => (style::c(f), style::ink_on(f)),
-                None => (style::c(olo_theme::mix(p.document_background, p.document_text, 0.13)), style::c(olo_theme::mix(p.document_background, p.document_text, 0.62))),
+                Some(f) => (f, p.ink_on(f)),
+                None => (olo_theme::mix(p.document_background, p.document_text, 0.13), olo_theme::mix(p.document_background, p.document_text, 0.62)),
             };
-            let r = style::tag(g, b.left(), b.top() + px(middle), &text, style::DETAIL_SIZE, font.clone(), paint, ink);
+            let ink = olo_theme::readable(ink, paint, 4.5);
+            let r = style::tag(g, b.left(), b.top() + px(middle), &text, style::DETAIL_SIZE, font.clone(), style::c(paint), style::c(ink));
             g.agent(agent::Node::label(text.clone(), r));
         })
         .paint_key(key)

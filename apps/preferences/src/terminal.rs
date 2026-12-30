@@ -185,7 +185,7 @@ fn font_style(ui: &mut Ui, divider: f32, family: &str, fonts_loaded: bool) {
         if let Some((note, problem)) = note {
             let mut text = olo_kit::widgets::StringView::new(note).size(olo_kit::style::DETAIL_SIZE).dim(true).wrap(true);
             if problem {
-                text = text.color(olo_kit::style::c(olo_kit::theme::palette().failure));
+                text = text.color(crate::form::problem_ink());
             }
             ui.add(div().flex_1().min_w_0().child(text));
         }

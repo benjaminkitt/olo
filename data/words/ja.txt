@@ -13000,6 +13000,9 @@ Noise model:
 Noise model: {}
 ノイズモデル：{}
 
+Noise suppression is unavailable. The microphone still works.
+ノイズ抑制は利用できません。マイクは引き続き使えます。
+
 None
 なし
 
@@ -14754,6 +14757,42 @@ Palms and Hovering Fingers
 
 Palms caught
 検出した手のひら
+
+Home in the Disk Usage chart
+ホーム
+
+The new model
+新しいモデル
+
+Olo’s own model
+Olo のモデル
+
+Size alone
+サイズのみ
+
+Starting kache…
+kache を起動中…
+
+Stopping kache…
+kache を停止中…
+
+Restarting kache…
+kache を再起動中…
+
+Cleaning up the store…
+ストアを整理中…
+
+kache couldn’t start. Choose {} to see why.
+kache を起動できませんでした。{} を選んで原因を確認してください。
+
+kache is running.
+kache は実行中です。
+
+kache is stopped.
+kache は停止中です。
+
+Saved (demo). Restart kache to use these settings.
+設定を保存しました（デモ）。適用するには kache を再起動してください。
 
 Palms while typing
 入力中の手のひら
@@ -32199,6 +32238,9 @@ The fix installs it as a program only the administrator can change ({}).
 
 rtkit isn't installed
 rtkitがインストールされていません
+
+Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.
+Olo Doctor は rtkit をインストールして起動し、app_server、セッション、Deskbar の優先度を上げられるようにします。
 
 The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
 パフォーマンス監視機能はrtkitでapp_server、セッション、Deskbarの優先度を上げます。rtkit（Fedora、Debian、Ubuntuでのパッケージ名）がないと通常の優先度になります。

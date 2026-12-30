@@ -15,7 +15,7 @@ use std::sync::{
 };
 
 use olo_kit::{
-    Cx, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div, metrics as m, px, style, theme,
+    Cx, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div, metrics as m, px,
     widgets::{Button, StringView, Tone, alert_card},
 };
 use olo_mail::{Failed, ImapAccount, Trouble, servers};
@@ -316,7 +316,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         .child(div().flex_1())
         .child(Button::new("Check Again").id("imap-check").enabled(!checking && !list.is_empty()).on_click(act(ui, |st, _| st.check())));
     if let Some(why) = st.unremoved.lock().unwrap().clone() {
-        items.push(StringView::new(why).wrap(true).color(style::c(theme::palette().failure)).into_element());
+        items.push(StringView::new(why).wrap(true).color(crate::form::problem_ink()).into_element());
     }
     items.push(footer.into_element());
     crate::windows::section(ui, "IMAP", items);

@@ -29,7 +29,7 @@ high-resolution displays.
 | Shadow | A soft contact shadow beneath the object, large sizes only. No long drop shadows. |
 | Proportion | Slightly chunky and tactile. Detail must still read at 32 px, and the silhouette at 16 px: a drawing says what shows at which size. |
 | Content | No text, letters or numerals, except when the glyph *is* the symbol (the "i" of About, StyledEdit's B). No brand logos except the marks Olo draws its own take on (below). |
-| Themes | One drawing in every theme; the theme gives the colors ("A theme's colors"). Check every icon on the light, dark and night panel colors. Dark-gray objects (the trash, System, a black phone) need their outline and highlights to separate them from dark panels. |
+| Themes | One drawing in every theme; the theme gives the colors ("An icon set's colors"). Check every icon on the light, dark and night panel colors. Dark-gray objects (the trash, System, a black phone) need their outline and highlights to separate them from dark panels. |
 
 Composite icons (a document with a tick, a folder with a magnifier) put
 the primary object at the back left and the modifier in front at the
@@ -243,17 +243,17 @@ classic set flattened until it's drawn).
 
 ```text
 ink 0b0b16                     # the classic ink (1b1b1f) becomes this
-grey 240 0.24                  # greys take this hue and saturation
+grey 240 0.24                  # grays take this hue and saturation
 turn 25-56 to 232 0.72 +0.12 in folder folder-open tracker
                                # hues 25 to 56: to hue 232, 0.72 of the saturation, 0.12 lighter, in those icons
 turn 196-232 by 10 0.84 +0.07  # ... turned by 10 degrees, in every icon
-flat                           # each face one colour: a gradient's stops take their mean
-levels 0 51 102 152 203 255    # a colour's red, green and blue each take the nearest of these
-greys 8                        # a grey is a multiple of this
+flat                           # each face one color: a gradient's stops take their mean
+levels 0 51 102 152 203 255    # a color's red, green and blue each take the nearest of these
+greys 8                        # a gray is a multiple of this
 no shadow                      # the soft shadow under a thing isn't drawn
-palette 959595 000000 ffffff   # every colour takes the nearest of these (a system's few pens)
+palette 959595 000000 ffffff   # every color takes the nearest of these (a system's few pens)
 gloss 0.1                      # a gradient's first stop this much lighter, its last darker
-outline 30465f 0.55            # outlines in this colour, this much there; `outline none`: none
+outline 30465f 0.55            # outlines in this color, this much there; `outline none`: none
 keep olo slack github          # these stay as they are
 ```
 
@@ -285,8 +285,8 @@ $T extrude -3,-1.5 5,0 13,0 13,11 …                  # a flat shape given dept
 $T grid PICTURE.png /var/tmp/…/g.png                 # look at it on the grid
 $T sheet /var/tmp/…/s.png A.png B.png C.png          # several on the grid at once
 $T outline PICTURE.png                               # its silhouette, in grid units
-$T region PICTURE.png 30,20                          # one part's polygon and colour
-$T pick PICTURE.png 30,20 12,40                      # colours
+$T region PICTURE.png 30,20                          # one part's polygon and color
+$T pick PICTURE.png 30,20 12,40                      # colors
 $T compare PICTURE.png data/icons/svg/NAME.svg /var/tmp/…/c.png
 ```
 

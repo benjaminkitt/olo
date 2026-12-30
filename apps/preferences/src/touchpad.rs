@@ -10,7 +10,7 @@
 use std::{sync::Arc, time::Duration};
 
 use olo_kit::{
-    Cx, SharedString, metrics as m, style, theme,
+    Cx, SharedString, metrics as m, style,
     widgets::{Button, StringView, TabView},
 };
 use olo_protocol::{
@@ -484,8 +484,7 @@ fn remapper(d: &InputDeviceInfo) -> Option<&str> {
 
 /// A problem in `failure`'s colour, and the button that fixes it.
 fn problem(ui: &mut Ui, text: String) {
-    let p = theme::palette();
-    ui.add(StringView::new(text).color(style::c(p.failure)).wrap(true));
+    ui.add(StringView::new(text).color(crate::form::problem_ink()).wrap(true));
     ui.add(Button::new("Fix in Olo Doctor…").on_click(|_, _| {
         let _ = olo_xdg::open::spawn_app(&["olo-doctor".into()], "olo.doctor");
     }));
