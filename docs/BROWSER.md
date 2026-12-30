@@ -318,12 +318,17 @@ download and waits for Downloads to open in that window. It closes
 that profile's last window with the download under way and opens a
 blank window for the profile. Downloads there lists nothing, and the
 badge shows no count.
-To check an upgrade and a return to an
-older Browser, set `OLO_BROWSER_OLD_ENGINE` and `OLO_BROWSER_OLD_KEY`
-to the earlier staged set and its verification key. The test uses
-a temporary data directory for both versions. It opens the original
-profile again after choosing a new default. Releases with a single
-profile ignore the `--profile=original` option.
+
+To check an upgrade and a return to an older Browser, point
+`OLO_BROWSER_OLD_ENGINE` at the earlier release's signed directory
+under `share/olo/Browser/Engine/Versions`. Use the programs and
+libraries from the same release. Leave `OLO_BROWSER_OLD_KEY` unset
+for a release. For an older development build, set it to that build's
+verification key.
+
+The test uses a temporary data directory for both versions. It opens
+the original profile again after choosing a new default. Releases with
+a single profile ignore the `--profile=original` option.
 
 ```sh
 /usr/bin/python3 -I tools/browser/about-check "$TMPDIR/about"
