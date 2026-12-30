@@ -31992,6 +31992,18 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Voice could open an empty headset jack after a wireless
+  microphone disconnected (#330).**~~ Even when the sound server
+  leaves that jack as the default through a reconnect, Voice keeps
+  its working microphone or picks another available one. A built-in
+  microphone without a port still works. With no available input,
+  Voice stops recording.
+- ~~**Token Manager could keep or drop the wrong paid status
+  after a Claude reset.**~~ Token Manager checks which limit
+  ran out even if the next usage report omits it. Resetting the
+  five-hour limit leaves the weekly limit alone. The same check
+  applies when a reply reaches the previous copy during an update.
+
 - ~~**Gmail labels after Undo in Mail.**~~ Mail asks Gmail for each
   message’s labels before moving it to Trash. Undo restores missing
   labels by Gmail ID and keeps labels added later. If the move back
