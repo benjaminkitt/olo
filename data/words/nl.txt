@@ -26898,7 +26898,7 @@ other: {n} niet geïnstalleerd
 one: {n} melding gewist
 other: {n} meldingen gewist
 
-{n} of Fedora {} updates are waiting: install them first, in Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
 one: Er staat {n} update voor Fedora {} klaar. Installeer die eerst in Updates.
 other: Er staan {n} updates voor Fedora {} klaar. Installeer die eerst in Updates.
 

@@ -26898,7 +26898,7 @@ other: {n} non installati
 one: {n} notifica cancellata
 other: {n} notifiche cancellate
 
-{n} of Fedora {} updates are waiting: install them first, in Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
 one: È in attesa {n} aggiornamento di Fedora {}. Installalo prima in Aggiornamenti.
 other: Sono in attesa {n} aggiornamenti di Fedora {}. Installali prima in Aggiornamenti.
 

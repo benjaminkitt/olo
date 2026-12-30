@@ -8883,7 +8883,7 @@ Quiet by schedule
 {n} new notifications
 {n} not installed
 {n} notifications cleared
-{n} of Fedora {} updates are waiting: install them first, in Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
 {n} of them SSH keys
 {n} of them are being controlled: each can be stopped once it is handed back.
 {n} other private keys in ~/.ssh

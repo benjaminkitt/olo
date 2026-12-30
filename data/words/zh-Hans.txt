@@ -26656,7 +26656,7 @@ other: {n} 个未安装
 {n} notifications cleared
 other: 已清除 {n} 条通知
 
-{n} of Fedora {} updates are waiting: install them first, in Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
 other: Fedora {} 有 {n} 项待安装的更新，请先在“更新”中安装。
 
 {n} of them SSH keys

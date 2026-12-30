@@ -26656,7 +26656,7 @@ other: 설치 안 됨 {n}개
 {n} notifications cleared
 other: 알림 {n}개 지움
 
-{n} of Fedora {} updates are waiting: install them first, in Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
 other: Fedora {} 업데이트 {n}개가 대기 중입니다. ‘업데이트’에서 먼저 설치하세요.
 
 {n} of them SSH keys

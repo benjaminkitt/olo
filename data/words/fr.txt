@@ -26898,9 +26898,9 @@ other: {n} non installés
 one: {n} notification effacée
 other: {n} notifications effacées
 
-{n} of Fedora {} updates are waiting: install them first, in Updates.
-one: {n} mise à jour de Fedora {} attend : installez-la d’abord, dans Updates.
-other: {n} mises à jour de Fedora {} attendent : installez-les d’abord, dans Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
+one: {n} mise à jour de Fedora {} est en attente. Installez-la d’abord dans « Mises à jour ».
+other: {n} mises à jour de Fedora {} sont en attente. Installez-les d’abord dans « Mises à jour ».
 
 {n} of them SSH keys
 one: dont {n} clé SSH

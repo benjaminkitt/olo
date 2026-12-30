@@ -26656,7 +26656,7 @@ other: 未インストール {n}件
 {n} notifications cleared
 other: {n}件の通知を消去しました
 
-{n} of Fedora {} updates are waiting: install them first, in Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
 other: Fedora {}の更新が{n}件あります。先に「更新」でインストールしてください。
 
 {n} of them SSH keys

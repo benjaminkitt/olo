@@ -26898,7 +26898,7 @@ other: {n} इंस्टॉल नहीं
 one: {n} सूचना साफ़ की गई
 other: {n} सूचनाएँ साफ़ की गईं
 
-{n} of Fedora {} updates are waiting: install them first, in Updates.
+{n} updates for Fedora {} are waiting. Install them first in Updates.
 one: Fedora {} का {n} अपडेट लंबित है। पहले “अपडेट” में इसे इंस्टॉल करें।
 other: Fedora {} के {n} अपडेट लंबित हैं। पहले “अपडेट” में इन्हें इंस्टॉल करें।
 
