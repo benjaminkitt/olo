@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Mail reports a partial Undo
+
+*10:01*
+
+Gmail moved the messages back but refused a label. Mail explains the result in the window language and shows the server’s reply below it.
+
+![Mail reports a partial Undo](2026-12-30/100100-mail-reports-a-partial-undo.png)
+
 ### Viewer gives the timeline room in a short tile
 
 *09:49*
