@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### A match under Quick Look’s Find bar
+
+*18:32*
+
+Jumping to line 45 leaves the first row fully visible. A wider character set can also bring the last match into view.
+
+![A match under Quick Look’s Find bar](2026-12-29/183256-a-match-under-quick-look-s-find-bar.png)
+
+### Dark text on a custom list selection
+
+*18:32*
+
+Tracker stays legible on the pale blue band. The other rows and the saved colors stay the same.
+
+![Dark text on a custom list selection](2026-12-29/183256-dark-text-on-a-custom-list-selection.png)
+
+### A file preview without a date
+
+*18:32*
+
+The error and the blue search key use text colors for their backgrounds. The file size stands alone when the server supplies no timestamp.
+
+![A file preview without a date](2026-12-29/183256-a-file-preview-without-a-date.png)
+
 ### Terminal answer markers on light paper
 
 *18:16*
