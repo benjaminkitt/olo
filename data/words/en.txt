@@ -1665,6 +1665,12 @@ Custom
 Custom Message…
 Custom Model
 Custom {} once applied (on {} until then)
+{} (customized)
+This theme uses {} icons and {} as its wallpaper.
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
 Customized.
 Customize…
 Cut
@@ -3446,6 +3452,7 @@ Key Repeat
 Key password:
 Key {} trusted.
 Key:
+This Keyboard
 Keyboard
 Keyboard Hints
 Keyboard Profile
@@ -12340,6 +12347,36 @@ Close the quotation marks.
 Codex installs in ~/.local/bin and may add that folder to your shell profile.
 Codex sends only some requests for review. Other commands can run directly.
 Customize Agent Program
+Outlines
+Highlight
+Highlighted Text
+Window Tab
+Tab Title
+Tooltips
+Progress
+Success
+Failure
+Notification Dot
+Waiting Dot
+{}, changed
+Restore {} Defaults
+Window, toolbar and menu backgrounds.
+Text throughout the desktop.
+Backgrounds in documents, lists and Terminal.
+Button and field backgrounds.
+Borders around buttons, fields and lists.
+Selections, highlighted menu items and default buttons.
+Text on a highlighted background.
+Keyboard focus, links and the text cursor.
+The active window’s tab.
+The title on the active window’s tab.
+Tooltip backgrounds.
+Progress bars.
+Successful operations.
+Failed operations.
+Warning messages.
+Deskbar marks apps that have notifications with this dot.
+Deskbar marks apps that have unread or pending items with this dot.
 Customize {}
 Defaults for New Agents
 Detected on this host: {}

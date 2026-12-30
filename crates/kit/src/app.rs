@@ -448,6 +448,8 @@ pub enum FrameMessage {
     BarOpened,
     /// What it shows needs this height (`set_content_height`).
     ContentHeight(Option<f32>),
+    /// The app measured new widths for a fixed window.
+    FittedWidth { width: f32, narrowest: f32 },
     /// A new page replaces the one the user scrolled.
     ResetScroll,
     /// A control here is lit for a moment (`spotlight::show`).
@@ -881,6 +883,18 @@ impl View for Frame {
                     cx.invalidate();
                 }
             }
+            FrameMessage::FittedWidth { width, narrowest } => {
+                if let Some(fit) = self.fit.as_mut()
+                    && fit.fixed
+                    && (fit.design.0 != width || fit.narrowest != narrowest)
+                {
+                    fit.design.0 = width;
+                    fit.narrowest = narrowest;
+                    fit.asked = None;
+                    cx.invalidate();
+                    self.follow(cx);
+                }
+            }
             FrameMessage::ResetScroll => self.scroll.set_offset(cx, olo_interface::point(px(0.), px(0.))),
             FrameMessage::Light(bounds) => {
                 self.lit = Some((bounds, Instant::now()));
@@ -1110,6 +1124,16 @@ impl Frame {
 /// (`WindowOptions::content_height`, changed as what it shows changes).
 pub fn set_content_height(cx: &mut WindowCx, height: Option<f32>) {
     cx.send_root::<Frame>(FrameMessage::ContentHeight(height));
+}
+
+/// Update the design width of a fixed window that fits its content,
+/// for example after a change of language. Give the same minimum width
+/// as at opening, or None for a layout that needs its full width.
+/// The frame still respects a tile or zoom. Other windows keep their size.
+pub fn set_fitted_width(cx: &mut WindowCx, width: f32, minimum: Option<f32>) {
+    let width = width.max(1.0);
+    let narrowest = minimum.unwrap_or(width).clamp(1.0, width);
+    cx.send_root::<Frame>(FrameMessage::FittedWidth { width, narrowest });
 }
 
 /// Show the top left of a new page in a fitted window. Scroll views

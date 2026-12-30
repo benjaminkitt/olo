@@ -5032,6 +5032,24 @@ Custom Model
 Custom {} once applied (on {} until then)
 लागू होने पर कस्टम {0} (तब तक {1})
 
+{} (customized)
+{} (अनुकूलित)
+
+This theme uses {} icons and {} as its wallpaper.
+इस थीम में {} के आइकन और {} वॉलपेपर का उपयोग होता है।
+
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+प्लैटिनम धूसर रंग, लैवेंडर टैब और नीली-बैंगनी रूपरेखाएँ Mac OS 9 की याद दिलाते हैं।
+
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+BeOS R5 के धूसर पैनल, पीला टैब और 8-बिट आइकन गहरे रंगों में भी उपलब्ध हैं।
+
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+Workbench 3 की तरह इस थीम में चौकोर कोने, सपाट धूसर, काले, सफ़ेद और नीले रंग और 16 रंगों वाले आइकन हैं।
+
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
+चमकीले सफ़ेद पैनल, चमकदार नीले नियंत्रण और आइकन Mac OS X के मूल Aqua की याद दिलाते हैं।
+
 Customized.
 अनुकूलित।
 
@@ -10419,6 +10437,9 @@ Key {} trusted.
 
 Key:
 कुंजी:
+
+This Keyboard
+यह कीबोर्ड
 
 Keyboard
 कीबोर्ड
@@ -37396,6 +37417,96 @@ Codex कुछ ही अनुरोध समीक्षा के लिए
 
 Customize Agent Program
 एजेंट प्रोग्राम अनुकूलित करें
+
+Outlines
+रूपरेखाएँ
+
+Highlight
+हाइलाइट
+
+Highlighted Text
+हाइलाइट किया गया पाठ
+
+Window Tab
+विंडो टैब
+
+Tab Title
+टैब का शीर्षक
+
+Tooltips
+टूलटिप
+
+Progress
+प्रगति
+
+Success
+सफलता
+
+Failure
+विफलता
+
+Notification Dot
+सूचना बिंदु
+
+Waiting Dot
+प्रतीक्षा बिंदु
+
+{}, changed
+{}, बदला गया
+
+Restore {} Defaults
+{} के डिफ़ॉल्ट बहाल करें
+
+Window, toolbar and menu backgrounds.
+विंडो, टूलबार और मेनू की पृष्ठभूमि।
+
+Text throughout the desktop.
+पूरे डेस्कटॉप पर पाठ।
+
+Backgrounds in documents, lists and Terminal.
+दस्तावेज़ों, सूचियों और Terminal की पृष्ठभूमि।
+
+Button and field backgrounds.
+बटनों और फ़ील्ड की पृष्ठभूमि।
+
+Borders around buttons, fields and lists.
+बटनों, फ़ील्ड और सूचियों के किनारे।
+
+Selections, highlighted menu items and default buttons.
+चयन, हाइलाइट किए गए मेनू आइटम और डिफ़ॉल्ट बटन।
+
+Text on a highlighted background.
+हाइलाइट की गई पृष्ठभूमि पर पाठ।
+
+Keyboard focus, links and the text cursor.
+कीबोर्ड फ़ोकस, लिंक और पाठ कर्सर।
+
+The active window’s tab.
+सक्रिय विंडो का टैब।
+
+The title on the active window’s tab.
+सक्रिय विंडो के टैब का शीर्षक।
+
+Tooltip backgrounds.
+टूलटिप की पृष्ठभूमि।
+
+Progress bars.
+प्रगति पट्टियाँ।
+
+Successful operations.
+सफल कार्रवाइयाँ।
+
+Failed operations.
+विफल कार्रवाइयाँ।
+
+Warning messages.
+चेतावनी संदेश।
+
+Deskbar marks apps that have notifications with this dot.
+इस बिंदु से Deskbar उन ऐप को चिह्नित करता है जिनकी सूचनाएँ हैं।
+
+Deskbar marks apps that have unread or pending items with this dot.
+इस बिंदु से Deskbar उन ऐप को चिह्नित करता है जिनमें अपठित या लंबित आइटम हैं।
 
 Customize {}
 {} अनुकूलित करें

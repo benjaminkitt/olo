@@ -105,7 +105,7 @@ pub fn backgrounds_ui(ui: &mut Ui, st: &mut BackgroundsState) {
             s.workspace_colors[ws] = c;
         });
         let h = color_control_height();
-        let ramps = (f32::from(ui.cx.viewport_size().width) - 2.0 * m::WINDOW_INSET - 2.0 * m::BOX_INSET - h - 2.0 * m::SPACING - 96.0).clamp(160.0, 260.0);
+        let ramps = (f32::from(ui.cx.viewport_size().width) - 2.0 * m::WINDOW_INSET - 2.0 * m::BOX_INSET - h - 2.0 * m::SPACING - ColorControl::fields_width()).clamp(160.0, 260.0);
         let control = ColorControl::new(format!("desktop-colour-{ws}"), rgb).ramp_width(ramps).on_change(set).build(ui.cx);
         ui.add(div().flex().flex_row().gap(px(m::SPACING)).child(ColorWell::new(colour(rgb), h)).child(control));
     });
@@ -210,10 +210,10 @@ pub fn backgrounds_ui(ui: &mut Ui, st: &mut BackgroundsState) {
         }
         ui.space(m::SPACING);
         // Your own picture, by name.
-        let _field = ui.field(
+        let field = ui.field(
             "wallpaper-own",
             own.as_deref().unwrap_or(""),
-            |f| f.hint("A picture of your own"),
+            |f| f,
             |s, v| {
                 let t = v.trim();
                 if !t.is_empty() {
@@ -221,6 +221,7 @@ pub fn backgrounds_ui(ui: &mut Ui, st: &mut BackgroundsState) {
                 }
             },
         );
+        field.update(ui.cx, |f, cx| f.set_hint("A picture of your own", cx));
         ui.add(div().flex().flex_row().gap(px(m::SPACING)).child(div().flex_1().child(ui.control_of("wallpaper-own").label("Your own:"))).child(Button::new("Choose…").on_click(move |_, _| choose())));
     });
 }

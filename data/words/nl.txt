@@ -5032,6 +5032,24 @@ Eigen model
 Custom {} once applied (on {} until then)
 Na toepassen: aangepast {} (tot dan {})
 
+{} (customized)
+{} (aangepast)
+
+This theme uses {} icons and {} as its wallpaper.
+Dit thema gebruikt pictogrammen van {} en {} als achtergrond.
+
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+Platinagrijs, een lavendelkleurige tab en lilablauwe lijnen doen denken aan Mac OS 9.
+
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+De grijze panelen, gele tab en 8-bits pictogrammen van BeOS R5 zijn er ook in een donkere versie.
+
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+Net als Workbench 3 heeft dit thema rechte hoeken, effen grijze, zwarte, witte en blauwe vlakken en pictogrammen in 16 kleuren.
+
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
+Helderwitte panelen, glanzende blauwe knoppen en glimmende pictogrammen doen denken aan het oorspronkelijke Aqua van Mac OS X.
+
 Customized.
 Aangepast.
 
@@ -10419,6 +10437,9 @@ Sleutel {} vertrouwd.
 
 Key:
 Sleutel:
+
+This Keyboard
+Dit toetsenbord
 
 Keyboard
 Toetsenbord
@@ -37396,6 +37417,96 @@ Codex laat slechts enkele verzoeken beoordelen. Andere opdrachten kunnen direct 
 
 Customize Agent Program
 Agentprogramma aanpassen
+
+Outlines
+Omtreklijnen
+
+Highlight
+Markering
+
+Highlighted Text
+Gemarkeerde tekst
+
+Window Tab
+Venstertab
+
+Tab Title
+Tabtitel
+
+Tooltips
+Tooltips
+
+Progress
+Voortgang
+
+Success
+Geslaagd
+
+Failure
+Mislukt
+
+Notification Dot
+Meldingsstip
+
+Waiting Dot
+Wachtstip
+
+{}, changed
+{}, gewijzigd
+
+Restore {} Defaults
+Standaardwaarden van {} herstellen
+
+Window, toolbar and menu backgrounds.
+Achtergrond van vensters, werkbalken en menu’s.
+
+Text throughout the desktop.
+Tekst op het hele bureaublad.
+
+Backgrounds in documents, lists and Terminal.
+Achtergrond van documenten, lijsten en Terminal.
+
+Button and field backgrounds.
+Achtergrond van knoppen en velden.
+
+Borders around buttons, fields and lists.
+Randen van knoppen, velden en lijsten.
+
+Selections, highlighted menu items and default buttons.
+Selecties, gemarkeerde menuopties en standaardknoppen.
+
+Text on a highlighted background.
+Tekst op een gemarkeerde achtergrond.
+
+Keyboard focus, links and the text cursor.
+Toetsenbordfocus, koppelingen en tekstcursor.
+
+The active window’s tab.
+Tab van het actieve venster.
+
+The title on the active window’s tab.
+Titel op de tab van het actieve venster.
+
+Tooltip backgrounds.
+Achtergrond van tooltips.
+
+Progress bars.
+Voortgangsbalken.
+
+Successful operations.
+Geslaagde bewerkingen.
+
+Failed operations.
+Mislukte bewerkingen.
+
+Warning messages.
+Waarschuwingen.
+
+Deskbar marks apps that have notifications with this dot.
+Deskbar geeft met deze stip aan welke apps meldingen hebben.
+
+Deskbar marks apps that have unread or pending items with this dot.
+Deskbar geeft met deze stip aan welke apps ongelezen of openstaande items hebben.
 
 Customize {}
 {} aanpassen

@@ -5032,6 +5032,24 @@ Modèle personnalisé
 Custom {} once applied (on {} until then)
 Personnalisé {} une fois appliqué ({} d’ici là)
 
+{} (customized)
+{} (personnalisé)
+
+This theme uses {} icons and {} as its wallpaper.
+Ce thème utilise les icônes de {} et le fond d’écran {}.
+
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+Le gris platine, l’onglet lavande et les contours bleu lilas rappellent Mac OS 9.
+
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+Les panneaux gris, l’onglet jaune et les icônes 8 bits de BeOS R5 existent aussi en version sombre.
+
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+Comme Workbench 3, ce thème associe angles droits, aplats de gris, de noir, de blanc et de bleu, et icônes en 16 couleurs.
+
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
+Les panneaux d’un blanc éclatant, les commandes bleu brillant et les icônes lustrées rappellent la première version d’Aqua sous Mac OS X.
+
 Customized.
 Personnalisé.
 
@@ -10419,6 +10437,9 @@ Clé {} approuvée.
 
 Key:
 Clé :
+
+This Keyboard
+Ce clavier
 
 Keyboard
 Clavier
@@ -37396,6 +37417,96 @@ Codex ne soumet que certaines demandes à révision. Les autres commandes peuven
 
 Customize Agent Program
 Personnaliser le programme de l’agent
+
+Outlines
+Contours
+
+Highlight
+Surbrillance
+
+Highlighted Text
+Texte en surbrillance
+
+Window Tab
+Onglet de fenêtre
+
+Tab Title
+Titre de l’onglet
+
+Tooltips
+Infobulles
+
+Progress
+Progression
+
+Success
+Réussite
+
+Failure
+Échec
+
+Notification Dot
+Point de notification
+
+Waiting Dot
+Point d’attente
+
+{}, changed
+{}, avec modifications
+
+Restore {} Defaults
+Réinitialiser {}
+
+Window, toolbar and menu backgrounds.
+Arrière-plan des fenêtres, des barres d’outils et des menus.
+
+Text throughout the desktop.
+Texte sur l’ensemble du bureau.
+
+Backgrounds in documents, lists and Terminal.
+Arrière-plan des documents, des listes et de Terminal.
+
+Button and field backgrounds.
+Arrière-plan des boutons et des champs.
+
+Borders around buttons, fields and lists.
+Bordure des boutons, des champs et des listes.
+
+Selections, highlighted menu items and default buttons.
+Sélections, éléments de menu en surbrillance et boutons par défaut.
+
+Text on a highlighted background.
+Texte sur un fond en surbrillance.
+
+Keyboard focus, links and the text cursor.
+Focus du clavier, liens et curseur de texte.
+
+The active window’s tab.
+Onglet de la fenêtre active.
+
+The title on the active window’s tab.
+Titre de l’onglet de la fenêtre active.
+
+Tooltip backgrounds.
+Arrière-plan des infobulles.
+
+Progress bars.
+Barres de progression.
+
+Successful operations.
+Opérations réussies.
+
+Failed operations.
+Opérations échouées.
+
+Warning messages.
+Messages d’avertissement.
+
+Deskbar marks apps that have notifications with this dot.
+Deskbar signale par ce point les apps qui ont des notifications.
+
+Deskbar marks apps that have unread or pending items with this dot.
+Deskbar signale par ce point les apps qui ont des éléments non lus ou en attente.
 
 Customize {}
 Personnaliser {}

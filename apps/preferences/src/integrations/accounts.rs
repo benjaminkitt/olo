@@ -22,7 +22,7 @@ pub struct Row {
 }
 
 pub struct Table {
-    search: Option<Child<SearchField>>,
+    search: Option<(Child<SearchField>, &'static str)>,
     model: ListModel,
     chosen: Rc<RefCell<Option<String>>>,
 }
@@ -40,8 +40,10 @@ impl Table {
     /// Only a visible selection enables actions. The click and double click
     /// both use the IDs in the drawn list, even if a worker has newer rows.
     pub fn show(&mut self, ui: &mut Ui, items: &mut Vec<Element>, provider: &'static str, mut rows: Vec<Row>, reading: bool, edit: Option<fn(String)>) -> Option<String> {
-        let search = self.search.get_or_insert_with(|| {
-            let search = search_field(ui.cx, "Find an account…");
+        const HINT: &str = "Find an account…";
+        let language = olo_kit::words::current().code;
+        let (search, shown) = self.search.get_or_insert_with(|| {
+            let search = search_field(ui.cx, HINT);
             let model = self.model.clone();
             ui.cx.subscribe(&search, move |_, e: &SearchEvent, cx| match e {
                 SearchEvent::Changed => {
@@ -50,10 +52,17 @@ impl Table {
                 }
                 SearchEvent::Entered => model.focus(cx),
             });
-            search
+            (search, language)
         });
         let query = search.read(ui.cx).text(ui.cx).trim().to_lowercase();
         let find = search.read(ui.cx).field().downgrade();
+        if *shown != language {
+            *shown = language;
+            find.update(ui.cx, |field, cx| {
+                field.set_hint(HINT, cx);
+                field.set_name(HINT, cx);
+            });
+        }
         items.push(
             div()
                 .child(&*search)

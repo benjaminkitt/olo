@@ -5002,6 +5002,24 @@ Custom Model
 Custom {} once applied (on {} until then)
 套用後使用自訂{0}（目前為{1}）
 
+{} (customized)
+{}（已自訂）
+
+This theme uses {} icons and {} as its wallpaper.
+此主題使用 {} 圖像和「{}」桌布。
+
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+鉑灰色背景、淡紫色分頁和藍紫色外框讓人想起 Mac OS 9。
+
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+BeOS R5 的灰色面板、黃色分頁和 8 位元圖像也有深色版本。
+
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+如同 Workbench 3，此主題使用直角、灰黑白藍純色塊和 16 色圖像。
+
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
+亮白色面板、有光澤的藍色控制項和閃亮的圖像讓人想起 Mac OS X 最初的 Aqua。
+
 Customized.
 已自訂。
 
@@ -10344,6 +10362,9 @@ Key {} trusted.
 
 Key:
 金鑰：
+
+This Keyboard
+此鍵盤
 
 Keyboard
 鍵盤
@@ -37026,6 +37047,96 @@ Codex 只提交部分請求供審核。其他指令可直接執行。
 
 Customize Agent Program
 自訂代理程式
+
+Outlines
+外框
+
+Highlight
+反白
+
+Highlighted Text
+反白文字
+
+Window Tab
+視窗分頁
+
+Tab Title
+分頁標題
+
+Tooltips
+工具提示
+
+Progress
+進度
+
+Success
+成功
+
+Failure
+失敗
+
+Notification Dot
+通知圓點
+
+Waiting Dot
+等待圓點
+
+{}, changed
+{}，已更改
+
+Restore {} Defaults
+還原 {} 的預設值
+
+Window, toolbar and menu backgrounds.
+視窗、工具列和選單的背景。
+
+Text throughout the desktop.
+整個桌面上的文字。
+
+Backgrounds in documents, lists and Terminal.
+文件、列表和 Terminal 的背景。
+
+Button and field backgrounds.
+按鈕和欄位的背景。
+
+Borders around buttons, fields and lists.
+按鈕、欄位和列表的外框。
+
+Selections, highlighted menu items and default buttons.
+選取範圍、反白的選單項目和預設按鈕。
+
+Text on a highlighted background.
+反白背景上的文字。
+
+Keyboard focus, links and the text cursor.
+鍵盤焦點、連結和文字游標。
+
+The active window’s tab.
+作用中視窗的分頁。
+
+The title on the active window’s tab.
+作用中視窗分頁上的標題。
+
+Tooltip backgrounds.
+工具提示的背景。
+
+Progress bars.
+進度列。
+
+Successful operations.
+成功的操作。
+
+Failed operations.
+失敗的操作。
+
+Warning messages.
+警告訊息。
+
+Deskbar marks apps that have notifications with this dot.
+Deskbar 以這個圓點標示有通知的 App。
+
+Deskbar marks apps that have unread or pending items with this dot.
+Deskbar 以這個圓點標示有未讀或待處理項目的 App。
 
 Customize {}
 自訂 {}

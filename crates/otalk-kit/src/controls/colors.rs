@@ -24,7 +24,7 @@ pub(super) fn draw(n: &Node, flow: Flow<'_>, pick: &Selection, cx: &mut Cx<Windo
         return plane::draw(n, color, pick, side(flow.compact_plane()), cx);
     }
     let key = n.key.clone();
-    let width = (flow.width - 96. - m::SPACING).clamp(40., 260.);
+    let width = (flow.width - olo_kit::widgets::ColorControl::fields_width() - m::SPACING).clamp(40., 260.);
     olo_kit::widgets::ColorControl::new(key.clone(), [r, g, b])
         .ramp_width(width)
         .enabled(n.callbacks.contains_key("change") && !n.flag("disabled"))

@@ -7881,6 +7881,9 @@ it.
   keeping the drag, and Red/Green/Blue fields following the color unless
   typed in; `on_change` gets each new color) and `ColorWell::new(color,
   size)`, its sample; `color_control_height()` sizes a well beside it.
+  Reserve `ColorControl::fields_width()` plus `metrics::SPACING`
+  beside the ramps. It measures all three labels in the current
+  language and leaves room for values through 255.
   `pictures::thumbnail(cx, path, px)`: a picture file no bigger than `px`
   device pixels, decoded on a thread of its own and kept by path, mtime
   and size; None until it's ready, then every window is drawn again (so
@@ -11954,6 +11957,14 @@ Run it:
 - headlessly, as a test: the layout lint (below).
 
 ### Windows fit what they show (`WindowOptions::fits_content`)
+
+When a fixed panel needs a different width after a language
+change, call `olo_kit::set_fitted_width(cx, width, minimum)` with
+the newly measured design width and optional minimum, in points.
+Use `None` if the panel needs its full width. The frame fits the
+new layout to the available screen and respects a tile or zoom.
+Only fixed windows opened with `fits_content()` follow this call.
+Hot Corners uses it to fit the longest translated menu item.
 
 When a fitted window replaces a scrolled page, call
 `olo_kit::reset_frame_scroll(cx)` if the new page needs to start at

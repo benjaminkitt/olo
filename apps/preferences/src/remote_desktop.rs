@@ -1246,7 +1246,8 @@ fn listen_on(
                 let where_ = match address {
                     Some(a) => StringView::new(a).mono(true),
                     None => StringView::new("Not connected").dim(true),
-                };
+                }
+                .height(m::MARK_ROW);
                 div()
                     .h(px(NETWORK_ROW))
                     .px(px(m::CELL_INSET))
@@ -1437,6 +1438,36 @@ mod tests {
     /// The longest a test waits for the worker: a hang guard, which only a
     /// broken test reaches.
     const HANG: Duration = Duration::from_secs(75);
+
+    #[test]
+    fn translated_layout_aligns_disconnected_networks_at_fractional_scales() {
+        crate::test_language::in_language("fr", || {
+            use olo_kit::lint::{Lint, drawn, settle};
+            let _lint = Lint::new();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            {
+                let mut s = link(olo_kit::Proxy::new(|_| {})).shared.lock().unwrap();
+                s.settings = Settings::default();
+                s.published = Published::default();
+            }
+            let panel = crate::Panel::RemoteDesktop;
+            let (w, h) = panel.design();
+            let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+            let window = olo_kit::open_window(options, move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
+            for scale in [1.25, 1.75] {
+                window.with(move |cx| cx.set_headless_scale(scale));
+                settle(&window);
+                let lines = drawn(&window, olo_kit::review::drawn_lines);
+                let unavailable = olo_kit::words::tr("Not connected");
+                let positions = lines.iter().filter_map(|(label, y, _)| (label == unavailable).then_some(*y)).collect::<Vec<_>>();
+                for network in ["Tailscale", olo_kit::words::tr("Ethernet")] {
+                    let row = lines.iter().find(|(name, ..)| name == network).unwrap();
+                    assert!(positions.iter().any(|y| (*y - row.1).abs() < 0.01), "{network} at {scale}× has baseline {}, status baselines {positions:?}", row.1);
+                }
+            }
+            window.close();
+        });
+    }
 
     #[test]
     fn a_new_remote_desktop_explains_the_password_and_fingerprint_in_german() {

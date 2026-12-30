@@ -5032,6 +5032,24 @@ Modello personalizzato
 Custom {} once applied (on {} until then)
 Dopo l’applicazione: personalizzato {} (fino ad allora {})
 
+{} (customized)
+{} (personalizzato)
+
+This theme uses {} icons and {} as its wallpaper.
+Questo tema usa le icone di {} e lo sfondo {}.
+
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+Il grigio platino, la scheda color lavanda e i contorni blu lilla ricordano Mac OS 9.
+
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+I pannelli grigi, la scheda gialla e le icone a 8 bit di BeOS R5 sono disponibili anche in una versione scura.
+
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+Come Workbench 3, questo tema ha angoli retti, superfici piatte grigie, nere, bianche e blu e icone a 16 colori.
+
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
+I pannelli bianchissimi, i controlli blu lucidi e le icone brillanti ricordano la prima versione di Aqua in Mac OS X.
+
 Customized.
 Personalizzato.
 
@@ -10419,6 +10437,9 @@ Chiave {} autorizzata.
 
 Key:
 Chiave:
+
+This Keyboard
+Questa tastiera
 
 Keyboard
 Tastiera
@@ -37396,6 +37417,96 @@ Codex invia solo alcune richieste per la revisione. Può eseguire altri comandi 
 
 Customize Agent Program
 Personalizza programma agente
+
+Outlines
+Contorni
+
+Highlight
+Evidenziazione
+
+Highlighted Text
+Testo evidenziato
+
+Window Tab
+Scheda della finestra
+
+Tab Title
+Titolo della scheda
+
+Tooltips
+Suggerimenti
+
+Progress
+Avanzamento
+
+Success
+Esito positivo
+
+Failure
+Errore
+
+Notification Dot
+Punto di notifica
+
+Waiting Dot
+Punto di attesa
+
+{}, changed
+{}, con modifiche
+
+Restore {} Defaults
+Ripristina le impostazioni di {}
+
+Window, toolbar and menu backgrounds.
+Sfondo di finestre, barre degli strumenti e menu.
+
+Text throughout the desktop.
+Testo in tutto il desktop.
+
+Backgrounds in documents, lists and Terminal.
+Sfondo di documenti, elenchi e Terminal.
+
+Button and field backgrounds.
+Sfondo di pulsanti e campi.
+
+Borders around buttons, fields and lists.
+Bordi di pulsanti, campi ed elenchi.
+
+Selections, highlighted menu items and default buttons.
+Selezioni, voci di menu evidenziate e pulsanti predefiniti.
+
+Text on a highlighted background.
+Testo su sfondo evidenziato.
+
+Keyboard focus, links and the text cursor.
+Focus della tastiera, collegamenti e cursore del testo.
+
+The active window’s tab.
+Scheda della finestra attiva.
+
+The title on the active window’s tab.
+Titolo sulla scheda della finestra attiva.
+
+Tooltip backgrounds.
+Sfondo dei suggerimenti.
+
+Progress bars.
+Barre di avanzamento.
+
+Successful operations.
+Operazioni riuscite.
+
+Failed operations.
+Operazioni non riuscite.
+
+Warning messages.
+Messaggi di avviso.
+
+Deskbar marks apps that have notifications with this dot.
+Deskbar indica con questo punto le app con notifiche.
+
+Deskbar marks apps that have unread or pending items with this dot.
+Deskbar indica con questo punto le app con elementi da leggere o in attesa.
 
 Customize {}
 Personalizza {}

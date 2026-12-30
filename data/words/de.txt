@@ -5032,6 +5032,24 @@ Eigenes Modell
 Custom {} once applied (on {} until then)
 Eigene {}, sobald angewendet (bis dahin {})
 
+{} (customized)
+{} (angepasst)
+
+This theme uses {} icons and {} as its wallpaper.
+Dieses Thema verwendet Symbole aus {} und das Hintergrundbild {}.
+
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+Platingrau, ein lavendelfarbener Reiter und lilablaue Umrisse erinnern an Mac OS 9.
+
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+Die grauen Fenster, der gelbe Reiter und die 8-Bit-Symbole von BeOS R5 sind auch in einer dunklen Variante verfügbar.
+
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+Wie Workbench 3 hat dieses Thema eckige Fenster, einfarbige Flächen in Grau, Schwarz, Weiß und Blau sowie Symbole mit 16 Farben.
+
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
+Leuchtend weiße Fenster, glänzende blaue Bedienelemente und schimmernde Symbole erinnern an das ursprüngliche Aqua von Mac OS X.
+
 Customized.
 Angepasst.
 
@@ -10419,6 +10437,9 @@ Schlüssel {} vertraut.
 
 Key:
 Schlüssel:
+
+This Keyboard
+Diese Tastatur
 
 Keyboard
 Tastatur
@@ -37396,6 +37417,96 @@ Codex lässt nur manche Anfragen prüfen. Andere Befehle können direkt ausgefü
 
 Customize Agent Program
 Agentenprogramm anpassen
+
+Outlines
+Umrisse
+
+Highlight
+Hervorhebung
+
+Highlighted Text
+Hervorgehobener Text
+
+Window Tab
+Fensterreiter
+
+Tab Title
+Reitertitel
+
+Tooltips
+Kurzinfos
+
+Progress
+Fortschritt
+
+Success
+Erfolg
+
+Failure
+Fehler
+
+Notification Dot
+Benachrichtigungspunkt
+
+Waiting Dot
+Wartepunkt
+
+{}, changed
+{}, geändert
+
+Restore {} Defaults
+{} zurücksetzen
+
+Window, toolbar and menu backgrounds.
+Hintergrund von Fenstern, Symbolleisten und Menüs.
+
+Text throughout the desktop.
+Text auf dem gesamten Desktop.
+
+Backgrounds in documents, lists and Terminal.
+Hintergrund in Dokumenten, Listen und Terminal.
+
+Button and field backgrounds.
+Hintergrund von Schaltflächen und Feldern.
+
+Borders around buttons, fields and lists.
+Rahmen um Schaltflächen, Felder und Listen.
+
+Selections, highlighted menu items and default buttons.
+Auswahl, hervorgehobene Menüeinträge und Standardschaltflächen.
+
+Text on a highlighted background.
+Text auf hervorgehobenem Hintergrund.
+
+Keyboard focus, links and the text cursor.
+Tastaturfokus, Links und Textcursor.
+
+The active window’s tab.
+Reiter des aktiven Fensters.
+
+The title on the active window’s tab.
+Titel auf dem Reiter des aktiven Fensters.
+
+Tooltip backgrounds.
+Hintergrund von Kurzinfos.
+
+Progress bars.
+Fortschrittsbalken.
+
+Successful operations.
+Erfolgreiche Vorgänge.
+
+Failed operations.
+Fehlgeschlagene Vorgänge.
+
+Warning messages.
+Warnmeldungen.
+
+Deskbar marks apps that have notifications with this dot.
+Deskbar markiert Apps mit Benachrichtigungen mit diesem Punkt.
+
+Deskbar marks apps that have unread or pending items with this dot.
+Deskbar markiert Apps mit ungelesenen oder ausstehenden Einträgen mit diesem Punkt.
 
 Customize {}
 {} anpassen

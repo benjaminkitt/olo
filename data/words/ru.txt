@@ -5092,6 +5092,24 @@ Custom Model
 Custom {} once applied (on {} until then)
 После применения — свой режим {0} (пока {1})
 
+{} (customized)
+{} (изменено)
+
+This theme uses {} icons and {} as its wallpaper.
+Тема использует значки {} и обои «{}».
+
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+Платиново-серый фон, лавандовая вкладка и сиренево-голубые контуры напоминают Mac OS 9.
+
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+Серые панели, жёлтая вкладка и 8-битные значки BeOS R5 доступны и в тёмном варианте.
+
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+Как в Workbench 3, здесь прямые углы, однотонные серые, чёрные, белые и синие поверхности и 16-цветные значки.
+
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
+Ярко-белые панели, глянцевые синие элементы управления и блестящие значки напоминают первую версию Aqua в Mac OS X.
+
 Customized.
 Настроено.
 
@@ -10569,6 +10587,9 @@ Key {} trusted.
 
 Key:
 Ключ:
+
+This Keyboard
+Эта клавиатура
 
 Keyboard
 Клавиатура
@@ -38136,6 +38157,96 @@ Codex отправляет на проверку лишь часть запро�
 
 Customize Agent Program
 Настройка программы агента
+
+Outlines
+Контуры
+
+Highlight
+Выделение
+
+Highlighted Text
+Выделенный текст
+
+Window Tab
+Вкладка окна
+
+Tab Title
+Заголовок вкладки
+
+Tooltips
+Подсказки
+
+Progress
+Ход выполнения
+
+Success
+Успех
+
+Failure
+Сбой
+
+Notification Dot
+Точка уведомления
+
+Waiting Dot
+Точка ожидания
+
+{}, changed
+{}, изменено
+
+Restore {} Defaults
+Вернуть настройки {}
+
+Window, toolbar and menu backgrounds.
+Фон окон, панелей инструментов и меню.
+
+Text throughout the desktop.
+Текст на всём рабочем столе.
+
+Backgrounds in documents, lists and Terminal.
+Фон документов, списков и Terminal.
+
+Button and field backgrounds.
+Фон кнопок и полей.
+
+Borders around buttons, fields and lists.
+Рамки кнопок, полей и списков.
+
+Selections, highlighted menu items and default buttons.
+Выделенные области, подсвеченные пункты меню и кнопки по умолчанию.
+
+Text on a highlighted background.
+Текст на выделенном фоне.
+
+Keyboard focus, links and the text cursor.
+Фокус клавиатуры, ссылки и текстовый курсор.
+
+The active window’s tab.
+Вкладка активного окна.
+
+The title on the active window’s tab.
+Заголовок на вкладке активного окна.
+
+Tooltip backgrounds.
+Фон подсказок.
+
+Progress bars.
+Индикаторы хода выполнения.
+
+Successful operations.
+Успешные операции.
+
+Failed operations.
+Операции, завершившиеся ошибкой.
+
+Warning messages.
+Предупреждения.
+
+Deskbar marks apps that have notifications with this dot.
+Этой точкой на Deskbar отмечены приложения с уведомлениями.
+
+Deskbar marks apps that have unread or pending items with this dot.
+Этой точкой на Deskbar отмечены приложения с непрочитанными или ожидающими элементами.
 
 Customize {}
 Настроить {}

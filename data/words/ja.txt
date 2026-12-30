@@ -5002,6 +5002,24 @@ Custom Model
 Custom {} once applied (on {} until then)
 適用後はカスタム{}（現在は{}）
 
+{} (customized)
+{}（カスタマイズ済み）
+
+This theme uses {} icons and {} as its wallpaper.
+このテーマでは {} のアイコンと壁紙「{}」を使います。
+
+Platinum gray, a lavender tab and lilac blue outlines recall Mac OS 9.
+プラチナグレー、ラベンダー色のタブ、薄紫がかった青の輪郭が Mac OS 9 を思わせます。
+
+The gray panels, yellow tab and 8-bit icons of BeOS R5 also come in a dark version.
+BeOS R5 のグレーのパネル、黄色いタブ、8 ビットのアイコンにはダーク版もあります。
+
+Like Workbench 3, this theme has square corners, flat grays, black, white and blue, and 16-color icons.
+Workbench 3 と同じく、直角の隅、グレー、黒、白、青の平らな面と 16 色のアイコンが特徴です。
+
+Bright white panels, glossy blue controls and shiny icons recall the original Aqua in Mac OS X.
+真っ白なパネル、光沢のある青いコントロール、輝くアイコンが Mac OS X 初期の Aqua を思わせます。
+
 Customized.
 カスタマイズ済み。
 
@@ -10344,6 +10362,9 @@ Key {} trusted.
 
 Key:
 鍵：
+
+This Keyboard
+このキーボード
 
 Keyboard
 キーボード
@@ -37026,6 +37047,96 @@ Codex は一部のリクエストだけを審査に送ります。他のコマ�
 
 Customize Agent Program
 エージェントプログラムをカスタマイズ
+
+Outlines
+輪郭
+
+Highlight
+強調表示
+
+Highlighted Text
+強調表示された文字
+
+Window Tab
+ウィンドウのタブ
+
+Tab Title
+タブのタイトル
+
+Tooltips
+ツールチップ
+
+Progress
+進捗
+
+Success
+成功
+
+Failure
+失敗
+
+Notification Dot
+通知ドット
+
+Waiting Dot
+待機ドット
+
+{}, changed
+{}、変更済み
+
+Restore {} Defaults
+{} を初期設定に戻す
+
+Window, toolbar and menu backgrounds.
+ウィンドウ、ツールバー、メニューの背景。
+
+Text throughout the desktop.
+デスクトップ全体の文字。
+
+Backgrounds in documents, lists and Terminal.
+書類、リスト、Terminal の背景。
+
+Button and field backgrounds.
+ボタンと入力欄の背景。
+
+Borders around buttons, fields and lists.
+ボタン、入力欄、リストの枠線。
+
+Selections, highlighted menu items and default buttons.
+選択範囲、強調表示したメニュー項目、デフォルトのボタン。
+
+Text on a highlighted background.
+強調表示された背景の上の文字。
+
+Keyboard focus, links and the text cursor.
+キーボードのフォーカス、リンク、テキストカーソル。
+
+The active window’s tab.
+アクティブなウィンドウのタブ。
+
+The title on the active window’s tab.
+アクティブなウィンドウのタブに表示するタイトル。
+
+Tooltip backgrounds.
+ツールチップの背景。
+
+Progress bars.
+進捗バー。
+
+Successful operations.
+成功した操作。
+
+Failed operations.
+失敗した操作。
+
+Warning messages.
+警告メッセージ。
+
+Deskbar marks apps that have notifications with this dot.
+Deskbar で通知があるアプリにこのドットが付きます。
+
+Deskbar marks apps that have unread or pending items with this dot.
+Deskbar で未読または保留中の項目があるアプリにこのドットが付きます。
 
 Customize {}
 {} をカスタマイズ
