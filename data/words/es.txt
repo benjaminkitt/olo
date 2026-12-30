@@ -8745,6 +8745,15 @@ Usuario entrante
 Incomplete expression
 Expresión incompleta
 
+Can’t divide by zero
+No se puede dividir por cero
+
+Missing )
+Falta «)»
+
+Unexpected “{}”
+«{}» inesperado
+
 Indent Less
 Reducir sangría
 

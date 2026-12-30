@@ -8745,6 +8745,15 @@ Nom d’utilisateur entrant
 Incomplete expression
 Expression incomplète
 
+Can’t divide by zero
+Division par zéro impossible
+
+Missing )
+Il manque « ) »
+
+Unexpected “{}”
+« {} » inattendu
+
 Indent Less
 Réduire le retrait
 

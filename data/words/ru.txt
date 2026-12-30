@@ -8863,6 +8863,15 @@ Incoming user name
 Incomplete expression
 Неполное выражение
 
+Can’t divide by zero
+Делить на ноль нельзя
+
+Missing )
+Нет «)»
+
+Unexpected “{}”
+Лишний знак «{}»
+
 Indent Less
 Уменьшить отступ
 

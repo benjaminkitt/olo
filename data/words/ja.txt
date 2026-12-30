@@ -8686,6 +8686,15 @@ Incoming user name
 Incomplete expression
 式が未完成です
 
+Can’t divide by zero
+0 では割れません
+
+Missing )
+「)」がありません
+
+Unexpected “{}”
+予期しない「{}」です
+
 Indent Less
 インデントを減らす
 

@@ -627,8 +627,34 @@ fn olo_kit_base_adopt() {
 mod test_dir;
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_display_keeps_the_expression_and_explains_the_error_in_german() {
+        test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let (w, h) = Keypad::Basic.size();
+            let window = WindowOptions::new("DeskCalc", w, h);
+            for (sum, reason) in [("1/0", "Division durch null"), ("3%0", "Division durch null"), ("(1 2)", "„)“ fehlt"), ("1+^", "Unerwartetes Zeichen „^“")] {
+                let nodes = lint.tree_after(
+                    &window,
+                    |cx| DeskCalc::new(cx, (Settings::default(), None)),
+                    move |calc, cx| {
+                        calc.put(sum.into(), cx);
+                        calc.evaluate(cx);
+                    },
+                );
+                for line in [sum, reason] {
+                    assert!(nodes.iter().any(|n| n.name.as_deref() == Some(line)), "missing {line:?} for {sum}");
+                }
+            }
+        });
+    }
 
     #[test]
     fn an_agent_screen_inherits_the_keypad_and_angle_but_keeps_its_own_sums() {

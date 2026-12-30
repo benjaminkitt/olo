@@ -8686,6 +8686,15 @@ Incoming user name
 Incomplete expression
 완성되지 않은 수식
 
+Can’t divide by zero
+0으로 나눌 수 없습니다
+
+Missing )
+‘)’가 없습니다
+
+Unexpected “{}”
+예기치 않은 기호 ‘{}’
+
 Indent Less
 내어쓰기
 

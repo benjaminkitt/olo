@@ -8686,6 +8686,15 @@ Incoming user name
 Incomplete expression
 表达式不完整
 
+Can’t divide by zero
+不能除以零
+
+Missing )
+缺少“)”
+
+Unexpected “{}”
+意外的符号“{}”
+
 Indent Less
 减少缩进
 

@@ -8745,6 +8745,15 @@ Incoming user name
 Incomplete expression
 अधूरा व्यंजक
 
+Can’t divide by zero
+शून्य से भाग नहीं दे सकते
+
+Missing )
+“)” नहीं है
+
+Unexpected “{}”
+अनपेक्षित चिह्न “{}”
+
 Indent Less
 हाशिया घटाएँ
 

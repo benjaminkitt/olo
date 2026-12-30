@@ -8745,6 +8745,15 @@ Inkomende gebruikersnaam
 Incomplete expression
 Onvolledige uitdrukking
 
+Can’t divide by zero
+Delen door nul kan niet
+
+Missing )
+‘)’ ontbreekt
+
+Unexpected “{}”
+Onverwacht teken ‘{}’
+
 Indent Less
 Inspringing verkleinen
 

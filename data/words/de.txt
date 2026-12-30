@@ -8745,6 +8745,15 @@ Benutzername für den Posteingang
 Incomplete expression
 Unvollständiger Ausdruck
 
+Can’t divide by zero
+Division durch null
+
+Missing )
+„)“ fehlt
+
+Unexpected “{}”
+Unerwartetes Zeichen „{}“
+
 Indent Less
 Einzug verkleinern
 
