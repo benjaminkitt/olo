@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Terminal answer markers on light paper
+
+*18:16*
+
+PLUM and LIME have visible dots. The sample also checks text marked as hidden and a dot printed in the same explicit foreground and background color.
+
+![Terminal answer markers on light paper](2026-12-29/181631-terminal-answer-markers-on-light-paper.png)
+
+### Screenshot’s preview at 1.5×
+
+*18:16*
+
+The frame lines up with the controls below. The dimensions use the status text color and sit level with Save as.
+
+![Screenshot’s preview at 1.5×](2026-12-29/181631-screenshot-s-preview-at-1-5.png)
+
 ### Whole dots in an idle password field
 
 *17:59*
