@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Tables restores two unsaved workbooks on retry
+
+*15:30*
+
+After the restart, cells A1 and B1 still show 223 and 446 on the left, 347 and 694 on the right. Both workbooks remain marked “Modified” with A2 selected.
+
+![Tables restores two unsaved workbooks on retry](2026-12-30/153026-tables-restores-two-unsaved-workbooks-on-retry.png)
+
+### Ethernet details line up in French
+
+*15:30*
+
+The values for the hardware address, interface and traffic now line up in one column, with space after “Adresse matérielle”.
+
+![Ethernet details line up in French](2026-12-30/153026-ethernet-details-line-up-in-french.png)
+
+### The Hosts table fits all four Russian headings
+
+*15:30*
+
+The selected host’s address, names and “Office” comment fit without horizontal scrolling. The fields below line up beside the longer Russian labels.
+
+![The Hosts table fits all four Russian headings](2026-12-30/153026-the-hosts-table-fits-all-four-russian-headings.png)
+
 ### DNS servers line up by connection
 
 *14:55*
