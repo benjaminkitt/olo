@@ -156,7 +156,7 @@ pub struct ArchiveWin {
 
 pub fn options(path: &Path) -> WindowOptions {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    WindowOptions::new(name, 620.0, 440.0).min_size(420.0, 260.0)
+    WindowOptions::new(name, 620.0, 440.0).min_size(352.0, 220.0)
 }
 
 impl ArchiveWin {
@@ -447,14 +447,21 @@ impl View for ArchiveWin {
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let p = olo_kit::theme::palette();
         let bar = MenuBar::of(self, cx, |v, _| v.menus());
-        let mut place = vec![self.name.clone()];
-        place.extend(self.dir.components().map(|c| c.as_os_str().to_string_lossy().into_owned()));
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(m::SPACING))
-            .child(Button::new("Enclosing Folder").id("parent").enabled(!self.dir.as_os_str().is_empty()).on_click(cx.msg(Msg::Up)))
-            .child(div().flex_1().min_w_0().child(StringView::new(place.join(" ▸ ")).cut(true)));
+        // The password prompt already names the archive. In a short tile,
+        // keep the path and Enclosing Folder only inside a folder.
+        let short = self.wants.is_some() && f32::from(cx.viewport_size().height) < 260.0;
+        let mut col = div().size_full().flex().flex_col().gap(px(if short { m::TIGHT } else { m::SPACING })).p(px(m::WINDOW_INSET));
+        if !short || !self.dir.as_os_str().is_empty() {
+            let mut place = vec![self.name.clone()];
+            place.extend(self.dir.components().map(|c| c.as_os_str().to_string_lossy().into_owned()));
+            let head = div()
+                .flex()
+                .items_center()
+                .gap(px(m::SPACING))
+                .child(Button::new("Enclosing Folder").id("parent").enabled(!self.dir.as_os_str().is_empty()).on_click(cx.msg(Msg::Up)))
+                .child(div().flex_1().min_w_0().child(StringView::new(place.join(" ▸ ")).cut(true)));
+            col = col.child(head);
+        }
         let rows = self.rows.clone();
         let names = rows.clone();
         // An archive can open in a tab of a narrower folder window.
@@ -478,7 +485,6 @@ impl View for ArchiveWin {
             v.open_row(*i, cx);
             cx.invalidate();
         }));
-        let mut col = div().size_full().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).child(head);
         if let Some(wrong) = self.wants {
             col = col
                 .child(
@@ -498,7 +504,7 @@ impl View for ArchiveWin {
                         .flex()
                         .items_center()
                         .gap(px(m::SPACING))
-                        .child(olo_kit::widgets::CheckBox::new("Keep it in Passwords", self.keep).id("keep").on_toggle(cx.msg_with(|on: &bool| Msg::Keep(*on))))
+                        .child(olo_kit::widgets::CheckBox::new("Keep it in Passwords", self.keep).id("keep").height(m::CONTROL_HEIGHT).on_toggle(cx.msg_with(|on: &bool| Msg::Keep(*on))))
                         .child(div().flex_1())
                         .child(Button::new("Use Saved Password").id("use-saved").on_click(cx.msg(Msg::UseSaved))),
                 );
@@ -562,6 +568,42 @@ mod tests {
     use std::sync::{OnceLock, mpsc};
 
     pub(super) static OPENED: OnceLock<mpsc::Sender<PathBuf>> = OnceLock::new();
+
+    #[test]
+    fn a_protected_archive_fits_each_third_of_the_screen() {
+        let dir = crate::test_dir::new("tracker-protected-");
+        if own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env_clear().env("HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("TMPDIR", dir.path()).env("OLO_LANGUAGE", "en");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = Lint::new();
+        let file = dir.path().join("Plans.txt");
+        let path = dir.path().join("Meeting notes for next week.7z");
+        std::fs::write(&file, "Plans").unwrap();
+        let cancel = AtomicBool::new(false);
+        olo_archive::compress(&[file], olo_archive::Format::SevenZip, &path, Some("fixture"), &olo_archive::Control::new(&cancel, &mut |_| {})).unwrap();
+        for (width, height) in [(407., 753.), (1254., 226.)] {
+            let mut options = options(&path);
+            options.size = (width, height);
+            let source = path.clone();
+            let win = olo_kit::open_window(options, move |cx| ArchiveWin::new(source, cx));
+            until_drawn(&win, "the protected archive", |view, _| view.busy.is_none());
+            let tree = olo_kit::lint::drawn(&win, |cx| olo_kit::agent::tree(cx));
+            win.close();
+            assert_eq!((tree.width as f32, tree.height as f32), (width, height));
+            let heading = tree.nodes.iter().find(|n| n.name.as_deref() == Some("Name") && n.role == "ColumnHeader").unwrap();
+            let button = tree.nodes.iter().find(|n| n.name.as_deref() == Some("Extract All")).unwrap();
+            assert!(heading.y + heading.height <= button.y && button.y + button.height <= height - m::WINDOW_INSET, "no room for the archive list at {width} × {height}");
+            for label in ["Password", "Open", "Keep it in Passwords", "Use Saved Password"] {
+                let item = tree.nodes.iter().find(|n| n.name.as_deref() == Some(label)).unwrap_or_else(|| panic!("missing {label}"));
+                assert!(item.enabled && !item.offscreen && item.width > 0.0 && item.height > 0.0);
+                assert!(item.x >= 0.0 && item.y >= 0.0 && item.x + item.width <= width && item.y + item.height <= height, "{label} at {width} × {height}");
+            }
+        }
+    }
 
     #[test]
     fn a_damaged_archive_has_a_localized_explanation_and_keeps_the_reason() {
