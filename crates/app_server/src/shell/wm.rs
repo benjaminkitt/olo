@@ -501,8 +501,17 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // (Each window's place in the stack, found once a pass.)
             #[allow(clippy::mutable_key_type)]
             let at: std::collections::HashMap<_, usize> = order.iter().enumerate().filter_map(|(i, w)| w.wl_surface().map(|s| (s.id(), i))).collect();
+            let mut dialogs = Vec::new();
             let under = order.iter().enumerate().rev().find_map(|(i, w)| match w.0.toplevel().and_then(|t| t.parent()) {
-                Some(parent) => at.get(&parent.id()).filter(|&&p| p > i).map(|&p| (w.clone(), Some(order[p].clone()))),
+                Some(parent) => at.get(&parent.id()).and_then(|&p| {
+                    if p > i {
+                        return Some((w.clone(), Some(order[p].clone())));
+                    }
+                    if w.meta().centred.get().is_some_and(|a| a.over.is_some()) {
+                        dialogs.push((i, p));
+                    }
+                    None
+                }),
                 // An alert naming none: over all its app's windows, at the
                 // top. (Not one an act superseded put behind.)
                 None => (is_parentless_alert(w) && !w.meta().kept_back.get() && client(w).is_some_and(|c| order[i + 1..].iter().any(|o| client(o) == Some(c.clone()) && ordinary(o))))
@@ -511,7 +520,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             match under {
                 Some((child, Some(parent))) => self.space.raise_element_above(&child, &parent, false),
                 Some((alert, None)) => self.space.raise_element(&alert, false),
-                None => break,
+                None => {
+                    // In stacking order every parent moves before its dialogs.
+                    for (child, parent) in dialogs.into_iter().rev() {
+                        self.follow_parent_frame(&order[child], &order[parent]);
+                    }
+                    break;
+                }
             }
         }
         self.keep_on_top_above();

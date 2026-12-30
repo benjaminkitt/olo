@@ -752,6 +752,16 @@ pub fn shift_remembered(window: &WindowElement, delta: Point<i32, Logical>) {
         return;
     }
     let shift = |r: Rectangle<i32, Logical>| Rectangle::new(r.loc + delta, r.size);
+    // When the display shrinks, it can push a dialog back into view
+    // before its parent is retiled. Shift the anchor by the same amount
+    // so a move by hand still differs from where we placed it.
+    if let Some(mut at) = window.meta().centred.get()
+        && at.over.is_some()
+    {
+        at.frame = shift(at.frame);
+        at.middle2 += 2 * delta.x;
+        window.meta().centred.set(Some(at));
+    }
     if let Some(p) = window.user_data().get::<PreZoom>() {
         let moved = p.0.borrow().map(shift);
         *p.0.borrow_mut() = moved;
