@@ -410,6 +410,27 @@ fn begun_from(project: &Path, from: &[String], since_ms: Option<i64>) -> Vec<(St
         .collect()
 }
 
+/// Remember only an immediate /clear in this store, as it stood when the
+/// person chose its parent. A new or replaced file must still raise a question.
+fn clear_record(project: &Path, parent: &str, id: &str) -> Option<String> {
+    use sha2::Digest as _;
+    use std::os::unix::fs::MetadataExt as _;
+    let path = project.join(format!("{id}.jsonl"));
+    let file = std::fs::symlink_metadata(&path).ok()?;
+    if !file.is_file() {
+        return None;
+    }
+    let mut hash = sha2::Sha256::new();
+    hash.update(parent.as_bytes());
+    hash.update([0]);
+    hash.update(path.as_os_str().as_encoded_bytes());
+    hash.update(file.dev().to_le_bytes());
+    hash.update(file.ino().to_le_bytes());
+    hash.update(file.ctime().to_le_bytes());
+    hash.update(file.ctime_nsec().to_le_bytes());
+    Some(olo_armada_proto::files::digest_hex(&hash.finalize()))
+}
+
 /// Of `held`, those whose files were written last: one, unless another was at the same moment.
 /// All of them where when one was isn't known.
 fn written_last<'a>(held: &[&'a HeldConversation]) -> Vec<&'a HeldConversation> {
@@ -1376,6 +1397,18 @@ impl ArmadaEngine {
         Ok(Written::At(at_ms))
     }
 
+    /// Each digest is 64 hex digits. At most LOOKED_AT records, the 20-digit
+    /// selection time and their separators fit in 32,520 bytes.
+    fn chosen_over(&self, stored: &StoredAgent) -> std::collections::HashSet<String> {
+        let Some(since) = stored.lineage.conversation_since_ms else { return Default::default() };
+        let Ok(Some(saved)) = self.db.get_meta(&crate::db::clear_choice_key(&stored.agent_id)) else { return Default::default() };
+        if saved.len() > 20 + 65 * LOOKED_AT {
+            return Default::default();
+        }
+        let Some(records) = saved.strip_prefix(&format!("{since}:")) else { return Default::default() };
+        records.split(':').take(LOOKED_AT).filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_owned).collect()
+    }
+
     /// Look for a missed Claude /clear without changing the agent's record.
     pub(super) fn missed_clear(&self, stored: &StoredAgent) -> Option<String> {
         if stored.lineage.unsure.is_some() || stored.manifest.cli != CliKind::Claude {
@@ -1387,7 +1420,10 @@ impl ArmadaEngine {
             .lineage
             .conversation_since_ms
             .or_else(|| crate::temp::made_at(&project.join(format!("{recorded}.jsonl"))).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64));
-        begun_from(&project, std::slice::from_ref(recorded), since).into_iter().find_map(|(id, _, how)| (how == "clear").then_some(id))
+        let mut children = begun_from(&project, std::slice::from_ref(recorded), since).into_iter().filter_map(|(id, _, how)| (how == "clear").then_some(id)).peekable();
+        children.peek()?;
+        let passed = self.chosen_over(stored);
+        children.find(|id| passed.is_empty() || clear_record(&project, recorded, id).is_none_or(|hash| !passed.contains(&hash)))
     }
 
     /// Why `stored` may not start as it is, where its conversation is unsure: marked so by
@@ -1470,7 +1506,7 @@ impl ArmadaEngine {
         // A start can require a choice before the record is marked
         // unsure. Save which conversation blocked it, then check the
         // same one still stands when saving the choice.
-        let (mut unread, mut blocked) = (None, None);
+        let (mut unread, mut blocked, mut clear) = (None, None, None);
         if handover_waits {
             let before = stands_in(&stored);
             // (What can be settled now is, as a start settles it. A report whose sender is
@@ -1486,19 +1522,27 @@ impl ArmadaEngine {
             stored = self.db.get_agent(tree_id, handle).map_err(dbe)?;
         }
         let store = self.store_of(&stored.manifest);
+        // Claude's managed folder still needs a verified record when Account Pool
+        // is offline or has put new starts on hold.
+        let managed = || store.managed_claude() || self.managed_launch(cli);
         // An unread report can settle while we wait. A refusal to
         // verify the conversation it just saved is a new decision.
         if handover_waits && unread.is_none() && !never_began(&stored, &store) {
             let cwd = &stored.manifest.cwd;
             let recorded = stored.lineage.conversation_id.as_deref().or(stored.manifest.conversation_id.as_deref());
             let refused = recorded.is_some_and(|id| {
-                if self.managed_launch(cli) {
+                if managed() {
                     !managed_record(cli, &store, cwd, id)
                 } else {
-                    matches!(cli, CliKind::Codex | CliKind::Antigravity) && matches!(crate::conversations::owner(cli, &store, cwd, id), Owner::Unknown { refused: true, .. })
+                    match cli {
+                        CliKind::Claude => store.claude_transcript(cwd, id).symlink_metadata().is_ok_and(|meta| !meta.is_file()),
+                        CliKind::Codex | CliKind::Antigravity => matches!(crate::conversations::owner(cli, &store, cwd, id), Owner::Unknown { refused: true, .. }),
+                        _ => false,
+                    }
                 }
             });
-            if refused || self.missed_clear(&stored).is_some() {
+            clear = self.missed_clear(&stored);
+            if refused || clear.is_some() {
                 blocked = Some(stands_in(&stored));
             }
         }
@@ -1514,12 +1558,38 @@ impl ArmadaEngine {
             Some(id) => {
                 // Until the managed folder is verified, there is no transcript
                 // path to suggest. The Codex lookup checks its record itself.
-                if cli != CliKind::Codex && self.managed_launch(cli) && !managed_record(cli, &store, &stored.manifest.cwd, id) {
+                if cli != CliKind::Codex && managed() && !managed_record(cli, &store, &stored.manifest.cwd, id) {
                     return Err(("not_its_conversation".into(), MANAGED_UNVERIFIED.into()));
                 }
                 Some(self.read_only_conversation(&stored, &store, id)?)
             }
         };
+        // Check before taking the starts lock. A child written after this
+        // scan still counts, even within the file clock's two-second allowance.
+        let mut clears = Vec::new();
+        if cli == CliKind::Claude && let Some(parent) = &chosen {
+            let recorded = stored.lineage.conversation_id.as_ref();
+            let (reported, passed) = if Some(parent) == recorded {
+                (stored.lineage.unsure.as_ref().and_then(|u| u.reported.as_ref()).or(clear.as_ref()), self.chosen_over(&stored))
+            } else {
+                // A /clear already followed by its hook, immediately undone.
+                let left = stored.lineage.left.last();
+                let cleared = left.is_some_and(|old| old.id == *parent && old.via == ConversationChange::Clear && old.cli == Some(cli));
+                (recorded.filter(|_| cleared), Default::default())
+            };
+            if reported.is_some() || !passed.is_empty() {
+                let project = store.claude_projects().join(claude_project_key(&stored.manifest.cwd));
+                for (id, _, how) in begun_from(&project, std::slice::from_ref(parent), Some(now_ms())) {
+                    if how == "clear"
+                        && let Some(hash) = clear_record(&project, parent, &id)
+                        && (reported == Some(&id) || passed.contains(&hash))
+                    {
+                        clears.push(hash);
+                    }
+                }
+            }
+        }
+        let clears = clears.join(":");
         // (A person's alone, as `access` says: who, and how the host knew them.)
         let by = self.acting(caller)?;
         let starts = self.lock_conversation_starts();
@@ -1532,7 +1602,7 @@ impl ArmadaEngine {
         let mut from = None;
         let (now, taken) = self
             .db
-            .update_agent_if(tree_id, handle, |now| {
+            .update_agent_choice(tree_id, handle, Some(&clears), |now| {
                 // (A late report of its last run can have settled its conversation since.)
                 if handover_waits && !would_ask(now) {
                     return false;
@@ -1624,6 +1694,9 @@ impl ArmadaEngine {
         match stored.manifest.cli {
             CliKind::Claude => {
                 let record = store.claude_transcript(cwd, id);
+                if record.is_symlink() {
+                    return refused(format!("Claude Code’s transcript for conversation {id} is a symbolic link."));
+                }
                 if !record.is_file() {
                     return refused(format!("Claude Code has no conversation {id} of {cwd}: its record would be {}", record.display()));
                 }

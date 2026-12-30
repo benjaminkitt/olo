@@ -101,6 +101,10 @@ impl Store {
         }
     }
 
+    pub(crate) fn managed_claude(&self) -> bool {
+        self.claude.is_some()
+    }
+
     pub(crate) fn claude_projects(&self) -> PathBuf {
         match &self.claude {
             Some(dir) => dir.join("projects"),
@@ -243,8 +247,12 @@ pub fn owner(cli: CliKind, store: &Store, cwd: &str, conversation_id: &str) -> O
         CliKind::Claude => {
             let projects = store.claude_projects();
             let file = format!("{conversation_id}.jsonl");
-            if projects.join(crate::harness::claude_project_key(cwd)).join(&file).is_file() {
-                return Owner::Its;
+            let record = projects.join(crate::harness::claude_project_key(cwd)).join(&file);
+            if let Ok(meta) = record.symlink_metadata() {
+                if meta.is_file() {
+                    return Owner::Its;
+                }
+                return Owner::Unknown { record: Some(record), why: "Claude Code’s transcript is not a regular file".into(), refused: true };
             }
             let Some(other) = claude_anywhere(store, conversation_id) else {
                 return Owner::Unknown { record: None, why: "its harness has no record of it here".into(), refused: false };
@@ -253,7 +261,7 @@ pub fn owner(cli: CliKind, store: &Store, cwd: &str, conversation_id: &str) -> O
             // Claude Code's folder for it.)
             let project = other.parent().map(Path::to_path_buf).unwrap_or_default();
             let key = project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let folder = head_objects(&other, 200, RECORD_BYTES)
+            let folder = head_objects(cli, &other, 200, RECORD_BYTES)
                 .filter_map(|v| v.get("cwd").and_then(|c| c.as_str()).map(PathBuf::from))
                 .find(|f| crate::harness::claude_project_key(&f.to_string_lossy()) == key)
                 .unwrap_or(project);
@@ -517,7 +525,7 @@ fn agy_candidates(store: &Store, spawned: SystemTime) -> Result<Vec<Candidate>, 
 
 fn claude_anywhere(store: &Store, conversation_id: &str) -> Option<PathBuf> {
     let name = format!("{conversation_id}.jsonl");
-    fs::read_dir(store.claude_projects()).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
+    fs::read_dir(store.claude_projects()).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.symlink_metadata().is_ok_and(|m| m.is_file()))
 }
 
 /// A file opened to read without moving its access time where the daemon may (its own), and
@@ -546,9 +554,9 @@ pub(crate) fn open_record(path: &Path) -> std::io::Result<Option<fs::File>> {
     }
 }
 
-/// Read Codex and Pi records only from regular files ([`open_record`]).
+/// Read Claude Code, Codex and Pi records only from regular files ([`open_record`]).
 pub(crate) fn open_transcript(cli: CliKind, path: &Path) -> std::io::Result<fs::File> {
-    if matches!(cli, CliKind::Codex | CliKind::Pi) {
+    if matches!(cli, CliKind::Claude | CliKind::Codex | CliKind::Pi) {
         return open_record(path)?.ok_or_else(|| std::io::ErrorKind::NotFound.into());
     }
     open_quietly(path)
@@ -728,8 +736,8 @@ fn sweep_left_reads(scratch: &Path) {
 /// The first `most` lines of `path`, each a JSON object, each read no further than `cap`
 /// bytes (a longer one is passed over, unread past that): what a record says of itself at
 /// its head, whatever its size.
-pub(crate) fn head_objects(path: &Path, most: usize, cap: usize) -> impl Iterator<Item = serde_json::Value> {
-    head_objects_of(open_quietly(path).ok(), most, cap)
+fn head_objects(cli: CliKind, path: &Path, most: usize, cap: usize) -> impl Iterator<Item = serde_json::Value> {
+    head_objects_of(open_transcript(cli, path).ok(), most, cap)
 }
 
 pub(crate) fn head_objects_of(file: Option<fs::File>, most: usize, cap: usize) -> impl Iterator<Item = serde_json::Value> {
@@ -771,7 +779,7 @@ pub(crate) fn head_objects_of(file: Option<fs::File>, most: usize, cap: usize) -
 /// 2.1.339 writes it for a `/clear` and a nested `claude`), as (the id, how). None where it
 /// says none, or isn't there.
 pub fn claude_derived_from(transcript: &Path) -> Option<(String, String)> {
-    head_objects(transcript, 8, 64 << 10).find(|v| v.get("type").and_then(|t| t.as_str()) == Some("derived-from")).and_then(|v| {
+    head_objects(CliKind::Claude, transcript, 8, 64 << 10).find(|v| v.get("type").and_then(|t| t.as_str()) == Some("derived-from")).and_then(|v| {
         let first = v.get("sessions")?.as_array()?.first()?.clone();
         Some((first.get("id")?.as_str()?.to_owned(), first.get("via").and_then(|w| w.as_str()).unwrap_or_default().to_owned()))
     })
@@ -781,7 +789,7 @@ pub fn claude_derived_from(transcript: &Path) -> Option<(String, String)> {
 /// or a `/fork`'s: each of its lines carries `forkedFrom`, 2.1.339, run 1208-190541), read at
 /// its head alone.
 pub fn claude_forked_from(transcript: &Path) -> Option<String> {
-    head_objects(transcript, 8, 64 << 10).find_map(|v| v.pointer("/forkedFrom/sessionId").and_then(|s| s.as_str()).map(str::to_owned))
+    head_objects(CliKind::Claude, transcript, 8, 64 << 10).find_map(|v| v.pointer("/forkedFrom/sessionId").and_then(|s| s.as_str()).map(str::to_owned))
 }
 
 /// A conversation's record where it was found, for what is done with it after: its path, and
@@ -816,11 +824,10 @@ impl RecordFile {
         Self { path, read: Some(Arc::new(file)) }
     }
 
-    /// The record an agent's record names at `path`, where one is there: Codex's the file
-    /// there now, where it is one itself ([`open_record`]). An error is one that couldn't be
-    /// looked at.
+    /// For Claude Code and Codex, keep the regular file we found at `path`.
+    /// An error means we could not check the file.
     pub(crate) fn recorded(cli: CliKind, path: PathBuf) -> std::io::Result<Option<Self>> {
-        if cli == CliKind::Codex {
+        if matches!(cli, CliKind::Codex | CliKind::Claude) {
             return Ok(open_record(&path)?.map(|file| Self::opened(path, file)));
         }
         Self::named(path).there()
@@ -1196,7 +1203,7 @@ pub(crate) fn managed_record(cli: CliKind, store: &Store, cwd: &str, id: &str) -
         return store.claude_transcript(cwd, id).to_str().is_some_and(|p| store.claude_recorded(cwd, id, p));
     }
     if cli == CliKind::Antigravity {
-        return owner(cli, store, cwd, id) == Owner::Its && head_objects(&store.agy_log(id), 1, RECORD_BYTES).next().is_some();
+        return owner(cli, store, cwd, id) == Owner::Its && head_objects(cli, &store.agy_log(id), 1, RECORD_BYTES).next().is_some();
     }
     if cli != CliKind::Codex {
         return false;
@@ -1293,6 +1300,9 @@ fn its_record(files: Vec<PathBuf>, cwd: &str, id: &str) -> std::io::Result<Optio
 pub(crate) fn record_named(cli: CliKind, cwd: &str, id: &str, path: &str) -> std::io::Result<Option<RecordFile>> {
     if cli == CliKind::Pi {
         return pi_session_at(path.into(), id, cwd);
+    }
+    if cli != CliKind::Codex {
+        return RecordFile::recorded(cli, path.into());
     }
     let Some(record) = RecordFile::recorded(cli, path.into())? else { return Ok(None) };
     let its = record.read.as_deref().map_or(Ok(true), |file| codex_file_says(file, id).map(|said| begun_in(&said, cwd)))?;

@@ -1678,8 +1678,11 @@ pub fn probe_conversation(cli: CliKind, store: &Store, cwd: &str, conversation_i
     match cli {
         CliKind::Claude => {
             let p = store.claude_transcript(cwd, conversation_id);
-            if p.is_file() {
-                take(&mut probe, RecordFile::named(p));
+            if let Ok(meta) = p.symlink_metadata() && meta.is_file() {
+                probe.found = true;
+                probe.bytes = meta.len();
+                probe.mtime_ms = file_mtime_ms(Ok(meta));
+                probe.transcript_path = Some(p);
             }
         }
         CliKind::Codex => {
@@ -1710,16 +1713,21 @@ pub fn probe_conversation(cli: CliKind, store: &Store, cwd: &str, conversation_i
     probe
 }
 
-/// The record [`probe_conversation`] finds of `id`, with the file that was read there where one
-/// was, Codex's. An error is one that couldn't be looked for, which isn't that there is none.
+/// The record for `id`, with its open file for Claude Code and Codex.
+/// An error means we could not check the record.
 pub(crate) fn record_of(cli: CliKind, store: &Store, cwd: &str, id: &str) -> std::io::Result<Option<RecordFile>> {
     Ok(record_and_bytes(cli, store, cwd, id)?.map(|(record, _)| record))
 }
 
 /// [`record_of`], and how many bytes of `id`'s the probe counts.
 pub(crate) fn record_and_bytes(cli: CliKind, store: &Store, cwd: &str, id: &str) -> std::io::Result<Option<(RecordFile, u64)>> {
-    if cli == CliKind::Codex {
-        let Some(record) = crate::conversations::codex_record_of(store, cwd, id)? else { return Ok(None) };
+    if matches!(cli, CliKind::Claude | CliKind::Codex) {
+        let record = if cli == CliKind::Claude {
+            RecordFile::recorded(cli, store.claude_transcript(cwd, id))?
+        } else {
+            crate::conversations::codex_record_of(store, cwd, id)?
+        };
+        let Some(record) = record else { return Ok(None) };
         let bytes = record.metadata()?.len();
         return Ok(Some((record, bytes)));
     }
@@ -1907,14 +1915,17 @@ pub(crate) fn import_tracked(
     let rewrite = |line: &str| strings_moved(line, false, &plain, &nested);
     let moved = source_cwd != target_cwd || src_home_s != dst_home_s;
     let imported = |path: PathBuf, same_file: bool| Imported { conversation_id: conversation_id.to_owned(), transcript_path: path, same_file };
-    let open = |path: &Path| crate::conversations::open_quietly(path).map_err(|e| e.to_string());
+    let open = |path: &Path| crate::conversations::open_transcript(cli, path).map_err(|e| e.to_string());
     match cli {
         CliKind::Claude => {
             let src_file = claude_transcript(source_home, source_cwd, conversation_id);
+            let dst_file = target.claude_transcript(target_cwd, conversation_id);
+            if let Some(link) = [&src_file, &dst_file].into_iter().find(|path| path.is_symlink()) {
+                return Err(format!("The Claude Code transcript at {} is a symbolic link. Nothing was imported.", link.display()));
+            }
             if !src_file.is_file() {
                 return Err(format!("source Claude transcript not found: {}", src_file.display()));
             }
-            let dst_file = target.claude_transcript(target_cwd, conversation_id);
             if same_file(&src_file, &dst_file) {
                 return if moved { Err(same_file_moved(&src_file)) } else { Ok(imported(dst_file, true)) };
             }
@@ -4083,6 +4094,9 @@ mod tests {
         fs::create_dir_all(src_file.parent().unwrap()).unwrap();
         let lines = format!("{{\"cwd\":\"{src_cwd}\",\"step\":1}}\n{{\"cwd\":\"{src_cwd}/sub\",\"home\":\"{}\"}}\n", src_home.display());
         fs::write(&src_file, &lines).unwrap();
+        std::os::unix::fs::symlink(&src_file, claude_transcript(&src_home, src_cwd, "linked")).unwrap();
+        assert!(import_session(CliKind::Claude, &src_home, &dst, "linked", src_cwd, dst_cwd).is_err());
+        assert!(!claude_transcript(&dst_home, dst_cwd, "linked").exists());
         let imported = import_session(CliKind::Claude, &src_home, &dst, conv_id, src_cwd, dst_cwd).unwrap();
         let dst_file = claude_transcript(&dst_home, dst_cwd, conv_id);
         assert_eq!((imported.transcript_path.as_path(), imported.same_file), (dst_file.as_path(), false));
@@ -4162,6 +4176,10 @@ mod tests {
         kept.sort();
         assert_eq!(kept, [format!("{{\"cwd\":\"{cwd}\",\"turn\":2}}\n"), format!("{{\"cwd\":\"{cwd}\",\"turn\":3}}\n")]);
         assert_eq!(fs::read_to_string(&before).unwrap(), "kept before\n");
+        let other = base.join("elsewhere.jsonl");
+        fs::rename(&record, &other).unwrap();
+        std::os::unix::fs::symlink(other, record).unwrap();
+        assert_eq!(backup_conversation(CliKind::Claude, &store, cwd, "conv-1", &backups).unwrap(), Backup::Nothing);
     }
 
     /// The account's `mcp.json` is read as an agent starts: a FIFO in its place never holds
@@ -4362,6 +4380,9 @@ mod tests {
         let output = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Total cost: $0.01</local-command-stdout>"}}"#;
         fs::write(&transcript, format!("{answer}\n{command}\n{output}\n")).unwrap();
         assert!(extract_last_assistant_message_detail(Some(&RecordFile::named(transcript.clone())), "❯ ").unwrap().is_final_turn, "a slash command taken for a turn under way");
+        let link = base.join("linked.jsonl");
+        std::os::unix::fs::symlink(&transcript, &link).unwrap();
+        assert_eq!(extract_last_assistant_message(CliKind::Claude, Some(&link), ""), None);
 
     }
 

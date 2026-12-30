@@ -363,6 +363,10 @@ pub(crate) fn pin_asks_key(tree_id: &str, handle: &str) -> String {
     format!("pin-asks/{tree_id}/{handle}")
 }
 
+pub(crate) fn clear_choice_key(agent_id: &str) -> String {
+    format!("claude-clear/{agent_id}")
+}
+
 /// `daemon_meta`'s keys for an older database's reading for Activity ([`Db::fill_activity_step`]):
 /// a database whose `FILL_NEXT` is there is not yet read whole, never listed as if it were.
 const FILL_FIRST: &str = "activity_fill_first";
@@ -1461,11 +1465,31 @@ impl Db {
 
     /// A late reply can leave the agent alone, including its last save time.
     pub(super) fn update_agent_if(&self, tree_id: &str, handle: &str, change: impl FnOnce(&mut StoredAgent) -> bool) -> Result<(StoredAgent, bool), DbError> {
+        self.update_agent_choice(tree_id, handle, None, change)
+    }
+
+    /// Save the choice and the records it passed over together. A later move
+    /// invalidates the choice, even if the agent returns to the same conversation.
+    pub(super) fn update_agent_choice(&self, tree_id: &str, handle: &str, clears: Option<&str>, change: impl FnOnce(&mut StoredAgent) -> bool) -> Result<(StoredAgent, bool), DbError> {
         let c = self.conn.lock().unwrap();
         let mut agent = read_agent(&c, tree_id, handle)?;
+        let before = agent.lineage.conversation_since_ms;
+        let claude = agent.manifest.cli == olo_armada_proto::CliKind::Claude;
         let changed = change(&mut agent);
         if changed {
-            agent.updated_at = write_agent(&c, &agent, self.save_time())?;
+            if claude && (clears.is_some() || before != agent.lineage.conversation_since_ms) {
+                let tx = write_tx(&c)?;
+                let key = clear_choice_key(&agent.agent_id);
+                if let (Some(since), Some(records)) = (agent.lineage.conversation_since_ms, clears.filter(|s| !s.is_empty())) {
+                    tx.execute("INSERT OR REPLACE INTO daemon_meta(key, value) VALUES(?1, ?2)", params![key, format!("{since}:{records}")])?;
+                } else {
+                    tx.execute("DELETE FROM daemon_meta WHERE key = ?1", [key])?;
+                }
+                agent.updated_at = write_agent(&tx, &agent, self.save_time())?;
+                tx.commit()?;
+            } else {
+                agent.updated_at = write_agent(&c, &agent, self.save_time())?;
+            }
             self.sync_standing_approval(tree_id, handle, &agent.state);
             self.bump_agent_version(tree_id, handle);
         }
@@ -3223,6 +3247,9 @@ impl Db {
             [tree],
         )?;
         replace(&mut now);
+        if agent.manifest.cli == olo_armada_proto::CliKind::Claude && (now.manifest.cli != agent.manifest.cli || now.lineage.conversation_id != agent.lineage.conversation_id) {
+            tx.execute("DELETE FROM daemon_meta WHERE key = ?1", [clear_choice_key(&agent.agent_id)])?;
+        }
         now.updated_at = write_agent(&tx, &now, self.save_time())?;
         tx.commit()?;
         self.sync_standing_approval(tree, handle, &now.state);
@@ -4811,6 +4838,7 @@ fn forget_agent(tx: &rusqlite::Transaction<'_>, tree_id: &str, handle: &str) -> 
     // The source runs as its owner. Never leave a command for a
     // replacement agent if a pin can't be read or updated.
     if let Some(id) = &removed {
+        tx.execute("DELETE FROM daemon_meta WHERE key = ?1", [clear_choice_key(id)])?;
         pin_board::agent_left(tx, tree_id, id)?;
         tx.execute(
             "UPDATE pins SET pin_json = json_remove(pin_json, '$.source', '$.source_state')

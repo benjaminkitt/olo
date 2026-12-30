@@ -13422,7 +13422,7 @@ impl ArmadaEngine {
                     None,
                 );
             }
-            Owner::Unknown { refused: true, why, .. } if stored.manifest.cli == CliKind::Antigravity => {
+            Owner::Unknown { refused: true, why, .. } if matches!(stored.manifest.cli, CliKind::Claude | CliKind::Antigravity) => {
                 return Err(("not_its_conversation".into(), format!("{cid} couldn't be checked as {cwd}'s: {why}")));
             }
             Owner::Unknown { refused: true, .. } => return Err(follow::codex_unverified(cid, &cwd)),
