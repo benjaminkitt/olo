@@ -223,7 +223,7 @@ pub enum SkillFor {
     /// The host's helper puts its copy and its note, and none that can
     /// is there (Olo's typing helper is off, or older than the command).
     NeedsHelper,
-    /// A skill of this name that isn't Olo's is where it would go: left.
+    /// The helper leaves this skill or its containing folder to its owner.
     Theirs,
     /// The host's person turned the agents' notes off there
     /// (`~/.config/olo/agent-context.off`).

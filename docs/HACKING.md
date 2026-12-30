@@ -47940,31 +47940,33 @@ asks the host again.
 Host window that said "Up to date" with Claude Code's path alone:
 "shouldn't there also be codex on there and agy too … this needs to
 make sure they're up to date and if they're not then have an Update
-button"). Claude Code reads the skill where Rex's script puts it
-(`~/.claude/skills/olo-rex-bridge`); Codex and Antigravity read its copy
-in `~/.agents/skills/olo-rex-bridge`, which the host's helper keeps the
-same, with the note each agent has in its own standing instructions
-(`olo-rex-link context`, `crates/agent-context`). The host is asked
-about all of it with the skill (`bridge::AGENTS_THERE`, one more command
-over SSH: which agents' folders are there, whether the copy is Olo's and
-the same as Claude Code's, what the helper says of each note, and
-whether the host's person turned the notes off), and
-`bridge::agents_there` reads it into one `SkillFor` an agent: `Current`,
-`Behind` (something of it missing or another Olo's), `NotThere` (the
-agent isn't on the host), `NeedsHelper` (no helper there that can put
-the copy and the note), `Theirs` (a skill of that name that isn't
-Olo's: left) or `Off`. One agent behind is the skill behind
-(`HostRuntime::skill_current`): put again as the host connects, and
-"Update available" with its Update button in the Host window where
-that didn't do it; the host is asked again after either. The Host
-window's Skill for agents section has a line for each agent in the
-path's place (`host_panel::skill_lines`: its name, how it stands, where
-it reads the skill), three columns each as wide as its widest word, the
-one to look at in the text's own ink. `OLO_REX_DEMO_AGENTS=current,
-behind,none` (a word for Claude Code, Codex and Antigravity: current,
-behind, none, helper, theirs, off) is each state for pictures. A test
-asks a scratch home's own shell as each piece is put, changed and taken
-away.
+button"). Claude Code reads `~/.claude/skills/olo-rex-bridge`.
+Codex and Antigravity read `~/.agents/skills/olo-rex-bridge`. The host
+helper keeps that copy and each agent's instructions up to date
+(`olo-rex-link context`, `crates/agent-context`).
+
+Rex checks the agent folders, the shared copy and each agent's
+instructions in one SSH command (`bridge::AGENTS_THERE`).
+`bridge::agents_there` reports a `SkillFor` for each agent. The Host
+window lists the name, status and path in Skill for agents
+(`host_panel::skill_lines`).
+
+- `Current` means the agent has the current skill. `NotThere` means
+  Rex did not find the agent's folder.
+- `Behind` means a copy or instruction is missing or out of date.
+  If any agent is behind, Rex tries to update the skill when the host
+  connects (`HostRuntime::skill_current`). If the update fails, choose
+  Update in the Host window. Rex checks the host after either attempt.
+- `NeedsHelper` means the host needs a newer helper to maintain the
+  shared copy. `Off` means the host has disabled these instructions.
+- `Theirs` appears as "Not managed". The helper leaves personal copies,
+  linked folders and linked files alone. A link to Claude Code's own
+  skill folder already shares its copy. Rex checks it in place.
+
+For screenshots, `OLO_REX_DEMO_AGENTS=current,behind,none` sets the
+states for Claude Code, Codex and Antigravity in that order. Each value
+can be `current`, `behind`, `none`, `helper`, `theirs` or `off`. The
+probe test creates, links, replaces and removes files in a private home.
 
 **The Host page: everything of Olo's on a far host, in one place**
 (2026-11-23, as a window of the app's; Ben: "we also need like a manage

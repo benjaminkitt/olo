@@ -669,7 +669,7 @@ pub fn skill_for_said(stands: crate::records::SkillFor) -> (&'static str, bool) 
         SkillFor::Behind => ("Update available", true),
         SkillFor::NotThere => ("Not on this host", false),
         SkillFor::NeedsHelper => ("Needs the typing helper", true),
-        SkillFor::Theirs => ("Another skill of this name is there", true),
+        SkillFor::Theirs => ("Not managed", true),
         SkillFor::Off => ("Turned off on this host", false),
     }
 }
@@ -707,7 +707,7 @@ fn skill_lines(agents: &[crate::records::SkillFor; 3], width: f32) -> Element {
                 .child(div().w(px(name_w)).flex_shrink_0().child(StringView::new(agent.name()).size(style::SMALL_SIZE).dim(true).height(row)))
                 .child(div().w(px(said_w)).flex_shrink_0().child(if look { said } else { said.dim(true) }));
             if *stands != SkillFor::NotThere {
-                line = line.child(div().flex_1().min_w_0().child(StringView::new(reads(*agent).to_owned()).mono(true).size(MONO_SIZE).dim(true).cut(true).height(row)));
+                line = line.child(div().flex_1().min_w_0().child(StringView::new(reads(*agent).to_owned()).mono(true).size(MONO_SIZE).dim(true).cut(true).height(row).beside(style::SMALL_SIZE)));
             }
             line
         }))
