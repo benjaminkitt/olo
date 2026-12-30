@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### A Fedora virtual display that starts Olo
+
+*03:49*
+
+This Virtio display reports a render device without 3D acceleration. Olo drew the desktop in software. DeskCalc restored the calculation on the second login.
+
+![A Fedora virtual display that starts Olo](2026-12-30/034949-a-fedora-virtual-display-that-starts-olo.png)
+
+### Phone’s tabs in a narrow sidebar
+
+*03:49*
+
+New moves next to Search so the full Russian words for Messages and Contacts fit above it.
+
+![Phone’s tabs in a narrow sidebar](2026-12-30/034949-phone-s-tabs-in-a-narrow-sidebar.png)
+
+### Two contacts named Mira
+
+*03:49*
+
+Choosing the second Mira brings up her phone number and email. In a short window, you can tab through both Message buttons.
+
+![Two contacts named Mira](2026-12-30/034949-two-contacts-named-mira.png)
+
 ### Room for the comment menu
 
 *03:28*
