@@ -143,16 +143,32 @@ pub struct TerminalSurface(Child<RexWindow>);
 impl TerminalSurface {
     pub fn new(cx: &mut WindowCx, saved: Option<&str>, request: Option<crate::NewWorkspace>) -> Self {
         let id = next_win_id();
-        let (restored, opened) = match request {
+        let (restored, mut opened) = match request {
             Some(request) => (request.state, request.opened),
             None => (saved.and_then(|s| serde_json::from_str(s).ok()), None),
         };
-        let child = cx.new_view(move |cx| {
+        let mut cancelled = false;
+        let child = cx.new_view(|cx| {
             let workspace = RexWindow::new_workspace(id, restored, cx);
             let selection = WorkspaceSelection { pinned: workspace.presentation.pinned.clone(), ..Default::default() };
-            wins().map.insert(id, WinSlot { role: WinRole::Workspace, handle: cx.view_handle(), selection });
+            // Register Quick Terminal and acknowledge the command together.
+            // The shortcut can hide it before the next frame. Restored tabs
+            // have no waiting command.
+            let mut windows = wins();
+            if let Some(pin) = selection.pinned.as_ref().filter(|p| p.quick())
+                && let Some(sender) = opened.take()
+                && !pin.acknowledge(id, sender)
+            {
+                cancelled = true;
+                return workspace;
+            }
+            windows.map.insert(id, WinSlot { role: WinRole::Workspace, handle: cx.view_handle(), selection });
             workspace
         });
+        if cancelled {
+            cx.close_window();
+            return Self(child);
+        }
         let active = cx.is_window_active();
         child.update(cx, |p, cx| {
             p.mount_presentation(cx);
