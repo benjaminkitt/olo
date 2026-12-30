@@ -40034,6 +40034,9 @@ Velocizza la digitazione e consente accesso ai file remoti, sincronizzazione e a
 Temporary files
 File temporanei
 
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex ha salvato le modifiche, ma non ha potuto ricaricare SSH. Se le nuove connessioni usano ancora la cartella temporanea precedente, ricarica il server SSH dell’host.
+
 Tweaks
 Ottimizzazioni
 

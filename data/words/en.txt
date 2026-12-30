@@ -13207,6 +13207,7 @@ Sessions used in:
 Set Up Account…
 Speeds up typing and powers remote files, sync and activity.
 Temporary files
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Tweaks
 Updates automatically when you connect.
 Updates only when you choose (needs root).

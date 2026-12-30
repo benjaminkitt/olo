@@ -40034,6 +40034,9 @@ Versnelt het typen en verzorgt externe bestanden, synchronisatie en activiteit.
 Temporary files
 Tijdelijke bestanden
 
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex heeft je wijzigingen opgeslagen, maar kon SSH niet opnieuw laden. Als nieuwe verbindingen nog de oude tijdelijke map gebruiken, laad dan de SSH-server van de host opnieuw.
+
 Tweaks
 Fijnafstemming
 

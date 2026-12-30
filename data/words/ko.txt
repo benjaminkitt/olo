@@ -39628,6 +39628,9 @@ Speeds up typing and powers remote files, sync and activity.
 Temporary files
 임시 파일
 
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex가 변경 사항을 저장했지만 SSH를 다시 불러오지 못했습니다. 새 연결에서도 이전 임시 폴더를 사용한다면 호스트의 SSH 서버를 다시 불러오세요.
+
 Tweaks
 세부 설정
 

@@ -40846,6 +40846,9 @@ Speeds up typing and powers remote files, sync and activity.
 Temporary files
 Временные файлы
 
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex сохранил изменения, но не смог перечитать настройки SSH. Если новые подключения по-прежнему используют прежнюю папку для временных файлов, перечитайте настройки SSH-сервера на хосте.
+
 Tweaks
 Тонкая настройка
 

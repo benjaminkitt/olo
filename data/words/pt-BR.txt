@@ -40034,6 +40034,9 @@ Acelera a digitação e permite acessar arquivos remotos, sincronizar e ver a at
 Temporary files
 Arquivos temporários
 
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+O Rex salvou as alterações, mas não conseguiu recarregar o SSH. Se as novas conexões ainda usarem a pasta temporária anterior, recarregue o servidor SSH do host.
+
 Tweaks
 Ajustes avançados
 

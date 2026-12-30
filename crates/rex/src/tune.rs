@@ -297,6 +297,7 @@ impl Tune {
                     .replace("@SSH@", &shell_word(&format!("SetEnv {}", each(&|n| format!("{n}={TEMP_DIR}"), " "))))
                     .replace("@KEEP@", &shell_word(&format!("Defaults env_keep += \"{}\"", TEMP_NAMES.join(" "))))
                     .replace("@DIR@", TEMP_DIR)
+                    .replace("@RELOAD@", &temp_ssh_reload())
             }
             Tune::RexLimits => {
                 let limits = &tuning.rex_limits;
@@ -377,9 +378,10 @@ impl Tune {
             Tune::TempFiles => format!(
                 "ssh=0; [ -f /etc/ssh/sshd_config.d/00-olo-tmpdir.conf ] && ssh=1\nsys=0; [ -f /etc/systemd/system.conf.d/90-olo-tmpdir.conf ] && sys=1\n\
                  for f in {}; do olo_change \"$f\"; done\n\
-                 if [ $ssh = 1 ]; then systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || true; fi\n\
+                 if [ $ssh = 1 ]; then {}; fi\n\
                  if [ $sys = 1 ]; then systemctl daemon-reexec 2> /dev/null || true; fi\n",
-                self.files().join(" ")
+                self.files().join(" "),
+                temp_ssh_reload()
             ),
             Tune::RexLimits => REX_UNDO.replace("@HEAD@", &shell_word(OLO_HEAD)).replace("@SYS_DROPIN@", REX_SYSTEM_DROPIN),
             Tune::Shell => SHELL_UNDO.replace("@WAS@", BRUSH_WAS).replace("@B@", BRUSH),
@@ -590,6 +592,14 @@ olo_commit() {
 }
 const TWEAK_FILES: &str = tweak_files!();
 
+/// A successful change can still need an SSH reload. The host sends
+/// this line so Rex can tell the person after it refreshes the list.
+pub const TEMP_SSH_RELOAD_FAILED: &str = "Rex: Could not reload the SSH server.";
+
+fn temp_ssh_reload() -> String {
+    format!("systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || echo {}", shell_word(TEMP_SSH_RELOAD_FAILED))
+}
+
 /// [`Tune::TempFiles`] applied: a file of Olo's own for each way a
 /// program comes by its environment. A sign-in's shell (`profile.d`,
 /// for sh's kind and for csh's); what the account's own systemd starts
@@ -613,7 +623,7 @@ if grep -qiE '^[[:space:]]*Include[[:space:]].*sshd_config\.d' /etc/ssh/sshd_con
   mkdir -p /etc/ssh/sshd_config.d
   olo_change "$f" @SSH@
   if sshd -t 2> /dev/null; then
-    systemctl reload sshd 2> /dev/null || systemctl reload ssh 2> /dev/null || true
+    @RELOAD@
   else
     olo_skip
     echo 'Rex: The SSH server rejected SetEnv. Commands run without a sign-in still use /tmp.'
@@ -2993,6 +3003,27 @@ sysctl() {{ if [ "$1" = -n ]; then echo 1048576; else check "$@"; fi; }}
     /// No `@NAME@` of a script's own is left in it.
     fn none_left(script: &str) -> bool {
         !script.split('@').skip(1).step_by(2).any(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase()))
+    }
+
+    // After a host has loaded SetEnv, removing the file alone can leave
+    // new SSH connections using the old folder. Even so, other programs
+    // can already be using the new settings.
+    #[test]
+    fn temporary_folder_changes_report_an_unconfirmed_ssh_reload() {
+        let tuning = Tuning::read(&format!("{AS_IT_COMES}temporary files 0\n"));
+        let tune = Tune::TempFiles;
+        for (reload, expected) in [("return 1", true), ("return 0", false)] {
+            let host = TweakHost::new();
+            for (script, keep) in [(tune.apply(&tuning).unwrap(), true), (tune.undo(), false)] {
+                let (ok, reply) = host.run(&script, reload);
+                assert!(ok, "{reply}");
+                for file in tune.files() {
+                    assert_eq!(host.file(file).exists(), keep, "{file}: {reply}");
+                }
+                let (notice, _) = parted(&reply);
+                assert_eq!(!notice.is_empty(), expected, "Apply or Put Back left SSH unconfirmed: {reply}");
+            }
+        }
     }
 
     /// Temporary files: a host whose `/tmp` is its memory and that tells

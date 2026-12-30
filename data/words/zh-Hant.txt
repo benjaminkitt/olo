@@ -39628,6 +39628,9 @@ Speeds up typing and powers remote files, sync and activity.
 Temporary files
 暫存檔
 
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex 已儲存變更，但無法重新載入 SSH。如果新連線仍使用原來的暫存資料夾，請重新載入主機的 SSH 伺服器。
+
 Tweaks
 微調
 

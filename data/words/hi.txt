@@ -40034,6 +40034,9 @@ Speeds up typing and powers remote files, sync and activity.
 Temporary files
 अस्थायी फ़ाइलें
 
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex ने आपके बदलाव सहेज लिए, लेकिन SSH को फिर से लोड नहीं कर सका। अगर नए कनेक्शन अब भी पुराने अस्थायी फ़ोल्डर का इस्तेमाल करते हैं, तो होस्ट के SSH सर्वर को फिर से लोड करें।
+
 Tweaks
 उन्नत सेटिंग
 

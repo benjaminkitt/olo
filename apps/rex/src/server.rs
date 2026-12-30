@@ -535,7 +535,17 @@ pub fn go(hub: &Arc<RexHub>) {
     work(hub, Stage::Working { action: action.clone(), said: String::new() }, |hub, managed, turn| async move {
         let mut runner = hub.over_ssh(managed.target.clone(), managed.root_key.clone(), managed.root_by.unwrap_or_default());
         let mut last_told = std::time::Instant::now();
+        let temporary_files = match &action {
+            Action::Tune(kinds) => kinds.contains(&olo_rex_client::tune::Tune::TempFiles),
+            Action::Untune(olo_rex_client::tune::Tune::TempFiles) => true,
+            _ => false,
+        };
+        let mut reload_failed = false;
         let mut progress = |line: &str| {
+            if temporary_files && line == olo_rex_client::tune::TEMP_SSH_RELOAD_FAILED {
+                reload_failed = true;
+                return;
+            }
             {
                 let mut live = live_of(of_turn(turn));
                 let Some(live) = live.as_mut().filter(|l| l.turn == turn) else { return };
@@ -567,7 +577,18 @@ pub fn go(hub: &Arc<RexHub>) {
                 if action.is_update() {
                     hub.set_server_newer(&managed.target, server.newer.clone());
                 }
-                set(turn, |m| shown(m, server));
+                set(turn, |m| {
+                    shown(m, server);
+                    if reload_failed {
+                        m.stage = Stage::Failed {
+                            what: olo_kit::words::tr("Temporary files").into(),
+                            why: olo_kit::words::tr("Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.").into(),
+                            said: String::new(),
+                            icon: "warning".into(),
+                            log: None,
+                        };
+                    }
+                });
             }
             Err(failed) if action.is_update() && failed.why == upgrade::CANCELLED => {
                 set(turn, |m| m.stage = Stage::Shown);
