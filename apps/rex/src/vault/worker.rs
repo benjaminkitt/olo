@@ -231,6 +231,26 @@ fn channel(root: PathBuf, app: String, rt: Handle, hub: Option<Hub>, access: olo
     (client, worker, rx)
 }
 
+// A private picker on the ordinary service channel. No vault files, desktop watchers or keyring.
+#[cfg(test)]
+pub(crate) fn test_picker(rt: Handle, initial: Status, passwords: Vec<super::Password>) -> Client {
+    let (client, worker, mut events) = channel(PathBuf::new(), "fixture".into(), rt.clone(), None, Default::default());
+    let publish = worker.publish;
+    publish.send_replace(initial);
+    rt.spawn(async move {
+        while let Some(event) = events.recv().await {
+            if let Event::Input(_, Action::LoadPasswords(id), _, reply) = event {
+                publish.send_modify(|s| {
+                    s.picker_id = Some(id);
+                    s.passwords = Some(passwords.clone());
+                });
+                let _ = reply.send(Ok(()));
+            }
+        }
+    });
+    client
+}
+
 pub(super) fn spawn(root: PathBuf, app: String, rt: Handle, hub: Option<Hub>, access: olo_kit::app_access::RememberedAccess) -> Client {
     let (client, mut worker, mut rx) = channel(root, app, rt, hub, access);
     let _ = std::thread::Builder::new().name("vault".into()).spawn(move || {

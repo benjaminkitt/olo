@@ -1127,9 +1127,9 @@ pub(super) fn model(n: &Node, cx: &mut Cx<Window>) -> Option<Element> {
     let mut item = div().relative().min_h_0().min_w_0().flex_1().overflow_hidden().agent("Image", name).agent_value(example).agent_clickable(false).child(picture);
     // Rex's layout fills the window. Leave room for the example heading
     // below the menu and for the last caption or button above the frame.
-    let dialog = vault::sharing_example(n);
+    let mut dialog = vault::sharing_example(n);
     if let Some(selected) = selected.filter(|_| pages.len() > 1) {
-        item = vault::navigation(&n.key, pages, selected, item, dialog.is_some(), cx);
+        item = vault::navigation(&n.key, pages, selected, item, dialog.take(), cx);
     } else if matches!(n.kind.as_str(), "TerminalLayout" | "RexVault" | "VaultModel") {
         item = item.mx(px(m::SPACING)).mt(px(m::TIGHT));
         if dialog.is_none() {

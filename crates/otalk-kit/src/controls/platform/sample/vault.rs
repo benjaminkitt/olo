@@ -21,16 +21,17 @@ pub(super) fn pages(n: &Node) -> Vec<Page> {
     pages
 }
 
-pub(super) fn navigation(key: &str, pages: Vec<Page>, selected: usize, content: Element, with_dialog: bool, cx: &mut Cx<Window>) -> Element {
+pub(super) fn navigation(key: &str, pages: Vec<Page>, selected: usize, content: Element, dialog: Option<Element>, cx: &mut Cx<Window>) -> Element {
     use olo_kit::widgets::{MenuField, TabView};
 
     let titles = pages.into_iter().map(|page| olo_kit::SharedString::from(page.title())).collect::<Vec<_>>();
     let tabs = TabView::new("sample-vault", titles.clone(), selected).enabled(false);
     let needed = tabs.whole_width();
-    // An embedded preview can occupy just one pane of a wider window.
-    // Only switch controls when the measured width crosses the threshold.
-    let width = cx.keyed_view_state(format!("sample-vault-{key}"), |cx| std::cell::Cell::new(f32::from(cx.viewport_size().width)));
-    let compact = width.get() < needed;
+    // Measure the whole example, including the separate Share Secrets sample.
+    let room = cx.keyed_view_state(format!("sample-vault-{key}"), |cx| std::cell::Cell::new(cx.viewport_size()));
+    let needs_menu = move |width: Pixels, height: Pixels| !Page::tabs_fit(f32::from(width), f32::from(height), needed);
+    let compact = needs_menu(room.get().width, room.get().height);
+    let with_dialog = dialog.is_some();
     let page = if compact {
         let menu = MenuField::new("sample-vault-pages", titles, selected).name("Tabs").enabled(false).into_element().agent_clickable(false);
         let column = div().flex().flex_col().gap(px(m::TIGHT)).child(menu).child(content);
@@ -44,11 +45,13 @@ pub(super) fn navigation(key: &str, pages: Vec<Page>, selected: usize, content: 
     } else {
         tabs.child(content).into_element()
     };
-    page.min_w_0().min_h_0().flex_1().on_bounds_changed(cx.listener(move |_, bounds: &Rect, cx| {
-        let available = f32::from(bounds.size.width);
-        if available > 0. {
-            width.set(available);
-            if (available < needed) != compact {
+    let page = page.min_w_0().min_h_0().flex_1();
+    let example = if let Some(dialog) = dialog { div().flex().flex_col().flex_1().min_h_0().min_w_0().child(page).child(dialog) } else { page };
+    example.on_bounds_changed(cx.listener(move |_, bounds: &Rect, cx| {
+        let available = bounds.size;
+        if available.width > px(0.) && available.height > px(0.) {
+            room.set(available);
+            if needs_menu(available.width, available.height) != compact {
                 cx.invalidate();
             }
         }

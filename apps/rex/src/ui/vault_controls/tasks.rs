@@ -3,6 +3,10 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(test)]
+#[path = "tasks_tests.rs"]
+mod tests;
+
 pub(super) struct Dialog {
     pub(super) page: Page,
     active: Arc<AtomicBool>,

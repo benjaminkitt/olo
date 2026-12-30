@@ -479,7 +479,7 @@ impl Vault {
             return self.dialog_body(cx);
         }
         let (width, height) = self.bounds;
-        let short = height < 260.;
+        let short = height < Page::MIN_TAB_HEIGHT;
         let mut root = div()
             .size_full()
             .min_w_0()
@@ -513,7 +513,7 @@ impl Vault {
         let inset = if tabs.is_some() || width <= 480. { m::SPACING } else { m::WINDOW_INSET };
         root = root.p(px(inset));
         let outer = (width - 2. * inset).max(130.);
-        let full = tabs.as_ref().is_some_and(|t| !short && t.whole_width() <= outer);
+        let full = tabs.as_ref().is_some_and(|t| Page::tabs_fit(width, height, t.whole_width()));
         let room = if full { outer - 2. * m::WINDOW_INSET } else { outer };
         let mut content = div().flex().flex_col().flex_1().min_h_0().min_w_0().gap(px(if short { m::TIGHT } else { m::SPACING }));
         let first_search = self.layout.sections.first() == Some(&VaultSection::Search);

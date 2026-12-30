@@ -19,6 +19,9 @@ mod permission;
 mod worker;
 
 #[cfg(test)]
+pub(crate) use worker::test_picker;
+
+#[cfg(test)]
 mod tests;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

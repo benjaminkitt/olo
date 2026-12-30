@@ -180,6 +180,14 @@ pub enum Page {
 }
 
 impl Page {
+    const MIN_TAB_HEIGHT: f32 = 260.;
+
+    /// Both the protected list and its inert preview measure the entire
+    /// page, including the space on either side of the tabs.
+    pub fn tabs_fit(width: f32, height: f32, strip: f32) -> bool {
+        height >= Self::MIN_TAB_HEIGHT && strip <= (width - 2. * m::SPACING).max(130.)
+    }
+
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
             "entries" => Self::Entries,

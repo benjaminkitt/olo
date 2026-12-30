@@ -180,15 +180,12 @@ fn the_vault_comparison_wraps_its_duration_choices_without_opening_the_service()
     };
     let vault = nodes.iter().find(|n| n.role == "Image" && n.name.as_deref() == Some(tr("Secrets Vault"))).expect("the standalone vault");
     assert!(!nodes.iter().any(|n| n.role == "Button" && [tr("Show Terminal"), tr("Add Host…"), tr("Secrets Vault")].contains(&n.name.as_deref().unwrap_or(""))));
-    let tabs: Vec<_> = nodes.iter().filter(|n| n.role == "Tab" && !n.offscreen).collect();
-    let expected = ["Entries", "Access", "Host Sync", "History"].map(tr);
-    assert_eq!(tabs.len(), expected.len());
-    for (i, tab) in tabs.iter().enumerate() {
-        assert_eq!(tab.name.as_deref(), Some(expected[i]));
-        assert_eq!(tab.selected, Some(i == 0));
-        assert!(!tab.clickable && !tab.enabled && tab.y + tab.height <= label(tr("Search entries")).y);
-    }
-    assert!(tabs.windows(2).all(|pair| pair[0].x < pair[1].x));
+    // All the English names fit across the window, but the live vault folds its tabs at this height.
+    let menu = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Tabs"))).unwrap();
+    assert_eq!(menu.value.as_deref(), Some(tr("Entries")));
+    assert!(!menu.enabled && !menu.clickable && !menu.offscreen);
+    assert!(menu.y + menu.height <= label(tr("Search entries")).y);
+    assert!(!nodes.iter().any(|n| n.role == "Tab"));
     let buttons: Vec<_> = nodes.iter().filter(|n| n.role == "Button" && !n.offscreen).collect();
     let more = buttons.last().expect("overflow menu");
     assert_eq!(buttons[0].name.as_deref(), Some(tr("New Secret…")));
@@ -211,15 +208,31 @@ fn the_vault_comparison_wraps_its_duration_choices_without_opening_the_service()
     lint::drawn(window, |cx| cx.resize_window(size(px(1240.), px(530. + m::MENU_BAR_HEIGHT))));
     lint::until_drawn(window, "the full entry toolbar", |_, cx| !cx.resize_pending() && cx.viewport_size().width == px(1240.));
     let nodes = lint::drawn(window, |cx| agent::tree(cx).nodes);
+    let search = nodes.iter().find(|n| n.role == "Label" && n.name.as_deref() == Some(tr("Search entries"))).unwrap();
+    let tabs: Vec<_> = nodes.iter().filter(|n| n.role == "Tab" && !n.offscreen).collect();
+    let expected = ["Entries", "Access", "Host Sync", "History"].map(tr);
+    assert_eq!(tabs.len(), expected.len());
+    for (i, tab) in tabs.iter().enumerate() {
+        assert_eq!(tab.name.as_deref(), Some(expected[i]));
+        assert_eq!(tab.selected, Some(i == 0));
+        assert!(!tab.clickable && !tab.enabled && tab.y + tab.height <= search.y);
+    }
+    assert!(tabs.windows(2).all(|pair| pair[0].x < pair[1].x));
     let button = |title: &str| nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(title) && !n.offscreen);
     assert!(button(tr("Access…")) && button(tr("Review Access…")) && button(tr("More")));
     assert!(!button(tr("History")) && !button(tr("Host Sync")) && !button(tr("Sync Now")));
 
-    // At the same width as the English tabs, the French titles need the
-    // page menu. Both entries and the last duration remain in the sample.
+    // Shrinking only the height must switch to the menu too.
+    lint::drawn(window, |cx| cx.resize_window(size(px(1240.), px(220. + m::MENU_BAR_HEIGHT))));
+    lint::until_drawn(window, "the short vault", |_, cx| !cx.resize_pending() && cx.viewport_size().height == px(220. + m::MENU_BAR_HEIGHT));
+    let nodes = lint::drawn(window, |cx| agent::tree(cx).nodes);
+    assert!(nodes.iter().any(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Tabs")) && !n.offscreen));
+    assert!(!nodes.iter().any(|n| n.role == "Tab"));
+
+    // Even in a tall window, the French titles need the menu at this width.
     assert!(olo_kit::words::set("fr"));
     olo_kit::refresh_all_windows();
-    lint::drawn(window, |cx| cx.resize_window(size(px(360.), px(220. + m::MENU_BAR_HEIGHT))));
+    lint::drawn(window, |cx| cx.resize_window(size(px(360.), px(530. + m::MENU_BAR_HEIGHT))));
     lint::until_drawn(window, "the compact vault", |_, cx| !cx.resize_pending() && cx.viewport_size().width == px(360.));
     let nodes = lint::drawn(window, |cx| agent::tree(cx).nodes);
     let menu = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Tabs"))).unwrap();
