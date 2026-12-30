@@ -62232,6 +62232,28 @@ in it is a fixture, a demo or a painted stand-in):
     a run the app asked for with `PtyAttach`, until the app leaves that
     terminal or asks for another run of it. `PtyExited` is in the
     control lane, and what the program wrote last still follows it.
+  - On QUIC, a slow terminal reader can hold up the list of agents.
+    Updated clients add `PTY_OUT_1` after `AUTH token PRESENT`. A
+    bridge that gets the daemon's agreement replies with `+`. The
+    client then opens `AUTH token PTY_OUT_1 index` on the same
+    connection. The index names the original bidirectional stream.
+    The bridge checks the token on both streams and accepts the index
+    once. Both belong to a single presence. With an older client,
+    bridge or daemon, the original JSON stream carries both kinds
+    of updates.
+  - The bridge asks for `pty_receipts` on its local socket only
+    for a named viewer that requested separate terminal output.
+    The daemon sends `+` followed by its eight-byte channel number,
+    most significant byte first. Only on that socket does a numbered
+    terminal change start with `>`. The bridge strips the mark and
+    reports how many bytes QUIC has accepted. It never forwards
+    receipts from the client. The daemon accepts only an increasing
+    count for this channel up to the number of bytes sent.
+  - After 256 KiB of unacknowledged output the daemon pauses new
+    terminal lines. Control messages can still pass. The client
+    uses the same limit between QUIC and the app and takes waiting
+    control messages first. Either side finishes a line already in
+    progress. Neither waits for a receipt across the network.
   - A push is queued for every channel in one hold of the push lock, and
     weighed after it (`queue_for_all`, `Queue::weigh`). Weighing makes
     the push's line, which can be megabytes, so never do it under a lock
