@@ -26070,6 +26070,9 @@ ohne {}
 without {}, {} and {} more
 ohne {}, {} und {} weitere
 
+work, family
+Arbeit, Familie
+
 working
 arbeitet
 

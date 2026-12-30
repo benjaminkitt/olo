@@ -26070,6 +26070,9 @@ sem {}
 without {}, {} and {} more
 sem {}, {} e mais {}
 
+work, family
+trabalho, casa
+
 working
 trabalhando
 
