@@ -6106,12 +6106,14 @@ it.
   asked for after a copy waits until that copy is answered, so it gets
   what was copied, or what was there before where that was refused: it is
   done as the answer comes, so a copy made after it isn't what it gets.
-  Every copy and paste is answered once, and never inline, but for a
-  secret that no thread could be started to take off again: that error
-  comes inline, and nothing is copied. Where the
-  display has gone, or goes before it has answered, a worker gives the
-  answer (refused, nothing to paste), after those of all asked for before
-  (`clipboard::Owed`). An app that quits
+  Every copy and paste gets one answer. Only a secret whose expiry
+  thread can't start gets an inline error. Nothing is copied then.
+  If the display goes away before it answers, a worker refuses the
+  copy or returns an empty paste in request order (`clipboard::Owed`).
+  On Linux, if no worker can start and no looper remains to retry,
+  the display's timer thread delivers these replies. A callback
+  should send a message and return without waiting. If a late callback
+  panics, the thread still delivers the next reply. An app that quits
   while what's on the clipboard is its own runs on with its windows
   gone (`quit` closes them) until something else is copied or it
   takes its own off, so what it copied can still be pasted; launched
