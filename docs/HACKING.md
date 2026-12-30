@@ -23808,10 +23808,12 @@ olo-portal doesn't wait for it then.
   That is a time on CLOCK_MONOTONIC, which goes on during the exec.
   From then on it doesn't answer a caller who lets go of a hold, because
   the next process has that hold. The caller gets an error from the bus,
-  or the answer if the next process can't start. A program can only let go
-  of its hold with the cookie. So the hand-over waits up to 1 s for cookies
-  that are on their way to their callers, and ends the hold of a program
-  whose cookie hasn't left by then.
+  or the answer if the next process can't start. An app needs its
+  cookie to release a hold. Portal waits up to one second for replies
+  in progress. It leaves unconfirmed replies out of the snapshot and
+  keeps the corresponding holds on the old connection. If the upgrade
+  fails and that connection resumes, a late reply still refers to
+  an active hold. Closing the connection ends those pending holds.
   The next process has the requests on the bus before it takes its names.
   Then it drops the holds of callers who left meanwhile. It also asks
   xdg-desktop-portal, with `Introspect`, whether it still has each

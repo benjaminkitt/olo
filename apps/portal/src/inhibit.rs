@@ -97,12 +97,19 @@ pub struct Holds(Arc<Mutex<Table>>);
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Table {
     last: u32,
+    #[serde(serialize_with = "handed_to_callers")]
     holds: HashMap<u32, Hold>,
     /// There once the next process has been given the holds. Until this one
     /// goes on after all, which closes the channel, nothing is added here
     /// and no caller is told that a hold has ended.
     #[serde(skip)]
     handed_over: Option<(async_channel::Sender<()>, async_channel::Receiver<()>)>,
+}
+
+// An unconfirmed reply belongs to the old bus connection. Keep it
+// there in case exec fails, but never send its grant to a new process.
+fn handed_to_callers<S: serde::Serializer>(holds: &HashMap<u32, Hold>, out: S) -> Result<S::Ok, S::Error> {
+    out.collect_map(holds.iter().filter(|(_, hold)| hold.replied.is_none()))
 }
 
 impl Default for Table {
@@ -128,7 +135,8 @@ struct Hold {
     #[serde(with = "monotonic")]
     first: Option<Instant>,
     /// Closes once the reply to a program is sent: until then it has no
-    /// cookie to let go of the hold with. None for the portal's.
+    /// cookie to let go of the hold with. None for portal requests
+    /// and for replies already confirmed during a handover.
     #[serde(skip)]
     replied: Option<async_channel::Receiver<()>>,
     /// None until app_server answers, and if it refuses.
@@ -345,8 +353,9 @@ impl Holds {
     /// The holds, for the process that starts in this one's place. This
     /// one takes no more, unless it goes on after all
     /// ([`carry_on`](Self::carry_on)). It waits `within` this time for
-    /// cookies on their way to their programs, and ends the hold of a
-    /// program whose cookie hasn't left by then.
+    /// replies already on their way. Only the confirmed ones go
+    /// into the snapshot. A late reply must still work if this
+    /// process resumes after a failed upgrade.
     pub fn hand_over(&self, within: Duration) -> olo_sync::MutexGuard<'_, Table> {
         let replied: Vec<_> = {
             let mut table = self.0.lock().unwrap();
@@ -363,7 +372,11 @@ impl Holds {
         let late = async { _ = async_io::Timer::after(within).await };
         zbus::block_on(futures_lite::future::or(all, late));
         let mut table = self.0.lock().unwrap();
-        table.holds.retain(|_, hold| hold.replied.as_ref().is_none_or(|replied| replied.is_closed()));
+        for hold in table.holds.values_mut() {
+            if hold.replied.as_ref().is_some_and(|reply| reply.is_closed()) {
+                hold.replied = None;
+            }
+        }
         table
     }
 
@@ -626,6 +639,12 @@ pub fn watch_owners(conn: &zbus::blocking::Connection, holds: Holds, registry: R
                     zbus::block_on(holds.left(&bus, args.name()));
                     registry.left(&bus, args.name());
                 }
+            }
+            // The old connection closed. It cannot deliver any of
+            // the replies left out of the handover.
+            let mut table = holds.0.lock().unwrap();
+            if table.handed_over.is_some() {
+                table.holds.retain(|_, hold| hold.replied.is_none());
             }
         })
         .map_err(|e| zbus::Error::Failure(e.to_string()))?;
@@ -1463,12 +1482,26 @@ pub(crate) mod tests {
         assert_eq!(Grants::taken_over(left).holds.cookies(), [cookie], "the next portal doesn't know a program's hold");
         grants.carry_on();
 
+        step("the upgrade fails while the reply is still waiting for the bus");
+        let (call, mut pending) = grant(&caller.bus, "Resumed");
+        let left = grants.hand_over(COOKIES_OUT);
+        assert_eq!(Grants::taken_over(left).holds.cookies(), [cookie]);
+        grants.carry_on();
+        line.go_on.send(()).unwrap();
+        let resumed: u32 = caller.answer(call).body().deserialize().unwrap();
+        assert_ne!(resumed, 0);
+        assert!(pending.held(), "the caller received a cookie for a released hold");
+        Proxy::new(&caller.bus, SAVER, "/ScreenSaver", SAVER).unwrap().call::<_, _, ()>("UnInhibit", &resumed).unwrap();
+        pending.0.get_ref().set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        pending.released();
+
         step("olo-portal ends before a cookie has left");
         let (call, untold) = grant(&caller.bus, "Untold");
         let left = grants.hand_over(Duration::ZERO);
         assert_eq!(Grants::taken_over(left).holds.cookies(), [cookie], "the next portal has a hold that its caller has no cookie for");
         drop(line);
         assert_eq!(caller.answer(call).message_type(), Type::Error);
+        untold.0.get_ref().set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         untold.released();
         assert!(told.held(), "let go while it was wanted");
     }
