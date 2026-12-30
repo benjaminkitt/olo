@@ -804,6 +804,40 @@ fn private_upgrade_retains_both_directions_of_a_partly_resolved_merge() {
 }
 
 #[test]
+fn enter_follows_the_current_line_in_a_mixed_file_and_paste_follows_the_first() {
+    use super::Workspace;
+    use olo_kit::{ClipboardItem, View as _, WindowOptions, editor, lint};
+    const BEFORE: &str = "oak\r\ngrove\n";
+    const AT: usize = "oak\r\ngr".len();
+    let _lint = lint::Lint::new();
+    let (_dir, paths) = pair();
+    for p in &paths {
+        fs::write(p, BEFORE).unwrap();
+    }
+    let window = olo_kit::open_window(WindowOptions::new("Compare", 740., 480.), Workspace::new);
+    window.update(move |v, cx| v.open_files(paths.into(), cx));
+    lint::until_drawn(&window, "opened comparison", |v, _| v.aligned());
+    window.update(|v, cx| {
+        v.command("edit", cx);
+        v.editing.select(1, AT..AT);
+    });
+    lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+    lint::drawn(&window, |cx| {
+        cx.update_main_view(|v: &mut Workspace, cx| {
+            assert_eq!(v.editing.draft.as_ref().unwrap().text[1].as_str(), "oak\r\ngr\nove\n");
+            assert_eq!(v.editing.editors[1].caret(), AT + 1);
+            v.command("undo", cx);
+            assert_eq!(v.editing.draft.as_ref().unwrap().text[1].as_str(), BEFORE);
+            editor::paste_read(v, 1, ClipboardItem::new_string("\n".into()), cx);
+            assert_eq!(v.editing.draft.as_ref().unwrap().text[1].as_str(), "oak\r\ngr\r\nove\n");
+            assert_eq!(v.editing.editors[1].caret(), AT + 2);
+        })
+        .unwrap();
+    });
+    window.close();
+}
+
+#[test]
 fn crlf_insertions_check_the_final_bytes_before_replacing_a_selection_or_recording_undo() {
     use super::{
         Workspace,

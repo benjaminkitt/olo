@@ -425,6 +425,7 @@ struct DocumentView<'a, 'lines> {
     draft: &'a mut Draft,
     history: &'a mut History,
     lines: Option<&'lines Lines>,
+    enter: bool,
     rejected: Option<String>,
 }
 
@@ -481,9 +482,16 @@ impl Document for DocumentView<'_, '_> {
     fn text(&self) -> &str {
         &self.draft.text[self.side]
     }
+    fn key(&mut self, key: editor::EditKey, _: Range<usize>) -> bool {
+        // Enter uses the ending the editor chose for the current line.
+        // Pasted and composed text still follow the first line.
+        self.enter = key == editor::EditKey::Enter;
+        false
+    }
     fn prepare_edit<'a>(&mut self, ed: &Editor, range: Range<usize>, text: &'a str) -> Option<Cow<'a, str>> {
+        let enter = std::mem::take(&mut self.enter);
         let old = self.text();
-        let input = if text.len() <= files::TEXT_BYTES as usize && text.contains('\n') && old.split_inclusive('\n').next().is_some_and(|line| line.ends_with("\r\n")) {
+        let input = if !enter && text.len() <= files::TEXT_BYTES as usize && text.contains('\n') && old.split_inclusive('\n').next().is_some_and(|line| line.ends_with("\r\n")) {
             Cow::Owned(text.replace("\r\n", "\n").replace('\n', "\r\n"))
         } else {
             Cow::Borrowed(text)
@@ -559,7 +567,7 @@ impl EditorHost for Workspace {
             Some(Report::Files(lines)) if key < 2 && aligned => Some(lines),
             _ => None,
         };
-        let mut doc = DocumentView { side: key, draft, history: &mut self.editing.history, lines, rejected: None };
+        let mut doc = DocumentView { side: key, draft, history: &mut self.editing.history, lines, enter: false, rejected: None };
         f(ed, &mut doc, cx);
         if let Some(reason) = doc.rejected {
             self.notice = Some(reason);
