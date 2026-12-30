@@ -19751,13 +19751,6 @@ spaces when another filter changes. Four tests, each failing on main
   event order when timestamps go backwards. Check account handles
   and full names, Pin heading baselines, button height in a
   horizontal third and the four-point Resolved disclosure gap.
-- **Armada connections and Token Manager (P3).** Verify retained
-  terminal resizes. Distinguish idle timeout from exhausted upload
-  time in `transport.rs` and a missing linger marker from a failed
-  read in `host_setup.rs`. Check whether `apps/pool/src/remote.rs`
-  restores port settings on a late owner refusal and sets
-  `LC_ALL=C` for `find -name`. Test a stalled reader of a `ctl`
-  reply in `crates/pool/src/host.rs`.
 - **Armada files, viewers and conversation identity (P3).** Check
   activity pruning by file, job and pin ID. Recheck that the
   connection or job still exists when `agent_viewers` and
@@ -19776,6 +19769,208 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) 13-catalog sweep (~533 ungathered strings via `tools/dev/words gather --no-lints`), dropping dead security-key string from all 13 catalogs, fixing `"Type"` noun in `es.txt` (`"Escribir"` -> `"Tipo"`) and `fr.txt` (`"Taper"` -> `"Type"`), normalizing 27 `ウインドウ` -> `ウィンドウ` lines in `ja.txt`, and localizing `apps/rescue/src/`, `apps/screenshot` (`"Discarding…"`, 4 older alerts, 3 checkboxes, `"Taking a screenshot…"`, size, 5 format names, unfixing `DIVIDER = 66`, JA `"Save as:"` -> `形式:`), `apps/portal/src/{shortcuts.rs:385-460,access.rs:251-255}`, `apps/passwords/src/{main.rs,view.rs:766,edit.rs:752,1543,1546}` (`"Synced {}"`, Title/Tags hints, `Untitled {}`, refusal nouns), `apps/preferences/src/{airplay.rs:332-338,network/{mod.rs:830,948,ethernet.rs,shaping_tab.rs,hosts_tab.rs},workspaces.rs:86,windows.rs:359,388}` (App Rules localized app names), `crates/airplay/src/{lib.rs:166,pairing/hap.rs:53-58}`, `apps/deskbar/src/main.rs:2978,2986` and `crates/protocol/src/sharing.rs:112`, `apps/armada/src/{project_dialog.rs:240,transfers.rs}` (menu path and `"last words"` -> `"latest words"`), `apps/login` `"nobody is logged in yet"`, `crates/kit/src/{widgets/alert.rs:191,201,glance.rs:1131}`, `crates/protocol/src/shortcuts.rs` `kept_chord`, and `apps/rex/src/moving.rs:757` / `crates/rex/src/migrate.rs:601` (keep agent-facing move notice plain English); (b) remaining Flat white icons (non-`page()` icons: letters, AirPods, phones, backgrounds, passwords, sensors, slack) rim check and 0.25 px alignment tweak on `presentation` and `header-footer` at 16 px; StyledEdit 1.25x `600x328` cramped ruler digits 1-8; Preferences Shortcuts `uneven-rows` lint; (c) dev tooling: `tools/dev/tsession` checking `olo-app-server` before starting `olo-bus` (leaked bus on failure) and `tsession key` 3.5-5.2 s key-repeat under load; `tools/dev/test-changed --help` traceback and `newuidmap` docstring; `tools/dev/ui-lint --language de` failing when catalog missing; `tools/dev/stay-home` distinguishing `bwrap` startup failure from test exit (`:198-201`) and isolating Smithay Mesa shader cache (`MESA_SHADER_CACHE_DIR`); `tools/dev/deskbar-check` host `olo-supervisor` on `PATH` sensitivity; `tools/dev/share-check:213` waiting on settled non-zero frame; `tools/dev/armada-live:7658` `--carried` hint; `tools/dev/rex-carried-check:35` selecting current-build helper instead of mtime (`tools/carried.rs:139-143` sets the timestamp); `tools/dev/words unasked` split multi-paragraph alerts; `app_server` `--no-default-features` / `--features egl,winit` feature-matrix build; Jato `0.23` `[workspace.metadata.jato] test-threads` measurement and cross-agent env-hash evaluation; (d) test hygiene and newly observed flakes: `crates/todo/src/{store.rs:471,demo.rs:111}` and `crates/video/src/lib.rs` moving scratch off `current_exe()`/`/var/tmp` to `test_dir`; `crates/kit/src/file_panel/tests.rs:782` non-absolute `XDG_RUNTIME_DIR="."`; `crates/armada-core/src/files.rs:1528-1546` mode-`0500` `not_removed` test needing root/`CAP_DAC_OVERRIDE` skip guard; `crates/armada-core` 11 leftover `$TMPDIR` folders; `apps/armada/src/term_sync/window_tests.rs:52` joining listeners; `crates/armada-pty/src/session.rs:2410` `NoNewPrivs != 0` skip; `crates/app_server/src/test_panels.rs:317` `pidfd_open` fallback; `crates/crash/tests/every_program.rs:141` array return / `r#main()`; `crates/rex-link/src/context.rs:572-594` FIFO test deadlock; `apps/armada/src/integrations_tab/dialog.rs:1101` `ask` race; `apps/armada/src/host_setup.rs:8076,8129-8147` `waits_in` dynamic loops and `host_setup.rs:8232` `.replace("/var/tmp/", ...)` doubling the prefix when `TestDir` falls back to `/var/tmp` under long `TMPDIR`; `apps/screenshot/tests/recording_control.rs:383,534,1403` deadline/syscall/reap guards; `apps/passwords/src/panes_test.rs:407` single-button branch; `apps/screen/src/viewer.rs:4900` watcher barrier; `apps/deskbar/src/sni.rs:835` outgoing signal assertion and `tools/dev/test_dir.rs:33` unused warning; `crates/xdg/src/svg.rs:448` 4-edge check and `telegram/src/bubble.rs:1303` video length sample; `apps/screenshot/tests/to_path.rs:95,150` sibling umask mode; `OLO_ARMADA_RELEASED_DAEMON` live tests creating a project first; and wall-clock/load-sensitive flakes (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `crates/interface/src/elastic.rs:358-370` `a_glide_after_the_fingers_lifted_past_an_end_goes_on_from_there` under high test-thread contention, `armada-core` `holds.rs:196` 10 s, `native_goal.rs:113` 5 s, `follow.rs` `/branch` 2 s, `account_path.rs:167` 1 s, `codex_wait_tests.rs:563`, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, `a_hold_and_a_job_outlive_the_daemons_update` `sleep 4`, Codex handover `confirm_given`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400` / `projects.rs:327`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/notifications/src/store.rs:1424`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`/`waiting_is_interrupted`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `layout.rs:99`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `bundle_input_tests.rs:118`, `crates/kit` `a_program_is_followed_to_its_end`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
 
 #### Features and enhancements
+
+- **Activity messages and references.** The agents service can
+  forward a shared minder's escalations with `follow --escalations`
+  (`ff91be384`, `CAP_ESCALATION`). The Rex desktop follows tabs.
+  Decide how to show escalations in Activity
+  (`astra-51c1ceff75`, `escalations.patch`).
+  - Consider a command to inspect a copied reference as JSON and
+    labels that distinguish a copied agent from a copied screen.
+    Copy Reference is the current label. A short-lived grant carried
+    in a pasted reference would change permissions and needs a
+    separate decision. The current service checks the sender.
+  - Review the older `move-inhibit.patch` with the account move
+    proposal and `words.patch` with the Auto Approve naming choice.
+
+- **Rex Host, Account and Server design choices** (November 24 to 27).
+  - Consider “Set Up 5 Items”, one position for Check Again and a
+    name for the items covered by Remove All. Decide whether the
+    Server window should shrink for a question or keep the buttons
+    in place between stages. Review the light alert stripe at 1×,
+    the Brush status, how the kernel settings count is worded, and
+    the label and typeface for open files and the SSH setting.
+  - Show available space and the bytes needed when a session copy
+    runs out of space. Consider a size beside each date range and
+    marks on tabs with a warning. Review the program path typeface,
+    the account icon and where the agent skill belongs.
+  - Review the wording for a root key, a connection and the account
+    that runs a session. Keep command and package names literal.
+
+- **Rex Activity and small tiles.** Consider a visible count of
+  approvals with the sidebar hidden, an indication of failing hosts
+  below the visible list and a stacked layout for portrait windows.
+  Decide whether a subagent row should offer Force Close Tab, which
+  closes the entire tab. Consider using the row name in Stop commands,
+  confirming individual stops, naming the first row by task, and
+  simplifying the empty Screens heading, Auto Approve, transcript
+  choices and the state shown after a continuing agent finishes.
+  Review secondary text contrast on the light sidebar at 1×.
+
+- **Moving a Rex account.** Decide whether to carry Keep It Going
+  to the destination. If enabled, hold it while the move message is
+  still a draft. Consider preventing sleep during the switch, letting
+  the user select commands to restart and adding `olo.move.plan` and
+  `olo.move.start` with a desktop question and move ID. Test a shared
+  or login server as the source on disposable hosts. Its system
+  service can create new sessions if the account signs in again.
+
+- **Rex connections and host management.**
+  - Consider changing an existing host between shared and login
+    modes, following a live log, showing recent and refused sign-ins
+    and copying a public key when root declines it. Consider a saved
+    key for the account and showing the package manager commands
+    behind the installer. Add a link to Limits after a MaxSessions
+    refusal. Measure any additional host tuning on real builds first.
+  - Consider showing SSH forwarding permission, socket and config
+    paths, removing the Include line and offering SSH_AUTH_SOCK to
+    shells started outside Rex. Review client choice when two
+    desktops show one host and standard input for bridge commands.
+    Consider showing who else follows a session.
+  - Show each component's version, past installer output and remedies
+    for failed clones. Consider per-host repository lists, fetch,
+    excluding an agent from Set Up and offering agent updates.
+    Consider mirroring deletions in Agent Settings, showing how far
+    a copy has progressed, and making the source of the settings
+    explicit. Review the file and byte count while syncing and a
+    list with details for hosts with many folders.
+  - Consider host-specific request history and account meters in
+    Token Manager, showing activity missed while offline, and
+    waiting for the user before asking Passwords to sign in again.
+    Review the status mark for Token Manager and for hosts without
+    SSH, and whether the Account window should link to Token Manager.
+  - Consider starting a session by opening a host row, grouping
+    Diagnostics by app and server, and keeping the last session list
+    dimmed when disconnected. Review who can use Remote Access and
+    whether Preferences needs controls for already paired devices.
+  - Review shared sidebar rows, the busy mark while starting,
+    highlights and rings on status lights, the keyboard shortcuts
+    column and spacing next to menu arrows. Compare Terminal's link
+    underline and the pressed appearance of links in both apps.
+    Check the agent tree for terminal content and splitter names.
+    Use made-up names in demo prompts.
+
+- **Rex link performance.** Keep Ben's November 23 pause in place.
+    **Parked** (Ben, 2026-11-23, after a day of it: "this is taking way
+    too long. wrap up the in flight perf improvements and then let's
+    move on don't worry about the QUIC stuff right now or any further
+    micro-optimizations around perf/latency for the remote ssh/rex"):
+    what is left below stays written down and isn't worked on until
+    asked for again.
+    **What is left of the host's half** (Gemini's review of the design,
+    2026-11-22, is what most of this list is from):
+    - *A standing connection moved onto the helper*: a new host gets
+      the helper before its first connection now (689 kB, 440 kB on
+      the wire to a far host since SSH packs it, 2026-11-23; waited
+      for eight seconds), but on a link too slow for that, and for a
+      newer build beside an older one, it is used from the next
+      connection. A connection that stands could be moved onto it once
+      it is there (the control connection remade with its token, the
+      terminals' streams left alone: to be tried). (The helper itself
+      is mostly Rust's own library: built for size it is 598 kB, not
+      worth its speed; without the library's unwinding and formatting
+      it would be half, which takes a nightly compiler.)
+    - *A burst after a quiet spell*: forty requests sent in the same
+      instant are answered two at one round trip and the rest a round
+      trip later, with the helper and without. Which window holds
+      them (ours after idle, the host's) isn't found out; typing never
+      sends so. For the link of its own.
+    - *A shell's prompt said unasked*: done (2026-11-23; HACKING, "How
+      a terminal reads, said unasked"). Left of it:
+      - A letter typed before the line before it has reached the host
+        (someone who doesn't wait for the prompt) is still not drawn
+        until a letter of it is back: nothing at either end knows what
+        the command will leave reading the terminal.
+      - The app still asks the terminal's mode at every pause in its
+        output (one small request each: a secret asked for is shown by
+        it). The helper says the mode after each line and each change
+        of the foreground, and a little after; a program that asks for
+        a secret later than that (a sign-in that takes two seconds to
+        get to its prompt) is only caught by the asking. The helper
+        could watch such a terminal instead (the server has no event
+        for the mode), and the asking go.
+      - A host too loaded to run its shell within 80 ms of an Enter is
+        looked at too early. Nothing is drawn wrongly then (the app's
+        own conditions hold), but the word is of the wrong moment: the
+        server could say when the shell has read what was written, if
+        Rex grows that.
+    - *A link of its own over UDP*: built (QUIC; 2026-11-23, HACKING,
+      "The helper's own link over UDP", with what was measured on a
+      real host). Left:
+      - Streams open before the link came up stay on SSH: a pane
+        moved over once it is (as catching up moves one), and the
+        control connection at a quiet moment.
+      - The network carried UDP to the test host more slowly than TCP
+        on most connections (225 ms for 166): why (it differs from one
+        connection to the next: perhaps the path chosen by the
+        packet's ports), and whether a few tries from different ports
+        find the quick one.
+      - Loss: small urgent frames sent twice a few ms apart, measured
+        against SSH; the rig needs a slow link for UDP (delay, loss,
+        rate) for it.
+      - Packing: what SSH's compression gave on a narrow link, per
+        stream.
+      - Through a change of network or a sleep (QUIC's own migration
+        carries the link; Rex's reconnection above it is to be tried).
+      - Said in the Host window: whether a host's streams are on it,
+        and why not.
+    - *Connecting in fewer round trips*: done as far as SSH lets it
+      (2026-11-23; HACKING, "Connecting in fewer round trips"): two
+      round trips to a terminal's first screen where there were nine,
+      four over SSH where there were thirteen. Left:
+      - Over SSH a stream's channel and its command cost two round
+        trips before anything can be sent (OpenSSH opens a session's
+        window only when its command is set up). A helper that stays
+        on the host, with a socket of its own, is reached by a
+        channel that has its window at once (`direct-streamlocal`):
+        three round trips to a first screen then, and with the
+        terminals' bytes on the control connection's own stream (the
+        helper's to arrange), two. With the link of its own.
+      - Signing in: the TCP connection, the key exchange and the key
+        (asked whether it would be taken, then signed) are six round
+        trips or so before any of this, and a host nothing is known
+        of is asked what it is first (`uname`, a channel and a
+        command: two more). To be counted on the rig's far link, and
+        what can go together sent together.
+    - *A flood that doesn't hold the link*: the link is no longer held
+      (2026-11-23; HACKING, "A flood that doesn't hold the link": the
+      SSH window follows the link's rate, and a request beside a flood
+      waits 0.1 to 0.5 s where it waited 6 s, or 40 and more). Left:
+      - *The pane itself catches up*: done (2026-11-23; HACKING, "A
+        pane catches up": 21 s where it was 312 after three million
+        lines at 30,000 bytes a second).
+      - *A flood that goes on* (a build's log on a link too narrow for
+        it) falls further and further behind; a new stream now and
+        then would show the present, each at the cost of a first
+        screen. And panes nobody sees could have no stream at all
+        until they are looked at.
+      - A first screen without its scrollback, or the present screen
+        by itself, would make catching up cost a kilobyte: Rex's to
+        offer (`data.connect`, `terminal.format`).
+    - *Fewer bytes on a slow link*: done (2026-11-23; HACKING, "Fewer
+      bytes to a far host"): a far host's SSH connection is packed,
+      and what Rex sends goes under a WebSocket mask of nothing so
+      that it packs too (a redrawing program's keys a tenth of the
+      bytes down, a letter typed 83 bytes up for 350). Left: whether
+      a host is far is decided once, as its connection opens (a
+      laptop that moves from the office to a train keeps what it
+      had until it connects again); and a setting for it, should
+      anybody want one beside their SSH config.
+    - *The link's state for the person and for agents* (which way it
+      goes, round trip, loss, how much is drawn ahead and how often
+      wrongly), in Diagnostics.
+    - *The helper removed from a host when the person takes the host
+      out* (which build is there, and putting it there or removing it
+      by hand, are the Host window's now).
+    - *The real programs typed into* (Claude Code, Codex, agy): they
+      were looked at for how they draw their caret (agy and Claude
+      Code, as they run here, show the terminal's cursor; programs
+      built on Ink, as Claude Code was, hide it and draw their own in
+      reverse video), and stand-ins that draw in both ways are what
+      was typed into (`tools/dev/rex-slow/tui.py`, the rig's). Each to
+      be typed into for real, without sending anything.
+    - *The test server with the link made worse* (delay, loss, jitter:
+      `tc netem` there), for numbers over a real link.
 
 - **Remote text input for Agent Screens.** Add a message for
   inserting text to the live input protocol on both ends.
@@ -22400,15 +22595,48 @@ spaces when another filter changes. Four tests, each failing on main
     buttons.
   - *The redrawn AI icon* (`data/icons/svg/ai.svg`): drawn outside the grid ("0.2,0.0 to 56.2,63.0" of 2..62, `olo-xdg`'s `every_drawing_renders`): main's drawing kept by the lead at the landing; the other seven redrawn Hub icons landed. The builder's drawing is in `00-whole-round1.diff`.
   - *What the looks of Round 2 leave, in their words* (the builder's report, § C): Display: "the Headless and Panel boxes' bottom edges still don't meet", "the rows still drift out of line after the checkbox row", with two screens "the boxes' bottoms are now about 73 pt apart", "'Looks like 1280 × 800' now reads as a note on 'Use as:'", "the Identify button breaks the control column"; Touchpad & Mouse: "notes still wrap short of their column, leaving one-word second lines", "Slider readouts are still mixed"; Backup: "the file-name line leaves 'comes back:' alone on its second line", "the no-backup empty state doesn't meet the rest of the house rule"; Terminal: "Command Suggestions stretched to about twice its content", "the gap between label and field differs on the two field rows", the window about 150 points taller than most (main's 600); Date & Time and Default Apps 24 points narrower than main (the page inset gone, the content main's width); a narrow window's frame scrolls its footer away with the content (the kit's). Astra R2 9 to 11 and Opus R2 6 are listed by number in the report.
-- **Copy Reference and Archive Screen in Rex's Activity: what the reviews of 2026-11-29 leave (`astra-405bb12f3e`, `agyrev-ea6c76cfd2`, the looks in `/var/tmp/olo-hs/rex-row-actions/shots/`; their other findings are fixed):**
-  - *"Tell REF about xyz" reaches only an agent the asker may already write to* (its own child, its parent). Both reviewers, certain, of the first skill text, which had agents type into the pane: "A capture can show an agent ready for input, then an approval can appear before the separate Enter arrives. Enter answers the approval … a persistent pane can return to its shell after the agent exits. In that case the shell interprets the message as a command. The raw terminal path also skips the descendant and minder checks the agent service applies to a sender … A general peer-send feature needs a message operation that verifies the recipient and the sender's authority." So the skill now forbids it, and an agent asked to tell another tab's agent says it can't yet. What Ben asked for whole needs: a message operation in the agents service (delivered as `olo agent send --enter --paste --verify` is: at the prompt, never into an approval, a question, a trust prompt or a shell), and leave for it that comes from the person: the lead's proposal: Copy Reference mints a grant with the reference (Rex registers it with that host's service; one target, a short life), so pasting a reference is what lets the agent that receives it write to that one agent. **Ben's to say** whether his agents may message each other on his pasted reference at all.
-  - *The host in a reference is this desktop's name for it* (Astra 3, Opus 3): "Even an ordinary `lab` can refer to a different endpoint on the recipient machine … Carry a stable host identity and resolve it against the originating desktop or a verified endpoint." An agent finds the pane by its id on its own computer and otherwise says where the reference points; there is no command that takes a reference and resolves it (`olo ref REF --json`, in the bridge's `olo`).
-  - *A screen's reference names whatever has the name now* (Astra 11): "Include a saved-screen identity that survives a stop and changes on recreation."
-  - *Words*: the design look would name the noun ("Copy Agent Reference", "Copy Screen Reference": under Open in Tracker the bare item "reads as “copy the Tracker path”"); the item is Ben's own words as he gave them. The new menu words are in no catalog yet, as "Start Screen" is in none (`tools/dev/words gather`). A command's row has the agent's menu and was not pictured.
-- **Wave 2's Rex and Agent Screens pass: what was cut out of the change, each a change of its own to begin from its patch (2026-11-29; four cuts; the patches, the builder's report with its audit table, and the reviews are in `/var/tmp/olo-hs/wave2-patches/rex/`: `patches/` the first twelve, `patches/cut3/` thirteen more, `astra-r3.md`, `astra-confirming.md`, `opus-confirming.md`; the looks of Round 3 under the minder's `rex-r3/`):** what landed is drawing and layout alone (the Activity rows, badges and marks, the transcript's look, Agent Screens' sidebar, the windows' layouts, the kit's segmented control). Out:
-  - *What does something*: `stop-menus.patch` (every Stop / Close / Force Close menu and alert; Astra R3 1: "“Close Tab” can force-close a live agent … The child menu treats `AgentActivity::Done` as a process exit"; 4, 9, 10), `agent-kept.patch`, `auto-keys.patch`, `agent-unlock.patch`, `escalations.patch`, `host-actions.patch`, `host-link.patch`, `host-passwords.patch`, `host-tweaks.patch` (Astra R3 3: "The disconnected Host page paints over live controls"; 5), `move-inhibit.patch` and `move-actions.patch` (R3 6: "The Move window changes both Return and Close"), `account-data.patch` and `account-copy.patch`, `tracker.patch`, `chrome-window.patch`, `screens-process.patch` (with the layout lint's entry for Agent Screens), `screens-filters.patch` (R3 8: "The new filters change saved state and can undo an explicit screen-open request"), `activity-search.patch`, `folded-filter.patch`.
-  - *Drawing that wasn't ready*: `compact-switch.patch` (the 20-point segmented control: "drawn wrong", in no picture; the 420-point fold on one side of the Transcript switch: R3 13), `tree-pill.patch` (R3 14: "A multi-digit tab count outgrows its hit target"), `short-pane.patch` (R3 12; History's least size), `stats-labels.patch` (R3 16: "now" on a stopped screen's last hour), `keys-catalog.patch`, `words.patch` ("Auto-Approve": Ben's to say, above).
-  - Five of `cut3/` apply as they are on what landed; eight need rebasing (HACKING's paragraphs).
+- **Copied references in Rex Activity** (November 29,
+  `astra-405bb12f3e`, `agyrev-ea6c76cfd2`).
+  - A host label such as `lab` can identify a different endpoint
+    on a different desktop. Check references moved between desktops.
+    Resolve the original endpoint before acting on a copied label.
+    The current bridge checks the connected desktop's own hosts.
+  - A `rex-screen://` reference names a screen and may carry its
+    title. A new screen with the same name can match it. Consider
+    including an identity that survives a stop and changes when
+    someone deletes and recreates the screen. The checks on Archive
+    apply to a listed screen, not to a saved reference.
+  - Check the command row's menu in a private Activity window.
+    Compare its choices with the menu for a running agent.
+- **Rex and Agent Screens checks left from the November 29 cuts.**
+  The reports and proposed patches were under
+  `/var/tmp/olo-hs/wave2-patches/rex/` (`patches/`, `patches/cut3/`,
+  `astra-r3.md`, `astra-confirming.md` and `opus-confirming.md`).
+  They describe changes held back from the drawing pass. Compare
+  each one with current code before reusing it.
+  - Check remaining Stop and Close cases 4, 9 and 10 in
+    `stop-menus.patch`. Review `agent-kept.patch`, `auto-keys.patch`
+    and `agent-unlock.patch` against the current controls.
+  - Check whether a disconnected Host page leaves a covered control
+    active. Review `host-actions.patch`, `host-link.patch`,
+    `host-passwords.patch` and `host-tweaks.patch` (3 and 5).
+    Check Return and Close at each Move stage (6,
+    `move-actions.patch`), including the warning before a switch.
+  - Check `account-data.patch`, `account-copy.patch`, `tracker.patch`,
+    `chrome-window.patch` and `screens-process.patch`, including
+    the Agent Screens layout check. For `screens-filters.patch` (8),
+    confirm an explicit request to open a screen still wins over
+    the saved filter. Review `activity-search.patch` and
+    `folded-filter.patch` for the same problem.
+  - Check both sides of the Transcript switch at the 420-point
+    threshold and the 20-point control (`compact-switch.patch`,
+    13). Check the entire hit area of a multi-digit tab count
+    (`tree-pill.patch`, 14). Recheck the keyboard labels from
+    `keys-catalog.patch`.
+  - **Time on a stopped screen** (`stats-labels.patch`, 16).
+    Hover over a minute in the last hour of a screen stopped
+    yesterday. The graph measures the age from the last use,
+    so it can say “now” for an old action.
 - **Calendar: a meeting's context menu, with its RSVP and Delete (Ben, 2026-12-01, CAL-RSVP):** "in calendar i need to be able to right click a meeting and change the rsvp status (and delete)". A right click (and the Menu key) on an event, in every view that shows one (day, week, month, the day list), opens a menu of that event: Going, Maybe, Not Going (the one it stands at checked; only for an event the person is invited to, and sent to its organiser as the editor's Going does), then Delete… (asked first; for a repeating event, this one or all, as the editor asks). The same commands in the Event menu for the event chosen, and for agents through the window's commands. A feature: after the bug fixes (CLAUDE.md, "The order of work").
 
 - **Mail's assistant: a conversation, with the tools to do things, Agent Screens among them (Ben, 2026-11-29, with a picture of the pane: a one-line field, its words scrolled away, and "Ask"):** "the mail app assistant needs work. it should be like the weather app with a proper multi-line text area editor that supports copy/paste, selecting stuff, etc and should be 'Send' not ask it's not a one off question it's a conversation also make sure the assistant has access to all the tools needed to do stuff like apply labels, archive, move between folders, draft/send messages, and so on. it should also have access to olo's agent screens so that i could ask it to e.g. find all newsletters and unsubscribe me and it can use an agent screen to do it". Cut by the lead into four changes (`/var/tmp/olo-hs/mail-assistant/plan.md`): **M1** a conversation's composer in the kit (a multi-line editor that grows, selects, copies and pastes; Return sends; "Send"), used by Mail's, Weather's and Calendar's assistants (brief `m1-brief.md`; Weather's field is the same one-line `TextControl` today); **M2** a tool loop in `crates/ai` (it answers one question with one JSON object now); **M3** Mail's tools: reading at once (search, a place, a conversation, mailboxes and labels), changing by a card the person approves (labels and drafts and a new message are new; archive, move, mark, star, snooze, trash and a reply are there); **M4** unsubscribing: `List-Unsubscribe` one-click and mailto natively first (RFC 8058), an Agent Screen with a browser profile of its own for senders that only link to a page, design first. His rule of 2026-11-17 stands through all four: the assistant "should always ask for approval before making a change or taking a non-read-only action" (a mail's words are someone else's, and can ask for anything).
@@ -22605,44 +22833,38 @@ spaces when another filter changes. Four tests, each failing on main
       have only 2.4 pt below them. At 1.75× only the seam remains.
   - *Tiling on 1440 × 900 at 2× (720 × 450 points, under the smallest screen; `ui-lint --tiles --screens 1440x900@2`, least sizes as before this change):* "error tile-fit in Home: its least size, 250 × 191, is more than a vertical third's tile, 235 × 434 (2×)" and a horizontal third's (704 × 145); StyledEdit's 290 × 211 the same two; Viewer's 370 × 251 more than a vertical half's (352 × 434), a horizontal half's (704 × 217), a quarter's (352 × 217) and both thirds'. On the smallest screen (2560 × 1600 at 2×) all fit: 0 errors.
   - *Tracker's List View (`tsession review`, every look and scale, before this change too):* "error window-edge: Button "Scroll Up" is 2.0 pt from the window's right edge: inset it" (and "Scroll Down"); and to look at: "“View” (x 89) and “/var/tmp/…” under it (x 90) almost line up on the left".
-- **Rex and Agent Screens tiled: what fails on main too (Wave 2A's third cut, `rex-ui-screens`, 2026-11-29: Round 3's tile looks, `rr3-tiles`, checked against tiles of 1c32f020c's own build, 2560 × 1600 and 2208 × 1600 at 2×; reviewers' words):**
+- **Rex and Agent Screens in small tiles** (November 29 review,
+  `rr3-tiles`, 2560 × 1600 and 2208 × 1600 at 2×).
   - **History in a 2208-pixel vertical third.** Check the long second
     detail line (“→ started, pid 3…”). Decide whether the filter
     menus should keep their natural widths when they wrap. The Kit
     currently aligns the right edges of the rows.
-  - *Rex, horizontal thirds (Opus R3 #2):* "The host list … ends through the api-prod icon and name. build (amber), nas and staging (red, failing) are below the fold, so nothing in the window says a host is failing." Main's small Add Host… gives the list 2.5 points more: the same cut.
-  - *Rex, short panes (Opus R3 #7):* "The node pane's body is about 39pt, room for two whole rows. It shows the cursor on its top row with a blank row under it. "Listening: http://localhost:3000", the one line that matters, has scrolled away." "Do: When a pane shrinks, scroll its content up only until the cursor row is the last visible row."
-  - *Rex, 2560 vertical half (Opus R3 #8):* "zsh gets 46 columns, so lines wrap mid-token: "cargo test -p" / "olo-rex", and "in 1.4" / "2s". The claude title is cut to "claude — Refactor VT ren…" … Do: Stack the panes whenever the window is taller than it is wide, rather than below a fixed width."
-  - *Rex without its sidebar (Opus R3 #6):* "When the sidebar goes, Activity's amber ① goes with it. The only sign that something is waiting for approval is the 6pt amber "!" on the olo-rex tab icon. Nothing says what is waiting, and nothing leads to it."
-- **Rex polish (Activity "Open in Tracker", blank panes after a network change, TUIs on a larger display): what Round 1's reviews found outside the change (`astra-5f86c5f21e`, `agyrev-66ccb626cb`, `opus-look`, `agy-look`, 2026-11-28; reviewers' words):**
-  - *Tracker's resolver for two hosts of one name and a host named "Local" (Astra R1 #3, `apps/tracker`):* "Cover two identically named hosts and a remote named `Local` through Tracker's resolver." (Rex now names such a host `rex://id:KEY/…`, which `files_sock` finds exactly, and its answers name it the same way; an untagged name is found as before, a label first. Tracker's own resolution and an end-to-end test through it, `stat` → `open_folder` → `list` → a child's path, are Tracker's.)
-  - ~~*`SshSessionPool::close` keeps nothing of its close for late waiters*~~ Done (Wave 1D: uses `send_replace`).
-  - *Force Close Tab on a subagent's row (Opus R1 #2):* "It acts on a tab, not on the row clicked, and it's the most destructive command in the menu. … remove it from the subagent menu. Force-closing a tab is a tab command; it belongs in the Tabs menu and on the tab itself. If the sidebar must have it, show it only on the top-level row, as the last line of the destructive group. Give it no separator of its own, write it as "Force Close Tab…", and confirm before acting." (A decision for Ben; for now it ends the destructive group, no separator of its own.)
-  - *Stop commands' words (Opus R1 #3):* "Write "Stop API Audit…" and "Stop API Audit & 1 Subagent…": the row's own name, a count, one noun. Use the single … character (U+2026), and make all of them confirm. Cut names longer than 12 characters with …"; Neon look: "Check whether any of those subagent actions prompt for confirmation and should likewise end in `...`."
-  - ~~*Two rows highlighted while a row's menu is open (Opus R1 #5):*~~ **Done (2026-11-29, Wave 2A's rows).** "While a context menu is open on a row that isn't selected, draw the existing selection in an inactive style: no blue, just the panel's darker neutral tint. … Keep the target's 1pt outline in full selection blue."
-  - *Status marks (Opus R1 #6, Neon look R1 #3):* "the marks are about 7pt and centred on the top of the capitals rather than the middle of the label. … make the marks 9pt and centre each one halfway up its label's capitals … Use the same rule in rows, tabs and pane headers"; "On the selected tree row … the top edge of the spinner touches or collides with the top blue selection border".
-  - ~~*The Activity tree's lines (Opus R1 #7, Neon look R1 #4):*~~ **Done (2026-11-29, Wave 2A's rows).** "BeOS outline lists (BOutlineListView) draw no connecting lines. The triangles and the indentation show the tree. … Remove the lines. Also fix the indent. The triangle moves right about 17.5pt per level, but marks and labels move 15pt"; "Break or inset tree guide lines around disclosure triangles so lines never stab through `▾`".
-  - *A top-level row named by its tab, not its task (Opus R1 #8):* "title the row "Refactor VT renderer", by task like its children, and keep its subtitle. The tab already says "olo-rex"."
-  - *"No screens running" louder than a heading (Opus R1 #9):* "Add a "Screens" heading in exactly the "This computer" style and spacing. Under it, set the empty state in the style of a row's subtitle (regular weight, secondary colour). Start with "None running." … Remove the bold line."
-  - ~~*A finished row with no mark (Opus R1 #10):*~~ **Done (2026-11-29, Wave 2A's rows).** "give every state a mark in the same slot, for example a 9pt check in the secondary text colour for finished."
-  - *The tab's `⊑` glyph (Opus R1 #11):* "remove it. If it carries meaning, use a real Olo icon with a tooltip, never a text character."
-  - *Pane headers (Neon look R1 #9 and its notes):* "`:3000` is rendered in a medium-dark blue on a dark slate header bar … Lighten the `:3000` blue in dark mode"; "Check whether icon-less pane titles should sit at the standard left inset, and whether `zsh` and `node` use the exact same left x-offset."
+  - **Host list in a horizontal third.** Check the last visible
+    icon and label when the list stops partway through the api-prod
+    row. Scrolling already reaches the hosts below it.
+  - **Node in a short pane.** In the original picture the cursor
+    was above an empty row and the last line of output was gone.
+    Measure the usable rows after padding in the 39-point pane.
+    A private terminal replay at 56, 46 and 73 columns kept
+    `Listening: http://localhost:3000` above the cursor in two rows.
+    Check the actual tile before changing how the terminal reflows.
+- **Rex Activity and Tracker checks from the November 28 reviews**
+  (`astra-5f86c5f21e`, `astra-aac5eb42ed`, `agyrev-2c72b828ca`).
+  - With two identically named hosts and a remote named Local,
+    follow a row through Tracker's `stat`, `open_folder`, `list` and
+    child path calls. Verify that every call goes to the selected
+    host. The browser and the Rex authority now distinguish them.
+  - Drive window activation, scale and size changes under a Rex
+    overlay. Check that the hidden terminal cannot claim the pane
+    and that the visible terminal claims it when the overlay closes.
+  - Compare the left edges of zsh and node and the vertical center
+    of each pane header icon. Check the port number in the dark look.
   - Review the space beneath letters with descenders in a menu,
     especially above a separator (Neon, first look).
-  - **Round 2's reviews** (`astra-aac5eb42ed`, `agyrev-2c72b828ca`, `shots-rex-r2/opus-look.md`, `shots-rex-r2/agy-look.md`, 2026-11-28; what the landing pass left, reviewers' words):
-  - *A terminal's stream on a network change while its control connection answers (Astra R2 #6):* "A host can carry control on one connection and terminal data on another. Suppose a route change leaves the data connection half-open while control still answers its ping. Once a screen has been displayed, the read loop has no deadline, the change hook probes only control, and `data_connected` keeps selection from starting another reader. … On network-change notification, validate the established data streams as well, or cancel and reattach streams on the retired transport using the retained tokens. Keep this event-driven so idle panes add no timer. Cover a working control path and a stalled data path that never sends EOF."
-  - *Open in Tracker's folder asked of the host as it is chosen (Astra R2 #15):* "The action calls its cached candidates `live` but never queries the process at selection time. A shell without OSC 7 can change directory while Rex still holds the original one. … Reuse the bounded, off-UI-thread foreground/shell lookup used by New Tab, recheck the host pin on completion, and keep the cached and launch-directory fallbacks."
-  - *Tracker's host list names hosts by their label (`apps/tracker/src/fs.rs:300`, Astra R2 #2):* "Tracker's host browser still generates that same URI when someone clicks B. … Give key-based authorities an unambiguous representation and use it in URI producers." (The files service's `hosts` answer now has each host's `authority`, `rex://id:KEY/…` where its label doesn't name it alone: Tracker's browser is to build its URIs from it.)
-  - ~~*A folder whose name ends in a space (`crates/kit-base/src/tracker.rs:93`, Astra R2)*~~ — **Done (2026-11-29)**: `RexPath::new` preserves exact trailing spaces and newlines on explicit absolute paths.
-  - *Claims under an overlay, tested (found writing the landing pass):* a pane view's claim as its window's size or scale changes now waits for the window's terminals to show (`terminals_shown`), but nothing in the kit builds a window in a test, so no test drives a `PanesView` or `RexWindow` (`window_activated`) through it: a harness for one would.
-  - *The row's own `↻` (Opus R2 #1):* "It's a ↻ character from the font, one space after the name, so it reads as part of the name or as a typo. … Remove it from the title; the menu's ✓ already shows the setting. If the row must show it too: draw a 10pt loop icon in Olo's style; put it in the trailing slot, 4pt left of "Done", in the secondary-text role … Also check whether "Done" is the right word for an agent that will keep going."
-  - ~~*Agent rows' icons and status badges (Opus R2 #3, Neon look R2 #5):*~~ **Done (2026-11-29, Wave 2A's rows).** "Give every agent row a 16pt Olo-style agent icon, in the same box and with the same centring as the monitor icons. Show the state as a 6pt badge at the icon's top-right"; "Done rows (Unit Tests) show nothing. That leaves a hole in the icon column and a └ pointing at empty space"; "Align the vertical center of the spinner and orange `!` badge with the title text's cap-height center and the disclosure triangle."
-  - *One naming scheme for the Stop items (Opus R2 #4, Neon look R2 #4):* "the row itself is "Agent"; its descendants are "N Subagents"; "and", not "&"; "…" on every item that confirms, at least every multi-agent stop and every force action"; "olo-rex has 2 children but 3 descendants. The count should be the number of agents that will actually stop." (Done in the landing pass: "Stop 1 Subagent…" for one.)
-  - *A collapsed parent's mark (Opus R2 #6):* "When olo-rex is collapsed, its running spinner becomes the orange "!" of its waiting grandchild. … Use the leading slot for the row's own state: keep the spinner. Put the child's status only in the trailing slot."
-  - *Labels (Opus R2 #9):* "Auto Approve" → "Auto-Approve"; "Optional: "Show Transcript / ✓ Show Terminal" is a single choice that reads like two separate on/off items. "View as Transcript / View as Terminal" makes the either-or clear." (Done in the landing pass: the fold named for what folds, "Collapse Screens", or "Collapse" for both.)
   - Review the menu text baseline against the selection and check
     disabled text in the dark look at 1× (Neon, second look).
-  - *Pictures not yet taken (Opus R2 #10):* "hover on an unchecked item; hover on a Stop item; the pointer over the disabled "Open in Tracker", which should show no highlight"; and the new states at 1.25×, 1.75× and 2×.
+  - At 1.25×, 1.75× and 2×, check hover on an unchecked item
+    and a Stop item. A disabled Open in Tracker must stay unlit.
 - **Screenshot files opened by another program (P3).** An external
   Open handler or an app receiving a URI through paste or drag can
   read a replacement at the same path. Decide how a recipient can
@@ -22660,45 +22882,20 @@ spaces when another filter changes. Four tests, each failing on main
     before recovering it. A label alone cannot establish ownership.
   - Decide how to handle a person moving the selection back between
     approval arrows on a CLI that combines redraws.
-  - Move event journal writes off the service loop, report failed
-    writes and bound repeated startup saves after a failure.
   - Check directory replacement between the context cleanup check and
     `rmdir`, and a new forwarded channel or QUIC disconnect arriving
     during a network change.
   - Recheck the SSH test that assumes the first poll of a PTY open is
     pending under load (`final_f9_f10_f11_f15_public_pty_and_bounded_stderr`).
     Keep the Jato stale test binary report with the Jato maintainer.
-- **Rex minded-subagent notifications non-critical follow-ups (Round 2 reviews `astra-51c1ceff75`, `opus-look`, `agy-look`, 2026-11-28; reviewers' words):**
-  - *Shared-minder escalation forwarding (Astra R2 #3):* backend done in Wave 1D (`wire::Told::Escalation`, `olo-rex-link agent follow --escalations` / `CAP_ESCALATION`); desktop UI display in `apps/rex` left for Wave 2A (`rex-ui-screens`).
+- **Preferences controls and text in small windows** (November 28
+  Rex review, `opus-look` and `agy-look`).
   - Review the 1× light-mode contrast of disabled checkboxes,
     the two reset controls in Keep It Going and Notifications, and
     the extra space on the right of a narrow General page. Decide
     whether an idle text field should shorten a long value with
     an ellipsis. While someone edits it, the field scrolls with
     the caret.
-- **Rex's Host window and its confirmations, as two reviewers saw them
-  beside the limits tweak** (2026-11-27; there before it; their words).
-  Opus: "All three confirmations: the 30 pt alert stripe is empty. The
-  content is indented 32 pt past it, as if for an icon that isn't
-  drawn, and the bare stripe then runs down 250–320 pt of empty pane.
-  Either draw the 32 pt alert icon straddling the stripe's right edge,
-  with its top on the title's cap height as a BeOS alert does, or
-  remove the stripe"; "Header, every picture: a blank 44 pt slot.
-  'dev-box' and its status line start at 60 pt, but the line under them
-  starts at 16 pt … Put the 32 pt host icon there, or move the name and
-  status to 16 pt"; "confirm-limits table: weak group headings … the
-  same weight and colour as the rows, and while scrolling they're the
-  only landmarks … Set headings semibold in the primary text colour …
-  Give SSH a child row with its key … Set 'open files' as its real key,
-  in mono"; "Default-button ring (Apply, Put Back): it overhangs the
-  well's right edge by 3 pt"; "'Kernel limits · 4 of 7 settings to
-  change' is the only 'x of y' status"; "Brush shell goes from 'not
-  installed' to 'applied'. Say 'installed'"; and "Amber vs green is
-  distinguished by hue alone, on an 8 pt dot … Draw both amber states
-  as a ring: 8 pt outer, 2 pt amber stroke, hollow centre" (the kit's
-  `Light::Waiting`, wherever it is used). Gemini: buttons and links end
-  in three full stops beside typographic apostrophes ("check whether
-  `...` is the intended … convention or should be `…`").
 - **Left by the Clear All button's code review** (Astra 6.2,
   `/var/tmp/olo-reviews/astra-caa7a86644/astra-review.md`: its 27 were
   each answered with a test in the change; not confirmed by a further
@@ -22801,12 +22998,9 @@ spaces when another filter changes. Four tests, each failing on main
     and the goal clock keeps redrawing.
 - **Minder recovery and compatibility.** Follow up on
   `astra-f26f167d2d` and `astra-1e7b7e0aeb`.
-  - Check older minder scripts that name the helper by absolute path.
-    Older clients consume their own wait and output options.
-  - Exercise launch and watch interleavings with explicit signals.
-    Verify that the idle test counts service wakeups. Repeat
-    `round2_24_25_26_standing_questions_per_agent_cursors_and_detach_handoff`
-    under load to check for duplicate roster deliveries.
+  - The integration tests for a minder exiting during launch and
+    a lead watching during detachment still rely on fixed delays.
+    Check those sequences with explicit signals.
   - Check the minder Stop labels and the listed workers in the
     Activity demo at each scale.
 
@@ -23114,78 +23308,11 @@ spaces when another filter changes. Four tests, each failing on main
     a grey rule, a gap, a blue rule and the header bevel). Draw focus on
     the content frame's own edge."
 
-- **Rex's Account window, from the looks of 2026-11-25** (there before
-  that change; their words):
-  - Astra: "'Set Up 5' leaves the reader to work out what the number
-    counts. 'Set Up 5 Items' would connect the action more clearly to
-    the readiness count at the top."
-  - Opus: "the 11 pt grey description lines (e.g. 'Anthropic's coding
-    agent.') are on the faint side against the blue-grey ground. Raise
-    that text role one step darker in light mode."
-  - Opus: "Agent sessions row: the extra Copy button is the only control
-    left of the right-hand button column … If the popup could move into
-    the description line, or Copy could take the popup's place with the
-    period in a menu, the column would stay single."
-  - Opus: "Hollow vs filled dots (optional vs needed) are hard to tell
-    apart at 1x: a 7 pt ring against a 7 pt dot. Consider a 1.5 pt ring
-    stroke at 1x."
-
 - **Wording on Rex's Add Host confirmation.** Consider starting the
   paragraph about sudo with the account label so a lowercase user
   name reads naturally. Shorten the sentence about the account Rex
   will use for later connections.
 
-
-- **Rex: move an account from one host to another, whole and working**
-  (Ben, 2026-11-25: "i want the ability to migrate a rex user from one
-  host to another, and it should copy all the user's home dir files
-  including agent settings/logs/auth/state etc and just work
-  seamlessly. as part of it the migrate process should make sure all of
-  that users processes are stopped first then do a machine to machine
-  copy (don't go via the user's desktop) and it should handle/update
-  anything that might need to be updated to keep working seamlessly on
-  the new host server. it should also start back up the agent sessions
-  on the new host including custom terminal panes like the todo list
-  etc and put a message pre-entered into each agent's tui explaining
-  that it was just migrated to a new rex host and any instructions/hints
-  about what it should check or do to keep continuing with its work. and
-  so for the user the action session should then move to the new server
-  in the rex client and all be as seamless as possible. make sure your
-  plan for this is reviewd by neon 4 and then have it review your impl
-  and make sure you test it for real e.g. in containers/vms or
-  something"; and: "it must also support the case where the source is
-  running eg ubuntu and the dest is eg fedora -- no requirement for them
-  to be the same distro"). The plan to Gemini 4 Neon before building,
-  the build to it after; tried for real between two hosts (containers or
-  VMs of the rig's own: an Ubuntu one to a Fedora one), never the
-  person's.
-  **Done** (2026-11-25): the plan reviewed twice by Neon, the build
-  once (about sixty findings in ten groups, each checked in the code:
-  the real ones fixed, two that didn't hold said why). Ben, as it was
-  built: the transfer "must be ultra efficient, compress things
-  performantly, be able to resume" (the engine's own: a single read of
-  new files, checkpoints a cut pass goes on from, zstd's context kept);
-  "we definitely want parallel streams" (the home split by size, a
-  session and a connection each, how many at once found as it goes);
-  `/var/tmp` copied, "an option checked/on by default"; "we don't want to
-  delete the original copy" (nothing of the source's is: stopped, its
-  crontab kept, a record of what was stopped beside it). Tried whole for
-  real between the rig's Ubuntu and Fedora containers (`move.py`), the
-  Move window pictured in every stage (HACKING, Rex, "The Move window").
-  **Left**:
-  - Keep It Going isn't carried to a moved pane (its new pane starts
-    with it off): carry it, held while the move's message stands unsent
-    (the general draft rule waits on the screen's styles).
-  - A sleep inhibitor while the desktop drives the switch.
-  - `olo.move.plan` / `olo.move.start` for agents (asked on the desktop,
-    answered at once with the move's id).
-  - Confirm's commands to run again, each ticked by the person (now: a
-    viewer runs again, anything else is typed as a comment).
-  - Not tried with a shared or login-mode Rex server as the source (its
-    server is the system's: the move stops the account's processes and
-    its own units, not that server, which would start sessions for the
-    account again if it signed in there).
-  - Hard links between two parts of a parallel copy arrive as two files.
 
 - **The kit's look, as the Move window's first design review saw it**
   (Gemini 4 Neon at xhigh, 2026-11-25; there before the Move window, in
@@ -24071,915 +24198,58 @@ spaces when another filter changes. Four tests, each failing on main
   What is already stored stays billed: the page's 238 old copies are
   in the repository's history; removing them is a history rewrite and
   a word with GitHub, Ben's to choose.
-- **Rex, made an Olo app** (Ben, 2026-11-21, of the app merged that
-  day: an error at "Enable Tailscale Listener", a closed terminal left
-  stuck, "its own app notifications that show seperate from olo ones";
-  "i need you to put agents on checking every single piece of this app
-  and fixing everything as well as making the ux more olo native";
-  "make sure everything in rex client is also rock solid"). **Done so
-  far** (HACKING, Rex): the client held to the real server call by
-  call, the remote paths proved against a scratch sshd (28 cases), the
-  terminal engine's wrapper audited and bounded, the three bugs and
-  the freezes found beside them (Defaults hanging Settings, panes not
-  following the selection, Find after a restore, a notifier per
-  notice), notices through Olo's service, Preferences ▸ Rex; the app
-  follows Preferences ▸ Rex and has no settings window (what its file
-  held, carried over once), a Settings menu as Terminal's, the menu bar
-  on Terminal's model, Remote Access in one window, its keys Olo's
-  (the profile's, through the menu bar; the person's Rex configuration
-  a layer of its own), its commands, sessions and panes found in Olo's
-  palette (its own two pickers gone), the main window's hand-made
-  controls the kit's (the switch, the marks in a pane's head and
-  beside a host, the scrollback's bar, the splits' dividers named for
-  agents and following the pointer, icons at their size, lights from
-  the palette, a status bar that says the pane's folder and size)
-  (HACKING, "Whose settings are whose", "Keys", "One palette", "The
-  menu bar", "Remote Access", "The main window's controls are the
-  kit's").
-  **Left, in this order**:
-  - *What a streaming pane costs* (profiled 2026-11-22; HACKING, Rex,
-    "Cost"): the two large shares are done (the kit comparing and
-    copying the frame's glyphs, 19%: "Fast and light", the comparison
-    in place; every row's cells taken from the engine again at each
-    scroll, over half of what was left: Rex, "Rows the engine made
-    again"; and the standard hasher for rows' ids, 4%): 300 lines into
-    a pane were 842 M instructions and are 297 M, a frame of the
-    stream about half a millisecond of its 8.3. Of the 0.98 M
-    instructions a frame that are left: comparing bytes 11% and
-    copying 8 to 13% (whose isn't known: this machine gives no call
-    graph for a release build, AGENT-NOTES, "Who calls it"; a build
-    with frame pointers would say), the renderer's glyphs 5 to 8%,
-    painting the pane 5%. Saying the panes' elements again is 2%: a
-    pane's head a view of its own isn't worth its machinery. Not
-    worth more until something else points there.
-  - *The damage path at the edge of a float* (the kit; found by
-    Astra's three reviews of the comparison in place, 2026-11-22, with
-    reproductions through the painter, the stage and a frame's
-    assembly; all of them in the code before that change too). Bounds
-    are a corner and a size in f32, and what is skipped or cut by them
-    is decided on `corner + size`: far from where a drawing began
-    (millions of device pixels), or at fractions that aren't halves
-    and quarters, a join or a cut can end a pixel short of what shows,
-    and that column isn't drawn again in a frame of parts. Seen: a
-    fold of `union`s (three glyphs at -6,000,000, 2 and -12,000,000:
-    ends at 8, shows to 8.625); `intersect` (a quad from -16,777,216
-    to 2 cut from -16,777,215: ends at 1); the stage moving a joined
-    rectangle by its corner (`stage::damage`'s `place`: ends at 4, the
-    quad at 5); damage and assembly adding an item's and a layer's
-    offsets in different orders (+9,000,000 and -9,000,000: damage
-    says [0, 1), the frame draws to 1.75); a path's bounds from
-    `push_triangle`'s unions, and scaled corner and size apart
-    (`Path::scale`: a right edge of 3.5 at 2.5× cached as 8, drawn to
-    8.75); a line of glyphs whose corner is 33,554,432 away (the
-    glyph's bearing lost taking it from the corner: drawn a pixel
-    off). The cure Astra names: keep the four edges (a least and a
-    most don't round) through grouping, the tests of what is over
-    what, and clipping, and make a corner and a size only where one is
-    needed; never pad (a pad is a frame for nothing: HACKING, "Fast
-    and light"). (The one of them at ordinary coordinates is done: a
-    sprite turned or moved by its matrix reaches its clip,
-    `Primitive::reach`. Nothing of Olo's turns one: `paint_svg` has no
-    caller.)
-  - *A host set up from Add Host, and looked after from Rex* (Ben,
-    2026-11-22: "add a feature to our rex client that can provision the
-    remote host for me like when i go add host have it let me choose
-    the desired mode (personal/shared/login) and whether to
-    automatically configure it if needed. it should require a
-    ssh://<non root user>@<ip> for the standard connection and if login
-    mode is chosen and it needs to be setup then ask for confirmation
-    and try root@ and see if it works from the ssh agent and if not ask
-    the user to choose an ssh key from olo passwords and provide a
-    helpful message"; and: "also build in rex server management to our
-    rex client so that i can manage the users, services etc. of the
-    running rex server (if i have a root@ key)"). **Add Host's part is
-    done** (HACKING, Rex, "A host set up from Add Host"), and the
-    person's test server is set up as a login server by it. **The
-    server's window is done too** (2026-11-23: HACKING, Rex, "A host's
-    server looked after from Rex": Hosts and Ports ▸ Manage Server…;
-    its services started, stopped and restarted, its accounts or the
-    rex group's members, its version and Update, its log; tried
-    against the test server as a login server and as a shared one).
-    **Left of it**: a host changed between a login and a shared server
-    from the window (Add Host's set-up does it, and adds the host
-    anew: the window wants the plan's steps without that); the log
-    followed as it is written (a `journalctl -f` held over SSH, ended
-    with the page: today Refresh reads it again, and the page says how
-    long ago it was read); "last signed in" and
-    refused sign-ins on the Accounts page (the login server's log
-    doesn't say them at its usual level); the public key to copy where
-    root took none (the agent gives Rex a key's name and fingerprint,
-    not its text); Rex's new words in the word lists (`tools/dev/words
-    gather --write`: the Server window's and Add Host's aren't in
-    `en.txt` yet). From the window's two design reviews, for the kit
-    and not this window: a busy bar that reads as a bar nearly full
-    when it is still (BeOS's barber pole, moving stripes, says
-    "working" in a picture too); the smaller secondary text is faint
-    on the panel at 1×; the key icon alone has a ground shadow; a rule
-    (`separator`) nearly vanishes in the dark looks; a list's bottom
-    edge is faint against the window in the light look; in Hosts and
-    Ports, the headings have no rule and the room between the hosts'
-    buttons and "Ports" is twice that between a heading and its list.
-    From the earlier design reviews, not done: a key chosen for the
-    *account's* own connection as one is for root (the kept connection
-    offers the agent's keys in turn; a host's chosen key would be kept
-    with the host); the host's package installed by the two commands
-    the installer runs, shown as such, in place of the installer
-    itself (it is Rex's own, and knows five package managers: kept).
-    For the kit, seen there: an alert's stripe is hardly told from the
-    panel in the dark looks; an empty status bar in the dark looks is a
-    flat block without an edge; text is cut at its end only (a path
-    wants its middle cut: `StringView::cut`).
-    **And a fourth look, after it was in** (2026-11-22, three of its
-    pictures given to the new reviewers as their first trial; both
-    said these, each checked against the pictures before it is acted
-    on): the default button's ring stands about 3 px past the right
-    edge the wells, rules and the key menu share (the ring's outside
-    should be on that edge); the buttons' row is nearer the window's
-    bottom than the content is to its top and sides, the key alert's
-    most; Back and Set Up are as near the last step's well as the
-    steps are to each other, so they read as part of step 5 (more
-    room, or a rule); the two alerts differ in the room over the
-    title, between title and body, and where the icon's top sits
-    (the stop sign 4 or 5 px lower than the key: its own artwork's
-    margin?); the confirm window's title is no larger than its group
-    headings, and step titles look larger than the headings they are
-    under (Opus: title 14 pt bold, headings 12 bold, step titles 12
-    regular). To check: the key's fingerprint cut with three dots or
-    an ellipsis; "rex" and "Rex" side by side in step 1.
-  - *A segmented control, the kit's* (Ben, 2026-11-22, of Rex's
-    Sessions and Activity, with a picture of what there is and one of
-    what is wanted: "this sessions/activity segmented control looks
-    weird. i think something more like this would be much nicer …
-    please update it and also the kit so that any app that wants a
-    segmented control component like this will use it (this shouldn't
-    replace tabs, the tabs are good now this is different -- a
-    segmented control -- vs a tab bar) maybe a new BSegmentedControl
-    or something. and make sure we use it consistently in all
-    appropriate places across all olo apps and update the design
-    pattern docs etc"). What is wanted: one frame with rounded corners
-    holding the segments side by side, a line between them; each an
-    icon and its name; the chosen one filled and its name bold, the
-    others plain; a count on a segment as a round badge after its name
-    (Activity's waiting agents). Now two small buttons side by side,
-    the chosen one held down (`Button::pushed`). To do: the widget in
-    `crates/kit` (keyboard, agents' roles, every look and scale), Rex's
-    sidebar on it, every other app's pair or row of held-down buttons
-    that chooses one view of several found and moved to it (Phone's
-    Messages and Contacts, and whatever a sweep finds), HACKING's
-    patterns saying when it is a segmented control and when tabs.
-    **Done** (2026-11-22): `widgets::SegmentedControl` (HACKING, the
-    kit; "Which to use" there; its look chosen of five by Ben after
-    two polls of the reviewers), in Rex's sidebar, Phone's list,
-    Screenshot's shapes and Viewer's PDF tools; and a rule in the
-    layout review for words squeezed into their control's face
-    (`cramped`). Left as they are,
-    being lone toggles and not a choice: Viewer's Crop, a screen's
-    Take Control, Replay's Live.
-  - *Passwords' SSH agent in a remote terminal*: built (2026-11-23;
-    HACKING, Rex, "The SSH agent on a host"; Ben's words there). Left:
-    Passwords' own question for a host pictured and reviewed (it needs
-    a test's Passwords with an SSH key in it: the stand-in vault, an
-    item made there); a signature the whole way against a real key
-    (the rig's stand-in lists a key and signs nothing); the host's
-    permission and the socket's path shown in the Host window, with
-    its file beside the account's SSH config (`~/.ssh/olo-rex.conf`
-    and the `Include` line: left there when the keys are taken back,
-    saying nothing; taken away from the Host window); programs that
-    ask the agent themselves and read no SSH config, in a shell Rex
-    didn't open (they need `SSH_AUTH_SOCK`: a line for the shell's
-    profile, offered there).
-  - *A terminal that answers at once over a slow or laggy link* (Ben,
-    2026-11-23: "how can make ssh more performant and responsive when
-    connected over slow/laggy link? e.g. [their test server] can take
-    a second or two to see a letter appear. i know mosh was a thing.
-    can we build something like that into rex terminal but make it
-    work better? study the best way to do it to make it rock solid and
-    performant. use [the test server] for testing"). Next after the
-    clipboard's keys, before the agent below: it is the responsiveness
-    of the thing itself. To do, in this order: **measure first**,
-    against the test server (the keystroke's path timed at each hop:
-    the key taken, the write sent, the host's echo back, the frame
-    drawn; the link's own round trip beside it), since a second or two
-    for a letter is more than a link's delay and something of Rex's
-    own may be in it (writes that wait on each other's answers, a
-    transport that holds small writes back, a window too small);
-    **fix what is Rex's**; then **what a link's delay leaves**: what
-    mosh does and where it falls short (its predictions of typed
-    letters shown at once and underlined until the host agrees, its
-    state synchronised over UDP so a roaming or sleeping link takes up
-    again, its lack of scrollback and of anything but a screen), what
-    can be done over the connection Rex already has (the host's Rex
-    server holds the screen: the client can predict against it and be
-    corrected, with no second protocol), and when a prediction must not
-    be shown (a password prompt, a full-screen program that moves the
-    cursor, anything not echoed). Tried against the test server with
-    the link made slow on purpose (delay, loss, jitter), numbers in
-    the commit.
-    **Measured, 2026-11-23** (HACKING, Rex, "A slow link, measured"):
-    the link is 167 to 229 ms a round trip (363 at worst in two
-    minutes); a letter's echo comes back after about one and a half of
-    them as Rex types (241 to 355 ms at the middle, 456 at nine in
-    ten); sent without waiting it is one round trip, but the server
-    then takes two requests at once and wrote forty letters out of
-    order, so typing keeps its one write at a time; Nagle's algorithm
-    is off on the SSH socket now (no change to typing; a hazard gone).
-    Nothing of Rex's own holds a letter a second: **what is left is
-    the link**, and the cure is the letters shown at once.
-    **The client's half is in, 2026-11-22** (HACKING, Rex, "Typing
-    shown at once"; `apps/rex/src/predict.rs`): what is typed is drawn
-    at the caret at once, in a shell and in a program that draws its
-    own caret alike, painted as the row itself is (its colours and
-    weight), by mosh's rule held strictly (unseen until a letter of the
-    same epoch has come back; a secret never drawn); the status bar
-    says when the host hasn't answered; a program's synchronized update
-    is held to its end. Over a link of 150 ms each way a typed letter
-    was drawn after 303 ms at the middle before, and after 0.7 ms now.
-    Ben, as it was being built: "this needs to work incredibly well --
-    if it's helpful to have e.g. a daemon server side to help for this
-    too you can also add that and have the rex app setup install that
-    too when it manages the rex server … i just want this to be the
-    best ever implementation for this kind of thing, way better than
-    mosh"; "it is critical that it work very well with complex TUIs
-    like claude code / codex / agy not just plain terminal commands";
-    "make sure there are fuzz tests for this all this slow link stuff
-    too so that we catch and fix all the edge cases / race conditions";
-    "also of course color and everything must work too".
-    **The host's half has begun, 2026-11-22** (HACKING, Rex, "A helper
-    on the host"; `crates/rex-link`): a small static program of Olo's
-    own that the app carries for x86_64 and aarch64 Linux, puts in the
-    account's home on a host by itself (no root; said in the status
-    bar as it happens; Settings ▸ Use Olo’s Typing Helper on Hosts)
-    and runs in front of the Rex server over SSH. It keeps what is
-    typed in order there, so the app sends each key as it is typed:
-    against the test server a letter's echo came after 349 ms at the
-    middle before and 227 ms through it (one round trip of that link,
-    where it was one and a half), and on a link of 450 ms each way
-    twice as many letters are drawn at once (40 in a hundred, of 20).
-    Since 2026-11-23 it also says, unasked, when a shell is at its
-    prompt again (46 in a hundred then, and the first letter after a
-    command at once), and a far host's connection is packed.
-    **The link of its own is asked for again** (Ben, 2026-11-23, later
-    the same day: "after you finish this please do work on and
-    implement the QUIC link, but just use the C libraries where it
-    saves us a bunch of time. i installed all the c/c++ fedora dev libs
-    and you can install anything else you want i gave you sudo access.
-    let's get it done quickly and efficiently without reinventing the
-    world"): QUIC between the app and the helper, with the usual
-    C-backed TLS, next. The rest below stays parked.
-    **Parked** (Ben, 2026-11-23, after a day of it: "this is taking way
-    too long. wrap up the in flight perf improvements and then let's
-    move on don't worry about the QUIC stuff right now or any further
-    micro-optimizations around perf/latency for the remote ssh/rex"):
-    what is left below stays written down and isn't worked on until
-    asked for again.
-    **What is left of the host's half** (Gemini's review of the design,
-    2026-11-22, is what most of this list is from):
-    - *A standing connection moved onto the helper*: a new host gets
-      the helper before its first connection now (689 kB, 440 kB on
-      the wire to a far host since SSH packs it, 2026-11-23; waited
-      for eight seconds), but on a link too slow for that, and for a
-      newer build beside an older one, it is used from the next
-      connection. A connection that stands could be moved onto it once
-      it is there (the control connection remade with its token, the
-      terminals' streams left alone: to be tried). (The helper itself
-      is mostly Rust's own library: built for size it is 598 kB, not
-      worth its speed; without the library's unwinding and formatting
-      it would be half, which takes a nightly compiler.)
-    - *A burst after a quiet spell*: forty requests sent in the same
-      instant are answered two at one round trip and the rest a round
-      trip later, with the helper and without. Which window holds
-      them (ours after idle, the host's) isn't found out; typing never
-      sends so. For the link of its own.
-    - *A shell's prompt said unasked*: done (2026-11-23; HACKING, "How
-      a terminal reads, said unasked"). Left of it:
-      - A letter typed before the line before it has reached the host
-        (someone who doesn't wait for the prompt) is still not drawn
-        until a letter of it is back: nothing at either end knows what
-        the command will leave reading the terminal.
-      - The app still asks the terminal's mode at every pause in its
-        output (one small request each: a secret asked for is shown by
-        it). The helper says the mode after each line and each change
-        of the foreground, and a little after; a program that asks for
-        a secret later than that (a sign-in that takes two seconds to
-        get to its prompt) is only caught by the asking. The helper
-        could watch such a terminal instead (the server has no event
-        for the mode), and the asking go.
-      - A host too loaded to run its shell within 80 ms of an Enter is
-        looked at too early. Nothing is drawn wrongly then (the app's
-        own conditions hold), but the word is of the wrong moment: the
-        server could say when the shell has read what was written, if
-        Rex grows that.
-    - *A link of its own over UDP*: built (QUIC; 2026-11-23, HACKING,
-      "The helper's own link over UDP", with what was measured on a
-      real host). Left:
-      - Streams open before the link came up stay on SSH: a pane
-        moved over once it is (as catching up moves one), and the
-        control connection at a quiet moment.
-      - The network carried UDP to the test host more slowly than TCP
-        on most connections (225 ms for 166): why (it differs from one
-        connection to the next: perhaps the path chosen by the
-        packet's ports), and whether a few tries from different ports
-        find the quick one.
-      - Loss: small urgent frames sent twice a few ms apart, measured
-        against SSH; the rig needs a slow link for UDP (delay, loss,
-        rate) for it.
-      - Packing: what SSH's compression gave on a narrow link, per
-        stream.
-      - Through a change of network or a sleep (QUIC's own migration
-        carries the link; Rex's reconnection above it is to be tried).
-      - Said in the Host window: whether a host's streams are on it,
-        and why not.
-    - *Connecting in fewer round trips*: done as far as SSH lets it
-      (2026-11-23; HACKING, "Connecting in fewer round trips"): two
-      round trips to a terminal's first screen where there were nine,
-      four over SSH where there were thirteen. Left:
-      - Over SSH a stream's channel and its command cost two round
-        trips before anything can be sent (OpenSSH opens a session's
-        window only when its command is set up). A helper that stays
-        on the host, with a socket of its own, is reached by a
-        channel that has its window at once (`direct-streamlocal`):
-        three round trips to a first screen then, and with the
-        terminals' bytes on the control connection's own stream (the
-        helper's to arrange), two. With the link of its own.
-      - Signing in: the TCP connection, the key exchange and the key
-        (asked whether it would be taken, then signed) are six round
-        trips or so before any of this, and a host nothing is known
-        of is asked what it is first (`uname`, a channel and a
-        command: two more). To be counted on the rig's far link, and
-        what can go together sent together.
-    - *A flood that doesn't hold the link*: the link is no longer held
-      (2026-11-23; HACKING, "A flood that doesn't hold the link": the
-      SSH window follows the link's rate, and a request beside a flood
-      waits 0.1 to 0.5 s where it waited 6 s, or 40 and more). Left:
-      - *The pane itself catches up*: done (2026-11-23; HACKING, "A
-        pane catches up": 21 s where it was 312 after three million
-        lines at 30,000 bytes a second).
-      - *A flood that goes on* (a build's log on a link too narrow for
-        it) falls further and further behind; a new stream now and
-        then would show the present, each at the cost of a first
-        screen. And panes nobody sees could have no stream at all
-        until they are looked at.
-      - A first screen without its scrollback, or the present screen
-        by itself, would make catching up cost a kilobyte: Rex's to
-        offer (`data.connect`, `terminal.format`).
-    - *Fewer bytes on a slow link*: done (2026-11-23; HACKING, "Fewer
-      bytes to a far host"): a far host's SSH connection is packed,
-      and what Rex sends goes under a WebSocket mask of nothing so
-      that it packs too (a redrawing program's keys a tenth of the
-      bytes down, a letter typed 83 bytes up for 350). Left: whether
-      a host is far is decided once, as its connection opens (a
-      laptop that moves from the office to a train keeps what it
-      had until it connects again); and a setting for it, should
-      anybody want one beside their SSH config.
-    - *The link's state for the person and for agents* (which way it
-      goes, round trip, loss, how much is drawn ahead and how often
-      wrongly), in Diagnostics.
-    - *The helper removed from a host when the person takes the host
-      out* (which build is there, and putting it there or removing it
-      by hand, are the Host window's now).
-    - *The real programs typed into* (Claude Code, Codex, agy): they
-      were looked at for how they draw their caret (agy and Claude
-      Code, as they run here, show the terminal's cursor; programs
-      built on Ink, as Claude Code was, hide it and draw their own in
-      reverse video), and stand-ins that draw in both ways are what
-      was typed into (`tools/dev/rex-slow/tui.py`, the rig's). Each to
-      be typed into for real, without sending anything.
-    - *The test server with the link made worse* (delay, loss, jitter:
-      `tc netem` there), for numbers over a real link.
-    *A mark under what a silent host hasn't answered for* (Opus, at
-    the third review: while the status bar says the host is silent,
-    text drawn ahead looks like text it acknowledged). Tried over three
-    more rounds and taken out again, not yet right; what the reviews
-    settled: not the terminal's own underline (under a space it reads
-    as an underscore typed, and it is half a point thick at 2×); a
-    dotted line at the cells' foot, flush with the cursor block's, in
-    an ink midway between the pane's text and its ground (never
-    amber: nothing is wrong with what was typed), square dots as far
-    apart as wide in whole device pixels, counted from the pane's
-    edge. What is left: at 1× a letter's tail comes down onto the
-    dots, and leaving dots out by the letter's bounds breaks the line
-    under "gy" into pieces; only the dots a tail's ink really stands
-    over are to go (the glyph's own ink, which `olo_interface`'s text
-    system has and doesn't give out yet), no piece shorter than three
-    dots; and one device pixel at 1.5× reads fainter than the others.
-    *From its design reviews, not done*: the kit's check mark in a
-    menu (both reviewers find it large or crowded beside its label;
-    measured ten points square, its top at the capitals' height and a
-    point under the baseline, six points either side: every menu's, so
-    a look of its own); the note's light moves a digit's width when
-    the count goes from 9 to 10 seconds (Opus: acceptable; a least
-    width would still it); the sidebar's divider stops some three
-    points short of the status bar's top rule, where it should meet it
-    (Opus, at the helper's fourth review; it was so before); and the
-    gap from a menu's longest label to its arrows' column, 37 points,
-    is a touch loose in every Olo menu (the kit's).
-    *Shell over WireGuard, set up by Rex on both ends* (Ben,
-    2026-11-22: "maybe it's also worth having shell over WireGuard as
-    an option and rex automating it client and server side would that
-    help with latency too?"): looked at, and not for this. A tunnel
-    carries the same packets the same way and SSH's TCP still runs
-    inside it, so a lost packet still holds up all behind it and the
-    round trip is the same; what it gives (a session through a change
-    of network, one UDP port through NAT) the helper's own link gives
-    too, with the latency, and without root or a network interface on
-    either end. Olo's VPNs (Preferences ▸ Network) and Rex's Tailscale
-    stay what they are for: reaching a host and what is on it.
-  - *Terminal's links underlined as Rex's are now* (`olo_kit::
-    underline`: thin, close under the baseline, round the letters'
-    tails; its own line is two pixels thick and through them, which
-    both design reviews found of Rex's), and for both a pressed look
-    while the button is down on a link (Opus: the line in the text's
-    own colour until it is let go).
-  - *The mouse for programs that ask for it.* Rex's panes give no
-    program the mouse (a click selects, the wheel scrolls back,
-    whatever mode the program set: found while making links open,
-    2026-11-23): vim's and htop's clicks, a TUI's own scrolling
-    (Claude Code, Codex, agy all take the wheel) don't reach them.
-    Terminal does it (`view.rs`, its `Mouse`); the terminal engine
-    encodes (rex-vt `input.rs`). With Shift, the pane's own selection,
-    as everywhere.
-  - *A host made ready for heavy work*: built (2026-11-23; HACKING,
-    "A host made ready for heavy work: the Server window's Limits";
-    Ben's words there). Left: more of what serves long builds as it
-    is learnt (transparent huge pages, the I/O scheduler, the CPU's
-    governor: each needs measuring on a real build before it is
-    suggested); a host with no systemd (the files are written, the
-    running system isn't told); offering the page from the Host
-    window where a session was refused for want of `MaxSessions`.
-  - *Rex's own `rex do` won't choose a client while lost ones are
-    listed* ("my first rex do failed because it counted three "Olo
-    Rex" app clients … two of them as connection_state: "lost"": an
-    agent on a host, 2026-11-23). The skill's `olo` command chooses
-    itself, and Olo's tests no longer leave such clients; the rest is
-    Rex's to mend (told to Ben).
-  - *The bridge, through Rex*: done (2026-11-23; HACKING, "The
-    bridge: the Olo desktop, through Rex"; Ben's words there). Left:
-    where two Olo apps show one host, `rex do` asks which client
-    (`-C`): the app could say which of its sessions it shows, so the
-    asking pane's is chosen; what a command reads from its input
-    isn't carried; `olo.screen` tried with a real Agent Screen from a
-    real far host (the rig uses a stand-in).
-  - *The Host window, further* (the window is built, 2026-11-23: Ben's
-    "manage host button … manage all the services and things installed
-    on a host in one place"; HACKING, "The Host window"). What the two
-    design reviews asked for that isn't in it yet: a version for each
-    thing and "Installed · out of date" with Update where the host's
-    copy is older than this Olo's (the skill carries a stamp since
-    2026-11-23 and another Olo's is replaced by itself as the host is
-    asked; the helper's build is known; the pool's program says its
-    version); a log of what was done there, to open after a failure;
-    the Token Pool service as a fifth section, when it is built;
-    Rex's lights, everywhere at once (sidebar, Hosts and Ports, the
-    Server window, here): a rim and a highlight (flat discs beside
-    bevelled buttons, Opus's second review), and the ring this window
-    has for a thing being done wherever a light now says "Connecting…"
-    or "Reconnecting…" (Gemini's fourth); the window, as Rex's other
-    panels, brought back after a reload.
-  - *The status bar's marks, further*: the bridge's and the skill's
-    marks for a host not reached over SSH (it can't be asked what it
-    has: none are shown). (A click on a mark opens the Host window,
-    and the installs go over SSH there: done, 2026-11-23.)
-  - *An account set up on a new host, and a Token Pool of its own
-    there* (Ben, 2026-11-22: "let's make sure that the olo bridge
-    supports token pool and have a way in the rex app where i can have
-    rex auto-setup my user on a remote server like install claude
-    code, agy, codex, copy my local settings, configure the remote
-    ones to go through token pool, and so on. do it in a way where we
-    can extend this over time too, e.g. choosing what repos to clone
-    and how to set them up and so on to get everything up and running
-    for a user as quickly and easily as possible on a new remote
-    server"; and, 2026-11-23, of how the pool gets there: "it
-    shouldn't proxy through the token pool running on the user's
-    desktop because then the coding agents couldn't continue when the
-    desktop is off. what it should do is install a token pool service
-    (with another icon in the status bar too) that automatically gets
-    the same config/accounts as the desktop token pool, and update the
-    desktop token pool app to be able to also show the requests etc
-    that are happening on the remote service but the remote service
-    itself should not require the desktop token pool available, and
-    the remote service should send requests for those remote agents
-    directly to claude/openai etc"; "and anytime accounts change in
-    the desktop app it should sync to the remote ones as well and show
-    that sync status etc in the token pool app with the ability to
-    manually sync if needed").
-    Two things.
-    *The Token Pool as a service on the host*: the service, the
-    pools' agreement on who renews a sign-in, and the desktop's side
-    that installs it, keeps it in step and removes it are built
-    (2026-11-23; HACKING, Token Pool, "A pool of its own on a Rex
-    host"), driven for now from `olo-pool --hosts` and `--host ID
-    install|remove|sync|look`. Left, in this order:
-    - *The Token Pool app shows it*: done (its Hosts window,
-      2026-11-23). Left: the host pool's limits (each account's
-      meters there) and more than its three latest requests, in a
-      view of that host's own; the window is a tab 460 points wide.
-    - *Rex shows it*: the Host window's Token Pool section is done
-      (2026-11-23). Left: the fourth mark in the status bar (a mark
-      of the kit's has to be drawn for it, in whole device lines at
-      every scale as the keyboard, the bridge and the book are, and
-      reviewed); the section's
-      other states pictured and reviewed (being installed, behind,
-      couldn't install: Rex's demo shows two).
-    - Lingering: where the host won't let the account's services run
-      while it is signed out (`loginctl enable-linger` refused), the
-      pool ends with the last session: said, with what to do as root
-      (the Server window could do it).
-    - ~~What Passwords asks when the pool signs in to a host by itself
-      (a background program with no terminal): it should count as
-      Rex's own connection to that host does.~~ Done (2026-11-23):
-      one leave for Olo's own apps, asked by the app's name. Left:
-      the pool asks from the background, at whatever moment it finds
-      the leave lapsed (ten minutes after the last use) and has to
-      sign in again; it should rather stand as "waiting for
-      Passwords" until the person is there (Sync Now, its window
-      opened), which needs a way to ask Passwords' agent for a
-      signature only if nobody has to be asked.
-    - ~~A host whose key this computer doesn't know yet (never
-      connected to in Rex): said plainly, "connect to it in Rex
-      first".~~ Done (2026-11-23).
-    - ~~An upgrade of Olo puts the new program on the hosts by itself
-      (now: Install again).~~ Done (2026-11-23): as the pool starts,
-      and tried again while a host can't be reached.
-    - What the desktop missed while away, from the host pool's own
-      record (it has the last 25 requests an account and a day's
-      activity: shown as they are when it is next reached).
-    - Tried with a real account on a real host.
-    *A host's account made ready in one go*: the Account window is
-    built (2026-11-23; HACKING, "The Account window"): programs found
-    by name, Claude Code, Codex and Antigravity by their makers'
-    installers, git's identity, Olo's skill; one after another, shown
-    as they go, stopped on Stop. Left, in this order:
-    - *The person's settings for their agents copied*: built
-      (2026-11-23; HACKING, "The person's settings for their agents,
-      carried"): a row of the window, all three agents', everything
-      that is the person's. Left: a window to choose which agents'
-      and which parts, and to see what would be copied and what is
-      left out, before it is; what was removed here taken off there
-      too (now nothing is ever removed there); tried with a real
-      person's settings on a real host (hooks and status lines that
-      name programs the host hasn't). From Opus's review of the row:
-      say before copying how many of the host's own differ ("14 files
-      to copy · 2 differ there") and after it how many were kept
-      ("As on this computer · 2 of theirs kept"); how far a copy is,
-      under the row, while it runs; its line could begin "Yours from
-      this computer: …", since "skills" over the row "Skill for
-      agents" makes a careful reader wonder whether Olo's is copied
-      too.
-    - *Repositories cloned and set up*: built (2026-11-23; HACKING,
-      "The person's repositories"): one list for every host, a row in
-      the Account window, a window and a form of their own. Left: a
-      list for each host where they should differ (now every host
-      gets all of them); a repository kept up to date (fetched) from
-      here; the set-up's whole output, to open after it fails; tried
-      over SSH with the forwarded keys against a real host (the rig
-      clones from a folder). From the reviewers' looks, for the
-      desktop and the kit, not this window: an app's second panel
-      opens as a tab stacked on its first, a row higher and not on
-      one row with it ("reads as a cascade of two misregistered
-      windows, not one stack": Opus); the kit's default button's ring
-      stands outside its column, a text field's text sits a point or
-      two under its label's baseline, and a column list's empty text
-      is centred over its scroll bar too (Gemini: measure each
-      first). And of these windows, from Opus's last review, for
-      later: the form's buttons move a point and a half as the error
-      takes the note's place (a slot of one height); the field at
-      fault marked itself, with the note kept; "olo’s folder" doesn't
-      say which olo where a fork has the same name ("the folder of
-      example/olo"); no Stop in the Repositories window while it
-      clones; a remedy with a failed clone's reason, where one can be
-      known (a key the host hasn't).
-    - What Opus's early review asked for and isn't built: an agent
-      the person doesn't want left out of the count and of Set Up
-      ("Don't Install", on the row's menu); an agent's update said and
-      offered ("2.1.331 · 2.1.340 available", Update); the whole of
-      what an installer said, to open after a failure (now its last
-      line); a ring that turns while a thing is done (the kit's is
-      still).
-    - The Token Pool there as a row of the window too (now its own
-      section of the Host window)?
-    - From Opus's review of the built window, for later: "Windows
-      open with their tab on the parent's menu bar … reads as the new
-      window's own menu" (the desktop's placement of a new window:
-      shift it down until its tab clears the menu bar); the Host
-      window's rows are looser than this window's (27.5 pt from a
-      line to its note against 20.5) and its Check Again is at the
-      head where this one's is at the foot: "pick one"; the head's
-      icon is two people for one account ("a single-figure account
-      icon … if the icon set has one or gets one"); the skill "sits
-      under Settings but behaves like a program": decide the groups
-      when the rows to come arrive. From Gemini's: the default
-      button's ring stands 2.5 pt outside the buttons' column (the
-      kit's default button, everywhere). From Opus's third, of the
-      host that isn't connected: its address with the account before
-      it ("Disconnected · you@nas.ts.net"), no dot before a row's
-      dash, no light (or a faint one) where a row's standing isn't
-      known ("a row never seems to say 'not there' when Rex simply
-      can't tell"), and Connect as the default button there.
-  - *Files from a host, and folders kept in step* (Ben, 2026-11-22:
-    "thinking about what we'll need to use rex to build olo (as an
-    example), once it's built we'd want an easy way to e.g.
-    download/sync the release artifacts locally. do you have ideas on
-    how we could add this in a way that feels very intuitive and
-    rex+olo native? i'd want a way to do it in the rex client myself …
-    and also of course the coding agents should be able to do it
-    themselves too with instructions in the skill or wherever they
-    belong. and i wonder if we could go even further with the concept
-    of maybe having specific dirs (optionally recursive) auto synced
-    (with the ability to do it one way -- either way -- or 2-way) and
-    obv. that would also be configurable/manageable by the coding
-    agents and in the ux. it should all be really intuitive and
-    ergonomic both for agents and humans. figure out the most intuitive
-    way to do this -- also ask gemini 4 neon via agy it tends to have
-    some good ideas on this kind of thing -- and add this feature").
-    What another agent told Ben, which they passed on: the client
-    crate already carries a file down in pieces
-    (`terminal_download_begin`, `BytesDataStream`, over the one
-    connection), so what is missing is the client's side: written to
-    disk as it comes, not gathered in memory as Quick Look's is, with
-    progress as an upload has; ways in (Quick Look, the path browser, a
-    pane's menu; or asked for from the host, behind a permission of
-    its own in Preferences ▸ Rex); and care with what can be run (the
-    answer says nothing of a file's mode, and what came from a host
-    isn't run without the person's say). To do, in this order: ask
-    Gemini (`agy`) for ideas, with nothing private in the asking; set
-    the design down (what a person does: drag out of a pane or a
-    listing? a Downloads place? a folder "kept in step" shown where,
-    with what marks; what an agent does: the `rex` command and the
-    bridge's, said in the skill); then one file, a folder, and folders
-    kept in step one way, the other, and both.
-    And as little sent as can be (Ben, the same day: "when syncing
-    files/folders it would be very important to do it as optimally as
-    possible, minimizing data transfer where possible via compression,
-    file deltas, whatever is possible (really we should get it as close
-    to mathematically optimal as possible for the syncs)"): what is
-    already on the other side isn't sent again (pieces known by their
-    content, so a file moved, renamed or changed in part costs its
-    changed pieces; a file the other side has under another name,
-    nothing), what is sent is compressed, and what a sync cost is
-    measured against what the change was (bytes on the wire for a
-    build's artifacts changed by one file, by one byte, by nothing).
-    **The design** (2026-11-24; Gemini's proposal, kept at
-    `/var/tmp/claude-olo/rex-sync/gemini-design.md` while this is
-    built, weighed and cut down here): one engine, `crates/rex-sync`, a
-    library both ends link (the app, and the helper Olo already puts on
-    each host, `olo-rex-link sync`, spoken over `exec_io` first and a
-    QUIC stream of the link later). What one side has is an index (each
-    file's size, time, mode, BLAKE3, and its content-defined chunks, the
-    gear hash diskbackup's chunker uses, 4/16/64 KiB, each known by 128
-    bits of BLAKE3), kept so a look at an unchanged tree reads nothing;
-    the receiver says what it has, the sender sends per file the
-    cheapest recipe: nothing (the same), a copy of what the receiver
-    holds under any name (moves, copies: no bytes), the old file's
-    prefix and the new tail (a file that only grew: an agent's
-    transcript, a log), the chunks the receiver lacks, compressed with
-    zstd (the old bytes around as its prefix where that helps; small
-    files batched in one stream; what doesn't compress sent raw); the
-    receiver builds each file beside its place and checks its whole
-    BLAKE3 before renaming it in. A host never names a path of this
-    computer's: what a host sends lands in a folder of the person's
-    choosing per host (Downloads ▸ Rex ▸ HOST unless said), and a kept
-    folder only where the person made it, with a permission of its own
-    in Preferences ▸ Rex. In this order, each useful alone: (1) the
-    engine and Agent Sessions' copy through it (only what changed, the
-    item below); (2) one file or folder down or up, from a pane's path
-    menu, Hosts, and agents (`olo pull`, `olo send`); (3) folders kept
-    in step one way (watchers both ends: inotify, the helper's), Rex's
-    Synced Folders window; (4) agents' control (`olo sync …`); (5) both
-    ways, with conflicts kept as copies, never lost; (6) Tracker's and
-    Deskbar's marks. Measured at each step against the change: bytes on
-    the wire for a 200 MB transcript and 4 KiB appended, a binary with
-    one function changed, a tree of 50,000 files with one edited, a
-    rename, nothing changed; and idle costs nothing.
-    *The engine* is built (2026-11-24, HACKING, Rex, "Files kept in
-    step: the engine"): 60 B for nothing changed in 5,000 files, 713 B
-    for 4 KiB appended to 200 MB (written in place there), 7.1 KiB for
-    a byte changed in 50 MB, 380 B for a rename. And the helper's side,
-    `olo-rex-link sync` (HACKING, "A helper on the host"), driven by the
-    app over SSH (`olo_rex_client::sync`). And Agent Sessions' copy
-    through it (HACKING, Rex, "The agents' sessions": a scoped receiver
-    looking at the copied files alone, what each was made into kept
-    here): a turn added to a 30 MB transcript sends its line, 566 bytes
-    (the archive sent the whole, 438 KB compressed, at each change).
-    And step (2) for agents: `olo send PATH…` on a host saves files and
-    folders here in Downloads ▸ Rex ▸ HOST, under a permission of its
-    own (HACKING, the bridge, "Files a host sends"); a rebuilt archive
-    sent again sends its change. The person's way in is Tracker's (the
-    item "A host's folders in Tracker"). And step (3) complete (2026-11-25,
-    HACKING, the bridge, "Folders kept in step" & "The Host window"): `olo
-    sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow]
-    [--exclude PATTERN]… [--json]`, `ls [--json]`, `conflicts [PATH]
-    [--json]`, `wait PATH [--json]`, `stop PATH`; shared zero-polling
-    inotify watcher (`olo_rex_sync::watch`) on host and desktop; 3-way
-    reconciliation with zero-data-loss conflict copies on both sides
-    (`olo_rex_sync::twoway`, `olo-rex-link sync index|mutate|--only-file`,
-    `olo_rex_client::sync::sync_both`); Host window ▸ Files tab with Sync
-    Now, Forget… confirmation, host-named direction + monospace excludes,
-    amber-for-conflicts-only lights, green hollow syncing ring, clickable
-    conflict link. Verified on the rig (`try.py bridge`), `ui-lint`, and
-    both Opus 5.5 + Gemini 4 Neon reviews. Follow-up polish noted by Opus
-    for later: live file/byte progress count on `Syncing…`, and a BeOS
-    list + detail pane layout if many folders are kept.
-  - *Agent Sessions' copy sends only what changed in a file* (Ben,
-    2026-11-24: "improve the agent sessions copy in rex so that it is
-    smart enough to e.g. copy new lines only when a file has only had
-    appends like a log. or even better if there's just a way to do like
-    a delta copy at the byte level or something"). Its Copy (HACKING,
-    "The agents' sessions") sends a whole file again when its size or
-    time changed, and a session's transcript (`.jsonl`) only grows: a
-    session used again sends all of it, megabytes, for its last lines.
-    The way the item above sends what isn't already on the other side
-    serves both: a file that only grew (what the host has is a prefix of
-    it, checked by a hash of that prefix, not trusted from sizes) sends
-    its new bytes alone; any other change, its changed pieces (pieces
-    known by their content, so an edit in the middle costs that piece);
-    both compressed; with the bytes on the wire for a session's few new
-    lines, an unchanged one and a new one measured.
-    **Done** 2026-11-24 (HACKING, Rex, "The agents' sessions"): through
-    the engine where the host's helper keeps files in step; a session
-    a turn longer sends that turn (566 bytes for a line added to a 30 MB
-    transcript, written in place there; the archive sent 438 KB), an
-    unchanged one nothing, a new one compressed (30 MB in 219 KB). Tried
-    on the rig (`try.py sessions`, and `account`).
-  - *The sidebar's rows* are still drawn by Rex (the kit's `Sidebar`
-    has no heading with a light and an action, nor a mark on a row's
-    icon): either the kit's grows them or the rows stay Rex's.
-  - *The first tab and the column under it*: the strip's first tab
-    begins ten points right of the pane's icon and text under it (the
-    strip's own lead); with its foot on the pane's edge the tab's
-    icon, the head's and the prompt would stand in one column.
-  - *Words through the words layer; the agents' tree* (a terminal's
-    text, the splitters); the demo's prompts without a person's name.
-  - *What claims to exist and doesn't* (found while taking the
-    Settings window apart): Auto Approve (removed: it set a flag and
-    approved nothing; Terminal's is the one to share); Keep It Going's
-    message (Terminal has a window for its own: one message for both).
-    (Renaming a session or a tab and moving a tab are done, and a
-    password asked for is seen: HACKING, Rex, "Names and places",
-    "A password asked for".)
-  - *A command run on the Olo desktop from a host, when the person says
-    so* (Ben, 2026-11-24: "add the ability for an agent in a rex
-    terminal to be able to run commands on my local olo desktop. have
-    them require a permission modal on the olo desktop (e.g. the same
-    one that shows when something wants sudo) but skip it if the auto
-    approve feature is enabled in the olo tray"). Its own command, not a
-    way through another (a host's `op run` did this unasked until
-    2026-11-24, and is refused now): `olo run [--cwd DIR] -- COMMAND…`
-    on the host (and `rex do olo.run`), a permission of its own in
-    Preferences ▸ Rex (off until given), each run asked on the desktop
-    in the sheet `sudo` asks with (olo-sudo's: the command whole, the
-    host, the folder, Allow and Deny, and what unlocks it there), not
-    asked while the tray's Approve Without Asking is on (said in a quiet
-    notification, as Passwords says it). The command's output streamed
-    back as it comes, its status the command's, cancelled when the host's
-    `olo` is (^C), run as the person in their home unless a folder is
-    given, nothing of the host's environment carried. In the skill for
-    agents, with when to use it (the desktop's own programs, files and
-    devices) and when not (what the host can do itself). Tried on the
-    rig: asked, allowed, denied, auto-approved, a long command streamed
-    and cancelled, the permission off.
-    **Done** 2026-11-25 (HACKING, Rex, the bridge, "A command run on the
-    Olo desktop"): `RexGrants::run_commands` (Preferences ▸ Rex ▸ Hosts:
-    "Ask to run commands on this computer", off by default, last grant
-    above calm secondary caution with 12 pt amber warning mark), `olo run
-    [--cwd DIR] -- COMMAND…` + `olo.run`/`olo.run.poll`/`olo.run.cancel`
-    (`apps/rex/src/bridge_run.rs`), BeOS approval sheet with bold host,
-    sunken scrolling command well (column-0 wraps with right-inset `↩`),
-    Touch ID/face unlock inline with buttons, default Deny + Return/Escape
-    deny + 0.5 s Allow guard (`WinRole::RunApprove`), Deskbar Approve
-    Without Asking auto-approval with quiet notification, live streaming
-    stdout/stderr + process-group `^C` kill, documented in `bridge_skill.md`,
-    verified live on the rig (`try.py run`, 7/7 PASS), `ui-lint`, and
-    2 rounds of Opus 5.5 & Gemini 4 Neon reviews.
-  - *Forwards an agent on a host makes and ends itself* (Ben,
-    2026-11-24, of an agent on a host that had asked them to run `rex
-    forward new -L 127.0.0.1:PORT:localhost:PORT` on the laptop and
-    leave it running, since the bridge's forward takes any free port
-    and its flows need the browser at the same address the host's
-    server answers on: "please add a todo to add functionality to olo
-    bridge or olo rex skills or whatever so that agents can
-    self-manage forwarding etc"). Sign-in links, cookies and the
-    addresses a service sends the browser back to name one port, so
-    the desktop's side must be that port. On the host: `olo forward
-    PORT[:HERE]` (and `rex do olo.forward`), the desktop's
-    `127.0.0.1:HERE` (PORT unless said) to the host's localhost:PORT,
-    made through the same `create_forward` the bridge's own forward
-    uses (it takes a local port; the bridge passes 0); `olo forward
-    --list` (this host's: each port, its port here, who made it, how it
-    stands), `olo forward --stop PORT`; `--keep` for one kept while the
-    agent is away (made again when the host connects and when Rex
-    starts: a forward made by an agent ends with the pane that made it
-    otherwise). A port taken here is said with what holds it, never a
-    port quietly chosen instead. Under the host's permission for local
-    servers (Preferences ▸ Rex), each forward shown in the Ports list
-    as the agent's (it can be stopped there), a port below 1024 or
-    listening beyond 127.0.0.1 refused. In the skill for agents: when
-    a page must be reached at the host's own address (sign-in,
-    callbacks), make the forward first, then `olo open` or the agent
-    screen's browser. And the person's own way to a lasting forward:
-    the Ports list's New Forward… with Keep (saved, made again as the
-    host connects), and `rex`'s command line the same. Tried on the
-    rig: made, listed, a page reached at the same port, the port taken,
-    stopped, kept over a reconnect and over Rex's restart.
-    **Done** 2026-11-24 / 2026-11-25 (HACKING, Rex, the bridge, "Forwards
-    a host makes"): `olo forward TARGET [--port N | --any-port] [--keep]`,
-    `ls [--json]`, `close PORT… | --all`, read as `rex forward open` reads
-    a target, at the target's own port, a taken port said; `olo open`
-    and `olo screen` through the host's forward to that address; pages
-    keep `localhost`; every forward back at its port over an upgrade in
-    place, through its own block (none orphaned on the server); `--keep`
-    and Forward Port's *"Keep when Rex restarts"* persisted in
-    `RexSettings::kept_forwards` and restored automatically on Rex start,
-    host reconnect, and after the originating session ends; Hosts and Ports
-    list shows `Made by` (*You*, *Agent*, *Link*), a dedicated `Kept`
-    checkmark column, a *Keep* toggle for existing forwards, and a one-line
-    help row under Ports. In the
-    skill; tried end-to-end on the rig (`try.py bridge` including full Rex
-    restart restore & forget on close).
-  - *The Host window in tabs, and the account's window reached from it*
-    (Ben, 2026-11-24: "make the rex manage host dialog a window with
-    multiple tabs and group things under logical tabs e.g. Rex / Olo
-    Integration. and just make the account one like a button or link
-    somewhere explaining that manage host is for host-wide management,
-    and a link or button to open the manage your user account one").
-    The Host window (`host_panel.rs`, HACKING "The Host window") shows
-    everything in one column; its rows go under tabs by what they are
-    (the host's Rex: its server, the helper, remote access; Olo's
-    integration there: the bridge, the desktop commands, the skill;
-    whatever else is there falls into one of them or a third), as
-    Preferences' panels group theirs, its size fitting its tallest tab.
-    Where it says what it is for, a line says it is the host's, for
-    every account there, and a button or link beside it opens the
-    account's own window (Set Up This Host's Account…, `account_panel.rs`)
-    for what is this account's alone; the account's window says the
-    other way round and links back. Both reached by agents as they are
-    now (`host.manage:KEY`, `host.account:KEY`), each tab by name too.
-    Pictured in light and dark at 1×, 1.5×, 2×, each tab, before the
-    looks.
-    **Done** 2026-11-24 (HACKING, Rex, "The Host window"): tabs Rex, Olo
-    Integration and Files (the host's folders kept in step: Stop, Try
-    Again, Forget, each copy opened in Tracker), the window one height
-    from tab to tab (`TabView::pages`, the kit's), "Rex and Olo on this
-    host. Your agents and repositories: Set Up This Host’s Account…" and
-    the Account window's "Rex and Olo there: Manage Host…" (not "every
-    account": most of it is in the account's home there). Two rounds of
-    both looks; what they found from before is its own item below.
-  - *Hosts and Ports, what is left* (the window is redone: HACKING,
-    Rex, "Hosts and Ports"): a host can't be disconnected (the hub has
-    no call for it: Connect is all the window offers); a host's row
-    opened (a double click) could start a session there; Diagnostics
-    in two groups (the server; this app), saying which host it
-    describes. From the reviews, the kit's or the desktop's: a list's
-    scroll arrows look live when every row fits; in the dark looks a
-    list's well hardly stands out from the window and the list with
-    the keyboard isn't told from the other; a small window opens with
-    its tab over its parent's menu bar or its list's headings.
-  - *Remote Access, what it can't say yet*: who may connect once it is
-    on (the server's `allow_tailnet_members`: read what the server
-    enforces before wording it), and the devices paired, with a way to
-    remove one, if the server's API has them.
-  - *The client, found against a real host*: checked again there on
-    2026-11-22 with the build of that day, twice, all as it should be
-    (an unknown host's key asked about; its session shown 4 to 5 s
-    after the app starts; a click on the session's row the moment it
-    appears and typing straight after, run there; a port there
-    forwarded through the Hosts window and fetched; 2000 lines
-    streamed, the app answering in 2 ms; the server there stopped and
-    started, its new session shown by itself in 3.5 s; 73 keys typed
-    in 3.1 to 3.7 s run there 0.5 to 0.9 s after the last, at 224 ms a
-    round trip). The event Rex didn't know
-    (`session_event.client_connected`, and `client_disconnected`) is a
-    client beginning and stopping to follow a session (every `rex`
-    command is one while it runs): known now, and nothing to show for
-    it yet (who else is in a session would be the use). Seen once in a
-    dozen runs there and not explained: the far host's session didn't
-    appear after its key was trusted, nor for the rest of the run (the
-    check prints what the app says if it comes again).
-  - *From the design reviews, not yet done*: "Starting…" with a busy
-    mark (the kit has none small: one for the kit); a disconnected
-    host's last-known sessions kept, dimmed; the disconnected mark on
-    the big icon ringed. For the kit, seen in Rex's windows and every
-    app's: a default button's ring reaches past the edge its face is
-    aligned to; a menu's shortcuts are aligned by their key, so their
-    right ends are ragged, a period or a bracket sits close against ⌘,
-    ⌥ and ⌘ run together at 1×, and Return is drawn small and low; an open menu's left edge is a
-    device pixel or two left of its title's at 2×; "Notifications
-    Settings…" for "Notification Settings…"; a fixed-size window's tab
-    has a zoom box; a button held down (`Button::pushed`) is, in the
-    dark looks, the darker of a pair and reads as the one not chosen
-    (Rex's Sessions and Activity, Phone's Messages and Contacts); a
-    dark look's tabs have faint edges on their strip, the chosen one
-    told by its bold name alone; a `LinkButton` has no underline until
-    the pointer is on it, beside a link in a terminal that has one;
-    the list selection is far stronger in the dark looks than in the
-    light (Opus's and Astra's looks at Rex, 2026-11-22); a default
-    button's ring is faint in the dark looks, fainter still round a
-    button that is off; an empty field's hint begins where the caret
-    is drawn, so the caret stands on its first letter; a tab whose
-    menu is open isn't shown as the one the menu is for (both, of
-    Rex's Rename window and its tabs' menu, 2026-11-22); a name cut
-    short is cut at its end, where a folder's last part is what tells
-    it ("bash — ~/src/olo/crates/re…": the middle, as Tracker's names);
-    a lone "~" is slight as a whole folder's name.
+- **Rex and Kit checks from the November 21 review.**
+  - **No session after accepting the host key.** In one of
+    twelve runs the remote session never appeared. The other tests
+    passed. Retry only in a private SSH fixture. Record the host,
+    the selected connection and what the client reports after it
+    accepts the new key.
+  - **Repositories.** During a clone, the Account window has Stop.
+    Check the separate Repositories window, which still has no
+    Stop action. Check whether replacing the form note with an error
+    moves its buttons. Try two forks with the same folder name.
+  - **Window state.** Verify that a reload restores the Host window
+    and its selected page. Check whether the parent's menu or a list
+    heading is covered by a new window tab.
+  - **Host setup.** Check the remaining host settings without
+    systemd. The Rex service limits already report when systemd
+    is unavailable. Check which other changes reach running
+    services and which only write files for the next start.
+  - **Private end-to-end checks.** Use test keys to review the
+    Passwords question and a forwarded signature. Clone over SSH
+    and open a real Agent Screen from the private host. Exercise
+    agent settings whose hooks or status lines name a program
+    missing on the destination. Check Token Manager during install,
+    after a failed install and with an older version on the host.
+  - **Other window checks.** Compare alert spacing and icon tops,
+    faint dividers, the bottom of a list and empty status bars in
+    light and dark. Check an empty field's caret against its hint,
+    the selected tab when a menu is open, the first tab's alignment
+    with its pane, path shortening and keyboard focus on lists.
+    Check the divider above the status bar and the shift in the
+    connection indicator from 9 to 10 seconds.
+  - **Rex outside Olo.** An upstream `rex do` counted disconnected
+    clients when choosing a desktop. Recheck the upstream client
+    list before reporting this as a failure of Olo's bridge.
+  - **Kit damage at large coordinates.** Check what a partial redraw
+    actually paints. Comparing the old and new grouping algorithms
+    alone can miss the same error in both. The November 22 review
+    found these examples before the glyph comparison changed.
+    - A union of three glyphs at −6,000,000, 2 and −12,000,000
+      stopped at 8 instead of 8.625. Intersecting a quad from
+      −16,777,216 to 2 with a clip starting at −16,777,215 lost
+      a column at the right.
+    - Moving the joined rectangle in `stage::damage` ended at 4
+      while the quad reached 5. Adding item and layer offsets of
+      +9,000,000 and −9,000,000 in a different order gave [0, 1)
+      for damage when the frame reached 1.75.
+    - Check the unions in `push_triangle`. At 2.5×, `Path::scale`
+      recorded a right edge of 8 for an edge drawn at 8.75
+      (3.5 points). A glyph 33,554,432 pixels from the origin
+      lost its bearing and moved one pixel.
+    - Keep minimum and maximum edges through grouping, clipping
+      and overlap checks. Avoid padding damage with extra pixels.
+      See “Fast and light” in HACKING.md.
 - **Every agent feature, with Antigravity's TUI too** (Ben,
   2026-11-23: "make sure that keep it going and auto approve and any
   and all other agent features for both terminal and olo rex work
@@ -25022,20 +24292,7 @@ spaces when another filter changes. Four tests, each failing on main
   - Check the Window Buffers offer on a computer with the matching
     Intel graphics hardware. The panel tests use a synthetic fixture.
 
-- **The kit's pop-up and status bar, from the looks at Rex's Agent
-  sessions row** (2026-11-23). Done 2026-11-24: a pop-up opens with its
-  chosen item's words on the field's (15 points further left, as much
-  wider: "move the menu left by 14.5 pt so 'Last 7 days' in the menu
-  lands exactly on 'Last 7 days' in the field"); an open menu in a dark
-  look a step lighter than what it opens over (42,60,71 on 24,43,54:
-  "in dark its background is almost the same colour as the window");
-  the level bar in the kit's sunken well. Kept: a menu as wide as its
-  field and running past the window's edge (a menu is the screen's, as
-  macOS's are). Left, of the sessions row itself: it "stops 8 pt short
-  of covering the button under it and sits 3 pt under the one above";
-  say how much room the host has where a copy failed for want of it
-  ("dev-box has 0.4 GB free; these need 1.2 GB"); the size of each
-  choice in the pop-up ("Last 7 days 1.2 GB").
+- **Passwords and menu checks.**
   In Passwords' SSH key editor, check whether a long masked
   value cuts the last dot at the field's edge. Consider leaving
   four points inside the field or showing a fixed run of dots.
@@ -25811,85 +25068,6 @@ spaces when another filter changes. Four tests, each failing on main
   own name ("Claude Code", not its executable's "2.1.331"). Tested by
   the rows' naming and a pane's program title (unit tests), not on the
   rig: its stand-ins run no agent named by a version.
-
-- **Rex: root's work done by any account that can sudo without a
-  password, not only root@** (Ben, 2026-11-24, first of the work: "when
-  adding a host and having olo rex set it up it shouldn't only work with
-  a root@ login it should also support using any provided user account
-  e.g. fedora@ that has the ability to run commands as sudo without a
-  password. have it do a quick check and if that works then have it say
-  it will use sudo and if it doesn't then have it say it needs either a
-  root@ login or a login for a user that can use sudo. and this should
-  apply anywhere rex needs to be able to use root"). Add Host's setup,
-  the Server window's managing, and anything else run as root: a quick
-  check (`sudo -n true`) on a login that isn't root; where it passes,
-  said ("Uses sudo as fedora") and the root work run through `sudo -n`;
-  where it doesn't, said that it needs a root login or one that can
-  sudo without a password. Tried on the rig with a scratch host's
-  account in each state.
-  **Done** 2026-11-24 (HACKING, Rex, Add Host, "The address is an
-  account's"; the Server window's state): `provision::RootBy`, the
-  account's quick check (`can_sudo`) where root's work is to be done,
-  root's commands as `sudo -n -H sh -c 'cd && …'` over the account's
-  connection and shown so, both windows saying which way and, where
-  neither works, that a root login or an account that can is needed.
-  Tested over real SSH and sudo on the rig's far host. Left, from the
-  looks at it (Opus 5.5, Astra 6.2), there before: the two key alerts'
-  titles differ ("build.example.com didn’t accept your keys for root",
-  "Root on build didn’t accept your keys"); the Server window's stages
-  float in a window sized for its pages ("about 200 pt of empty
-  panel"); its Key pop-up is narrower than Add Host's; Add Host's light
-  alert's left strip barely shows at 1×; "as it will to connect" ("the
-  same way it connects to it later"); "Their sessions will run as
-  carmen" ("Sessions that sign in here run as carmen…"); the accounts
-  file's first line without its comma in the Server window's well.
-
-- **Rex's Host and Account windows: what the looks found that was there
-  before the tabs** (Opus 5.5's and Astra 6.2's looks at the Host window
-  in tabs, 2026-11-24, two rounds; their words where quoted):
-  - *Check Again in one place in both*: "Check Again goes top right in
-    the head of both windows. Remove it from the Account foot, which
-    leaves Set Up 4 alone at the right, as a default button should be."
-  - *The bridge's two lines say no name*: "With no names, they look like
-    two states of the same thing… 'Access · On · links, Passwords, Agent
-    Screens' and 'Desktop commands · Installed'"; and its state repeats
-    its note: "The status could just say 'On · 3 granted'".
-  - *Notes end short of the buttons' column*: "The notes sit under the
-    button's line, not beside the button, so they don't need to stop
-    short of it… let every row's note wrap at the column's right edge"
-    (both looks, both rounds: the bridge's note wraps where the one under
-    it doesn't). The Server window's rule too; one way for both.
-  - *A light in a tab for trouble on its page*: "when a tab contains
-    something orange or red, show that colour's status dot (6 pt) in the
-    tab… Reserve the space for it so the tab width doesn't change" (a
-    folder that failed, on Files, unseen from Rex's tab). The kit's
-    `TabView`.
-  - *Syncing's ring*: "Syncing is a hollow orange ring and Gone there is
-    a solid orange dot, so in-progress and needs-attention share a
-    colour. In the Account window, a hollow ring means 'optional / none
-    chosen'." One sign for what is being done, apart from the quiet one.
-  - *Buttons named two ways*: "Rex has Manage…, Token Pool has Token
-    Pool…, which repeats its heading. Use Manage… for both, or name what
-    opens".
-  - *The Account window*: "~/.local/bin is in the body font… Set it in
-    monospace"; "the default-button frame sticks out about 3 pt past the
-    right edge of the buttons above"; and the Agent sessions row's Copy
-    "steps left out of the action column to make room for 'Last 7 days.'
-    Put the range selector before Copy" (Astra).
-  - *Remove All… names what it removes* (Astra: "Give this host-wide
-    action a label that names what it removes"): kept as it was, under
-    the panel, which no longer moves it; a name for the bridge, skill
-    and helper together, if one reads better.
-  - *The head's note says "until it's connected" for one host and "until
-    it connects" for another* (Opus): one way.
-- **Rex's Activity: what the looks found from before** (Opus 5.5,
-  2026-11-24, at the rows' two lines): the rows' icons start 16 points
-  further in than the segmented control over them ("Unless it's kept for
-  a disclosure triangle, move the icon in to line up with the control's
-  left edge"); Add Host… stays at the sidebar's foot in Activity, where
-  it belongs to Sessions; the light look's secondary grey is faint on the
-  sidebar at 1× ("Darken the secondary-text role one step in light mode
-  only").
 
 - ~~**Bug: Rex's splitters overlap in a vertical half and a quarter**~~
   **Done** 2026-11-25: `split_grip` horizontal dividers inset 7 pt so
@@ -33893,6 +33071,95 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Rex Host, Account and Server windows.**~~ Host shows its network
+  icon. Each confirmation has an alert icon, and the settings table
+  has bold group headings. An amber ring distinguishes waiting from
+  a green dot. The Account window uses an 8-point indicator and a
+  1.5-point stroke for an optional item. A neutral arc shows work in
+  progress. Copy lines up with Install, and the session range has a
+  row of its own below the table. The default button has room for
+  its ring. Bridge and Desktop commands have separate headings.
+  Private pictures confirm the Host and Account layouts
+  (`29ee09b4a`, `59b3d5261`, `2feac8006`, `c9ca6d536`).
+- ~~**Server setup and account previews.**~~ Server and Add Host
+  use the same root key question and key selector width. Both show
+  the separator before the first new account entry. Allow preserves
+  an existing default account. Long setup plans scroll above the
+  Back and Set Up buttons (`99ebb907f`, `33cdb4da5`).
+- ~~**Rex Server questions in the desktop language.**~~ The action,
+  its explanation and its progress heading use the same language
+  as the warning. A German window test checked the command and
+  version alongside the translated question. The catalogs include
+  the 59 additional entries in all twelve translations.
+- ~~**Activity, Sessions and the selected host.**~~ The disclosure
+  arrow starts at the left edge of the Sessions and Activity
+  control. Each level moves the arrow, icon and text together.
+  Add Host only appears with the session list. The arrow and the
+  row icon have separate click targets (`f908f52d7`, `899a71207`).
+  Open in Tracker asks for the pane's current folder and rechecks
+  the host. Tracker uses the host ID if two hosts have the same
+  name or a remote host is named Local (`e68f1073e`, `0dc6c09f0`).
+- ~~**Rex after a network change.**~~ Rex checks each remote
+  terminal stream when the network changes, even if its control
+  connection answers. The private check left a responsive stream
+  and a replacement stream connected while a silent one recovered
+  (`bfcf03034`).
+- ~~**Hard links in a Rex account move.**~~ Parallel transfers keep
+  all names of one file in the same stream within the home folder
+  or within `/var/tmp`. The final pass rechecks links created after
+  the first pass. The two roots stay separate because they may be
+  on different file systems at the destination (`bfcf03034`).
+- ~~**Messaging from a Rex agent reference.**~~ `olo agent tell`
+  uses the agents service. On the same desktop, a message to another
+  host also requires the sending host's permission to control Rex
+  windows and panes. Rex rechecks the pane and permission before
+  delivery. It refuses an ambiguous host name and does not repeat
+  an uncertain delivery (`2f7a343d6`, `1b9b85748`). The word lists
+  include Copy Reference, Start Screen and Archive Screen.
+- ~~**Close Tab in Activity.**~~ A finished turn alone cannot prove
+  the agent has exited. Rex distinguishes a live tab from an exited
+  child and checks the selected window again before it acts. Force
+  Close remains a separate action. Tests covered an agent named
+  after the tab and an incomplete view of a closing window
+  (`02c1f2b60`, `f5332afbe`, `e20d66f1d`, `3145f2327`).
+- ~~**Saving a Rex worker's final answer.**~~ The agents service now
+  saves events on its background writer. A watch waits for its event
+  before it can confirm delivery. A failed journal write leaves the
+  registry cursor unchanged and triggers up to three automatic retries.
+  If more than 2,000 events arrive during a stall, the next watch can
+  tell that it missed part of the history. On restart, a damaged line
+  no longer hides earlier answers. See `6f4cdb678`.
+- ~~**Minders after a service restart.**~~ Rex updates its generated
+  minder commands to use the current helper. A one-to-one minder's
+  command now uses restricted send, like a shared minder's. The
+  service leaves edits, disabled scripts, links and unverified tabs
+  alone. A request that an older client had already processed cannot
+  reveal options that client handled locally.
+- ~~**Repeated roster updates.**~~ Three isolated handover runs
+  kept each worker's delivery cursor, woke the lead after detachment
+  and recovered a standing approval after 2,050 newer events. The
+  launch check holds registration while a new minder starts watching.
+  It covers failed registration and an existing pane as well.
+- ~~**Idle service counts.**~~ The idle check follows each thread
+  by its number and start time. A writer exiting during a sample no
+  longer erases wakeups from other threads. The check rejects missing
+  counters or a different service process. See `b820603a6`.
+- ~~**Armada connections and Token Manager.**~~ A terminal keeps
+  its latest requested size until the host confirms the visit.
+  Set Up distinguishes an idle command from an upload that used its
+  full allowance. A failed check of the linger marker keeps the
+  removal receipt. Token Manager bounds the time it spends replying
+  to a stalled reader. A failed start or late refusal leaves the
+  previous ports and service settings intact, including edits someone
+  made during the attempt. See `0cff46f0c` and `0c60fb18e`.
+- ~~**Clipboard replies and missing drag frames (#323).**~~ RDP keeps
+  newer copies when a clipboard response arrives late. It accepts
+  ASCII from clients that only offer `CF_TEXT` and prefers Unicode.
+  During a window drag, the PipeWire stream sends pictures with the
+  pointer. A slow reader can still get the last picture when it
+  returns its buffers. See `f77c59df8` and `7dfbd6d9e`. Thincast on
+  macOS and TailRemote still need checks on the reported setup.
 
 - ~~**Token Manager's service replies in the window.**~~ Sign-in,
   ownership and reset errors now read in the window's language.
