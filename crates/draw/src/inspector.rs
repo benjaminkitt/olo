@@ -380,12 +380,15 @@ impl Workspace {
             choices.push(format!("{} pt", ink.width).into());
             choices.len() - 1
         });
+        let divider = divider.max(TextControl::label_room("Line Width"));
         let paint = section().child(MenuField::new("draw-width", choices, selected).label("Line Width").divider(divider).on_change(cx.listener(move |v, index: &usize, cx| {
             if let Some(n) = widths.get(*index) {
                 v.action(&format!("stroke:{n}"), cx);
             }
         })));
-        paint.child(row().child(check(cx, "Dashed", "dashed", ink.dashed)).child(check(cx, "Shadow", "shadow", ink.shadow)))
+        // Line up the Shadow checkbox with the field unless Dashed needs more room.
+        let gap = (divider - olo_kit::widgets::check_box_width("Dashed")).max(m::SPACING);
+        paint.child(row().gap_x(px(gap)).child(check(cx, "Dashed", "dashed", ink.dashed)).child(check(cx, "Shadow", "shadow", ink.shadow)))
     }
 
     fn type_controls(&mut self, cx: &mut Cx<Self>, divider: f32) -> Option<Element> {
