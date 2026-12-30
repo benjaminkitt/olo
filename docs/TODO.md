@@ -18504,35 +18504,22 @@ spaces when another filter changes. Four tests, each failing on main
     other listeners do not observe `PromptObj::dismiss` `Completed`.
   - *Non-critical `pool-hardening` R3 code follow-ups (`astra-a460d2d373`,
     after the 10 converging items were fixed in the surgical final pass):*
-    - Legacy host replacement ack (#6) & older carry rewriting newer row
-      (#7) & partial-vault carry/remove omission (#8) & pre-mark wire
-      size check for >16 MiB carries (#9) & equal-expiry rotation/replay
-      revision (#11).
+    - Legacy host replacement acknowledgment (#6), an older transfer
+      rewriting a newer row (#7), missing accounts in a partial
+      transfer or removal (#8), rotation with an equal expiration
+      and the replay revision (#11).
     - Persistent restore generation across multiple open stores (#13),
-      backup lock error/cancel/scope (#16), lazy-first-save merge of
-      policy/claim-only stores (#19), validate incoming open backup
-      against active key before replacing (#20), durable
-      restore-in-progress crash-recovery transaction (#21), quarantine
-      hard-link fallback exclusivity (#22).
+      backup lock errors, cancellation and scope (#16), checking the
+      active key before replacing an open backup (#20) and recovering
+      a restore interrupted by a crash (#21).
     - Reset pre-dispatch recheck (#23), login number on reset result
       snapshot (#24), Antigravity profile retry timer identity capture
       (#25), guard-before-spawn & runtime publish order (#28), bounded
       SSH collector in `olo-rex-client` + bounded host-control reply
       write deadline (#29), recheck paid policy right before upstream
       dispatch (#30).
-    - Defer in-place exec fallback while live/unsaved sign-in exists
-      (#31), distinguish `AlreadyExists` vs I/O error on `.taken-ID`
-      (#32), preserve sign-in dir on ambiguous cancel I/O errors (#33),
-      persist import operation ID against replay (#34), three-copy
-      predecessor chain propagation (#35), inspect non-regular file type
-      on inotify `CREATE` (#36), return op number from Sync All
-      reservation (#37), bound `capture::save_to` against `MAX_CAPTURE`
-      (#39), move capture lock cleanup off UI thread (#40); (#41, check
-      exact `OLO_TEST_SKIP_BUS=1`, is gone with the variable: the private-bus
-      tests skip, saying so, where no `dbus-daemon` is installed:
-      DEVLOOP-1, 2026-11-30).
-    - Extra tests noted in `pool-hardening` R2/R3: three-copy drain test,
-      private-bus takeover test for owner pinning, end-to-end Preferences
+    - Extra tests noted in `pool-hardening` R2/R3: private-bus takeover
+      test for owner pinning, end-to-end Preferences
       restore under a live pool, wrapper login-child process group, and
       investigate rare (~1/20) `tests/gateway.rs:2314`
       `antigravity_round1_accounting_allowlist_and_project_invariants`
@@ -31942,6 +31929,29 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Token Manager sign-ins during an upgrade.**~~ If the new copy
+  cannot claim a Terminal sign-in, it warns once. Cancel keeps the
+  folder when it cannot verify that the launcher stopped. A failed
+  save leaves the running app able to accept changes. A successful
+  final save no longer asks the next copy to import the same sign-in
+  again. A pipe or a link in place of a sign-in file ends the wait
+  (#31 through #34 and #36).
+- ~~**Token Manager captures and Remove Account.**~~ A capture larger
+  than 8 MiB cannot replace the last readable one. A slow capture
+  save no longer holds up the window during removal. Token Manager
+  checks for a newer sign-in before removing the row (#39 and #40).
+- ~~**Token Manager during two upgrades.**~~ The second handover waits
+  for the first copy and its reader to finish (#35). The three-copy
+  test covers the last turn even after the writer closes. The old
+  Sync All command went away in `b8d991f0f` (#37). The private bus
+  tests no longer use `OLO_TEST_SKIP_BUS` (#41).
+- ~~**Syncing a large set of accounts.**~~ Token Manager checks that
+  the entire reply, including the receipt, fits before it marks any
+  accounts as sent (#9). When the first save finds a store with no
+  accounts, it keeps the choice to never use credits (#19). Moving
+  an unreadable file aside already uses a single move that refuses
+  to overwrite another file (#22).
 
 - ~~**Feature-gated test targets.**~~ The changed-package checks,
   populated-home checks and release suite now enable the features
