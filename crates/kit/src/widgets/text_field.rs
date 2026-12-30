@@ -1823,12 +1823,20 @@ impl TextField {
             }
             if text.is_empty() && !hint.is_empty() && marked.is_none() {
                 let ink = field.hint_ink(&palette);
+                // Keep one device pixel between the caret and the hint,
+                // even during the part of the blink when the caret is hidden.
+                let gap = if focused && field.enabled { caret_w + px(1.0 / g.scale_factor()) } else { px(0.) };
                 let (x, align) = match field.align {
-                    Align::Left => (bounds.left(), style::Align::Left),
+                    Align::Left => (bounds.left() + gap, style::Align::Left),
                     Align::Center => (bounds.center().x, style::Align::Center),
-                    Align::Right => (bounds.right(), style::Align::Right),
+                    Align::Right => (bounds.right() - gap, style::Align::Right),
                 };
-                style::label(g, x, bounds.center().y, align, hint.clone(), size_px, style::ui_font(olo_interface::FontWeight::NORMAL), ink);
+                let font = style::ui_font(olo_interface::FontWeight::NORMAL);
+                if gap > px(0.) && field.align != Align::Center {
+                    style::label_fit(g, x, bounds.center().y, align, hint.clone(), size_px, font, ink, bounds.size.width - gap);
+                } else {
+                    style::label(g, x, bounds.center().y, align, hint.clone(), size_px, font, ink);
+                }
             }
             if focused && selected.is_empty() && caret_on {
                 let x = style::snap_coord(g, (left + line.x_for_index(caret)).min(bounds.right() - caret_w));

@@ -177,6 +177,26 @@ fn an_idle_password_field_stops_after_the_last_whole_dot() {
 }
 
 #[test]
+fn the_caret_leaves_the_first_letter_of_an_empty_fields_hint_visible() {
+    use crate::{lint, review, style};
+
+    let _lint = lint::Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Rename Tab", 180., 28.), |cx| Form { field: text_field(cx, |f| f.name("Name").hint("olo-rex")), changes: 0 });
+    let ink = style::c(crate::theme::palette().navigation_base);
+    on(&window, Instant::now() + lint::DRAWN_GUARD, |form, cx| form.field.focus(cx));
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the name field's scale", move |_, cx| cx.scale_factor() == scale);
+        on(&window, Instant::now() + lint::DRAWN_GUARD, |form, cx| form.field.update(cx, |f, cx| f.set_selection(0..0, cx)));
+        let painted = lint::drawn(&window, review::drawn_parts);
+        let hint = painted.texts.iter().find(|t| t.label == "olo-rex").expect("the unnamed tab shows its program");
+        let caret = painted.fills.iter().find(|f| f.color == [ink.h, ink.s, ink.l, ink.a]).expect("the name field has the keyboard");
+        assert!((hint.left * scale).round() > (caret.rect.right() * scale).round(), "caret on the hint at {scale}×");
+    }
+    window.close();
+}
+
+#[test]
 fn the_caret_fits_after_the_last_right_aligned_digit() {
     use crate::{lint, style};
 
