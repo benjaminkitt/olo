@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+from rig import DESKS, RUNTIME
 import time
 
 layouts = runpy.run_path(str(Path(__file__).resolve().parents[1] / "otalk-layouts"))
@@ -22,11 +23,11 @@ class Status(layouts["Layouts"]):
         self.scratch = Path("/var/tmp/status")
         self.scratch.mkdir()
         # Both ends of this link live inside the private process and mount namespaces.
-        (self.scratch / "run").symlink_to(f"/run/user/{os.getuid()}", target_is_directory=True)
+        (self.scratch / "run").symlink_to(RUNTIME, target_is_directory=True)
         self.samples = {}
 
     def desktop(self):
-        return json.loads((Path("/var/tmp/olo-dev") / self.name / "env.json").read_text())
+        return json.loads((Path(DESKS) / self.name / "env.json").read_text())
 
     def kit(self, command, *args):
         return self.app.ts(command, self.name, *map(str, args))

@@ -523,7 +523,7 @@ def inside(case):
                 if not shot.is_symlink():
                     shutil.copyfile(shot, Path("/out") / shot.name)
         for name in ["app_server", expected_exe.name, "busd"]:
-            path = Path("/var/tmp/olo-dev/slow") / (name + ".log")
+            path = Path(rig.DESKS) / "slow" / (name + ".log")
             if path.is_file() and not path.is_symlink():
                 shutil.copyfile(path, Path("/out") / path.name)
 
