@@ -21989,8 +21989,13 @@ spaces when another filter changes. Four tests, each failing on main
     the pane’s controls, the Notes and Repeat marks, and the proposal
     to reuse Calendar’s list colors for review.
   - `terminal.patch` (one tab repeating the window, the Tabs menu).
-  - `calendar-rest.patch` (staggered events' styling, the all-day band, the last week cut off, the day list out of sight in some tiles; Go ▸ Back and Forward and the keys for Previous and Next; to-dos due shown in Calendar).
-  - `viewer.patch`, `weather.patch` (the forecast off screen in a half and a third, the now marker, hourly icons off their hours), `deskcalc.patch`, `emoji-picker.patch` (with the leaf icon and Flags greyed: Astra R2 31, 32), `styled-edit.patch`, `diskbackup.patch`, `passwords.patch`, `phone.patch`, `disk-usage.patch`.
+  - Review the remaining Calendar proposals in `calendar-rest.patch`.
+    They cover staggered events, the all-day band, Back and Forward,
+    keys for Previous and Next, and showing tasks on their due date.
+  - Review the proposed leaf icon in `emoji-picker.patch`. The other
+    proposed changes are in `viewer.patch`, `deskcalc.patch`,
+    `styled-edit.patch`, `diskbackup.patch`, `passwords.patch`,
+    `phone.patch` and `disk-usage.patch`.
   - *One wording, "Auto-Approve", everywhere* (**Ben's to say**: the feature's name is his, "Auto Approve" in every menu, in Preferences and in the catalogs today; two looks asked for the hyphen. Not landed in halves, and not at all without his word. If yes: Terminal, Rex, the kit's countdown and marks (`crates/kit/src/agent.rs`, `widgets/banner.rs`, `widgets/agent_marks.rs`), Preferences, and the seven phrases of every catalog in `data/words` renamed with them, in one change; Terminal's half is in `land.patch` as the builder gave it.)
   - *Selected overdue dates.* The current row uses the selection’s
     text color. If the proposed patch uses red, check the contrast on
@@ -31992,6 +31997,38 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Calendar in a short tile.**~~ Choosing a date in the next or
+  previous month brings its week into view. Scrolling still lets you
+  look elsewhere. Dates outside the current month are easier to read.
+- ~~**Weather's forecast charts.**~~ The hour labels, scale numbers
+  and legends now use the same ink as other readable details. With
+  Night Light on, contrast rose from 2.86:1 to 4.85:1. The forecast
+  scrolls into view in a half or a third of the screen. Each sky
+  icon sits over the hour it describes. The red line marks the
+  current time.
+- ~~**Empty groups in Emoji Picker.**~~ If a font has a flag symbol
+  but no flag emoji, the picker leaves out the Flags tab. Return
+  can no longer insert the previous choice from an empty group.
+  Tab and Shift-Tab can move between groups that share the last
+  page of the grid.
+- ~~**Language changes in open windows.**~~ The Kit refreshes field
+  names and hints without replacing the text or selection. In
+  Telegram, the date headings, unread counts and search results
+  follow the new language. The messages and unsent text stay
+  intact. In StyledEdit, Replace All keeps both entries.
+- ~~**Translated requests and settings.**~~ All twelve translations
+  now include 92 more labels and messages. Rex translates the
+  request and queue count and keeps the original command. Token
+  Manager names the sign-in source and the expiration of a saved
+  reset. OS Updates distinguishes Preview from the Look setting.
+  The otalk package overview keeps the publisher, ID and filenames.
+  The catalog check accepts the folder before the count in the
+  Hindi Rex notice and checks each field number.
+- ~~**Telegram stickers and emoji.**~~ The test now compares the
+  exact corners of the target. Clipping can round the width of an
+  emoji even when both edges stay put. The same test checks clicks
+  and hover on both sides of each edge.
 
 - ~~**Partial redraws at large coordinates.**~~ The Kit keeps the
   two corners of a drawing while it groups, clips and moves the
