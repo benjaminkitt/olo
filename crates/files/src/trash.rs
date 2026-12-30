@@ -150,7 +150,7 @@ impl From<Moved> for io::Error {
 struct Slot {
     target: PathBuf,
     info: PathBuf,
-    record: File,
+    record: Reservation,
     made: (u64, u64),
     said: String,
     marked: bool,
@@ -224,9 +224,33 @@ fn read_at(f: &File, most: usize) -> io::Result<Vec<u8>> {
 // from another program's record. With no marker, leave the name taken.
 const RESERVED: &CStr = c"user.olo.trash_reservation";
 
-fn hold_record(file: &File) -> bool {
-    // SAFETY: this file stays open through the move.
-    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+/// A new record can still be published when the disk has no locks.
+struct Reservation {
+    file: File,
+    locked: bool,
+}
+
+impl Reservation {
+    fn new(file: File, hold: bool) -> Self {
+        let locked = hold && file.try_lock().is_ok();
+        Self { file, locked }
+    }
+}
+
+impl std::ops::Deref for Reservation {
+    type Target = File;
+    fn deref(&self) -> &File {
+        &self.file
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if self.locked {
+            // A child between fork and exec can still have this file open.
+            let _ = self.file.unlock();
+        }
+    }
 }
 
 /// The reservation belongs to this record at this name, for this
@@ -258,13 +282,14 @@ fn mark_reservation(record: &File, info: &Path, from: &Path, text: &str) -> bool
 /// Retry a move interrupted after it reserved a name. The folders are
 /// already held. Lock the record too, then check both names again.
 /// Reuse that descriptor so a replacement is never unlinked or rewritten.
-fn interrupted_reservation(info: &Path, target: &Path, from: &Path, text: &str) -> Option<File> {
+fn interrupted_reservation(info: &Path, target: &Path, from: &Path, text: &str) -> Option<Reservation> {
     let pinned = File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(info).ok()?;
     if !pinned.metadata().ok()?.is_file() {
         return None;
     }
     let file = File::options().read(true).write(true).open(held_path(&pinned)).ok()?;
-    if !hold_record(&file) {
+    let file = Reservation::new(file, true);
+    if !file.locked {
         return None;
     }
     let mut tag = [0u8; 384];
@@ -315,17 +340,14 @@ fn reserve(trash: &Path, name: &OsStr, origin: &Path, from: &Path, held: &Folder
         let record_path = info.join(record_name);
         // (Read as well as written: what is in it is checked before it is
         // ever let go of.)
-        let (mut record, locked) = match OpenOptions::new().read(true).write(true).create_new(true).open(&record_path) {
-            Ok(f) => {
-                let locked = held._lock.is_some() && hold_record(&f);
-                (f, locked)
-            }
+        let mut record = match OpenOptions::new().read(true).write(true).create_new(true).open(&record_path) {
+            Ok(f) => Reservation::new(f, held._lock.is_some()),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                 if held._lock.is_none() {
                     continue;
                 }
                 let Some(retry) = interrupted_reservation(&record_path, &target, from, &said) else { continue };
-                (retry, true)
+                retry
             }
             Err(e) => return Err(e),
         };
@@ -335,8 +357,8 @@ fn reserve(trash: &Path, name: &OsStr, origin: &Path, from: &Path, held: &Folder
         // in the Trash has the record that says where it came from, never an
         // empty one — BUG-25.)
         let mut marked = false;
-        if let Err(e) = record.write_all(said.as_bytes()).and_then(|()| {
-            marked = locked && mark_reservation(&record, &record_path, from, &said);
+        if let Err(e) = record.file.write_all(said.as_bytes()).and_then(|()| {
+            marked = record.locked && mark_reservation(&record, &record_path, from, &said);
             record.sync_data()
         }) {
             // (Only its own name is let go of — the file this call made, where
@@ -893,7 +915,7 @@ pub fn put_back(item: &Path) -> std::io::Result<PathBuf> {
 /// the first one's origin and removed its record. (BUG-24.)
 pub struct Claim {
     info: PathBuf,
-    record: File,
+    record: Locked,
     origin: PathBuf,
     /// Empty Trash can swap a folder even with a locked record in it.
     _folders: FoldersHeld,
@@ -902,7 +924,6 @@ pub struct Claim {
 /// [`Claim`] `item` (a path in a Trash's `files`): an error where it isn't
 /// there, has no record, or another restorer has it.
 pub fn claim(item: &Path) -> io::Result<Claim> {
-    use std::os::fd::AsRawFd as _;
     let said = item.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let gone = || io::Error::other(format!("“{said}” isn't in the Trash any more"));
     let trash = item.parent().and_then(Path::parent).ok_or_else(gone)?;
@@ -914,11 +935,7 @@ pub fn claim(item: &Path) -> io::Result<Claim> {
     // place, and again below once it is held.)
     let (_, info) = trash_origin(item)?;
     let record = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&info).map_err(|_| gone())?;
-    // SAFETY: `record` is open for as long as the call.
-    if unsafe { libc::flock(record.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        let e = io::Error::last_os_error();
-        return Err(if e.kind() == io::ErrorKind::WouldBlock { io::Error::other(format!("“{said}” is being put back already")) } else { e });
-    }
+    let record = Locked::new(record).map_err(|e| if e.kind() == io::ErrorKind::WouldBlock { io::Error::other(format!("“{said}” is being put back already")) } else { e })?;
     let held = Claim { info, record, origin: PathBuf::new(), _folders: folders };
     // (The record that is there now, and the item still under it: one that
     // was put back between the look and the lock is another's, or gone.)
@@ -1957,6 +1974,27 @@ mod tests {
         }
         assert_eq!(s.names("files"), Vec::<String>::new());
         assert_eq!(s.names("info"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_inherited_record_cannot_delay_put_back() {
+        let s = Scratch::new("inherited-record");
+        let origin = s.path("Notes");
+        fs::write(&origin, b"mine").unwrap();
+        let (slot, _, (), folders) = place(&s.trash(), &origin, OsStr::new("Notes"), &origin, || Ok(()), |from, to| rename_new(from, to).map_err(Moved::Nowhere)).unwrap();
+        let at = slot.target.clone();
+
+        // A child starting during the move has the same open file
+        // description. A second child starts during a cancelled restore.
+        let writer = slot.record.try_clone().unwrap();
+        assert!(claim(&at).is_err());
+        drop((slot, folders));
+        let restoring = claim(&at).unwrap();
+        let reader = restoring.record.try_clone().unwrap();
+        drop(restoring);
+        assert_eq!(put_back(&at).unwrap(), origin);
+        assert_eq!(fs::read(&origin).unwrap(), b"mine");
+        drop((writer, reader));
     }
 
     /// One restorer has an item at a time, and none ever takes what has its
