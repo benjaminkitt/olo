@@ -40297,6 +40297,108 @@ other: {} / {n}件
 Broken Link
 リンク切れ
 
+It points through links that lead round in a loop.
+リンク先が循環しています。
+
+It’s no longer there.
+このリンクはすでに存在しません。
+
+The item it points to can’t be reached.
+リンク先にアクセスできません。
+
+The item it points to is missing.
+リンク先が見つかりません。
+
+The item it points to is missing: {}.
+リンク先の {} が見つかりません。
+
+The item it points to, {}, can’t be reached.
+リンク先の {} にアクセスできません。
+
+The items they point to are missing or can’t be reached.
+リンク先が見つからないか、アクセスできません。
+
+The items they point to are missing.
+リンク先が見つかりません。
+
+The link it points to points to an item that’s missing.
+このリンクは別のリンクを指していますが、その先が見つかりません。
+
+The link it points to, {}, points to an item that’s missing.
+このリンクは別のリンク {} を指していますが、その先が見つかりません。
+
+You don’t have permission to open the item it points to, {}.
+リンク先の {} を開く権限がありません。
+
+You don’t have permission to open the item it points to.
+リンク先を開く権限がありません。
+
+You don’t have permission to open the items they point to.
+これらのリンク先を開く権限がありません。
+
+“{}” and {} other links can’t be opened.
+「{}」とほか {} 件のリンクを開けません。
+
+“{}” and “{}” can’t be opened.
+「{}」と「{}」を開けません。
+
+“{}” in {}
+「{}」（{} 内）
+
+This file can’t be read.
+このファイルを読み込めません。
+
+This file is empty.
+このファイルは空です。
+
+This file is no longer there.
+このファイルはすでに存在しません。
+
+This image file is damaged and can’t be opened.
+画像ファイルが破損しているため、開けません。
+
+This image is too big to show.
+画像が大きすぎて表示できません。
+
+This isn’t a file that can be shown.
+表示できるファイルではありません。
+
+This kind of image can’t be shown.
+この形式の画像は表示できません。
+
+You don’t have permission to open this file.
+このファイルを開く権限がありません。
+
+This drawing can’t be read.
+この図面を読み込めません。
+
+This drawing is damaged and can’t be opened.
+図面が破損しているため、開けません。
+
+This drawing is empty.
+この図面は空です。
+
+This drawing is too big to show.
+図面が大きすぎて表示できません。
+
+This font can’t be read.
+このフォントを読み込めません。
+
+This font is too big to show.
+フォントが大きすぎて表示できません。
+
+Tracker couldn’t be asked to show “{}”: {}
+Tracker に「{}」の表示を依頼できませんでした：{}
+
+Year
+年
+
+Genre
+ジャンル
+
+Format
+形式
+
 Downloading, {}
 ダウンロード中、{}
 

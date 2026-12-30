@@ -13430,6 +13430,40 @@ Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 
 Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
 {} of {n} items
 Broken Link
+It points through links that lead round in a loop.
+It’s no longer there.
+The item it points to can’t be reached.
+The item it points to is missing.
+The item it points to is missing: {}.
+The item it points to, {}, can’t be reached.
+The items they point to are missing or can’t be reached.
+The items they point to are missing.
+The link it points to points to an item that’s missing.
+The link it points to, {}, points to an item that’s missing.
+You don’t have permission to open the item it points to, {}.
+You don’t have permission to open the item it points to.
+You don’t have permission to open the items they point to.
+“{}” and {} other links can’t be opened.
+“{}” and “{}” can’t be opened.
+“{}” in {}
+This file can’t be read.
+This file is empty.
+This file is no longer there.
+This image file is damaged and can’t be opened.
+This image is too big to show.
+This isn’t a file that can be shown.
+This kind of image can’t be shown.
+You don’t have permission to open this file.
+This drawing can’t be read.
+This drawing is damaged and can’t be opened.
+This drawing is empty.
+This drawing is too big to show.
+This font can’t be read.
+This font is too big to show.
+Tracker couldn’t be asked to show “{}”: {}
+Year
+Genre
+Format
 Downloading, {}
 Executable
 File Archive

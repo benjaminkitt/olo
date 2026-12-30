@@ -40688,6 +40688,108 @@ other: {n} आइटम में से {}
 Broken Link
 टूटा हुआ लिंक
 
+It points through links that lead round in a loop.
+ये लिंक एक दूसरे पर वापस ले जाते हैं।
+
+It’s no longer there.
+यह लिंक अब मौजूद नहीं है।
+
+The item it points to can’t be reached.
+लिंक के लक्ष्य तक नहीं पहुँचा जा सकता।
+
+The item it points to is missing.
+लिंक का लक्ष्य नहीं मिला।
+
+The item it points to is missing: {}.
+लिंक का लक्ष्य {} नहीं मिला।
+
+The item it points to, {}, can’t be reached.
+लिंक के लक्ष्य {} तक नहीं पहुँचा जा सकता।
+
+The items they point to are missing or can’t be reached.
+लिंक के लक्ष्य नहीं मिले या उन तक नहीं पहुँचा जा सकता।
+
+The items they point to are missing.
+लिंक के लक्ष्य नहीं मिले।
+
+The link it points to points to an item that’s missing.
+यह लिंक एक और लिंक पर ले जाता है जिसका लक्ष्य नहीं मिला।
+
+The link it points to, {}, points to an item that’s missing.
+यह लिंक दूसरे लिंक {} पर ले जाता है जिसका लक्ष्य नहीं मिला।
+
+You don’t have permission to open the item it points to, {}.
+आपको लिंक का लक्ष्य {} खोलने की अनुमति नहीं है।
+
+You don’t have permission to open the item it points to.
+आपको लिंक का लक्ष्य खोलने की अनुमति नहीं है।
+
+You don’t have permission to open the items they point to.
+आपको इन लिंक के लक्ष्य खोलने की अनुमति नहीं है।
+
+“{}” and {} other links can’t be opened.
+“{}” और {} अन्य लिंक नहीं खोले जा सकते।
+
+“{}” and “{}” can’t be opened.
+“{}” और “{}” नहीं खोले जा सकते।
+
+“{}” in {}
+“{}” (फ़ोल्डर {})
+
+This file can’t be read.
+यह फ़ाइल पढ़ी नहीं जा सकती।
+
+This file is empty.
+यह फ़ाइल खाली है।
+
+This file is no longer there.
+यह फ़ाइल अब मौजूद नहीं है।
+
+This image file is damaged and can’t be opened.
+इस चित्र की फ़ाइल खराब है और खोली नहीं जा सकती।
+
+This image is too big to show.
+यह चित्र इतना बड़ा है कि इसे दिखाया नहीं जा सकता।
+
+This isn’t a file that can be shown.
+यह ऐसी फ़ाइल नहीं है जिसे दिखाया जा सके।
+
+This kind of image can’t be shown.
+इस तरह का चित्र नहीं दिखाया जा सकता।
+
+You don’t have permission to open this file.
+आपको यह फ़ाइल खोलने की अनुमति नहीं है.
+
+This drawing can’t be read.
+यह आरेख पढ़ा नहीं जा सकता।
+
+This drawing is damaged and can’t be opened.
+यह आरेख खराब है और खोला नहीं जा सकता।
+
+This drawing is empty.
+यह आरेख खाली है।
+
+This drawing is too big to show.
+यह आरेख इतना बड़ा है कि इसे दिखाया नहीं जा सकता।
+
+This font can’t be read.
+यह फ़ॉन्ट पढ़ा नहीं जा सकता।
+
+This font is too big to show.
+यह फ़ॉन्ट इतना बड़ा है कि इसे दिखाया नहीं जा सकता।
+
+Tracker couldn’t be asked to show “{}”: {}
+Tracker को “{}” दिखाने का अनुरोध नहीं भेजा जा सका: {}
+
+Year
+वर्ष
+
+Genre
+शैली
+
+Format
+फ़ॉर्मैट
+
 Downloading, {}
 डाउनलोड हो रहा है, {}
 

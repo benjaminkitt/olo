@@ -40688,6 +40688,108 @@ other: {} van {n} onderdelen
 Broken Link
 Verbroken koppeling
 
+It points through links that lead round in a loop.
+De koppelingen vormen een lus.
+
+It’s no longer there.
+De koppeling bestaat niet meer.
+
+The item it points to can’t be reached.
+Het doel van de koppeling is niet bereikbaar.
+
+The item it points to is missing.
+Het doel van de koppeling ontbreekt.
+
+The item it points to is missing: {}.
+Het doel van de koppeling ({}) ontbreekt.
+
+The item it points to, {}, can’t be reached.
+Het doel van de koppeling ({}) is niet bereikbaar.
+
+The items they point to are missing or can’t be reached.
+De doelen van de koppelingen ontbreken of zijn niet bereikbaar.
+
+The items they point to are missing.
+De doelen van de koppelingen ontbreken.
+
+The link it points to points to an item that’s missing.
+De koppeling verwijst naar een andere koppeling waarvan het doel ontbreekt.
+
+The link it points to, {}, points to an item that’s missing.
+De koppeling verwijst naar een andere koppeling ({}) waarvan het doel ontbreekt.
+
+You don’t have permission to open the item it points to, {}.
+U hebt geen toestemming om het doel van de koppeling ({}) te openen.
+
+You don’t have permission to open the item it points to.
+U hebt geen toestemming om het doel van de koppeling te openen.
+
+You don’t have permission to open the items they point to.
+U hebt geen toestemming om de doelen van de koppelingen te openen.
+
+“{}” and {} other links can’t be opened.
+‘{}’ en {} andere koppelingen kunnen niet worden geopend.
+
+“{}” and “{}” can’t be opened.
+‘{}’ en ‘{}’ kunnen niet worden geopend.
+
+“{}” in {}
+‘{}’ in {}
+
+This file can’t be read.
+Dit bestand kan niet worden gelezen.
+
+This file is empty.
+Dit bestand is leeg.
+
+This file is no longer there.
+Dit bestand bestaat niet meer.
+
+This image file is damaged and can’t be opened.
+Dit afbeeldingsbestand is beschadigd en kan niet worden geopend.
+
+This image is too big to show.
+De afbeelding is te groot om weer te geven.
+
+This isn’t a file that can be shown.
+Dit is geen bestand dat kan worden weergegeven.
+
+This kind of image can’t be shown.
+Dit type afbeelding kan niet worden weergegeven.
+
+You don’t have permission to open this file.
+U hebt geen toestemming om dit bestand te openen.
+
+This drawing can’t be read.
+Deze tekening kan niet worden gelezen.
+
+This drawing is damaged and can’t be opened.
+Deze tekening is beschadigd en kan niet worden geopend.
+
+This drawing is empty.
+Deze tekening is leeg.
+
+This drawing is too big to show.
+De tekening is te groot om weer te geven.
+
+This font can’t be read.
+Dit lettertype kan niet worden gelezen.
+
+This font is too big to show.
+Het lettertype is te groot om weer te geven.
+
+Tracker couldn’t be asked to show “{}”: {}
+Het verzoek aan Tracker om ‘{}’ te tonen is mislukt: {}
+
+Year
+Jaar
+
+Genre
+Genre
+
+Format
+Formaat
+
 Downloading, {}
 Wordt gedownload, {}
 

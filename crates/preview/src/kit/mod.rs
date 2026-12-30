@@ -1723,10 +1723,14 @@ impl View for PreviewView {
                     std::thread::spawn(move || {
                         if let Err(e) = olo_kit::tracker::open(&path) {
                             tracing::warn!("showing {} in Tracker: {e}", path.display());
+                            let mut reason = e.to_string();
+                            if e.kind() == std::io::ErrorKind::NotFound && reason == "Tracker isn’t installed" {
+                                reason = olo_kit::tr!("{} isn’t installed", "Tracker");
+                            }
                             let _ = olo_kit::widgets::open_app_alert(
                                 "Show in Tracker",
                                 "warning",
-                                &olo_kit::tr!("Tracker couldn’t be asked to show “{}”: {}", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e),
+                                &olo_kit::tr!("Tracker couldn’t be asked to show “{}”: {}", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), reason),
                                 &["OK"],
                                 |_| {},
                             );
@@ -2733,7 +2737,9 @@ fn paint_transport(g: &mut Painter, x: Pixels, right: Pixels, y: Pixels, t: &dyn
     let p = theme::palette();
     let dim = style::disabled_text(&p);
     if let Some(e) = t.error() {
-        let at = style::label(g, x, y, Align::Left, e.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), dim);
+        let e = olo_kit::words::of_said(&e);
+        let ink = style::failure_ink(&p, p.panel_background);
+        let at = style::label_fit(g, x, y, Align::Left, e.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, right - x);
         agent::record(g, agent::Node::label(e, at));
         return TransportAt::default();
     }
@@ -3146,8 +3152,14 @@ impl PreviewView {
             y += px(m::LABEL_ROW);
         }
         for (k, val) in facts {
-            let text = format!("{k}: {val}");
-            let at = style::label_fit(g, x, y, Align::Left, text.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), dim, w);
+            let name = match k.as_str() {
+                "Year" => olo_kit::words::tr("Year"),
+                "Genre" => olo_kit::words::tr("Genre"),
+                "Format" => olo_kit::words::tr("Format"),
+                _ => k.as_str(),
+            };
+            let text = olo_kit::tr!("{}: {}", name, val);
+            let at = style::label_fit(g, x, y, Align::Left, text.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, w);
             agent::record(g, agent::Node::label(text, at));
             y += px(m::LABEL_ROW);
         }

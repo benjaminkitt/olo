@@ -40297,6 +40297,108 @@ other: {} / {n} 項
 Broken Link
 失效連結
 
+It points through links that lead round in a loop.
+這些連結互相指向，形成迴圈。
+
+It’s no longer there.
+此連結已不存在。
+
+The item it points to can’t be reached.
+無法存取連結目標。
+
+The item it points to is missing.
+找不到連結目標。
+
+The item it points to is missing: {}.
+找不到連結指向的{}。
+
+The item it points to, {}, can’t be reached.
+無法存取連結指向的{}。
+
+The items they point to are missing or can’t be reached.
+找不到連結目標或無法存取。
+
+The items they point to are missing.
+找不到這些連結的目標。
+
+The link it points to points to an item that’s missing.
+此連結指向另一個連結，但找不到後者的目標。
+
+The link it points to, {}, points to an item that’s missing.
+此連結指向另一個連結{}，但找不到後者的目標。
+
+You don’t have permission to open the item it points to, {}.
+您沒有權限開啟連結指向的{}。
+
+You don’t have permission to open the item it points to.
+您沒有權限開啟連結目標。
+
+You don’t have permission to open the items they point to.
+您沒有權限開啟這些連結的目標。
+
+“{}” and {} other links can’t be opened.
+無法開啟「{}」和另外 {} 個連結。
+
+“{}” and “{}” can’t be opened.
+無法開啟「{}」和「{}」。
+
+“{}” in {}
+「{}」（位於 {}）
+
+This file can’t be read.
+無法讀取此檔案。
+
+This file is empty.
+此檔案是空的。
+
+This file is no longer there.
+此檔案已不存在。
+
+This image file is damaged and can’t be opened.
+影像檔已損壞，無法開啟。
+
+This image is too big to show.
+影像太大，無法顯示。
+
+This isn’t a file that can be shown.
+此項目不是可顯示的檔案。
+
+This kind of image can’t be shown.
+無法顯示此類型的影像。
+
+You don’t have permission to open this file.
+您沒有權限開啟此檔案。
+
+This drawing can’t be read.
+無法讀取此繪圖。
+
+This drawing is damaged and can’t be opened.
+繪圖已損壞，無法開啟。
+
+This drawing is empty.
+此繪圖是空的。
+
+This drawing is too big to show.
+繪圖太大，無法顯示。
+
+This font can’t be read.
+無法讀取此字型。
+
+This font is too big to show.
+字型太大，無法顯示。
+
+Tracker couldn’t be asked to show “{}”: {}
+無法要求 Tracker 顯示「{}」：{}
+
+Year
+年份
+
+Genre
+曲風
+
+Format
+格式
+
 Downloading, {}
 正在下載，{}
 

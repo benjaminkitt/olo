@@ -40688,6 +40688,108 @@ other: {} di {n} elementi
 Broken Link
 Collegamento interrotto
 
+It points through links that lead round in a loop.
+I collegamenti formano un ciclo.
+
+It’s no longer there.
+Il collegamento non esiste più.
+
+The item it points to can’t be reached.
+La destinazione del collegamento non è raggiungibile.
+
+The item it points to is missing.
+La destinazione del collegamento non esiste.
+
+The item it points to is missing: {}.
+La destinazione del collegamento ({}) non esiste.
+
+The item it points to, {}, can’t be reached.
+La destinazione del collegamento ({}) non è raggiungibile.
+
+The items they point to are missing or can’t be reached.
+Le destinazioni dei collegamenti non esistono o non sono raggiungibili.
+
+The items they point to are missing.
+Le destinazioni dei collegamenti non esistono.
+
+The link it points to points to an item that’s missing.
+Il collegamento rimanda a un altro collegamento la cui destinazione non esiste.
+
+The link it points to, {}, points to an item that’s missing.
+Il collegamento rimanda a un altro collegamento ({}) la cui destinazione non esiste.
+
+You don’t have permission to open the item it points to, {}.
+Non hai il permesso di aprire la destinazione del collegamento ({}).
+
+You don’t have permission to open the item it points to.
+Non hai il permesso di aprire la destinazione del collegamento.
+
+You don’t have permission to open the items they point to.
+Non hai il permesso di aprire le destinazioni dei collegamenti.
+
+“{}” and {} other links can’t be opened.
+Impossibile aprire “{}” e altri {} collegamenti.
+
+“{}” and “{}” can’t be opened.
+Impossibile aprire “{}” e “{}”.
+
+“{}” in {}
+“{}” in {}
+
+This file can’t be read.
+Impossibile leggere questo file.
+
+This file is empty.
+Questo file è vuoto.
+
+This file is no longer there.
+Questo file non esiste più.
+
+This image file is damaged and can’t be opened.
+Il file dell’immagine è danneggiato e non può essere aperto.
+
+This image is too big to show.
+L’immagine è troppo grande per essere visualizzata.
+
+This isn’t a file that can be shown.
+Questo elemento non è un file che si può visualizzare.
+
+This kind of image can’t be shown.
+Impossibile visualizzare questo tipo di immagine.
+
+You don’t have permission to open this file.
+Non hai il permesso di aprire questo file.
+
+This drawing can’t be read.
+Impossibile leggere questo disegno.
+
+This drawing is damaged and can’t be opened.
+Questo disegno è danneggiato e non può essere aperto.
+
+This drawing is empty.
+Questo disegno è vuoto.
+
+This drawing is too big to show.
+Il disegno è troppo grande per essere visualizzato.
+
+This font can’t be read.
+Impossibile leggere questo carattere.
+
+This font is too big to show.
+Il carattere è troppo grande per essere visualizzato.
+
+Tracker couldn’t be asked to show “{}”: {}
+Impossibile chiedere a Tracker di mostrare “{}”: {}
+
+Year
+Anno
+
+Genre
+Genere
+
+Format
+Formato
+
 Downloading, {}
 Download in corso, {}
 

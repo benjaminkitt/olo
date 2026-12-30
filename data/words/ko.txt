@@ -40297,6 +40297,108 @@ other: 항목 {n}개 중 {}개
 Broken Link
 끊어진 링크
 
+It points through links that lead round in a loop.
+링크가 서로를 가리키며 순환합니다.
+
+It’s no longer there.
+이 링크는 더 이상 존재하지 않습니다.
+
+The item it points to can’t be reached.
+링크 대상에 접근할 수 없습니다.
+
+The item it points to is missing.
+링크 대상을 찾을 수 없습니다.
+
+The item it points to is missing: {}.
+링크 대상 {}을(를) 찾을 수 없습니다.
+
+The item it points to, {}, can’t be reached.
+링크 대상 {}에 접근할 수 없습니다.
+
+The items they point to are missing or can’t be reached.
+링크 대상을 찾을 수 없거나 접근할 수 없습니다.
+
+The items they point to are missing.
+링크 대상을 찾을 수 없습니다.
+
+The link it points to points to an item that’s missing.
+다른 링크를 가리키지만 그 링크의 대상을 찾을 수 없습니다.
+
+The link it points to, {}, points to an item that’s missing.
+다른 링크 {}을(를) 가리키지만 그 링크의 대상을 찾을 수 없습니다.
+
+You don’t have permission to open the item it points to, {}.
+링크 대상 {}을(를) 열 권한이 없습니다.
+
+You don’t have permission to open the item it points to.
+링크 대상을 열 권한이 없습니다.
+
+You don’t have permission to open the items they point to.
+이 링크들이 가리키는 항목을 열 권한이 없습니다.
+
+“{}” and {} other links can’t be opened.
+‘{}’ 외 링크 {}개를 열 수 없습니다.
+
+“{}” and “{}” can’t be opened.
+‘{}’ 및 ‘{}’을(를) 열 수 없습니다.
+
+“{}” in {}
+‘{}’ ({} 안에 있음)
+
+This file can’t be read.
+이 파일을 읽을 수 없습니다.
+
+This file is empty.
+이 파일은 비어 있습니다.
+
+This file is no longer there.
+이 파일은 더 이상 존재하지 않습니다.
+
+This image file is damaged and can’t be opened.
+이미지 파일이 손상되어 열 수 없습니다.
+
+This image is too big to show.
+이미지가 너무 커서 표시할 수 없습니다.
+
+This isn’t a file that can be shown.
+표시할 수 있는 파일이 아닙니다.
+
+This kind of image can’t be shown.
+이 형식의 이미지는 표시할 수 없습니다.
+
+You don’t have permission to open this file.
+이 파일을 열 권한이 없습니다.
+
+This drawing can’t be read.
+이 그림을 읽을 수 없습니다.
+
+This drawing is damaged and can’t be opened.
+그림이 손상되어 열 수 없습니다.
+
+This drawing is empty.
+이 그림은 비어 있습니다.
+
+This drawing is too big to show.
+그림이 너무 커서 표시할 수 없습니다.
+
+This font can’t be read.
+이 글꼴을 읽을 수 없습니다.
+
+This font is too big to show.
+글꼴이 너무 커서 표시할 수 없습니다.
+
+Tracker couldn’t be asked to show “{}”: {}
+Tracker에 ‘{}’ 표시를 요청하지 못했습니다: {}
+
+Year
+연도
+
+Genre
+장르
+
+Format
+형식
+
 Downloading, {}
 다운로드 중, {}
 

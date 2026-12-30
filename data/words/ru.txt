@@ -41470,6 +41470,108 @@ other: {} из {n} элементов
 Broken Link
 Нерабочая ссылка
 
+It points through links that lead round in a loop.
+Ссылки образуют замкнутый круг.
+
+It’s no longer there.
+Этой ссылки больше нет.
+
+The item it points to can’t be reached.
+Объект, на который ведёт ссылка, недоступен.
+
+The item it points to is missing.
+Объект, на который ведёт ссылка, не найден.
+
+The item it points to is missing: {}.
+Не найден объект, на который ведёт ссылка ({}).
+
+The item it points to, {}, can’t be reached.
+Объект, на который ведёт ссылка ({}), недоступен.
+
+The items they point to are missing or can’t be reached.
+Объекты, на которые ведут ссылки, не найдены или недоступны.
+
+The items they point to are missing.
+Объекты, на которые ведут ссылки, не найдены.
+
+The link it points to points to an item that’s missing.
+Эта ссылка ведёт на другую ссылку, а та указывает на отсутствующий объект.
+
+The link it points to, {}, points to an item that’s missing.
+Эта ссылка ведёт на другую ссылку ({}), а та указывает на отсутствующий объект.
+
+You don’t have permission to open the item it points to, {}.
+У вас нет прав на открытие объекта, на который ведёт ссылка ({}).
+
+You don’t have permission to open the item it points to.
+У вас нет прав на открытие объекта, на который ведёт ссылка.
+
+You don’t have permission to open the items they point to.
+У вас нет прав на открытие объектов, на которые ведут ссылки.
+
+“{}” and {} other links can’t be opened.
+Не удаётся открыть «{}» и другие ссылки (ещё {}).
+
+“{}” and “{}” can’t be opened.
+Не удаётся открыть «{}» и «{}».
+
+“{}” in {}
+«{}» в {}
+
+This file can’t be read.
+Не удаётся прочитать этот файл.
+
+This file is empty.
+Этот файл пуст.
+
+This file is no longer there.
+Этого файла больше нет.
+
+This image file is damaged and can’t be opened.
+Файл изображения повреждён, его не удаётся открыть.
+
+This image is too big to show.
+Изображение слишком большое для просмотра.
+
+This isn’t a file that can be shown.
+Этот объект нельзя показать как файл.
+
+This kind of image can’t be shown.
+Не удаётся показать изображение этого типа.
+
+You don’t have permission to open this file.
+У вас нет прав на открытие этого файла.
+
+This drawing can’t be read.
+Не удаётся прочитать этот рисунок.
+
+This drawing is damaged and can’t be opened.
+Рисунок повреждён, его не удаётся открыть.
+
+This drawing is empty.
+Этот рисунок пуст.
+
+This drawing is too big to show.
+Рисунок слишком большой для просмотра.
+
+This font can’t be read.
+Не удаётся прочитать этот шрифт.
+
+This font is too big to show.
+Шрифт слишком большой для просмотра.
+
+Tracker couldn’t be asked to show “{}”: {}
+Не удалось отправить в Tracker запрос на показ «{}»: {}
+
+Year
+Год
+
+Genre
+Жанр
+
+Format
+Формат
+
 Downloading, {}
 Скачивается, {}
 
