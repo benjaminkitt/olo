@@ -339,7 +339,8 @@ impl View for PinTime {
             let age = olo_kit::ago::ago_ms(at.max(0) as u64, crate::board::said_of_age);
             let mut parts = foot.parts.clone();
             parts.push(if foot.changed { olo_kit::tr!("changed {}", age) } else { age });
-            return StringView::new(foot_line(&parts, foot.width, foot.size)).size(foot.size).dim(true).cut(true).right(foot.right).height(m::LABEL_ROW).into_element();
+            let words = StringView::new(foot_line(&parts, foot.width, foot.size)).size(foot.size).dim(true).cut(true).right(foot.right).height(m::LABEL_ROW);
+            return if foot.right { words.beside(style::PLAIN_SIZE) } else { words }.into_element();
         }
         let words = olo_kit::ago::ago_ms(at.max(0) as u64, move |age| age_words(at, age, h24));
         let now = olo_kit::when::now();

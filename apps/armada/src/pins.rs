@@ -7272,8 +7272,18 @@ mod tests {
         let (asked, _) = pins_host(&sock, Vec::new(), 0);
         let conn = conn_to(&sock);
         let text = |t: &str| serde_json::json!({ "type": "text", "text": t });
-        let mut pins = vec![pin("plan", "Plan", false, text("In no band"), Value::Null, 1), pin("standup", "Standup", false, text("This week's"), Value::Null, 2), pin("burn", "Burn-down", false, text("A report"), Value::Null, 3), pin("old", "Old", false, text("Done long ago"), Value::Null, 4)];
-        pins[0].thread = Some(PinThread { comments: vec![PinThreadEntry { id: 1, by: "b-x".into(), agent: true, deleted: false }, PinThreadEntry { id: 2, by: "zoe".into(), agent: false, deleted: false }], resolved: None, seen: Default::default() });
+        let mut pins = vec![
+            pin("plan", "Plan", false, text("In no band"), Value::Null, 1),
+            pin("standup", "Standup", false, text("This week's"), Value::Null, 2),
+            pin("burn", "Burn-down", false, text("A report"), Value::Null, 3),
+            pin("old", "Old", false, text("Done long ago"), Value::Null, 4),
+        ];
+        pins[0].thread = Some(PinThread {
+            comments: vec![PinThreadEntry { id: 1, by: "b-x".into(), agent: true, deleted: false }, PinThreadEntry { id: 2, by: "zoe".into(), agent: false, deleted: false }],
+            resolved: None,
+            seen: Default::default(),
+        });
+        pins[2].thread = Some(PinThread { comments: vec![PinThreadEntry { id: 3, by: "zoe".into(), agent: false, deleted: false }], ..Default::default() });
         (pins[1].band, pins[2].band, pins[3].band) = (Some("This Week".into()), Some("Reports".into()), Some("This Week".into()));
         pins[3].resolved = Some(PinResolved { by: "zoe".into(), at: 1_000 });
         let bands = vec![PinBand { name: "This Week".into(), folded: false, folded_by: Default::default() }, PinBand { name: "Reports".into(), folded: false, folded_by: Default::default() }];
@@ -7313,6 +7323,39 @@ mod tests {
         until_nodes(&window, "Standup open", |nodes| says(nodes, "This week's"));
         assert_eq!(ask(&window, |app, _| app.pins_changed()), 1, "a pin nobody has seen lost its dot");
         assert_eq!(expands(), Some(false), "only a resolved pin is folded");
+        press("Reports");
+        until_nodes(&window, "Reports open", |nodes| !named(nodes, "Group", "Burn-down").is_empty());
+        press("Resolved");
+        until_nodes(&window, "Resolved open", |nodes| !named(nodes, "Group", "Old").is_empty());
+        ask(&window, |app, cx| app.command("pins.fold-all", cx));
+        ask(&window, |_, cx| cx.set_headless_scale(2.0));
+        olo_kit::lint::until_drawn(&window, "the folded pins at 2×", |_, cx| cx.scale_factor() == 2.0);
+        let nodes = until_nodes(&window, "the folded pins", |nodes| {
+            ["Old", "Standup", "Burn-down", "Plan"].iter().all(|name| named(nodes, "DisclosureTriangle", name).first().is_some_and(|n| n.checked == Some(false)))
+        });
+        let band = named(&nodes, "DisclosureTriangle", "Resolved")[0];
+        assert!(named(&nodes, "Group", "Old")[0].y - (band.y + band.height) >= m::TIGHT);
+        // The resolver, age and comment count all sit on the title's baseline.
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
+        let align = ["Old", "Standup", "Burn-down", "Plan"].map(|name| {
+            let row = named(&nodes, "Group", name)[0];
+            let on_row = || lines.iter().filter(|t| t.baseline > row.y && t.baseline < row.y + row.height && t.left >= row.x && t.left < row.x + row.width);
+            let title = on_row().find(|t| t.label == name).unwrap_or_else(|| panic!("missing {name}"));
+            let detail = on_row().find(|t| t.left > row.x + row.width / 2.0).unwrap_or_else(|| panic!("missing the detail beside {name}"));
+            ((title.baseline - detail.baseline) * 2.0).round() as i32
+        });
+        assert_eq!(align, [0; 4], "title offsets for the resolver, age, read and unread comment counts");
+        // At 1.25× the heading shortened “1 pin” to “1 p…” even with space beside it.
+        ask(&window, |_, cx| {
+            cx.resize_window(olo_kit::size(px(407.0), px(753.0)));
+            cx.set_headless_scale(1.25);
+        });
+        olo_kit::lint::until_drawn(&window, "the narrow board at 1.25×", |_, cx| cx.scale_factor() == 1.25 && !cx.resize_pending());
+        let nodes = olo_kit::lint::nodes(&window);
+        let band = named(&nodes, "DisclosureTriangle", "Resolved")[0];
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
+        let heading: Vec<_> = lines.iter().filter(|t| t.baseline > band.y && t.baseline < band.y + band.height).map(|t| t.label.as_str()).collect();
+        assert!(heading.contains(&"1 pin"), "the Resolved heading shows {heading:?}");
         window.close();
     }
 
@@ -7482,7 +7525,16 @@ mod tests {
         };
         assert_eq!(sent(), ("plan".to_owned(), PinCommentAsk::Add { text: "Ship it on Friday?".into() }));
         let nodes = until_nodes(&window, "the thread", |nodes| !named(nodes, "Label", "Ship it on Friday?").is_empty());
-        let said = named(&nodes, "Label", "Ship it on Friday?")[0].value.clone().unwrap_or_default();
+        let words = named(&nodes, "Label", "Ship it on Friday?")[0];
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
+        let author = lines.iter().find(|t| t.label == "zoe" && (t.left - words.x).abs() < 1.0 && t.baseline < words.y).expect("the author above the comment");
+        let gap = words.y - author.baseline;
+        assert!(gap >= m::TIGHT - 0.5, "only {gap} points between the author and the comment");
+        let menu = named(&nodes, "Button", "Comment Menu").into_iter().find(|n| n.y < author.baseline && n.y + n.height > author.baseline).expect("the comment menu beside the time");
+        let time = lines.iter().filter(|t| t.baseline == author.baseline && t.left > author.left).max_by(|a, b| a.left.total_cmp(&b.left)).expect("the time");
+        let (beside, below) = (menu.x - time.rect.right(), words.y - (menu.y + menu.height));
+        assert!(beside >= m::TIGHT - 0.5 && below >= m::TIGHT - 0.5, "the menu leaves {beside} points beside the time and {below} above the comment");
+        let said = words.value.clone().unwrap_or_default();
         assert!(said.starts_with("zoe, person, ") && said.contains("Kept for b-y until it runs again") && said.contains("Delivered to b-x and lead"), "{said}");
         // (The reasons are the daemon's codes: the first build showed them as they are.)
         let said = named(&nodes, "Label", "Or on Monday?")[0].value.clone().unwrap_or_default();
