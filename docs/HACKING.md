@@ -7957,6 +7957,22 @@ it.
   needs a GPU). A texture nothing shows any more, and the whole atlas as
   the program ends, is given back once the GPU is done with the last
   frame drawn from it.
+- On Linux with GLES, the display thread owns the EGL context,
+  pipelines and textures. App loopers share the tile allocator
+  and queue pixels for upload. Once a frame takes that batch,
+  replacements go into the next frame, even if they use the same
+  tile. Use the same `--cfg=gles` setting for the Kit and Blade.
+  The Wayland renderer needs OpenGL ES 3.2 and shader storage.
+  It reports offscreen readback as unsupported. On x86_64 Linux,
+  check the first tile and its replacement with software EGL.
+
+  ```sh
+  EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 \
+    jato dev test -p olo-interface --lib \
+    --config 'target.x86_64-unknown-linux-gnu.rustflags=["--cfg=gles"]' \
+    a_gles_frame_keeps_its_ink -- --ignored
+  ```
+
 - A closed window lets go of its callbacks (and the views they hold) as
   it drops, not once the platform's tidying task runs: a view that
   answers something as it's released (a portal dialog canceled) does

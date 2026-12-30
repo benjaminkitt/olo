@@ -479,10 +479,14 @@ and carries its licence:
   switch can invalidate a Vulkan swapchain without changing the window
   size. The local patch reports acquire and present outcomes separately,
   retires the old chain even if replacement fails, and locks the queue
-  during the idle wait. Metal and GLES report no Vulkan swapchain status
-  and fall back to sRGB for HDR10 requests. The Interface Kit retries a
-  missed repaint and waits for new damage after a successful suboptimal
-  frame. Check with `jato dev test -p olo-interface --lib
+  during the idle wait. On Linux, the GLES backend uses the window’s
+  Wayland display and owns the EGL wrapper until the native surface
+  is gone. A failed bind or swap can report a lost surface. The Kit
+  keeps the old window until its replacement can draw. An unsupported
+  P3 or HDR10 request uses the sRGB pixels without converting them a
+  second time. Metal also falls back to sRGB for HDR10.
+  The Interface Kit retries a missed repaint and waits for new
+  damage after a successful suboptimal frame. Check with `jato dev test -p olo-interface --lib
   recovery::tests` and a fullscreen transition with a static window.
   Drop this patch when upstream reports those outcomes and handles
   failed replacement and teardown safely.
