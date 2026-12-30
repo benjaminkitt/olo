@@ -9754,8 +9754,8 @@ more came than the {} bytes the item lists
 couldn’t read its attachment “{}”: {}
 첨부 항목 “{}”을(를) 읽을 수 없습니다: {}
 
-last words in its terminal
-터미널에 남긴 마지막 말
+latest words in its terminal
+터미널의 최근 메시지
 
 new
 새 메시지
@@ -14299,8 +14299,8 @@ One an hour for:
 One differs from the next by
 인접한 두 값의 차이
 
-One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-{} 폴더에 파일 하나가 아직 남아 있을 수 있습니다. 에이전트 ▸ 붙여넣은 파일 제거…로 제거할 수 있습니다.
+One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+{} 폴더에 파일 하나가 남아 있을 수 있습니다. 해당 에이전트에서 ‘{}’ 항목을 선택하면 Armada가 그 폴더에 붙여넣은 파일을 모두 제거할지 묻습니다.
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 같은 앱에서 제목과 내용이 같으면 표시 중이거나 읽지 않은 알림을 교체합니다.
@@ -20959,8 +20959,8 @@ There’s no fingerprint sensor, or fprintd isn’t running.
 There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.
 이 컴퓨터에 아직 {} 폴더가 없습니다. 상위 폴더와 함께 만들어지고, 프로젝트는 그곳에서 작업합니다.
 
-There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
-이 호스트에 {} 폴더가 없고, 호스트의 Olo Agent Armada가 이 앱보다 오래되어 폴더를 만들 수 없습니다. 그곳에서 폴더를 만들거나 호스트를 업데이트하세요(Armada ▸ 이 호스트 다시 설정…).
+Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.
+이 호스트에서 {} 폴더를 찾을 수 없습니다. 호스트의 Armada 버전이 오래되어 이 폴더를 만들 수 없습니다. 호스트에서 폴더를 만들거나 ‘{}’ 항목을 선택해 Armada를 업데이트하세요.
 
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 {1}에 아직 {0} 폴더가 없습니다. 상위 폴더와 함께 만들어지고, 프로젝트는 그곳에서 작업합니다.
@@ -22957,8 +22957,8 @@ Upload at most:
 Upload failed. {}
 업로드에 실패했습니다. {}
 
-Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-업로드를 중지했지만 {}가 {} 폴더에 남아 제거하지 못했습니다. 에이전트 ▸ 붙여넣은 파일 제거…로 제거할 수 있습니다.
+Upload stopped. {} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+업로드를 중지했습니다. {1} 폴더에 {0}가 남아 있을 수 있습니다. 해당 에이전트에서 ‘{2}’ 항목을 선택하면 Armada가 그 폴더에 붙여넣은 파일을 모두 제거할지 묻습니다.
 
 Upload stopped.
 업로드를 중지했습니다.
@@ -40663,8 +40663,8 @@ It couldn’t be disconnected.
 {} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
 {} 파일이 {} 폴더에 아직 남아 있을 수 있습니다. 그 폴더에 붙여넣은 파일을 모두 제거하려면 {} 에이전트를 열고 {} 항목을 선택하세요.
 
-{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
-{}가 {} 폴더에 아직 남아 있을 수 있습니다. 에이전트 ▸ 붙여넣은 파일 제거…로 제거할 수 있습니다.
+{} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+{1} 폴더에 {0}가 남아 있을 수 있습니다. 해당 에이전트에서 ‘{2}’ 항목을 선택하면 Armada가 그 폴더에 붙여넣은 파일을 모두 제거할지 묻습니다.
 
 {} is using this computer
 {}에서 이 컴퓨터를 사용하는 중입니다

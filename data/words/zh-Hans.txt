@@ -9754,8 +9754,8 @@ more came than the {} bytes the item lists
 couldn’t read its attachment “{}”: {}
 无法读取其附件“{}”：{}
 
-last words in its terminal
-它在终端里的最后几句话
+latest words in its terminal
+终端里最近说的话
 
 new
 新
@@ -14299,8 +14299,8 @@ One an hour for:
 One differs from the next by
 相邻两项之差
 
-One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-{} 的文件夹中可能还留有一个文件：用智能体 ▸ 移除粘贴的文件… 移除它。
+One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+{} 的文件夹中可能还留有一个文件。如果为该智能体选择“{}”，Armada 会询问是否移除粘贴到该文件夹的所有文件。
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 同一应用发来标题和正文均相同的通知时，会替换仍在显示或尚未读过的旧通知。
@@ -20959,8 +20959,8 @@ There’s no fingerprint sensor, or fprintd isn’t running.
 There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.
 这台电脑上还没有文件夹 {}。它会连同上级文件夹一起创建，项目将在那里工作。
 
-There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
-此主机上没有文件夹 {}，且其 Olo Agent Armada 比本应用旧，无法创建文件夹。请在主机上创建该文件夹，或更新主机（Armada ▸ 重新设置此主机…）。
+Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.
+Armada 在此主机上找不到文件夹 {}。主机上的 Armada 版本过旧，无法创建该文件夹。请在主机上创建文件夹，或选择“{}”更新 Armada。
 
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 {1} 上还没有文件夹 {0}。它会连同上级文件夹一起创建，项目将在那里工作。
@@ -22957,8 +22957,8 @@ Upload at most:
 Upload failed. {}
 上传失败。{}
 
-Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-上传已停止，但 {}已在 {} 的文件夹中，无法移除：用智能体 ▸ 移除粘贴的文件… 移除它们。
+Upload stopped. {} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+上传已停止。{1} 的文件夹中可能还留有 {0}。如果为该智能体选择“{2}”，Armada 会询问是否移除粘贴到该文件夹的所有文件。
 
 Upload stopped.
 上传已停止。
@@ -40663,8 +40663,8 @@ It couldn’t be disconnected.
 {} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
 {}可能还留在 {} 的文件夹中。若要移除粘贴到那里的所有文件，请打开 {}，然后选择 {}。
 
-{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
-{}可能还留在 {} 的文件夹中：用智能体 ▸ 移除粘贴的文件… 移除它们。
+{} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+{1} 的文件夹中可能还留有 {0}。如果为该智能体选择“{2}”，Armada 会询问是否移除粘贴到该文件夹的所有文件。
 
 {} is using this computer
 {} 正在使用这台电脑

@@ -9754,8 +9754,8 @@ more came than the {} bytes the item lists
 couldn’t read its attachment “{}”: {}
 無法讀取其附件「{}」：{}
 
-last words in its terminal
-它在終端機裡的最後幾句話
+latest words in its terminal
+終端機中最近說的話
 
 new
 新
@@ -14299,8 +14299,8 @@ One an hour for:
 One differs from the next by
 相鄰兩項之差
 
-One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-{} 的資料夾中可能還留有一個檔案：用代理程式 ▸ 移除貼上的檔案… 移除它。
+One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+{} 的資料夾中可能還留有一個檔案。如果為該代理程式選擇「{}」，Armada 會詢問是否移除貼到該資料夾的所有檔案。
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 同一應用程式發來標題和正文均相同的通知時，會替換仍在顯示或尚未讀過的舊通知。
@@ -20959,8 +20959,8 @@ There’s no fingerprint sensor, or fprintd isn’t running.
 There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.
 這台電腦上還沒有資料夾 {}。它會連同上層資料夾一起建立，專案將在那裡工作。
 
-There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
-此主機上沒有資料夾 {}，且其 Olo Agent Armada 比本應用程式舊，無法建立資料夾。請在主機上建立該資料夾，或更新主機（Armada ▸ 重新設定此主機…）。
+Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.
+Armada 在此主機上找不到資料夾 {}。主機上的 Armada 版本過舊，無法建立該資料夾。請在主機上建立資料夾，或選擇「{}」更新 Armada。
 
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 {1} 上還沒有資料夾 {0}。它會連同上層資料夾一起建立，專案將在那裡工作。
@@ -22957,8 +22957,8 @@ Upload at most:
 Upload failed. {}
 上傳失敗。{}
 
-Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-上傳已停止，但 {}已在 {} 的資料夾中，無法移除：用代理程式 ▸ 移除貼上的檔案… 移除它們。
+Upload stopped. {} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+上傳已停止。{1} 的資料夾中可能還留有 {0}。如果為該代理程式選擇「{2}」，Armada 會詢問是否移除貼到該資料夾的所有檔案。
 
 Upload stopped.
 上傳已停止。
@@ -40663,8 +40663,8 @@ It couldn’t be disconnected.
 {} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
 {}可能還留在 {} 的資料夾中。若要移除貼上到那裡的所有檔案，請開啟 {}，然後選擇 {}。
 
-{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
-{}可能還留在 {} 的資料夾中：用代理程式 ▸ 移除貼上的檔案… 移除它們。
+{} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+{1} 的資料夾中可能還留有 {0}。如果為該代理程式選擇「{2}」，Armada 會詢問是否移除貼到該資料夾的所有檔案。
 
 {} is using this computer
 {} 正在使用這台電腦

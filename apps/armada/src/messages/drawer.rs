@@ -637,7 +637,7 @@ pub(super) fn nothing_yet(handle: &str) -> String {
 /// What the sender of a message is.
 pub(super) fn role_of(message: &ThreadMessage) -> &'static str {
     if message.last_words {
-        olo_kit::words::tr("last words in its terminal")
+        olo_kit::words::tr("latest words in its terminal")
     } else if message.from.is_person() {
         olo_kit::words::tr_keyed("Comment Role Person", "person")
     } else {

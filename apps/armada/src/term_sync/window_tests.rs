@@ -2272,7 +2272,9 @@ mod clipboard {
                 let target = Target { host, tree_id: tree.into(), handle: "a".into(), agent_id: None, pty_id: Some("a".into()), into: Dest::Terminal };
                 let mut result = Uploaded::default();
                 result.stopped = stopped;
-                if !stopped {
+                if stopped {
+                    result.left = paths;
+                } else {
                     result.paths = paths;
                 }
                 if partial {
@@ -2309,7 +2311,9 @@ mod clipboard {
         let (partial, error) = done(true, false).unwrap();
         assert!(error && partial.starts_with("second.png.") && partial.contains("/a/picture.png"));
         assert_eq!(stay(), Some(crate::FAILED_FOR));
-        assert!(matches!(done(false, true), Some((_, false))));
+        let (stopped, error) = done(false, true).unwrap();
+        let menu = olo_kit::words::menu_path(&["Agent", "Remove Pasted Files…"]);
+        assert!(!error && stopped.contains(&menu), "{stopped}");
         assert_eq!(stay(), Some(crate::SAID_FOR));
         assert_eq!(host.attaches(2), 2);
         host.snapshot(1, "b", "other", 1);

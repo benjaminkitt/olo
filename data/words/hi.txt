@@ -9818,8 +9818,8 @@ more came than the {} bytes the item lists
 couldn’t read its attachment “{}”: {}
 उसका अटैचमेंट “{}” पढ़ा नहीं जा सका: {}
 
-last words in its terminal
-अपने टर्मिनल में आख़िरी शब्द
+latest words in its terminal
+टर्मिनल में इसकी सबसे हाल की बात
 
 new
 नया
@@ -14395,8 +14395,8 @@ One an hour for:
 One differs from the next by
 अगले से अंतर
 
-One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-एक फ़ाइल शायद अब भी {} के फ़ोल्डर में है: एजेंट ▸ चिपकाई गई फ़ाइलें हटाएँ… उसे हटाता है।
+One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+{} के फ़ोल्डर में शायद अब भी एक फ़ाइल है। उस एजेंट के लिए “{}” चुनने पर Armada पूछता है कि क्या आप वहाँ चिपकाई गई सभी फ़ाइलें हटाना चाहते हैं।
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 उसी ऐप की समान शीर्षक और टेक्स्ट वाली सूचना, पुरानी सूचना की जगह लेगी अगर वह अभी दिख रही है या अपठित है।
@@ -21078,8 +21078,8 @@ There’s no fingerprint sensor, or fprintd isn’t running.
 There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.
 इस कंप्यूटर पर अभी {} फ़ोल्डर नहीं है। इसे ऊपर के फ़ोल्डरों सहित बनाया जाएगा, और प्रोजेक्ट वहीं काम करेगा।
 
-There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
-इस होस्ट पर {} फ़ोल्डर नहीं है, और उसका Olo Agent Armada इस ऐप से पुराना है: वह फ़ोल्डर नहीं बना सकता। वहाँ फ़ोल्डर बनाएँ, या होस्ट अपडेट करें (Armada ▸ इस होस्ट को फिर से सेट अप करें…)।
+Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.
+Armada को इस होस्ट पर {} फ़ोल्डर नहीं मिला। होस्ट पर Armada का पुराना संस्करण इसे नहीं बना सकता। होस्ट पर फ़ोल्डर बनाएँ या Armada को अपडेट करने के लिए “{}” चुनें।
 
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 {1} पर अभी {0} फ़ोल्डर नहीं है। इसे ऊपर के फ़ोल्डरों सहित बनाया जाएगा, और प्रोजेक्ट वहीं काम करेगा।
@@ -23088,8 +23088,8 @@ Upload at most:
 Upload failed. {}
 अपलोड विफल। {}
 
-Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-अपलोड रोका गया, पर {} जो पहले से {} के फ़ोल्डर में थीं, हटाई नहीं जा सकीं: एजेंट ▸ चिपकाई गई फ़ाइलें हटाएँ… उन्हें हटाता है।
+Upload stopped. {} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+अपलोड रोक दिया गया। {1} के फ़ोल्डर में शायद अब भी {0} हैं। उस एजेंट के लिए “{2}” चुनने पर Armada पूछता है कि क्या आप वहाँ चिपकाई गई सभी फ़ाइलें हटाना चाहते हैं।
 
 Upload stopped.
 अपलोड रोक दिया गया।
@@ -41077,8 +41077,8 @@ It couldn’t be disconnected.
 {} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
 {} शायद अब भी {} के फ़ोल्डर में हैं। वहाँ चिपकाई गई सभी फ़ाइलें हटाने के लिए {} खोलें और {} चुनें।
 
-{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
-{} शायद अब भी {} के फ़ोल्डर में हैं: एजेंट ▸ चिपकाई गई फ़ाइलें हटाएँ… उन्हें हटाता है।
+{} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+{1} के फ़ोल्डर में शायद अब भी {0} हैं। उस एजेंट के लिए “{2}” चुनने पर Armada पूछता है कि क्या आप वहाँ चिपकाई गई सभी फ़ाइलें हटाना चाहते हैं।
 
 {} is using this computer
 {} इस कंप्यूटर का इस्तेमाल कर रहा है

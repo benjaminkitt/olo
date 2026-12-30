@@ -9818,8 +9818,8 @@ se recibieron {} bytes y el elemento indica {}
 couldn’t read its attachment “{}”: {}
 no se pudo leer su adjunto «{}»: {}
 
-last words in its terminal
-últimas palabras en su terminal
+latest words in its terminal
+texto más reciente de su terminal
 
 new
 nuevo
@@ -14395,8 +14395,8 @@ Una por hora durante:
 One differs from the next by
 Varía de una a otra en
 
-One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-Puede que quede un archivo en la carpeta de {}: Agente ▸ Quitar archivos pegados… lo quita.
+One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+Puede que quede un archivo en la carpeta de {}. Si eliges «{}» para ese agente, Armada te pregunta si quieres quitar todos los archivos pegados en esa carpeta.
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Otra igual de la misma app (mismo título y texto) sustituye a la anterior mientras esta siga visible o sin leer.
@@ -21078,8 +21078,8 @@ No hay sensor de huellas, o fprintd no está en marcha.
 There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.
 Aún no hay ninguna carpeta {} en este ordenador. Se crea, junto con las carpetas superiores, y el proyecto trabaja allí.
 
-There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
-No hay ninguna carpeta {} en este host, y su Olo Agent Armada es anterior a esta app: no puede crearla. Crea la carpeta allí o actualiza el host (Armada ▸ Configurar este host de nuevo…).
+Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.
+Armada no encontró la carpeta {} en este host. La versión de Armada del host es demasiado antigua para crearla. Crea la carpeta en el host o elige «{}» para actualizar Armada.
 
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 Aún no hay ninguna carpeta {} en {}. Se crea, junto con las carpetas superiores, y el proyecto trabaja allí.
@@ -23088,8 +23088,8 @@ Subir como máximo:
 Upload failed. {}
 No se pudo subir. {}
 
-Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-Subida detenida, pero {} ya en la carpeta de {} no se pudieron quitar: Agente ▸ Quitar archivos pegados… los quita.
+Upload stopped. {} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+Se detuvo la subida. Puede que queden {} en la carpeta de {}. Si eliges «{}» para ese agente, Armada te pregunta si quieres quitar todos los archivos pegados en esa carpeta.
 
 Upload stopped.
 Se detuvo la subida.
@@ -41077,8 +41077,8 @@ No se pudo desconectar.
 {} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
 Puede que {} sigan en la carpeta de {}. Para quitar todos los archivos pegados allí, abre {} y elige {}.
 
-{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
-Puede que queden {} en la carpeta de {}: Agente ▸ Quitar archivos pegados… los quita.
+{} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+Puede que queden {} en la carpeta de {}. Si eliges «{}» para ese agente, Armada te pregunta si quieres quitar todos los archivos pegados en esa carpeta.
 
 {} is using this computer
 {} está usando este ordenador

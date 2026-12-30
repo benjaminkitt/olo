@@ -599,7 +599,9 @@ fn an_answer_to_last_words_goes_to_the_message_over_them() {
     let _lint = olo_kit::lint::Lint::new();
     let words = ThreadMessage { last_words: true, seq: None, ..message(2, 1, Some(1), agent_party("b-api"), person("zoe"), "The receipt is left.") };
     let mut desk = desk("replies-words", 1000.0, vec![message(1, 1, None, person("zoe"), agent_party("b-api"), "What is left?"), words], true);
-    desk.click(&desk.line("The receipt is left."));
+    let line = desk.line("The receipt is left.");
+    assert!(has(&line, "latest words in its terminal"), "{:?}", line.value);
+    desk.click(&line);
     desk.reply_to("The receipt is left.");
     desk.named("Label", "Replying to b-api: The receipt is left.");
     desk.write(MessageFrom::Agent, "Then do it.");

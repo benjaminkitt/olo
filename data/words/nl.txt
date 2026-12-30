@@ -9818,8 +9818,8 @@ er zijn {} bytes ontvangen en het item vermeldt er {}
 couldn’t read its attachment “{}”: {}
 de bijlage ‘{}’ kon niet worden gelezen: {}
 
-last words in its terminal
-laatste woorden in zijn terminal
+latest words in its terminal
+meest recente tekst in de terminal
 
 new
 nieuw
@@ -14395,8 +14395,8 @@ Eén per uur gedurende:
 One differs from the next by
 Verschil tussen opeenvolgende waarden
 
-One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-Misschien staat er nog een bestand in de map van {}: Agent ▸ Geplakte bestanden verwijderen… verwijdert het.
+One file may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+Er staat misschien nog één bestand in de map van {}. Als je voor die agent ‘{}’ kiest, vraagt Armada of je alle bestanden wilt verwijderen die in die map zijn geplakt.
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Bij dezelfde app, titel en tekst vervangt de nieuwe melding de vorige als die nog zichtbaar of ongelezen is.
@@ -21078,8 +21078,8 @@ Geen vingerafdruksensor gevonden, of fprintd is niet actief.
 There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.
 Er is nog geen map {} op deze computer. Die wordt gemaakt, met de mappen erboven, en het project werkt daar.
 
-There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
-Er is geen map {} op deze host, en zijn Olo Agent Armada is ouder dan deze app: die kan er geen maken. Maak de map daar, of werk de host bij (Armada ▸ Deze host opnieuw instellen…).
+Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.
+Armada kon de map {} op deze host niet vinden. De versie van Armada op de host is te oud om de map te maken. Maak de map op de host of kies ‘{}’ om Armada bij te werken.
 
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 Er is nog geen map {} op {}. Die wordt gemaakt, met de mappen erboven, en het project werkt daar.
@@ -23088,8 +23088,8 @@ Uploadlimiet:
 Upload failed. {}
 Upload mislukt. {}
 
-Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-Upload gestopt, maar {} al in de map van {} konden niet worden weggehaald: Agent ▸ Geplakte bestanden verwijderen… verwijdert ze.
+Upload stopped. {} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+Upload gestopt. Er staan misschien nog {} in de map van {}. Als je voor die agent ‘{}’ kiest, vraagt Armada of je alle bestanden wilt verwijderen die in die map zijn geplakt.
 
 Upload stopped.
 Upload gestopt.
@@ -41077,8 +41077,8 @@ De verbinding verbreken is mislukt.
 {} may still be in {}’s folder. To remove all files pasted there, open {} and choose {}.
 Misschien staan {} nog in de map van {}. Open {} en kies {} om alle daar geplakte bestanden te verwijderen.
 
-{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
-Misschien staan er nog {} in de map van {}: Agent ▸ Geplakte bestanden verwijderen… verwijdert ze.
+{} may still be in {}’s folder. If you choose {} for that agent, Armada asks whether to remove all files pasted there.
+Er staan misschien nog {} in de map van {}. Als je voor die agent ‘{}’ kiest, vraagt Armada of je alle bestanden wilt verwijderen die in die map zijn geplakt.
 
 {} is using this computer
 {} gebruikt deze computer

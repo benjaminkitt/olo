@@ -237,8 +237,9 @@ fn made_as_a_tree(conn: &ArmadaConn, name: &str, folder: &str, home: &str, taken
         return Err(Refused {
             code: Some("invalid_folder".into()),
             words: olo_kit::tr!(
-                "There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).",
-                folder
+                "Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.",
+                folder,
+                olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"])
             ),
         });
     };
@@ -493,7 +494,7 @@ mod tests {
         typed(&window, "Site", folder);
         let error = drawn_until(&window, |nodes| nodes.iter().find(|n| n.role == "Error").and_then(|n| n.name.clone())).unwrap();
         let menu = olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"]);
-        assert!(error.contains(folder) && error.replace('\u{a0}', " ").contains(&menu.replace('\u{a0}', " ")), "{error}");
+        assert!(error.contains(folder) && error.contains(&menu), "{error}");
         assert!(matches!(asked.try_recv(), Ok(Request::FsList { .. })));
         assert!(asked.try_recv().is_err() && made.try_recv().is_err());
         window.close();
