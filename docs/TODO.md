@@ -19672,8 +19672,12 @@ spaces when another filter changes. Four tests, each failing on main
     whole minutes. The lock delay already accepts seconds.
   - **Tracker.** Decide how to place a group of desktop icons when
     the whole group cannot move by the same offset.
-  - **AirPods.** Check the wear sensor with two media players and
-    Bluetooth AVRCP Pause enabled.
+  - **AirPods.** Check which events arrive with two players and
+    Bluetooth AVRCP Pause enabled. In a private test, the Bluetooth
+    button paused Radio. The ear sensor then paused Music. On
+    return, both commands went to Music and Radio stayed paused.
+    Record the order of events with the real AirPods before
+    changing which player the Bluetooth button controls.
   - **AirPlay.** Decide whether the desktop should warn when an
     older receiver plays video without AAC sound.
   - **Video.** Decide whether Trim and Export should write a leading
@@ -31809,25 +31813,14 @@ people.
   Check whether the USB4 router still affects detection and measure
   the power cost. Let It Sleep removes the rule.
 
-- **AirPods missing from Sound's outputs** (Ben, 2026-11-04): "i
-  paired my airpods and they show up properly in the input menu but in
-  the sound output menu there's no airpods entry (in sound prefs)".
-  Paired and connected, they're an input in Preferences ▸ Sound but not
-  an output: their A2DP (or HFP) sink missing from what the output menu
-  lists. *Looked at* (2026-11-04, AirPods not connected then): Sound
-  lists every sink the sound server has (`audio::devices`, only Olo's
-  None taken out), and the input that showed is Olo's own
-  (`airpods_mic.ADDRESS`, made by olo-airpods over Apple's protocol,
-  there whatever BlueZ's audio profile does). So the likely cause is
-  their card with no audio profile up (A2DP failing, AAC say, or the
-  profile left `off`): to see with them connected (`pactl list cards`,
-  WirePlumber's log), then fixed at the cause, and Sound saying so
-  (their output named, with why it isn't there) rather than nothing. *Sound
-  says so* (2026-11-06): a Bluetooth device connected with no output is
-  named under Output with why (its sound turned off, no way to play
-  offered, or not started) and Play Sound Through It where a profile
-  plays (`audio::Devices::unplayable`). *Left*: with the AirPods
-  connected, which of those it is, and the cause fixed.
+- **AirPods appear only under Input in Sound.** Ben saw this
+  on November 4. Olo supplies its own microphone. The sound server
+  supplies the playback card, profile and output. Sound now
+  explains a missing output even if the server lists no card.
+  With this pair connected, check the card, active profile,
+  available profiles, outputs and WirePlumber log to learn why
+  the output is missing. The simulated card tests cannot establish
+  which part failed on this machine.
 
 - **AirPods and voice processing, tried on the real things** (Ben,
   2026-11-02; what's left of "AirPods, natively" and "Voice processing
@@ -31979,6 +31972,19 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**AirPods and a second removal during Play.**~~ Taking a bud
+  back out while one player starts no longer starts the others.
+  Each paused player keeps its original ten-minute deadline.
+  Olo checks the same player again before Pause or Play so it
+  can respect a manual change. A player can still change state
+  between that check and the command.
+- ~~**Sound could show an AirPods microphone with no explanation
+  for the missing output.**~~ Sound checks the microphone's node
+  name and Bluetooth address. It offers Play Sound Through It
+  only when the card has a playback profile. All three reasons
+  now use the display language. Private tests covered no card,
+  a disabled profile and a profile that failed to start.
 
 - ~~**Rex keeps the tab open for a running job.**~~ `olo agent run`
   returns the reply as soon as the turn ends. If a task or development
