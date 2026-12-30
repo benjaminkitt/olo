@@ -545,6 +545,31 @@ pub struct Reading<'a> {
     pub connectors: bool,
 }
 
+/// Claude Code reads its proxy from user settings after the PTY starts.
+/// Recognize the same pair as Token Manager's client repair. Only the
+/// decision leaves this function, never the contents of the settings.
+pub(crate) fn claude_pool_proxy(cwd: &Held, home: &Path, manifest: &olo_armada_proto::AgentManifest) -> bool {
+    if manifest.cli != CliKind::Claude || manifest.policy.allow_token_pool {
+        return false;
+    }
+    let given = |name: &str| manifest.env.get(name).filter(|_| !manifest.env_strip.iter().any(|key| key == name));
+    if given("HTTPS_PROXY").is_some() || given("https_proxy").is_some() {
+        return false;
+    }
+    let sources =
+        manifest.flags.iter().enumerate().rev().find_map(|(i, flag)| if flag == "--setting-sources" { manifest.flags.get(i + 1).map(String::as_str) } else { flag.strip_prefix("--setting-sources=") });
+    if sources.is_some_and(|list| !list.split(',').any(|name| name.trim() == "user")) {
+        return false;
+    }
+    let dir = given("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map_or_else(|| home.join(".claude"), PathBuf::from);
+    let Ok(folder) = cwd.at(By::Run, &dir) else { return false };
+    let Ok(Some(bytes)) = read_at(&folder.there, "settings.json") else { return false };
+    let Ok(settings) = serde_json::from_slice::<Value>(&bytes) else { return false };
+    let env = &settings["env"];
+    env["HTTPS_PROXY"].as_str().and_then(|url| url.strip_prefix("http://127.0.0.1:")).is_some_and(|port| port.parse::<u16>().is_ok())
+        && env["NODE_EXTRA_CA_CERTS"].as_str().is_some_and(|name| name.ends_with("/olo/pool-ca.pem"))
+}
+
 /// What `r`'s folder's settings (and Codex's, the account's) bring.
 pub fn read(r: &Reading<'_>) -> FolderBrings {
     let mut reader = Reader::default();

@@ -10530,7 +10530,8 @@ impl ArmadaEngine {
             });
             let account = (manifest.cli == CliKind::Codex).then(|| crate::harness::CodexAccount::in_start(&own, crate::folder_brings::By::Run, &codex_in_run));
             let picker_keys = account.as_ref().map(|account| crate::harness::codex_picker_keys_in_start(manifest, &codex_in_run, account, &own));
-            (brings, account, picker_keys)
+            let bypass_pool = !managed && crate::folder_brings::claude_pool_proxy(&own, &store.home, manifest);
+            (brings, account, picker_keys, bypass_pool)
         };
         // A mount can stall while we read the project's settings. Let
         // the pool change accounts, then check admission again before
@@ -10669,7 +10670,7 @@ impl ArmadaEngine {
         // empty one is none, never `--model ""`.)
         settle_model(&mut stored.manifest.model)?;
         codex_effort::validate(&stored.manifest, stored.manifest.effort)?;
-        let (brings, mut codex_account, codex_picker_keys) = prepared.unwrap_or_else(|| read_settings(&stored.manifest));
+        let (brings, mut codex_account, codex_picker_keys, bypass_pool) = prepared.unwrap_or_else(|| read_settings(&stored.manifest));
         // (Its rules, each harness its own way, with no turn spent on them: `RulesArg`. Where
         // its way can't be used, they go with the first prompt the daemon types in its run.)
         let mut rules = hooks::agent_rules(&self.state_dir, &stored.agent_id, stored.manifest.cli, self.is_handle_tree_lead(&stored.manifest.tree_id, &stored.manifest.handle));
@@ -10732,7 +10733,7 @@ impl ArmadaEngine {
         if stored.manifest.cli == CliKind::Claude {
             let exe = self.agent_init.lock().unwrap_or_else(|e| e.into_inner()).clone();
             // (Everything after the program: its flags wherever they stand.)
-            let (flags, why, setting) = hooks::claude_flags_with_hooks(&argv[1..], &hooks::hook_command(exe.as_deref(), CliKind::Claude), stored.manifest.policy.account_mcp);
+            let (flags, why, setting) = hooks::claude_flags_for_start(&argv[1..], &hooks::hook_command(exe.as_deref(), CliKind::Claude), stored.manifest.policy.account_mcp, bypass_pool);
             argv.truncate(1);
             argv.extend(flags);
             // (No hooks: nothing says its rules as its session starts.)
@@ -25838,6 +25839,93 @@ open('reply','wb').write(s.makefile('rb').readline())
         until("a delayed transcript write", 30, &|| matches!(display(), Display::Current(s) if s.source == Source::Transcript && s.spawn == ep.spawn));
         saved.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(!pty.is_alive());
+    }
+
+    /// Claude Code loads the proxy from its settings after the PTY starts.
+    #[test]
+    fn a_claude_pool_opt_out_overrides_only_token_managers_proxy() {
+        let (eng, dir) = test_engine();
+        let home = dir.join("home");
+        let file = home.join(".claude/settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let custom = dir.join("custom.json");
+        let custom_text = r#"{"env":{"FIXTURE":"kept","HTTPS_PROXY":"http://127.0.0.1:49318"}}"#;
+        std::fs::write(&custom, custom_text).unwrap();
+        // Report the route selected by Claude's user and command-line settings.
+        // No proxy listens and no sign-in is needed.
+        let fake = write_fake_script(
+            &dir,
+            "read-claude-settings",
+            r#"#!/usr/bin/python3 -I
+import json, os, sys
+from pathlib import Path
+
+name = os.environ.get("OLO_ARMADA_AGENT")
+if not name:
+    sys.exit(0)
+home = Path.cwd() / "home"
+route = "unexpected settings"
+if home == Path(os.environ["HOME"]):
+    settings = json.loads((home / ".claude/settings.json").read_text())
+    args = sys.argv[1:]
+    extra = [a[11:] if a.startswith("--settings=") else args[i + 1]
+             for i, a in enumerate(args) if a.startswith("--settings=") or a == "--settings"]
+    # Claude 2.1.358 reads the final value alone, including in bare mode.
+    chosen = extra[-1] if extra else "{}"
+    added = json.loads(Path(chosen).read_text() if chosen == "custom.json" else chosen)
+    env = settings["env"]
+    env.update(added.get("env", {}))
+    no_hooks = "--bare" in args or len(extra) > 1
+    extras = set(added) == {"env"} if no_hooks else "hooks" in added
+    if extras and (name in ("default", "bare") or env.get("FIXTURE") == "kept"):
+        proxy = env.get("HTTPS_PROXY", os.environ.get("HTTPS_PROXY"))
+        routes = {"http://127.0.0.1:49317": "saved", "http://127.0.0.1:49318": "custom", "": "direct"}
+        route = routes.get(proxy, "other")
+out = Path(name + ".part")
+out.write_text(route)
+out.rename(name + ".route")
+"#,
+        );
+        eng.agy_auth.override_cli(CliKind::Claude, fake);
+        for (name, allow, expected) in [
+            ("default", false, "direct"),
+            ("merged", false, "direct"),
+            ("bare", false, "direct"),
+            ("bare-merged", false, "direct"),
+            ("file-first", false, "direct"),
+            ("bare-file-first", false, "direct"),
+            ("bare-file-last", false, "custom"),
+            ("sources", false, "direct"),
+            ("pooled", true, "saved"),
+            ("own", false, "saved"),
+        ] {
+            let mut manifest = AgentManifest::minimal("t", name, CliKind::Claude, dir.to_string_lossy());
+            manifest.policy.allow_token_pool = allow;
+            if !matches!(name, "default" | "bare") {
+                manifest.flags = vec!["--settings".into(), r#"{"env":{"FIXTURE":"kept"}}"#.into()];
+            }
+            if name.ends_with("file-first") {
+                manifest.flags.insert(0, "--settings=custom.json".into());
+            } else if name.ends_with("file-last") {
+                manifest.flags.push("--settings=custom.json".into());
+            } else if name == "sources" {
+                manifest.flags.extend(["--setting-sources", "project,local", "--setting-sources=user"].map(str::to_owned));
+            }
+            if name.starts_with("bare") {
+                manifest.flags.push("--bare".into());
+            }
+            let cert = home.join(if name == "own" { ".config/other/pool-ca.pem" } else { ".config/olo/pool-ca.pem" });
+            let env = serde_json::json!({"HTTPS_PROXY": "http://127.0.0.1:49317", "NODE_EXTRA_CA_CERTS": cert, "NO_PROXY": "localhost,127.0.0.1,::1"});
+            let text = serde_json::json!({"env": env}).to_string();
+            std::fs::write(&file, &text).unwrap();
+            let reply = ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: true });
+            assert!(reply.ok, "{name} reported {:?}", reply.error);
+            let result = dir.join(format!("{name}.route"));
+            until("Claude to report its route", 30, &|| result.exists());
+            assert_eq!(std::fs::read_to_string(result).unwrap(), expected, "{name}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "{name} changed shared settings");
+            assert_eq!(std::fs::read_to_string(&custom).unwrap(), custom_text, "{name} changed the custom file");
+        }
     }
 
     /// The host passes its proxy to Claude and Codex only. Pi keeps its endpoint file.
