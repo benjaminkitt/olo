@@ -325,15 +325,15 @@ class Upgrade(Session):
         self.profile = self.scratch / "restored"
         self.cli("init", "blank")
         self.save("restore", self.cli("restore", self.out / "newer.json"))
-        self.cli("backup", self.out / "restored.json")
+        self.cli("backup", self.out / "restored-records.json")
+        self.opening()
+        self.capture("restored", *self.expect(*expected))
 
         def rows(name):
             return {(r["kind"], r["id"]): r["body"] for r in backup(name)["records"]}
 
         require(len(rows("original")) == 6 and len(rows("newer")) == 7, "Unexpected Atlas fixture size.")
-        require(rows("restored") == rows("newer"), "The clean profile lost record IDs or values.")
-        self.opening()
-        self.capture("restored", *self.expect(*expected))
+        require(rows("restored-records") == rows("newer"), "The clean profile lost record IDs or values.")
 
     def exercise(self, case):
         self.failures = []
