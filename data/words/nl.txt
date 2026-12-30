@@ -15045,6 +15045,9 @@ Passwords is niet bereikbaar ({}). Is de app actief?
 Passwords couldn’t give its logins: {}
 Passwords kon de inloggegevens niet geven: {}
 
+Passwords didn’t allow this request.
+Passwords heeft dit verzoek niet toegestaan.
+
 Passwords didn’t keep it.
 Passwords heeft het onderdeel niet bewaard.
 
@@ -31353,6 +31356,12 @@ Whole hour {} PM
 The pin “{}” was changed {} times, last by {}
 De pin ‘{}’ is {} keer gewijzigd, het laatst door {}
 
+{} resolved “{}”
+{} heeft ‘{}’ afgehandeld
+
+{} reopened “{}”
+{} heeft ‘{}’ heropend
+
 {} removed the pin “{}”
 {} heeft de pin ‘{}’ verwijderd
 
@@ -35260,6 +35269,12 @@ Geïnstalleerde bestanden
 
 Reload in Running Agents
 Opnieuw laden in actieve agents
+
+Armada couldn’t read the tool list. Check the server URL and sign-in settings.
+Armada kon de lijst met hulpmiddelen niet lezen. Controleer de URL van de server en de aanmeldinstellingen.
+
+Armada couldn’t read the tool list. Check the command and arguments on the host.
+Armada kon de lijst met hulpmiddelen niet lezen. Controleer de opdracht en de argumenten op de host.
 
 Armada will ask for the tool list without running any tools.
 Armada vraagt de lijst met hulpmiddelen op zonder ze uit te voeren.

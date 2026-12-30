@@ -13,7 +13,7 @@ use super::*;
 /// none after a band folded to its heading (their headings are 34 points apart).
 const BAND_ABOVE: f32 = 8.0;
 /// From a band's heading to its first pin.
-const BAND_BELOW: f32 = 4.0;
+const BAND_BELOW: f32 = m::TIGHT;
 /// Between two pins folded to their lines, one over the other ([`between`]).
 const FOLDED_GAP: f32 = 6.0;
 

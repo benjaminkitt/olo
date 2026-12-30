@@ -15045,6 +15045,9 @@ Passwords est injoignable ({}). Est-il lancé ?
 Passwords couldn’t give its logins: {}
 Passwords n’a pas pu donner ses identifiants : {}
 
+Passwords didn’t allow this request.
+Passwords n’a pas autorisé cette demande.
+
 Passwords didn’t keep it.
 Passwords ne l’a pas gardé.
 
@@ -31353,6 +31356,12 @@ Whole hour {} PM
 The pin “{}” was changed {} times, last by {}
 L’épingle « {} » a été modifiée {} fois, en dernier par {}
 
+{} resolved “{}”
+{} a résolu « {} »
+
+{} reopened “{}”
+{} a rouvert « {} »
+
 {} removed the pin “{}”
 {} a retiré l’épingle « {} »
 
@@ -35260,6 +35269,12 @@ Fichiers installés
 
 Reload in Running Agents
 Recharger dans les agents actifs
+
+Armada couldn’t read the tool list. Check the server URL and sign-in settings.
+Armada n’a pas pu lire la liste des outils. Vérifiez l’URL du serveur et les paramètres de connexion.
+
+Armada couldn’t read the tool list. Check the command and arguments on the host.
+Armada n’a pas pu lire la liste des outils. Vérifiez la commande et les arguments sur l’hôte.
 
 Armada will ask for the tool list without running any tools.
 Armada demandera la liste des outils sans en exécuter.

@@ -355,7 +355,17 @@ impl ArmadaApp {
         }
         // (A change's row before an upload's: one row at a time.)
         let Some(progress) = self.op_progress(id, compact, cx).or_else(|| self.upload_progress(id, compact, cx)) else {
-            return div().size_full().child(&fm.view).into_element();
+            // Line up the folder count with New and Filter. The count sits in a scroll bar's
+            // height. FolderWin rounds a half pixel down there and snaps the text separately.
+            let inset = if !compact && !self.side_pane.alone() && self.side_pane.showing() {
+                let scale = cx.scale_factor();
+                let bar = (olo_kit::widgets::SCROLL_BAR * scale - 0.5).ceil();
+                let below_count = ((bar - style::SMALL_SIZE * style::CAP_HEIGHT * scale) / 2.).round();
+                m::CONTROL_HEIGHT - Button::label_line(scale) - below_count / scale
+            } else {
+                0.
+            };
+            return div().size_full().pb(px(inset)).child(&fm.view).into_element();
         };
         div()
             .size_full()

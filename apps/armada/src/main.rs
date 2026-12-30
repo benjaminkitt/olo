@@ -965,6 +965,7 @@ struct ProjectLeft {
     board: Vec<BoardEntry>,
     jobs: Vec<JobRecord>,
     vault: VaultSnapshot,
+    vault_updated: Option<chrono::NaiveTime>,
     selected_vault_items: Vec<String>,
     pins: Vec<olo_armada_proto::PinInfo>,
     pin_bands: Vec<olo_armada_proto::pin_board::PinBand>,
@@ -2534,6 +2535,7 @@ impl ArmadaApp {
             board: std::mem::take(&mut self.board),
             jobs: std::mem::take(&mut self.jobs),
             vault: std::mem::take(&mut self.vault),
+            vault_updated: self.vault_pane.updated.take(),
             selected_vault_items: std::mem::take(&mut self.selected_vault_items),
             pins: std::mem::take(&mut self.pins),
             pin_bands: std::mem::take(&mut self.pin_bands),
@@ -2587,6 +2589,7 @@ impl ArmadaApp {
         self.jobs = back.jobs;
         self.clear_vault_filter(cx);
         self.vault = back.vault;
+        self.vault_pane.updated = back.vault_updated;
         self.select_vault_items(back.selected_vault_items);
         self.vault_changed();
         // (As they were, not through `pins_came`: with the chosen project's pins not read
@@ -3211,11 +3214,17 @@ impl ArmadaApp {
             self.pool_told();
             self.agy_auth = snap.agy_auth;
         }
+        let now = chrono::Local::now().time();
         if !same_project || !snap.busy.vault {
+            // A refresh requested before a push carries forward the
+            // newer Vault. Keep the time the host sent that update.
+            if !same_project || !snap.asked.is_some_and(|asked| self.pushed.vault_since(asked)) {
+                self.vault_pane.updated = (!snap.busy.vault && !snap.vault.tree_id.is_empty()).then_some(now);
+            }
             self.vault = snap.vault;
             self.vault_changed();
         }
-        self.last_updated = Some(chrono::Local::now().time());
+        self.last_updated = Some(now);
         self.close_gone_advanced();
         self.keep_board_selection();
         if host_too && (baseline || snap.screen_completeness.has_listing()) {
@@ -6588,6 +6597,7 @@ impl View for ArmadaApp {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         self.note_place(cx, false);
+        self.refresh_activity_language(cx);
         self.vault_details_keep();
         if self.helm.active {
             return self.helm_body(cx);
@@ -7949,6 +7959,7 @@ impl ArmadaApp {
                     let Some(current) = self.vault.items.iter().find(|i| i.item_id == item.item_id) else { return };
                     current.clone()
                 } else {
+                    self.vault_pane.updated = Some(chrono::Local::now().time());
                     item
                 };
                 let said = match left_out {
@@ -8462,6 +8473,7 @@ impl ArmadaApp {
                         if project_gen == self.project_generation && self.active_tree.as_deref().unwrap_or_default() == vault.tree_id && !self.pushed.vault_since(asked) {
                             let old_vault_items = self.vault.items.len();
                             self.vault = vault;
+                            self.vault_pane.updated = Some(chrono::Local::now().time());
                             self.vault_changed();
                             if !self.helm.active && (self.tab == MainTab::Vault || (self.viewing_fleet() && self.vault.items.len() != old_vault_items)) {
                                 cx.invalidate();
@@ -8753,6 +8765,7 @@ impl ArmadaApp {
                     if self.active_tree.as_deref().unwrap_or_default() == tree {
                         let old_vault_items = self.vault.items.len();
                         self.vault = vault;
+                        self.vault_pane.updated = Some(chrono::Local::now().time());
                         self.vault_changed();
                         let fleet_changed = self.viewing_fleet() && self.vault.items.len() != old_vault_items;
                         if !self.helm.active && (self.tab == MainTab::Vault || self.sheet == InlineSheet::FillScreenVault || fleet_changed) {
@@ -16682,6 +16695,16 @@ mod tree_rows {
         connect_files(&window, host, sock.clone(), true);
         ask(&window, |app, cx| app.message(Msg::NewFileManager, cx));
         assert!(comes_listed(&window, "README.md"), "the host's home was never shown");
+        let count = olo_kit::words::grouped_count(3, "1 item", "{n} items");
+        assert!(comes_named(&window, &count));
+        for scale in [2.0, 1.75, 1.5, 1.25, 1.0] {
+            let (lines, _) = drawn_at(&window, scale);
+            let baseline = |name: &str| {
+                let (_, y, _) = lines.iter().find(|(label, ..)| label == name).unwrap_or_else(|| panic!("missing {name} at {scale}× in the file manager"));
+                (y * scale).round() as i32
+            };
+            assert_eq!(baseline(olo_kit::words::tr("Filter…")), baseline(&count), "the filter and folder count at {scale}×");
+        }
         // (A link out of home: said as one, never as what its own mode makes it, a program.)
         assert!(comes(&window, "System Settings", |said| said.starts_with("System Settings  ") && said.ends_with("Link to /etc")), "a link out wasn't said as one");
 

@@ -144,6 +144,10 @@ pub struct ActivityPane {
     /// The items the filter shows, newest first, as the daemon last answered (older pages
     /// put after); and the page's counts.
     pub items: Vec<ActivityItem>,
+    language: &'static str,
+    // Only translated rows on the current page need their original
+    // line for a later language change, including rows from older hosts.
+    original: BTreeMap<u64, String>,
     pub unseen: u32,
     pub total: u32,
     pub more: bool,
@@ -256,6 +260,8 @@ impl ActivityPane {
             tree_id: None,
             host: String::new(),
             items: Vec::new(),
+            language: olo_kit::words::current().code,
+            original: BTreeMap::new(),
             who_names: BTreeSet::new(),
             unseen: 0,
             total: 0,
@@ -1193,6 +1199,19 @@ fn setting_name(key: &str) -> Option<&'static str> {
     })
 }
 
+/// Format one row in the window's language. Preserve the daemon's
+/// wording when it tells us nothing that we can translate.
+fn display_line(item: &mut ActivityItem, translate: bool) -> Option<String> {
+    use olo_armada_proto::activity::ActivityWording as W;
+    // Even in English the account reset is local, messages lose their
+    // Markdown and a job from an older host has the current spelling.
+    let ours = matches!(item.wording.as_deref(), Some(W::Account { .. } | W::Message { .. } | W::Replied { .. } | W::ChangedAccent { .. } | W::RemovedAccent { .. }))
+        || (item.kind == ActivityKind::Job && item.line.ends_with(" was cancelled"));
+    let line = if translate || ours { translated_activity(item) } else { None };
+    let line = line.or_else(|| if translate && item.kind == ActivityKind::Agent { codex_menu(None, &item.line).map(str::to_owned) } else { None })?;
+    (line != item.line).then(|| std::mem::replace(&mut item.line, line))
+}
+
 /// An older daemon or event may have only the English line. Check the
 /// event kind too, since a message can contain any of these phrases.
 fn translated_activity(item: &ActivityItem) -> Option<String> {
@@ -1223,6 +1242,16 @@ fn translated_activity(item: &ActivityItem) -> Option<String> {
     let action = line.strip_prefix(who)?;
     match item.kind {
         ActivityKind::People => {
+            // PinResolve sends its title between the outer quotes. A
+            // title can have quotes of its own, including a final one.
+            if is_persons(item) && item.wording.is_none() && item.message.is_none() {
+                if let Some(title) = action.strip_prefix(" resolved “").and_then(|s| s.strip_suffix('”')) {
+                    return Some(tr!("{} resolved “{}”", who, title));
+                }
+                if let Some(title) = action.strip_prefix(" reopened “").and_then(|s| s.strip_suffix('”')) {
+                    return Some(tr!("{} reopened “{}”", who, title));
+                }
+            }
             if let Some(message) = action.strip_prefix(" told ") {
                 let (handle, text) = message.split_once(": ")?;
                 return Some(tr!("{} told {}: {}", who, handle, text));
@@ -1553,6 +1582,7 @@ impl ArmadaApp {
         self.activity.tree_id = self.active_tree.clone();
         self.activity.host = host;
         self.activity.items.clear();
+        self.activity.original.clear();
         self.activity.listed = false;
         self.activity.newest = 0;
         self.activity.unseen = 0;
@@ -1795,9 +1825,35 @@ impl ArmadaApp {
         self.arrived(arrival, many_pins, cx);
     }
 
+    pub(super) fn refresh_activity_language(&mut self, cx: &mut Cx<Self>) {
+        let pane = &mut self.activity;
+        let language = olo_kit::words::current().code;
+        if pane.language == language {
+            return;
+        }
+        pane.language = language;
+        for (search, hint) in [(&pane.search, "Search: words, kind:, by:"), (&self.sidebar_search, "Filter…")] {
+            search.update(cx, |search, cx| {
+                search.field().update(cx, |field, cx| {
+                    field.set_hint(hint, cx);
+                    field.set_name(hint, cx);
+                })
+            });
+        }
+        for item in &mut pane.items {
+            if let Some(line) = pane.original.remove(&item.seq) {
+                item.line = line;
+            }
+            if let Some(line) = display_line(item, language != "en") {
+                pane.original.insert(item.seq, line);
+            }
+        }
+    }
+
     /// A page taken: the list (or its older part), what is new said in a note, and, in
     /// front, seen.
     pub(super) fn activity_took(&mut self, mut page: ActivityPage, past: bool, cx: &mut Cx<Self>) {
+        self.refresh_activity_language(cx);
         let pane = &mut self.activity;
         pane.checked = Some(chrono::Local::now().time());
         // (Nothing listed from part of the host's history, nor taken for listed: what was
@@ -1805,32 +1861,20 @@ impl ArmadaApp {
         pane.reading = page.reading;
         if page.reading.is_some() {
             pane.items.clear();
+            pane.original.clear();
             pane.more = false;
             pane.unseen = page.unseen;
             self.activity_sync_rows();
             return;
         }
-        let translate = olo_kit::words::current().code != "en";
-        for item in page.items.iter_mut().chain(&mut page.news) {
-            // (In English too: an account's row has its reset in local time, and a message's
-            // its words with none of their Markdown marks.)
-            use olo_armada_proto::activity::ActivityWording as W;
-            // Older hosts also send the previous English spelling in the event's line.
-            let ours = matches!(item.wording.as_deref(), Some(W::Account { .. } | W::Message { .. } | W::Replied { .. } | W::ChangedAccent { .. } | W::RemovedAccent { .. }))
-                || (item.kind == ActivityKind::Job && item.line.ends_with(" was cancelled"));
-            if (translate || ours)
-                && let Some(line) = translated_activity(item)
-            {
-                item.line = line;
-                continue;
+        let translate = pane.language != "en";
+        let format_rows = |pane: &mut ActivityPane, items: &mut [ActivityItem]| {
+            for item in items {
+                if let Some(line) = display_line(item, translate) {
+                    pane.original.insert(item.seq, line);
+                }
             }
-            if translate
-                && item.kind == ActivityKind::Agent
-                && let Some(line) = codex_menu(None, &item.line)
-            {
-                item.line = line.to_owned();
-            }
-        }
+        };
         pane.older = !self.status.as_ref().is_some_and(|s| s.activity);
         pane.total = page.total;
         pane.unseen = page.unseen;
@@ -1846,7 +1890,8 @@ impl ArmadaApp {
             // its end still in view, the same page would be asked for by itself, for ever.)
             let sorted = self.activity_order().is_some();
             let pane = &mut self.activity;
-            let (next, more) = next_part(&pane.items, sorted, page);
+            let (mut next, more) = next_part(&pane.items, sorted, page);
+            format_rows(pane, &mut next);
             pane.more = more;
             pane.items.extend(next);
             self.activity_sync_rows();
@@ -1864,7 +1909,12 @@ impl ArmadaApp {
         // (What came since the last list, unseen, of every kind whatever the filter shows:
         // said. Not the first list of a tree: what waited for the person is the tab's count,
         // not a burst of notes.)
-        let fresh: Vec<ActivityItem> = if was_listed { page.news } else { Vec::new() };
+        let mut fresh: Vec<ActivityItem> = if was_listed { page.news } else { Vec::new() };
+        for item in &mut fresh {
+            let _ = display_line(item, translate);
+        }
+        pane.original.clear();
+        format_rows(pane, &mut page.items);
         pane.items = page.items;
         if let Some(item) = pane.want.take().filter(|item| item.since == pane.since) {
             if pane.items.iter().any(|i| i.seq == item.seq || i.seqs.contains(&item.seq)) {
@@ -2732,6 +2782,7 @@ impl ArmadaApp {
                 // (Out of this list and its counts at once, marked seen; the host's next
                 // list agrees.)
                 self.activity.items.retain(|i| !shown.contains(&i.seq));
+                self.activity.original.retain(|seq, _| !shown.contains(seq));
                 self.activity.total = self.activity.total.saturating_sub(shown.len() as u32);
                 self.activity.unseen = self.activity.unseen.saturating_sub(unseen_gone);
                 // (Drawn new no longer: brought back, it is seen.)
@@ -5246,6 +5297,90 @@ pub(crate) mod tests {
         let (folded, unfolded) = folded_and_not(&window, |nodes| columns(nodes).iter().any(|(title, _)| title == "When"));
         assert_eq!(columns(&folded), columns(&unfolded), "the list's columns folded, and unfolded in a page as wide");
         window.close();
+    }
+
+    #[test]
+    fn a_language_switch_updates_the_visible_activity_and_both_search_fields() {
+        use crate::projects::test_host::{ask, status};
+        use olo_armada_proto::{AgentState, AuthLevel, UserIdentity};
+        crate::test_language::in_language("en", || {
+            let _lint = olo_kit::lint::Lint::new();
+            let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 1220., 740.), move |cx| ArmadaApp::with_config(None, config, cx));
+            ask(&window, |app, cx| {
+                let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+                app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: crate::test_dir::nowhere(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+                app.connecting = false;
+                app.agents = vec![crate::tree_rows::agent("builder", AgentState::Idle)];
+                app.active_tree = Some("t".into());
+                app.tab = MainTab::Activity;
+                let mut host = status(true);
+                host.activity = true;
+                host.activity_search = true;
+                app.status = Some(host);
+                let job = |n, line: &str| ActivityItem { kind: ActivityKind::Job, line: line.into(), seen: true, ..item(n) };
+                app.activity_took(ActivityPage { items: vec![job(2, "job Green passed")], more: true, ..Default::default() }, false, cx);
+                app.activity_took(ActivityPage { items: vec![job(1, "job Green-2 passed")], ..Default::default() }, true, cx);
+                app.activity.query = "Green".into();
+                app.activity.search.update(cx, |s, cx| s.set_text("Green", cx));
+                cx.invalidate();
+            });
+            olo_kit::lint::settle(&window);
+            ask(&window, |app, cx| app.activity.search.update(cx, |s, cx| s.focus(cx)));
+            for (language, rows) in
+                [("en", ["job Green passed", "job Green-2 passed"]), ("de", ["Job Green erfolgreich", "Job Green-2 erfolgreich"]), ("en", ["job Green passed", "job Green-2 passed"])]
+            {
+                olo_kit::words::set(language);
+                ask(&window, |_, cx| cx.invalidate());
+                olo_kit::lint::settle(&window);
+                let nodes = olo_kit::lint::nodes(&window);
+                for line in rows {
+                    assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with(line))), "missing {line}");
+                }
+                for hint in ["Filter…", "Search: words, kind:, by:"] {
+                    let name = olo_kit::words::tr(hint);
+                    assert!(nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some(name)), "missing {name}");
+                }
+                assert!(ask(&window, |app, cx| {
+                    let field = app.activity.search.read(cx);
+                    field.text(cx) == "Green" && field.is_focused(cx)
+                }));
+            }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn a_pins_resolution_in_activity_translates_only_the_persons_action() {
+        use crate::projects::test_host::ask;
+        crate::test_language::in_language("de", || {
+            let _lint = olo_kit::lint::Lint::new();
+            let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 1220., 740.), move |cx| ArmadaApp::with_config(None, config, cx));
+            let unchanged = ["kim resolved “Header”", "sam resolved “Header” yesterday", "sam reopened Header", "sam reopened “"];
+            ask(&window, move |app, cx| {
+                app.connecting = true;
+                app.active_tree = Some("t".into());
+                app.tab = MainTab::Activity;
+                let row = |seq, line: &str| ActivityItem { kind: ActivityKind::People, person: Some("sam".into()), line: line.into(), seen: true, ..item(seq) };
+                let mut items = vec![
+                    row(8, "sam resolved “Review “Header” first”"),
+                    row(7, "sam reopened “Header”"),
+                    ActivityItem { kind: ActivityKind::Message, ..row(6, "sam resolved “Message”") },
+                    ActivityItem { message: Some("m".into()), ..row(5, "sam reopened “Message”") },
+                ];
+                items.extend(unchanged.iter().enumerate().map(|(n, line)| row(4 - n as u64, line)));
+                app.activity_took(ActivityPage { items, ..Default::default() }, false, cx);
+                cx.invalidate();
+            });
+            olo_kit::lint::settle(&window);
+            let nodes = olo_kit::lint::nodes(&window);
+            for line in ["sam hat „Review “Header” first“ erledigt", "sam hat „Header“ wieder geöffnet", "sam resolved “Message”", "sam reopened “Message”"].into_iter().chain(unchanged)
+            {
+                assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with(line))), "missing {line}");
+            }
+            window.close();
+        });
     }
 
     /// Each row of the list says what passed, who and when, in the language shown as in

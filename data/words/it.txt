@@ -15045,6 +15045,9 @@ Impossibile raggiungere Passwords ({}). È in esecuzione?
 Passwords couldn’t give its logins: {}
 Passwords non è riuscito a fornire i login: {}
 
+Passwords didn’t allow this request.
+Passwords non ha autorizzato questa richiesta.
+
 Passwords didn’t keep it.
 Passwords non ha salvato l’elemento.
 
@@ -31353,6 +31356,12 @@ Whole hour {} PM
 The pin “{}” was changed {} times, last by {}
 La nota “{}” è stata modificata {} volte, l’ultima da {}
 
+{} resolved “{}”
+{} ha risolto “{}”
+
+{} reopened “{}”
+{} ha riaperto “{}”
+
 {} removed the pin “{}”
 {} ha rimosso la nota “{}”
 
@@ -35260,6 +35269,12 @@ File installati
 
 Reload in Running Agents
 Ricarica negli agenti attivi
+
+Armada couldn’t read the tool list. Check the server URL and sign-in settings.
+Armada non ha potuto leggere l’elenco degli strumenti. Controlla l’URL del server e le impostazioni di accesso.
+
+Armada couldn’t read the tool list. Check the command and arguments on the host.
+Armada non ha potuto leggere l’elenco degli strumenti. Controlla il comando e gli argomenti sull’host.
 
 Armada will ask for the tool list without running any tools.
 Armada chiederà l’elenco degli strumenti senza eseguirli.

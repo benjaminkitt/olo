@@ -681,11 +681,11 @@ impl ArmadaApp {
                     let row = Row::new(id, Kind::Plain { key: Some(f.key.clone()) }, label, value);
                     if middle { row.middle() } else { row }
                 };
-                // A row under the field's own label, but for 1Password's names for its password
-                // and its notes.
+                // Translate standard fields from the Vault and imports.
+                // A custom field can have the same label.
                 let field_row = |f: &VaultFieldOutline| match (f.key.as_str(), f.label.as_str()) {
-                    ("password", "password") => row_of(f, olo_kit::words::tr("Password").to_owned()).english("Password"),
-                    (_, "notesPlain") => row_of(f, olo_kit::words::tr("Notes").to_owned()).english("Notes"),
+                    ("password", "password" | "Password") => row_of(f, olo_kit::words::tr("Password").to_owned()).english("Password"),
+                    ("notes", "Notes" | "notes" | "notesPlain") | ("notesPlain", "notesPlain") => row_of(f, olo_kit::words::tr("Notes").to_owned()).english("Notes"),
                     _ => row_of(f, label_of(f)),
                 };
                 // Username first, then the websites.
@@ -1693,6 +1693,18 @@ mod tests {
             Request::VaultOutline { item_id, .. } if item_id == "ssh" => Ok(ResponseData::VaultOutline(ssh_outline(item_id))),
             Request::VaultOutline { item_id, .. } if item_id == "filed" => Ok(ResponseData::VaultOutline(filed_outline(item_id))),
             Request::VaultOutline { item_id, .. } if item_id == "imported" => Ok(ResponseData::VaultOutline(imported_outline(item_id))),
+            Request::VaultOutline { item_id, .. } if item_id == "local" => {
+                let mut item = imported_outline(item_id);
+                for field in &mut item.fields {
+                    match field.key.as_str() {
+                        "password" => field.label = "Password".into(),
+                        "notes" => field.label = "Notes".into(),
+                        "client_id" => field.label = "Password".into(),
+                        _ => {}
+                    }
+                }
+                Ok(ResponseData::VaultOutline(item))
+            }
             // (As a daemon from before outlines refuses one.)
             Request::VaultOutline { item_id, .. } if item_id == "older" => Err(("invalid_json".into(), "unknown variant `vault_outline`".into())),
             Request::VaultOutline { item_id, .. } => {
@@ -2186,6 +2198,23 @@ mod tests {
                 return;
             }
         }
+    }
+
+    #[test]
+    fn german_vault_rows_translate_standard_fields_and_keep_custom_names() {
+        crate::test_language::in_language("de", || {
+            let _lint = olo_kit::lint::Lint::new();
+            let dir = crate::test_dir::TestDir::new("vault-words");
+            let (window, _asked) = vault_window(&dir, None);
+            for id in ["local", "imported"] {
+                alone(&window, imported_outline(id).item);
+                let custom = if id == "local" { "Password" } else { "client id" };
+                let (nodes, _) = drawn_sized(&window, 920., 740., move |ns| ns.iter().any(|n| n.name.as_deref() == Some(custom)));
+                let count = |label: &str| nodes.iter().filter(|n| n.role == "Label" && n.selected.is_some() && n.name.as_deref() == Some(label)).count();
+                assert_eq!((count("Passwort"), count("Notizen"), count(custom)), (1, 1, 1), "{id}");
+            }
+            window.close();
+        });
     }
 
     /// In a narrow pane an imported login's own fields come before what the Vault adds of it,

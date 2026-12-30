@@ -15235,6 +15235,9 @@ Passwords can’t be reached ({}). Is it running?
 Passwords couldn’t give its logins: {}
 Не удалось получить данные входа из Passwords: {}
 
+Passwords didn’t allow this request.
+Приложение Passwords отклонило этот запрос.
+
 Passwords didn’t keep it.
 Passwords не сохранил запись.
 
@@ -32023,6 +32026,12 @@ Whole hour {} PM
 The pin “{}” was changed {} times, last by {}
 Изменений закреплённой записи «{}»: {}. Последнее изменение внёс {}
 
+{} resolved “{}”
+{} отметил запись «{}» как решённую
+
+{} reopened “{}”
+{} снова открыл запись «{}»
+
 {} removed the pin “{}”
 {} удалил закреплённую запись «{}»
 
@@ -35976,6 +35985,12 @@ Installed Files
 
 Reload in Running Agents
 Перезагрузить у активных агентов
+
+Armada couldn’t read the tool list. Check the server URL and sign-in settings.
+Armada не удалось прочитать список инструментов. Проверьте URL сервера и настройки входа.
+
+Armada couldn’t read the tool list. Check the command and arguments on the host.
+Armada не удалось прочитать список инструментов. Проверьте команду и аргументы на узле.
 
 Armada will ask for the tool list without running any tools.
 Armada запросит список инструментов, не запуская их.
