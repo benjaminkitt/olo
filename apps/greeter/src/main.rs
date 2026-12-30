@@ -1422,6 +1422,10 @@ fn main() {
     // SAFETY: no thread has been started yet.
     unsafe { auth::speak_the_computers_language() };
     olo_kit::run(APP_ID, |app| {
+        // As a device connects over Remote Desktop, the computer's own
+        // displays go, and every window with them, before there is one on
+        // the device's: the login screen goes on through that moment.
+        olo_kit::stay_resident();
         let desktop = olo_kit::settings::current().unwrap_or_default().workspace_color(0);
         let last: Last = std::fs::read_to_string(last_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let greeter = Rc::new(RefCell::new(Greeter::new(last, last_path(), desktop)));

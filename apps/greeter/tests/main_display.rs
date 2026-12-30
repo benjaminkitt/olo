@@ -3,7 +3,8 @@
 //! greeter runs on a headless app_server of the test's own with two
 //! displays of different widths, so the width of the window holding the
 //! password field says which display it is on. A stand-in for the login
-//! daemon asks for a password and hears what was typed.
+//! daemon asks for a password and hears what was typed. With no display
+//! left for a moment, the greeter goes on, and has the box on the next.
 
 #[path = "../../../tools/dev/test_child.rs"]
 mod test_child;
@@ -49,22 +50,7 @@ fn the_password_box_and_the_keyboard_go_to_the_main_display() {
 
     let login = dir.path().join("login.sock");
     let heard = stand_in(UnixListener::bind(&login).unwrap());
-    let mut greeter = Command::new(env!("CARGO_BIN_EXE_olo-greeter"));
-    greeter
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", &home)
-        .env("TMPDIR", &runtime)
-        .env("XDG_STATE_HOME", home.join("state"))
-        .env("OLO_DATA", Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
-        .env("OLO_LOGIN_SOCKET", &login)
-        .env("OLO_POOL_PORT", "0")
-        .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
-        .env("PULSE_SERVER", format!("unix:{}", runtime.join("no-sound").display()))
-        .stdout(Stdio::null())
-        .stderr(std::fs::File::create(dir.path().join("greeter.log")).unwrap());
-    desktop.client(&mut greeter);
-    let greeter = Running(greeter.spawn().expect("olo-greeter starts"), deadline);
+    let greeter = desktop.greeter(dir.path(), &home, &login);
 
     // (The greeter answers agents before it asks for anyone's password.)
     let said = |what: &str| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| panic!("the hang guard ended the wait for {what}"));
@@ -82,6 +68,49 @@ fn the_password_box_and_the_keyboard_go_to_the_main_display() {
     // typed reaches it.
     desktop.make_main(FIRST.0);
     panel_on(FIRST);
+    desktop.type_password("secret");
+    assert_eq!(said("the typed password"), Heard::Answer("secret".into()));
+}
+
+/// As a device connects over Remote Desktop, the computer's own displays
+/// go, and the greeter's windows with them, before it has one on the
+/// device's. Ending for that moment without a window would end the login
+/// screen, and with it the device's connection.
+#[test]
+#[ignore = "live: the greeter on two headless displays, with app_server built"]
+fn it_goes_on_while_there_is_no_display() {
+    let app_server = test_live::sibling(Path::new(env!("CARGO_BIN_EXE_olo-greeter")), "olo-app-server");
+    if !app_server.is_file() {
+        println!("not tried: {} is missing. Run tools/dev/test-changed with a base that includes this test.", app_server.display());
+        return;
+    }
+    let deadline = Instant::now() + HANG;
+    let dir = test_dir::with_limit("gr-", 107 - "/run/olo-menus-4294967295.sock".len());
+    let (runtime, home) = (dir.path().join("run"), dir.path().join("home"));
+    let desktop = Desktop::start(&app_server, &runtime, &home, FIRST.0, deadline);
+    let login = dir.path().join("login.sock");
+    let heard = stand_in(UnixListener::bind(&login).unwrap());
+    let mut greeter = desktop.greeter(dir.path(), &home, &login);
+    let said = |what: &str| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| panic!("the hang guard ended the wait for {what}"));
+    assert_eq!(said("the greeter's login"), Heard::Begun);
+    let mut until = |what: &str, done: &dyn Fn(u32) -> bool| {
+        while !done(greeter.0.id()) {
+            assert_eq!(greeter.0.try_wait().unwrap(), None, "the greeter ended while waiting for {what}");
+            assert!(Instant::now() < deadline, "the hang guard ended the wait for {what}");
+        }
+    };
+    until("the password box", &|pid| panel_width(&runtime, pid, deadline) == Some(FIRST.1));
+
+    // Every display goes, and every window with them. Another comes: the
+    // password box is on it, and has the keyboard. (Many times over: which
+    // is heard first, the display or its window going, is chance.)
+    desktop.plug(SECOND.0, false);
+    for (gone, comes) in [(FIRST, SECOND), (SECOND, FIRST)].into_iter().cycle().take(10) {
+        desktop.plug(gone.0, false);
+        until("its windows to go", &|pid| windows(&runtime, pid, deadline).is_some_and(|w| w.is_empty()));
+        desktop.plug(comes.0, true);
+        until("the password box on the display that came", &|pid| panel_width(&runtime, pid, deadline) == Some(comes.1));
+    }
     desktop.type_password("secret");
     assert_eq!(said("the typed password"), Heard::Answer("secret".into()));
 }
@@ -123,27 +152,32 @@ fn stand_in(listener: UnixListener) -> mpsc::Receiver<Heard> {
     heard
 }
 
-/// The greeter can report the field on its new display before the
-/// compositor gives that window the keyboard. Wait for focus too, or the
-/// first keystrokes can still go to the window the field has left.
-fn panel_width(runtime: &Path, pid: u32, deadline: Instant) -> Option<u64> {
+/// The greeter's windows, as it tells agents of them.
+fn windows(runtime: &Path, pid: u32, deadline: Instant) -> Option<Vec<serde_json::Value>> {
     let mut socket = UnixStream::connect(runtime.join(format!("olo-menus-{pid}.sock"))).ok()?;
     socket.set_read_timeout(Some(deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)))).unwrap();
     socket.write_all(b"{\"tree\":true}\n").ok()?;
     socket.shutdown(std::net::Shutdown::Write).ok()?;
     let mut said = String::new();
     socket.read_to_string(&mut said).ok()?;
-    let trees: serde_json::Value = serde_json::from_str(said.trim()).ok()?;
-    let [a, b] = trees.as_array()?.as_slice() else { return None };
-    let (active, other) = match (a["active"].as_bool()?, b["active"].as_bool()?) {
-        (true, false) => (a, b),
-        (false, true) => (b, a),
-        _ => return None,
-    };
+    serde_json::from_str(said.trim()).ok()
+}
+
+/// The greeter can report the field on its new display before the
+/// compositor gives that window the keyboard. Wait for focus too, or the
+/// first keystrokes can still go to the window the field has left.
+fn panel_width(runtime: &Path, pid: u32, deadline: Instant) -> Option<u64> {
+    let (active, others): (Vec<_>, Vec<_>) = windows(runtime, pid, deadline)?.into_iter().partition(|w| w["active"] == true);
+    let [active] = active.as_slice() else { return None };
     let password = |n: &serde_json::Value| n["role"] == "PasswordInput" && n["name"] == "Password";
     let mut fields = active["nodes"].as_array()?.iter().filter(|n| password(n));
-    if fields.next()?["enabled"] != true || fields.next().is_some() || other["nodes"].as_array()?.iter().any(password) {
+    if fields.next()?["enabled"] != true || fields.next().is_some() {
         return None;
+    }
+    for other in &others {
+        if other["nodes"].as_array()?.iter().any(password) {
+            return None;
+        }
     }
     active["width"].as_u64()
 }
@@ -233,6 +267,27 @@ impl Desktop {
         software(command);
     }
 
+    /// The greeter on this desktop, with the login daemon's part taken at
+    /// `login`.
+    fn greeter(&self, dir: &Path, home: &Path, login: &Path) -> Running {
+        let mut greeter = Command::new(env!("CARGO_BIN_EXE_olo-greeter"));
+        greeter
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", home)
+            .env("TMPDIR", &self.runtime)
+            .env("XDG_STATE_HOME", home.join("state"))
+            .env("OLO_DATA", Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
+            .env("OLO_LOGIN_SOCKET", login)
+            .env("OLO_POOL_PORT", "0")
+            .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
+            .env("PULSE_SERVER", format!("unix:{}", self.runtime.join("no-sound").display()))
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(dir.join("greeter.log")).unwrap());
+        self.client(&mut greeter);
+        Running(greeter.spawn().expect("olo-greeter starts"), self.deadline)
+    }
+
     fn request(&self, request: &Request) -> Reply {
         let client = Client::connect_to(&self.runtime.join("olo-wayland-1.sock")).unwrap();
         client.answers_within(self.deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1))).request(request).unwrap()
@@ -243,6 +298,12 @@ impl Desktop {
         let Reply::Settings { mut settings } = self.request(&Request::GetSettings) else { panic!("no settings") };
         settings.display.main = Some(display.to_owned());
         let reply = self.request(&Request::SetSettings { settings });
+        assert!(matches!(reply, Reply::Ok), "{reply:?}");
+    }
+
+    /// `display` plugged in, or unplugged, as its cable would be.
+    fn plug(&self, display: &str, plugged: bool) {
+        let reply = self.request(&Request::PlugDisplay { name: display.to_owned(), plugged });
         assert!(matches!(reply, Reply::Ok), "{reply:?}");
     }
 
