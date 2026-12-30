@@ -52,6 +52,7 @@ DESK = Path("/work/desk")
 OUT = Path("/out")
 RUN = Path("/src/tools/dev/otalk-rex-vault")
 ENDPOINT = "unix:///work/rex.sock"
+REX_ADDRESS = {"REX_SERVER_SOCKET": ENDPOINT, "REX_SERVER": ENDPOINT}
 PROGRAMS = ("otalk", "olo-app-server", "olo-session", "olo-lock", "olo-bus", "olo-passwords", "olo-secrets", "olo-palette")
 UI = RUN.parent / "otalk_vault_ui.py"
 LINKED = {"Build server", "Staging database", "GitHub (work)", "Bank"}
@@ -123,7 +124,7 @@ def sandbox():
                    TMPDIR="/work/tmp", XDG_RUNTIME_DIR="/work/run", XDG_STATE_HOME="/work/state",
                    XDG_CONFIG_HOME="/work/config", XDG_CACHE_HOME="/work/cache", XDG_DATA_HOME="/work/data",
                    OLO_REX_AGENTS_DIR="/work/agents", OLO_KEYCHAIN_SOCKET="/work/keychain.sock", OLO_DATA="/src/data",
-                   OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0", REX_SERVER_SOCKET=ENDPOINT, DBUS_SYSTEM_BUS_ADDRESS="unix:path=/work/no-bus",
+                   OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0", **REX_ADDRESS, DBUS_SYSTEM_BUS_ADDRESS="unix:path=/work/no-bus",
                    CARGO_TARGET_DIR="/target", TSESSION_TREE_ONLY="1", OLO_OTALK_EXTERNAL_REX="1",
                    OLO_NO_SOUND="1", OLO_LANGUAGE="en", OLO_SECRETS_KEYFILE="/work/secrets.key", OLO_SECRETS_SERVE="1",
                    OLO_SECRETS_STORE="/work/secrets.store", OLO_1PASSWORD_DATA="/work/absent", OLO_1PASSWORD_SOCKET="/work/absent",
@@ -179,7 +180,7 @@ class Exercise:
         DESK.mkdir(mode=0o700)
         self.s = self.tools["Desktop"](DESK, argparse.Namespace(client_case=[]))
         self.s.pid = None
-        self.s.env.update(REX_SERVER_SOCKET=ENDPOINT, OLO_TEST_REX_PROFILE=str(self.s.profile), OLO_NO_WAYLAND_PROXY="1")
+        self.s.env.update(**REX_ADDRESS, OLO_TEST_REX_PROFILE=str(self.s.profile), OLO_NO_WAYLAND_PROXY="1")
         self.children = []
         self.expected = secrets.token_hex(20)
         self.driver = runpy.run_path(str(UI))
@@ -222,7 +223,9 @@ class Exercise:
         self.s.private_socket()
         self.s.env["OLO_REX_MANAGE_SOCK"] = display["OLO_REX_MANAGE_SOCK"]
         self.env = dict(self.s.env, **{k: v for k, v in display.items() if isinstance(v, str)})
-        self.env.update(REX_SERVER_SOCKET=ENDPOINT, OLO_KEYCHAIN_SOCKET="/work/keychain.sock", OLO_PASSWORDS_KEYFILE="/work/passwords.key",
+        # Replace both of tsession’s disconnected defaults. Olo and the
+        # Rex command in each terminal need the same private server.
+        self.env.update(**REX_ADDRESS, OLO_KEYCHAIN_SOCKET="/work/keychain.sock", OLO_PASSWORDS_KEYFILE="/work/passwords.key",
                         OLO_TEST_REX_PROFILE=str(self.s.profile), OLO_WORDS_SEEN="/work/vault-words", OLO_WORDS_UNSEEN="/work/vault-unseen")
         self.env.pop("OLO_REX_LINK_LOCAL", None)
         self.start([BIN / "olo-secrets"])
@@ -253,7 +256,8 @@ class Exercise:
             wait("Rex terminal " + name, Path("/work", name).is_socket)
 
     def open(self):
-        self.client = self.start([BIN / "otalk", "--profile", self.s.profile, "open", "rex"])
+        # Only the app under test follows this private desktop's language.
+        self.client = self.start([BIN / "otalk", "--profile", self.s.profile, "open", "rex"], OLO_LANGUAGE="")
         self.s.pid = self.client.pid
         wait("the OTalk workspace", lambda: any(w.get("content") for w in self.s.windows()))
         self.ui = self.driver["VaultUi"](self.s, OUT)
@@ -470,7 +474,7 @@ def main():
         sandbox()
         print("Rex Secrets Vault passed both private terminal checks.")
         return
-    check(Path.cwd() == Path("/work") and os.environ.get("REX_SERVER_SOCKET") == ENDPOINT
+    check(Path.cwd() == Path("/work") and os.environ.get("REX_SERVER_SOCKET") == os.environ.get("REX_SERVER") == ENDPOINT
           and not Path("/home").exists() and not Path("/run/dbus/system_bus_socket").exists()
           and not Path("/sys/class/net").exists() and os.environ.get("OLO_POOL_PORT") == "0",
           "These commands need the private desktop.")

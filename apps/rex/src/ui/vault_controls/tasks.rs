@@ -59,8 +59,8 @@ impl Drop for Dialog {
 
 pub(super) struct Parent {
     active: Arc<AtomicBool>,
-    notify: Option<Box<dyn FnOnce(Option<String>)>>,
-    error: Option<String>,
+    notify: Option<Box<dyn FnOnce(Option<Failure>)>>,
+    error: Option<Failure>,
 }
 
 impl Parent {
@@ -128,7 +128,7 @@ impl Vault {
         self.dialog = Some(Dialog { active, window, page });
     }
 
-    pub(super) fn finish_dialog(&mut self, error: Option<String>, cx: &mut Cx<Self>) {
+    pub(super) fn finish_dialog(&mut self, error: Option<Failure>, cx: &mut Cx<Self>) {
         let Some(parent) = &mut self.parent else { return };
         parent.error = error;
         self.dismiss(cx);

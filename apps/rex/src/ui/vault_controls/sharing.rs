@@ -25,13 +25,13 @@ impl Vault {
         self.duration.read(cx).text().trim().parse().ok()
     }
 
-    pub(super) fn minutes(&self, choice: Choice, cx: &Cx<Self>) -> Result<Option<u64>, String> {
+    pub(super) fn minutes(&self, choice: Choice, cx: &Cx<Self>) -> Result<Option<u64>, Failure> {
         match choice {
             Choice::Custom => {
                 let factor = [1_u64, 60, 1440][self.unit];
                 let limit = 525600 / factor;
                 let Some(n) = self.amount(cx).filter(|n| (1..=limit).contains(n)) else {
-                    return Err(tr!("Enter a number from 1 to {}.", style::integer(limit)));
+                    return Err(Failure::DurationLimit(limit));
                 };
                 Ok(Some(n * factor))
             }
@@ -92,7 +92,7 @@ impl Vault {
         if !matches!(valid, Some(Ok(Some(_)))) {
             self.estimate.at(None, cx, |_, _| {});
         }
-        let problem = self.error.clone().or_else(|| self.status.error.map(Failure::caption));
+        let problem = self.error.or(self.status.error).map(Failure::caption);
         if let Some(error) = problem {
             return footer.child(StringView::private_lines(error, 3).color(style::c(theme::palette().failure)));
         }
@@ -106,8 +106,8 @@ impl Vault {
                 tr!("Until {}", rows::time(at + minutes * 60))
             }
             Some(Ok(None)) => tr!("Until revoked").to_owned(),
-            Some(Err(message)) if !self.duration.read(cx).text().trim().is_empty() => {
-                return footer.child(StringView::private_lines(message, 2).color(style::c(theme::palette().failure)));
+            Some(Err(reason)) if !self.duration.read(cx).text().trim().is_empty() => {
+                return footer.child(StringView::private_lines(reason.caption(), 2).color(style::c(theme::palette().failure)));
             }
             _ => String::new(),
         };
@@ -129,6 +129,10 @@ impl Vault {
         if width > room * 0.5 {
             return footer.child(selection).child(end);
         }
+        // The line wrapper measures each character separately. A shaped
+        // time in Hindi can fit and still break before the day period.
+        let width = if end.lines_at(width) == 1 { width } else { room * 0.5 };
+        let end = end.right(true);
         footer = footer.child(div().flex().items_start().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(selection)).child(div().w(px(width)).flex_shrink_0().child(end)));
         footer
     }

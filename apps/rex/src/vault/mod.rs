@@ -166,6 +166,8 @@ pub(crate) enum Failure {
     Refused,
     Target,
     DraftChanged,
+    DraftCleared,
+    DurationLimit(u64),
     ReviewExpired,
     Busy,
 }
@@ -196,6 +198,8 @@ impl Failure {
             Self::Remember => "Couldn’t remember this choice. No fields were linked.",
             Self::Target => "The host or session changed. Choose it again.",
             Self::DraftChanged => "An entry or its access changed. Close this window and choose Edit again to see the latest version.",
+            Self::DraftCleared => "The vault closed and cleared this draft.",
+            Self::DurationLimit(limit) => return olo_kit::tr!("Enter a number from 1 to {}.", olo_kit::style::integer(limit)),
             Self::ReviewExpired => "The sharing period ended before you approved it. Choose Review to set a new end time.",
             Self::Busy => "Wait for the current vault change to finish.",
         })

@@ -240,7 +240,7 @@ impl Vault {
     }
 
     pub(super) fn status(&self, short: bool) -> Element {
-        let error = self.error.clone().or_else(|| self.status.error.map(Failure::caption));
+        let error = self.error.or(self.status.error).map(Failure::caption);
         // Keep the next step visible when Host Sync or Passwords needs attention.
         let guidance = error.is_some() || self.page == Page::Hosts || self.layout.rex && self.page == Page::Entries && self.list.state().selected.is_empty();
         let lines = if short && !guidance {
@@ -463,9 +463,9 @@ impl Vault {
         if !self.permitted() {
             return div();
         }
-        let language = words::current().code;
-        if self.language != language {
-            self.language = language;
+        let locale = language_and_clock();
+        if self.locale != locale {
+            self.locale = locale;
             if self.parent.is_some() {
                 cx.set_window_title(words::of(self.title()));
             } else if self.layout.rex {
@@ -561,9 +561,11 @@ impl Vault {
                 VaultSection::Search if inline || joined => continue,
                 VaultSection::Search => content.child(TextControl::new(cx, &self.query)),
                 VaultSection::Tools if joined => {
-                    let search = (room * 0.28).clamp(180., 260.);
-                    let buttons = self.toolbar(room - m::SPACING - search, cx);
-                    content.child(line().justify_between().child(buttons).child(TextControl::new(cx, &self.query).width(search)))
+                    // Give commands a chance to fit before widening the search field.
+                    const MIN_SEARCH: f32 = 180.;
+                    let buttons = self.toolbar(room - m::SPACING - MIN_SEARCH, cx);
+                    let search = div().flex_1().min_w(px(MIN_SEARCH)).max_w(px(260.)).child(TextControl::new(cx, &self.query));
+                    content.child(line().justify_between().child(buttons).child(search))
                 }
                 VaultSection::Tools => content.child(self.toolbar(room, cx)),
                 VaultSection::Entries => content.child(self.table(room, height, cx)),

@@ -121,6 +121,63 @@ fn changing_tabs_and_layers_keeps_only_the_visible_selection_and_refreshes_the_o
 }
 
 #[test]
+fn edit_stays_on_the_toolbar_beside_search_for_a_multiple_selection() {
+    if !crate::ui::client_tests::isolated_in(std::thread::current().name().unwrap(), true, Some("de")) {
+        return;
+    }
+    let _lint = Lint::new();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+    let window = test_vault(&rt);
+    settled(&window);
+    window.update(|desk, cx| {
+        let mut layout = desk.0.pane.read(cx).layout.clone();
+        layout.tools = vec![Tool::New, Tool::Passwords, Tool::Share, Tool::Access, Tool::Revoke, Tool::Edit, Tool::Delete, Tool::History];
+        desk.0.configure(&layout, cx);
+    });
+    settled(&window);
+    drawn(&window, |cx| {
+        cx.update_main_view(|desk: &mut Desk, cx| assert!(desk.0.command("vault-tool-SelectAll", cx))).unwrap();
+        // Make room for these translated buttons, More and a 220 pt
+        // search field. Reserving the full 260 pt would hide Edit.
+        let commands = ["New Secret…", "Add from Passwords…", "Share…", "Access…", "Revoke…", "Edit…"];
+        let buttons: f32 = commands.into_iter().map(|s| Button::new(s).min_width(0.).natural_width() + m::SPACING).sum();
+        let more = Button::new("More").menu().min_width(0.).natural_width();
+        let width = 2. * (m::SPACING + m::WINDOW_INSET) + buttons + more + m::SPACING + 220.;
+        cx.resize_window(olo_kit::size(px(width), px(560.)));
+    });
+    olo_kit::lint::settle(&window);
+    drawn(&window, |cx| {
+        assert!(agent::tree(cx).nodes.is_empty());
+        let nodes = cx.agent_nodes();
+        let name = words::ellipsis(words::of("Edit…"));
+        let edit = nodes.iter().find(|n| n.role == "Button" && n.enabled && n.name.as_ref() == Some(&name)).expect("Edit on the toolbar");
+        let search = nodes.iter().find(|n| n.name.as_ref() == Some(&words::of("Search entries"))).expect("Entries search field");
+        assert!(edit.bounds.right() < search.bounds.left() && search.bounds.size.width >= px(180.));
+        cx.click_at(edit.bounds.center());
+    });
+    // Check only the public result of the click. Next advances to the
+    // second selected entry. Neither protected window publishes its tree.
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let editors = olo_kit::ask_windows_with(until.saturating_duration_since(Instant::now()), |cx, reply| {
+            if cx.window_title() == words::of("Edit Secrets") {
+                cx.flush_then(move |cx| {
+                    let next = cx.agent_nodes().iter().any(|n| n.role == "Button" && n.enabled && n.name.as_ref() == Some(&words::of("Next")));
+                    let _ = reply.send(next && agent::tree(cx).nodes.is_empty());
+                });
+            }
+        });
+        if !editors.is_empty() {
+            assert_eq!(editors, [true]);
+            break;
+        }
+        assert!(Instant::now() < until, "Clicking Edit did not open the editor");
+        std::thread::yield_now();
+    }
+    window.close();
+}
+
+#[test]
 fn the_share_dialog_keeps_its_fields_in_place_as_the_number_changes() {
     if !crate::ui::client_tests::isolated_in(std::thread::current().name().unwrap(), true, Some("en")) {
         return;

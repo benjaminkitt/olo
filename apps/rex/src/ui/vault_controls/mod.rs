@@ -220,12 +220,16 @@ impl Page {
     }
 }
 
+fn language_and_clock() -> (&'static str, bool) {
+    (words::current().code, olo_kit::when::twenty_four_hour())
+}
+
 enum Event {
     Changed(Arc<Status>),
     Rows(u64, (Vec<Row>, Option<u64>)),
     Finished(u64, Result<(), Failure>),
     EditorClosed(u64),
-    DialogClosed(u64, Option<String>),
+    DialogClosed(u64, Option<Failure>),
     Answer(u64, Result<bool, Failure>),
 }
 
@@ -279,12 +283,12 @@ struct Vault {
     estimate: Due,
     rows: Vec<Row>,
     list: ListModel,
-    language: &'static str,
+    locale: (&'static str, bool),
     query: Child<TextField>,
     duration: Child<TextField>,
     unit: usize,
     editing: Option<editor::Editing>,
-    error: Option<String>,
+    error: Option<Failure>,
     bounds: (f32, f32),
     expiry: Due,
     generation: u64,
@@ -368,7 +372,7 @@ impl Vault {
             estimate: Due::default(),
             rows: vec![],
             list,
-            language: words::current().code,
+            locale: language_and_clock(),
             query,
             duration,
             unit: 0,
@@ -538,16 +542,16 @@ impl View for Vault {
                     // The service retired the old choices on source or
                     // permission change. Opening Passwords gets fresh ones.
                     self.picker = None;
-                    return self.finish_dialog(Some(Failure::Vault(olo_secret_vault::Error::Conflict).caption()), cx);
+                    return self.finish_dialog(Some(Failure::Vault(olo_secret_vault::Error::Conflict)), cx);
                 } else if changed && self.job.is_none() && (self.question.is_some() || self.page == Page::Target) {
                     // A Passwords update or a grant expiring also
                     // invalidates an open review, even on the same host.
                     let reason = if self.question.is_some() { Failure::Vault(olo_secret_vault::Error::Conflict) } else { Failure::Target };
                     if self.parent.is_some() {
-                        return self.finish_dialog(Some(reason.caption()), cx);
+                        return self.finish_dialog(Some(reason), cx);
                     }
                     self.reset(cx);
-                    self.error = Some(reason.caption());
+                    self.error = Some(reason);
                 } else {
                     self.rebuild(cx);
                 }
@@ -566,14 +570,14 @@ impl View for Vault {
                 let Some(question) = self.question.take_if(|q| q.token == token) else { return };
                 match answer {
                     Ok(true) if question.revision == self.status.revision && cx.is_window_shown() => self.submit(question.revision, question.request, cx),
-                    Err(error) => self.error = Some(error.caption()),
+                    Err(error) => self.error = Some(error),
                     _ => {}
                 }
             }
             Event::Finished(token, answer) if token == self.token => {
                 self.job = None;
                 match answer {
-                    Err(Failure::ReviewExpired) if self.page == Page::Target => self.error = Some(Failure::ReviewExpired.caption()),
+                    Err(Failure::ReviewExpired) if self.page == Page::Target => self.error = Some(Failure::ReviewExpired),
                     Ok(()) if self.page == Page::Passwords && self.entries.is_empty() => self.rebuild(cx),
                     Ok(()) | Err(Failure::Vault(olo_secret_vault::Error::Cancelled)) if self.parent.is_some() => return self.finish_dialog(None, cx),
                     Ok(()) | Err(Failure::Vault(olo_secret_vault::Error::Cancelled)) => self.rebuild(cx),
@@ -581,9 +585,9 @@ impl View for Vault {
                         // Import consumes the selected Passwords fields even
                         // if saving fails. Reopen the picker for a fresh set.
                         if self.parent.is_some() {
-                            return self.finish_dialog(Some(error.caption()), cx);
+                            return self.finish_dialog(Some(error), cx);
                         }
-                        self.error = Some(error.caption());
+                        self.error = Some(error);
                     }
                 }
             }

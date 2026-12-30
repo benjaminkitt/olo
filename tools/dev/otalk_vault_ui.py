@@ -162,6 +162,16 @@ class VaultUi:
         assert vault["pid"] == window["pid"] and vault["surface"] != window["surface"]
         assert any(w["id"] == window["id"] and w.get("content") for w in self.s.screen())
 
+    def switch_language(self, title, translated, parent):
+        """Keep the same protected window and pending changes through a language switch."""
+        window = self.window(title, parent=parent)
+        before = self.stamp()
+        for code, text in (("de", translated), ("en", title)):
+            settings = self.s.ipc("get_settings")["settings"]
+            self.s.ipc("set_settings", settings=dict(settings, language=code))
+            self.window(text, parent=parent, expected=window)
+            assert self.stamp() == before, "Changing language wrote to the vault"
+
     def bulk(self):
         """Add three custom entries with one Save and verify range selection and a protected popup."""
         self.window()
@@ -198,7 +208,7 @@ class VaultUi:
         self.key(ESC)
         self.window()
         self.ctrl("e")
-        self.window("Edit Secrets")
+        self.switch_language("Edit Secrets", "Geheimnisse bearbeiten", self.vault)
         self.key(109)  # Page Down
         self.key(ESC)
         self.window()
@@ -230,6 +240,8 @@ class VaultUi:
 
     def grant(self, target, longer=False):
         share = self.review_grant(target, longer)
+        if not target:
+            self.switch_language("Share Secrets?", "Geheimnisse freigeben?", share)
         self.confirm("Share Secrets?", bool(target), share=share)
 
     def share(self):

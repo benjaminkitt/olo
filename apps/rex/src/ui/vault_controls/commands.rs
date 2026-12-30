@@ -133,12 +133,11 @@ impl Vault {
             Delete => {
                 let ids = self.item_ids();
                 let summary = if self.layout.rex {
-                    tr!("Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.")
+                    "Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync."
                 } else {
-                    tr!("This removes the selected entries from this app’s vault. Original items stay in Passwords.")
-                }
-                .to_owned();
-                self.ask("Delete Entries?", summary, "Delete", Change::Delete(ids), cx);
+                    "This removes the selected entries from this app’s vault. Original items stay in Passwords."
+                };
+                self.confirm("Delete Entries?", summary, "Delete", Action::Change(Change::Delete(ids)), cx);
             }
             Revoke => {
                 let change = if self.page == Page::Entries {
@@ -154,11 +153,11 @@ impl Vault {
                     )
                 };
                 let summary = if self.page == Page::Entries {
-                    tr!("Revoke all access to the selection? Offline hosts apply the change when they sync.").to_owned()
+                    "Revoke all access to the selection? Offline hosts apply the change when they sync."
                 } else {
-                    tr!("Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.").to_owned()
+                    "Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync."
                 };
-                self.ask("Revoke Access?", summary, "Revoke", change, cx);
+                self.confirm("Revoke Access?", summary, "Revoke", Action::Change(change), cx);
             }
             Share => self.open_dialog(Page::Target, cx),
             Access => self.show_access(true, cx),
@@ -204,21 +203,17 @@ impl Vault {
     fn ask_hosts(&mut self, tool: Tool, cx: &mut Cx<Self>) {
         let Some(hosts) = self.hosts_for(tool) else { return };
         let permitted = tool == Tool::Resume;
-        // A removed row can include a historical label for search. Build
-        // the confirmation from the current targets alone.
-        let names = hosts.iter().map(|host| rows::host_name(&self.status, host)).collect::<Vec<_>>();
         let ids = hosts.iter().map(|host| host.id.clone()).collect::<Vec<_>>();
         let (title, approve, detail) = if permitted {
             (
                 "Resume Access?",
                 "Resume Access",
-                tr!("Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked."),
+                "Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.",
             )
         } else {
-            ("Pause Access?", "Pause Access", tr!("These hosts lose access when they next sync. Your grants stay in the vault."))
+            ("Pause Access?", "Pause Access", "These hosts lose access when they next sync. Your grants stay in the vault.")
         };
-        let host_count = words::count(names.len() as u64, "{n} host", "{n} hosts");
-        self.confirm(title, detail.to_owned(), approve, (host_count, names), Action::SetHosts { ids, permitted }, cx);
+        self.confirm(title, detail, approve, Action::SetHosts { ids, permitted }, cx);
     }
 
     fn accept(&mut self, cx: &mut Cx<Self>) {
@@ -252,44 +247,22 @@ impl Vault {
                         return;
                     }
                 };
-                let target = rows::scope_name(&self.status, &scope);
                 let until = minutes.map(|m| now() + 60 * m);
-                let end = until.map_or_else(|| tr!("Until revoked").to_owned(), |at| tr!("Until {}", rows::time(at)));
-                let mut text = format!("{}\n{target}", tr!("Share the selection with this destination?"));
-                text.push_str("\n\n");
-                text.push_str(&end);
-                text.push_str("\n\n");
-                text.push_str(match scope {
-                    Scope::Everywhere => tr!("This includes future sessions on every trusted host with the helper enabled, including hosts you add later."),
-                    Scope::Host { .. } => tr!("This includes future sessions on this host."),
-                    Scope::Session { .. } => tr!("Only this session receives the new grant."),
-                });
-                text.push_str("\n\n");
-                text.push_str(tr!("Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation."));
                 let approve = if scope == Scope::Everywhere { "Share with All Hosts" } else { "Share" };
-                self.ask("Share Secrets?", text, approve, Change::Share { ids: self.entries.clone(), grant: Grant { scope, until } }, cx);
+                let change = Change::Share { ids: self.entries.clone(), grant: Grant { scope, until } };
+                self.confirm("Share Secrets?", "Share the selection with this destination?", approve, Action::Change(change), cx);
             }
             _ => {}
         }
     }
 
-    fn ask(&mut self, title: &'static str, message: String, approve: &'static str, change: Change, cx: &mut Cx<Self>) {
-        let names = match &change {
-            Change::Share { ids, .. } => {
-                let mut labels = rows::entry_labels(&self.status);
-                ids.iter().filter_map(|id| labels.remove(id.as_str())).collect::<Vec<_>>()
-            }
-            Change::RevokeGrants(_) => self.selected().map(|row| row.cells.join(" · ")).collect(),
-            _ => self.selected().map(|row| row.cells[0].clone()).collect(),
-        };
-        let count = if matches!(change, Change::RevokeGrants(_)) { words::count(names.len() as u64, "{n} grant", "{n} grants") } else { words::count(names.len() as u64, "{n} entry", "{n} entries") };
-        self.confirm(title, message, approve, (count, names), Action::Change(change), cx);
-    }
-
-    fn confirm(&mut self, title: &'static str, message: String, approve: &'static str, items: (String, Vec<String>), request: Action, cx: &mut Cx<Self>) {
+    fn confirm(&mut self, title: &'static str, message: &'static str, approve: &'static str, request: Action, cx: &mut Cx<Self>) {
         self.token = self.token.wrapping_add(1);
         let token = self.token;
-        let window = approval::Review::open(self, title, message, items, approve, &request, cx);
+        let Some(window) = approval::Review::open(self, title, message, approve, &request, cx) else {
+            self.error = Some(Failure::Vault(olo_secret_vault::Error::Conflict));
+            return;
+        };
         self.question = Some(Question { token, revision: self.status.revision, request, window });
     }
 }

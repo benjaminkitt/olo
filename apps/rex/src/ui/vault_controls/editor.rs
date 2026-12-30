@@ -175,7 +175,7 @@ struct Editor {
     drafts: Vec<Draft>,
     current: usize,
     problem: Option<Problem>,
-    error: Option<String>,
+    error: Option<Failure>,
     job: Option<JoinHandle<()>>,
     revision: u64,
     stored_revision: u64,
@@ -227,7 +227,7 @@ impl View for Editor {
                 // The cleared fields cannot keep focus. Keep the private
                 // window in front until the person dismisses it.
                 self.focus.focus(cx);
-                self.error = Some(tr!("The vault closed and cleared this draft.").to_owned());
+                self.error = Some(Failure::DraftCleared);
             }
             Edit::Close => cx.request_close(),
             Edit::Move(index) if self.ready(cx) && index < self.drafts.len() => {
@@ -258,7 +258,6 @@ impl View for Editor {
                 self.copying = true;
                 self.conflict = false;
                 self.title = "New Secret";
-                cx.set_window_title(words::of(self.title));
                 self.error = None;
                 self.current = self.drafts.iter().position(|draft| draft.value.is_empty()).unwrap_or(0);
                 self.show_draft(cx);
@@ -269,7 +268,7 @@ impl View for Editor {
                 Err(error) => {
                     self.inputs(true, false, cx);
                     self.conflict = error == Failure::DraftChanged;
-                    self.error = Some(error.caption());
+                    self.error = Some(error);
                     self.focus_field(field, cx);
                 }
             },
@@ -286,6 +285,7 @@ impl View for Editor {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        cx.set_window_title(words::tr(self.title));
         let available = self.job.is_none() && self.active.load(Ordering::Acquire);
         let copies = self.can_copy.load(Ordering::Acquire);
         let hint = match self.drafts.first() {
@@ -322,7 +322,7 @@ impl View for Editor {
         } else if available && let Some(problem) = self.problem {
             group.child(widgets::inline_error(problem.caption()))
         } else if let Some(error) = &self.error {
-            group.child(widgets::inline_error(error.clone()))
+            group.child(widgets::inline_error(error.caption()))
         } else if self.job.is_some() {
             group.child(StringView::new("Saving…"))
         } else if self.copying {
