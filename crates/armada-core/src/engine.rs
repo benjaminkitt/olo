@@ -890,6 +890,8 @@ pub struct ArmadaEngine {
     tell_hold: deliver::AgentHold,
     #[cfg(test)]
     exit_view_hold: deliver::AgentHold,
+    #[cfg(test)]
+    attach_hold: deliver::AgentHold,
     // Drop the fixture last, after the database, endpoints and terminal manager.
     #[cfg(test)]
     test_dir: OnceLock<scratch::TestDir>,
@@ -2359,6 +2361,8 @@ impl ArmadaEngine {
             tell_hold: deliver::AgentHold::default(),
             #[cfg(test)]
             exit_view_hold: deliver::AgentHold::default(),
+            #[cfg(test)]
+            attach_hold: deliver::AgentHold::default(),
             #[cfg(test)]
             test_dir: OnceLock::new(),
             runs: Mutex::new(HashMap::new()),
@@ -7228,13 +7232,20 @@ impl ArmadaEngine {
         // unviewed agents' PTY output never crosses its link; `view_seq` keeps
         // out-of-order attach/detach RPCs from clobbering the current view.)
         let mut scoped = None;
+        #[cfg(test)]
+        self.attach_hold.here(&(tree_id.clone(), handle.clone()));
         match &target {
-            PtyTarget::Job(_, job) => {
+            PtyTarget::Job(sess, job) => {
                 let mine = caller.user.as_ref().map(|u| u.handle.as_str());
                 let mut viewers = self.job_viewers.lock().unwrap_or_else(|e| e.into_inner());
                 let conn = present.filter(|conn| self.people.user_of(*conn).is_some_and(|whose| Some(whose.as_str()) == mine)).ok_or_else(|| {
                     ("no_channel".to_owned(), format!("job `{}`’s terminal is shown on the asking app’s own presence channel, which this request didn’t name: the app is older than jobs on a terminal, or its channel has closed", job.name))
                 })?;
+                // The exit push removes this job's viewers under the
+                // same lock. Never restore them after its last push.
+                if self.jobs.terminal(&job.job_id).is_none_or(|live| !Arc::ptr_eq(&live, sess)) {
+                    return Err(("no_live_pty".to_owned(), no_terminal_words(job)));
+                }
                 let terminals = self.people.terminals(conn);
                 if !viewers.entry(job.job_id.clone()).or_default().change(conn, view_seq, true) {
                     return Ok(None);
@@ -7246,9 +7257,11 @@ impl ArmadaEngine {
             }
             PtyTarget::Agent(_) => {
                 let mine = caller.user.as_ref().map(|u| u.handle.as_str());
+                // The channel is retired before its visits are cleared.
+                // Check it while holding the lock used by that cleanup.
+                let mut viewers = self.agent_viewers.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(conn) = present.filter(|conn| self.people.is_scoped_pty(*conn) && self.people.user_of(*conn).is_some_and(|whose| Some(whose.as_str()) == mine)) {
                     let terminals = self.people.terminals(conn);
-                    let mut viewers = self.agent_viewers.lock().unwrap_or_else(|e| e.into_inner());
                     let (applied, moved_off) = viewers.attach(conn, (tree_id.clone(), handle.clone()), view_seq, terminal.clone());
                     if !applied {
                         // A superseded view changes nothing, including the
@@ -7262,7 +7275,7 @@ impl ArmadaEngine {
                         }
                         terminals.asked(&tree_id, &handle, &target.sess().pty_id);
                     }
-                } else if expected.is_some() {
+                } else if expected.is_some() || (present.is_some() && view_seq.is_some()) {
                     return Err(gone());
                 }
             }
@@ -7364,14 +7377,13 @@ impl ArmadaEngine {
                     let terminals = self.people.terminals(present);
                     if let Some(job_id) = olo_armada_pty::job::job_of(&handle) {
                         // A detach can arrive before the very first attach.
-                        let track = view_seq.is_some() && self.jobs.terminal(job_id).is_some();
                         let mut viewers = self.job_viewers.lock().unwrap_or_else(|e| e.into_inner());
                         // A disconnect clears the last number under this lock.
                         // A later detach must leave that channel out of the map.
                         if view_seq.is_some() && self.people.user_of(present).is_none() {
                             return Ok(ResponseData::Ok);
                         }
-                        if track {
+                        if view_seq.is_some() && self.jobs.terminal(job_id).is_some() {
                             viewers.entry(job_id.to_owned()).or_default();
                         }
                         if let Some(job) = viewers.get_mut(job_id) {
@@ -7388,6 +7400,9 @@ impl ArmadaEngine {
                     } else {
                         let key = (tree_id, handle);
                         let mut viewers = self.agent_viewers.lock().unwrap_or_else(|e| e.into_inner());
+                        if view_seq.is_some() && self.people.user_of(present).is_none() {
+                            return Ok(ResponseData::Ok);
+                        }
                         if viewers.detach(present, &key, view_seq)
                             && let Some(terminals) = terminals
                         {
@@ -16564,8 +16579,19 @@ exec cat
         typed(b"g");
         typed(b"o");
         until("the burst with no Enter recorded", 10, &|| said().len() == 2);
-        typed(b"\r");
-        assert!(job_screen(&shown_rx, &handle, &mut on_shown, 10, &|_, ended| ended), "its end wasn't shown: {on_shown:?}");
+        // Let the job finish after another visit found its terminal,
+        // before that visit can register for output.
+        eng.attach_hold.hold(("t".into(), handle.clone()));
+        std::thread::scope(|scope| {
+            let late = scope.spawn(|| attach(&dana, Some(other)));
+            let hold = Release(&eng.attach_hold);
+            assert!(eng.attach_hold.reached(10));
+            typed(b"\r");
+            assert!(job_screen(&shown_rx, &handle, &mut on_shown, 10, &|_, ended| ended), "its end wasn't shown: {on_shown:?}");
+            drop(hold);
+            let reply = late.join().unwrap();
+            assert_eq!(reply.error_code.as_deref(), Some("no_live_pty"), "an ended job received a new viewer");
+        });
         assert!(on_shown.contains("then go"), "{on_shown:?}");
         job_screen(&other_rx, &handle, &mut on_other, 1, &|_, ended| ended);
         assert!(!on_other.contains("then"), "a window that let it go was shown more: {on_other:?}");
@@ -33374,7 +33400,24 @@ while True:
         }
         assert!(seen_b.is_empty(), "scoped channel unexpectedly received agent-b output: {:?}", String::from_utf8_lossy(&seen_b));
 
-        scoped.close();
+        // An old attach can still be on the command connection when
+        // the presence channel closes. It must not resize this screen.
+        let departed = scoped.conn;
+        let late = Request::PtyAttach { tree_id: "site".into(), handle: "agent-a".into(), cols: 87, rows: 25, present: Some(departed), view_seq: Some(6) };
+        eng.attach_hold.hold(("site".into(), "agent-a".into()));
+        let reply = std::thread::scope(|scope| {
+            let visit = scope.spawn(|| ask(&eng, &dana_caller, late));
+            let hold = Release(&eng.attach_hold);
+            assert!(eng.attach_hold.reached(10));
+            scoped.close();
+            drop(hold);
+            visit.join().unwrap()
+        });
+        let shot = a.snapshot(olo_armada_pty::SNAPSHOT_WAIT).unwrap();
+        assert_eq!((shot.cols, shot.rows), (120, 40), "a closed view changed the terminal size");
+        assert_eq!(reply.error_code.as_deref(), Some("no_channel"));
+        assert!(ask(&eng, &dana_caller, Request::PtyDetach { tree_id: "site".into(), handle: "agent-a".into(), present: departed, view_seq: Some(7) }).ok);
+        assert!(!eng.agent_viewers.lock().unwrap().by_channel.contains_key(&departed));
         drop(eng);
     }
 
