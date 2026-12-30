@@ -5051,7 +5051,8 @@ mod tests {
         assert_eq!(resolve_address_input("~/docs", remote), Some(PathBuf::from("rex://dev-box/~/docs")));
         assert_eq!(resolve_address_input("~/../shared", remote), Some(PathBuf::from("rex://dev-box/~/../shared")));
         assert_eq!(resolve_address_input("rex://dev-box/~/../../etc", remote), Some(PathBuf::from("rex://dev-box/~/../../etc")));
-        assert_eq!(resolve_address_input("../jato", remote), Some(PathBuf::from("rex://dev-box/home/dev/src/jato")));
+        // Project may be a directory link. Only dev-box can resolve its parent.
+        assert_eq!(resolve_address_input("../jato", remote), Some(PathBuf::from("rex://dev-box/home/dev/src/project/../jato")));
         assert_eq!(resolve_address_input("crates", remote), Some(PathBuf::from("rex://dev-box/home/dev/src/project/crates")));
         assert_eq!(resolve_address_input("  \"/var/log\"  ", remote), Some(PathBuf::from("rex://dev-box/var/log")));
 

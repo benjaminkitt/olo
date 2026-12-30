@@ -12355,18 +12355,25 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
     #[test]
     fn removal_keeps_an_accounts_lingering_that_rex_runs_by() {
         let script = render_deprovision_script(&DeprovisionAction::DisableUserLinger { user: "olo-agent-armada".into() }, false);
-        for (rex, kept) in [("echo active; exit 0", true), ("echo inactive; exit 3", false)] {
+        for active in ["rex.service", "olo-pool.service", ""] {
+            let kept = !active.is_empty();
+            let service = format!(r#"if [ "$3" = "{active}" ]; then echo active; exit 0; fi; echo inactive; exit 3"#);
             let fakes = Fakes::new(
                 "rex-linger",
-                &[("id", "echo 1001"), ("runuser", "shift 3; exec \"$@\""), ("env", "shift 2; exec \"$@\""), ("timeout", "shift 3; exec \"$@\""), ("systemctl", rex), ("loginctl", "exit 0")],
+                &[("id", "echo 1001"), ("runuser", "shift 3; exec \"$@\""), ("env", "shift 2; exec \"$@\""), ("timeout", "shift 3; exec \"$@\""), ("systemctl", &service), ("loginctl", "exit 0")],
             );
+            // Start with lingering enabled. With no marker this is a
+            // retry, which can finish without asking the user manager.
+            let dir = fakes.0.join("root/linger");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("olo-agent-armada"), "").unwrap();
             let out = fakes.run(&script);
             assert_eq!(out.status.success(), !kept, "{}", String::from_utf8_lossy(&out.stderr));
             let calls = fakes.calls();
             assert!(calls.iter().any(|c| c.starts_with("runuser -u olo-agent-armada -- env XDG_RUNTIME_DIR=/run/user/1001 ")), "{calls:?}");
             assert!(calls.iter().any(|c| c == "systemctl --user is-active rex.service"), "{calls:?}");
-            assert_eq!(calls.iter().any(|c| c == "systemctl --user is-active olo-pool.service"), !kept, "{calls:?}");
-            assert_eq!(calls.iter().any(|c| c == "loginctl disable-linger olo-agent-armada"), !kept, "Rex running: {kept}; {calls:?}");
+            assert_eq!(calls.iter().any(|c| c == "systemctl --user is-active olo-pool.service"), active != "rex.service", "{calls:?}");
+            assert_eq!(calls.iter().any(|c| c == "loginctl disable-linger olo-agent-armada"), !kept, "active service {active:?}, calls {calls:?}");
             assert_eq!(String::from_utf8_lossy(&out.stdout).contains("Lingering kept: Olo Rex or Token Manager runs as this account."), kept);
         }
     }

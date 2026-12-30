@@ -5652,6 +5652,10 @@ fn the_offline_bridge_keeps_arguments_and_refusals_separate_from_ui_actions() {
     }
     assert_eq!(call("olo.clipboard.get", json!({})), None);
     assert_eq!(call("olo.clipboard.set", json!({"text":"fixture"})), None);
+    // Only the agent bridge can verify the sender on its live control
+    // connection. The offline handler must leave both requests alone.
+    assert_eq!(call("olo.targets", json!({"json":true})), None);
+    assert_eq!(call("olo.tell", json!({"target":"rex-agent://Studio/block:same","text":"Test","wait":0,"json":true})), None);
     for entry in keymap::bridge_catalog().into_iter().filter(|e| e.id.starts_with("olo.agent.")) {
         for args in [json!({}), json!({"args":[]})] {
             let answer = call(entry.id, args).unwrap_or_else(|| panic!("{} had no reply", entry.id));

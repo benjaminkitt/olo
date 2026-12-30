@@ -1498,8 +1498,11 @@ mod tests {
         assert_eq!((server.sessions_on(Service::Login), server.sessions_on(Service::Shared)), (Some(2), None));
         // (No accounts file yet: as the package ships it, nobody listed.)
         assert_eq!(server.not_listed().len(), 2);
-        // Nothing was changed by looking.
-        assert!(h.ran.iter().all(|c| !c.contains("systemctl enable") && !c.contains("usermod") && !c.contains(" > ")), "{:?}", h.ran);
+        // Reading status must not change services, group membership or
+        // configuration. The version probe also uses > to compare numbers.
+        for change in ["systemctl enable", "systemctl disable", "systemctl restart", "usermod", "gpasswd", "> /etc/", ">/etc/"] {
+            assert!(!h.ran.iter().any(|c| c.contains(change)), "Reading status issued {change}");
+        }
     }
 
     #[tokio::test]
