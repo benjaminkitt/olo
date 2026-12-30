@@ -467,6 +467,20 @@ impl TerminalView {
         self.mouse_down(&window_tests::press(at, link_key), cx);
     }
 
+    #[cfg(test)]
+    pub(crate) fn hover_cell(&mut self, col: u16, row: u16, link_key: bool, cx: &mut Cx<Self>) {
+        let position = window_tests::cell(self, col, row);
+        let modifiers = olo_kit::Modifiers { platform: link_key, ..Default::default() };
+        self.pointer_moved(&MouseMoveEvent { position, pressed_button: None, modifiers }, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn show_path_at_cell(&mut self, col: u16, row: u16, cx: &mut Cx<Self>) {
+        let at = window_tests::cell(self, col, row);
+        assert!(self.menu_path(at));
+        self.show_menu_path(cx);
+    }
+
     /// What is told the colours the terminal is drawn in: when another terminal is
     /// shown, and when they change.
     pub fn on_colors(&mut self, told: OnColors) {
@@ -1228,6 +1242,7 @@ impl TerminalView {
         } else {
             self.drawn.get_mut().term.vt_write(bytes);
         }
+        self.check_path_folder(cx);
         if self.selected.get() {
             self.selection_changed();
         }

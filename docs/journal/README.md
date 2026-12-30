@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### See which agents have finished in Fleet
+
+*14:55*
+
+A drained agent stops showing a busy mark. In short windows the moving message clears the crane and its crate.
+
+![See which agents have finished in Fleet](2026-12-30/145502-see-which-agents-have-finished-in-fleet.png)
+
+### Rex keeps the cursor on the right character
+
+*14:55*
+
+The block covers both cells of a wide character. It leaves the rest of the line at its original brightness.
+
+![Rex keeps the cursor on the right character](2026-12-30/145502-rex-keeps-the-cursor-on-the-right-character.png)
+
+### Read the letter under Armada’s cursor
+
+*14:55*
+
+A faint shell suggestion stays readable under the block. The cursor repaints the letter at its original position on a solid background.
+
+![Read the letter under Armada’s cursor](2026-12-30/145502-read-the-letter-under-armada-s-cursor.png)
+
 ### Keep the selected screen after a retry
 
 *14:54*

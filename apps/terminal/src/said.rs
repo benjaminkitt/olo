@@ -198,7 +198,8 @@ fn is_here(host: &str, here: &Here) -> bool {
         return false;
     }
     if host.contains('.') {
-        return host.eq_ignore_ascii_case(&here.host);
+        let full = host.strip_suffix('.').unwrap_or(host);
+        return !full.is_empty() && full.eq_ignore_ascii_case(here.host.strip_suffix('.').unwrap_or(&here.host));
     }
     here.host.split('.').next().is_some_and(|short| host.eq_ignore_ascii_case(short))
 }
@@ -230,10 +231,13 @@ fn osc7_dir(uri: &[u8], here: &Here) -> Option<PathBuf> {
 /// %-escape) from one that isn't this computer's, or isn't a report
 /// (None).
 fn osc7_local(uri: &[u8], here: &Here) -> Option<Option<PathBuf>> {
-    let rest = uri.strip_prefix(b"file://")?;
+    let (scheme, rest) = uri.split_at_checked(7)?;
+    if !scheme.eq_ignore_ascii_case(b"file://") {
+        return None;
+    }
     let slash = rest.iter().position(|&b| b == b'/')?;
     let host = std::str::from_utf8(&rest[..slash]).ok()?;
-    if !(host.is_empty() || host.eq_ignore_ascii_case("localhost") || is_here(host, here)) {
+    if !(host.is_empty() || host.strip_suffix('.').unwrap_or(host).eq_ignore_ascii_case("localhost") || is_here(host, here)) {
         return None;
     }
     Some(decoded(&rest[slash..]))
@@ -245,8 +249,9 @@ fn decoded(encoded: &[u8]) -> Option<PathBuf> {
     let mut bytes = encoded.iter();
     while let Some(&b) = bytes.next() {
         if b == b'%' {
-            let hex = [*bytes.next()?, *bytes.next()?];
-            path.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+            let high = char::from(*bytes.next()?).to_digit(16)?;
+            let low = char::from(*bytes.next()?).to_digit(16)?;
+            path.push(((high << 4) | low) as u8);
         } else {
             path.push(b);
         }
@@ -373,6 +378,13 @@ mod tests {
         let report = said.report(home).unwrap();
         let uri = report.strip_prefix(b"\x1b]7;").and_then(|r| r.strip_suffix(b"\x07")).unwrap();
         assert_eq!(osc7_dir(uri, &h), Some(PathBuf::from("/home/ada/My Work é")));
+        // The daemon replays a local spelling even if the shell gave the
+        // full DNS name. A later report from another host must leave it alone.
+        said.osc7(b"file://LOCALHOST./home/ada/draft%20", true, &h, home);
+        assert_eq!(said.report(home).unwrap(), b"\x1b]7;file:///home/ada/draft%20\x07");
+        said.osc7(b"FILE://OLO-BOX.EXAMPLE./home/ada/caf%C3%A9%20", true, &h, home);
+        said.osc7(b"file://olo-box.elsewhere./tmp", true, &h, home);
+        assert_eq!(said.report(home).unwrap(), b"\x1b]7;file:///home/ada/caf%C3%A9%20\x07");
         // A newer title says where it is now: that, said again.
         said.title(Some("ada@olo-box:~/work"), true, &h, home);
         let report = said.report(home).unwrap();
@@ -397,6 +409,9 @@ mod tests {
         said.osc7(b"file:///home/ada/caf%FF", true, &h, home);
         assert_eq!(said.followed(home), None, "set aside: /proc read instead");
         assert!(!said.has_word());
+        said.osc7(b"file:///home/ada/old", true, &h, home);
+        said.osc7(b"file:///home/ada/caf%+1", true, &h, home);
+        assert_eq!(said.report(home), None, "a signed digit is not a percent escape");
         assert!(representable(Path::new("/home/ada/a")));
         assert!(!representable(Path::new(std::ffi::OsStr::from_bytes(b"/home/ada/caf\xff"))));
     }

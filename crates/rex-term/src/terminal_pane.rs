@@ -14,6 +14,7 @@
 //! - Sub-row `Elastic` smooth scrolling reporting `g.note_scroll([0.0, seen, 0.0, max])`.
 //! - Search highlights, Copy Mode and an optional blinking cursor in the focused pane.
 
+mod block;
 mod drag;
 mod effects;
 mod palette;
@@ -362,6 +363,7 @@ struct RowCache {
     by_id: olo_rex_vt::RowMap<CachedRow>,
     order: Vec<Option<RowId>>,
     ascii: AsciiGlyphTable,
+    block: RefCell<block::Index>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -382,9 +384,16 @@ impl RowKey {
 
 #[derive(Clone, Copy, PartialEq)]
 struct GlyphStyle {
+    concealed: bool,
     fg: Hsla,
     bold: bool,
     italic: bool,
+}
+
+impl GlyphStyle {
+    fn cols(self, start: usize, end: usize) -> (u16, u16) {
+        if self.concealed { (0, 0) } else { (start as u16, end as u16) }
+    }
 }
 
 #[derive(PartialEq)]
@@ -423,6 +432,9 @@ struct CachedRow {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Glyph {
+    // The original columns of a cluster, including every cell of a
+    // ligature. Equal foreground and background colors stay hidden.
+    cols: (u16, u16),
     offset: Point<Pixels>,
     font: FontId,
     id: GlyphId,
@@ -653,6 +665,7 @@ fn paint_terminal(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
                 cache.key = Some(RowKey { metrics: m.clone(), default_fg, default_bg, selection_bg, selection_fg, palette });
                 cache.owner = frame.owner;
                 cache.by_id.clear();
+                cache.block.get_mut().row = None;
                 cache.ascii = [None, None, None, None];
             }
             cache.order.clear();
@@ -682,7 +695,8 @@ fn paint_terminal(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
         let at = frame.order.iter().position(|id| frame.rows.get(id).is_some_and(|r| r.row.viewport_y == i32::from(overlay.row)))?;
         let row = crate::predict::predicted_row(&frame.rows[&frame.order[at]].row, overlay);
         let built = build_cached_row(g, &mut visual.rows.borrow_mut().ascii, &row, m, default_fg, default_bg, selection_bg, selection_fg, &palette);
-        Some((at, built))
+        let wide = row.cells.get(usize::from(overlay.caret)).map(|cell| cell.wide).unwrap_or_default();
+        Some((at, built, wide))
     });
 
     // The terminal's cursor, where what was typed ahead leaves it (a
@@ -706,7 +720,7 @@ fn paint_terminal(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
             g.paint_layer(rect, |g| {
                 for (r_idx, maybe_id) in cache.order.iter().enumerate() {
                     let Some(id) = maybe_id else { continue };
-                    let Some(row) = ahead.as_ref().filter(|(at, _)| *at == r_idx).map(|(_, row)| row).or_else(|| cache.by_id.get(id)) else { continue };
+                    let Some(row) = ahead.as_ref().filter(|(at, ..)| *at == r_idx).map(|(_, row, _)| row).or_else(|| cache.by_id.get(id)) else { continue };
                     let y = origin.1 + r_idx as f32 * ch;
                     for bg in &row.bgs {
                         let mut quad = olo_kit::fill(Bounds::new(point(px(origin.0 + bg.x), px(y)), size(px(bg.width), px(ch))), bg.color);
@@ -729,7 +743,7 @@ fn paint_terminal(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
 
                 for (r_idx, maybe_id) in cache.order.iter().enumerate() {
                     let Some(id) = maybe_id else { continue };
-                    let Some(row) = ahead.as_ref().filter(|(at, _)| *at == r_idx).map(|(_, row)| row).or_else(|| cache.by_id.get(id)) else { continue };
+                    let Some(row) = ahead.as_ref().filter(|(at, ..)| *at == r_idx).map(|(_, row, _)| row).or_else(|| cache.by_id.get(id)) else { continue };
                     let y = origin.1 + r_idx as f32 * ch;
                     paint_ink(g, row, origin.0, y, m.baseline);
                 }
@@ -898,7 +912,31 @@ fn paint_terminal(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
             let highlight = olo_kit::fill(Bounds::new(point(px(x), px(y)), size(px(cw), px(ch))), cm_color);
             g.with_display_p3(false, |g| g.paint_quad(highlight));
         } else {
-            paint_cursor(g, &caret, caret_origin, (cw, ch), preedit_advance, cursor_color, line_px, focused && window_active, look);
+            paint_cursor(g, &caret, caret_origin, (cw, ch), preedit_advance, cursor_color, line_px, focused && window_active, look, |g, bounds, col, at| {
+                let cache = visual.rows.borrow();
+                let at = usize::from(at);
+                let id = frame.order.get(at).copied();
+                let predicted = ahead.as_ref().filter(|(r, ..)| *r == at);
+                let composing = preedit.is_some_and(|text| !text.is_empty());
+                let wide = if composing {
+                    CellWide::Narrow
+                } else if let Some((_, _, wide)) = predicted {
+                    *wide
+                } else {
+                    id.and_then(|id| frame.rows.get(&id)?.row.cells.get(usize::from(col))).map(|cell| cell.wide).unwrap_or_default()
+                };
+                let block = block::Block::new(bounds, wide, cursor_rgb, theme.cursor_text.unwrap_or(default_bg), m.minimum_contrast, look);
+                let rect = block.fill.bounds;
+                g.paint_quad(block.fill);
+                if !composing
+                    && let Some(id) = id
+                    && let Some(row) = predicted.map(|(_, row, _)| row).or_else(|| cache.by_id.get(&id))
+                {
+                    let mut index = cache.block.borrow_mut();
+                    index.prepare(id, row, cw);
+                    index.paint(g, row, rect, origin.0, m, block.ink);
+                }
+            });
             if !caret.password_input
                 && let Some((col, row)) = caret.viewport_pos
             {
@@ -928,7 +966,18 @@ fn paint_ink(g: &mut Painter, row: &CachedRow, x: f32, y: f32, baseline: f32) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_cursor(g: &mut Painter, cursor: &CursorInfo, origin: (f32, f32), (cw, ch): (f32, f32), preedit_advance: f32, cursor_color: Hsla, line_px: f32, focused: bool, look: CursorLook) {
+fn paint_cursor(
+    g: &mut Painter,
+    cursor: &CursorInfo,
+    origin: (f32, f32),
+    (cw, ch): (f32, f32),
+    preedit_advance: f32,
+    cursor_color: Hsla,
+    line_px: f32,
+    focused: bool,
+    look: CursorLook,
+    draw_block: impl FnOnce(&mut Painter, Bounds<Pixels>, u16, u16),
+) {
     if !cursor.visible {
         return;
     }
@@ -980,7 +1029,7 @@ fn paint_cursor(g: &mut Painter, cursor: &CursorInfo, origin: (f32, f32), (cw, c
             if cursor.password_input {
                 g.with_display_p3(false, |g| g.paint_quad(block(style::c([235, 168, 52, 210]))));
             } else {
-                g.paint_quad(block(cursor_color.opacity(0.82)));
+                draw_block(g, Bounds::new(r.origin, size(px(cw), px(ch))), col, row);
             }
         }
     }
@@ -1076,7 +1125,7 @@ fn build_cached_row(
                 ink
             }
         };
-        let st = GlyphStyle { fg: ink, bold: cell.style.bold, italic: cell.style.italic };
+        let st = GlyphStyle { concealed: fg == bg, fg: ink, bold: cell.style.bold, italic: cell.style.italic };
         let x = col as f32 * cw;
         let w = cw * span as f32;
 
@@ -1112,7 +1161,7 @@ fn build_cached_row(
             if glyphs.is_empty() {
                 glyphs.reserve(cols);
             }
-            glyphs.push(Glyph { offset: point(px(x), px(0.)), font, id, size: m.size, color: st.fg, emoji: false });
+            glyphs.push(Glyph { cols: st.cols(col, col + 1), offset: point(px(x), px(0.)), font, id, size: m.size, color: st.fg, emoji: false });
             continue;
         }
 
@@ -1152,6 +1201,7 @@ fn build_cached_row(
         let run = TextRun { len: text.len(), font, color: st.fg, background_color: None, underline: None, strikethrough: None, size: None };
         let layout = g.text_system().layout_line_now(text, px(m.size), &[run]);
         let mut anchor = CellAnchor::default();
+        let mut through = 0usize;
         for (run_index, shaped) in layout.runs.iter().enumerate() {
             let font = drawing_face(g, &m.style, shaped.font_id, *st);
             let monotonic = shaped.glyphs.windows(2).all(|w| w[0].index <= w[1].index);
@@ -1169,12 +1219,13 @@ fn build_cached_row(
                     } else {
                         starts.get(k + 1).map_or(*next, |&(_, col)| col)
                     };
-                    let adv = next_col.saturating_sub(col).max(1) as f32 * cw;
+                    through = next_col.max(col + 1);
+                    let adv = (through - col) as f32 * cw;
                     let width = f32::from(next_pos - gl.position.x).max(0.0);
                     let centre = if (width - m.advance).abs() > 0.5 { ((adv - width) / 2.0 * m.scale).round() / m.scale } else { 0.0 };
                     col as f32 * cw + centre
                 });
-                glyphs.push(Glyph { offset, font, id: gl.id, size: f32::from(shaped.font_size), color: st.fg, emoji: gl.is_emoji });
+                glyphs.push(Glyph { cols: st.cols(col, through), offset, font, id: gl.id, size: f32::from(shaped.font_size), color: st.fg, emoji: gl.is_emoji });
             }
         }
     }
@@ -1193,7 +1244,15 @@ fn build_cached_row(
         for shaped in &layout.runs {
             let font = drawing_face(g, &m.style, shaped.font_id, st);
             for gl in &shaped.glyphs {
-                glyphs.push(Glyph { offset: point(px(x0) + gl.position.x, gl.position.y), font, id: gl.id, size: f32::from(shaped.font_size), color: st.fg, emoji: gl.is_emoji });
+                glyphs.push(Glyph {
+                    cols: st.cols(col, col + span),
+                    offset: point(px(x0) + gl.position.x, gl.position.y),
+                    font,
+                    id: gl.id,
+                    size: f32::from(shaped.font_size),
+                    color: st.fg,
+                    emoji: gl.is_emoji,
+                });
             }
         }
     }
@@ -1333,9 +1392,22 @@ fn is_box_char(c: char) -> bool {
 }
 
 fn paint_shapes(g: &mut Painter, shapes: &[Shape], (ox, oy): (f32, f32)) {
-    for s in shapes {
-        match s {
-            Shape::Rect(x, y, w, h, c) => g.paint_quad(olo_kit::fill(Bounds::new(point(px(ox + x), px(oy + y)), size(px(*w), px(*h))), *c)),
+    for shape in shapes {
+        shape.paint(g, (ox, oy), None);
+    }
+}
+
+impl Shape {
+    fn extent(&self) -> (f32, f32) {
+        match self {
+            Self::Rect(x, _, width, ..) => (*x, x + width),
+            Self::Line(points, ..) | Self::Poly(points, ..) => points.iter().fold((f32::MAX, f32::MIN), |(a, b), &(x, _)| (a.min(x), b.max(x))),
+        }
+    }
+
+    fn paint(&self, g: &mut Painter, (ox, oy): (f32, f32), ink: Option<Hsla>) {
+        match self {
+            Shape::Rect(x, y, w, h, c) => g.paint_quad(olo_kit::fill(Bounds::new(point(px(ox + x), px(oy + y)), size(px(*w), px(*h))), ink.unwrap_or(*c))),
             Shape::Line(pts, width, c) => {
                 let mut b = PathBuilder::stroke(px(*width));
                 for (k, &(x, y)) in pts.iter().enumerate() {
@@ -1343,7 +1415,7 @@ fn paint_shapes(g: &mut Painter, shapes: &[Shape], (ox, oy): (f32, f32)) {
                     if k == 0 { b.move_to(pt) } else { b.line_to(pt) }
                 }
                 if let Ok(path) = b.build() {
-                    g.paint_path(path, *c);
+                    g.paint_path(path, ink.unwrap_or(*c));
                 }
             }
             Shape::Poly(pts, c) => {
@@ -1354,7 +1426,7 @@ fn paint_shapes(g: &mut Painter, shapes: &[Shape], (ox, oy): (f32, f32)) {
                 }
                 b.close();
                 if let Ok(path) = b.build() {
-                    g.paint_path(path, *c);
+                    g.paint_path(path, ink.unwrap_or(*c));
                 }
             }
         }
