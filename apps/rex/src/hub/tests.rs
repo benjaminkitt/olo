@@ -910,6 +910,20 @@ impl RexHub {
         }
     }
 
+    pub(crate) fn test_size_claims(&self, host: &str) -> impl FnMut() -> Vec<(String, Vec<String>)> {
+        let (send, mut commands) = tokio::sync::mpsc::unbounded_channel();
+        self.state.lock().unwrap().hosts.get_mut(host).unwrap().input_tx = Some(send);
+        move || {
+            let mut claims = Vec::new();
+            while let Ok(op) = commands.try_recv() {
+                if let HostInputOp::Own { session_id, block_ids } = op {
+                    claims.push((session_id, block_ids));
+                }
+            }
+            claims
+        }
+    }
+
     pub(crate) fn test_terminal_writes(&self, host: &str) -> impl FnMut() -> Vec<Value> {
         let (send, mut commands) = tokio::sync::mpsc::unbounded_channel();
         self.state.lock().unwrap().hosts.get_mut(host).unwrap().input_tx = Some(send);

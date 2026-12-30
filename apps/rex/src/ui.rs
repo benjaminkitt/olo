@@ -5218,9 +5218,6 @@ impl RexWindow {
         }
         let viewport = cx.viewport_size();
         self.observe_window_state(cx);
-        // (What its panes view may take its terminals by, as it is now.)
-        self.terminals_shown.set(self.shows_terminals(f32::from(viewport.width)));
-        let active = self.window_active && self.terminals_shown.get() && !self.find_open;
         let scale = cx.scale_factor();
         let surface = cx.surface_id();
         let hub = the_hub().clone();
@@ -5282,8 +5279,19 @@ impl RexWindow {
         self.present_pinned_tab(sess_info.as_ref());
         let elsewhere = sess_info.as_ref().and_then(|(_, session)| self.elsewhere(session));
         self.presentation.ghost = elsewhere.is_some();
-        if self.presentation.ghost {
-            self.terminals_shown.set(false);
+        // A prompt can cover the terminal through activation and every
+        // resize. Take the visible tab once when it comes back into view.
+        let visible = !self.presentation.ghost && self.shows_terminals(f32::from(viewport.width));
+        let was_visible = self.terminals_shown.replace(visible);
+        let active = self.window_active && visible && !self.find_open;
+        if visible
+            && !was_visible
+            && self.window_active
+            && self.role == WinRole::Workspace
+            && self.presentation.pinned.is_none()
+            && let Some((host, session)) = &sess_info
+        {
+            hub.take_tab_in_front(host, &session.session_id);
         }
         if crate::alternate::profile().is_some() {
             let selected = sess_info.as_ref().filter(|_| !self.presentation.ghost && self.active_screen.is_none());
@@ -6828,7 +6836,13 @@ impl RexWindow {
                             let menu_row = ChildMenuRow::from(child);
                             let viewing_child_tr = matches!(&active_view, Some(crate::activity_watch::ViewTarget::PaneTranscript { bk, .. }) if bk == &child.bk);
                             let sub_selected = !child.ancestor_only && (shown.as_ref() == Some(&child.bk) || active_in_folded_child);
-                            let sub_menu_key = ActivityTarget::Child { host: *instance, pane: child.bk.clone(), record: child.row.entry.id.clone(), window: child.row.entry.window_id.clone() };
+                            let sub_menu_key = ActivityTarget::Child {
+                                host: *instance,
+                                pane: child.bk.clone(),
+                                record: child.row.entry.id.clone(),
+                                window: child.row.entry.window_id.clone(),
+                                command: child.command,
+                            };
                             let sub_menu_target = on_menu_row(&sub_menu_key);
                             let tip_key = format!("rex-sub-{}", child.row.entry.id);
                             let mut tip_text = format!("{} ({}) — Click to open terminal", child_title, child.harness.clone().unwrap_or_else(|| child.row.entry.what()));
@@ -10925,7 +10939,7 @@ fn agent_row_word(act: AgentActivity, folded_urgent: Option<&(String, u8)>) -> O
 #[derive(Clone, PartialEq, Eq)]
 enum ActivityTarget {
     Pane { host: u64, pane: BlockKey },
-    Child { host: u64, pane: BlockKey, record: String, window: String },
+    Child { host: u64, pane: BlockKey, record: String, window: String, command: bool },
     Screen { host: u64, id: olo_screen_pane::ScreenId, started: Option<u64>, launch: Option<olo_screen_pane::screens::LaunchIdentity> },
 }
 
@@ -11152,7 +11166,8 @@ pub(crate) struct ChildMenuRow {
     pub(crate) bk: BlockKey,
     pub(crate) window_id: String,
     pub(crate) title: String,
-    pub(crate) help: crate::agent::Help,
+    /// A shell command has no agent transcript, reference or approval settings.
+    pub(crate) help: Option<crate::agent::Help>,
     pub(crate) minds: bool,
     /// A tab its agent made itself (`NativeSubagent::tab`): no child to
     /// stop, a tab to close.
@@ -11166,7 +11181,7 @@ impl From<&NativeChildItem> for ChildMenuRow {
             bk: child.bk.clone(),
             window_id: child.row.entry.window_id.clone(),
             title: activity_child_title(&child.row.entry),
-            help: child.help.clone(),
+            help: (!child.command).then(|| child.help.clone()),
             minds: child.row.entry.is_shared_minder(),
             tab: child.row.entry.tab,
             close_pin: child.close_pin.clone(),
@@ -11223,7 +11238,16 @@ pub(crate) fn activity_child_menu(hub: &RexHub, child: &ChildMenuRow, viewing_tr
     // under it moves to its parent, as the agents service has it.)
     let can_stop_tree = !child.tab && if minds { child_has_agents } else { has_sub_kids };
     let stands = child.close_pin.as_ref().is_some_and(|pin| hub.child_tab_close_pin_stands(&child.bk.host_key, pin));
-    let mut menu = agent_row_menu("sub", viewing_transcript, &child.help, tracker, fold)
+    let menu = if let Some(help) = &child.help {
+        agent_row_menu("sub", viewing_transcript, help, tracker, fold)
+    } else {
+        let mut menu = Menu::new("").item("Show Terminal", "sub.terminal").item(olo_kit_base::tracker::LABEL, "sub.open_in_tracker").enabled(tracker);
+        if let Some(fold) = fold {
+            menu = menu.item(fold, "sub.toggle_fold");
+        }
+        menu
+    };
+    let mut menu = menu
         .separator()
         .item(
             if child.tab {
@@ -12390,10 +12414,10 @@ mod activity_tests {
             session.windows.push(child);
         }
         let follow = desk.hub.test_agent_follower("work");
-        let show = |id: &str, title: &str| {
+        let show = |id: &str, title: &str, cli: &str| {
             let frame = json!({"t":"snapshot","proto":1,"cursor":1,"agents":[{
                 "id":id, "host_key":"", "session_id":"S", "window_id":"child", "block_id":"nested",
-                "parent_window_id":"W", "parent_block_id":"B", "title":title, "cli":"command",
+                "parent_window_id":"W", "parent_block_id":"B", "title":title, "cli":cli,
                 "model":"", "effort":"", "state":"working"
             }]});
             follow(Some(&frame.to_string()));
@@ -12407,15 +12431,38 @@ mod activity_tests {
             drawn(&desk.window, |_| ());
         };
         let open = || drawn(&desk.window, |cx| menu::shown(cx).is_some());
-        show("review-1", "Review");
-        let at = drawn(&desk.window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "ListItem" && n.name.as_ref().is_some_and(|name| name.as_ref() == "Review")).unwrap().bounds.center());
-        for down in [true, false] {
-            drawn(&desk.window, move |cx| cx.headless_button(at, MouseButton::Right, down)).recv_timeout(Duration::from_secs(3)).unwrap();
-        }
+        let check_menu = |agent| {
+            let at = drawn(&desk.window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "ListItem" && n.name.as_ref().is_some_and(|name| name.as_ref() == "Review")).unwrap().bounds.center());
+            for down in [true, false] {
+                drawn(&desk.window, move |cx| cx.headless_button(at, MouseButton::Right, down)).recv_timeout(Duration::from_secs(3)).unwrap();
+            }
+            let choices = drawn(&desk.window, |cx| {
+                menu::shown(cx)
+                    .unwrap()
+                    .items
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        menu::MenuItem::Action(a) => Some(a.command.to_string()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            });
+            for command in ["sub.terminal", "sub.open_in_tracker", "sub.stop", "sub.force_stop"] {
+                assert!(choices.iter().any(|c| c == command), "{choices:?}");
+            }
+            for command in ["sub.transcript", "sub.copy_ref", "sub.keep_going", "sub.auto_approve"] {
+                assert_eq!(choices.iter().any(|c| c == command), agent, "{command} in {choices:?}");
+            }
+        };
+        show("agent", "Review", "codex");
+        check_menu(true);
+        show("review-1", "Review", "command");
+        assert!(!open(), "a command inherited an agent's menu");
+        check_menu(false);
         assert!(open());
-        show("review-1", "Revised");
+        show("review-1", "Revised", "command");
         assert!(open(), "a title change keeps the row");
-        show("review-2", "Revised");
+        show("review-2", "Revised", "command");
         assert!(!open(), "a new record with the same tab and title inherited the old menu");
 
         // The leading edge of the icon belongs to the pane. Only its
@@ -12434,6 +12481,14 @@ mod activity_tests {
         assert_eq!(drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.active_host.clone()).unwrap()), "work");
         click(arrow.center());
         assert!(!child_visible(), "the disclosure arrow should still fold the row");
+        let filter = |action: &'static str| {
+            drawn(&desk.window, move |cx| cx.update_main_view(|v: &mut RexWindow, cx| v.local_action(action, cx)).unwrap());
+            drawn(&desk.window, |_| ());
+        };
+        filter("activity.filter.query:Revised");
+        assert!(child_visible(), "search hid a match under its folded parent");
+        filter("activity.filter.clear");
+        assert!(!child_visible(), "clearing search lost the original fold");
     }
 
     #[test]
