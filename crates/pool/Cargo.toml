@@ -14,6 +14,7 @@ desktop = ["dep:olo-system"]
 
 [dependencies]
 olo-sync.workspace = true
+olo-watch.workspace = true
 olo-net.workspace = true
 olo-protocol.workspace = true
 # (The desktop's: the login keyring, and who holds a listening socket.

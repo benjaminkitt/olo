@@ -10779,6 +10779,7 @@ dependencies = [
  "olo-pty",
  "olo-sync",
  "olo-system",
+ "olo-watch",
  "olo-xdg",
  "rcgen",
  "reqwest 0.12.28",
