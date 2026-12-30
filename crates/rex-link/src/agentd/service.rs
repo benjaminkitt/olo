@@ -11563,6 +11563,45 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn a_run_cannot_close_over_a_new_job_a_question_or_a_replacement() {
+        let prompt = "────────────────────\n>\n────────────────────\n? for shortcuts";
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Agy, None).await;
+        let service = &target.mock.service;
+        let caller = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:blk-lead".into()), child: None };
+        service.lock().live.get_mut("sa-w").unwrap().answers = Some(7);
+        *target.screen.lock().unwrap() = json!({"content":prompt});
+        let before = target.ask("status", &["sa-w", "--json"]).await;
+        assert!(before.ok && before.data["answers"] == 7, "{before:?}");
+        let run = json!({"id":"sa-w","window_id":"win-sa-w","block_id":"blk-sa-w","started_at":before.data["started_at"],"answers":7});
+        let stop = Request { op: "stop".into(), session: "sess-1".into(), obj: Some(json!({"finish_run":run})), ..Default::default() };
+
+        *target.screen.lock().unwrap() = json!({"content":format!("{prompt} · 1 task(s) · /tasks")});
+        let job = service.agent_op(&stop, &caller).await;
+        assert!(!job.ok && job.data["waiting_on"] == "own_run", "{job:?}");
+        *target.screen.lock().unwrap() =
+            json!({"content":"────────────────────\nWhich port should I check?\n> 1. Port A\n  2. Port B\n  ↑/↓ Navigate · enter Select\n────────────────────\n? for shortcuts · 1 task(s) · /tasks"});
+        let question = service.agent_op(&stop, &caller).await;
+        assert_eq!(question.code, 3, "{question:?}");
+        assert_eq!(question.data["state"], "waiting_question");
+
+        *target.screen.lock().unwrap() = json!({"content":prompt});
+        service.lock().live.get_mut("sa-w").unwrap().answers = Some(8);
+        assert!(!service.agent_op(&stop, &caller).await.ok);
+        // The old ID now resolves by name to a live replacement.
+        {
+            let mut st = service.lock();
+            st.reg.entries.clear();
+            let new = test_entry("sa-next", "sa-w");
+            st.live.insert(new.id.clone(), Live::new());
+            st.reg.register(new);
+        }
+        let replacement = service.agent_op(&stop, &caller).await;
+        assert!(!replacement.ok);
+        assert!(service.lock().reg.entries[0].exited_at.is_none());
+        assert!(target.writes.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn window_inventory_must_prove_the_whole_window_gone_after_a_close_error() {
         let entry = test_entry("sa-close", "close");
         let view = |windows: Value| Ok(json!({ "session_id": entry.session_id, "windows": windows }));

@@ -52298,30 +52298,24 @@ agents through the night, could not move to it.
 - *One agent for one prompt, and a watch that goes on* (`agentd/
   client.rs`, `one_shot` and `follow_watch`; the ShiftUp lead's items
   36 and 38, 2026-11-27, with Ben's words through them: "ergonomics
-  matter i want it to work as seamlessly for you as possible"). Both
-  are several askings of the service made by the command itself:
-  nothing new in the service, so a helper put on a host brings them
-  without its service being replaced.
+  matter i want it to work as seamlessly for you as possible").
   - `olo agent run <claude|codex|agy> --model … --effort … (--prompt
     TEXT | --prompt-file FILE) [--name N] [--out FILE] [--keep-tab]
-    [--timeout SECS] [--json]` and whatever `start` takes (`--minder`
-    among it): "starts it, returns when the prompt's own turn has ended
-    (or it exited or failed), prints its whole last message (and writes
-    it to `--out`), and stops the tab unless told to keep it; non-zero
-    when the turn did not end as a turn". It is `start`, a `watch` of
-    that child from the start's cursor until a rest whose `answers` is
-    that cursor (the prompt's own turn's end, never a rest before it:
-    "Which turn a rest belongs to"), then `stop`. Status 0, its turn
-    ended and it has a message to give; 1, it failed, exited, came to
-    rest without taking its prompt up, or came to rest with no message
-    of its own (`ended_as: "silent"`: a turn's end with nothing of the
-    agent's to give is no reading, whatever it answers; one such was
-    reported done with a null message, the agent having done nothing:
-    the ShiftUp lead's item 46, 2026-11-27); 3, it stands on a question
-    or asks leave and nobody is
-    set to answer (its tab kept, the words say how to answer it); 124,
-    `--timeout` passed (kept). From a parent's shell it is a background
-    command that ends when the reading is in.
+    [--timeout SECS] [--json]` accepts the options of `start`. It
+    watches for the turn that answers the start cursor and returns
+    the reply immediately. A job in `background_shells`, including
+    a development server, or a task in Antigravity's footer keeps
+    the tab open. A question or approval takes priority. Otherwise
+    the service rechecks the original agent, window, block, start
+    time and turn before closing. The structured `finish_run` field
+    gives an older service no ordinary `stop` target, so that service
+    leaves the tab open. Exit 0 means the turn produced a reply.
+    Exit 1 covers a failed agent, an early exit, an unanswered
+    prompt or an empty reply (`ended_as: "silent"`). The ShiftUp
+    lead reported an empty reply as a false success in item 46 on
+    2026-11-27. Exit 3 means the agent needs an answer or approval.
+    Exit 124 means `--timeout` expired. In both cases the tab stays
+    open. With `--json`, `stopped` says whether Rex closed the tab.
   - *From a shell that isn't in Rex* (`ops.rs`, `place`,
     `session_of_tab`; 2026-11-27, the ShiftUp lead's item 45: "a child
     started from a shell that is not in Rex (a cron job, a plain ssh

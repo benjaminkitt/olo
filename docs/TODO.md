@@ -22206,16 +22206,6 @@ spaces when another filter changes. Four tests, each failing on main
   or the descriptions of those findings. Compare each with the
   current host checks before marking it resolved.
 
-- **Agent work that can escape a status check.** The review of the
-  missed shell and the working Codex (Astra 6.2, 2026-11-27,
-  `astra-acd8dc5c6d`) left these cases to check.
-  - **8.** Decide when `watch` should report a finished turn and
-    `olo agent run` should close its tab if the agent still has work
-    running. Status reports `waiting_on: own_run` for a Claude Code
-    build or an Antigravity task listed in the footer. Document the
-    decision in the bridge skill.
-
-
 - **Auto Approve and input from another Rex client.**
   A brief Rex command can send a key that the program never
   echoes. Older clients can do the same, as can another desktop
@@ -31989,6 +31979,12 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Rex keeps the tab open for a running job.**~~ `olo agent run`
+  returns the reply as soon as the turn ends. If a task or development
+  server is still running, the tab stays open. A question or approval
+  still needs an answer. Rex checks the tab and turn again before
+  closing, so a delayed reply cannot close a replacement.
 
 - ~~**Revert could leave a display in the trial resolution.**~~
   Display reads the monitor’s modes again. If it still offers the
