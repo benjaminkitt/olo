@@ -22195,7 +22195,6 @@ spaces when another filter changes. Four tests, each failing on main
     - Deskbar (Opus #18, #19): menu shortcuts "with no spaces: "⌥⌘Space", "⌘F3", "⌃⌘Q"" and U+2303 for Control, a separator before "Lock Screen"; the tray's four icons "as 16 pt Olo isometric icons".
     - Small items (Opus #20): "Keyboard Shortcuts" needs its "…"; Display's four pop-ups "all four 112 pt"; Date & Time's 28-pt tab inset to 12; a web-document icon for .html; tone hands "16 pt glyphs in 22 pt squares, on a sunken white strip".
     - Tests (Astra #26): "Reverting FindView to read shared search state at deferred delivery would leave `replace_says_whether_it_replaced` green … Exercise two queued dialog submissions"; the emoji warm-size test "calls only `emoji_size`": both want a window-level harness StyledEdit and the picker don't have.
-    - The Emoji Picker with no colour font at all loads its grid in 5.8 s on a dev build (measured: the panel at 0.26 s; with a colour font, COLR or CBDT, everything at 0.26 s): `fallback_check` shapes each single-character emoji through the kit's fallbacks, about 4 ms each. Stream the grid group by group, or ask the fonts' character maps first.
     - Consider showing a card for an unreadable PDF in Viewer, as
       for a damaged picture. It could include the icon, filename,
       reason and Show in Tracker.
@@ -22427,8 +22426,6 @@ spaces when another filter changes. Four tests, each failing on main
     DriveSetup. Keep the request for demos for Activity Monitor,
     Log Viewer and OS Updates. Slack, the login screen and the lock
     screen still need their own scenes.
-  - Try the published install steps on a fresh Fedora system
-    (`tools/dev/installer-check`). The phone-width checks passed.
   - *What the two reviewers found and is not done* (one round,
     2026-11-26; done from it: a scratch path in Agent Screens' footer,
     windows cutting each other's words, a "Trash" label left under a
@@ -23799,16 +23796,6 @@ spaces when another filter changes. Four tests, each failing on main
   turn. (The proxy offering Codex HTTP/2 was its leg to the proxy, which
   ChatGPT never sees: let go.)
   **To do**:
-  - **Checks on supported upgrades and retries.**
-    - Check that a retry uses the correct account ID and client
-      capture after Sign In Again, including after a restart.
-    - Check a temporary refusal while finishing a Terminal sign-in
-      carried from an older release. Keep it for the account that
-      started it, in the order it was read, through a renewal or
-      another upgrade.
-    - A capture limited to usage may lack the account ID. Check
-      whether it replaces an identified capture for that sign-in,
-      including after a handover. Never borrow another sign-in’s ID.
   - **Parked design.** `pool-sign-ins-attempt` (2026-11-20) would
     keep a sign-in’s credentials, cookies, capture and connections
     together. Specify who owns a request through a retry, replacement
@@ -32071,6 +32058,49 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Installing Olo on a fresh Fedora Workstation.**~~ On Fedora
+  44, the published installer closed before the license screen
+  with an LLVM graphics error. Fedora’s Mesa and LLVM updates
+  let the same Olo 2026.12.29 installer finish. GDM offered
+  Olo Desktop, GNOME and GNOME Classic. The phone-width checks
+  also passed.
+- ~~**Signing in on a Virtio display without 3D acceleration.**~~
+  Fedora exposed a render node, but Mesa drew in software. The
+  published compositor returned to the login screen. With the
+  corrected compositor in a separate copy of the session, GDM
+  started Olo twice. DeskCalc restored the calculation on the
+  second login. Both virtual display tests checked two frames.
+- ~~**Emoji Picker without a color font.**~~ The picker now looks up
+  missing characters together. It no longer reopens every system font
+  for each missing picture. The grid still offers only emoji the Kit
+  can draw whole.
+- ~~**Rex messages and Show Screen.**~~ An agent reference has
+  to match one pane on the receiving host. The target list keeps
+  the sessions and omits ambiguous addresses. A message stops if
+  the window, process or coding program changes. A new desktop
+  sends the program name to the receiving helper. Older versions
+  omit or ignore it. With both apps updated, Show Screen keeps
+  the selected host’s key even when another host has that label.
+- ~~**Token Manager retries.**~~ A delayed renewal cannot put back
+  the old Codex workspace after Sign In Again. A correction to an
+  email address’s capitalization leaves a valid renewal in place.
+  A retry uses the new sign-in’s request data. A usage-only update
+  keeps a verified account ID even when the old copy writes last.
+  Token Manager reads older request templates but waits for a
+  fresh capture before using an ID it cannot tie to this sign-in.
+- ~~**Terminal sign-ins during a reset or upgrade.**~~ Token Manager
+  keeps the sign-in for the next copy if the old one has finished
+  saving. If startup fails or a reset is still using the account,
+  the running copy waits and checks the original sign-in again.
+  A pending reset still requires confirmation before it can be lost.
+- ~~**A swipe as a tab changes.**~~ Overview can show the newly
+  selected app before the next frame. The check covers a group
+  of tabs, a tab chosen from that group and a window that stops
+  drawing while another tab takes the keyboard.
+- ~~**Opening install instructions on a phone.**~~ The website
+  check taps each heading, including Build it from source. It
+  now fails if a tap leaves any of the three sections closed.
 
 - ~~**Armada Status and Agent Pins.**~~ Status cards show a
   connected person’s display name. The tip also identifies the
