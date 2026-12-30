@@ -4411,6 +4411,9 @@ impl Linked {
 #[path = "../../../tools/dev/test_child.rs"]
 mod test_child;
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+#[cfg(test)]
 #[path = "../../../tools/dev/test_invocation.rs"]
 mod test_invocation;
 
@@ -5250,10 +5253,10 @@ wait
         let me = Linked::open(&std::env::current_exe().unwrap()).expect("a test is a dynamic program");
         let libraries = me.needed();
         assert!(libraries.iter().any(|l| l.starts_with("libc.so")), "{libraries:?}");
-        let script = std::env::temp_dir().join(format!("olo-screens-needed-{}", std::process::id()));
+        let scratch = test_dir::new("olo-screens-needed-");
+        let script = scratch.path().join("script");
         std::fs::write(&script, "#!/bin/sh\necho hello\n").unwrap();
         assert!(Linked::open(&script).is_none());
-        let _ = std::fs::remove_file(&script);
         // And this host has what it asks for, each at the versions it needs.
         let dirs = library_dirs();
         for library in &libraries {
