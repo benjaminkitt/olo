@@ -2142,18 +2142,12 @@ pub fn can_submit_continuation(agent: Agent, before: &str, screen: &str, message
 /// command?") with its first answer, "1. Yes", chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {
-    /// Which question it is: the dialog's text, its digits aside (Claude
-    /// Code's "will automatically block this request in 1:50" counts down
-    /// under it), so the same question isn't taken for a new one.
+    /// Which question the timer belongs to. Claude Code's countdown
+    /// can change every second without restarting the timer.
     pub key: u64,
-    /// The key this same question had before 2026-11-29, when a box that
-    /// shows no command of its own had nothing of what it asks about in
-    /// its key ([`ApprovalPrompt::key_was`]); the same as [`Self::key`]
-    /// for every other question. For a Stop kept across an upgrade: the
-    /// key Rex or Terminal saved was made by the build before, so a
-    /// question is still the person's where the saved key is either. (It
-    /// matches more boxes than `key` does, which only ever holds Auto
-    /// Approve back.)
+    /// The question's older key ([`ApprovalPrompt::key_was`]). Rex
+    /// and Terminal can use it to keep a Stop across an upgrade.
+    /// It can match several questions and must never authorize a yes.
     pub was: u64,
     /// Its question ("Do you want to proceed?").
     pub question: String,
@@ -2254,11 +2248,11 @@ pub fn approvable(screen: &str) -> Option<Ask> {
 /// The permission question an agent asks, whatever its shape, as Auto
 /// Approve may answer it (Ben, 2026-11-26, of a read outside the working
 /// directories that never counted down: "when it's on it should auto
-/// approve everything after a 30s countdown"): any question
-/// [`parse_approval`] reads (each agent's, its answers by what they
-/// mean), answered with the yes that keeps nothing: the one for this
-/// once, wherever it stands; where a question has none, the one for this
-/// conversation alone. Never a yes that is kept in settings or switches
+/// approve everything after a 30s countdown"). Claude Code must
+/// finish drawing the command before the countdown starts. Of the
+/// choices [`parse_approval`] reads, use the yes for this once,
+/// wherever it stands, or the one for this conversation alone if
+/// there is no one-time choice. Never a yes that is kept in settings or switches
 /// the agent's mode, and never a plan to choose a mode for (Ben, the same
 /// day, of the two left unanswered: "i want folder trust auto approved.
 /// plans should not be though").
@@ -2280,6 +2274,9 @@ pub fn approvable_for(agent: Agent, screen: &str) -> Option<Ask> {
         return trust_ask(&trust);
     }
     let asked = parse_approval(agent, screen)?;
+    if agent == Agent::Claude && !asked.command_whole {
+        return None;
+    }
     let of_kind = |kind: ChoiceKind| -> Vec<usize> { asked.choices.iter().filter(|c| c.kind == kind).map(|c| c.index).collect() };
     let (once, session) = (of_kind(ChoiceKind::Once), of_kind(ChoiceKind::AllowSession));
     let yes = match (&once[..], &session[..]) {
@@ -2689,11 +2686,9 @@ pub struct ApprovalChoice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalPrompt {
     pub key: u64,
-    /// [`Self::key`] as it was made before 2026-11-29: of the box's parsed
-    /// parts alone, without what a box that shows no command of its own
-    /// asks about. Equal to `key` wherever the box has a command. Only for
-    /// knowing again a key that a build before saved ([`Ask::was`]); two
-    /// boxes may share it.
+    /// A saved Stop can predate the subject rows, or the distinction
+    /// between a tool heading and the arguments inside dashed fences.
+    /// Only for recognizing an older Stop ([`Ask::was`]).
     pub key_was: u64,
     pub question: String,
     pub tool: Option<String>,
@@ -2719,7 +2714,8 @@ pub struct ApprovalPrompt {
     /// it reads of it (a list, `--approve-all-but`): a command the box
     /// shows part of is nobody's to allow unread (a code review's 3,
     /// 2026-11-27: `cargo test &&` on one row, `cargo fmt` on the next,
-    /// once read as the first alone). True of a box with no command.
+    /// once read as the first alone). A question that needs no command
+    /// can be complete. Empty command fences cannot.
     pub command_whole: bool,
 }
 
@@ -3750,23 +3746,46 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
         let t = l.trim();
         t.len() >= 12 && t.chars().all(|c| c == '╌' || c == '─')
     };
-    let dash_positions: Vec<usize> = header_slice.iter().enumerate().filter_map(|(i, l)| is_dash(l).then_some(i)).collect();
+    let mut dash_positions: Vec<usize> = header_slice.iter().enumerate().filter_map(|(i, l)| is_dash(l).then_some(i)).collect();
+    let claude_fences = agent == Agent::Claude && dash_positions.iter().any(|&i| header_slice[i].contains('╌'));
+    if claude_fences {
+        // The solid line above the tool name cannot close a command.
+        dash_positions.retain(|&i| header_slice[i].contains('╌'));
+    }
+    let mut complete_fences = !claude_fences;
+    let mut arguments = 0..0;
+    let mut old_start = None;
     if dash_positions.len() >= 2 {
-        let a = dash_positions[dash_positions.len() - 2];
+        let previous = dash_positions[dash_positions.len() - 2];
+        let a = if claude_fences { dash_positions[0] } else { previous };
         let b = dash_positions[dash_positions.len() - 1];
-        for l in &header_slice[a + 1..b] {
-            let t = l.trim().trim_start_matches('│').trim();
+        if claude_fences {
+            // An indented row of dashes inside a script is data. Only
+            // one pair at the same margin can bound an automatic answer.
+            arguments = a + 1..b;
+            let margin = indent_of(header_slice[a]);
+            complete_fences = indent_of(header_slice[b]) == margin
+                && header_slice[a].trim() == header_slice[b].trim()
+                && dash_positions[1..dash_positions.len() - 1].iter().all(|&i| indent_of(header_slice[i]) > margin);
+        }
+        for i in a + 1..b {
+            let t = header_slice[i].trim().trim_start_matches('│').trim();
             if let Some(n) = parse_folded(t) {
                 folded_lines = Some(n);
             } else if !t.is_empty() {
                 cmd_lines.push(t.to_owned());
             }
+            if i == previous {
+                old_start = Some(cmd_lines.len());
+            }
         }
+        complete_fences &= !claude_fences || !cmd_lines.is_empty();
     }
 
     // Check `Requesting permission for:` (Antigravity) and tool headers (`Bash command`, `Edit file`, etc.).
     let mut in_req = false;
-    for l in header_slice {
+    let mut old_tool = None;
+    for (i, l) in header_slice.iter().enumerate() {
         let t = l.trim();
         if let Some(n) = parse_folded(t) {
             folded_lines = Some(n);
@@ -3787,6 +3806,16 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
                     tool = Some(name.to_owned());
                 }
             }
+            // A wrapped URL can put Read(file) on a line of its own.
+            // Remember the old interpretation only for a saved Stop.
+            if arguments.contains(&i)
+                && let Some(name) = tool.take()
+            {
+                old_tool.get_or_insert(name);
+            }
+        }
+        if arguments.contains(&i) {
+            continue;
         }
         if tl.starts_with("requesting permission for:") {
             in_req = true;
@@ -3822,7 +3851,7 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     // Collect ALL continuation command lines within the dialog header (never
     // stopping at line 1 so multi-line commands with a dangerous second line
     // cannot slip past approval-list matching — Astra #7).
-    if cmd_lines.is_empty() {
+    if cmd_lines.is_empty() && !claude_fences {
         let mut saw_tool_hdr = false;
         for l in header_slice {
             let t = l.trim();
@@ -3866,12 +3895,23 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     // `main2.rs` in the place of one for `main1.rs` was the same box, and
     // answered at the first one's time.)
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    ("approval", &question_text, &tool, &command, folded_lines).hash(&mut h);
-    for c in &choices {
-        (&c.label, c.kind).hash(&mut h);
-    }
-    let key_was = h.finish();
+    let key_of = |tool: &Option<String>, command: &Option<String>| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        ("approval", &question_text, tool, command, folded_lines).hash(&mut h);
+        for c in &choices {
+            (&c.label, c.kind).hash(&mut h);
+        }
+        h
+    };
+    let mut h = key_of(&tool, &command);
+    let key_was = if old_tool.is_some() || old_start.is_some() {
+        // Older versions took only the text below the last interior
+        // dash row. Their key can keep a Stop, never authorize a choice.
+        let old_command = old_start.map(|start| cmd_lines[start..].join("\n"));
+        key_of(if old_tool.is_some() { &old_tool } else { &tool }, if old_start.is_some() { &old_command } else { &command }).finish()
+    } else {
+        h.finish()
+    };
     // (A box that shows no command of its own still asks about something:
     // what its own rows say (a read outside the working directories names
     // its file there, a fetch its address), or, where no rule bounds it,
@@ -3898,16 +3938,20 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
             }
         }
         let named = |t: &str| t.split_once('(').is_some_and(|(name, _)| !name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-'));
-        if header_slice.first().is_some_and(|l| ruled(l)) {
-            // Its own rows, under its rule: all it says but what counts
-            // down or comes and goes there (its warning of the time left,
-            // a tip).
+        let has_rule = header_slice.first().is_some_and(|l| ruled(l));
+        if has_rule || claude_fences {
+            // A short pane can clip the rule above an MCP call. Keep
+            // the heading with its fenced arguments even then. With
+            // no visible heading we cannot tell read from delete.
+            if claude_fences && !header_slice[..dash_positions[0]].iter().any(|l| !l.trim().is_empty() && !ruled(l)) {
+                complete_fences = false;
+            }
             // (A warning left standing, where its countdown wasn't taken
             // out whole before this: a sentence wrapped onto more rows than
             // `auto_blocks` follows, in a very narrow pane. All of it to
             // the next empty row: its clock is on one of them.)
             let mut warning = false;
-            for l in &header_slice[1..] {
+            for l in &header_slice[usize::from(has_rule)..] {
                 let t = l.trim();
                 if t.is_empty() {
                     warning = false;
@@ -3938,7 +3982,10 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     }
 
     let subject = (!subject.is_empty()).then(|| subject.join("\n"));
-    let command_whole = shows_whole(command.as_deref(), folded_lines);
+    // An older Claude Code can paint the Bash heading and choices
+    // before the command. A complete Bash(...) call needs no heading.
+    let missing_body = agent == Agent::Claude && command.is_none() && header_slice.iter().any(|l| l.trim().eq_ignore_ascii_case("Bash command"));
+    let command_whole = complete_fences && !missing_body && shows_whole(command.as_deref(), folded_lines);
     Some(ApprovalPrompt { key: h.finish(), key_was, question: question_text, tool, subject, command, folded_lines, choices, selected_index: Some(selected_index), auto_block_secs, command_whole })
 }
 
@@ -5397,6 +5444,46 @@ mod tests {
         // (A box with no command to show, an edit's: nothing of a command is missing.)
         let edit = parse_approval(Agent::Claude, " Do you want to make this edit to main.rs?\n ❯ 1. Yes\n   2. No\n Esc to cancel\n").unwrap();
         assert!(edit.command.is_none() && edit.command_whole);
+    }
+
+    fn claude_command_box(rows: &str) -> String {
+        format!("────────────────────────\n Bash command\n{rows}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No (esc)\n Esc to cancel\n")
+    }
+
+    #[test]
+    fn claudes_command_keeps_an_indented_dashed_argument() {
+        let dashed = "╌".repeat(24);
+        let show = |first: &str| claude_command_box(&format!(" Write notes\n{dashed}\n cat <<'EOF'\n {first}\n   {dashed}\n EOF\n{dashed}"));
+        let first = show("First line");
+        let prompt = parse_approval(Agent::Claude, &first).unwrap();
+        assert_eq!(prompt.command.as_deref(), Some(format!("cat <<'EOF'\nFirst line\n{dashed}\nEOF").as_str()));
+        assert!(prompt.command_whole);
+        let ask = |s: &str| approvable_for(Agent::Claude, s).expect("a complete command");
+        assert_ne!(ask(&first).key, ask(&show("Different first line")).key);
+        // A Stop saved when only the last line was read still holds.
+        let tail = claude_command_box(&format!("{dashed}\n EOF\n{dashed}"));
+        assert_eq!(ask(&first).was, ask(&tail).key);
+    }
+
+    #[test]
+    fn claudes_command_needs_a_body_between_its_fences_for_an_automatic_yes() {
+        let dashed = "╌".repeat(24);
+        for body in [format!("{dashed}\n  \n{dashed}"), format!("{dashed}\n echo ready"), format!("{dashed}\n echo first\n{dashed}\n echo next\n{dashed}")] {
+            let screen = claude_command_box(&format!(" Check the result\n{body}"));
+            let prompt = parse_approval(Agent::Claude, &screen).expect("a question the caller can still answer");
+            assert_eq!(prompt.choices.len(), 2);
+            assert_eq!(prompt.selected_index, Some(0));
+            assert!(!prompt.command_whole && approvable_for(Agent::Claude, &screen).is_none(), "{prompt:?}");
+        }
+        for body in ["   echo ready".to_owned(), format!("{dashed}\n echo ready\n{dashed}")] {
+            let screen = claude_command_box(&body);
+            assert_eq!(approvable_for(Agent::Claude, &screen).unwrap().down, 0);
+        }
+        for body in ["   echo ready &&", "   "] {
+            let screen = claude_command_box(body);
+            let prompt = parse_approval(Agent::Claude, &screen).unwrap();
+            assert!(!prompt.command_whole && approvable_for(Agent::Claude, &screen).is_none(), "{prompt:?}");
+        }
     }
 
     /// A question taller than the rows read is asked to be read back to
