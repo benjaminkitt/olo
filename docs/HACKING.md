@@ -11649,10 +11649,14 @@ its own session ("bench", a 3456×2234 screen, a 16" MacBook
 Pro's, at 120 Hz, with the shell; realtime as the person's session is,
 `OLO_REALTIME=1`, unless `--no-realtime`: at its nice it measured the
 computer's other work, two StyledEdit runs in five skipping a frame in
-its flick, none in four realtime) and a sandbox home under
-/var/tmp/olo-bench filled with what makes apps work (a 20,000-line
-document, a folder of 3,000 files, photos, 200 notifications, a
-terminal's worth of output), and at 1×, 1.5× and 2× runs each app
+its flick, none in four realtime). Each run gets a fresh home.
+The benchmark copies the samples from `/var/tmp/olo-bench/home`
+when available and otherwise makes them in its own folder. The
+samples include a 20,000-line document, a folder of 3,000 files,
+photos, 200 notifications and a terminal's worth of output.
+`--keep` prints the folder to reuse as `TSESSION_DIR`. Choose a
+separate folder for each simultaneous run. At 1×, 1.5× and 2× the
+benchmark runs each app
 (the kit's gallery, Tracker twice, StyledEdit, Terminal, Viewer,
 Notifications, Activity Monitor, DeskCalc, DiskUsage, Logs,
 Preferences, the palette, the emoji picker (shown, typed in, walked,
