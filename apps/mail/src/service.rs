@@ -601,6 +601,7 @@ fn wake(store: &Store, accounts: &[Account], workers: &HashMap<String, Worker>, 
 }
 
 #[cfg(test)]
+#[expect(dead_code, reason = "The service tests use in_locale to set a private desktop socket.")]
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
 
