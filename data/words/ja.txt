@@ -24004,8 +24004,8 @@ You asked for changes
 You can keep using {} meanwhile.
 その間も{}は使い続けられます。
 
-You can keep using {} while your files are copied. Then it stops for good, after a last copy of what changed; its files are kept.
-ファイルのコピー中も{}は使い続けられます。その後、変更分を最後にコピーしてから完全に停止します。ファイルは残ります。
+You can keep using {} during the first copy. Then Rex stops your programs and copies the last changes. The original files stay on the old host.
+最初のコピー中は {} を引き続き使用できます。その後、Rex がプログラムを停止し、最後の変更をコピーします。元のファイルは移動前のホストに残ります。
 
 You chose {}
 {} を選択しました

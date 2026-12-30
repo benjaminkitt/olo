@@ -7999,7 +7999,7 @@ Yesterday {}
 You
 You asked for changes
 You can keep using {} meanwhile.
-You can keep using {} while your files are copied. Then it stops for good, after a last copy of what changed; its files are kept.
+You can keep using {} during the first copy. Then Rex stops your programs and copies the last changes. The original files stay on the old host.
 You chose {}
 You don’t have permission to see inside this folder.
 You don’t have permission to read it in 1Password.

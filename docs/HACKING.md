@@ -48628,14 +48628,27 @@ the world": quinn, rustls with aws-lc, rcgen).
   host stands at the button row's left: Copying, the switch's seven
   steps, the sessions read again first as the source went on working,
   Undoing), and the endings as alerts with their icon (no other host,
-  refused, Done, failed, undone). A failure's Try Again goes on from
-  where it was and Undo Move (`MoveDo::GoBack`) starts the source again
-  as it was; a Cancel pressed within half a second of the window changing is
-  taken for a double-click's second press of what was there. Each step
-  is done once: the move's journal in `~/.local/state/olo/rex/moves`
-  says which are, so Rex closed mid-move shows it again at its start,
-  its source held (`held_hosts`: never connected to then). Token
-  Manager's sign-ins go to the destination alone (`move-to-DEST`: a
+  refused, Done, failed, undone). Closing the window leaves a copy,
+  switch or undo running. Cancel during the first copy stops the
+  detached copy before restoring the destination's files. Both hosts
+  keep their running services. Rex ignores Cancel for half a second
+  after the page changes, so a double-click on Move cannot cancel
+  the copy it starts.
+
+  The journal in `~/.local/state/olo/rex/moves` records completed
+  steps. An older preview with no completed steps still needs
+  confirmation. Rex checks the space for the selected folders before
+  the copy. It stops the source's programs before the second pass.
+  On startup, `held_hosts` keeps Rex from connecting to a source that
+  the move stopped.
+
+  Undo Move (`MoveDo::GoBack`) records `undoing` before contacting
+  either host. If restoration fails, Rex keeps the journal and
+  any originals still awaiting restoration. Try Again continues the
+  undo even after a restart. Use the `undo-failed` and `canceling-copy`
+  demo pages to check these states in Preferences.
+
+  Token Manager's sign-ins go to the destination alone (`move-to-DEST`: a
   reservation for a day, released when that host has no pool); Rex's
   windows on the source show the destination's sessions after; the
   source is saved as moved (`RexHost::moved_to`, not connected at start).

@@ -853,6 +853,108 @@ fn take_keys(args: &[String]) -> i32 {
     }
 }
 
+/// Anchor the move's file operations in open folders. An intervening
+/// link on either side must never redirect a backup or its restoration.
+struct MoveFolder(std::fs::File);
+
+impl MoveFolder {
+    fn path(&self) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
+    }
+
+    fn below(&self, rel: &Path, create: bool) -> io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let mut here = Self(self.0.try_clone()?);
+        for component in rel.components() {
+            let std::path::Component::Normal(name) = component else { return Err(io::Error::other("invalid move folder")) };
+            let path = here.path().join(name);
+            let open = || std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_PATH).open(&path);
+            here = Self(match open() {
+                Err(e) if create && e.kind() == io::ErrorKind::NotFound => {
+                    std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+                    open()?
+                }
+                other => other?,
+            });
+        }
+        Ok(here)
+    }
+}
+
+/// Keep and Undo walk the same relative names, including any raw bytes.
+/// A repeated keep can reuse only the same original. Undo leaves any
+/// unrestored files in place for the next attempt.
+fn originals(home: &MoveFolder, farm: &MoveFolder, filter: Option<&olo_rex_sync::index::Filter>, count: &mut u64) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    let (source, dest) = if filter.is_some() { (home, farm) } else { (farm, home) };
+    let dev = home.0.metadata()?.dev();
+    let mut stack = vec![PathBuf::new()];
+    let mut emptied = Vec::new();
+    while let Some(rel) = stack.pop() {
+        let dir = source.below(&rel, false)?;
+        let mut target: Option<MoveFolder> = None;
+        for entry in std::fs::read_dir(dir.path())? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let child = rel.join(&name);
+            if let Some(filter) = filter {
+                if kept(&child) || filter.is_excluded_bytes(child.as_os_str().as_encoded_bytes()) {
+                    continue;
+                }
+            } else if kept(&child) {
+                return Err(io::Error::other(format!("{} is protected", child.display())));
+            }
+            let from = entry.path();
+            let meta = std::fs::symlink_metadata(&from)?;
+            if meta.is_dir() {
+                if meta.dev() == dev {
+                    stack.push(child);
+                } else if filter.is_none() {
+                    return Err(io::Error::other(format!("{} is on another filesystem", child.display())));
+                }
+                continue;
+            }
+            if !meta.is_file() && !meta.is_symlink() {
+                if filter.is_some() {
+                    continue;
+                }
+                return Err(io::Error::other(format!("{} isn't a saved file", child.display())));
+            }
+            let folder = match &target {
+                Some(folder) => folder,
+                None => target.insert(dest.below(&rel, true)?),
+            };
+            let to = folder.path().join(name);
+            let same = |other: &std::fs::Metadata| (meta.dev(), meta.ino()) == (other.dev(), other.ino());
+            let result = if filter.is_some() {
+                let saved = if meta.is_file() { std::fs::hard_link(&from, &to) } else { std::os::unix::fs::symlink(std::fs::read_link(&from)?, &to) };
+                match saved {
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                        let other = std::fs::symlink_metadata(&to)?;
+                        if same(&other) || (meta.is_symlink() && other.is_symlink() && std::fs::read_link(&from)? == std::fs::read_link(&to)?) { Ok(()) } else { Err(e) }
+                    }
+                    other => other,
+                }
+            } else if std::fs::symlink_metadata(&to).is_ok_and(|other| same(&other)) {
+                // A rename of two hard links to the same file does nothing.
+                std::fs::remove_file(&from)
+            } else {
+                std::fs::rename(&from, &to)
+            };
+            result.map_err(|e| io::Error::other(format!("{}: {e}", child.display())))?;
+            *count += 1;
+        }
+        if filter.is_none() && !rel.as_os_str().is_empty() {
+            emptied.push(rel);
+        }
+    }
+    for rel in emptied.into_iter().rev() {
+        let parent = farm.below(rel.parent().unwrap(), false)?;
+        std::fs::remove_dir(parent.path().join(rel.file_name().unwrap()))?;
+    }
+    Ok(())
+}
+
 /// `move keep ID [--exclude PATTERN]…`: before the first copy, the
 /// destination's own files kept aside as they are, by a second name in the
 /// move's folder (`before/`: a hard link, no room taken; a symlink made
@@ -877,53 +979,32 @@ fn keep_own(args: &[String]) -> i32 {
             }
         }
     }
-    let home = home();
-    let moves = home.join(MOVES).join(id);
-    let farm = moves.join("before");
-    let done = moves.join("before.done");
-    if done.exists() {
-        println!("{}", std::fs::read_to_string(&done).unwrap_or_default().trim());
-        return 0;
-    }
-    use std::os::unix::fs::MetadataExt;
     let filter = olo_rex_sync::index::Filter { exclude, ..olo_rex_sync::index::Filter::default() };
-    let dev = std::fs::symlink_metadata(&home).map(|m| m.dev()).unwrap_or(0);
-    let (mut kept_files, mut failed) = (0u64, Vec::new());
-    let mut stack = vec![(home.clone(), String::new())];
-    while let Some((dir, rel)) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        for e in rd.filter_map(|e| e.ok()) {
-            let Some(name) = e.file_name().to_str().map(str::to_owned) else { continue };
-            let rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-            if kept(Path::new(&rel)) {
-                continue;
-            }
-            let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
-            if meta.is_dir() {
-                if meta.dev() == dev && filter.allow_dir(&rel) {
-                    stack.push((e.path(), rel));
+    let mut kept_files = 0;
+    let result = (|| -> io::Result<()> {
+        let home = MoveFolder(std::fs::File::open(home())?);
+        let moves = home.below(&Path::new(MOVES).join(id), true)?;
+        std::fs::set_permissions(moves.path(), std::fs::Permissions::from_mode(0o700))?;
+        let done = moves.path().join("before.done");
+        match std::fs::read_to_string(&done) {
+            Ok(text) => {
+                let record: serde_json::Value = serde_json::from_str(&text)?;
+                kept_files = record["kept"].as_u64().ok_or_else(|| io::Error::other("the saved file count is missing"))?;
+                if kept_files != 0 {
+                    moves.below(Path::new("before"), false)?;
                 }
-                continue;
+                return Ok(());
             }
-            if !filter.matches_entry(&rel) || !(meta.is_file() || meta.file_type().is_symlink()) {
-                continue;
-            }
-            let to = farm.join(&rel);
-            let made = std::fs::create_dir_all(to.parent().unwrap_or(&farm))
-                .and_then(|()| if meta.is_file() { std::fs::hard_link(e.path(), &to) } else { std::os::unix::fs::symlink(std::fs::read_link(e.path())?, &to) });
-            match made {
-                Ok(()) => kept_files += 1,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => kept_files += 1,
-                Err(e) => failed.push(format!("{rel}: {e}")),
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
-    }
-    let said = serde_json::json!({"kept": kept_files, "failed": failed});
-    let _ = std::fs::set_permissions(&moves, std::fs::Permissions::from_mode(0o700));
-    if failed.is_empty() {
-        let _ = write_whole(&done, said.to_string().as_bytes(), 0o600);
-    }
-    println!("{said}");
+        let farm = moves.below(Path::new("before"), true)?;
+        originals(&home, &farm, Some(&filter), &mut kept_files)?;
+        let said = serde_json::json!({"kept": kept_files, "failed": []});
+        write_whole(&done, said.to_string().as_bytes(), 0o600)
+    })();
+    let failed: Vec<_> = result.err().map(|e| e.to_string()).into_iter().collect();
+    println!("{}", serde_json::json!({"kept": kept_files, "failed": failed}));
     if failed.is_empty() { 0 } else { 1 }
 }
 
@@ -938,39 +1019,39 @@ fn put_back(args: &[String]) -> i32 {
     if !named(id) {
         return 2;
     }
-    let home = home();
-    let farm = home.join(MOVES).join(id).join("before");
-    let (mut back, mut failed) = (0u64, Vec::new());
-    let mut stack = vec![(farm.clone(), String::new())];
-    while let Some((dir, rel)) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        for e in rd.filter_map(|e| e.ok()) {
-            let Some(name) = e.file_name().to_str().map(str::to_owned) else { continue };
-            let rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-            let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
-            if meta.is_dir() {
-                stack.push((e.path(), rel));
-                continue;
+    let mut back = 0;
+    let result = (|| -> io::Result<()> {
+        let home = MoveFolder(std::fs::File::open(home())?);
+        let moves = match home.below(&Path::new(MOVES).join(id), false) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            other => other?,
+        };
+        let done = moves.path().join("before.done");
+        match moves.below(Path::new("before"), false) {
+            Ok(farm) => {
+                originals(&home, &farm, None, &mut back)?;
+                std::fs::remove_dir(moves.path().join("before"))?;
             }
-            let to = home.join(&rel);
-            // (A folder the copy made where a file was: the file can't go
-            // back over it; said.)
-            let put = std::fs::create_dir_all(to.parent().unwrap_or(&home)).and_then(|()| {
-                if std::fs::symlink_metadata(&to).is_ok_and(|m| m.is_dir()) {
-                    return Err(io::Error::other("a folder is there now"));
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // Older hosts created the folder only for a nonempty backup.
+                match std::fs::read_to_string(&done) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                    Ok(record) => {
+                        if serde_json::from_str::<serde_json::Value>(&record)?["kept"] != 0 {
+                            return Err(e);
+                        }
+                    }
+                    Err(e) => return Err(e),
                 }
-                std::fs::rename(e.path(), &to)
-            });
-            match put {
-                Ok(()) => back += 1,
-                Err(e) => failed.push(format!("{rel}: {e}")),
             }
+            Err(e) => return Err(e),
         }
-    }
-    if failed.is_empty() {
-        let _ = std::fs::remove_dir_all(&farm);
-        let _ = std::fs::remove_file(home.join(MOVES).join(id).join("before.done"));
-    }
+        match std::fs::remove_file(&done) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    })();
+    let failed: Vec<_> = result.err().map(|e| e.to_string()).into_iter().collect();
     println!("{}", serde_json::json!({"back": back, "failed": failed}));
     if failed.is_empty() { 0 } else { 1 }
 }

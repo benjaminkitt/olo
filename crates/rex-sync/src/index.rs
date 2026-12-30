@@ -123,17 +123,23 @@ impl Filter {
         if self.include.is_empty() {
             return true;
         }
-        self.include.iter().any(|p| pattern_matches(p, rel_path))
+        self.include.iter().any(|p| pattern_matches(p, rel_path.as_bytes()))
     }
 
     fn is_excluded(&self, rel_path: &str) -> bool {
+        self.is_excluded_bytes(rel_path.as_bytes())
+    }
+
+    /// Check a host filename before Move saves it for Undo. Each byte
+    /// matters, including bytes that cannot be represented in UTF-8.
+    pub fn is_excluded_bytes(&self, rel_path: &[u8]) -> bool {
         if self.exclude.iter().any(|p| pattern_matches(p, rel_path)) {
             return true;
         }
         // An excluded ancestor folder excludes everything under it (so a
         // root-anchored pattern like `/.cache` also excludes `.cache/foo`).
         let mut end = rel_path.len();
-        while let Some(slash) = rel_path[..end].rfind('/') {
+        while let Some(slash) = rel_path[..end].iter().rposition(|&b| b == b'/') {
             let ancestor = &rel_path[..slash];
             if self.exclude.iter().any(|p| pattern_matches(p, ancestor)) {
                 return true;
@@ -144,7 +150,7 @@ impl Filter {
     }
 }
 
-fn pattern_matches(pattern: &str, rel_path: &str) -> bool {
+fn pattern_matches(pattern: &str, rel_path: &[u8]) -> bool {
     if let Some(anchored) = pattern.strip_prefix('/') {
         let anchored = anchored.trim_end_matches('/');
         if anchored.is_empty() {
@@ -152,14 +158,14 @@ fn pattern_matches(pattern: &str, rel_path: &str) -> bool {
         }
         // Root-anchored: a single-segment pattern like `/.cache` or `/*.tmp`
         // matches only at the root, never deeper in a subfolder.
-        if !anchored.contains('/') && rel_path.contains('/') {
+        if !anchored.contains('/') && rel_path.contains(&b'/') {
             return false;
         }
-        glob_match(anchored.as_bytes(), rel_path.as_bytes())
+        glob_match(anchored.as_bytes(), rel_path)
     } else if pattern.contains('/') {
-        glob_match(pattern.as_bytes(), rel_path.as_bytes())
+        glob_match(pattern.as_bytes(), rel_path)
     } else {
-        rel_path.split('/').any(|seg| glob_match(pattern.as_bytes(), seg.as_bytes()))
+        rel_path.split(|&b| b == b'/').any(|seg| glob_match(pattern.as_bytes(), seg))
     }
 }
 

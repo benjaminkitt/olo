@@ -24385,8 +24385,8 @@ You asked for changes
 You can keep using {} meanwhile.
 Тем временем можно продолжать работать на {}.
 
-You can keep using {} while your files are copied. Then it stops for good, after a last copy of what changed; its files are kept.
-Пока копируются ваши файлы, можно продолжать работать на {}. Затем он остановится насовсем, после последнего копирования изменений; его файлы сохранятся.
+You can keep using {} during the first copy. Then Rex stops your programs and copies the last changes. The original files stay on the old host.
+Во время первого копирования можно продолжать работу на {}. Затем Rex останавливает ваши программы и копирует последние изменения. Исходные файлы остаются на прежнем хосте.
 
 You chose {}
 Вы выбрали {}

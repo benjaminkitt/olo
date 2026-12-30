@@ -24004,8 +24004,8 @@ You asked for changes
 You can keep using {} meanwhile.
 在此期间您可以继续使用 {}。
 
-You can keep using {} while your files are copied. Then it stops for good, after a last copy of what changed; its files are kept.
-复制文件期间您可以继续使用 {}。之后在最后一次复制更改后，它将彻底停止；其文件会保留。
+You can keep using {} during the first copy. Then Rex stops your programs and copies the last changes. The original files stay on the old host.
+首次复制期间，您可以继续使用 {}。然后，Rex 会停止您的程序并复制最后的更改。原始文件会保留在原主机上。
 
 You chose {}
 您选择了 {}

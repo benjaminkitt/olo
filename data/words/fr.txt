@@ -24131,8 +24131,8 @@ Vous avez demandé des modifications
 You can keep using {} meanwhile.
 Vous pouvez continuer à utiliser {} entre-temps.
 
-You can keep using {} while your files are copied. Then it stops for good, after a last copy of what changed; its files are kept.
-Vous pouvez continuer à utiliser {} pendant la copie de vos fichiers. Ensuite, il s’arrête définitivement, après une dernière copie de ce qui a changé ; ses fichiers sont conservés.
+You can keep using {} during the first copy. Then Rex stops your programs and copies the last changes. The original files stay on the old host.
+Vous pouvez continuer à utiliser {} pendant la première copie. Rex arrête ensuite vos programmes et copie les dernières modifications. Les fichiers d’origine restent sur l’ancien hôte.
 
 You chose {}
 Vous avez choisi {}

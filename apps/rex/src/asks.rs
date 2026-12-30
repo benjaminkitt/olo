@@ -283,14 +283,8 @@ pub fn move_page() -> Value {
 /// False where no move is under way and `key` is no host an account
 /// can be moved from.
 pub fn show_move(hub: &Arc<RexHub>, key: Option<&str>) -> bool {
-    use crate::moving::Stage;
     match key {
-        None => {
-            // (The demo's made-up move is nobody's to go on with.)
-            if crate::server::demo_mode() || !matches!(crate::moving::current().map(|m| m.stage), Some(Stage::Copying { .. } | Stage::Switching { .. })) {
-                crate::moving::cancel(hub);
-            }
-        }
+        None => crate::moving::cancel(hub),
         Some(key) if crate::moving::current().is_none() => {
             // (The demo's: a made-up move at a stage; nothing is connected to.)
             match demo_stage("OLO_REX_DEMO_MOVE") {
@@ -320,6 +314,7 @@ pub fn open_move(hub: &Arc<RexHub>, key: &str) {
 
 /// What a button of the move's page asks, done.
 pub fn move_do(hub: &Arc<RexHub>, what: MoveDo) {
+    use crate::moving::Stage;
     match what {
         MoveDo::Pick(i) => crate::moving::pick(i),
         MoveDo::Choose => {
@@ -335,18 +330,27 @@ pub fn move_do(hub: &Arc<RexHub>, what: MoveDo) {
         MoveDo::GoBack => crate::moving::go_back(hub),
         // (No other host to move to: Add Host, this move given up.)
         MoveDo::AddHost => {
-            crate::moving::cancel(hub);
-            olo_kit::app_menu::open_settings("rex/add-host");
+            if crate::moving::cancel_if(hub, |stage| matches!(stage, Stage::Choosing { choices, .. } if choices.is_empty())).is_some() {
+                olo_kit::app_menu::open_settings("rex/add-host");
+            }
         }
         // (Refused: the move given up, begun again for another host;
         // nothing was changed on either.)
         MoveDo::Rechoose => {
-            if let Some(source) = crate::moving::current().map(|m| m.source) {
-                crate::moving::cancel(hub);
+            if let Some(source) = crate::moving::cancel_if(hub, |stage| matches!(stage, Stage::Refused { more: true, .. })) {
                 crate::moving::begin(hub, &source);
             }
         }
         MoveDo::Cancel if move_just_changed() => {}
-        MoveDo::Cancel | MoveDo::Close => crate::moving::cancel(hub),
+        MoveDo::Cancel => {
+            crate::moving::cancel_if(hub, |stage| {
+                matches!(stage, Stage::Choosing { .. } | Stage::Looking { .. } | Stage::Confirm { .. } | Stage::Copying { .. } | Stage::Failed { stopped: false, .. })
+            });
+        }
+        MoveDo::Close => {
+            crate::moving::cancel_if(hub, |stage| {
+                matches!(stage, Stage::Choosing { choices, .. } if choices.is_empty()) || matches!(stage, Stage::Refused { .. } | Stage::Done { .. } | Stage::WentBack { .. })
+            });
+        }
     }
 }
