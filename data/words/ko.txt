@@ -21013,6 +21013,15 @@ The phone is connected but isn’t answering (it may be asleep). It’s asked ag
 The phone isn’t connected.
 휴대전화가 연결되어 있지 않습니다.
 
+Not sent
+보내지 못했습니다
+
+Give Code
+코드 전달
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+Bluetooth가 ‘{}’에서 사용 중입니다. 자동으로 다시 연결하는 중…
+
 The phone service isn’t running.
 전화 서비스가 실행 중이지 않습니다.
 

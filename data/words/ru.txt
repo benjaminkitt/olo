@@ -21370,6 +21370,15 @@ The phone is connected but isn’t answering (it may be asleep). It’s asked ag
 The phone isn’t connected.
 Телефон не подключён.
 
+Not sent
+Не отправлено
+
+Give Code
+Передать код
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+Bluetooth занят устройством «{}». Идёт автоматическое переподключение…
+
 The phone service isn’t running.
 Служба телефона не запущена.
 

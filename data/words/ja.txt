@@ -21013,6 +21013,15 @@ The phone is connected but isn’t answering (it may be asleep). It’s asked ag
 The phone isn’t connected.
 電話が接続されていません。
 
+Not sent
+送信できませんでした
+
+Give Code
+コードを渡す
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+Bluetooth は「{}」で使用中です。自動的に再接続しています…
+
 The phone service isn’t running.
 電話サービスは停止中です。
 

@@ -7002,6 +7002,9 @@ The phone didn’t connect. Is it unlocked, with Bluetooth on?
 The phone didn’t take it.
 The phone is connected but isn’t answering (it may be asleep). It’s asked again from time to time, and at once when it wakes.
 The phone isn’t connected.
+Not sent
+Give Code
+Bluetooth is busy with “{}”. Reconnecting automatically…
 The phone service isn’t running.
 The phone service wouldn’t say.
 The phone went.

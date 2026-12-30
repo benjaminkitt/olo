@@ -21013,6 +21013,15 @@ The phone is connected but isn’t answering (it may be asleep). It’s asked ag
 The phone isn’t connected.
 手机未连接。
 
+Not sent
+未发送
+
+Give Code
+提供验证码
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+蓝牙正忙于处理“{}”的连接。正在自动重新连接…
+
 The phone service isn’t running.
 电话服务未运行。
 

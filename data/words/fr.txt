@@ -21132,6 +21132,15 @@ Le téléphone est connecté mais ne répond pas (il dort peut-être). Il est de
 The phone isn’t connected.
 Le téléphone n’est pas connecté.
 
+Not sent
+Envoi impossible
+
+Give Code
+Donner le code
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+Bluetooth est occupé avec « {} ». Reconnexion automatique en cours…
+
 The phone service isn’t running.
 Le service du téléphone n’est pas lancé.
 

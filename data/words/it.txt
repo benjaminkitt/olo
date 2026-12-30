@@ -21132,6 +21132,15 @@ Il telefono è connesso ma non risponde. Potrebbe essere in stop. Olo riprova og
 The phone isn’t connected.
 Il telefono non è connesso.
 
+Not sent
+Invio non riuscito
+
+Give Code
+Fornisci codice
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+Il Bluetooth è occupato con “{}”. Riconnessione automatica in corso…
+
 The phone service isn’t running.
 Il servizio telefonico non è attivo.
 

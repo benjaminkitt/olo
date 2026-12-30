@@ -9,6 +9,11 @@ pub mod kept;
 pub mod others;
 pub mod service;
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+#[allow(dead_code)]
+mod test_language;
+
 use olo_protocol::phone::PhoneState;
 
 /// After an upgrade olo-session sends SIGURG to the programs it replaced:

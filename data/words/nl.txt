@@ -21132,6 +21132,15 @@ De telefoon is verbonden maar reageert niet. Mogelijk slaapt hij. Olo probeert h
 The phone isn’t connected.
 De telefoon is niet verbonden.
 
+Not sent
+Niet verzonden
+
+Give Code
+Code doorgeven
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+Bluetooth is bezig met ‘{}’. De verbinding wordt automatisch hersteld…
+
 The phone service isn’t running.
 De telefoondienst is niet actief.
 

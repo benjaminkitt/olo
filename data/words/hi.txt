@@ -21132,6 +21132,15 @@ The phone is connected but isn’t answering (it may be asleep). It’s asked ag
 The phone isn’t connected.
 फ़ोन जुड़ा नहीं है।
 
+Not sent
+नहीं भेजा गया
+
+Give Code
+कोड दें
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+ब्लूटूथ “{}” के साथ व्यस्त है। अपने आप फिर से कनेक्ट हो रहा है…
+
 The phone service isn’t running.
 फ़ोन सेवा नहीं चल रही।
 

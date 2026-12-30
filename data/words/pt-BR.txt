@@ -21132,6 +21132,15 @@ O celular está conectado, mas não responde. Pode estar em repouso. O Olo tenta
 The phone isn’t connected.
 O celular não está conectado.
 
+Not sent
+Não enviada
+
+Give Code
+Fornecer código
+
+Bluetooth is busy with “{}”. Reconnecting automatically…
+O Bluetooth está ocupado com “{}”. Reconectando automaticamente…
+
 The phone service isn’t running.
 O serviço de telefone está parado.
 
