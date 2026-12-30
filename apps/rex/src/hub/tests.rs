@@ -3956,7 +3956,7 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
     use olo_rex_link::screen_wire::{HostScreen, HostScreenState, HostScreenStatus};
     use olo_screen_pane::rex_sock::RexScreen;
 
-    let initial_row = crate::host_screens::ScreenRow { name: "legacy-row".into(), title: Some("From Probe".into()), running: true, archived: false, size: (1280, 720), started: Some(100) };
+    let initial_row = crate::host_screens::ScreenRow { pid: None, name: "legacy-row".into(), title: Some("From Probe".into()), running: true, archived: false, size: (1280, 720), started: Some(100) };
     let base_probe = crate::host_screens::ScreensThere {
         helper: true,
         helper_follow: false,

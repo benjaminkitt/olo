@@ -1009,6 +1009,73 @@ fn remote_archive_checks_the_stopped_directory_and_current_activity() {
 }
 
 #[test]
+fn a_live_check_returns_only_the_named_screen_process() {
+    let host = Host::new("list-current");
+    host.with_olo(r#"[{"name":"other","title":"private"}]"#);
+    let session = host.screen(&host.screens(), "qa");
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(HELPER);
+        cmd.env_clear()
+            .env("HOME", host.dir.join("home"))
+            .env("XDG_RUNTIME_DIR", &host.dir)
+            .env("XDG_STATE_HOME", host.dir.join("state"))
+            .env("OLO_HOST_DESKTOP", host.prefix())
+            .arg("screen")
+            .args(args);
+        output_within(cmd, Duration::from_secs(10))
+    };
+    let current = |name: &str| run(&["list", "--current", name]);
+    let qa = current("qa");
+    assert!(qa.status.success(), "{}", err(&qa));
+    let record: serde_json::Value = serde_json::from_slice(&qa.stdout).unwrap();
+    assert_eq!(record, serde_json::json!([{"name":"qa","state":"running","pid":session.0.id(),"started":1}]));
+    let protocol: serde_json::Value = serde_json::from_slice(&run(&["--protocol"]).stdout).unwrap();
+    assert!(protocol["capabilities"].as_array().unwrap().iter().any(|cap| cap == "list-current"));
+    let missing = current("missing");
+    assert!(missing.status.success());
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&missing.stdout).unwrap(), serde_json::json!([]));
+    assert!(!current("../qa").status.success());
+    assert!(!run(&["list", "--current", "qa", "other"]).status.success());
+    let path = host.screens().join("qa.json");
+    let mut stale: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    stale["start_ticks"] = serde_json::json!(u64::MAX);
+    std::fs::write(path, stale.to_string()).unwrap();
+    assert!(!current("qa").status.success());
+    assert!(String::from_utf8(run(&["list"]).stdout).unwrap().contains("other"));
+}
+
+#[test]
+fn a_remote_stop_checks_the_requested_process_before_signaling() {
+    let host = Host::new("stop-pid");
+    host.with_olo("[]");
+    std::fs::write(host.prefix().join("bin/olo-screen"), "#!/bin/sh\nOLO_TEST_SCREEN_CAPS=lifecycle-lock\necho forwarded > \"$HOME/forwarded\"\n").unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(HELPER);
+        cmd.env_clear()
+            .env("HOME", host.dir.join("home"))
+            .env("XDG_RUNTIME_DIR", &host.dir)
+            .env("XDG_STATE_HOME", host.dir.join("state"))
+            .env("OLO_HOST_DESKTOP", host.prefix())
+            .env("OLO_ALLOW_TEST_SCREEN_CAPS", "1")
+            .arg("screen")
+            .args(args);
+        output_within(cmd, Duration::from_secs(15))
+    };
+    let old = host.screen(&host.screens(), "qa");
+    let mut current = host.screen(&host.screens(), "qa");
+    let stop = |pid: u32| run(&["stop", "qa", "--expected-started", "1", "--expected-last-used", "0", "--expected-pid", &pid.to_string()]);
+    let stale = stop(old.0.id());
+    assert_eq!(stale.status.code(), Some(75), "{}", err(&stale));
+    assert!(current.0.try_wait().unwrap().is_none() && host.screens().join("qa.json").is_file());
+    let protocol: serde_json::Value = serde_json::from_slice(&run(&["--protocol"]).stdout).unwrap();
+    assert!(protocol["capabilities"].as_array().unwrap().iter().any(|cap| cap == "stop-expected-pid"));
+    let stopped = stop(current.0.id());
+    assert!(stopped.status.success(), "{}", err(&stopped));
+    assert!(current.0.try_wait().unwrap().is_some());
+    assert!(!host.dir.join("home/forwarded").exists());
+}
+
+#[test]
 fn a_confirmed_host_stop_waits_for_an_action_to_finish() {
     let host = Host::new("stop-action");
     host.with_olo("[]");
@@ -1793,7 +1860,12 @@ write_fixture_owner() {
     }
 
     fn spawn_stream(dir: &Path, name: &str) -> Child {
-        Command::new(HELPER)
+        stream_command(dir, name).spawn().unwrap()
+    }
+
+    fn stream_command(dir: &Path, name: &str) -> Command {
+        let mut command = Command::new(HELPER);
+        command
             .args(["screen", "stream", name])
             .env("HOME", dir.join("home"))
             .env("XDG_RUNTIME_DIR", dir.join("run"))
@@ -1803,9 +1875,8 @@ write_fixture_owner() {
             .env("OLO_ALLOW_TEST_SCREEN_CAPS", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap()
+            .stderr(Stdio::piped());
+        command
     }
 
     /// Spawn a background reader for `ServerMsg` so tests can assert timeouts
@@ -2567,6 +2638,228 @@ write_fixture_owner() {
         assert!(wait_child_timeout(&mut c1, Duration::from_secs(5)).success());
         assert!(wait_child_timeout(&mut c2, Duration::from_secs(5)).success());
         assert!(!ctl_path.exists());
+    }
+
+    #[test]
+    fn a_screen_stream_discards_the_whole_unsupported_input_batch() {
+        use serde_json::json;
+
+        let (_fixture, dir) = super::scratch::new("input-batch");
+        let rt = dir.join("run");
+        std::fs::create_dir_all(&rt).unwrap();
+        let sock = rt.join("qa.sock");
+        let mut stub = SessionStub::start("qa");
+        let server = FakeAppServer::start_in(&mut stub, sock.clone(), 128, 64, make_rgba(128, 64, 3));
+        write_screen_json(&rt, "qa", stub.pid(), &sock, 128, 64);
+        let mut child = super::Session(spawn_stream(&dir, "qa"));
+        let mut stdin = child.0.stdin.take().unwrap();
+        let rx = server_msg_channel(child.0.stdout.take().unwrap());
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), Some(ServerMsg::Frame { .. })));
+        write_client_msg(&mut stdin, &ClientMsg::ControlSeq { on: true, seq: 1 }).unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Some(ServerMsg::Control { held: true, seq: 1, reason: None }));
+        for events in [
+            r#"[{"type":"move","x":18,"y":20},{"type":"button_on","window":17,"button":272,"pressed":true},{"type":"button","button":272,"pressed":false}]"#,
+            r#"[{"type":"key","key":42,"pressed":true},{"type":"key","key":-1,"pressed":false}]"#,
+        ] {
+            write_client_msg(&mut stdin, &ClientMsg::Input { json_events: events.into() }).unwrap();
+        }
+        // At 65 events the bad field would reach the compositor after
+        // the first 64 events had already been applied.
+        for invalid in [json!({"type":"scroll","dx":0,"dy":1,"at_us":-1}), json!({"type":"touch","slot":0,"phase":"up","window":"other"})] {
+            let mut events = vec![json!({"type":"wheel","dx":1,"dy":0}); 64];
+            events.push(invalid);
+            write_client_msg(&mut stdin, &ClientMsg::Input { json_events: serde_json::to_string(&events).unwrap() }).unwrap();
+        }
+        let valid = [json!({"type":"scroll","dx":0,"dy":0,"at_us":null}), json!({"type":"touch","slot":0,"phase":"up","window":null}), json!({"type":"wheel","dx":0,"dy":-1,"future_field":true})];
+        write_client_msg(&mut stdin, &ClientMsg::Input { json_events: serde_json::to_string(&valid).unwrap() }).unwrap();
+        // The release is acknowledged after the preceding input has been handled.
+        write_client_msg(&mut stdin, &ClientMsg::ControlSeq { on: false, seq: 2 }).unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Some(ServerMsg::Control { held: false, seq: 2, reason: None }));
+        drop(stdin);
+        assert!(wait_child_timeout(&mut child.0, Duration::from_secs(10)).success());
+        let received = server.received_inputs();
+        assert_eq!(received.iter().filter(|e| e["type"] == "wheel" && e["dx"] == 1).count(), 0, "a prefix of a malformed request reached the screen");
+        assert_eq!(received, valid);
+    }
+
+    #[test]
+    fn a_screen_stream_checks_the_held_input_limit_before_the_first_press() {
+        use serde_json::json;
+
+        let (_fixture, dir) = super::scratch::new("held-limit");
+        let rt = dir.join("run");
+        std::fs::create_dir_all(&rt).unwrap();
+        let sock = rt.join("qa.sock");
+        let mut stub = SessionStub::start("qa");
+        let server = FakeAppServer::start_in(&mut stub, sock.clone(), 128, 64, make_rgba(128, 64, 3));
+        write_screen_json(&rt, "qa", stub.pid(), &sock, 128, 64);
+        let mut child = super::Session(spawn_stream(&dir, "qa"));
+        let mut stdin = child.0.stdin.take().unwrap();
+        let rx = server_msg_channel(child.0.stdout.take().unwrap());
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), Some(ServerMsg::Frame { .. })));
+        write_client_msg(&mut stdin, &ClientMsg::Pause { paused: true }).unwrap();
+        // A valid request can span two writes. It leaves key 42 down.
+        let mut valid = vec![json!({"type":"wheel","dx":1,"dy":0}); 64];
+        valid.push(json!({"type":"key","key":42,"pressed":true}));
+        // Another 255 keys and a button would exceed the server's
+        // combined limit. The helper also limits touches to 64.
+        let mut mixed: Vec<_> = (43..298).map(|key| json!({"type":"key","key":key,"pressed":true})).collect();
+        mixed.push(json!({"type":"button","button":272,"pressed":true}));
+        let touches: Vec<_> = (0..65).map(|slot| json!({"type":"touch","slot":slot,"phase":"down","x":13,"y":17})).collect();
+        let mut expected = Vec::new();
+        for (seq, excessive) in [(1, mixed), (3, touches)] {
+            write_client_msg(&mut stdin, &ClientMsg::ControlSeq { on: true, seq }).unwrap();
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Some(ServerMsg::Control { held: true, seq, reason: None }));
+            write_client_msg(&mut stdin, &ClientMsg::Input { json_events: serde_json::to_string(&valid).unwrap() }).unwrap();
+            expected.extend(valid.iter().cloned());
+            assert_eq!(server.wait_inputs(expected.len(), Duration::from_secs(5)), expected);
+            write_client_msg(&mut stdin, &ClientMsg::Input { json_events: serde_json::to_string(&excessive).unwrap() }).unwrap();
+            // Revocation must arrive before the reply to an explicit release.
+            write_client_msg(&mut stdin, &ClientMsg::ControlSeq { on: false, seq: seq + 1 }).unwrap();
+            let revoked = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            expected.push(json!({"type":"key","key":42,"pressed":false}));
+            assert_eq!(server.received_inputs().len(), expected.len(), "a partial gesture reached the screen");
+            assert!(matches!(revoked, Some(ServerMsg::Control { held: false, seq: 0, reason: Some(_) })));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Some(ServerMsg::Control { held: false, seq: seq + 1, reason: None }));
+            assert!(!rt.join("olo-screens/qa.control").exists());
+        }
+        drop(stdin);
+        assert!(wait_child_timeout(&mut child.0, Duration::from_secs(10)).success());
+        assert_eq!(server.received_inputs(), expected);
+    }
+
+    #[test]
+    fn a_split_input_keeps_its_byte_budget_and_loses_its_tail_on_disconnect_or_overflow() {
+        use serde_json::json;
+        use std::io::Read as _;
+
+        for disconnect in [true, false] {
+            let (_fixture, dir) = super::scratch::new("split-input");
+            let rt = dir.join("run");
+            std::fs::create_dir_all(&rt).unwrap();
+            let sock = rt.join("qa.sock");
+            let mut stub = SessionStub::start("qa");
+            let server = FakeAppServer::start_in(&mut stub, sock.clone(), 128, 64, make_rgba(128, 64, 3));
+            write_screen_json(&rt, "qa", stub.pid(), &sock, 128, 64);
+            let mut child = super::Session(spawn_stream(&dir, "qa"));
+            let mut stdin = child.0.stdin.take().unwrap();
+            let rx = server_msg_channel(child.0.stdout.take().unwrap());
+            let timeout = Duration::from_secs(3);
+            let Some(ServerMsg::Frame { seq, .. }) = rx.recv_timeout(Duration::from_secs(10)).unwrap() else { panic!("expected the initial frame") };
+            server.wait_subscriber(timeout);
+            write_client_msg(&mut stdin, &ClientMsg::Pause { paused: true }).unwrap();
+            write_client_msg(&mut stdin, &ClientMsg::Ack { seq }).unwrap();
+            write_client_msg(&mut stdin, &ClientMsg::Control { on: true }).unwrap();
+            assert!(matches!(rx.recv_timeout(timeout), Ok(Some(ServerMsg::Control { held: true, .. }))));
+
+            // Only the first 64 events are in flight. Key 51 and its
+            // extension still occupy over 220 KiB of the 512 KiB queue.
+            server.hold_synthetic(true);
+            let mut events = vec![json!({"type":"wheel","dx":1,"dy":0}); 63];
+            events.push(json!({"type":"key","key":50,"pressed":true}));
+            events.push(json!({"type":"key","key":51,"pressed":true,"extra":"x".repeat(220 * 1024)}));
+            write_client_msg(&mut stdin, &ClientMsg::Input { json_events: serde_json::to_string(&events).unwrap() }).unwrap();
+            assert!(server.wait_synthetic_blocked(timeout));
+            if disconnect {
+                // EOF closes the paint subscription after the input queue.
+                let mut paints = server.subscribers.lock().unwrap()[0].try_clone().unwrap();
+                paints.set_read_timeout(Some(timeout)).unwrap();
+                drop(stdin);
+                assert_eq!(paints.read(&mut [0]).unwrap(), 0);
+                server.hold_synthetic(false);
+            } else {
+                let extra = json!([{"type":"wheel","dx":0,"dy":1,"extra":"y".repeat(160 * 1024)}]).to_string();
+                for _ in 0..2 {
+                    write_client_msg(&mut stdin, &ClientMsg::Input { json_events: extra.clone() }).unwrap();
+                }
+                // Wait until the reader has handled both messages.
+                write_client_msg(&mut stdin, &ClientMsg::ControlSeq { on: false, seq: 2 }).unwrap();
+                server.set_frame(128, 64, make_rgba(128, 64, 28));
+                server.paint();
+                write_client_msg(&mut stdin, &ClientMsg::Pause { paused: false }).unwrap();
+                let resumed = rx.recv_timeout(timeout);
+                server.hold_synthetic(false);
+                assert!(matches!(resumed, Ok(Some(ServerMsg::Frame { .. }))));
+                let revoked = rx.recv_timeout(timeout).unwrap();
+                assert_eq!(server.received_inputs().len(), 65, "input after the 512 KiB queue overflow");
+                assert!(matches!(revoked, Some(ServerMsg::Control { held: false, seq: 0, reason: Some(_) })));
+                assert_eq!(rx.recv_timeout(timeout).unwrap(), Some(ServerMsg::Control { held: false, seq: 2, reason: None }));
+                drop(stdin);
+            }
+            assert!(wait_child_timeout(&mut child.0, Duration::from_secs(5)).success());
+            assert!(!rt.join("olo-screens/qa.control").exists());
+            let received = server.received_inputs();
+            assert_eq!(received.len(), 65);
+            assert_eq!(received[..64], events[..64]);
+            assert_eq!(received[64], json!({"type":"key","key":50,"pressed":false}));
+        }
+    }
+
+    #[test]
+    fn a_restart_waits_for_the_old_screen_controller_and_discards_pending_presses() {
+        // The reply is late for the old three-second control wait but
+        // still within the five seconds allowed for a normal restart.
+        delayed_screen_restart(5000, 3500, true);
+    }
+
+    #[test]
+    fn a_restart_past_the_control_deadline_ends_the_stream_without_reconnecting() {
+        delayed_screen_restart(1000, 1750, false);
+    }
+
+    fn delayed_screen_restart(deadline_ms: u64, wait_ms: u64, recovers: bool) {
+        use serde_json::json;
+
+        let (_fixture, dir) = super::scratch::new("slow-reconnect");
+        let rt = dir.join("run");
+        std::fs::create_dir_all(&rt).unwrap();
+        let sock = rt.join("qa.sock");
+        let mut stub = SessionStub::start("qa");
+        let server = FakeAppServer::start_in(&mut stub, sock.clone(), 128, 64, make_rgba(128, 64, 3));
+        server.release_input.store(true, Ordering::SeqCst);
+        write_screen_json(&rt, "qa", stub.pid(), &sock, 128, 64);
+        let mut child = super::Session(stream_command(&dir, "qa").env("OLO_SCREEN_HANDSHAKE_MS", deadline_ms.to_string()).spawn().unwrap());
+        let mut stdin = child.0.stdin.take().unwrap();
+        let rx = server_msg_channel(child.0.stdout.take().unwrap());
+        let timeout = Duration::from_secs(3);
+        let marker = rt.join("olo-screens/qa.control");
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), Some(ServerMsg::Frame { .. })));
+        server.wait_subscriber(timeout);
+        write_client_msg(&mut stdin, &ClientMsg::Control { on: true }).unwrap();
+        assert!(matches!(rx.recv_timeout(timeout), Ok(Some(ServerMsg::Control { held: true, .. }))));
+        server.hold_synthetic(true);
+        let mut events = vec![json!({"type":"wheel","dx":1,"dy":0}); 63];
+        events.push(json!({"type":"key","key":50,"pressed":true}));
+        events.push(json!({"type":"key","key":51,"pressed":true}));
+        write_client_msg(&mut stdin, &ClientMsg::Input { json_events: serde_json::to_string(&events).unwrap() }).unwrap();
+        assert!(server.wait_synthetic_blocked(timeout));
+        server.disconnect_subscribers();
+
+        // Observe any premature reconnect before the first write completes.
+        let mut early = rx.recv_timeout(Duration::from_millis(wait_ms)).ok().flatten();
+        let marker_held = marker.exists();
+        server.hold_synthetic(false);
+        let until = Instant::now() + timeout;
+        let mut released = false;
+        let mut ready = None;
+        let mut new_frame = false;
+        while !released || !new_frame {
+            let remaining = until.checked_duration_since(Instant::now()).expect("timed out waiting for the restart or end of the stream");
+            let Some(next) = early.take().or_else(|| rx.recv_timeout(remaining).unwrap()) else { break };
+            match next {
+                ServerMsg::Control { held: false, .. } => released = true,
+                ServerMsg::Status(st) if st.reconnecting && ready.is_none() => ready = Some(released && !marker.exists()),
+                ServerMsg::Frame { .. } => new_frame = true,
+                _ => {}
+            }
+        }
+        drop(stdin);
+        assert!(wait_child_timeout(&mut child.0, Duration::from_secs(5)).success());
+        assert!(!marker.exists());
+        let received = server.received_inputs();
+        assert_eq!((marker_held, ready, new_frame, received.len()), (true, recovers.then_some(true), recovers, 65));
+        assert_eq!(received[..64], events[..64]);
+        assert_eq!(received[64], json!({"type":"release_input"}));
     }
 
     #[test]
@@ -3508,14 +3801,10 @@ write_fixture_owner() {
         write_client_msg(&mut stdin, &ClientMsg::Input { json_events: r#"[{"type":"key","key":42,"pressed":false}]"#.into() }).unwrap();
         std::thread::sleep(Duration::from_millis(120));
 
-        // Finding 6: press keysym + touch down + send unsupported touchpad_gesture (must be dropped).
-        write_client_msg(
-            &mut stdin,
-            &ClientMsg::Input {
-                json_events: r#"[{"type":"keysym","keysym":65,"pressed":true},{"type":"touch","slot":2,"phase":"down","x":12.0,"y":34.0},{"type":"touchpad_gesture","kind":"pinch"}]"#.into(),
-            },
-        )
-        .unwrap();
+        // A separate unsupported gesture must not prevent these presses
+        // from being delivered and released at the end of the stream.
+        write_client_msg(&mut stdin, &ClientMsg::Input { json_events: r#"[{"type":"touchpad_gesture","kind":"pinch"}]"#.into() }).unwrap();
+        write_client_msg(&mut stdin, &ClientMsg::Input { json_events: r#"[{"type":"keysym","keysym":65,"pressed":true},{"type":"touch","slot":2,"phase":"down","x":12.0,"y":34.0}]"#.into() }).unwrap();
         let after_press = server.wait_inputs(3, Duration::from_secs(3));
         assert!(!after_press.iter().any(|e| e["type"] == "touchpad_gesture"), "unsupported variant must be dropped: {after_press:?}");
 
@@ -4509,14 +4798,13 @@ write_fixture_owner() {
         let mut c3 = spawn_stream(&dir, "inp2");
         let mut in3 = c3.stdin.take().unwrap();
         let rx3 = server_msg_channel(c3.stdout.take().unwrap());
-        let _ = rx3.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let Some(ServerMsg::Frame { seq, .. }) = rx3.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("expected the initial frame") };
+        write_client_msg(&mut in3, &ClientMsg::Pause { paused: true }).unwrap();
+        write_client_msg(&mut in3, &ClientMsg::Ack { seq }).unwrap();
         write_client_msg(&mut in3, &ClientMsg::Control { on: true }).unwrap();
-        let p3 = c3.id().to_string();
-        let until = Instant::now() + Duration::from_secs(3);
-        while std::fs::read_to_string(&ctl_path).ok().as_deref() != Some(p3.as_str()) {
-            assert!(Instant::now() < until);
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        assert!(matches!(rx3.recv_timeout(Duration::from_secs(3)), Ok(Some(ServerMsg::Control { held: true, .. }))));
+        assert_eq!(std::fs::read_to_string(&ctl_path).unwrap(), c3.id().to_string());
+        let before = server.received_inputs().len();
         server.hold_synthetic(true);
         // Send one key press to block the input worker on the gated mock server.
         write_client_msg(&mut in3, &ClientMsg::Input { json_events: r#"[{"type":"key","key":50,"pressed":true}]"#.into() }).unwrap();
@@ -4524,17 +4812,24 @@ write_fixture_owner() {
         // Now flood 20 batches of 40 release events (800 releases > 512 cap)!
         let rel_batch: String = format!("[{}]", (0..40).map(|i| format!(r#"{{"type":"key","key":{},"pressed":false}}"#, 100 + i)).collect::<Vec<_>>().join(","));
         for _ in 0..20 {
-            let _ = write_client_msg(&mut in3, &ClientMsg::Input { json_events: rel_batch.clone() });
+            write_client_msg(&mut in3, &ClientMsg::Input { json_events: rel_batch.clone() }).unwrap();
         }
-        // Release the gate: worker must observe overflow, unwind key 50, and drop `.control`!
+        // A write to the pipe can finish before the reader has queued
+        // the events. Only a frame after Resume proves it got this far.
+        write_client_msg(&mut in3, &ClientMsg::ControlSeq { on: false, seq: 3 }).unwrap();
+        server.set_frame(w, h, make_rgba(w, h, 28));
+        server.paint();
+        write_client_msg(&mut in3, &ClientMsg::Pause { paused: false }).unwrap();
+        let resumed = rx3.recv_timeout(Duration::from_secs(3));
         server.hold_synthetic(false);
-        let until = Instant::now() + Duration::from_secs(3);
-        while ctl_path.exists() {
-            assert!(Instant::now() < until, "Finding 13: release flood did not trigger overflow control revocation");
-            std::thread::sleep(Duration::from_millis(15));
-        }
+        assert!(matches!(resumed, Ok(Some(ServerMsg::Frame { .. }))), "the stream did not resume after the queued releases");
+        // Overflow revokes control before the explicit release.
+        assert!(matches!(rx3.recv_timeout(Duration::from_secs(3)), Ok(Some(ServerMsg::Control { held: false, seq: 0, reason: Some(_) }))));
+        assert_eq!(rx3.recv_timeout(Duration::from_secs(3)).unwrap(), Some(ServerMsg::Control { held: false, seq: 3, reason: None }));
+        assert!(!ctl_path.exists());
         drop(in3);
         assert!(wait_child_timeout(&mut c3, Duration::from_secs(3)).success());
+        assert_eq!(server.received_inputs()[before..], [serde_json::json!({"type":"key","key":50,"pressed":true}), serde_json::json!({"type":"key","key":50,"pressed":false})]);
     }
 
     /// Findings 11, 14, 18:
@@ -5305,6 +5600,43 @@ write_fixture_owner() {
         }
     }
 
+    fn mark_stale(path: &Path) {
+        let mut screen: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        screen["start_ticks"] = serde_json::json!(u64::MAX);
+        std::fs::write(path, screen.to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_stream_cannot_reconnect_to_a_session_with_different_start_ticks() {
+        let (dir, _) = super::scratch::new("stale-reload");
+        let rt = dir.path().join("run");
+        std::fs::create_dir_all(&rt).unwrap();
+        let mut stub = SessionStub::start("qa");
+        let first = rt.join("old.sock");
+        let initial = FakeAppServer::start_in(&mut stub, first.clone(), 128, 64, make_rgba(128, 64, 1));
+        write_screen_json(&rt, "qa", stub.pid(), &first, 128, 64);
+        let mut child = super::Session(spawn_stream(dir.path(), "qa"));
+        let mut stdin = child.0.stdin.take().unwrap();
+        let rx = server_msg_channel(child.0.stdout.take().unwrap());
+        let Some(ServerMsg::Frame { seq, .. }) = rx.recv_timeout(Duration::from_secs(15)).unwrap() else { panic!("missing initial frame") };
+        write_client_msg(&mut stdin, &ClientMsg::Ack { seq }).unwrap();
+        let next = rt.join("new.sock");
+        let replacement = FakeAppServer::start_in(&mut stub, next.clone(), 128, 64, make_rgba(128, 64, 2));
+        write_screen_json(&rt, "qa", stub.pid(), &next, 128, 64);
+        mark_stale(&rt.join("olo-screens/qa.json"));
+        initial.shutdown();
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            match rx.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap() {
+                Some(ServerMsg::ScreenGone { .. }) => break,
+                Some(ServerMsg::Frame { .. }) => panic!("the replacement screen supplied a picture"),
+                Some(_) => {}
+                None => panic!("missing ScreenGone"),
+            }
+        }
+        assert_eq!(replacement.screenshot_count(), 0);
+    }
+
     /// A release can cancel a Take Control waiting behind an agent
     /// action. A later take should be granted once the action is done.
     #[test]
@@ -5342,8 +5674,18 @@ write_fixture_owner() {
         write_client_msg(&mut stdin, &ClientMsg::ControlSeq { on: false, seq: 2 }).unwrap();
         assert!(!reply(2));
         ask(&mut stdin, 3);
+        mark_stale(&folder.join("qa.json"));
         drop(action);
-        assert!(reply(3));
+        assert!(!reply(3), "the screen changed while Take Control was waiting");
+        write_client_msg(&mut stdin, &ClientMsg::Control { on: true }).unwrap();
+        assert!(!reply(0), "a legacy client took control of a different session");
+        write_screen_json(&rt, "qa", stub.pid(), &socket, 128, 64);
+        write_client_msg(&mut stdin, &ClientMsg::Control { on: true }).unwrap();
+        assert!(reply(0));
+        write_client_msg(&mut stdin, &ClientMsg::Control { on: false }).unwrap();
+        assert!(!reply(0));
+        write_client_msg(&mut stdin, &ClientMsg::ControlSeq { on: true, seq: 4 }).unwrap();
+        assert!(reply(4));
         drop(stdin);
         assert!(wait_child_timeout(&mut child.0, Duration::from_secs(10)).success());
     }

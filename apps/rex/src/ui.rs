@@ -1098,9 +1098,9 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
         HostDo::TweakEveryone(on) => crate::server::for_tweaks(|| crate::server::everyone(on)),
         HostDo::ScreensDefault(on_host) => crate::host::screens_default(&hub, on_host),
         HostDo::ScreensCancel => crate::host::cancel_screens(&hub),
-        HostDo::ScreenStop { host_key, host_instance_id, name, expected_started } => crate::host::stop_screen(&hub, &host_key, host_instance_id, &name, expected_started),
-        HostDo::ScreenLook { host_key, host_instance_id, host_label, name, expected_started } => {
-            open_host_screen_live_in_rex(&hub, &host_key, host_instance_id, &host_label, &name, expected_started);
+        HostDo::ScreenStop { host_key, host_instance_id, name, expected_started, expected_pid } => crate::host::stop_screen(&hub, &host_key, host_instance_id, &name, expected_started, expected_pid),
+        HostDo::ScreenLook { host_key, host_instance_id, host_label, name, expected_started, expected_pid } => {
+            open_host_screen_live_in_rex(&hub, &host_key, host_instance_id, &host_label, &name, expected_started, expected_pid);
         }
         // (Its copy here, in Tracker; or the host's own folder
         // here, made if nothing came from it yet.)
@@ -1302,10 +1302,10 @@ pub fn notification_event(event: olo_kit::notify::NoteEvent) {
 
 /// Open a remote host's screen live inside Rex's workspace window (used by the
 /// Host window's Screens tab "Look at Screen" button and `host.screen:KEY:look:NAME`).
-/// Pins `(host_key, host_instance_id, expected_started)` (Astra #4), verifies
+/// Checks the host, start time and process number when known, verifies
 /// live streaming capability and screen presence, and reports failures directly
 /// on the Host window's `screen_failed` row (Neon #12).
-fn open_host_screen_live_in_rex(hub: &Arc<RexHub>, host_key: &str, host_instance_id: u64, host_label: &str, name: &str, expected_started: Option<u64>) {
+fn open_host_screen_live_in_rex(hub: &Arc<RexHub>, host_key: &str, host_instance_id: u64, host_label: &str, name: &str, expected_started: Option<u64>, expected_pid: Option<i32>) {
     let check = {
         let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
         let host = st.hosts.get(host_key);
@@ -1318,14 +1318,16 @@ fn open_host_screen_live_in_rex(hub: &Arc<RexHub>, host_key: &str, host_instance
                 Some(live) if !crate::activity_screens::host_supports_live_stream(live) => Err(format!("Update Olo’s helper on “{label}” to view screens live in Olo Rex Client.")),
                 Some(live) => match live.screens.iter().find(|s| s.name == name && s.state != olo_rex_link::screen_wire::HostScreenState::Archived) {
                     None => Err(format!("Screen “{name}” is no longer available on “{label}”.")),
-                    Some(sc) if expected_started.is_some() && sc.started != expected_started => Err(format!("Screen “{name}” restarted on “{label}”. Please try again.")),
-                    Some(sc) => Ok((label, live.host_instance_id, sc.started)),
+                    Some(sc) if (expected_started.is_some() && sc.started != expected_started) || (expected_pid.is_some() && sc.pid != expected_pid) => {
+                        Err(format!("Screen “{name}” restarted on “{label}”. Please try again."))
+                    }
+                    Some(sc) => Ok((label, live.host_instance_id, sc.started, sc.pid)),
                 },
                 None => Err(format!("Update Olo’s helper on “{label}” to view screens live in Olo Rex Client.")),
             }
         }
     };
-    let (label, inst_id, started) = match check {
+    let (label, inst_id, started, pid) = match check {
         Ok(v) => v,
         Err(why) => {
             let what = olo_kit::tr!("Couldn’t open {}", name).to_string();
@@ -1342,7 +1344,7 @@ fn open_host_screen_live_in_rex(hub: &Arc<RexHub>, host_key: &str, host_instance
             id,
             tab: Some(olo_screen_pane::Tab::Live),
             take_control: false,
-            expected: ScreenOpenExpectation { host_instance_id: Some(inst_id), started, ..Default::default() },
+            expected: ScreenOpenExpectation { host_instance_id: Some(inst_id), started, pid, ..Default::default() },
         });
         w.messenger().send(WinMsg::Raise);
     }
@@ -1676,17 +1678,19 @@ pub enum WinMsg {
 pub struct ScreenOpenExpectation {
     host_instance_id: Option<u64>,
     started: Option<u64>,
+    pid: Option<i32>,
     local_launch: Option<olo_screen_pane::screens::LaunchIdentity>,
+}
+
+impl ScreenOpenExpectation {
+    fn for_item(item: &crate::activity_screens::ActivityScreenItem) -> Self {
+        Self { host_instance_id: Some(item.host_instance_id), started: item.started, pid: item.pid, local_launch: item.local_launch }
+    }
 }
 
 impl WinMsg {
     fn open_activity_screen(item: &crate::activity_screens::ActivityScreenItem, take_control: bool) -> Self {
-        Self::OpenScreen {
-            id: item.id.clone(),
-            tab: take_control.then_some(olo_screen_pane::Tab::Live),
-            take_control,
-            expected: ScreenOpenExpectation { host_instance_id: Some(item.host_instance_id), started: item.started, local_launch: item.local_launch },
-        }
+        Self::OpenScreen { id: item.id.clone(), tab: take_control.then_some(olo_screen_pane::Tab::Live), take_control, expected: ScreenOpenExpectation::for_item(item) }
     }
 }
 
@@ -1814,6 +1818,7 @@ struct ActiveScreenState {
     /// on first eligible frame, deactivation, refusal, tab change, or rebind).
     pending_take_control: bool,
     bound_started: Option<u64>,
+    bound_pid: Option<i32>,
     bound_local_launch: Option<olo_screen_pane::screens::LaunchIdentity>,
     bound_host_conn: u64,
     bound_host_instance_id: u64,
@@ -1823,7 +1828,7 @@ struct ActiveScreenState {
 
 impl ActiveScreenState {
     fn matches_generation(&self, item: &crate::activity_screens::ActivityScreenItem) -> bool {
-        self.bound_started == item.started && self.bound_local_launch == item.local_launch
+        self.bound_started == item.started && self.bound_pid == item.pid && self.bound_local_launch == item.local_launch
     }
 
     fn matches_stop(&self, id: &olo_screen_pane::ScreenId, started: Option<u64>, launch: Option<olo_screen_pane::screens::LaunchIdentity>, host_instance: u64, connection: u64) -> bool {
@@ -2384,6 +2389,7 @@ impl RexWindow {
         // A menu choice belongs to the host instance and launch the row showed.
         if expected.host_instance_id.is_some_and(|id| id != 0 && item.host_instance_id != id)
             || expected.started.is_some_and(|started| item.started != Some(started))
+            || expected.pid.is_some_and(|pid| item.pid != Some(pid))
             || expected.local_launch.is_some_and(|launch| item.local_launch != Some(launch))
         {
             return;
@@ -2454,6 +2460,7 @@ impl RexWindow {
                 controlling: controlling_now,
                 pending_take_control: arm_for_activation && !controlling_now,
                 bound_started: item.started,
+                bound_pid: item.pid,
                 bound_local_launch: item.local_launch,
                 bound_host_conn,
                 bound_host_instance_id,
@@ -2569,6 +2576,7 @@ impl RexWindow {
             }
             if let Some(st) = &mut self.active_screen {
                 st.bound_started = item.started;
+                st.bound_pid = item.pid;
                 st.bound_local_launch = item.local_launch;
                 st.bound_host_conn = bound_host_conn;
                 st.bound_host_instance_id = bound_host_instance_id;
@@ -2705,6 +2713,7 @@ impl RexWindow {
         }
         let is_local = item.id.is_local();
         let expected_launch = item.local_launch.filter(|_| is_local);
+        let expected_pid = item.pid.filter(|_| !is_local);
         let demo = crate::server::demo_mode();
         if is_local && expected_launch.is_none() && !demo {
             olo_kit::widgets::open_alert(cx, "Stop Screen", "stop", "The screen or its connection changed. Try again.", &["OK"], |_, _| {});
@@ -2747,6 +2756,18 @@ impl RexWindow {
             if *choice != Some(1) {
                 return;
             }
+            if let Some(pid) = expected_pid {
+                let hub = the_hub().clone();
+                let current = hub.state.lock().unwrap_or_else(|e| e.into_inner()).host_screens.get(&host_key).is_some_and(|live| {
+                    live.host_instance_id == host_instance_id
+                        && live.conn_id == pinned_conn_u64
+                        && live.screens.iter().any(|s| s.name == name && s.is_running() && s.started == expected_started && s.pid == Some(pid))
+                });
+                if !current {
+                    olo_kit::widgets::open_alert(cx, "Stop Screen", "stop", "The screen or its connection changed. Try again.", &["OK"], |_, _| {});
+                    return;
+                }
+            }
             if demo {
                 let hub = the_hub().clone();
                 let mut st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2779,6 +2800,7 @@ impl RexWindow {
                 let mut ctrl_release: Option<(Arc<dyn olo_screen_pane::ScreenSource>, Vec<olo_protocol::SyntheticEvent>)> = None;
                 let mut fallback_src: Option<Arc<dyn olo_screen_pane::ScreenSource>> = None;
                 if let Some(st) = &mut w.active_screen
+                    && expected_pid.is_none_or(|pid| st.bound_pid == Some(pid))
                     && st.matches_stop(&id_c, expected_started, expected_launch, host_instance_id, pinned_conn_u64)
                 {
                     st.controlling = false;
@@ -2803,8 +2825,7 @@ impl RexWindow {
                             host_instance_id,
                             conn_id,
                             &name_c,
-                            expected_started,
-                            expected_last_used,
+                            olo_rex_link::screen_wire::ExpectedScreen { expected_started, expected_last_used, expected_pid },
                         )),
                     };
                     // Never hold `wins()` across `Feedback::start(win_id)`.
@@ -3095,9 +3116,7 @@ impl RexWindow {
         let show_open_in_strip = avail_w >= 460.0;
         let open_btn = show_open_in_strip.then(|| {
             Button::new(olo_kit::words::tr("Open in Agent Screens").to_owned()).id("rex-screen-open-app").min_width(0.0).on_click(move |_, _| {
-                if let Err(err) = crate::activity_screens::open_in_agent_screens(&open_id) {
-                    Feedback::start(win_id).problem("Couldn’t open Agent Screens.", err);
-                }
+                crate::activity_screens::open_in_agent_screens(&open_id, win_id);
             })
         });
         let show_term_cb = match owner_bk {
@@ -4149,28 +4168,20 @@ impl RexWindow {
                 if let (Some(name), Some(what @ ("look" | "stop")), Some(key)) = (parts.next(), parts.next(), parts.next()) {
                     open_host_with_tab(&hub, key, Some("screens"));
                     if let Some(shown) = crate::host::current().filter(|shown| shown.key == key) {
+                        let (started, pid) = hub
+                            .state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .hosts
+                            .get(key)
+                            .and_then(|h| h.screens.as_ref())
+                            .and_then(|s| s.rows.iter().find(|r| r.name == name && r.running))
+                            .map(|r| (r.started, r.pid))
+                            .unwrap_or_default();
                         if what == "stop" {
-                            let expected_started = hub
-                                .state
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .hosts
-                                .get(key)
-                                .and_then(|h| h.screens.as_ref())
-                                .and_then(|s| s.rows.iter().find(|r| r.name == name && r.running))
-                                .and_then(|r| r.started);
-                            crate::host::stop_screen(&hub, &shown.key, shown.host_instance_id, name, expected_started);
+                            crate::host::stop_screen(&hub, &shown.key, shown.host_instance_id, name, started, pid);
                         } else {
-                            let expected_started = hub
-                                .state
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .hosts
-                                .get(key)
-                                .and_then(|h| h.screens.as_ref())
-                                .and_then(|s| s.rows.iter().find(|r| r.name == name && r.running))
-                                .and_then(|r| r.started);
-                            open_host_screen_live_in_rex(&hub, &shown.key, shown.host_instance_id, &shown.name, name, expected_started);
+                            open_host_screen_live_in_rex(&hub, &shown.key, shown.host_instance_id, &shown.name, name, started, pid);
                         }
                     }
                 }
@@ -5550,9 +5561,7 @@ impl RexWindow {
                             actions,
                             move |cmd, _| match cmd {
                                 "open_app" => {
-                                    if let Err(why) = crate::activity_screens::open_in_agent_screens(&scr_id_cb) {
-                                        Feedback::start(win_id_cb).problem("Couldn’t open Agent Screens.", why);
-                                    }
+                                    crate::activity_screens::open_in_agent_screens(&scr_id_cb, win_id_cb);
                                 }
                                 "show_terminal" => {
                                     if let Some(slot) = wins().map.get(&win_id_cb) {
@@ -5572,10 +5581,8 @@ impl RexWindow {
                         p.set_host_overflow(
                             actions,
                             move |cmd, _| {
-                                if cmd == "open_app"
-                                    && let Err(why) = crate::activity_screens::open_in_agent_screens(&scr_id_cb)
-                                {
-                                    Feedback::start(win_id_cb).problem("Couldn’t open Agent Screens.", why);
+                                if cmd == "open_app" {
+                                    crate::activity_screens::open_in_agent_screens(&scr_id_cb, win_id_cb);
                                 }
                             },
                             cx,
@@ -10960,12 +10967,12 @@ fn agent_row_word(act: AgentActivity, folded_urgent: Option<&(String, u8)>) -> O
 enum ActivityTarget {
     Pane { host: u64, pane: BlockKey },
     Child { host: u64, pane: BlockKey, record: String, window: String, command: bool },
-    Screen { host: u64, id: olo_screen_pane::ScreenId, started: Option<u64>, launch: Option<olo_screen_pane::screens::LaunchIdentity> },
+    Screen { host: u64, id: olo_screen_pane::ScreenId, started: Option<u64>, pid: Option<i32>, launch: Option<olo_screen_pane::screens::LaunchIdentity> },
 }
 
 impl ActivityTarget {
     fn screen(item: &crate::activity_screens::ActivityScreenItem) -> Self {
-        Self::Screen { host: item.host_instance_id, id: item.id.clone(), started: item.started, launch: item.local_launch }
+        Self::Screen { host: item.host_instance_id, id: item.id.clone(), started: item.started, pid: item.pid, launch: item.local_launch }
     }
 }
 
@@ -11704,9 +11711,7 @@ fn render_activity_screen_row_with_menu(
     });
     let on_click = Rc::new(move |click: &ClickInfo, cx: &mut WindowCx| {
         if click.count >= 2 {
-            if let Err(why) = crate::activity_screens::open_in_agent_screens(&id_dbl) {
-                Feedback::start(win_id).problem("Couldn’t open Agent Screens.", why);
-            }
+            crate::activity_screens::open_in_agent_screens(&id_dbl, win_id);
         } else {
             open_cb(&(), cx);
         }
@@ -11754,9 +11759,7 @@ fn render_activity_screen_row_with_menu(
                 }
             }
             "scr.open_app" => {
-                if let Err(why) = crate::activity_screens::open_in_agent_screens(&item.id) {
-                    Feedback::start(win_id).problem("Couldn’t open Agent Screens.", why);
-                }
+                crate::activity_screens::open_in_agent_screens(&item.id, win_id);
             }
             "scr.stop" if can_stop => {
                 if let Some(slot) = wins().map.get(&win_id) {
@@ -12407,6 +12410,7 @@ mod activity_tests {
             controlling: true,
             pending_take_control: false,
             bound_started: Some(1000),
+            bound_pid: Some(shown.pid),
             bound_local_launch: Some(shown),
             bound_host_conn: 0,
             bound_host_instance_id: 0,
@@ -12655,6 +12659,69 @@ mod activity_tests {
         }
         click_breadcrumb(&desk.window, "Studio West");
         until_drawn(&desk.window, "the host behind the screen", |v: &mut RexWindow, _| v.active_screen.is_none() && v.active_host == "local");
+    }
+
+    #[test]
+    fn a_remote_activity_menu_cannot_follow_a_same_second_restart() {
+        use olo_screen_pane::{ScreenId, rex_sock::RexHostConn};
+        let Some(desk) = client_tests::Desk::open("ui::activity_tests::a_remote_activity_menu_cannot_follow_a_same_second_restart") else { return };
+        assert!(crate::server::demo_mode());
+        let hub = desk.hub.clone();
+        let (opened, pending) = olo_kit::lint::drawn(&desk.window, move |cx| {
+            cx.update_main_view(|view: &mut RexWindow, cx| {
+                let mut host = crate::hub::HostRuntime::test_connected("studio", HashMap::new());
+                host.screens_conn_id = 1;
+                let instance = host.host_instance_id;
+                let id = ScreenId::host("studio", &host.label, "qa");
+                {
+                    let mut state = hub.state.lock().unwrap();
+                    state.host_order.push("studio".into());
+                    state.hosts.insert("studio".into(), host);
+                }
+                let row = |pid: Option<i32>| {
+                    let mut state = hub.state.lock().unwrap();
+                    state.screens_rev += 1;
+                    let live = crate::screens_sock::LiveHostScreens {
+                        host_instance_id: instance,
+                        conn_id: 1,
+                        rev: state.screens_rev,
+                        conn_state: RexHostConn::Connected,
+                        has_follow_snapshot: true,
+                        can_control: Some(true),
+                        screens: vec![serde_json::from_value(json!({"name":"qa", "state":"running", "pid":pid, "started":42, "width":128, "height":64})).unwrap()],
+                        ..Default::default()
+                    };
+                    state.host_screens.insert("studio".into(), live);
+                    RexWindow::resolve_screens_from_hub(&state).by_id.remove(&id).unwrap()
+                };
+                let old = row(Some(701));
+                row(Some(702));
+                view.window_active = false;
+                let mut open = |msg| {
+                    view.message(msg, cx);
+                    let opened = view.active_screen.is_some();
+                    view.close_screen(cx);
+                    opened
+                };
+                let control = open(WinMsg::open_activity_screen(&old, true));
+                let show = open(WinMsg::open_activity_screen(&old, false));
+                let legacy = row(None);
+                let lost_pid = open(WinMsg::open_activity_screen(&old, true));
+                let legacy_show = open(WinMsg::open_activity_screen(&legacy, false));
+
+                // A request made in an inactive window waits for activation.
+                // Replacing the screen must cancel that pending request too.
+                view.message(WinMsg::open_activity_screen(&row(Some(703)), true), cx);
+                let requested = view.active_screen.as_ref().unwrap().pending_take_control;
+                row(Some(704));
+                view.sync_active_screen_info(cx);
+                let carried = view.active_screen.as_ref().unwrap().pending_take_control;
+                ([control, show, lost_pid, legacy_show], [requested, carried])
+            })
+            .unwrap()
+        });
+        assert_eq!(opened, [false, false, false, true]);
+        assert_eq!(pending, [true, false]);
     }
 
     #[test]

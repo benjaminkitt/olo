@@ -399,6 +399,8 @@ pub enum RexSockRequest {
         expected_started: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_last_used: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_pid: Option<i32>,
     },
     /// Clear the history of a stopped screen on `host`, verifying under the
     /// host's lifecycle lock that it is stopped and matches `expected_started`
@@ -457,6 +459,10 @@ pub enum RexSockResponse {
         commands: Vec<String>,
         #[serde(default)]
         capabilities: Vec<String>,
+        /// The desktop checks Stop's PID. An older desktop can forward
+        /// the same host capabilities without understanding this guard.
+        #[serde(default)]
+        stop_pid: bool,
     },
     /// Handshake line immediately preceding raw byte relay for `stream`,
     /// `history`, and `export`. After the terminating `\n`, the socket carries
@@ -806,7 +812,14 @@ pub fn validate_request(req: &RexSockRequest) -> Result<(), String> {
             }
             Ok(())
         }
-        RexSockRequest::Stop { host, name, .. } | RexSockRequest::ClearHistory { host, name, .. } | RexSockRequest::Archive { host, name, .. } | RexSockRequest::ArchiveExpected { host, name, .. } | RexSockRequest::Delete { host, name, .. } => {
+        RexSockRequest::Stop { expected_pid: Some(pid), expected_started, .. } if *pid <= 0 || expected_started.is_none_or(|time| time == 0) => {
+            Err("Stop needs the process number and start time of the running screen.".into())
+        }
+        RexSockRequest::Stop { host, name, .. }
+        | RexSockRequest::ClearHistory { host, name, .. }
+        | RexSockRequest::Archive { host, name, .. }
+        | RexSockRequest::ArchiveExpected { host, name, .. }
+        | RexSockRequest::Delete { host, name, .. } => {
             validate_host_key(host)?;
             validate_screen_name(name)
         }
@@ -1140,6 +1153,10 @@ pub fn read_state_file(path: &Path) -> io::Result<RexScreensState> {
 /// Verify via `SO_PEERCRED` that the connected Unix socket peer has the same
 /// effective UID as this process.
 pub fn verify_peer_uid(stream: &UnixStream) -> io::Result<()> {
+    peer_credentials(stream).and_then(|cred| verify_peer_uid_match(cred.uid, my_euid()))
+}
+
+pub(crate) fn peer_credentials(stream: &UnixStream) -> io::Result<libc::ucred> {
     let mut cred = libc::ucred { pid: 0, uid: u32::MAX, gid: u32::MAX };
     let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     // SAFETY: valid socket fd and properly sized `ucred` output buffer.
@@ -1147,7 +1164,7 @@ pub fn verify_peer_uid(stream: &UnixStream) -> io::Result<()> {
     if rc != 0 {
         return Err(io::Error::last_os_error());
     }
-    verify_peer_uid_match(cred.uid, my_euid())
+    Ok(cred)
 }
 
 /// Pure UID check extracted for unit testing.
@@ -1592,7 +1609,8 @@ mod tests {
             RexSockRequest::Export { host: "dev-box".into(), name: "review".into(), args: vec!["--part".into(), "0,2-4".into(), "--zoom".into(), "2".into()] },
             RexSockRequest::Start { host: "dev-box".into(), name: None, keep: false, size: Some((1440, 900)), scale: Some(1.0), sound: false },
             RexSockRequest::Start { host: "dev-box".into(), name: Some("review".into()), keep: true, size: None, scale: None, sound: false },
-            RexSockRequest::Stop { host: "dev-box".into(), name: "review".into(), expected_started: Some(1_795_716_120), expected_last_used: Some(1_795_716_400_000) },
+            RexSockRequest::Stop { host: "dev-box".into(), name: "review".into(), expected_started: Some(1_795_716_120), expected_last_used: Some(1_795_716_400_000), expected_pid: None },
+            RexSockRequest::Stop { host: "dev-box".into(), name: "review".into(), expected_started: Some(1_795_716_120), expected_last_used: None, expected_pid: Some(12345) },
             RexSockRequest::ClearHistory { host: "dev-box".into(), name: "review".into(), expected_started: Some(0), expected_last_used: Some(1_795_716_400_000) },
             RexSockRequest::Rename { host: "dev-box".into(), name: "review".into(), title: Some("Checkout QA".into()) },
             RexSockRequest::Rename { host: "dev-box".into(), name: "review".into(), title: None },
@@ -1617,7 +1635,7 @@ mod tests {
         let responses = vec![
             RexSockResponse::Ok,
             RexSockResponse::Snapshot { state: state.clone() },
-            RexSockResponse::Protocol { proto: 1, commands: vec!["stream".into(), "history-stream".into()], capabilities: vec!["control-ack".into()] },
+            RexSockResponse::Protocol { stop_pid: false, proto: 1, commands: vec!["stream".into(), "history-stream".into()], capabilities: vec!["control-ack".into()] },
             RexSockResponse::Ready { width: Some(1440), height: Some(900), scale: Some(1.0) },
             RexSockResponse::Started { screen: Box::new(state.hosts[0].screens[0].clone()) },
             RexSockResponse::Error { message: "screen was replaced by a newer session".into() },
@@ -1679,7 +1697,7 @@ mod tests {
         let raw_bad_started = format!("{}\n", serde_json::to_string(&RexSockResponse::Started { screen: Box::new(bad_started) }).unwrap());
         assert!(read_response(&mut BufReader::new(Cursor::new(raw_bad_started))).is_err());
 
-        let bad_caps = RexSockResponse::Protocol { proto: 1, commands: vec![], capabilities: vec!["x".into(); MAX_CAPABILITIES + 1] };
+        let bad_caps = RexSockResponse::Protocol { stop_pid: false, proto: 1, commands: vec![], capabilities: vec!["x".into(); MAX_CAPABILITIES + 1] };
         let raw_bad_caps = format!("{}\n", serde_json::to_string(&bad_caps).unwrap());
         assert!(read_response(&mut BufReader::new(Cursor::new(raw_bad_caps))).is_err());
 

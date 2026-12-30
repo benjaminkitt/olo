@@ -1033,7 +1033,7 @@ fn scan_screens(
                 continue;
             }
             let sname = rt_screen.name.clone();
-            match ensure_pinned(rt_screen.pid, existing_pidfds, &mut next_pidfds, |p| screen_pid_running(&sname, p)) {
+            match ensure_pinned(rt_screen.pid, existing_pidfds, &mut next_pidfds, |p| screen_pid_running(&sname, p, rt_screen.start_ticks)) {
                 Ok(true) => {
                     unverified.remove(&sname);
                     running.insert(sname, (rt.clone(), rt_screen));
@@ -1817,6 +1817,17 @@ mod tests {
             std::fs::write(runtime.join("qa-settings.owner.json"), &unbound).unwrap();
             std::fs::write(state.join("owner.json"), serde_json::to_vec(&bound).unwrap()).unwrap();
             assert_eq!(scan()["qa-settings"].owner, Some(bound.pane()));
+
+            let ticks = crate::screens::proc_start_ticks(pid).unwrap();
+            let mut current: serde_json::Value = serde_json::from_slice(&descriptor).unwrap();
+            let mut held = HashMap::new();
+            for tick in [ticks, ticks + 1] {
+                current["start_ticks"] = tick.into();
+                std::fs::write(runtime.join("qa-settings.json"), current.to_string()).unwrap();
+                let (rows, pins, _) = scan_screens(std::slice::from_ref(&runtime), &scratch.path().join("state"), &mut held, &mut HashMap::new(), &mut VecDeque::new(), INITIAL_SCAN_BUDGET_BYTES);
+                assert_eq!(rows.get("qa-settings").and_then(|row| row.pid), (tick == ticks).then_some(pid));
+                held = pins;
+            }
         });
         let _ = child.kill();
         let _ = child.wait();

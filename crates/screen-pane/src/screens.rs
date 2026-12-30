@@ -662,13 +662,20 @@ pub fn controlled_in(dir: &Path, name: &str) -> bool {
     is_controller_alive(pid, expected_ticks)
 }
 
-/// Forget the screens this process said the person controls (a viewer
-/// starting: an upgrade re-executes it with the same pid).
+/// After an upgrade the viewer has the same PID. Clean up old markers
+/// off the UI thread. A new Take Control holds the stable lock, so
+/// cleanup leaves that marker alone even if the window is already up.
 pub fn clear_controlled_by_me() {
-    clear_controlled_in(&dir());
+    if let Err(error) = std::thread::Builder::new().name("screen-control-reset".into()).spawn(|| clear_controlled_in(&dir())) {
+        tracing::warn!("couldn't start screen control cleanup: {error}");
+    }
 }
 
 fn clear_controlled_in(dir: &Path) {
+    clear_controlled_with_lock(dir, open_stable_lock);
+}
+
+fn clear_controlled_with_lock(dir: &Path, open_lock: impl Fn(&Path) -> Result<std::fs::File, String>) {
     use std::os::fd::AsRawFd as _;
     use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
     let me = std::process::id() as i32;
@@ -683,7 +690,7 @@ fn clear_controlled_in(dir: &Path) {
             continue;
         }
         // Serialize with `NAME.control.lock` and verify `(dev, ino)` before unlinking.
-        let Ok(stable) = open_stable_lock(&control_lock_file(dir, name)) else { continue };
+        let Ok(stable) = open_lock(&control_lock_file(dir, name)) else { continue };
         if unsafe { libc::flock(stable.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             continue;
         }
@@ -695,6 +702,7 @@ fn clear_controlled_in(dir: &Path) {
             continue;
         }
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0
+            && file.try_clone().ok().and_then(|locked| read_bounded_file(locked, 64)).as_deref() == Some(bytes.as_slice())
             && std::fs::symlink_metadata(&path).is_ok_and(|pm| pm.file_type().is_file() && pm.dev() == fm.dev() && pm.ino() == fm.ino())
         {
             let _ = std::fs::remove_file(&path);
@@ -5621,6 +5629,30 @@ mod tests {
         std::fs::write(control_file(dir, "agent"), std::process::id().to_string()).unwrap();
         clear_controlled_in(dir);
         assert!(!controlled_in(dir, "agent"));
+    }
+
+    #[test]
+    fn a_new_controller_keeps_the_marker_when_a_viewer_restarts() {
+        let folder = crate::test_dir::new("screen-control-restart");
+        let dir = folder.path();
+        let marker = control_file(dir, "qa");
+        let previous = std::process::id();
+        let other = (previous + 1).to_string();
+        for replace in [false, true] {
+            std::fs::write(&marker, previous.to_string()).unwrap();
+            clear_controlled_with_lock(dir, |lock| {
+                // An earlier viewer can claim control without taking the lock.
+                if replace {
+                    let new = dir.join("new");
+                    std::fs::write(&new, &other).unwrap();
+                    std::fs::rename(new, &marker).unwrap();
+                } else {
+                    std::fs::write(&marker, &other).unwrap();
+                }
+                open_stable_lock(lock)
+            });
+            assert_eq!(std::fs::read_to_string(&marker).ok().as_ref(), Some(&other));
+        }
     }
 
     #[test]

@@ -2921,10 +2921,20 @@ impl ScreenPane {
         });
     }
 
-    /// The chosen screen's name, made a field in the header (Rename…, or
-    /// a click on it): Return keeps what's typed, Escape or an empty
-    /// field puts its own back.
+    fn title_pressed(&mut self, e: &MouseDownEvent, cx: &mut Cx<Self>) {
+        if self.renaming.is_none() && !self.state.info().is_some_and(|i| i.capabilities.host_disconnected) && self.title_at.get().contains(&e.position) {
+            cx.prevent_default();
+            cx.stop_propagation();
+            self.start_rename(cx);
+        }
+    }
+
+    /// Return saves the title. Escape keeps the previous one.
     fn start_rename(&mut self, cx: &mut Cx<Self>) {
+        if let Some(field) = &self.renaming {
+            field.focus(cx);
+            return;
+        }
         let Some(info) = self.state.info() else { return };
         let shown = info.display_name().to_owned();
         let field = olo_kit::widgets::text_field(cx, |f| f.name("Name"));
@@ -3160,7 +3170,9 @@ impl ScreenPane {
         let title = SharedString::from(info.display_name().to_owned());
         let (status_label, status_tone) = self.compact_inline_status(info);
         let status_label = SharedString::from(status_label);
+        let title_at = self.title_at.clone();
         let face = canvas(move |g, r| {
+            title_at.set(Default::default());
             olo_kit::review::own_grid(g, r);
             let p = theme::palette();
             let icon_sz = 16.0_f32;
@@ -3176,7 +3188,8 @@ impl ScreenPane {
             let title_w = style::text_width(title.clone(), style::PLAIN_SIZE, title_font.clone());
             let title_room = avail.min(title_w + px(2.0));
             let t = style::label_on_baseline_fit(g, x, baseline, style::Align::Left, title.clone(), style::PLAIN_SIZE, title_font, c(p.panel_text), title_room);
-            agent::record(g, agent::Node { role: "Heading", name: Some(title.clone()), bounds: t, enabled: true, ..Default::default() });
+            title_at.set(t);
+            agent::record(g, agent::Node { role: "Heading", name: Some(title.clone()), bounds: t, enabled: true, clickable: !disconnected, ..Default::default() });
 
             let sx = t.right() + px(10.0);
             let sroom = (r.right() - sx).max(px(0.0));
@@ -3227,6 +3240,7 @@ impl ScreenPane {
             .items_center()
             .gap(px(m::SPACING))
             .h(px(olo_kit::widgets::SMALL_BUTTON_HEIGHT))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::title_pressed))
             .child(face)
             .child(div().flex_shrink_0().flex().flex_row().items_center().gap(px(HEADER_BTN_GAP)).children(control_btn).child(overflow_btn))
             .into_any_element()
@@ -3278,7 +3292,7 @@ impl ScreenPane {
                 // against the 32 pt icon (`4..36`) and 24 pt buttons (`8..32`).
                 let (title_y, title_pt) = if hide_sub { (r.center().y, 14.0) } else { (r.top() + px(13.0), 15.0) };
                 let t = style::label_fit(g, x, title_y, style::Align::Left, title.clone(), title_pt, style::ui_font(FontWeight::BOLD), c(p.panel_text), w);
-                agent::record(g, agent::Node { role: "Heading", name: Some(title.clone()), bounds: t, enabled: true, ..Default::default() });
+                agent::record(g, agent::Node { role: "Heading", name: Some(title.clone()), bounds: t, enabled: true, clickable: !disconnected, ..Default::default() });
                 title_at.set(t);
                 if hide_sub
                     && let Some((ref label, tone)) = compact_status
@@ -3350,20 +3364,7 @@ impl ScreenPane {
         })
         .absolute()
         .inset_0();
-        // A click on the title renames it (as Tracker's names); the field,
-        // over where it was, keeps it with Return and gives up with Escape.
-        let face = div().flex_1().min_w_0().h_full().relative().child(face).on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|p: &mut ScreenPane, e: &MouseDownEvent, cx| {
-                if p.renaming.is_none() && !p.state.info().is_some_and(|i| i.capabilities.host_disconnected) && p.title_at.get().contains(&e.position) {
-                    // (The press goes no further: the field has the
-                    // keyboard, not what's under.)
-                    cx.prevent_default();
-                    cx.stop_propagation();
-                    p.start_rename(cx);
-                }
-            }),
-        );
+        let face = div().flex_1().min_w_0().h_full().relative().child(face).on_mouse_down(MouseButton::Left, cx.listener(Self::title_pressed));
         let face = match &self.renaming {
             Some(field) => face.child(
                 div()
@@ -4346,7 +4347,10 @@ impl View for ScreenPane {
         let shown = self.state.shown_tab();
         let compact_page = pane_h < 260.0;
         let short_shares = compact_page && shown == Tab::Passwords && matches!(info.capabilities.passwords, PasswordsMode::Local(_));
-        let mut layout = plan_pane_chrome(pane_w, pane_h, running && shown == Tab::Live, self.live_only_when_cramped);
+        // The title field lives in the header. Keep it there while editing,
+        // even when a horizontal tile would put the title beside the tabs.
+        let editing_title = self.renaming.is_some();
+        let mut layout = plan_pane_chrome(pane_w, pane_h, running && shown == Tab::Live, self.live_only_when_cramped && !editing_title);
         if compact_page && shown != Tab::Live {
             layout.hide_subtitle = true;
             layout.outer_py = m::TIGHT;
@@ -4368,7 +4372,8 @@ impl View for ScreenPane {
         // Only a recording needs room for Search and playback. Keep the
         // tabs in place as the person switches to Stats or Passwords.
         let area_h = layout.tab_content_height(pane_h, self.hide_header_actions);
-        let inline_recording = shown != Tab::Live
+        let inline_recording = !editing_title
+            && shown != Tab::Live
             && pane_w >= INLINE_TABS_W
             && area_h < m::CONTROL_HEIGHT + m::TIGHT + olo_kit::widgets::list_height(1, m::LIST_ROW, false)
             && self.replay.as_ref().is_some_and(|replay| {
@@ -4451,7 +4456,7 @@ impl View for ScreenPane {
         } else {
             tab_view.child(content).into_any_element()
         };
-        if inline_recording || layout.compact_inline_tabs && shown == Tab::Live {
+        if inline_recording || !editing_title && layout.compact_inline_tabs && shown == Tab::Live {
             let tab_outer_w = pane_w - 2.0 * inset;
             let tabs_right = tab_view_tabs_right_edge(&tab_strs, tab_outer_w);
             let inline_bar = self.compact_inline_bar(&info, cx);
@@ -5077,6 +5082,53 @@ mod tests {
     }
 
     #[test]
+    fn a_screen_rename_draft_stays_visible_in_a_horizontal_tile() {
+        if crate::private_test_process(concat!(module_path!(), "::a_screen_rename_draft_stays_visible_in_a_horizontal_tile"), "pane-title-") {
+            return;
+        }
+        use olo_kit::lint;
+        let _lint = lint::Lint::new();
+        let source = MockSource::local_running("work");
+        let log = source.log.clone();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Screens", 800., 460.), move |cx| {
+            let mut pane = ScreenPane::new(Tab::Live, cx);
+            pane.set_source(Some(source), cx);
+            pane
+        });
+        let rename = || {
+            change_pane(&window, |pane, cx| {
+                pane.run_command("rename", cx);
+            })
+        };
+        let visible = |title: &'static str| {
+            lint::drawn(&window, move |cx| {
+                agent::tree(cx).nodes.iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some(title) && n.focused && !n.offscreen && n.width > 0. && n.height > 0.)
+            })
+        };
+        let resize = |height| {
+            lint::drawn(&window, move |cx| cx.resize_window(size(px(800.), px(height))));
+            lint::settle(&window);
+        };
+        rename();
+        lint::drawn(&window, |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("Review 版".into())));
+        assert!(visible("Review 版"), "the full header did not show the draft");
+        resize(198.);
+        assert!(visible("Review 版"), "the compact header hid the draft");
+        rename();
+        assert!(visible("Review 版"), "choosing Rename again replaced the draft");
+        resize(460.);
+        assert!(visible("Review 版"));
+        lint::drawn(&window, |cx| cx.headless_key("escape")).recv_timeout(lint::HANG_GUARD).unwrap();
+        resize(198.);
+        let title = lint::nodes(&window).into_iter().find(|n| n.role == "Heading" && n.name.as_deref() == Some("work")).expect("Escape should restore the original title");
+        let at = point(px(title.x + title.width / 2.), px(title.y + title.height / 2.));
+        lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::HANG_GUARD).unwrap();
+        assert!(visible("work"), "clicking the compact title did not open Rename");
+        assert!(log.lock().unwrap().renames.is_empty());
+        window.close();
+    }
+
+    #[test]
     fn history_playback_stays_inside_narrow_and_short_tiles() {
         if crate::private_test_process(concat!(module_path!(), "::history_playback_stays_inside_narrow_and_short_tiles"), "pane-tiles-") {
             return;
@@ -5085,7 +5137,7 @@ mod tests {
         let mut clipped = Vec::new();
         // The viewer leaves 804 points beside its list. The last two
         // panes are Armada's horizontal tiles.
-        for (width, height) in [(350., 725.), (350., 198.), (548., 224.), (804., 614.), (884., 198.), (716., 178.), (716., 112.)] {
+        for (width, height) in [(320., 725.), (320., 224.), (350., 725.), (350., 198.), (548., 224.), (804., 614.), (884., 198.), (716., 178.), (716., 112.)] {
             let (callbacks, history) = mpsc::channel();
             let mut source = MockSource::local_running("work");
             Arc::get_mut(&mut source).unwrap().history_callbacks = Some(callbacks);
@@ -5113,7 +5165,7 @@ mod tests {
                 let count = nodes.iter().find(|n| n.role == "Label" && n.name.as_ref() == Some(&label)).unwrap();
                 assert!(count.x + count.width <= width - 2.0 * m::WINDOW_INSET + 0.5, "{count:?}");
             }
-            for name in [tr!("Play"), tr!("Follow Live")] {
+            for name in [tr!("Previous Action"), tr!("Play"), tr!("Next Action"), tr!("Follow Live")] {
                 let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name));
                 if button.is_none_or(|n| n.offscreen || n.x + n.width > width - m::WINDOW_INSET || n.y + n.height > height - m::WINDOW_INSET) {
                     clipped.push((width, height, name, button.map(|n| (n.x, n.y, n.width, n.height))));

@@ -4995,9 +4995,16 @@ fn demo_screens() -> Option<crate::host_screens::ScreensThere> {
     // one named for what it shows; one stopped; `many`, past the list's
     // room.)
     use crate::host_screens::ScreenRow;
-    let on =
-        |name: &str, title: Option<&str>, started: u64| ScreenRow { name: name.into(), title: title.map(str::to_owned), running: true, archived: false, size: (1440, 900), started: Some(started) };
-    let off = |name: &str, archived: bool| ScreenRow { name: name.into(), title: None, running: false, archived, size: (1280, 800), started: None };
+    let on = |name: &str, title: Option<&str>, started: u64| ScreenRow {
+        pid: None,
+        name: name.into(),
+        title: title.map(str::to_owned),
+        running: true,
+        archived: false,
+        size: (1440, 900),
+        started: Some(started),
+    };
+    let off = |name: &str, archived: bool| ScreenRow { pid: None, name: name.into(), title: None, running: false, archived, size: (1280, 800), started: None };
     let some = vec![on("review", Some("Checkout flow"), 1_795_701_720), on("agent-2", None, 1_795_686_420), off("notes", false)];
     let with = |mut rows: Vec<ScreenRow>, all: ScreensThere| {
         crate::host_screens::in_order(&mut rows);
@@ -9262,10 +9269,17 @@ impl RexHub {
         true
     }
 
-    /// Stop one displayed screen from the Host window through Rex's guarded
-    /// Stop path (`stop-expected` + `--expected-started`), pinned to the exact
-    /// `(host_key, host_instance_id)` the button was drawn for.
-    pub fn stop_screen_guarded(&self, host_key: &str, host_instance_id: u64, name: &str, expected_started: Option<u64>, done: impl FnOnce(Result<(), String>) + Send + 'static) {
+    /// Stop the screen shown in the Host window. Keep the observed host,
+    /// start time and process number through the check on the host.
+    pub fn stop_screen_guarded(
+        &self,
+        host_key: &str,
+        host_instance_id: u64,
+        name: &str,
+        expected_started: Option<u64>,
+        expected_pid: Option<i32>,
+        done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) {
         let sampled = {
             let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
             st.hosts.get(host_key).filter(|h| h.host_instance_id == host_instance_id).and_then(|h| h.endpoint.clone())
@@ -9276,7 +9290,7 @@ impl RexHub {
         };
         let (inner, host_key, name) = (self.inner.clone(), host_key.to_owned(), name.to_owned());
         self.rt.spawn(async move {
-            let result = inner.screens_service.stop_screen_for_host_instance(&host_key, host_instance_id, &name, expected_started).await;
+            let result = inner.screens_service.stop_screen_for_host_instance(&host_key, host_instance_id, &name, expected_started, expected_pid).await;
             let still_same = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(&host_key).is_some_and(|h| h.host_instance_id == host_instance_id);
             if still_same {
                 inner.ask_what_the_host_has(&host_key, &pool, &target, askpass, false).await;
