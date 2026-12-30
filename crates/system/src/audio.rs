@@ -264,18 +264,19 @@ pub fn make_default_output_for_now(name: &str) -> Result<()> {
     let mut streams = Streams::open()?;
     set_default_output_for_now(name)?;
     let mut asked = 1;
-    streams.until(MADE_WITHIN, |s| {
-        if s.default_output()? == name {
-            return Ok(true);
-        }
-        // (A few times at most: a server that answers each choice with a
-        // change of its own is never asked again and again.)
-        if asked < 8 {
-            asked += 1;
-            set_default_output_for_now(name)?;
-        }
-        Ok(false)
-    })
+    streams.until_with_retry(
+        MADE_WITHIN,
+        |s| Ok(s.default_output()? == name),
+        || {
+            // Retry only after a server notification. Reading the result
+            // of a pending switch must not issue another routing command.
+            if asked < 8 {
+                asked += 1;
+                set_default_output_for_now(name)?;
+            }
+            Ok(())
+        },
+    )
 }
 
 /// A property's text.
@@ -743,11 +744,13 @@ mod tests {
 
     // Private socket pairs start at the end of authentication. The event
     // peer accepts Subscribe or stays silent until the client gives up.
-    fn subscription(answer: bool) -> (Result<Streams>, std::thread::JoinHandle<()>) {
+    fn subscription(answer: bool) -> (Result<Streams>, std::thread::JoinHandle<()>, UnixStream) {
         use std::io::Read as _;
-        let (query, _unused) = UnixStream::pair().unwrap();
+        let (query, answers) = UnixStream::pair().unwrap();
         let (events, peer) = UnixStream::pair().unwrap();
         let guard = Duration::from_secs(2);
+        query.set_read_timeout(Some(guard)).unwrap();
+        answers.set_read_timeout(Some(guard)).unwrap();
         peer.set_read_timeout(Some(guard)).unwrap();
         events.set_read_timeout(Some(if answer { guard } else { Duration::from_millis(100) })).unwrap();
         let server = std::thread::spawn(move || {
@@ -760,13 +763,13 @@ mod tests {
             let _ = peer.read(&mut [0u8]);
         });
         let connected = |socket| Conn { sock: BufReader::new(socket), version: protocol::MAX_VERSION, seq: 0 };
-        (Streams::open_on(connected(query), connected(events)), server)
+        (Streams::open_on(connected(query), connected(events)), server, answers)
     }
 
     #[test]
     fn a_silent_sound_server_cannot_hold_stream_setup() {
         use std::io::ErrorKind;
-        let (opened, server) = subscription(false);
+        let (opened, server, _) = subscription(false);
         let result = opened.map(drop);
         server.join().unwrap();
         assert!(matches!(&result, Err(ProtocolError::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)), "{result:?}");
@@ -774,13 +777,34 @@ mod tests {
 
     #[test]
     fn a_zero_stream_wait_checks_once_and_expires() {
-        let (streams, server) = subscription(true);
+        let (streams, server, _) = subscription(true);
         let mut streams = streams.unwrap();
         streams.until(Duration::ZERO, |_| Ok(true)).unwrap();
         let result = streams.until(Duration::ZERO, |_| Ok(false));
         drop(streams);
         server.join().unwrap();
         assert!(matches!(result, Err(ProtocolError::Invalid(_))), "{result:?}");
+    }
+
+    #[test]
+    fn the_default_output_can_change_after_the_last_notification() {
+        let (streams, events, query) = subscription(true);
+        let mut streams = streams.unwrap();
+        let answers = std::thread::spawn(move || {
+            let mut peer = BufReader::new(query);
+            // The first read still sees the speakers. WirePlumber then
+            // finishes the switch without another PulseAudio notification.
+            for output in ["speakers", "temporary"] {
+                let Ok((seq, Command::GetServerInfo)) = protocol::read_command_message(&mut peer, protocol::MAX_VERSION) else { return };
+                let info = protocol::ServerInfo { default_sink_name: Some(CString::new(output).unwrap()), ..Default::default() };
+                protocol::write_reply_message(peer.get_mut(), seq, &info, protocol::MAX_VERSION).unwrap();
+            }
+        });
+        let result = streams.until(Duration::from_millis(250), |s| Ok(s.default_output()? == "temporary"));
+        drop(streams);
+        answers.join().unwrap();
+        events.join().unwrap();
+        result.unwrap();
     }
 
     /// A Bluetooth card with no output: said why (off, no way, not
@@ -1086,8 +1110,13 @@ impl Streams {
 
     /// Wait until `done` says so, looking again at each change, for
     /// `within` at most: an error after that.
-    pub fn until(&mut self, within: Duration, mut done: impl FnMut(&mut Streams) -> Result<bool>) -> Result<()> {
+    pub fn until(&mut self, within: Duration, done: impl FnMut(&mut Streams) -> Result<bool>) -> Result<()> {
+        self.until_with_retry(within, done, || Ok(()))
+    }
+
+    fn until_with_retry(&mut self, within: Duration, mut done: impl FnMut(&mut Streams) -> Result<bool>, mut retry: impl FnMut() -> Result<()>) -> Result<()> {
         use std::os::fd::{AsFd as _, FromRawFd as _, OwnedFd};
+        let start = std::time::Instant::now();
         // SAFETY: timerfd_create makes a descriptor, owned from here on.
         let fd = unsafe { libc::timerfd_create(libc::CLOCK_MONOTONIC, libc::TFD_CLOEXEC) };
         if fd < 0 {
@@ -1095,19 +1124,33 @@ impl Streams {
         }
         // SAFETY: the descriptor timerfd_create made.
         let timer = unsafe { OwnedFd::from_raw_fd(fd) };
-        let at = libc::itimerspec {
-            it_interval: libc::timespec { tv_sec: 0, tv_nsec: 0 },
-            it_value: libc::timespec { tv_sec: within.as_secs() as libc::time_t, tv_nsec: within.subsec_nanos() as libc::c_long },
-        };
-        // SAFETY: our own timer, and a valid itimerspec.
-        if unsafe { libc::timerfd_settime(std::os::fd::AsRawFd::as_raw_fd(&timer), 0, &at, std::ptr::null_mut()) } < 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        // Pulse can signal a change before WirePlumber's choice is visible
+        // to the query connection, then stay quiet. Check again while this
+        // operation is pending. Notifications never reset the deadline.
+        let mut checks = [25, 100, 400, 1600].map(Duration::from_millis).into_iter();
+        let mut armed = Duration::ZERO;
+        let mut changed = false;
         while !done(self)? {
-            // Zero disarms a timerfd, so it would never wake this wait.
-            if within.is_zero() || !self.wait_or(timer.as_fd())? {
+            let elapsed = start.elapsed();
+            if elapsed >= within {
                 return Err(ProtocolError::Invalid(format!("the sound server didn't answer within {} s", within.as_secs())));
             }
+            if elapsed >= armed {
+                armed = checks.find(|&at| at > elapsed).unwrap_or(within).min(within);
+                let left = armed - elapsed;
+                let at = libc::itimerspec {
+                    it_interval: libc::timespec { tv_sec: 0, tv_nsec: 0 },
+                    it_value: libc::timespec { tv_sec: left.as_secs() as libc::time_t, tv_nsec: left.subsec_nanos() as libc::c_long },
+                };
+                // SAFETY: our timer and a positive one-shot interval.
+                if unsafe { libc::timerfd_settime(std::os::fd::AsRawFd::as_raw_fd(&timer), 0, &at, std::ptr::null_mut()) } < 0 {
+                    return Err(std::io::Error::last_os_error().into());
+                }
+            }
+            if changed {
+                retry()?;
+            }
+            changed = self.wait_or(timer.as_fd())?;
         }
         Ok(())
     }
