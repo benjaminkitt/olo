@@ -545,7 +545,6 @@ fn note_thread_touch(track: &mut crate::touch_health::Track, event: &InputEvent<
     use smithay::backend::input::Event as _;
     let (device, at) = match event {
         InputEvent::PointerMotion { event } => (&event.device, event.time()),
-        InputEvent::PointerButton { event } => (&event.device, event.time()),
         InputEvent::PointerAxis { event } => (&event.device, event.time()),
         InputEvent::GestureSwipeUpdate { event } => (&event.device, event.time()),
         InputEvent::GesturePinchUpdate { event } => (&event.device, event.time()),
@@ -557,12 +556,13 @@ fn note_thread_touch(track: &mut crate::touch_health::Track, event: &InputEvent<
 }
 
 /// A touchpad's report (what libinput made of its frame, after Olo's
-/// touch filter): how long it took to get here.
+/// touch filter): how long it took to get here. Skip button events in
+/// both input paths. A tap can carry the time the finger first touched
+/// the pad, so the interval includes the tap itself (see `event_time`).
 fn note_touch(track: &mut crate::touch_health::Track, event: &InputEvent<LibinputInputBackend>) {
     use smithay::backend::input::Event as _;
     let (device, at) = match event {
         InputEvent::PointerMotion { event } => (event.device(), event.time()),
-        InputEvent::PointerButton { event } => (event.device(), event.time()),
         InputEvent::PointerAxis { event } => (event.device(), event.time()),
         InputEvent::GestureSwipeUpdate { event } => (event.device(), event.time()),
         InputEvent::GesturePinchUpdate { event } => (event.device(), event.time()),
@@ -4762,6 +4762,30 @@ mod test_dir;
 #[cfg(test)]
 mod tests {
     use super::{ConnectorAction, ConnectorChange};
+
+    #[test]
+    fn a_touchpad_tap_cannot_inflate_motion_latency() {
+        use crate::input_thread::{Button, Ev, Motion, test_device};
+        use smithay::backend::input::{DeviceCapability, InputEvent};
+
+        let mut pad = test_device(1, "Touchpad", DeviceCapability::Pointer);
+        std::sync::Arc::get_mut(&mut pad.0).unwrap().tap_fingers = 3;
+        let mut track = crate::touch_health::Track::default();
+        let now = crate::contacts::now_us();
+        // A tap can arrive on lift with the time of the first contact.
+        let down = now - 96_000;
+        for (time, pressed) in [(down, true), (now, false)] {
+            let event = Ev { time, device: pad.clone(), data: Button { code: 0x110, pressed } };
+            super::note_thread_touch(&mut track, &InputEvent::PointerButton { event });
+        }
+        assert_eq!(track.health(crate::contacts::now_us()).reports_minute, 0);
+        // The same timestamp on motion is evidence of a real delay.
+        let event = Ev { time: down, device: pad, data: Motion { dx: 1., dy: 0., ux: 1., uy: 0. } };
+        super::note_thread_touch(&mut track, &InputEvent::PointerMotion { event });
+        let touch = track.health(crate::contacts::now_us());
+        assert_eq!(touch.reports_minute, 1);
+        assert!(touch.latency_max_us >= 96_000);
+    }
 
     mod cursor_client {
         use crate::test_panels::{Rig, TestBackend, isolated, ready};

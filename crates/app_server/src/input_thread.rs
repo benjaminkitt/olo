@@ -1057,6 +1057,12 @@ struct Cursor {
     /// Motions sent to the loop, not yet known handled: their number,
     /// what they did, when they were sent.
     pending: VecDeque<(u64, Op, Instant)>,
+    /// One position after each motion already projected. An acknowledged
+    /// prefix can be dropped without reapplying the rest, unless the
+    /// loop put the pointer elsewhere or the display layout changed.
+    projected: VecDeque<Point<f64, Logical>>,
+    origin: Point<f64, Logical>,
+    screens: Vec<Rectangle<i32, Logical>>,
     /// The loop is held (a motion waited past `TAKE_OVER`): since when,
     /// and how many moves this thread made meanwhile. Nothing to wait for
     /// then but more input (or none: no timer, so nothing goes round).
@@ -1074,7 +1080,7 @@ struct Cursor {
 
 impl Cursor {
     fn new(view: Arc<Mutex<View>>) -> Cursor {
-        Cursor { view, pending: VecDeque::new(), taken: None, last: None, refused: None, moved_at: None, deferred: false }
+        Cursor { view, pending: VecDeque::new(), projected: VecDeque::new(), origin: Point::default(), screens: Vec::new(), taken: None, last: None, refused: None, moved_at: None, deferred: false }
     }
 
     fn moved(&mut self, seq: u64, op: Op) {
@@ -1092,15 +1098,22 @@ impl Cursor {
         Some(TAKE_OVER.saturating_sub(sent.elapsed()))
     }
 
-    /// After each read: let go if the loop has caught up; take over if a
-    /// motion has waited too long; follow while taken over.
-    fn check(&mut self) {
+    /// Pair a snapshot of the available cursor plane with the pointer
+    /// position for this read. A headless test supplies a virtual plane.
+    fn target<P>(&mut self, plane: impl FnOnce(&View) -> Option<P>) -> Option<(P, Point<f64, Logical>)> {
         if self.pending.is_empty() && self.taken.is_none() {
-            return;
+            return None;
         }
         let mut view = self.view.lock().unwrap_or_else(|e| e.into_inner());
-        while self.pending.front().is_some_and(|(seq, _, _)| *seq <= view.handled) {
-            self.pending.pop_front();
+        if self.pending.front().is_some_and(|(seq, _, _)| *seq <= view.handled) {
+            let done = self.pending.partition_point(|(seq, _, _)| *seq <= view.handled);
+            self.pending.drain(..done);
+            if let Some(at) = self.projected.get(done - 1) {
+                self.origin = *at;
+                self.projected.drain(..done);
+            } else {
+                self.projected.clear();
+            }
         }
         if self.pending.is_empty() {
             view.taken = false;
@@ -1112,17 +1125,35 @@ impl Cursor {
             }
             self.last = None;
             self.deferred = false;
-            return;
+            return None;
         }
         if self.taken.is_none() && self.pending.front().is_some_and(|(_, _, sent)| sent.elapsed() < TAKE_OVER) {
-            return;
+            return None;
         }
         view.taken = true;
-        let taken = self.taken.get_or_insert((Instant::now(), 0));
+        self.taken.get_or_insert((Instant::now(), 0));
         self.deferred = false;
-        let Some(plane) = view.plane.clone() else { return };
-        let at = predict(view.pointer, &view.screens, self.pending.iter().map(|(_, op, _)| *op));
+        let plane = plane(&view)?;
+        if self.origin != view.pointer || self.screens != view.screens {
+            self.origin = view.pointer;
+            self.screens.clone_from(&view.screens);
+            self.projected.clear();
+        }
         drop(view);
+
+        // Each motion must be clamped separately. Work outside the
+        // compositor's lock and visit only the new part of the path.
+        let mut at = self.projected.back().copied().unwrap_or(self.origin);
+        for &(_, op, _) in self.pending.range(self.projected.len()..) {
+            at = predict(at, &self.screens, [op]);
+            self.projected.push_back(at);
+        }
+        Some((plane, at))
+    }
+
+    /// After each read, follow the pointer while the loop is behind.
+    fn check(&mut self) {
+        let Some((plane, at)) = self.target(|view| view.plane.clone()) else { return };
         let to = plane_at(&plane.place, at);
         if self.last == Some((plane.crtc, to)) || self.refused == Some(plane.place.dst) {
             return;
@@ -1140,7 +1171,7 @@ impl Cursor {
         let moved = plane.fd.move_cursor(plane.crtc, (to.x, to.y));
         match moved {
             Ok(()) => {
-                taken.1 += 1;
+                self.taken.as_mut().expect("moving the cursor").1 += 1;
                 self.last = Some((plane.crtc, to));
             }
             Err(e) => {
@@ -1185,6 +1216,39 @@ mod tests {
         let p = plane(Transform::Normal, 1.0);
         // Past the display's right edge: kept on its last column.
         assert_eq!(plane_at(&p, Point::from((2500.0, 150.0))), Point::from((400 + 799, 300)));
+    }
+
+    #[test]
+    fn the_cursor_follows_outstanding_motion_when_the_loop_catches_up_in_steps() {
+        let first = Rectangle::new((0, 0).into(), (1000, 800).into());
+        let second = Rectangle::new((1000, 0).into(), (1000, 800).into());
+        let view = Arc::new(Mutex::new(View { screens: vec![first, second], pointer: (995., 10.).into(), ..View::default() }));
+        let mut cursor = Cursor::new(view.clone());
+        // Start with a motion already late, then cross the join. At
+        // the upper edge, moving down undoes only part of the climb.
+        cursor.pending.push_back((1, Op::By((10., -40.).into()), Instant::now() - TAKE_OVER));
+        let at = |cursor: &mut Cursor| cursor.target(|_| Some(())).map(|(_, at)| (at.x, at.y));
+        assert_eq!(at(&mut cursor), Some((1005., 0.)));
+        cursor.moved(2, Op::By((5., 3.).into()));
+        assert_eq!(at(&mut cursor), Some((1010., 3.)));
+        {
+            let mut v = view.lock().unwrap();
+            v.handled = 1;
+            v.pointer = (1005., 0.).into();
+        }
+        cursor.moved(3, Op::By((10., 5.).into()));
+        assert_eq!(at(&mut cursor), Some((1020., 8.)));
+        // A warp changes where the remaining motions start.
+        view.lock().unwrap().pointer = (900., 100.).into();
+        assert_eq!(at(&mut cursor), Some((915., 108.)));
+        cursor.moved(4, Op::To(0.75, 0.5));
+        assert_eq!(at(&mut cursor), Some((1500., 400.)));
+        // The same absolute report spans a different desktop now.
+        view.lock().unwrap().screens.pop();
+        assert_eq!(at(&mut cursor), Some((750., 400.)));
+        view.lock().unwrap().handled = 4;
+        assert_eq!(at(&mut cursor), None);
+        assert_eq!(cursor.timeout(), None);
     }
 
     #[test]

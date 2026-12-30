@@ -19596,15 +19596,16 @@ hub, 2026-11-01: frames of 67, 10, 50 px with reports 1 ms apart, and
 "stuck for a second" after a pause). No frame can make up for a report
 that never came.
 
-The touchpad's reports are watched as they reach app_server
-(`touch_health::Track`, `TouchHealth` in `{"type":"frames"}`, Activity
-Monitor ▸ Displays' Touchpad card): reports a second and, over the last
-minute, each one's latency from the kernel's time on it to app_server
-handling it (libinput's work, Olo's touch filter and its palm model,
-and any wait for the main thread, which draws too), typically, at the
-99th percentile and the longest; whether the filter and the person's
-palm model are in use (its training date and test numbers); and the
-main thread's nice, realtime or not and `uclamp.min`. Noting a report
+Activity Monitor ▸ Inputs shows the touchpad's motion, scroll, swipe
+and pinch updates (`touch_health::Track`, `TouchHealth` in
+`{"type":"frames"}`). A tap can carry the time the finger first
+touched the pad. Button events count toward clicks and stay out of
+the latency sample. The card shows reports per second and the last
+minute's median, 99th percentile and longest delay. Each delay runs
+from the kernel timestamp through libinput, the touch filter and its
+palm model to the main thread. The card also shows the filter and
+model in use, training date and test results, and the main thread's
+nice value, realtime status and `uclamp.min`. Noting a report
 is 21 ns (`note_cost`; 15 on a performance core); the minute's figures, 44–68 µs on the ThinkPad (one computation, cold; 33 when first measured, 2026-11-03, the code the same), are made when
 asked. A 99th percentile over 4 ms (half a 120 Hz frame) is shown red:
 touches waiting on frames being drawn.
@@ -19702,8 +19703,12 @@ pointer also ended up short of where the hand took it.
 - A motion the loop hasn't handled after 12 ms (`TAKE_OVER`): the thread
   moves the plane to where the loop will put the pointer (its last place
   and the motion since, kept on the screens as the loop keeps it, on the
-  display it's on, turned as the display is) with the kernel's legacy
-  cursor move, which keeps the plane's buffer and takes the CRTC's locks
+  display it's on, turned as the display is). The thread remembers the
+  position after each outstanding motion. It drops the prefix the loop
+  handled and recomputes the remaining path only if the pointer moved
+  elsewhere or the screens changed. It releases the shared lock before
+  predicting positions. It uses the kernel's legacy cursor move, which
+  keeps the plane's buffer and takes the CRTC's locks
   and none of the GPU's; at most every 4 ms (it shows at a vblank). The
   loop catches up from the same events and draws it there; when it has,
   it wakes the thread, which lets go ("the loop caught up: the input
