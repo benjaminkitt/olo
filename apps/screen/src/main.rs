@@ -5362,7 +5362,8 @@ mod tests {
             let windows = if arrived.load(Ordering::Acquire) { vec![window(2)] } else { vec![] };
             json!({"type":"windows", "windows":windows})
         });
-        let kit_socket = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(format!("olo-menus-{pid}.sock"));
+        // A move asks the screen registry's own runtime for the app.
+        let kit_socket = own_folders().join("runtime").join(format!("olo-menus-{pid}.sock"));
         let delivered = moved.clone();
         let kit = CliFixtureServer::new(kit_socket, move |line| {
             let ask = serde_json::from_str::<serde_json::Value>(line).unwrap();
