@@ -361,6 +361,9 @@ pub struct Shared {
     pub reports: AtomicBool,
     /// Where the shell says it is (`said`).
     pub said: Mutex<crate::said::Said>,
+    /// The output thread checks the executable after releasing the grid.
+    pub check_brush: AtomicBool,
+    pub external_brush: Mutex<Option<(libc::pid_t, std::path::PathBuf)>>,
     /// What's fed is olo-termd's replay ([`Feeder::feed_replay`]): its
     /// folder report is the daemon's word for the shell, checked there.
     pub replaying: AtomicBool,
@@ -379,6 +382,8 @@ impl Shared {
             pty: Mutex::new(None),
             reports: AtomicBool::new(false),
             said: Mutex::default(),
+            check_brush: AtomicBool::new(false),
+            external_brush: Mutex::default(),
             replaying: AtomicBool::new(false),
         }
     }
@@ -423,13 +428,21 @@ impl Shared {
         // Neon's reviews, 2026-11-28.)
         let its = self.replaying.load(Ordering::Relaxed) || self.shell_in_front();
         let cwd = self.shell_cwd();
-        self.said.lock().unwrap().osc7(uri, its, crate::said::here(), cwd.as_deref());
+        let mut said = self.said.lock().unwrap();
+        said.osc7(uri, its, crate::said::here(), cwd.as_deref());
+        if its && said.has_word() {
+            self.check_brush.store(true, Ordering::Release);
+        }
     }
 
     /// The title changed (None means reset). It can also suggest a folder.
     pub fn said_title(&self, title: Option<&str>) {
         let (its, cwd) = (self.shell_in_front(), self.shell_cwd());
-        self.said.lock().unwrap().title(title, its, crate::said::here(), cwd.as_deref());
+        let mut said = self.said.lock().unwrap();
+        said.title(title, its, crate::said::here(), cwd.as_deref());
+        if its && said.has_word() {
+            self.check_brush.store(true, Ordering::Release);
+        }
     }
 
     pub fn set_sizes(&self, size: Size, cell: (u16, u16)) {

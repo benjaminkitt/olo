@@ -212,6 +212,11 @@ impl Link {
         self.0.shells.lock().unwrap()[&id].tx.send(Chunk::Output(text.as_bytes().to_vec())).unwrap();
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_attached(&self, id: u64, pid: i32, pty: OwnedFd, replay: Vec<u8>) {
+        self.0.shells.lock().unwrap()[&id].tx.send(Chunk::Attached { pid, pty: Some(pty), replay }).unwrap();
+    }
+
     fn send(&self, f: Frame) {
         let _ = self.0.out.lock().unwrap().send(Out::Frame(f));
     }
