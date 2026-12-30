@@ -2492,7 +2492,9 @@ impl Service {
         }
         let path_prepend = inherited_path_prepend(&spec.desktop, &req.inherit, explicit_path);
         let argv = launch.wrap_with_env_isolation(raw_argv.clone());
-        let mut opts = json!({ "command": argv, "interactive": true, "exit": { "on_completion": spec.close_on_exit } });
+        // Rex already has the program, literal arguments and search path.
+        // A second shell can interpret its own startup flags as a script.
+        let mut opts = json!({ "command": argv, "shell": "none", "exit": { "on_completion": spec.close_on_exit } });
         if let Some(dir) = &cwd {
             opts["cwd"] = json!(dir);
         }

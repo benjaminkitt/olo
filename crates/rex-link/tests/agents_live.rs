@@ -1918,8 +1918,12 @@ fn live_mock_api_a_new_agents_conversation_is_its_own_or_none() {
         let rig = LiveRexHarness::start("ownconv").await;
         rig.mock.clear_queues();
         let start = |name: &'static str, prompt: Option<&'static str>| {
-            let mut args: Vec<String> =
-                ["agent", "start", "agy", "--model", "gemini-3-flash-preview", "--effort", "high", "--name", name, "--trust", "--cwd"].iter().map(|s| (*s).to_owned()).collect();
+            // Keep the first turn open at the command prompt while the
+            // second agent starts. Auto mode can run printf immediately.
+            let mut args: Vec<String> = ["agent", "start", "agy", "--model", "gemini-3-flash-preview", "--effort", "high", "--name", name, "--mode", "accept-edits", "--trust", "--cwd"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
             args.push(rig.work.display().to_string());
             if let Some(p) = prompt {
                 args.extend(["--prompt".to_owned(), p.to_owned()]);

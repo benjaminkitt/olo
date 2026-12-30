@@ -3014,10 +3014,14 @@ a pane shows nothing of them.
   `terminal ownership changed … reason=create|disconnect|disown`; a
   stream's end, `request complete … path=/api/data … duration=…`; a
   command started, `no shell trampoline, starting command directly …
-  command=…` (this account's login shell is brush, which Rex has no
-  trampoline for, so every `rex run` command is its terminal's first
-  process here, `--shell=none` or not). It does not say when a block's
-  command ends or why.
+  command=…`. The journal does not say when a block's command ends or why.
+- **Check the first terminal frame if an agent exits on startup.** With
+  Rex 1.0.0-snapshot.2912 and Brush, an interactive shell can exit with
+  `error: failed to source file: +m` before the agent starts. Brush reads
+  a shell option as a filename. The agents service sets `shell` to
+  `none` because it already supplies the program, arguments and
+  `path_prepend`. Rex still gives the program a terminal. Leave the
+  user's login shell alone.
 - **What a hang-up looks like to the command, measured on a private
   server:** a resize is SIGWINCH from the kernel (`si_code` 128) and
   nothing else; a tab closed through the server
