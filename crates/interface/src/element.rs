@@ -378,6 +378,8 @@ impl Interactivity {
     pub(crate) fn takes_pointer(&self) -> bool {
         self.occlude
             || self.click_focus
+            || self.keeps_focus
+            || self.tab_stop
             || self.paints_by_state
             || self.hover_style.is_some()
             || self.active_style.is_some()
