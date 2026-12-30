@@ -1914,6 +1914,61 @@ mod tests {
     use crate::vault::Vault;
 
     #[test]
+    fn retrying_add_after_deletion_cannot_restore_a_passwords_link() {
+        use super::{Job, session::Session};
+        use crate::{edit::Editor, vault::draft::Draft};
+        use olo_keychain::rex::{Query, Reply};
+
+        let dir = crate::test_dir::TestDir::new("deleted-add");
+        let file = dir.join("passwords.vault");
+        let key = crate::test_app::verified_key();
+        let mut v = Vault::verified(file.clone(), &key, None).unwrap();
+        let mut editor = Editor::new_item(ItemCategory::Login, v.vaults()[0].id.clone(), Some("first".into()));
+        editor.change(|e| e.title = "Maps".into());
+        let request = |e: &mut Editor| {
+            assert!(e.press_save());
+            let Some(Job::Create { params, editor: Some((_, creation)), .. }) = e.save_job(None) else { panic!("expected Add") };
+            (params, creation)
+        };
+        let (params, creation) = request(&mut editor);
+        let mut session = Session::default();
+        // This snapshot cannot know whether the worker published the Add.
+        session.draft = Draft::seal(&v, 1, &editor);
+        let first = v.add(&params, Some(&creation)).unwrap();
+        let owner = "rex/test".to_owned();
+        let Response::Vault { reply: Reply::Choices(ref selected) } = v.rex_reply(&Query::List, None) else { panic!("no choices") };
+        assert_eq!(selected.len(), 1);
+        let link = Query::Link { owner: owner.clone(), app: "rex".into(), scope: None, proof: None, selected: selected.clone() };
+        let Response::Vault { reply: Reply::Entries { ref records, .. } } = v.rex_reply(&link, Some(false)) else { panic!("no link") };
+        let refresh = Query::Refresh { owner, approved: vec![records[0].approved.clone()] };
+        v.data.shares.everywhere.push(first.id.clone());
+
+        // The editor missed the reply. Its retry can still update the
+        // original row until someone deletes it.
+        editor.end_save();
+        let (params, retry) = request(&mut editor);
+        assert_eq!(v.add(&params, Some(&retry)).unwrap().id, first.id);
+        v.delete(&first.vault_id, &first.id).unwrap();
+        editor.end_save();
+        let (params, retry) = request(&mut editor);
+        assert!(v.add(&params, Some(&retry)).is_err());
+        drop(v);
+
+        // Rex was closed for the deletion. Its first refresh sees the new Add.
+        let mut v = Vault::verified(file, &key, None).unwrap();
+        let mut editor = session.draft(&v, 2).unwrap();
+        editor.put_value("password", "second".into(), false);
+        let (params, retry) = request(&mut editor);
+        let new = v.add(&params, Some(&retry)).unwrap();
+        assert_ne!(new.id, first.id);
+        assert!(!v.data.shares.of(None).contains(&new.id));
+        assert!(matches!(v.rex_reply(&link, Some(false)), Response::Declined));
+        let Response::Vault { reply: Reply::Entries { ref records, ref removed, .. } } = v.rex_reply(&refresh, None) else { panic!("no refresh") };
+        assert!(records.is_empty());
+        assert_eq!(removed, &[selected[0].id.clone()]);
+    }
+
+    #[test]
     fn retrying_add_after_two_locks_keeps_the_id_assigned_during_the_first_lock() {
         use super::{Job, session::Session};
         use crate::{
