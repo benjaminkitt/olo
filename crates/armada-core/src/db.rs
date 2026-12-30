@@ -245,6 +245,8 @@ impl ReaderPool {
 pub struct Db {
     path: PathBuf,
     conn: Mutex<Connection>,
+    /// IDs reserved for replies still being written, grouped by recipient.
+    notifying: Mutex<HashMap<String, HashSet<i64>>>,
     /// Concurrent WAL read-only connections (declared before `open` so every SQLite handle
     /// closes before `open_dbs::Open` drops in tests).
     readers: ReaderPool,
@@ -302,6 +304,73 @@ pub struct Db {
     /// dropped after `conn`). [`open_dbs`].
     #[cfg(test)]
     open: open_dbs::Open,
+}
+
+/// A socket reply holds at most 200 IDs. The rows stay unread on disk
+/// until the complete reply has been written. No lock spans that write.
+pub(crate) struct NoticeBatch<'a> {
+    db: &'a Db,
+    user: String,
+    ids: Vec<i64>,
+}
+
+impl NoticeBatch<'_> {
+    pub(crate) fn reserve(&mut self, user: &str) -> Result<Vec<QueuedNotification>, DbError> {
+        // Serialize selection and reservation with the other readers and
+        // delivery marks. Another request can take the next page meanwhile.
+        let c = self.db.conn.lock().unwrap();
+        let busy = self.db.notifying.lock().unwrap().get(user).map(serde_json::to_string).transpose()?;
+        let mut stmt = c.prepare_cached(
+            "SELECT id, ts, tree_id, handle, title, body, urgent FROM notifications
+             WHERE user_handle = ?1 AND delivered = 0 AND id NOT IN (SELECT value FROM json_each(?2))
+             ORDER BY id ASC LIMIT 200",
+        )?;
+        let items = stmt
+            .query_map(params![user, busy], |r| {
+                Ok(QueuedNotification { id: r.get::<_, i64>(0)? as u64, ts: r.get(1)?, tree_id: r.get(2)?, handle: r.get(3)?, title: r.get(4)?, body: r.get(5)?, urgent: r.get::<_, i64>(6)? != 0 })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        if !items.is_empty() {
+            self.user = user.to_owned();
+            self.ids = items.iter().map(|n| n.id as i64).collect();
+            self.db.notifying.lock().unwrap().entry(self.user.clone()).or_default().extend(self.ids.iter().copied());
+        }
+        Ok(items)
+    }
+
+    pub(crate) fn matches(&self, items: &[QueuedNotification]) -> bool {
+        !self.ids.is_empty() && self.ids.iter().copied().eq(items.iter().map(|item| item.id as i64))
+    }
+
+    pub(crate) fn delivered(self) -> Result<(), DbError> {
+        if !self.ids.is_empty() {
+            // An earlier page can still be in flight or have failed.
+            let ids = serde_json::to_string(&self.ids)?;
+            self.db
+                .conn
+                .lock()
+                .unwrap()
+                .execute("UPDATE notifications SET delivered = 1 WHERE user_handle = ?1 AND delivered = 0 AND id IN (SELECT value FROM json_each(?2))", params![self.user, ids])?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for NoticeBatch<'_> {
+    fn drop(&mut self) {
+        if self.ids.is_empty() {
+            return;
+        }
+        let mut pending = self.db.notifying.lock().unwrap();
+        if let Some(held) = pending.get_mut(&self.user) {
+            for id in &self.ids {
+                held.remove(id);
+            }
+            if held.is_empty() {
+                pending.remove(&self.user);
+            }
+        }
+    }
 }
 
 /// The databases open in a test's process, each till its connection has closed: what a test
@@ -612,6 +681,7 @@ impl Db {
             path,
             conn: Mutex::new(conn),
             readers,
+            notifying: Mutex::new(HashMap::new()),
             pinned_inbox: Mutex::new(pinned_inbox),
             inbox_gen: std::sync::atomic::AtomicU64::new(1),
             tree_version: std::sync::atomic::AtomicU64::new(1),
@@ -4278,20 +4348,14 @@ impl Db {
         Ok(QueuedNotification { id, ts, tree_id: tree_id.to_owned(), handle: handle.map(str::to_owned), title: title.to_owned(), body: body.to_owned(), urgent })
     }
 
+    pub(crate) fn notice_batch(&self) -> NoticeBatch<'_> {
+        NoticeBatch { db: self, user: String::new(), ids: Vec::new() }
+    }
+
     pub fn drain_notifications(&self, user_handle: &str) -> Result<Vec<QueuedNotification>, DbError> {
-        let c = self.conn.lock().unwrap();
-        let tx = write_tx(&c)?;
-        let items = {
-            let mut stmt = tx.prepare_cached("SELECT id, ts, tree_id, handle, title, body, urgent FROM notifications WHERE user_handle = ?1 AND delivered = 0 ORDER BY id ASC LIMIT 200")?;
-            stmt.query_map(params![user_handle], |r| {
-                Ok(QueuedNotification { id: r.get::<_, i64>(0)? as u64, ts: r.get(1)?, tree_id: r.get(2)?, handle: r.get(3)?, title: r.get(4)?, body: r.get(5)?, urgent: r.get::<_, i64>(6)? != 0 })
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-        };
-        if let Some(last) = items.last() {
-            tx.execute("UPDATE notifications SET delivered = 1 WHERE user_handle = ?1 AND delivered = 0 AND id <= ?2", params![user_handle, last.id as i64])?;
-        }
-        tx.commit()?;
+        let mut batch = self.notice_batch();
+        let items = batch.reserve(user_handle)?;
+        batch.delivered()?;
         Ok(items)
     }
 

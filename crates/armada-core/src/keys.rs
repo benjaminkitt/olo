@@ -83,7 +83,7 @@ impl KeysChannel {
 }
 
 /// `line` written whole to `out` by `deadline`.
-fn write_by(out: &mut UnixStream, line: &[u8], deadline: Instant) -> bool {
+pub(crate) fn write_by(out: &mut UnixStream, line: &[u8], deadline: Instant) -> bool {
     let mut at = 0;
     while at < line.len() {
         let left = deadline.saturating_duration_since(Instant::now());

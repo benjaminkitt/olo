@@ -5960,7 +5960,11 @@ impl ArmadaEngine {
     }
 
     /// Execute any RPC envelope and return its typed reply.
-    pub fn handle(&self, mut env: RpcEnvelope) -> RpcReply {
+    pub fn handle(&self, env: RpcEnvelope) -> RpcReply {
+        self.handle_for_reply(env, None)
+    }
+
+    pub(crate) fn handle_for_reply(&self, mut env: RpcEnvelope, notices: Option<&mut crate::db::NoticeBatch<'_>>) -> RpcReply {
         let id = env.id;
         // (Only a person says who they are: an agent's claims, a person's name or another
         // agent's among them, are dropped, so nothing it does is put down to anyone else.
@@ -6036,7 +6040,7 @@ impl ArmadaEngine {
                 }
                 // (Its own hook's word, of itself alone: never a person's, who has no hooks.)
                 Request::AgentHook { harness, report } => self.hook_answer(&env.caller, harness, &report, place),
-                request => self.dispatch(&env.caller, request),
+                request => self.dispatch(&env.caller, request, notices),
             }
         })();
         if let Some((screen_id, mut detail)) = fill_audit {
@@ -7503,9 +7507,13 @@ impl ArmadaEngine {
         }))
     }
 
-    fn dispatch(&self, caller: &CallerContext, req: Request) -> Result<ResponseData, (String, String)> {
+    fn dispatch(&self, caller: &CallerContext, req: Request, notices: Option<&mut crate::db::NoticeBatch<'_>>) -> Result<ResponseData, (String, String)> {
         let dbe = |e: crate::db::DbError| e.refusal();
         self.refuse_agent_road(caller, &req)?;
+        let drain = |user: &str| match notices {
+            Some(batch) => batch.reserve(user),
+            None => self.db.drain_notifications(user),
+        };
         match req {
             Request::Hello { protocol_version, client_name: _, user } => {
                 if protocol_version != PROTOCOL_VERSION {
@@ -7517,7 +7525,7 @@ impl ArmadaEngine {
                 // hello lists nobody: each request is a connection of its own, and a person it
                 // listed was gone with its reply.)
                 let presence = self.people.entries();
-                let queued_notifications = self.db.drain_notifications(&user.handle).unwrap_or_default();
+                let queued_notifications = drain(&user.handle).unwrap_or_default();
                 // (Its count the list's: read again, one who joined meanwhile was counted and
                 // not listed.)
                 let mut status = self.daemon_status();
@@ -8274,7 +8282,7 @@ impl ArmadaEngine {
             // (Who is here as a person asks it: everyone, each app's place.)
             Request::PresenceList => Ok(ResponseData::Presence(self.people.entries())),
 
-            Request::NotificationsDrain { user_handle } => Ok(ResponseData::Notifications(self.db.drain_notifications(&user_handle).map_err(dbe)?)),
+            Request::NotificationsDrain { user_handle } => Ok(ResponseData::Notifications(drain(&user_handle).map_err(dbe)?)),
 
             // --- PTY Attach / Input / Resize ---
             Request::PtyAttachPacked { .. } | Request::PtyAttach { .. } | Request::PtyDetach { .. }

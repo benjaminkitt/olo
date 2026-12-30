@@ -1908,6 +1908,30 @@ fn validate_bridge_identity(ident: &olo_armada_proto::UserIdentity) -> bool {
     }
 }
 
+/// Commit a delivery only for the notices in the final wire reply.
+/// A peer that stops reading must not keep a batch reserved indefinitely.
+fn write_notices(out: &mut UnixStream, bytes: &[u8], reply: &RpcReply, batch: crate::db::NoticeBatch<'_>, until: Instant) -> bool {
+    use olo_armada_proto::ResponseData;
+
+    let Some(ResponseData::Hello { queued_notifications: items, .. } | ResponseData::Notifications(items)) = reply.data.as_ref() else {
+        drop(batch);
+        return out.write_all(bytes).is_ok();
+    };
+    if !reply.ok || !batch.matches(items) {
+        drop(batch);
+        return out.write_all(bytes).is_ok();
+    }
+    let Ok(previous) = out.write_timeout() else { return false };
+    let deadline = previous.map_or(until, |shorter| until.min(Instant::now() + shorter));
+    let written = crate::keys::write_by(out, bytes, deadline);
+    // A persistent connection must give later requests their usual timeout.
+    let restored = out.set_write_timeout(previous).is_ok();
+    if written && let Err(error) = batch.delivered() {
+        tracing::warn!(%error, "could not mark the notices delivered, the next connection may repeat them");
+    }
+    written && restored
+}
+
 fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Principal, people: bool, mut ask: Option<Ask>, may_bridge: bool) {
     let Ok(read) = stream.try_clone() else { return };
     let mut reader = BufReader::new(read);
@@ -2070,6 +2094,7 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
             continue;
         }
         // Parse the RPC envelope and its `"wire"` level in a single JSON pass.
+        let mut notices = None;
         let reply = match RpcEnvelope::from_line(trimmed) {
             Ok((mut env, wire)) => {
                 if waits(&env.request)
@@ -2104,11 +2129,15 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
                     verified_from_socket: cached_cred.is_some(),
                     ..env.caller
                 };
-                engine.handle(env).for_wire(wire)
+                if matches!(env.request, olo_armada_proto::Request::Hello { .. } | olo_armada_proto::Request::NotificationsDrain { .. }) {
+                    notices = Some((engine.db.notice_batch(), Instant::now() + env.request.answered_within()));
+                }
+                engine.handle_for_reply(env, notices.as_mut().map(|(batch, _)| batch)).for_wire(wire)
             }
             Err(e) => RpcReply::err(0, "invalid_json", format!("malformed RPC envelope: {e}")),
         };
         let Ok(mut json) = serde_json::to_string(&reply) else {
+            drop(notices);
             engine.request_answered(false);
             if let Some(ask) = ask.as_mut() {
                 ask.idle();
@@ -2116,7 +2145,10 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
             continue;
         };
         json.push('\n');
-        let written = out.write_all(json.as_bytes()).is_ok();
+        let written = match notices {
+            Some((batch, deadline)) => write_notices(&mut out, json.as_bytes(), &reply, batch, deadline),
+            None => out.write_all(json.as_bytes()).is_ok(),
+        };
         // (What a hook's answer handed over is given once it is written, and put back where
         // it wasn't: a hook past its time has gone, its words never read.)
         engine.request_answered(written);
@@ -2195,6 +2227,148 @@ mod tests {
         std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o775)).unwrap();
         assert!(account_screens_to_watch(runtime.path()).is_none());
         assert!(!runtime.path().join("olo-screens").exists());
+    }
+
+    #[test]
+    fn a_failed_hello_write_keeps_each_users_own_notices() {
+        notice_after_failed_write(false);
+    }
+
+    #[test]
+    fn a_failed_explicit_drain_write_keeps_each_users_own_notices() {
+        notice_after_failed_write(true);
+    }
+
+    fn notice_after_failed_write(explicit: bool) {
+        use olo_armada_proto::{AuthLevel, PROTOCOL_VERSION, ResponseData, UserIdentity};
+
+        let dir = crate::engine::tests::short_test_dir("notices");
+        let run = dir.join("run");
+        make_private_dir(&run).unwrap();
+        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("daemon.sock"), dir.join("home"), "olo-agent-armada".into(), run).unwrap();
+        let asks = Arc::new(Asks::default());
+        let queue = |who: &str, words: &str| engine.db.queue_notification(who, "site", Some("lead"), "Site", words, false).unwrap();
+        let receive = |who: &str, lose_reply: bool| {
+            let user = UserIdentity { handle: who.into(), email: String::new(), display_name: who.into(), auth_level: AuthLevel::LocalPeer { uid: 1000 } };
+            let caller = CallerContext { user: Some(user.clone()), ..CallerContext::operator() };
+            let request = if explicit { Request::NotificationsDrain { user_handle: who.into() } } else { Request::Hello { protocol_version: PROTOCOL_VERSION, client_name: "test".into(), user } };
+            let (mut app, daemon) = UnixStream::pair().unwrap();
+            for socket in [&app, &daemon] {
+                socket.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            }
+            writeln!(app, "{}", serde_json::to_string(&RpcEnvelope { id: 1, caller, request }).unwrap()).unwrap();
+            // Keep the request leg open. The daemon accepts this request but
+            // cannot deliver its answer to a reader that has already left.
+            app.shutdown(if lose_reply { std::net::Shutdown::Read } else { std::net::Shutdown::Write }).unwrap();
+            serve_peoples(&engine, daemon, asks.ask());
+            assert!(asks.none());
+            if lose_reply {
+                return Vec::new();
+            }
+            let line = read_line_bounded(&mut BufReader::new(app), 512 * 1024).expect("daemon reply");
+            let reply: RpcReply = serde_json::from_slice(&line).unwrap();
+            assert!(reply.ok, "{reply:?}");
+            match reply.data {
+                Some(ResponseData::Hello { queued_notifications, .. }) if !explicit => queued_notifications,
+                Some(ResponseData::Notifications(items)) if explicit => items,
+                other => panic!("unexpected reply {other:?}"),
+            }
+        };
+
+        let earlier = queue("dana", "already shown");
+        assert_eq!(receive("dana", false), [earlier]);
+        let first = queue("dana", "one");
+        let other = queue("sam", "separate");
+        let second = queue("dana", "two");
+        receive("dana", true);
+        let later = queue("dana", "after the failed write");
+        assert_eq!(receive("sam", false), [other]);
+        assert_eq!(receive("dana", false), [first, second, later]);
+        assert!(receive("dana", false).is_empty());
+        assert!(receive("sam", false).is_empty());
+    }
+
+    #[test]
+    fn a_failed_partial_reply_keeps_its_notices_when_a_second_reader_finishes_first() {
+        hold_first_notice(false);
+    }
+
+    #[test]
+    fn a_failed_notice_timeout_releases_the_batch_and_restores_the_shorter_timeout() {
+        hold_first_notice(true);
+    }
+
+    fn hold_first_notice(stall: bool) {
+        use olo_armada_proto::{AuthLevel, PROTOCOL_VERSION, ResponseData, UserIdentity};
+
+        let dir = crate::engine::tests::short_test_dir("notice-pages");
+        let run = dir.join("run");
+        make_private_dir(&run).unwrap();
+        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("daemon.sock"), dir.join("home"), "olo-agent-armada".into(), run).unwrap();
+        let asks = Arc::new(Asks::default());
+        let open = |hello: bool| {
+            let (mut app, daemon) = UnixStream::pair().unwrap();
+            socket2::SockRef::from(&daemon).set_send_buffer_size(8192).unwrap();
+            for socket in [&app, &daemon] {
+                socket.set_write_timeout(Some(Duration::from_secs(15))).unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+            }
+            if stall && hello {
+                daemon.set_write_timeout(Some(Duration::from_millis(250))).unwrap();
+            }
+            let prior = daemon.write_timeout().unwrap();
+            let watch = daemon.try_clone().unwrap();
+            let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: "Dana".into(), auth_level: AuthLevel::LocalPeer { uid: 1000 } };
+            let caller = CallerContext { user: Some(user.clone()), ..CallerContext::operator() };
+            let request = if hello { Request::Hello { protocol_version: PROTOCOL_VERSION, client_name: "test".into(), user } } else { Request::NotificationsDrain { user_handle: "dana".into() } };
+            writeln!(app, "{}", serde_json::to_string(&RpcEnvelope { id: 1, caller, request }).unwrap()).unwrap();
+            app.shutdown(std::net::Shutdown::Write).unwrap();
+            let (engine, ask) = (engine.clone(), asks.ask());
+            let (done, finished) = std::sync::mpsc::channel();
+            let served = std::thread::spawn(move || {
+                serve_peoples(&engine, daemon, ask);
+                done.send(watch.write_timeout().unwrap()).unwrap();
+            });
+            (app, move || {
+                let restored = finished.recv_timeout(Duration::from_secs(15)).expect("the reserved reply finished by its deadline");
+                served.join().unwrap();
+                assert_eq!(restored, prior, "the next request inherited a notice write timeout");
+            })
+        };
+        let receive = || {
+            let (app, finish) = open(false);
+            let line = read_line_bounded(&mut BufReader::new(app), 512 * 1024).expect("another reader can receive a page");
+            finish();
+            let reply: RpcReply = serde_json::from_slice(&line).unwrap();
+            assert!(reply.ok, "{reply:?}");
+            let Some(ResponseData::Notifications(items)) = reply.data else { panic!("expected notices") };
+            items
+        };
+
+        let put = |body: &str| engine.db.queue_notification("dana", "site", None, "Site", body, false).unwrap();
+        let old = put(&"x".repeat(128 * 1024));
+        let (mut app, first) = open(true);
+        // Reading a byte proves the first reply is on its way. The rest
+        // cannot fit in the socket, so a second client can finish first.
+        app.read_exact(&mut [0]).unwrap();
+        if !stall {
+            let newer = put("newer");
+            assert_eq!(receive(), [newer]);
+            assert!(receive().is_empty());
+            let (_, expired, _) = engine.db.purge_retention("site", i64::MAX).unwrap();
+            app.shutdown(std::net::Shutdown::Read).unwrap();
+            first();
+            assert_eq!(expired, 1, "only the delivered notice can expire");
+        } else {
+            // Keep the reader open and leave the rest of the reply unread.
+            first();
+        }
+        let retried = receive();
+        assert_eq!(retried.iter().map(|n| n.id).collect::<Vec<_>>(), [old.id]);
+        assert_eq!(retried[0].body.len(), old.body.len());
+        assert!(receive().is_empty());
+        assert!(asks.none());
     }
 
     /// An ask made as the daemon handed itself over waits on the people's socket for the
