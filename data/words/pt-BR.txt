@@ -1511,6 +1511,12 @@ Também para subagentes acompanhados por um minder
 Also from the Deskbar: click the cup.
 Você também pode clicar na xícara da Deskbar.
 
+Also give Brush to the {} accounts already on {}
+Usar o Brush também nas {} contas já existentes em {}
+
+Also give Brush to {}, the account already on {}
+Usar o Brush também na conta {} já existente em {}
+
 Also here: {}
 Também aqui: {}
 
@@ -2269,6 +2275,9 @@ Consultando o host…
 Asking whether {} can use sudo
 Verificando se {} pode usar sudo
 
+Asking {} about its backup service…
+Consultando o serviço de backup de {}…
+
 Asking {} for its mail settings…
 Pedindo a {} as configurações de e-mail…
 
@@ -2707,6 +2716,12 @@ other: {n} senhas e logins
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
 one: {n} arquivo foi criado depois que os ajustes foram salvos. O backup anterior não pode restaurar o conteúdo original desse arquivo.
 other: {n} arquivos foram criados depois que os ajustes foram salvos. O backup anterior não pode restaurar o conteúdo original desses arquivos.
+
+Backup Service Stopped
+Serviço de backup parado
+
+Backup Service Update Required
+É preciso atualizar o serviço de backup
 
 Backup didn’t finish
 Backup incompleto
@@ -3239,6 +3254,9 @@ Não é possível mover {} para {}
 Can’t reach {}
 Não foi possível alcançar {}
 
+Can’t run
+Não é possível executar
+
 Can’t sign in
 Não consegue entrar
 
@@ -3511,6 +3529,9 @@ Selecionar tudo
 
 Choose Another Folder…
 Escolher outra pasta…
+
+Choose Another Host…
+Escolher outro host…
 
 Choose Conversation…
 Escolher conversa…
@@ -4254,6 +4275,12 @@ Conecte-se a um host antes de entrar em um provedor.
 
 Connect to this host to see its files.
 Conecte-se a este host para ver os arquivos dele.
+
+Connect to {} to see how it is set.
+Conecte-se a {} para ver as configurações.
+
+Connect to {} to set up or manage its backups.
+Conecte-se a {} para configurar ou gerenciar os backups.
 
 Connect when Olo Rex Client starts
 Conectar ao iniciar o Olo Rex Client
@@ -5597,6 +5624,9 @@ O host não conseguiu verificar o arquivo de login de {}. Entre de novo.
 
 Direct sign-in
 Login direto
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+Os backups diretos exigem SSH. O Olo se conecta a {} de outra forma.
 
 Direct host sign-in ({})
 Login direto no host ({})
@@ -8385,6 +8415,9 @@ Se o número for igual, confirme aqui e no celular.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Se o touchpad não registrar nada, a manga não o alcança. Pressione Espaço para pular.
 
+If the machine loses power, up to a minute of what was just written can be lost.
+Se faltar energia, os dados gravados no último minuto poderão ser perdidos.
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 Se você aguardar, as Telas de agente serão atualizadas automaticamente quando as telas pararem.
 
@@ -8824,6 +8857,9 @@ Instala o auxiliar de host do Olo para {} em ~/.local/share/olo/rex-link como {}
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Instala o auxiliar de host do Olo em ~/.local/share/olo/rex-link como {} (verificado por SHA-256).
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+Instala um shell de login rápido e compatível com bash para novas contas.
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 Instala o serviço systemd (KillMode=process, atualização a quente por SIGURG), inicia-o e espera o daemon responder.
@@ -9881,6 +9917,12 @@ Estes pacotes precisam de algo que não foi encontrado: {}. O resto pode ser atu
 Don’t Update
 Não Atualizar
 
+Update once the running screens below are stopped.
+Pare as telas em execução abaixo antes de atualizar.
+
+Update once they are stopped.
+Atualize após a parada das telas.
+
 Update the Rest
 Atualizar o Resto
 
@@ -10291,6 +10333,9 @@ Evita que tarefas em segundo plano deixem lento o que você usa.
 Keeps other apps’ passwords, unlocked as you log in.
 Guarda as senhas de outros apps, desbloqueado ao fazer login.
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+Mantém os arquivos temporários dos programas no disco quando /tmp fica na memória.
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 Mantém a latência de leitura controlada quando gravações síncronas ou descartes pesados sobrecarregam uma unidade NVMe, enquanto o padrão "none" do Linux só limita a gravação diferida em segundo plano (queue/scheduler).
 
@@ -10678,6 +10723,9 @@ other: {} enviou {n} respostas
 {}, can’t be changed
 {}, não pode ser alterado
 
+{}, {} after Rex restarts
+{}, {} após reiniciar o Rex
+
 {}: keyboards there use {} too.
 {}: os teclados de lá também usam {}.
 
@@ -10707,6 +10755,9 @@ O Olo está configurado para Inglês (EUA).
 
 Keep English (US)
 Manter Inglês (EUA)
+
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+O serviço de backup de {} é de uma versão anterior do Olo. Atualize-o para gerenciar os backups aqui. As configurações e os backups atuais serão mantidos.
 
 {}’s replies show here.
 As respostas de {} aparecem aqui.
@@ -10867,11 +10918,17 @@ Permitir que {} execute contêineres
 Let {} use Token Manager?
 Deixar {} usar o Token Manager?
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+Permite mais abas, painéis e sessões. O limite padrão do Rex é de 64 abas.
+
 Lets a build’s many small writes reach the disk together.
 Agrupa várias gravações pequenas de compilação antes de enviá-las ao disco.
 
 Lets agents there use your accounts, even with this computer off.
 Permite que os agentes lá usem suas contas, mesmo com este computador desligado.
+
+Lets builds and agents open many files and start many tasks at once.
+Permite que compilações e agentes abram muitos arquivos e iniciem várias tarefas ao mesmo tempo.
 
 Lets coding agents title their Terminal tab.
 Permite que agentes de programação definam o título da aba no Terminal.
@@ -12958,6 +13015,9 @@ Não, sair
 No: it did no better ({}), so the weights before stay
 Não houve melhora ({}). Os pesos anteriores foram mantidos
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+Ninguém poderá entrar por esse servidor até que ele seja iniciado novamente. As sessões abertas continuarão ativas.
+
 Nobody holds it.
 Ninguém a mantém.
 
@@ -13218,6 +13278,12 @@ Não colado: é mais do que um terminal aceita de uma vez ({}).
 
 Not raised: no sudo here
 Não elevados: sem sudo aqui
+
+Not reached over SSH
+Sem conexão SSH
+
+Not read
+Ainda não lidas
 
 Not recognised. Try again
 Não reconhecido. Tente de novo
@@ -13773,6 +13839,9 @@ O Olo Rex Client e as Preferências são de versões diferentes. Encerre os dois
 
 Olo Rex Client and Preferences are of different releases: open both again
 O Olo Rex Client e as Preferências são de versões diferentes: abra os dois de novo
+
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+O Olo Rex Client altera as configurações como root via SSH. O Olo se conecta a {} de outra forma.
 
 Olo Rex Client changes {} as {}:
 O Olo Rex Client altera {} como {}:
@@ -15693,6 +15762,9 @@ Elevar limite flexível ao limite máximo
 Raise the limits on open files and file watches
 Elevar os limites de arquivos abertos e de monitoramento de arquivos
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+Aumenta os limites do kernel atingidos por monitores de arquivos e programas grandes.
+
 Ran for
 Tempo em execução
 
@@ -15729,6 +15801,9 @@ Ler
 
 Read Quota Now
 Consultar cota agora
+
+Read Settings
+Ler configurações
 
 Read and set the clipboard
 Ler e alterar a área de transferência
@@ -15771,6 +15846,9 @@ Lendo o projeto…
 
 Reading Your Password Store
 Lendo seu repositório de senhas
+
+Reading backup settings from {}…
+Lendo as configurações de backup de {}…
 
 Reading battery…
 Lendo dados da bateria…
@@ -16514,6 +16592,12 @@ Confirmar antes de reiniciar
 Restarted Codex service (pid {}).
 Serviço do Codex reiniciado (pid {}).
 
+Restarting ends every tab’s program. To restart:
+Reiniciar fecha os programas de todas as abas. Use
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+Reiniciar fecha os programas nas abas de todos. Abra a {} para reiniciar.
+
 Restarting or stopping it ends every session.
 Reiniciar ou parar encerra todas as sessões.
 
@@ -16661,6 +16745,9 @@ Rex e Olo lá:
 Rex isn’t installed
 O Rex não está instalado
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+O Rex lê as configurações de {} como root. Nada muda até você escolher uma ação.
+
 Rex server
 Servidor do Rex
 
@@ -16672,6 +16759,9 @@ O instalador do Rex o coloca em ~/.local/bin.
 
 Rex’s own server. It can’t be disconnected or removed.
 Servidor próprio do Rex. Não pode ser desconectado nem removido.
+
+Rex’s service changed after these limits were set. Apply them again.
+O serviço do Rex mudou após a definição desses limites. Aplique-os novamente.
 
 Rich Text (RTF)…
 Texto formatado (RTF)…
@@ -17463,6 +17553,9 @@ Servidor
 
 Server delivers at
 Taxa de entrega do servidor
+
+Server window
+janela Servidor
 
 Server:
 Servidor:
@@ -18884,6 +18977,9 @@ Interrompido durante a execução, {}
 Stopped the screen {}.
 Tela {} parada.
 
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+O Rex, os agentes, os serviços, os temporizadores e o crontab também param. O SSH continua ativo.
+
 Stopped {n} screens.
 one: {n} tela parada.
 other: {n} telas paradas.
@@ -19695,6 +19791,9 @@ O backup será retomado automaticamente de onde parou assim que o destino voltar
 
 The backup is damaged.
 O backup está danificado.
+
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+O serviço de backup de {} está parado. Inicie-o para retomar os backups agendados e gerenciar as configurações aqui.
 
 The backup {} didn’t finish: {}
 O backup {} não foi concluído: {}
@@ -20725,6 +20824,9 @@ Esta conversa pertence a {}. {} não pode retomá-la.
 
 This display reports no modes.
 Esta tela não informa modos disponíveis.
+
+This ends every session on the shared server, and every program running in them.
+Todas as sessões no servidor compartilhado e todos os programas em execução nelas serão encerrados.
 
 This event
 Este evento
@@ -22265,6 +22367,9 @@ Atualizar Telas de agente (→ {})
 Update Agent Screens now?
 Atualizar Telas de agente agora?
 
+Update All
+Atualizar tudo
+
 Update Interval
 Intervalo de atualização
 
@@ -22391,6 +22496,9 @@ Atualização disponível
 Update every:
 Atualizar a cada:
 
+Update failed
+Falha na atualização
+
 Update failed: {} ({})
 Falha na atualização: {} ({})
 
@@ -22450,6 +22558,9 @@ Atualiza Token Manager neste host para {} como {} por transferência direta para
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 As atualizações já foram baixadas. Elas serão instaladas quando o computador reiniciar.
+
+Updates automatically next time you connect.
+A atualização será automática na próxima conexão.
 
 Update…
 Atualizar…
@@ -22852,6 +22963,9 @@ Os backups são criptografados antes de sair de {}. A chave “DiskBackup Key”
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 Desconectar {} do Google Drive ({})? Os backups param e os dados de login são removidos de {}. Os backups no Drive ficam intactos. Conecte novamente para continuar ou restaurá-los.
+
+Backup service is installed on {}.
+O serviço de backup está instalado em {}.
 
 Backup service isn’t running
 O serviço de backup não está em execução
@@ -24368,6 +24482,9 @@ cancelado por {} antes de iniciar
 cannot connect to {}: {}
 não é possível conectar a {}: {}
 
+can’t apply here
+não é possível aplicar aqui
+
 can’t be offered to SSH: {}
 não pode ser oferecida ao SSH: {}
 
@@ -24529,6 +24646,9 @@ every {n} minutes
 one: a cada {n} minuto
 other: a cada {n} minutos
 
+excluding
+exceto
+
 exit code {}
 código de saída {}
 
@@ -24654,6 +24774,9 @@ em “{}”
 install {n} packages
 one: instalar {n} pacote
 other: instalar {n} pacotes
+
+installed, not what new accounts are given
+instalado, mas não é o padrão para novas contas
 
 installing
 instalando
@@ -24937,6 +25060,9 @@ médio
 minimum and maximum both {}%
 mínimo e máximo em {}%
 
+mirrored
+espelhado
+
 misses, the last 24 hours
 falhas de cache nas últimas 24 horas
 
@@ -24979,8 +25105,23 @@ sem portas de vídeo
 no limit
 sem limite
 
+no limit on blocks
+sem limite de blocos
+
+no limit on panes
+sem limite de painéis
+
+no limit on sessions
+sem limite de sessões
+
+no limit on tabs
+sem limite de abas
+
 no limit to its space
 sem limite de espaço
+
+no longer applied
+não está mais em vigor
 
 no network: it goes on once there’s one
 sem rede: continua assim que houver conexão
@@ -25093,6 +25234,12 @@ de {} · {} de swap em uso
 
 offline: sent when back
 sem conexão: envio ao reconectar
+
+older build in use
+versão anterior em uso
+
+older build on host
+versão anterior no host
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada e /home/olo-agent-armada mantidos, como pedido
@@ -25314,6 +25461,9 @@ processo {}
 
 pull request #{} {}{}
 pull request #{} {}{}
+
+put back
+restaurado
 
 putting it in place
 colocando no lugar
@@ -25720,6 +25870,12 @@ limpando
 timed out connecting to SSH at {}:{}
 tempo esgotado ao conectar por SSH em {}:{}
 
+to push from here.
+para enviar daqui.
+
+to sync edits both ways, or
+para sincronizar nos dois sentidos ou
+
 today
 hoje
 
@@ -25764,6 +25920,9 @@ grande demais; não lido
 
 took {} ms
 levou {} ms
+
+top level only
+apenas o nível superior
 
 turned off
 desativado
@@ -26059,6 +26218,10 @@ other: {n} reinícios reservados
 one: {n} bloqueado
 other: {n} bloqueados
 
+{n} blocks
+one: {n} bloco
+other: {n} blocos
+
 {n} can’t sign in
 one: {n} não consegue entrar
 other: {n} não conseguem entrar
@@ -26074,6 +26237,10 @@ other: {n} clonados
 {n} coming up
 one: {n} próxima
 other: {n} próximas
+
+{n} conflict copies
+one: {n} cópia em conflito
+other: {n} cópias em conflito
 
 {n} conversations
 one: {n} conversa
@@ -26797,6 +26964,9 @@ no máximo {}
 {} bytes
 {} bytes
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} não poderá mais entrar pelo servidor de login. As sessões abertas dessa conta continuarão ativas até serem encerradas.
+
 {} can use passwordless sudo on this computer.
 {} pode usar sudo sem senha neste computador.
 
@@ -26937,6 +27107,9 @@ há {} dias
 
 {} didn’t download: {}
 Falha ao baixar {}: {}
+
+{} didn’t say how it is set.
+{} não informou suas configurações.
 
 {} didn’t say how its limits stand.
 {} não informou como estão seus limites.
@@ -44061,3 +44234,179 @@ Permitir…
 
 Olo Passwords has no SSH keys to offer
 O Olo Passwords não tem chaves SSH disponíveis
+Adding {} to the rex group
+Adicionando {} ao grupo rex
+
+Allowing {} to sign in
+Permitindo o login de {}
+
+Apply the suggested settings
+Aplicar os ajustes sugeridos
+
+Apply “{}”
+Aplicar “{}”
+
+Applying the suggested settings
+Aplicando os ajustes sugeridos
+
+Applying “{}”
+Aplicando “{}”
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+O Olo baixa o Brush do projeto no GitHub, confere se corresponde à versão conhecida e o testa antes de atribuí-lo a uma conta.
+
+Brush is then taken off.
+Em seguida, o Brush será desinstalado.
+
+Brush stays installed: {} still use it.
+O Brush continuará instalado porque {} ainda o usam.
+
+Brush stays installed: {} still uses it.
+O Brush continuará instalado porque {} ainda o usa.
+
+Connections already open aren’t touched.
+As conexões abertas permanecem intactas.
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+Os ajustes são mantidos após a reinicialização. Você pode recuperar os anteriores com “Restaurar…” em Ajustes avançados. Valores maiores não são reduzidos.
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+Use “Restaurar…” em Ajustes avançados para recuperar o shell anterior das novas contas e o de cada conta alterada pelo Rex.
+
+It starts now, and whenever the machine starts.
+O servidor inicia agora e sempre que o computador é ligado.
+
+It stays stopped, even when the machine restarts, until you start it here.
+O servidor permanece parado mesmo após reiniciar o computador, até que você o inicie aqui.
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+As novas contas voltam a usar o shell anterior e cada conta alterada pelo Rex recupera o próprio shell.
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+O arquivo do Olo é removido. O servidor Rex voltará a usar os próprios limites na próxima inicialização. O servidor não será reiniciado agora.
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+O arquivo do Olo é removido. O servidor Rex compartilhado voltará a usar os próprios limites na próxima inicialização. O servidor não será reiniciado agora.
+
+Olo’s file is taken away, and the host’s own settings again.
+O arquivo do Olo é removido e os ajustes do host são restaurados.
+
+Olo’s files are taken away, and the host’s own settings again.
+Os arquivos do Olo são removidos e os ajustes do host são restaurados.
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Apenas o seu servidor Rex neste host muda. As outras contas permanecem intactas. Os limites valem a partir da próxima inicialização. Você pode recuperar os anteriores com “Restaurar…” em Ajustes avançados. Reiniciar encerra os programas de todas as abas.
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Apenas seu arquivo de limites é removido. As outras contas permanecem intactas. Seu servidor Rex voltará a usar os próprios limites na próxima inicialização. O servidor não será reiniciado agora.
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Apenas o servidor Rex de {} neste host muda. As outras contas permanecem intactas. Os limites valem a partir da próxima inicialização. Você pode recuperar os anteriores com “Restaurar…” em Ajustes avançados. Reiniciar encerra os programas de todas as abas.
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Apenas o arquivo de limites de {} é removido. As outras contas permanecem intactas. O servidor Rex de {} voltará a usar seus próprios limites na próxima inicialização. O servidor não será reiniciado agora.
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+Os ajustes de arquivos abertos e temporários valem para cada programa a partir do próximo login ou inicialização.
+
+Open sessions keep running.
+As sessões abertas continuam em execução.
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+Os programas usarão /var/tmp a partir do próximo login ou inicialização. Ao reiniciar o computador, /tmp é esvaziado e /var/tmp é preservado.
+
+Programs use /tmp again, from their next sign-in or start.
+Os programas voltarão a usar /tmp a partir do próximo login ou inicialização.
+
+Put back “{}”
+Restaurar “{}”
+
+Putting back “{}”
+Restaurando “{}”
+
+Removing {}
+Removendo “{}”
+
+Restart the login server
+Reiniciar o servidor de login
+
+Restart the shared server
+Reiniciar o servidor compartilhado
+
+Restarting the login server
+Reiniciando o servidor de login
+
+Restarting the shared server
+Reiniciando o servidor compartilhado
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+O servidor Rex usará os novos limites na próxima inicialização. O Olo não o reinicia porque isso encerraria os programas de todas as abas.
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+O servidor Rex compartilhado em {} usará os novos limites na próxima inicialização. O Olo não o reinicia porque isso encerraria os programas das abas de todos os usuários.
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+O serviço do Rex mudou. O Olo recria o arquivo com base no novo serviço e mantém seus limites. A mudança vale para o servidor Rex compartilhado em {} a partir da próxima inicialização. Reiniciar encerra os programas de todas as abas. Reinicie o servidor na janela Servidor quando estiver pronto.
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+O serviço do Rex mudou. O Olo recria seu arquivo de limites e mantém seus valores. Apenas o seu servidor Rex neste host muda. As outras contas permanecem intactas. Reiniciar encerra os programas de todas as abas.
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+O serviço do Rex mudou. O Olo recria o arquivo de limites de {} e mantém seus valores. Apenas o servidor Rex de {} neste host muda. As outras contas permanecem intactas. Reiniciar encerra os programas de todas as abas.
+
+Starting the login server
+Iniciando o servidor de login
+
+Starting the shared server
+Iniciando o servidor compartilhado
+
+Stopping the login server
+Parando o servidor de login
+
+Stopping the shared server
+Parando o servidor compartilhado
+
+Take {} out of the rex group
+Remover {} do grupo rex
+
+Taking {} out of the rex group
+Removendo {} do grupo rex
+
+The SSH server reads its settings again; open connections stay.
+O servidor SSH relê os ajustes. As conexões continuam abertas.
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+Os novos valores são mantidos após a reinicialização. Você pode recuperar os anteriores com “Restaurar…” em Ajustes avançados.
+
+The shared server’s limit file ({}) stays as it is.
+O arquivo de limites do servidor compartilhado ({}) permanece intacto.
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+A tabela mostra os valores para a próxima inicialização. O servidor em execução ainda usa os limites anteriores.
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+A partir do próximo login, {} poderá usar o servidor compartilhado. Todos os terminais nele usam a conta rex.
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+Os novos limites valem para o servidor Rex compartilhado em {} a partir da próxima inicialização. Reiniciar encerra os programas de todas as abas. Reinicie o servidor na janela Servidor quando estiver pronto. Você pode recuperar os limites anteriores com “Restaurar…” em Ajustes avançados.
+
+Updating Rex
+Atualizando o Rex
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Seu servidor Rex usará os novos limites na próxima inicialização. O Olo não o reinicia porque isso encerraria os programas de todas as abas.
+
+Your own Rex server keeps its limits.
+Seu servidor Rex pessoal mantém os próprios limites.
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+A partir do próximo login, {} não poderá mais usar o servidor compartilhado. As sessões abertas continuam em execução até serem encerradas.
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+O servidor Rex de {} usará os novos limites na próxima inicialização. O Olo não o reinicia porque isso encerraria os programas de todas as abas.
+
+{}’s own Rex server keeps its limits.
+O servidor Rex pessoal de {} mantém os próprios limites.
+
+“{}” is removed from “accounts” and “defaults”.
+“{}” será removido de “accounts” e “defaults”.

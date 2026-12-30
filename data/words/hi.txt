@@ -1511,6 +1511,12 @@ Also for subagents watched by a minder
 Also from the Deskbar: click the cup.
 Deskbar में कप पर क्लिक करके भी खोल सकते हैं।
 
+Also give Brush to the {} accounts already on {}
+पहले से मौजूद {} खातों को भी {} पर Brush दें
+
+Also give Brush to {}, the account already on {}
+{} खाते को भी Brush दें, जो {} पर पहले से मौजूद है
+
 Also here: {}
 यहाँ ये भी हैं: {}
 
@@ -2269,6 +2275,9 @@ Asking the host…
 Asking whether {} can use sudo
 जाँच रहे हैं कि {} sudo इस्तेमाल कर सकता है या नहीं
 
+Asking {} about its backup service…
+{} की बैकअप सेवा की जाँच हो रही है…
+
 Asking {} for its mail settings…
 {} से उसकी मेल सेटिंग्स पूछी जा रही हैं…
 
@@ -2707,6 +2716,12 @@ other: {n} पासवर्ड और साइन-इन
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
 one: सेटिंग सहेजने के बाद {n} फ़ाइल बनी। पहले के बैकअप से उस फ़ाइल की पिछली सामग्री वापस नहीं मिल सकती।
 other: सेटिंग सहेजने के बाद {n} फ़ाइलें बनीं। पहले के बैकअप से उन फ़ाइलों की पिछली सामग्री वापस नहीं मिल सकती।
+
+Backup Service Stopped
+बैकअप सेवा रुकी हुई है
+
+Backup Service Update Required
+बैकअप सेवा का अपडेट ज़रूरी है
 
 Backup didn’t finish
 बैकअप पूरा नहीं हुआ
@@ -3239,6 +3254,9 @@ Can’t move {} to {}
 Can’t reach {}
 {} तक नहीं पहुँच सकते
 
+Can’t run
+चल नहीं सकता
+
 Can’t sign in
 साइन इन नहीं हो सकता
 
@@ -3511,6 +3529,9 @@ Choose All
 
 Choose Another Folder…
 दूसरा फ़ोल्डर चुनें…
+
+Choose Another Host…
+दूसरा होस्ट चुनें…
 
 Choose Conversation…
 वार्तालाप चुनें…
@@ -4254,6 +4275,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 इसकी फ़ाइलें देखने के लिए इस होस्ट से कनेक्ट करें।
+
+Connect to {} to see how it is set.
+सेटिंग देखने के लिए {} से कनेक्ट करें।
+
+Connect to {} to set up or manage its backups.
+बैकअप सेट अप करने या सँभालने के लिए {} से कनेक्ट करें।
 
 Connect when Olo Rex Client starts
 Olo Rex Client शुरू होने पर जुड़ें
@@ -5597,6 +5624,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 सीधा लॉगिन
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+सीधे बैकअप के लिए SSH कनेक्शन चाहिए। Olo किसी और तरीके से {} से जुड़ता है।
 
 Direct host sign-in ({})
 होस्ट पर सीधा लॉगिन ({})
@@ -8385,6 +8415,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 अगर टचपैड पर कुछ नहीं दिखता तो आपकी आस्तीन वहाँ नहीं पहुँचती। इसे छोड़ने के लिए स्पेस दबाएँ।
 
+If the machine loses power, up to a minute of what was just written can be lost.
+बिजली जाने पर पिछले एक मिनट में लिखा गया डेटा खो सकता है।
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 इंतज़ार करने पर स्क्रीन बंद होते ही एजेंट स्क्रीन अपने आप अपडेट होगी।
 
@@ -8824,6 +8857,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Olo होस्ट सहायक को ~/.local/share/olo/rex-link में {} के रूप में इंस्टॉल करता है (SHA-256 सत्यापित).
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+नए खातों के लिए bash के साथ काम करने वाला तेज़ लॉगिन शेल इंस्टॉल करता है।
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 systemd सेवा (KillMode=process, SIGURG हॉट-अपग्रेड) इंस्टॉल करता है, उसे शुरू करता है, और डेमन के जवाब का इंतज़ार करता है।
@@ -9881,6 +9917,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 Don’t Update
 अपडेट न करें
 
+Update once the running screens below are stopped.
+अपडेट से पहले नीचे दी गई चालू स्क्रीन रोकें।
+
+Update once they are stopped.
+इनके रुकने के बाद अपडेट करें।
+
 Update the Rest
 बाकी को अपडेट करें
 
@@ -10291,6 +10333,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 दूसरे ऐप के पासवर्ड रखता है, जो लॉगिन करते ही खुल जाते हैं।
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+अगर /tmp मेमोरी में है तो प्रोग्राम की अस्थायी फ़ाइलें डिस्क पर रखता है।
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 भारी सिंक्रोनस राइट या डिस्कार्ड से NVMe ड्राइव भर जाने पर रीड विलंब को सीमित रखता है, जबकि Linux का डिफ़ॉल्ट "none" सिर्फ़ बैकग्राउंड राइटबैक को नियंत्रित करता है (queue/scheduler)।
 
@@ -10678,6 +10723,9 @@ other: {} ने {n} जवाब भेजे
 {}, can’t be changed
 {}, बदला नहीं जा सकता
 
+{}, {} after Rex restarts
+{}, Rex फिर शुरू होने पर {}
+
 {}: keyboards there use {} too.
 {} के कीबोर्ड भी {} इस्तेमाल करते हैं।
 
@@ -10707,6 +10755,9 @@ Olo अभी English (US) पर सेट है।
 
 Keep English (US)
 English (US) ही रखें
+
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+{} की बैकअप सेवा Olo के पुराने संस्करण की है। यहाँ बैकअप सँभालने के लिए इसे अपडेट करें। मौजूदा सेटिंग और बैकअप सुरक्षित रहेंगे।
 
 {}’s replies show here.
 {} के जवाब यहाँ दिखते हैं।
@@ -10867,11 +10918,17 @@ Let {} run containers
 Let {} use Token Manager?
 {} को Token Manager का उपयोग करने दें?
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+Rex में ज़्यादा टैब, पैनल और सत्र रखने देता है। Rex की डिफ़ॉल्ट सीमा 64 टैब है।
+
 Lets a build’s many small writes reach the disk together.
 बिल्ड के कई छोटे लेखन कार्य एक साथ डिस्क तक पहुँचाता है।
 
 Lets agents there use your accounts, even with this computer off.
 यह कंप्यूटर बंद होने पर भी वहाँ के एजेंट आपके खाते इस्तेमाल कर सकते हैं।
+
+Lets builds and agents open many files and start many tasks at once.
+बिल्ड और एजेंट को एक साथ कई फ़ाइलें खोलने और कई काम शुरू करने देता है।
 
 Lets coding agents title their Terminal tab.
 कोडिंग एजेंट को अपने Terminal टैब का शीर्षक तय करने देता है।
@@ -12958,6 +13015,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 नहीं: सुधार नहीं हुआ ({}), इसलिए पुराने वज़न रखे गए
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+जब तक सर्वर फिर से शुरू नहीं होता, कोई भी इसके ज़रिए साइन इन नहीं कर पाएगा। खुले सत्र चलते रहेंगे।
+
 Nobody holds it.
 इसे किसी ने नहीं पकड़ा है।
 
@@ -13218,6 +13278,12 @@ Not pasted: it’s more than a terminal takes at once ({}).
 
 Not raised: no sudo here
 नहीं बढ़ाई गईं: यहाँ sudo नहीं है
+
+Not reached over SSH
+SSH से कनेक्ट नहीं है
+
+Not read
+अभी नहीं पढ़ा
 
 Not recognised. Try again
 पहचान नहीं हुई। फिर कोशिश करें
@@ -13773,6 +13839,9 @@ Olo Rex Client और वरीयताएँ अलग-अलग संस्�
 
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client और वरीयताएँ अलग-अलग संस्करणों के हैं: दोनों को फिर से खोलें
+
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client, SSH से root के रूप में सेटिंग बदलता है। Olo किसी और तरीके से {} से जुड़ता है।
 
 Olo Rex Client changes {} as {}:
 Olo Rex Client {1} के रूप में {0} बदलता है:
@@ -15693,6 +15762,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 खुली फ़ाइलों और फ़ाइल निगरानी की सीमाएँ बढ़ाएँ
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+फ़ाइलों की निगरानी करने वाले और बड़े प्रोग्राम जिन कर्नेल सीमाओं तक पहुँचते हैं, उन्हें बढ़ाता है।
+
 Ran for
 चलने की अवधि
 
@@ -15729,6 +15801,9 @@ Read
 
 Read Quota Now
 अभी कोटा पढ़ें
+
+Read Settings
+सेटिंग पढ़ें
 
 Read and set the clipboard
 क्लिपबोर्ड पढ़ें और बदलें
@@ -15771,6 +15846,9 @@ Reading Project…
 
 Reading Your Password Store
 आपका पासवर्ड स्टोर पढ़ा जा रहा है
+
+Reading backup settings from {}…
+{} की बैकअप सेटिंग पढ़ी जा रही हैं…
 
 Reading battery…
 बैटरी की जानकारी पढ़ रहे हैं…
@@ -16514,6 +16592,12 @@ Restart, Asking First
 Restarted Codex service (pid {}).
 Codex सेवा रीस्टार्ट हुई (pid {})।
 
+Restarting ends every tab’s program. To restart:
+सभी टैब के प्रोग्राम बंद होंगे। फिर शुरू करने के लिए चलाएँ
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+फिर शुरू करने पर सभी टैब के प्रोग्राम बंद हो जाते हैं। फिर शुरू करने के लिए {} खोलें।
+
 Restarting or stopping it ends every session.
 इसे रीस्टार्ट करने या रोकने से सभी सत्र समाप्त हो जाते हैं।
 
@@ -16661,6 +16745,9 @@ Rex and Olo there:
 Rex isn’t installed
 Rex इंस्टॉल नहीं है
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex, root के रूप में {} की सेटिंग पढ़ता है। जब तक आप कोई कार्रवाई नहीं चुनते, कुछ नहीं बदलता।
+
 Rex server
 Rex सर्वर
 
@@ -16672,6 +16759,9 @@ Rex का इंस्टॉलर इसे ~/.local/bin में रखत�
 
 Rex’s own server. It can’t be disconnected or removed.
 Rex का अपना सर्वर। इसे डिस्कनेक्ट या हटाया नहीं जा सकता।
+
+Rex’s service changed after these limits were set. Apply them again.
+ये सीमाएँ तय होने के बाद Rex सेवा बदल गई है। इन्हें फिर लागू करें।
 
 Rich Text (RTF)…
 रिच टेक्स्ट (RTF)…
@@ -17463,6 +17553,9 @@ Server
 
 Server delivers at
 सर्वर की भेजने की दर
+
+Server window
+सर्वर विंडो
 
 Server:
 सर्वर:
@@ -18884,6 +18977,9 @@ Stopped part way, {}
 Stopped the screen {}.
 स्क्रीन {} रोक दी गई।
 
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex, एजेंट, सेवाएँ, टाइमर और crontab भी रुक जाते हैं। SSH चालू रहता है।
+
 Stopped {n} screens.
 one: {n} स्क्रीन रोकी गई।
 other: {n} स्क्रीन रोकी गईं।
@@ -19695,6 +19791,9 @@ The backup goes on by itself once it’s back, from where it got to.
 
 The backup is damaged.
 बैकअप क्षतिग्रस्त है।
+
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+{} पर बैकअप सेवा नहीं चल रही। तय समय पर बैकअप फिर शुरू करने और यहाँ सेटिंग सँभालने के लिए सेवा शुरू करें।
 
 The backup {} didn’t finish: {}
 बैकअप {} पूरा नहीं हुआ: {}
@@ -20725,6 +20824,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 डिस्प्ले ने कोई मोड नहीं बताया।
+
+This ends every session on the shared server, and every program running in them.
+साझा सर्वर के सभी सत्र और उनमें चल रहे सभी प्रोग्राम बंद हो जाएँगे।
 
 This event
 यह कार्यक्रम
@@ -22265,6 +22367,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 एजेंट स्क्रीन अभी अपडेट करें?
 
+Update All
+सभी अपडेट करें
+
 Update Interval
 अपडेट का अंतराल
 
@@ -22391,6 +22496,9 @@ Update available
 Update every:
 अपडेट का अंतराल:
 
+Update failed
+अपडेट नहीं हो सका
+
 Update failed: {} ({})
 अपडेट विफल: {} ({})
 
@@ -22450,6 +22558,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 अपडेट डाउनलोड होने के बाद कंप्यूटर रीस्टार्ट होने पर इंस्टॉल होंगे।
+
+Updates automatically next time you connect.
+अगली बार कनेक्ट करने पर अपने आप अपडेट होगा।
 
 Update…
 अपडेट करें…
@@ -22852,6 +22963,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 क्या {} को Google Drive ({}) से डिस्कनेक्ट करें? बैकअप रुक जाएँगे और {} से साइन इन की जानकारी हटा दी जाएगी। Drive में बैकअप बने रहेंगे। बैकअप जारी रखने या बहाल करने के लिए फिर से कनेक्ट करें।
+
+Backup service is installed on {}.
+{} पर बैकअप सेवा इंस्टॉल है।
 
 Backup service isn’t running
 बैकअप सेवा नहीं चल रही है
@@ -24368,6 +24482,9 @@ cancelled by {} before it started
 cannot connect to {}: {}
 {} से कनेक्ट नहीं हो सका: {}
 
+can’t apply here
+यहाँ लागू नहीं कर सकते
+
 can’t be offered to SSH: {}
 SSH को नहीं दी जा सकती: {}
 
@@ -24529,6 +24646,9 @@ every {n} minutes
 one: हर {n} मिनट
 other: हर {n} मिनट
 
+excluding
+इन्हें छोड़कर
+
 exit code {}
 एग्ज़िट कोड {}
 
@@ -24654,6 +24774,9 @@ in {}
 install {n} packages
 one: {n} पैकेज इंस्टॉल करें
 other: {n} पैकेज इंस्टॉल करें
+
+installed, not what new accounts are given
+इंस्टॉल है, लेकिन नए खातों के लिए डिफ़ॉल्ट नहीं है
 
 installing
 इंस्टॉल हो रहा है
@@ -24937,6 +25060,9 @@ medium
 minimum and maximum both {}%
 न्यूनतम और अधिकतम दोनों {}%
 
+mirrored
+मिरर की गई
+
 misses, the last 24 hours
 पिछले 24 घंटे में कैश मिस
 
@@ -24979,8 +25105,23 @@ no display ports
 no limit
 कोई सीमा नहीं
 
+no limit on blocks
+ब्लॉक की कोई सीमा नहीं
+
+no limit on panes
+पैनल की कोई सीमा नहीं
+
+no limit on sessions
+सत्रों की कोई सीमा नहीं
+
+no limit on tabs
+टैब की कोई सीमा नहीं
+
 no limit to its space
 जगह की कोई सीमा नहीं
+
+no longer applied
+अब लागू नहीं है
 
 no network: it goes on once there’s one
 नेटवर्क नहीं है: जुड़ते ही जारी होगा
@@ -25093,6 +25234,12 @@ of {} · {} swap used
 
 offline: sent when back
 ऑफ़लाइन: जुड़ते ही भेजेंगे
+
+older build in use
+पुराना संस्करण चल रहा है
+
+older build on host
+होस्ट पर पुराना संस्करण है
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada और /home/olo-agent-armada कहे अनुसार रखे गए
@@ -25314,6 +25461,9 @@ process {}
 
 pull request #{} {}{}
 पुल अनुरोध #{} {}{}
+
+put back
+बहाल
 
 putting it in place
 जगह पर रखा जा रहा है
@@ -25720,6 +25870,12 @@ tidying
 timed out connecting to SSH at {}:{}
 {}:{} पर SSH से कनेक्ट करते समय टाइम आउट हो गया
 
+to push from here.
+से यहाँ के बदलाव भेजें।
+
+to sync edits both ways, or
+से दोनों तरफ़ बदलाव सिंक करें या
+
 today
 आज
 
@@ -25764,6 +25920,9 @@ too large; not read
 
 took {} ms
 {} मि॰से॰ लगे
+
+top level only
+सिर्फ़ ऊपर का स्तर
 
 turned off
 बंद है
@@ -26059,6 +26218,10 @@ other: {n} संचित रीसेट
 one: {n} अवरुद्ध
 other: {n} अवरुद्ध
 
+{n} blocks
+one: {n} ब्लॉक
+other: {n} ब्लॉक
+
 {n} can’t sign in
 one: {n} साइन इन नहीं कर सकता
 other: {n} साइन इन नहीं कर सकते
@@ -26074,6 +26237,10 @@ other: {n} क्लोन हुए
 {n} coming up
 one: {n} आगामी कार्य
 other: {n} आगामी कार्य
+
+{n} conflict copies
+one: {n} टकराव वाली कॉपी
+other: {n} टकराव वाली कॉपियाँ
 
 {n} conversations
 one: {n} बातचीत
@@ -26797,6 +26964,9 @@ other: {n} कार्यरत
 {} bytes
 {} बाइट
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} अब लॉगिन सर्वर के ज़रिए साइन इन नहीं कर पाएगा। इस खाते के खुले सत्र खत्म होने तक चलते रहेंगे।
+
 {} can use passwordless sudo on this computer.
 {} इस कंप्यूटर पर बिना पासवर्ड वाला sudo इस्तेमाल कर सकता है।
 
@@ -26937,6 +27107,9 @@ other: {n} कार्यरत
 
 {} didn’t download: {}
 {} डाउनलोड नहीं हुआ: {}
+
+{} didn’t say how it is set.
+{} ने अपनी सेटिंग नहीं बताई।
 
 {} didn’t say how its limits stand.
 {} ने अपनी सीमाओं की स्थिति नहीं बताई।
@@ -44061,3 +44234,179 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwords के पास देने के लिए कोई SSH कुंजी नहीं है
+Adding {} to the rex group
+{} को rex समूह में जोड़ा जा रहा है
+
+Allowing {} to sign in
+{} को साइन इन करने की अनुमति दी जा रही है
+
+Apply the suggested settings
+सुझाई गई सेटिंग लागू करें
+
+Apply “{}”
+“{}” लागू करें
+
+Applying the suggested settings
+सुझाई गई सेटिंग लागू हो रही हैं
+
+Applying “{}”
+“{}” लागू हो रहा है
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo GitHub पर प्रोजेक्ट से Brush डाउनलोड करता है, उसकी तुलना ज्ञात बिल्ड से करता है और किसी खाते को देने से पहले उसे आज़माता है।
+
+Brush is then taken off.
+इसके बाद Brush हटा दिया जाएगा।
+
+Brush stays installed: {} still use it.
+{} अभी भी Brush इस्तेमाल करते हैं, इसलिए यह इंस्टॉल रहेगा।
+
+Brush stays installed: {} still uses it.
+{} अभी भी Brush इस्तेमाल करता है, इसलिए यह इंस्टॉल रहेगा।
+
+Connections already open aren’t touched.
+खुले कनेक्शन पर असर नहीं पड़ेगा।
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+कंप्यूटर फिर से चालू करने पर भी सभी सेटिंग कायम रहेंगी। पुरानी सेटिंग के लिए उन्नत सेटिंग में “बहाल करें…” चुनें। जो मान पहले से अधिक हैं वे कम नहीं होंगे।
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+उन्नत सेटिंग में “बहाल करें…” चुनकर नए खातों का पिछला शेल और Rex से बदले गए हर खाते का अपना शेल वापस पा सकते हैं।
+
+It starts now, and whenever the machine starts.
+सर्वर अभी शुरू होगा और हर बार कंप्यूटर चालू होने पर भी शुरू होगा।
+
+It stays stopped, even when the machine restarts, until you start it here.
+जब तक आप यहाँ से सर्वर शुरू नहीं करते, कंप्यूटर फिर से चालू करने पर भी सर्वर बंद रहेगा।
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+नए खातों को पहले वाला शेल और Rex से बदले गए हर खाते को अपना मूल शेल वापस मिलेगा।
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo की फ़ाइल हटेगी। Rex सर्वर अगली बार शुरू होने पर अपनी सीमाएँ फिर से इस्तेमाल करेगा। सर्वर अभी फिर से शुरू नहीं किया जाएगा।
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo की फ़ाइल हटेगी। साझा Rex सर्वर अगली बार शुरू होने पर अपनी सीमाएँ फिर से इस्तेमाल करेगा। सर्वर अभी फिर से शुरू नहीं किया जाएगा।
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo की फ़ाइल हटेगी और होस्ट की अपनी सेटिंग बहाल होंगी।
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo की फ़ाइलें हटेंगी और होस्ट की अपनी सेटिंग बहाल होंगी।
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+इस होस्ट पर केवल आपका Rex सर्वर बदलेगा। दूसरे खातों पर असर नहीं पड़ेगा। नई सीमाएँ अगली बार शुरू होने पर लागू होंगी। पुरानी सीमाओं के लिए उन्नत सेटिंग में “बहाल करें…” चुनें। सर्वर फिर से शुरू करने पर हर टैब के प्रोग्राम बंद हो जाएँगे।
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+केवल आपकी सीमा फ़ाइल हटेगी। दूसरे खातों पर असर नहीं पड़ेगा। आपका Rex सर्वर अगली बार शुरू होने पर अपनी सीमाएँ फिर से इस्तेमाल करेगा। चल रहा सर्वर फिर से शुरू नहीं किया जाएगा।
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+इस होस्ट पर केवल {} का Rex सर्वर बदलेगा। दूसरे खातों पर असर नहीं पड़ेगा। नई सीमाएँ अगली बार शुरू होने पर लागू होंगी। पुरानी सीमाओं के लिए उन्नत सेटिंग में “बहाल करें…” चुनें। सर्वर फिर से शुरू करने पर हर टैब के प्रोग्राम बंद हो जाएँगे।
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+केवल {} की सीमा फ़ाइल हटेगी। दूसरे खातों पर असर नहीं पड़ेगा। {} का Rex सर्वर अगली बार शुरू होने पर अपनी सीमाएँ फिर से इस्तेमाल करेगा। चल रहा सर्वर फिर से शुरू नहीं किया जाएगा।
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+खुली और अस्थायी फ़ाइलों की सेटिंग हर प्रोग्राम पर अगले साइन इन या अगली बार शुरू होने पर लागू होगी।
+
+Open sessions keep running.
+खुले सत्र चलते रहेंगे।
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+प्रोग्राम अगले साइन इन या अगली बार शुरू होने पर /var/tmp इस्तेमाल करेंगे। कंप्यूटर फिर से चालू होने पर /tmp खाली हो जाता है, लेकिन /var/tmp नहीं।
+
+Programs use /tmp again, from their next sign-in or start.
+प्रोग्राम अगले साइन इन या अगली बार शुरू होने पर फिर से /tmp इस्तेमाल करेंगे।
+
+Put back “{}”
+“{}” बहाल करें
+
+Putting back “{}”
+“{}” बहाल हो रहा है
+
+Removing {}
+“{}” हटाया जा रहा है
+
+Restart the login server
+लॉगिन सर्वर फिर से शुरू करें
+
+Restart the shared server
+साझा सर्वर फिर से शुरू करें
+
+Restarting the login server
+लॉगिन सर्वर फिर से शुरू हो रहा है
+
+Restarting the shared server
+साझा सर्वर फिर से शुरू हो रहा है
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Rex सर्वर अगली बार शुरू होने पर नई सीमाएँ इस्तेमाल करेगा। दोबारा शुरू करने से हर टैब के प्रोग्राम बंद हो जाएँगे, इसलिए Olo सर्वर को अपने आप फिर से शुरू नहीं करता।
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+{} का साझा Rex सर्वर अगली बार शुरू होने पर नई सीमाएँ इस्तेमाल करेगा। दोबारा शुरू करने से सभी के हर टैब के प्रोग्राम बंद हो जाएँगे, इसलिए Olo सर्वर को अपने आप फिर से शुरू नहीं करता।
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Rex सेवा बदल गई है। Olo आपकी सीमाएँ बरकरार रखकर नई सेवा के अनुसार फ़ाइल फिर से बनाएगा। बदलाव {} पर साझा Rex सर्वर के अगली बार शुरू होने पर लागू होगा। दोबारा शुरू करने से सभी के हर टैब के प्रोग्राम बंद हो जाएँगे। तैयार होने पर सर्वर विंडो से खुद सर्वर फिर से शुरू करें।
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex सेवा बदल गई है। Olo आपके मान बरकरार रखकर आपकी सीमा फ़ाइल फिर से बनाएगा। इस होस्ट पर केवल आपका Rex सर्वर बदलेगा। दूसरे खातों पर असर नहीं पड़ेगा। सर्वर फिर से शुरू करने पर हर टैब के प्रोग्राम बंद हो जाएँगे।
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex सेवा बदल गई है। Olo आपके मान बरकरार रखकर {} की सीमा फ़ाइल फिर से बनाएगा। इस होस्ट पर केवल {} का Rex सर्वर बदलेगा। दूसरे खातों पर असर नहीं पड़ेगा। सर्वर फिर से शुरू करने पर हर टैब के प्रोग्राम बंद हो जाएँगे।
+
+Starting the login server
+लॉगिन सर्वर शुरू हो रहा है
+
+Starting the shared server
+साझा सर्वर शुरू हो रहा है
+
+Stopping the login server
+लॉगिन सर्वर रोका जा रहा है
+
+Stopping the shared server
+साझा सर्वर रोका जा रहा है
+
+Take {} out of the rex group
+{} को rex समूह से हटाएँ
+
+Taking {} out of the rex group
+{} को rex समूह से हटाया जा रहा है
+
+The SSH server reads its settings again; open connections stay.
+SSH सर्वर अपनी सेटिंग फिर से पढ़ेगा। खुले कनेक्शन बने रहेंगे।
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+कंप्यूटर फिर से चालू करने पर भी नए मान कायम रहेंगे। पुराने मान वापस लाने के लिए उन्नत सेटिंग में “बहाल करें…” चुनें।
+
+The shared server’s limit file ({}) stays as it is.
+साझा सर्वर की सीमा फ़ाइल ({}) नहीं बदलेगी।
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+तालिका में अगली बार शुरू होने पर लागू होने वाले मान हैं। चल रहा सर्वर अभी भी पुरानी सीमाएँ इस्तेमाल कर रहा है।
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+अगली बार साइन इन करने पर {} साझा सर्वर इस्तेमाल कर सकेगा। इस पर हर टर्मिनल rex खाते से चलता है।
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+नई सीमाएँ {} पर साझा Rex सर्वर के अगली बार शुरू होने पर लागू होंगी। दोबारा शुरू करने से सभी के हर टैब के प्रोग्राम बंद हो जाएँगे। तैयार होने पर सर्वर विंडो से खुद सर्वर फिर से शुरू करें। पुरानी सीमाओं के लिए उन्नत सेटिंग में “बहाल करें…” चुनें।
+
+Updating Rex
+Rex अपडेट हो रहा है
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+आपका Rex सर्वर अगली बार शुरू होने पर नई सीमाएँ इस्तेमाल करेगा। दोबारा शुरू करने से हर टैब के प्रोग्राम बंद हो जाएँगे, इसलिए Olo सर्वर को अपने आप फिर से शुरू नहीं करता।
+
+Your own Rex server keeps its limits.
+आपके निजी Rex सर्वर की सीमाएँ बरकरार रहेंगी।
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+अगली बार साइन इन करने पर {} साझा सर्वर इस्तेमाल नहीं कर सकेगा। खुले सत्र समाप्त होने तक चलते रहेंगे।
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+{} का Rex सर्वर अगली बार शुरू होने पर नई सीमाएँ इस्तेमाल करेगा। दोबारा शुरू करने से हर टैब के प्रोग्राम बंद हो जाएँगे, इसलिए Olo सर्वर को अपने आप फिर से शुरू नहीं करता।
+
+{}’s own Rex server keeps its limits.
+{} के निजी Rex सर्वर की सीमाएँ बरकरार रहेंगी।
+
+“{}” is removed from “accounts” and “defaults”.
+“accounts” और “defaults” से “{}” को हटाया जाएगा।

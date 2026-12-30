@@ -1525,6 +1525,12 @@ Also for subagents watched by a minder
 Also from the Deskbar: click the cup.
 Можно также нажать на чашку в Deskbar.
 
+Also give Brush to the {} accounts already on {}
+Назначить Brush и для существующих учётных записей ({} на {})
+
+Also give Brush to {}, the account already on {}
+Назначить Brush и для учётной записи {}, которая уже есть на {}
+
 Also here: {}
 Также здесь: {}
 
@@ -2287,6 +2293,9 @@ Asking the host…
 Asking whether {} can use sudo
 Проверка, может ли {} использовать sudo
 
+Asking {} about its backup service…
+Проверка службы резервного копирования на {}…
+
 Asking {} for its mail settings…
 Запрос настроек почты у {}…
 
@@ -2739,6 +2748,12 @@ one: После сохранения настроек появился {n} фа�
 few: После сохранения настроек появились {n} файла. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
 many: После сохранения настроек появилось {n} файлов. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
 other: После сохранения настроек появилось {n} файла. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
+
+Backup Service Stopped
+Служба резервного копирования остановлена
+
+Backup Service Update Required
+Обновите службу резервного копирования
 
 Backup didn’t finish
 Копирование не завершено
@@ -3277,6 +3292,9 @@ Can’t move {} to {}
 Can’t reach {}
 Не удаётся связаться с {}
 
+Can’t run
+Запуск невозможен
+
 Can’t sign in
 Не удаётся войти
 
@@ -3549,6 +3567,9 @@ Choose All
 
 Choose Another Folder…
 Выбрать другую папку…
+
+Choose Another Host…
+Выбрать другой узел…
 
 Choose Conversation…
 Выбрать диалог…
@@ -4302,6 +4323,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 Подключитесь к этому хосту, чтобы увидеть его файлы.
+
+Connect to {} to see how it is set.
+Подключитесь к {}, чтобы посмотреть настройки.
+
+Connect to {} to set up or manage its backups.
+Подключитесь к {}, чтобы настроить резервное копирование или управлять им.
 
 Connect when Olo Rex Client starts
 Подключаться при запуске Olo Rex Client
@@ -5667,6 +5694,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 Прямой вход
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+Для прямого резервного копирования нужен SSH. Olo подключается к {} другим способом.
 
 Direct host sign-in ({})
 Прямой вход на хосте ({})
@@ -8485,6 +8515,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Если панель не отмечает касаний, рукав до неё не достаёт. Нажмите пробел, чтобы пропустить.
 
+If the machine loses power, up to a minute of what was just written can be lost.
+При отключении питания можно потерять данные, записанные за последнюю минуту.
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 Если подождать, Экраны агентов обновятся автоматически после остановки экранов.
 
@@ -8934,6 +8967,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Устанавливает хост-помощник Olo в ~/.local/share/olo/rex-link от имени {} (проверено SHA-256).
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+Устанавливает быструю оболочку входа, совместимую с bash, для новых учётных записей.
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 Устанавливает службу systemd (KillMode=process, горячее обновление по SIGURG), запускает её и ждёт ответа демона.
@@ -10027,6 +10063,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 Don’t Update
 Не обновлять
 
+Update once the running screens below are stopped.
+Перед обновлением остановите работающие экраны в списке ниже.
+
+Update once they are stopped.
+Обновите после их остановки.
+
 Update the Rest
 Обновить остальное
 
@@ -10441,6 +10483,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 Хранит пароли других приложений и разблокируется при входе.
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+Хранит временные файлы программ на диске, когда /tmp находится в памяти.
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 Удерживает задержки чтения в норме при интенсивной синхронной записи или discard на NVMe, тогда как стандартный в Linux «none» ограничивает лишь фоновый сброс (queue/scheduler).
 
@@ -10834,6 +10879,9 @@ other: {}: {n} нового ответа
 {}, can’t be changed
 {}, нельзя изменить
 
+{}, {} after Rex restarts
+{}, {} после перезапуска Rex
+
 {}: keyboards there use {} too.
 {}: там на клавиатурах тоже используется раскладка «{}».
 
@@ -10863,6 +10911,9 @@ Olo is set to English (US).
 
 Keep English (US)
 Оставить «Английская (США)»
+
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+Служба резервного копирования на {} относится к старой версии Olo. Обновите её, чтобы управлять копиями здесь. Настройки и резервные копии сохранятся.
 
 {}’s replies show here.
 Здесь появляются ответы {}.
@@ -11023,11 +11074,17 @@ Let {} run containers
 Let {} use Token Manager?
 Разрешить {} использовать Token Manager?
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+Увеличивает число вкладок, панелей и сеансов. По умолчанию Rex допускает 64 вкладки.
+
 Lets a build’s many small writes reach the disk together.
 Позволяет записывать множество мелких операций сборки на диск пакетами.
 
 Lets agents there use your accounts, even with this computer off.
 Позволяет агентам там использовать ваши учётные записи, даже когда этот компьютер выключен.
+
+Lets builds and agents open many files and start many tasks at once.
+Позволяет сборкам и агентам открывать много файлов и запускать много задач одновременно.
 
 Lets coding agents title their Terminal tab.
 Позволяет агентам для разработки задавать заголовок своей вкладки Terminal.
@@ -13126,6 +13183,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 Нет: результат не улучшился ({}), сохранены прежние веса
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+До следующего запуска сервера никто не сможет войти через него. Открытые сеансы продолжат работу.
+
 Nobody holds it.
 Никто не удерживает.
 
@@ -13386,6 +13446,12 @@ Not pasted: it’s more than a terminal takes at once ({}).
 
 Not raised: no sudo here
 Не подняты: здесь нет sudo
+
+Not reached over SSH
+Нет подключения по SSH
+
+Not read
+Ещё не прочитаны
 
 Not recognised. Try again
 Не распознано. Попробуйте снова
@@ -13941,6 +14007,9 @@ Olo Rex Client и Настройки — разных версий. Закрой
 
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client и Настройки — разных версий: откройте оба заново
+
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client меняет настройки по SSH от имени root. Olo подключается к {} другим способом.
 
 Olo Rex Client changes {} as {}:
 Olo Rex Client изменит {} от имени {}:
@@ -15865,6 +15934,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 Поднять лимиты на открытые файлы и отслеживание файлов
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+Повышает лимиты ядра, которых достигают средства слежения за файлами и крупные программы.
+
 Ran for
 Время работы
 
@@ -15903,6 +15975,9 @@ Read
 
 Read Quota Now
 Проверить квоту
+
+Read Settings
+Прочитать настройки
 
 Read and set the clipboard
 Читать и изменять буфер обмена
@@ -15945,6 +16020,9 @@ Reading Project…
 
 Reading Your Password Store
 Чтение вашего хранилища паролей
+
+Reading backup settings from {}…
+Чтение настроек резервного копирования с {}…
 
 Reading battery…
 Чтение данных батареи…
@@ -16690,6 +16768,12 @@ Restart, Asking First
 Restarted Codex service (pid {}).
 Служба Codex перезапущена (pid {}).
 
+Restarting ends every tab’s program. To restart:
+Все программы во вкладках завершатся. Для перезапуска выполните
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+Перезапуск завершит программы во вкладках всех пользователей. Для перезапуска откройте {}.
+
 Restarting or stopping it ends every session.
 Перезапуск или остановка завершат все сеансы.
 
@@ -16837,6 +16921,9 @@ Rex и Olo на узле:
 Rex isn’t installed
 Rex не установлен
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex читает настройки {} от имени root. Пока вы не выберете действие, ничего не изменится.
+
 Rex server
 Сервер Rex
 
@@ -16848,6 +16935,9 @@ Rex’s own installer puts it in ~/.local/bin.
 
 Rex’s own server. It can’t be disconnected or removed.
 Собственный сервер Rex. Его нельзя отключить или удалить.
+
+Rex’s service changed after these limits were set. Apply them again.
+Служба Rex изменилась после установки этих лимитов. Примените их ещё раз.
 
 Rich Text (RTF)…
 Форматированный текст (RTF)…
@@ -17649,6 +17739,9 @@ Server
 
 Server delivers at
 Скорость передачи сервера
+
+Server window
+окно «Сервер»
 
 Server:
 Сервер:
@@ -19078,6 +19171,9 @@ Stopped part way, {}
 Stopped the screen {}.
 Экран {} остановлен.
 
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex, агенты, службы, таймеры и crontab тоже остановятся. SSH продолжит работать.
+
 Stopped {n} screens.
 one: Остановлен {n} экран.
 few: Остановлено {n} экрана.
@@ -19899,6 +19995,9 @@ The backup goes on by itself once it’s back, from where it got to.
 
 The backup is damaged.
 Резервная копия повреждена.
+
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+Служба резервного копирования на {} не работает. Запустите её, чтобы возобновить копирование по расписанию и управлять настройками здесь.
 
 The backup {} didn’t finish: {}
 Копирование {} не завершено: {}
@@ -20931,6 +21030,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 Экран не сообщил ни одного режима.
+
+This ends every session on the shared server, and every program running in them.
+Все сеансы на общем сервере и все запущенные в них программы завершатся.
 
 This event
 Это событие
@@ -22495,6 +22597,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 Обновить Экраны агентов сейчас?
 
+Update All
+Обновить всё
+
 Update Interval
 Интервал обновления
 
@@ -22621,6 +22726,9 @@ Update available
 Update every:
 Обновлять каждые:
 
+Update failed
+Сбой обновления
+
 Update failed: {} ({})
 Ошибка обновления: {} ({})
 
@@ -22680,6 +22788,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 Обновления загружаются заранее и устанавливаются при перезапуске компьютера.
+
+Updates automatically next time you connect.
+Обновится автоматически при следующем подключении.
 
 Update…
 Обновить…
@@ -23082,6 +23193,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 Отключить {} от Google Drive ({})? Копирование остановится, а данные для входа на {} будут удалены. Копии на Google Drive останутся. Подключитесь снова, чтобы продолжить копирование или восстановить файлы.
+
+Backup service is installed on {}.
+Служба резервного копирования установлена на {}.
 
 Backup service isn’t running
 Служба резервного копирования не запущена
@@ -24610,6 +24724,9 @@ cancelled by {} before it started
 cannot connect to {}: {}
 не удаётся подключиться к {}: {}
 
+can’t apply here
+здесь неприменимо
+
 can’t be offered to SSH: {}
 нельзя предложить SSH: {}
 
@@ -24775,6 +24892,9 @@ few: раз в {n} минуты
 many: раз в {n} минут
 other: раз в {n} минуты
 
+excluding
+кроме
+
 exit code {}
 код выхода {}
 
@@ -24906,6 +25026,9 @@ one: установить {n} пакет
 few: установить {n} пакета
 many: установить {n} пакетов
 other: установить {n} пакета
+
+installed, not what new accounts are given
+установлена, но не выбрана для новых учётных записей
 
 installing
 установка
@@ -25189,6 +25312,9 @@ medium
 minimum and maximum both {}%
 минимум и максимум — {}%
 
+mirrored
+зеркальная копия
+
 misses, the last 24 hours
 промахи за последние 24 часа
 
@@ -25231,8 +25357,23 @@ no display ports
 no limit
 без ограничения
 
+no limit on blocks
+без ограничения числа блоков
+
+no limit on panes
+без ограничения числа панелей
+
+no limit on sessions
+без ограничения числа сеансов
+
+no limit on tabs
+без ограничения числа вкладок
+
 no limit to its space
 место не ограничено
+
+no longer applied
+больше не действует
 
 no network: it goes on once there’s one
 нет сети: продолжится после подключения
@@ -25347,6 +25488,12 @@ of {} · {} swap used
 
 offline: sent when back
 нет сети: будет отправлено после подключения
+
+older build in use
+используется старая версия
+
+older build on host
+на узле старая версия
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada и /home/olo-agent-armada сохранены, как вы просили
@@ -25578,6 +25725,9 @@ process {}
 
 pull request #{} {}{}
 запрос на слияние №{} {}{}
+
+put back
+восстановлено
 
 putting it in place
 установка на место
@@ -25996,6 +26146,12 @@ tidying
 timed out connecting to SSH at {}:{}
 истекло время ожидания SSH-подключения к {}:{}
 
+to push from here.
+для отправки отсюда.
+
+to sync edits both ways, or
+для двусторонней синхронизации или
+
 today
 сегодня
 
@@ -26040,6 +26196,9 @@ too large; not read
 
 took {} ms
 заняло {} мс
+
+top level only
+только верхний уровень
 
 turned off
 выключено
@@ -26395,6 +26554,12 @@ few: {n} заблокированы
 many: {n} заблокировано
 other: {n} заблокировано
 
+{n} blocks
+one: {n} блок
+few: {n} блока
+many: {n} блоков
+other: {n} блока
+
 {n} can’t sign in
 one: без входа: {n}
 few: без входа: {n}
@@ -26418,6 +26583,12 @@ one: {n} предстоящая задача
 few: {n} предстоящие задачи
 many: {n} предстоящих задач
 other: Предстоящих задач: {n}
+
+{n} conflict copies
+one: {n} конфликтная копия
+few: {n} конфликтные копии
+many: {n} конфликтных копий
+other: {n} конфликтной копии
 
 {n} conversations
 one: {n} разговор
@@ -27367,6 +27538,9 @@ Armada удалён: {}
 {} bytes
 {} байт
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} больше не сможет войти через сервер входа. Открытые сеансы этой учётной записи останутся активными до их завершения.
+
 {} can use passwordless sudo on this computer.
 {} может использовать sudo без пароля на этом компьютере.
 
@@ -27507,6 +27681,9 @@ Armada удалён: {}
 
 {} didn’t download: {}
 Не удалось скачать {}: {}
+
+{} didn’t say how it is set.
+Узел {} не сообщил свои настройки.
 
 {} didn’t say how its limits stand.
 {} не сообщил состояние своих лимитов.
@@ -44847,3 +45024,179 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 В Olo Passwords нет ключей SSH
+Adding {} to the rex group
+Добавление {} в группу rex
+
+Allowing {} to sign in
+Предоставление права входа для {}
+
+Apply the suggested settings
+Применить предложенные настройки
+
+Apply “{}”
+Применить «{}»
+
+Applying the suggested settings
+Применение предложенных настроек
+
+Applying “{}”
+Применение «{}»
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo загрузит Brush со страницы проекта на GitHub, сверит с известной сборкой и проверит работу оболочки перед назначением учётной записи.
+
+Brush is then taken off.
+Затем Brush будет удалён.
+
+Brush stays installed: {} still use it.
+Brush останется установленным, поскольку {} ещё используют эту оболочку.
+
+Brush stays installed: {} still uses it.
+Brush останется установленным, поскольку {} ещё использует эту оболочку.
+
+Connections already open aren’t touched.
+Открытые соединения сохранятся.
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+Все настройки сохранятся после перезагрузки. Вернуть прежние можно командой «Восстановить…» в разделе «Тонкая настройка». Более высокие значения не уменьшатся.
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+Выберите «Восстановить…» в разделе «Тонкая настройка», чтобы вернуть прежнюю оболочку новым учётным записям и исходную оболочку каждой записи, изменённой Rex.
+
+It starts now, and whenever the machine starts.
+Сервер запустится сейчас и будет запускаться при каждом включении компьютера.
+
+It stays stopped, even when the machine restarts, until you start it here.
+Сервер останется остановленным даже после перезагрузки компьютера, пока вы не запустите его здесь.
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+Новые учётные записи получат прежнюю оболочку, а каждая запись, изменённая Rex, получит свою исходную оболочку.
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Файл Olo удаляется. Сервер Rex вернётся к своим ограничениям при следующем запуске. Сервер не перезапускается.
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Файл Olo удаляется. Общий сервер Rex вернётся к своим ограничениям при следующем запуске. Сервер не перезапускается.
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo удалит свой файл и восстановит настройки узла.
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo удалит свои файлы и восстановит настройки узла.
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Изменится только ваш сервер Rex на этом узле. Другие учётные записи не затрагиваются. Новые ограничения вступят в силу при следующем запуске. Вернуть прежние можно командой «Восстановить…» в разделе «Тонкая настройка». Перезапуск завершит программы на всех вкладках.
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Удаляется только ваш файл ограничений. Другие учётные записи не затрагиваются. Ваш сервер Rex вернётся к своим ограничениям при следующем запуске. Сервер не перезапускается.
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Изменится только сервер Rex пользователя {} на этом узле. Другие учётные записи не затрагиваются. Новые ограничения вступят в силу при следующем запуске. Вернуть прежние можно командой «Восстановить…» в разделе «Тонкая настройка». Перезапуск завершит программы на всех вкладках.
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Удаляется только файл ограничений для {}. Другие учётные записи не затрагиваются. Сервер Rex пользователя {} вернётся к своим ограничениям при следующем запуске. Сервер не перезапускается.
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+Настройки открытых и временных файлов вступят в силу для каждой программы при следующем входе или запуске.
+
+Open sessions keep running.
+Открытые сеансы продолжат работу.
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+Со следующего входа или запуска программы будут использовать /var/tmp. В отличие от /tmp, содержимое /var/tmp сохраняется при перезагрузке компьютера.
+
+Programs use /tmp again, from their next sign-in or start.
+Со следующего входа или запуска программы снова будут использовать /tmp.
+
+Put back “{}”
+Восстановить «{}»
+
+Putting back “{}”
+Восстановление «{}»
+
+Removing {}
+Удаление «{}»
+
+Restart the login server
+Перезапустить сервер входа
+
+Restart the shared server
+Перезапустить общий сервер
+
+Restarting the login server
+Перезапуск сервера входа
+
+Restarting the shared server
+Перезапуск общего сервера
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Новые ограничения сервера Rex вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках.
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+Новые ограничения общего сервера Rex на узле {} вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках всех пользователей.
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Служба Rex изменилась. Olo заново создаст файл на основе новой службы, сохранив ваши ограничения. Изменение вступит в силу при следующем запуске общего сервера Rex на узле {}. Перезапуск завершит программы на всех вкладках всех пользователей. Когда будете готовы, перезапустите сервер в окне «Сервер».
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Служба Rex изменилась. Olo заново создаст ваш файл ограничений, сохранив значения. Изменится только ваш сервер Rex на этом узле. Другие учётные записи не затрагиваются. Перезапуск завершит программы на всех вкладках.
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Служба Rex изменилась. Olo заново создаст файл ограничений для {}, сохранив ваши значения. Изменится только сервер Rex пользователя {} на этом узле. Другие учётные записи не затрагиваются. Перезапуск завершит программы на всех вкладках.
+
+Starting the login server
+Запуск сервера входа
+
+Starting the shared server
+Запуск общего сервера
+
+Stopping the login server
+Остановка сервера входа
+
+Stopping the shared server
+Остановка общего сервера
+
+Take {} out of the rex group
+Исключить {} из группы rex
+
+Taking {} out of the rex group
+Исключение {} из группы rex
+
+The SSH server reads its settings again; open connections stay.
+Сервер SSH перечитает настройки. Открытые соединения сохранятся.
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+Новые значения сохранятся после перезагрузки. Вернуть прежние можно командой «Восстановить…» в разделе «Тонкая настройка».
+
+The shared server’s limit file ({}) stays as it is.
+Файл ограничений общего сервера ({}) останется без изменений.
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+В таблице показаны значения для следующего запуска. На работающем сервере пока действуют прежние ограничения.
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+При следующем входе {} получит доступ к общему серверу. Все терминалы на нём работают от имени учётной записи rex.
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+Новые ограничения вступят в силу при следующем запуске общего сервера Rex на узле {}. Перезапуск завершит программы на всех вкладках всех пользователей. Когда будете готовы, перезапустите сервер в окне «Сервер». Вернуть прежние ограничения можно командой «Восстановить…» в разделе «Тонкая настройка».
+
+Updating Rex
+Обновление Rex
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Новые ограничения вашего сервера Rex вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках.
+
+Your own Rex server keeps its limits.
+Ваш личный сервер Rex сохраняет свои ограничения.
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+При следующем входе {} потеряет доступ к общему серверу. Открытые сеансы продолжат работу до их завершения.
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Новые ограничения сервера Rex пользователя {} вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках.
+
+{}’s own Rex server keeps its limits.
+Личный сервер Rex пользователя {} сохраняет свои ограничения.
+
+“{}” is removed from “accounts” and “defaults”.
+Запись «{}» будет удалена из «accounts» и «defaults».

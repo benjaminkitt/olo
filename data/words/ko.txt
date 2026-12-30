@@ -1504,6 +1504,12 @@ Also for subagents watched by a minder
 Also from the Deskbar: click the cup.
 Deskbar의 컵을 클릭해도 됩니다.
 
+Also give Brush to the {} accounts already on {}
+기존 계정 {}개에도 Brush 적용 ({} 호스트)
+
+Also give Brush to {}, the account already on {}
+{} 계정에도 Brush 적용 ({}의 기존 계정)
+
 Also here: {}
 여기 함께: {}
 
@@ -2260,6 +2266,9 @@ Asking the host…
 Asking whether {} can use sudo
 {}이(가) sudo를 쓸 수 있는지 확인 중
 
+Asking {} about its backup service…
+{}의 백업 서비스 확인 중…
+
 Asking {} for its mail settings…
 {}에 메일 설정을 묻는 중…
 
@@ -2691,6 +2700,12 @@ other: 비밀번호 및 로그인 정보 {n}개
 
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
 other: 설정을 백업한 후 파일 {n}개가 생성되었습니다. 이전 백업으로는 이 파일의 이전 내용을 복원할 수 없습니다.
+
+Backup Service Stopped
+백업 서비스 중지됨
+
+Backup Service Update Required
+백업 서비스 업데이트 필요
 
 Backup didn’t finish
 백업을 마치지 못함
@@ -3220,6 +3235,9 @@ Can’t move {} to {}
 Can’t reach {}
 {}에 연결할 수 없음
 
+Can’t run
+실행할 수 없음
+
 Can’t sign in
 로그인할 수 없음
 
@@ -3492,6 +3510,9 @@ Choose All
 
 Choose Another Folder…
 다른 폴더 선택…
+
+Choose Another Host…
+다른 호스트 선택…
 
 Choose Conversation…
 대화 선택…
@@ -4230,6 +4251,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 파일을 보려면 이 호스트에 연결하세요.
+
+Connect to {} to see how it is set.
+{}에 연결하여 설정을 확인하세요.
+
+Connect to {} to set up or manage its backups.
+{}에 연결하여 백업을 설정하거나 관리하세요.
 
 Connect when Olo Rex Client starts
 Olo Rex Client 시작 시 연결
@@ -5562,6 +5589,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 직접 로그인
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+직접 백업하려면 SSH로 연결해야 합니다. Olo는 다른 방법으로 {}에 연결합니다.
 
 Direct host sign-in ({})
 호스트에 직접 로그인({})
@@ -8335,6 +8365,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 터치패드에 아무것도 표시되지 않으면 소매가 닿지 않은 것입니다. 스페이스 바를 눌러 건너뛰세요.
 
+If the machine loses power, up to a minute of what was just written can be lost.
+전원이 끊기면 최대 1분 전에 쓴 데이터까지 손실될 수 있습니다.
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 기다리면 화면이 멈춘 뒤 에이전트 화면이 자동으로 업데이트됩니다.
 
@@ -8769,6 +8802,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Olo 호스트 도우미를 ~/.local/share/olo/rex-link에 {} 계정으로 설치합니다(SHA-256 검증).
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+새 계정에 bash와 호환되는 빠른 로그인 셸을 설치합니다.
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 systemd 서비스(KillMode=process, SIGURG 핫 업그레이드)를 설치해 시작하고, 데몬이 응답할 때까지 기다립니다.
@@ -9808,6 +9844,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 Don’t Update
 업데이트 안 함
 
+Update once the running screens below are stopped.
+업데이트하기 전에 아래에서 실행 중인 화면을 중지하세요.
+
+Update once they are stopped.
+중지한 뒤 업데이트하세요.
+
 Update the Rest
 나머지 업데이트
 
@@ -10216,6 +10258,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 다른 앱의 암호를 보관하며 로그인할 때 잠금이 해제됩니다.
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+/tmp가 메모리에 있을 때 프로그램의 임시 파일을 디스크에 저장합니다.
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 대량의 동기 쓰기나 discard가 NVMe 드라이브에 몰릴 때도 읽기 지연 시간을 일정 수준 이내로 유지합니다. Linux 기본값인 "none"은 백그라운드 라이트백만 조절합니다(queue/scheduler).
 
@@ -10600,6 +10645,9 @@ other: {}이(가) 답장 {n}개를 보냄
 {}, can’t be changed
 {}, 변경할 수 없음
 
+{}, {} after Rex restarts
+{}, Rex를 다시 시작하면 {}
+
 {}: keyboards there use {} too.
 {}의 키보드도 {} 배열을 사용합니다.
 
@@ -10629,6 +10677,9 @@ Olo는 영어 (미국) 배열로 설정되어 있습니다.
 
 Keep English (US)
 영어 (미국) 유지
+
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+{}의 백업 서비스는 이전 Olo 버전에서 설치되었습니다. 여기서 백업을 관리하려면 업데이트하세요. 기존 설정과 백업은 그대로 유지됩니다.
 
 {}’s replies show here.
 {}의 답장이 여기에 표시됩니다.
@@ -10789,11 +10840,17 @@ Let {} run containers
 Let {} use Token Manager?
 {}이(가) Token Manager를 사용하도록 할까요?
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+탭, 패널, 세션의 한도를 늘립니다. Rex의 기본 한도는 탭 64개입니다.
+
 Lets a build’s many small writes reach the disk together.
 빌드의 수많은 작은 쓰기 작업을 묶어서 디스크에 기록합니다.
 
 Lets agents there use your accounts, even with this computer off.
 이 컴퓨터가 꺼져 있어도 호스트의 에이전트가 내 계정을 사용할 수 있습니다.
+
+Lets builds and agents open many files and start many tasks at once.
+빌드와 에이전트가 여러 파일을 열고 많은 작업을 동시에 시작할 수 있습니다.
 
 Lets coding agents title their Terminal tab.
 코딩 에이전트가 Terminal 탭 제목을 설정할 수 있게 합니다.
@@ -12874,6 +12931,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 아니요. 성능이 나아지지 않아({}) 이전 가중치를 유지합니다
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+서버를 다시 시작할 때까지 누구도 이 서버를 통해 로그인할 수 없습니다. 열린 세션은 계속 실행됩니다.
+
 Nobody holds it.
 보유한 항목이 없습니다.
 
@@ -13134,6 +13194,12 @@ Not pasted: it’s more than a terminal takes at once ({}).
 
 Not raised: no sudo here
 올리지 않음: 여기에는 sudo가 없음
+
+Not reached over SSH
+SSH로 연결되지 않음
+
+Not read
+아직 읽지 않음
 
 Not recognised. Try again
 인식하지 못했습니다. 다시 시도하세요
@@ -13689,6 +13755,9 @@ Olo Rex Client와 환경설정의 버전이 다릅니다. 둘 다 종료한 다�
 
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client와 환경설정의 버전이 다릅니다. 둘 다 다시 여세요
+
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client는 SSH를 통해 root 권한으로 설정을 변경합니다. Olo는 다른 방법으로 {}에 연결합니다.
 
 Olo Rex Client changes {} as {}:
 Olo Rex Client가 {1} 권한으로 {0}을(를) 변경합니다:
@@ -15607,6 +15676,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 열린 파일 및 파일 감시 한도 올리기
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+파일 감시 도구와 대규모 프로그램이 도달하는 커널 한도를 높입니다.
+
 Ran for
 실행 시간
 
@@ -15642,6 +15714,9 @@ Read
 
 Read Quota Now
 지금 사용 한도 읽기
+
+Read Settings
+설정 읽기
 
 Read and set the clipboard
 클립보드 읽기 및 쓰기
@@ -15684,6 +15759,9 @@ Reading Project…
 
 Reading Your Password Store
 암호 저장소를 읽는 중
+
+Reading backup settings from {}…
+{}에서 백업 설정 읽는 중…
 
 Reading battery…
 배터리 정보 읽는 중…
@@ -16426,6 +16504,12 @@ Restart, Asking First
 Restarted Codex service (pid {}).
 Codex 서비스를 재시작했습니다(pid {}).
 
+Restarting ends every tab’s program. To restart:
+모든 탭의 프로그램이 종료됩니다. 다음 명령으로 다시 시작하세요
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+다시 시작하면 모든 사용자의 탭에서 프로그램이 종료됩니다. 다시 시작하려면 {}을 여세요.
+
 Restarting or stopping it ends every session.
 재시작하거나 중지하면 모든 세션이 종료됩니다.
 
@@ -16573,6 +16657,9 @@ Rex and Olo there:
 Rex isn’t installed
 Rex가 설치되지 않음
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex가 root 권한으로 {}의 설정을 읽습니다. 작업을 선택하기 전에는 아무것도 변경하지 않습니다.
+
 Rex server
 Rex 서버
 
@@ -16584,6 +16671,9 @@ Rex 설치 프로그램이 Rex를 ~/.local/bin에 설치합니다.
 
 Rex’s own server. It can’t be disconnected or removed.
 Rex 자체 서버입니다. 연결을 끊거나 제거할 수 없습니다.
+
+Rex’s service changed after these limits were set. Apply them again.
+이 한도를 설정한 후 Rex 서비스가 변경되었습니다. 한도를 다시 적용하세요.
 
 Rich Text (RTF)…
 서식 있는 텍스트 (RTF)…
@@ -17370,6 +17460,9 @@ Server
 
 Server delivers at
 서버 전송 속도
+
+Server window
+서버 창
 
 Server:
 서버:
@@ -18787,6 +18880,9 @@ Stopped part way, {}
 Stopped the screen {}.
 화면 {}을(를) 중지했습니다.
 
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex, 에이전트, 서비스, 타이머 및 crontab도 중지됩니다. SSH 연결은 유지됩니다.
+
 Stopped {n} screens.
 other: 화면 {n}개를 중지했습니다.
 
@@ -19593,6 +19689,9 @@ The backup goes on by itself once it’s back, from where it got to.
 
 The backup is damaged.
 백업이 손상되었습니다.
+
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+{}에서 백업 서비스가 실행되고 있지 않습니다. 예약된 백업을 재개하고 여기에서 설정을 관리하려면 서비스를 시작하세요.
 
 The backup {} didn’t finish: {}
 백업 {} 미완료: {}
@@ -20622,6 +20721,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 이 디스플레이는 지원 모드를 알려 주지 않습니다.
+
+This ends every session on the shared server, and every program running in them.
+공유 서버의 모든 세션과 해당 세션에서 실행 중인 모든 프로그램이 종료됩니다.
 
 This event
 이 일정
@@ -22150,6 +22252,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 에이전트 화면을 지금 업데이트할까요?
 
+Update All
+모두 업데이트
+
 Update Interval
 갱신 간격
 
@@ -22276,6 +22381,9 @@ Update available
 Update every:
 갱신 간격:
 
+Update failed
+업데이트 실패
+
 Update failed: {} ({})
 업데이트 실패: {} ({})
 
@@ -22335,6 +22443,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 업데이트를 다운로드한 뒤 컴퓨터를 재시작하면 설치합니다.
+
+Updates automatically next time you connect.
+다음에 연결할 때 자동으로 업데이트됩니다.
 
 Update…
 업데이트…
@@ -22737,6 +22848,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 {}을 Google Drive({})에서 연결 해제할까요? 백업이 중지되고 {}에서 로그인 정보가 삭제됩니다. Drive의 백업은 그대로 유지됩니다. 백업을 계속하거나 복원하려면 다시 연결하세요.
+
+Backup service is installed on {}.
+{}에 백업 서비스가 설치되어 있습니다.
 
 Backup service isn’t running
 백업 서비스가 실행되고 있지 않습니다
@@ -24247,6 +24361,9 @@ cancelled by {} before it started
 cannot connect to {}: {}
 {}에 연결할 수 없음: {}
 
+can’t apply here
+여기에서는 적용할 수 없음
+
 can’t be offered to SSH: {}
 SSH에 제공할 수 없음: {}
 
@@ -24406,6 +24523,9 @@ every hour
 every {n} minutes
 other: {n}분마다
 
+excluding
+제외
+
 exit code {}
 종료 코드 {}
 
@@ -24528,6 +24648,9 @@ in {}
 
 install {n} packages
 other: 패키지 {n}개 설치
+
+installed, not what new accounts are given
+설치되었지만 새 계정의 기본값은 아님
 
 installing
 설치 중
@@ -24811,6 +24934,9 @@ medium
 minimum and maximum both {}%
 최소·최대 모두 {}%
 
+mirrored
+미러링
+
 misses, the last 24 hours
 지난 24시간의 캐시 미스
 
@@ -24853,8 +24979,23 @@ no display ports
 no limit
 제한 없음
 
+no limit on blocks
+블록 수 제한 없음
+
+no limit on panes
+패널 수 제한 없음
+
+no limit on sessions
+세션 수 제한 없음
+
+no limit on tabs
+탭 수 제한 없음
+
 no limit to its space
 공간 제한 없음
+
+no longer applied
+더 이상 적용되지 않음
 
 no network: it goes on once there’s one
 네트워크 없음: 연결되면 재개
@@ -24966,6 +25107,12 @@ of {} · {} swap used
 
 offline: sent when back
 오프라인: 연결되면 전송
+
+older build in use
+이전 버전 사용 중
+
+older build on host
+호스트에 이전 버전 설치됨
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada와 /home/olo-agent-armada를 요청대로 보관함
@@ -25182,6 +25329,9 @@ process {}
 
 pull request #{} {}{}
 풀 리퀘스트 #{} {}{}
+
+put back
+복원됨
 
 putting it in place
 설치 적용 중
@@ -25582,6 +25732,12 @@ tidying
 timed out connecting to SSH at {}:{}
 {}:{}의 SSH에 연결하는 중 시간 초과됨
 
+to push from here.
+옵션으로 여기에서 보냅니다.
+
+to sync edits both ways, or
+옵션으로 양방향 동기화하거나
+
 today
 오늘
 
@@ -25626,6 +25782,9 @@ too large; not read
 
 took {} ms
 {}밀리초 소요
+
+top level only
+최상위만
 
 turned off
 꺼짐
@@ -25891,6 +26050,9 @@ other: 저장된 초기화 {n}회
 {n} blocked
 other: 막힘 {n}개
 
+{n} blocks
+other: 블록 {n}개
+
 {n} can’t sign in
 other: 로그인할 수 없음 {n}개
 
@@ -25902,6 +26064,9 @@ other: {n}개 복제됨
 
 {n} coming up
 other: 예정 {n}건
+
+{n} conflict copies
+other: 충돌 사본 {n}개
 
 {n} conversations
 other: 대화 {n}개
@@ -26512,6 +26677,9 @@ other: {n}개 작업 중
 {} bytes
 {}바이트
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} 계정은 더 이상 로그인 서버를 통해 로그인할 수 없습니다. 열려 있는 세션은 종료할 때까지 유지됩니다.
+
 {} can use passwordless sudo on this computer.
 {}은(는) 이 컴퓨터에서 암호 없는 sudo를 쓸 수 있습니다.
 
@@ -26652,6 +26820,9 @@ other: {n}개 작업 중
 
 {} didn’t download: {}
 {} 다운로드 실패: {}
+
+{} didn’t say how it is set.
+{}에서 설정 정보를 보내지 않았습니다.
 
 {} didn’t say how its limits stand.
 {}이(가) 한도 상태를 응답하지 않았습니다.
@@ -43668,3 +43839,179 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwords에 제공할 SSH 키가 없습니다
+Adding {} to the rex group
+{} 계정을 rex 그룹에 추가하는 중
+
+Allowing {} to sign in
+{} 계정의 로그인 허용 중
+
+Apply the suggested settings
+권장 설정 적용
+
+Apply “{}”
+‘{}’ 적용
+
+Applying the suggested settings
+권장 설정 적용 중
+
+Applying “{}”
+‘{}’ 적용 중
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo는 GitHub 프로젝트에서 Brush를 다운로드하고 알려진 빌드와 대조한 다음 테스트를 마치고 계정에 지정합니다.
+
+Brush is then taken off.
+그다음 Brush를 제거합니다.
+
+Brush stays installed: {} still use it.
+{} 계정이 아직 Brush를 사용하므로 설치 상태를 유지합니다.
+
+Brush stays installed: {} still uses it.
+{} 계정이 아직 Brush를 사용하므로 설치 상태를 유지합니다.
+
+Connections already open aren’t touched.
+기존 연결은 유지됩니다.
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+다시 시작해도 설정이 모두 유지됩니다. 세부 설정에서 ‘되돌리기…’를 선택하면 이전 설정을 복원할 수 있습니다. 이미 더 높은 값은 낮추지 않습니다.
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+세부 설정에서 ‘되돌리기…’를 선택하면 새 계정의 셸과 Rex가 변경한 각 계정의 셸이 원래대로 돌아갑니다.
+
+It starts now, and whenever the machine starts.
+지금 서버를 시작하고 이후에도 컴퓨터를 켤 때마다 시작합니다.
+
+It stays stopped, even when the machine restarts, until you start it here.
+여기서 서버를 시작할 때까지 컴퓨터를 다시 시작해도 서버는 중지된 상태로 유지됩니다.
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+새 계정의 셸과 Rex가 변경한 각 계정의 셸이 원래대로 돌아갑니다.
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo 파일을 제거합니다. Rex 서버는 다음에 시작할 때 원래 한도를 사용합니다. 지금은 다시 시작하지 않습니다.
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo 파일을 제거합니다. 공유 Rex 서버는 다음에 시작할 때 원래 한도를 사용합니다. 지금은 다시 시작하지 않습니다.
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo 파일을 제거하고 호스트의 원래 설정을 복원합니다.
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo 파일을 제거하고 호스트의 원래 설정을 복원합니다.
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+이 호스트에서 내 Rex 서버만 변경되며 다른 계정은 그대로 유지됩니다. 새 한도는 다음에 시작할 때 적용됩니다. 세부 설정의 ‘되돌리기…’로 이전 한도를 복원할 수 있습니다. 다시 시작하면 모든 탭의 프로그램이 종료됩니다.
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+내 한도 파일만 제거하며 다른 계정은 그대로 유지됩니다. 내 Rex 서버는 다음에 시작할 때 원래 한도를 사용합니다. 실행 중인 서버를 다시 시작하지 않습니다.
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+이 호스트에서 {} 계정의 Rex 서버만 변경되며 다른 계정은 그대로 유지됩니다. 새 한도는 다음에 시작할 때 적용됩니다. 세부 설정의 ‘되돌리기…’로 이전 한도를 복원할 수 있습니다. 다시 시작하면 모든 탭의 프로그램이 종료됩니다.
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+{} 계정의 한도 파일만 제거하며 다른 계정은 그대로 유지됩니다. {} 계정의 Rex 서버는 다음에 시작할 때 원래 한도를 사용합니다. 실행 중인 서버를 다시 시작하지 않습니다.
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+열린 파일과 임시 파일 설정은 각 프로그램이 다음에 로그인하거나 시작할 때 적용됩니다.
+
+Open sessions keep running.
+열려 있는 세션은 계속 실행됩니다.
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+각 프로그램이 다음에 로그인하거나 시작할 때 /var/tmp를 사용합니다. 컴퓨터를 다시 시작하면 /tmp는 비워지지만 /var/tmp는 그대로 유지됩니다.
+
+Programs use /tmp again, from their next sign-in or start.
+각 프로그램이 다음에 로그인하거나 시작할 때 다시 /tmp를 사용합니다.
+
+Put back “{}”
+‘{}’ 되돌리기
+
+Putting back “{}”
+‘{}’ 되돌리는 중
+
+Removing {}
+‘{}’ 제거 중
+
+Restart the login server
+로그인 서버 다시 시작
+
+Restart the shared server
+공유 서버 다시 시작
+
+Restarting the login server
+로그인 서버 다시 시작 중
+
+Restarting the shared server
+공유 서버 다시 시작 중
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Rex 서버를 다음에 시작할 때 새 한도가 적용됩니다. 다시 시작하면 모든 탭의 프로그램이 종료되므로 Olo가 자동으로 다시 시작하지 않습니다.
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+{}의 공유 Rex 서버를 다음에 시작할 때 새 한도가 적용됩니다. 다시 시작하면 모든 사용자의 모든 탭에서 프로그램이 종료되므로 Olo가 자동으로 다시 시작하지 않습니다.
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Rex 서비스가 변경되었습니다. Olo가 현재 한도를 유지하면서 새 서비스에 맞춰 한도 파일을 다시 작성합니다. 변경 사항은 {}의 공유 Rex 서버를 다음에 시작할 때 적용됩니다. 다시 시작하면 모든 사용자의 모든 탭에서 프로그램이 종료됩니다. 준비가 되면 서버 창에서 직접 다시 시작하세요.
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex 서비스가 변경되었습니다. Olo가 현재 한도를 유지하면서 내 한도 파일을 다시 작성합니다. 이 호스트에서 내 Rex 서버만 변경되며 다른 계정은 그대로 유지됩니다. 다시 시작하면 모든 탭의 프로그램이 종료됩니다.
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex 서비스가 변경되었습니다. Olo가 현재 한도를 유지하면서 {} 계정의 한도 파일을 다시 작성합니다. 이 호스트에서 {} 계정의 Rex 서버만 변경되며 다른 계정은 그대로 유지됩니다. 다시 시작하면 모든 탭의 프로그램이 종료됩니다.
+
+Starting the login server
+로그인 서버 시작 중
+
+Starting the shared server
+공유 서버 시작 중
+
+Stopping the login server
+로그인 서버 중지 중
+
+Stopping the shared server
+공유 서버 중지 중
+
+Take {} out of the rex group
+rex 그룹에서 {} 계정 제거
+
+Taking {} out of the rex group
+rex 그룹에서 {} 계정을 제거하는 중
+
+The SSH server reads its settings again; open connections stay.
+SSH 서버가 설정을 다시 읽습니다. 기존 연결은 유지됩니다.
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+다시 시작해도 새 값이 유지됩니다. 세부 설정에서 ‘되돌리기…’를 선택하면 이전 값을 복원할 수 있습니다.
+
+The shared server’s limit file ({}) stays as it is.
+공유 서버의 한도 파일({})은 그대로 유지됩니다.
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+표에는 다음 시작 시 사용할 값이 표시됩니다. 실행 중인 서버는 아직 이전 한도를 사용합니다.
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+다음 로그인부터 {} 계정으로 공유 서버를 사용할 수 있습니다. 서버의 모든 터미널은 rex 계정으로 실행됩니다.
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+새 한도는 {}의 공유 Rex 서버를 다음에 시작할 때 적용됩니다. 다시 시작하면 모든 사용자의 모든 탭에서 프로그램이 종료됩니다. 준비가 되면 서버 창에서 직접 다시 시작하세요. 세부 설정의 ‘되돌리기…’로 이전 한도를 복원할 수 있습니다.
+
+Updating Rex
+Rex 업데이트 중
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+내 Rex 서버를 다음에 시작할 때 새 한도가 적용됩니다. 다시 시작하면 모든 탭의 프로그램이 종료되므로 Olo가 자동으로 다시 시작하지 않습니다.
+
+Your own Rex server keeps its limits.
+내 개인 Rex 서버는 기존 한도를 유지합니다.
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+다음 로그인부터 {} 계정으로 공유 서버를 사용할 수 없습니다. 열려 있는 세션은 종료할 때까지 계속 실행됩니다.
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+{} 계정의 Rex 서버를 다음에 시작할 때 새 한도가 적용됩니다. 다시 시작하면 모든 탭의 프로그램이 종료되므로 Olo가 자동으로 다시 시작하지 않습니다.
+
+{}’s own Rex server keeps its limits.
+{} 계정의 개인 Rex 서버는 기존 한도를 유지합니다.
+
+“{}” is removed from “accounts” and “defaults”.
+‘accounts’와 ‘defaults’에서 ‘{}’ 항목을 제거합니다.

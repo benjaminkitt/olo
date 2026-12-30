@@ -1511,6 +1511,12 @@ Ook voor subagenten onder toezicht van een minder
 Also from the Deskbar: click the cup.
 Ook via de Deskbar: klik op het kopje.
 
+Also give Brush to the {} accounts already on {}
+Brush ook instellen voor de {} bestaande accounts op {}
+
+Also give Brush to {}, the account already on {}
+Brush ook instellen voor het bestaande account {} op {}
+
 Also here: {}
 Ook hier: {}
 
@@ -2269,6 +2275,9 @@ De host wordt gevraagd…
 Asking whether {} can use sudo
 Nagaan of {} sudo kan gebruiken
 
+Asking {} about its backup service…
+Back-updienst van {} opvragen…
+
 Asking {} for its mail settings…
 {} vragen om zijn mailinstellingen…
 
@@ -2707,6 +2716,12 @@ other: {n} wachtwoorden en aanmeldingen
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
 one: Na het opslaan van de instellingen is {n} bestand aangemaakt. De eerdere reservekopie kan de vorige inhoud ervan niet herstellen.
 other: Na het opslaan van de instellingen zijn {n} bestanden aangemaakt. De eerdere reservekopie kan de vorige inhoud ervan niet herstellen.
+
+Backup Service Stopped
+Back-updienst gestopt
+
+Backup Service Update Required
+Update van de back-updienst vereist
 
 Backup didn’t finish
 Back-up onvolledig
@@ -3239,6 +3254,9 @@ Kan {} niet naar {} verplaatsen
 Can’t reach {}
 Kan {} niet bereiken
 
+Can’t run
+Kan niet starten
+
 Can’t sign in
 Kan niet inloggen
 
@@ -3511,6 +3529,9 @@ Alles kiezen
 
 Choose Another Folder…
 Andere map kiezen…
+
+Choose Another Host…
+Andere host kiezen…
 
 Choose Conversation…
 Gesprek kiezen…
@@ -4254,6 +4275,12 @@ Maak verbinding met een host voordat je je bij een provider aanmeldt.
 
 Connect to this host to see its files.
 Maak verbinding met deze host om de bestanden te zien.
+
+Connect to {} to see how it is set.
+Maak verbinding met {} om de instellingen te bekijken.
+
+Connect to {} to set up or manage its backups.
+Maak verbinding met {} om de back-ups in te stellen of te beheren.
 
 Connect when Olo Rex Client starts
 Verbinden wanneer Olo Rex Client start
@@ -5597,6 +5624,9 @@ De host kon het aanmeldbestand van {} niet controleren. Meld u opnieuw aan.
 
 Direct sign-in
 Directe aanmelding
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+Directe back-ups vereisen SSH. Olo bereikt {} op een andere manier.
 
 Direct host sign-in ({})
 Directe aanmelding op de host ({})
@@ -8385,6 +8415,9 @@ Komen de nummers overeen, bevestig dan hier en op de telefoon.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Registreert het touchpad niets, dan raakt uw mouw het niet. Druk op de spatiebalk om dit over te slaan.
 
+If the machine loses power, up to a minute of what was just written can be lost.
+Bij stroomuitval kunnen gegevens verloren gaan die in de laatste minuut zijn geschreven.
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 Als je wacht, wordt Agentschermen automatisch bijgewerkt zodra de schermen zijn gestopt.
 
@@ -8824,6 +8857,9 @@ Installeert Olo’s hosthulpprogramma voor {} in ~/.local/share/olo/rex-link als
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Installeert Olo’s hosthulpprogramma in ~/.local/share/olo/rex-link als {} (gecontroleerd met SHA-256).
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+Installeert voor nieuwe accounts een snelle aanmeldshell die werkt met bash.
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 Installeert de systemd-dienst (KillMode=process, hot-upgrade via SIGURG), start hem en wacht tot de daemon antwoordt.
@@ -9881,6 +9917,12 @@ Deze pakketten hebben iets nodig dat niet te vinden is: {}. De rest kan zonder z
 Don’t Update
 Niet bijwerken
 
+Update once the running screens below are stopped.
+Stop de actieve schermen hieronder voordat u de update uitvoert.
+
+Update once they are stopped.
+Voer de update uit nadat ze zijn gestopt.
+
 Update the Rest
 De rest bijwerken
 
@@ -10291,6 +10333,9 @@ Voorkomt dat achtergrondwerk vertraagt wat u gebruikt.
 Keeps other apps’ passwords, unlocked as you log in.
 Bewaart wachtwoorden van andere apps en wordt bij het aanmelden ontgrendeld.
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+Bewaart tijdelijke bestanden op schijf als /tmp in het geheugen staat.
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 Houdt de leeslatentie begrensd als zware synchrone schrijfacties of discards een NVMe-schijf overspoelen, terwijl de Linux-standaard ‘none’ alleen terugschrijven op de achtergrond afremt (queue/scheduler).
 
@@ -10678,6 +10723,9 @@ other: {} heeft {n} antwoorden gestuurd
 {}, can’t be changed
 {}, niet te wijzigen
 
+{}, {} after Rex restarts
+{}, {} na herstart van Rex
+
 {}: keyboards there use {} too.
 {}: toetsenborden daar gebruiken ook {}.
 
@@ -10707,6 +10755,9 @@ Olo is ingesteld op Engels (VS).
 
 Keep English (US)
 Engels (VS) behouden
+
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+De back-updienst van {} komt uit een oudere versie van Olo. Werk de dienst bij om hier back-ups te beheren. Alle instellingen en back-ups blijven behouden.
 
 {}’s replies show here.
 Antwoorden van {} verschijnen hier.
@@ -10867,11 +10918,17 @@ Let {} run containers
 Let {} use Token Manager?
 {} de Token Manager laten gebruiken?
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+Staat meer tabbladen, panelen en sessies toe. Rex staat standaard 64 tabbladen toe.
+
 Lets a build’s many small writes reach the disk together.
 Bundelt veel kleine schrijfbewerkingen van builds richting de schijf.
 
 Lets agents there use your accounts, even with this computer off.
 Laat agents daar uw accounts gebruiken, ook als deze computer uit staat.
+
+Lets builds and agents open many files and start many tasks at once.
+Laat builds en agents veel bestanden openen en veel taken tegelijk starten.
 
 Lets coding agents title their Terminal tab.
 Laat programmeeragents hun Terminal-tabblad een titel geven.
@@ -12958,6 +13015,9 @@ Nee, afsluiten
 No: it did no better ({}), so the weights before stay
 Geen verbetering ({}). De oude gewichten blijven in gebruik
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+Niemand kan zich via deze server aanmelden tot de server opnieuw is gestart. Open sessies blijven actief.
+
 Nobody holds it.
 Niemand houdt hem vast.
 
@@ -13218,6 +13278,12 @@ Niet geplakt: het is meer dan een terminal in één keer aanneemt ({}).
 
 Not raised: no sudo here
 Niet verhoogd: hier geen sudo
+
+Not reached over SSH
+Geen SSH-verbinding
+
+Not read
+Nog niet gelezen
 
 Not recognised. Try again
 Niet herkend. Probeer het opnieuw
@@ -13773,6 +13839,9 @@ Olo Rex Client en Voorkeuren zijn van verschillende versies. Sluit beide af en o
 
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client en Voorkeuren zijn van verschillende versies: open beide opnieuw
+
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client wijzigt instellingen als root via SSH. Olo bereikt {} op een andere manier.
 
 Olo Rex Client changes {} as {}:
 Olo Rex Client wijzigt {} als {}:
@@ -15693,6 +15762,9 @@ Zachte limiet tot harde limiet verhogen
 Raise the limits on open files and file watches
 Limieten voor geopende bestanden en bestandsbewakingen verhogen
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+Verhoogt de kernellimieten waar bestandsbewakers en grote programma’s tegenaan lopen.
+
 Ran for
 Draaide gedurende
 
@@ -15729,6 +15801,9 @@ Gelezen
 
 Read Quota Now
 Quota nu opvragen
+
+Read Settings
+Instellingen lezen
 
 Read and set the clipboard
 Klembord lezen en aanpassen
@@ -15771,6 +15846,9 @@ Project wordt gelezen…
 
 Reading Your Password Store
 Uw wachtwoordopslag wordt gelezen
+
+Reading backup settings from {}…
+Back-upinstellingen van {} lezen…
 
 Reading battery…
 Accu uitlezen…
@@ -16514,6 +16592,12 @@ Herstarten na bevestiging
 Restarted Codex service (pid {}).
 Codex-dienst herstart (pid {}).
 
+Restarting ends every tab’s program. To restart:
+Een herstart stopt alle programma’s in de tabbladen. Gebruik
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+Een herstart stopt de programma’s in alle tabbladen. Open het {} om opnieuw te starten.
+
 Restarting or stopping it ends every session.
 Herstarten of stoppen beëindigt elke sessie.
 
@@ -16661,6 +16745,9 @@ Rex en Olo daar:
 Rex isn’t installed
 Rex is niet geïnstalleerd
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex leest de instellingen van {} als root. Er verandert niets tot u een actie kiest.
+
 Rex server
 Rex-server
 
@@ -16672,6 +16759,9 @@ Het installatieprogramma van Rex zet Rex in ~/.local/bin.
 
 Rex’s own server. It can’t be disconnected or removed.
 De eigen server van Rex. Deze kan niet worden losgekoppeld of verwijderd.
+
+Rex’s service changed after these limits were set. Apply them again.
+De Rex-service is veranderd sinds u deze limieten hebt ingesteld. Pas ze opnieuw toe.
 
 Rich Text (RTF)…
 Opgemaakte tekst (RTF)…
@@ -17463,6 +17553,9 @@ Server
 
 Server delivers at
 Afleversnelheid van de server
+
+Server window
+servervenster
 
 Server:
 Server:
@@ -18884,6 +18977,9 @@ Voortijdig gestopt, {}
 Stopped the screen {}.
 Scherm {} gestopt.
 
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex, agents, services, timers en crontab stoppen ook. SSH blijft actief.
+
 Stopped {n} screens.
 one: {n} scherm gestopt.
 other: {n} schermen gestopt.
@@ -19695,6 +19791,9 @@ De back-up gaat automatisch verder waar deze gebleven was zodra de bestemming we
 
 The backup is damaged.
 De back-up is beschadigd.
+
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+De back-updienst van {} draait niet. Start de dienst om geplande back-ups te hervatten en hier instellingen te beheren.
 
 The backup {} didn’t finish: {}
 Back-up {} is niet voltooid: {}
@@ -20725,6 +20824,9 @@ Dit gesprek hoort bij {}. {} kan het niet hervatten.
 
 This display reports no modes.
 Dit scherm meldt geen beschikbare weergavemodi.
+
+This ends every session on the shared server, and every program running in them.
+Alle sessies op de gedeelde server en alle programma’s in die sessies worden beëindigd.
 
 This event
 Deze afspraak
@@ -22265,6 +22367,9 @@ Agentschermen bijwerken (→ {})
 Update Agent Screens now?
 Agentschermen nu bijwerken?
 
+Update All
+Alles bijwerken
+
 Update Interval
 Update-interval
 
@@ -22391,6 +22496,9 @@ Update beschikbaar
 Update every:
 Bijwerken om de:
 
+Update failed
+Update mislukt
+
 Update failed: {} ({})
 Bijwerken mislukt: {} ({})
 
@@ -22450,6 +22558,9 @@ Werkt Token Manager op deze host bij naar {} als {} met directe overdracht zodat
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 De updates zijn gedownload en worden geïnstalleerd zodra u de computer herstart.
+
+Updates automatically next time you connect.
+Wordt bij de volgende verbinding automatisch bijgewerkt.
 
 Update…
 Bijwerken…
@@ -22852,6 +22963,9 @@ De back-ups worden versleuteld voordat ze {} verlaten. Met ‘DiskBackup Key’ 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 {} loskoppelen van Google Drive ({})? De back-ups stoppen en de aanmelding wordt verwijderd van {}. De back-ups in Drive blijven bewaard. Maak opnieuw verbinding om door te gaan of te herstellen.
+
+Backup service is installed on {}.
+De back-updienst is geïnstalleerd op {}.
 
 Backup service isn’t running
 De back-updienst is niet actief
@@ -24368,6 +24482,9 @@ geannuleerd door {} voordat hij startte
 cannot connect to {}: {}
 kan geen verbinding maken met {}: {}
 
+can’t apply here
+hier niet toepasbaar
+
 can’t be offered to SSH: {}
 kan niet aan SSH worden aangeboden: {}
 
@@ -24529,6 +24646,9 @@ every {n} minutes
 one: elke {n} minuut
 other: elke {n} minuten
 
+excluding
+behalve
+
 exit code {}
 afsluitcode {}
 
@@ -24654,6 +24774,9 @@ in ‘{}’
 install {n} packages
 one: {n} pakket installeren
 other: {n} pakketten installeren
+
+installed, not what new accounts are given
+geïnstalleerd, geen standaard voor nieuwe accounts
 
 installing
 installeren
@@ -24937,6 +25060,9 @@ gemiddeld
 minimum and maximum both {}%
 minimum en maximum beide {}%
 
+mirrored
+gespiegeld
+
 misses, the last 24 hours
 cachemissers in de afgelopen 24 uur
 
@@ -24979,8 +25105,23 @@ geen beeldschermpoorten
 no limit
 geen limiet
 
+no limit on blocks
+onbeperkt aantal blokken
+
+no limit on panes
+onbeperkt aantal panelen
+
+no limit on sessions
+onbeperkt aantal sessies
+
+no limit on tabs
+onbeperkt aantal tabbladen
+
 no limit to its space
 geen opslaglimiet
+
+no longer applied
+niet meer toegepast
 
 no network: it goes on once there’s one
 geen netwerk: gaat verder zodra de verbinding terug is
@@ -25093,6 +25234,12 @@ van {} · {} wisselgeheugen gebruikt
 
 offline: sent when back
 offline: wordt verzonden zodra de verbinding terug is
+
+older build in use
+oudere versie in gebruik
+
+older build on host
+oudere versie op de host
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada en /home/olo-agent-armada op verzoek bewaard
@@ -25314,6 +25461,9 @@ proces {}
 
 pull request #{} {}{}
 pull request #{} {}{}
+
+put back
+hersteld
 
 putting it in place
 op zijn plaats zetten
@@ -25720,6 +25870,12 @@ opruimen
 timed out connecting to SSH at {}:{}
 time-out bij verbinden met SSH op {}:{}
 
+to push from here.
+om vanaf hier te verzenden.
+
+to sync edits both ways, or
+om in beide richtingen te synchroniseren of
+
 today
 vandaag
 
@@ -25764,6 +25920,9 @@ te groot; niet gelezen
 
 took {} ms
 duurde {} ms
+
+top level only
+alleen het hoogste niveau
 
 turned off
 uitgeschakeld
@@ -26059,6 +26218,10 @@ other: {n} bewaarde resets
 one: {n} geblokkeerd
 other: {n} geblokkeerd
 
+{n} blocks
+one: {n} blok
+other: {n} blokken
+
 {n} can’t sign in
 one: {n} kan zich niet aanmelden
 other: {n} kunnen zich niet aanmelden
@@ -26074,6 +26237,10 @@ other: {n} gekloond
 {n} coming up
 one: {n} binnenkort
 other: {n} binnenkort
+
+{n} conflict copies
+one: {n} conflictkopie
+other: {n} conflictkopieën
 
 {n} conversations
 one: {n} gesprek
@@ -26797,6 +26964,9 @@ maximaal {}
 {} bytes
 {} bytes
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} kan zich niet meer via de aanmeldserver aanmelden. Open sessies van dit account blijven actief totdat ze eindigen.
+
 {} can use passwordless sudo on this computer.
 {} kan sudo zonder wachtwoord gebruiken op deze computer.
 
@@ -26937,6 +27107,9 @@ Niet in de prullenbak teruggezet: {}. Kijk in ‘{}’.
 
 {} didn’t download: {}
 {} downloaden mislukt: {}
+
+{} didn’t say how it is set.
+{} heeft geen instellingen doorgegeven.
 
 {} didn’t say how its limits stand.
 {} gaf de huidige limieten niet door.
@@ -44061,3 +44234,179 @@ Toestaan…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwords heeft geen SSH-sleutels om aan te bieden
+Adding {} to the rex group
+{} wordt toegevoegd aan de groep rex
+
+Allowing {} to sign in
+Aanmelden voor {} wordt toegestaan
+
+Apply the suggested settings
+Voorgestelde instellingen toepassen
+
+Apply “{}”
+‘{}’ toepassen
+
+Applying the suggested settings
+Voorgestelde instellingen worden toegepast
+
+Applying “{}”
+‘{}’ wordt toegepast
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo downloadt Brush van het project op GitHub, vergelijkt het met de bekende versie en test het voordat een account het krijgt.
+
+Brush is then taken off.
+Daarna wordt Brush verwijderd.
+
+Brush stays installed: {} still use it.
+Brush blijft geïnstalleerd omdat {} het nog gebruiken.
+
+Brush stays installed: {} still uses it.
+Brush blijft geïnstalleerd omdat {} het nog gebruikt.
+
+Connections already open aren’t touched.
+Open verbindingen blijven intact.
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+De instellingen blijven behouden na een herstart. Met ‘Herstellen…’ in Fijnafstemming zet je de oude waarden terug. Hogere waarden blijven behouden.
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+Met ‘Herstellen…’ in Fijnafstemming geef je nieuwe accounts weer de vorige shell en krijgt elk door Rex gewijzigd account de oorspronkelijke shell terug.
+
+It starts now, and whenever the machine starts.
+De server start nu en telkens als de computer opstart.
+
+It stays stopped, even when the machine restarts, until you start it here.
+De server blijft gestopt tot je hem hier start, ook na een herstart van de computer.
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+Nieuwe accounts krijgen weer de vorige shell en elk door Rex gewijzigd account krijgt de oorspronkelijke shell terug.
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo verwijdert zijn bestand. De Rex-server gebruikt bij de volgende start weer de eigen limieten. De server wordt niet opnieuw gestart.
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo verwijdert zijn bestand. De gedeelde Rex-server gebruikt bij de volgende start weer de eigen limieten. De server wordt niet opnieuw gestart.
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo verwijdert zijn bestand en herstelt de instellingen van de host.
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo verwijdert zijn bestanden en herstelt de instellingen van de host.
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Alleen je eigen Rex-server op deze host verandert. Andere accounts blijven ongewijzigd. De nieuwe limieten gelden vanaf de volgende start. Met ‘Herstellen…’ in Fijnafstemming zet je de oude limieten terug. Een herstart sluit alle programma’s in alle tabbladen.
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Alleen je eigen limietenbestand wordt verwijderd. Andere accounts blijven ongewijzigd. Je Rex-server gebruikt bij de volgende start weer de eigen limieten. De server wordt niet opnieuw gestart.
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Alleen de Rex-server van {} op deze host verandert. Andere accounts blijven ongewijzigd. De nieuwe limieten gelden vanaf de volgende start. Met ‘Herstellen…’ in Fijnafstemming zet je de oude limieten terug. Een herstart sluit alle programma’s in alle tabbladen.
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Alleen het limietenbestand van {} wordt verwijderd. Andere accounts blijven ongewijzigd. De Rex-server van {} gebruikt bij de volgende start weer de eigen limieten. De server wordt niet opnieuw gestart.
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+De instellingen voor open en tijdelijke bestanden gelden voor elk programma vanaf de volgende aanmelding of start.
+
+Open sessions keep running.
+Open sessies blijven actief.
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+Programma’s gebruiken bij de volgende aanmelding of start /var/tmp. Bij een herstart wordt /tmp geleegd en blijft /var/tmp behouden.
+
+Programs use /tmp again, from their next sign-in or start.
+Programma’s gebruiken bij de volgende aanmelding of start weer /tmp.
+
+Put back “{}”
+‘{}’ herstellen
+
+Putting back “{}”
+‘{}’ wordt hersteld
+
+Removing {}
+‘{}’ wordt verwijderd
+
+Restart the login server
+Aanmeldserver opnieuw starten
+
+Restart the shared server
+Gedeelde server opnieuw starten
+
+Restarting the login server
+Aanmeldserver wordt opnieuw gestart
+
+Restarting the shared server
+Gedeelde server wordt opnieuw gestart
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+De Rex-server gebruikt de nieuwe limieten bij de volgende start. Olo start de server niet opnieuw omdat dan de programma’s in alle tabbladen sluiten.
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+De gedeelde Rex-server op {} gebruikt de nieuwe limieten bij de volgende start. Olo start de server niet opnieuw omdat dan de programma’s in alle tabbladen van alle gebruikers sluiten.
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+De Rex-service is gewijzigd. Olo maakt het limietenbestand opnieuw op basis van de nieuwe service en behoudt je limieten. De wijziging geldt vanaf de volgende start voor de gedeelde Rex-server op {}. Een herstart sluit alle programma’s in alle tabbladen. Start de server zelf opnieuw via het venster Server wanneer je klaar bent.
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+De Rex-service is gewijzigd. Olo maakt je limietenbestand opnieuw en behoudt je waarden. Alleen je eigen Rex-server op deze host verandert. Andere accounts blijven ongewijzigd. Een herstart sluit alle programma’s in alle tabbladen.
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+De Rex-service is gewijzigd. Olo maakt het limietenbestand van {} opnieuw en behoudt je waarden. Alleen de Rex-server van {} op deze host verandert. Andere accounts blijven ongewijzigd. Een herstart sluit alle programma’s in alle tabbladen.
+
+Starting the login server
+Aanmeldserver wordt gestart
+
+Starting the shared server
+Gedeelde server wordt gestart
+
+Stopping the login server
+Aanmeldserver wordt gestopt
+
+Stopping the shared server
+Gedeelde server wordt gestopt
+
+Take {} out of the rex group
+{} uit de groep rex verwijderen
+
+Taking {} out of the rex group
+{} wordt verwijderd uit de groep rex
+
+The SSH server reads its settings again; open connections stay.
+De SSH-server leest de instellingen opnieuw. De verbindingen blijven open.
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+De nieuwe waarden blijven behouden na een herstart. Met ‘Herstellen…’ in Fijnafstemming zet je de oude waarden terug.
+
+The shared server’s limit file ({}) stays as it is.
+Het limietenbestand van de gedeelde server ({}) blijft ongewijzigd.
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+De tabel toont de waarden voor de volgende start. De actieve server gebruikt nog de eerdere limieten.
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+Bij de volgende aanmelding kan {} de gedeelde server gebruiken. Alle terminals daarop gebruiken het account rex.
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+De nieuwe limieten gelden vanaf de volgende start voor de gedeelde Rex-server op {}. Een herstart sluit alle programma’s in alle tabbladen. Start de server zelf opnieuw via het venster Server wanneer je klaar bent. Met ‘Herstellen…’ in Fijnafstemming zet je de oude limieten terug.
+
+Updating Rex
+Rex wordt bijgewerkt
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Je Rex-server gebruikt de nieuwe limieten bij de volgende start. Olo start de server niet opnieuw omdat dan de programma’s in alle tabbladen sluiten.
+
+Your own Rex server keeps its limits.
+Je eigen Rex-server behoudt zijn limieten.
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+Bij de volgende aanmelding kan {} de gedeelde server niet meer gebruiken. Open sessies blijven actief tot ze worden gesloten.
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+De Rex-server van {} gebruikt de nieuwe limieten bij de volgende start. Olo start de server niet opnieuw omdat dan de programma’s in alle tabbladen sluiten.
+
+{}’s own Rex server keeps its limits.
+De eigen Rex-server van {} behoudt zijn limieten.
+
+“{}” is removed from “accounts” and “defaults”.
+‘{}’ wordt verwijderd uit ‘accounts’ en ‘defaults’.

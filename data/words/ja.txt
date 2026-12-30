@@ -1504,6 +1504,12 @@ Also for subagents watched by a minder
 Also from the Deskbar: click the cup.
 Deskbarのカップをクリックしても操作できます。
 
+Also give Brush to the {} accounts already on {}
+既存の {} 個のアカウントにも {} で Brush を設定
+
+Also give Brush to {}, the account already on {}
+既存のアカウント {} にも {} で Brush を設定
+
 Also here: {}
 ほかにも: {}
 
@@ -2260,6 +2266,9 @@ Asking the host…
 Asking whether {} can use sudo
 {} がsudoを使えるか確認中
 
+Asking {} about its backup service…
+{} のバックアップサービスを確認中…
+
 Asking {} for its mail settings…
 {}にメール設定を問い合わせています…
 
@@ -2691,6 +2700,12 @@ other: パスワードとログイン情報 {n} 件
 
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
 other: 設定のバックアップ後に {n} 個のファイルが作成されました。以前のバックアップからは、これらのファイルの元の内容を復元できません。
+
+Backup Service Stopped
+バックアップサービスは停止中です
+
+Backup Service Update Required
+バックアップサービスの更新が必要です
 
 Backup didn’t finish
 バックアップ未完了
@@ -3220,6 +3235,9 @@ Can’t move {} to {}
 Can’t reach {}
 {}に接続できません
 
+Can’t run
+実行できません
+
 Can’t sign in
 サインインできません
 
@@ -3492,6 +3510,9 @@ Choose All
 
 Choose Another Folder…
 別のフォルダーを選択…
+
+Choose Another Host…
+別のホストを選択…
 
 Choose Conversation…
 会話を選択…
@@ -4230,6 +4251,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 ファイルを見るには、このホストに接続してください。
+
+Connect to {} to see how it is set.
+{} に接続して設定を確認してください。
+
+Connect to {} to set up or manage its backups.
+{} に接続してバックアップを設定、管理してください。
 
 Connect when Olo Rex Client starts
 Olo Rex Clientの起動時に接続する
@@ -5562,6 +5589,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 直接サインイン
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+直接バックアップには SSH 接続が必要です。Olo は別の方法で {} に接続しています。
 
 Direct host sign-in ({})
 ホストへの直接サインイン（{}）
@@ -8335,6 +8365,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 タッチパッドに何も表示されなければ、袖は触れていません。スペースキーでこの手順をスキップできます。
 
+If the machine loses power, up to a minute of what was just written can be lost.
+電源が切れると、直前の最大 1 分間に書き込んだデータが失われることがあります。
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 待つと、画面が停止した時点でエージェント画面が自動で更新されます。
 
@@ -8769,6 +8802,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Olo ホストヘルパーを ~/.local/share/olo/rex-link へ {} としてインストールします（SHA-256 検証済み）。
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+新規アカウント用に bash と互換性のある高速なログインシェルをインストールします。
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 systemd サービス（KillMode=process、SIGURG によるホットアップグレード）をインストールして起動し、デーモンが応答するのを待ちます。
@@ -9808,6 +9844,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 Don’t Update
 更新しない
 
+Update once the running screens below are stopped.
+更新する前に、下の実行中の画面を停止してください。
+
+Update once they are stopped.
+停止してから更新してください。
+
 Update the Rest
 残りを更新
 
@@ -10216,6 +10258,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 他のアプリのパスワードを保存し、ログイン時にロックを解除します。
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+/tmp がメモリー上にある場合、プログラムの一時ファイルをディスクに保存します。
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 大量の同期書き込みやdiscardがNVMeドライブに集中しても読み込み遅延を抑えます。Linux標準の「none」はバックグラウンドの書き出ししか制限しません（queue/scheduler）。
 
@@ -10600,6 +10645,9 @@ other: {}が返信を {n} 件送りました
 {}, can’t be changed
 {}、変更できません
 
+{}, {} after Rex restarts
+{}、Rex の再起動後は {}
+
 {}: keyboards there use {} too.
 {}のキーボードでも{}を使います。
 
@@ -10629,6 +10677,9 @@ Olo は英語 (US)に設定されています。
 
 Keep English (US)
 英語 (US)のままにする
+
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+{} のバックアップサービスは古い Olo のものです。ここでバックアップを管理するには更新してください。設定とバックアップはそのまま残ります。
 
 {}’s replies show here.
 {}の返信はここに表示されます。
@@ -10789,11 +10840,17 @@ Let {} run containers
 Let {} use Token Manager?
 {}に Token Manager を使わせますか？
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+タブ、ペイン、セッションの上限を増やします。Rex の既定のタブ数の上限は 64 です。
+
 Lets a build’s many small writes reach the disk together.
 ビルド時の細かい書き込みをまとめてディスクへ反映します。
 
 Lets agents there use your accounts, even with this computer off.
 このコンピューターの電源が切れていても、リモートのエージェントがアカウントを使えます。
+
+Lets builds and agents open many files and start many tasks at once.
+ビルドとエージェントが多数のファイルを開き、多くのタスクを同時に開始できるようにします。
 
 Lets coding agents title their Terminal tab.
 コーディングエージェントがTerminalのタブ名を設定できるようにします。
@@ -12874,6 +12931,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 改善がなかったため（{}）、以前の重みを使います
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+サーバーを再起動するまで、誰もこのサーバーからサインインできません。既存のセッションは継続します。
+
 Nobody holds it.
 保持しているものはありません。
 
@@ -13134,6 +13194,12 @@ Not pasted: it’s more than a terminal takes at once ({}).
 
 Not raised: no sudo here
 引き上げなし: ここでは sudo を使えません
+
+Not reached over SSH
+SSH 接続なし
+
+Not read
+未取得
 
 Not recognised. Try again
 認識できません。もう一度お試しください
@@ -13689,6 +13755,9 @@ Olo Rex Clientと環境設定のバージョンが異なります。両方を終
 
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Clientと環境設定のバージョンが異なります。両方を開き直してください
+
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client は SSH 経由で root として設定を変更します。Olo は別の方法で {} に接続しています。
 
 Olo Rex Client changes {} as {}:
 Olo Rex Clientは{1}として{0}を変更します：
@@ -15607,6 +15676,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 オープンファイル数とファイル監視の上限を引き上げ
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+ファイル監視や大きなプログラムが達するカーネルの上限を引き上げます。
+
 Ran for
 実行時間
 
@@ -15642,6 +15714,9 @@ Read
 
 Read Quota Now
 利用枠を今すぐ取得
+
+Read Settings
+設定を読み取る
 
 Read and set the clipboard
 クリップボードの読み書き
@@ -15684,6 +15759,9 @@ Reading Project…
 
 Reading Your Password Store
 パスワードストアを読み込み中
+
+Reading backup settings from {}…
+{} のバックアップ設定を読み込み中…
 
 Reading battery…
 バッテリー情報を取得中…
@@ -16426,6 +16504,12 @@ Restart, Asking First
 Restarted Codex service (pid {}).
 Codexサービスを再起動しました（pid {}）。
 
+Restarting ends every tab’s program. To restart:
+全タブのプログラムが終了します。再起動するには次を実行します
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+再起動すると全員のタブのプログラムが終了します。再起動するには {} を開いてください。
+
 Restarting or stopping it ends every session.
 再起動または停止すると、すべてのセッションが終了します。
 
@@ -16573,6 +16657,9 @@ Rex and Olo there:
 Rex isn’t installed
 Rexがインストールされていません
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex は root として {} の設定を読み取ります。操作を選ぶまで変更は行いません。
+
 Rex server
 Rexサーバー
 
@@ -16584,6 +16671,9 @@ Rex のインストーラーが ~/.local/bin に Rex を配置します。
 
 Rex’s own server. It can’t be disconnected or removed.
 Rex自身のサーバーです。切断や削除はできません。
+
+Rex’s service changed after these limits were set. Apply them again.
+上限の設定後に Rex のサービスが変わりました。上限をもう一度適用してください。
 
 Rich Text (RTF)…
 リッチテキスト（RTF）…
@@ -17370,6 +17460,9 @@ Server
 
 Server delivers at
 サーバーからの転送速度
+
+Server window
+サーバーウィンドウ
 
 Server:
 サーバー:
@@ -18787,6 +18880,9 @@ Stopped part way, {}
 Stopped the screen {}.
 画面 {} を停止しました。
 
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex、エージェント、サービス、タイマー、crontab も停止します。SSH は接続を維持します。
+
 Stopped {n} screens.
 other: 画面 {n} 個を停止しました。
 
@@ -19593,6 +19689,9 @@ The backup goes on by itself once it’s back, from where it got to.
 
 The backup is damaged.
 バックアップが破損しています。
+
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+{} のバックアップサービスが停止しています。予定したバックアップを再開し、ここで設定を管理するにはサービスを起動してください。
 
 The backup {} didn’t finish: {}
 {}のバックアップが完了しませんでした：{}
@@ -20622,6 +20721,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 このディスプレイから表示モードの情報を取得できません。
+
+This ends every session on the shared server, and every program running in them.
+共有サーバーのすべてのセッションと、そこで実行中のすべてのプログラムが終了します。
 
 This event
 この予定
@@ -22150,6 +22252,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 今すぐエージェント画面を更新しますか？
 
+Update All
+すべて更新
+
 Update Interval
 更新間隔
 
@@ -22276,6 +22381,9 @@ Update available
 Update every:
 更新間隔:
 
+Update failed
+更新に失敗
+
 Update failed: {} ({})
 更新に失敗: {}（{}）
 
@@ -22335,6 +22443,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 更新のダウンロードが完了しました。コンピューターを再起動するとインストールします。
+
+Updates automatically next time you connect.
+次回の接続時に自動更新します。
 
 Update…
 アップデート…
@@ -22737,6 +22848,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 {} を Google Drive（{}）から切断しますか？ バックアップを停止し、{} からログイン情報を削除します。Drive 上のバックアップは残ります。再接続するとバックアップを再開したり復元したりできます。
+
+Backup service is installed on {}.
+{} にバックアップサービスをインストール済みです。
 
 Backup service isn’t running
 バックアップサービスが実行されていません
@@ -24247,6 +24361,9 @@ cancelled by {} before it started
 cannot connect to {}: {}
 {} に接続できません：{}
 
+can’t apply here
+ここでは適用できません
+
 can’t be offered to SSH: {}
 SSHに提供できません: {}
 
@@ -24406,6 +24523,9 @@ every hour
 every {n} minutes
 other: {n}分ごと
 
+excluding
+除外
+
 exit code {}
 終了コード{}
 
@@ -24528,6 +24648,9 @@ in {}
 
 install {n} packages
 other: {n}個のパッケージをインストール
+
+installed, not what new accounts are given
+インストール済み、新規アカウントの既定ではありません
 
 installing
 インストール中
@@ -24811,6 +24934,9 @@ medium
 minimum and maximum both {}%
 最小・最大とも{}%
 
+mirrored
+ミラーリング
+
 misses, the last 24 hours
 過去24時間のキャッシュミス
 
@@ -24853,8 +24979,23 @@ no display ports
 no limit
 制限なし
 
+no limit on blocks
+ブロック数の上限なし
+
+no limit on panes
+ペイン数の上限なし
+
+no limit on sessions
+セッション数の上限なし
+
+no limit on tabs
+タブ数の上限なし
+
 no limit to its space
 容量制限なし
+
+no longer applied
+適用されていません
 
 no network: it goes on once there’s one
 ネットワークなし：接続時に再開します
@@ -24966,6 +25107,12 @@ of {} · {} swap used
 
 offline: sent when back
 オフライン：再接続時に送信
+
+older build in use
+旧バージョンを使用中
+
+older build on host
+ホストに旧バージョンあり
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada と /home/olo-agent-armada を指定どおり保持
@@ -25182,6 +25329,9 @@ process {}
 
 pull request #{} {}{}
 プルリクエスト#{} {}{}
+
+put back
+元に戻しました
 
 putting it in place
 配置中
@@ -25582,6 +25732,12 @@ tidying
 timed out connecting to SSH at {}:{}
 {}:{} へのSSH接続がタイムアウトしました
 
+to push from here.
+でここから送信します。
+
+to sync edits both ways, or
+で双方向に同期するか、
+
 today
 今日
 
@@ -25626,6 +25782,9 @@ too large; not read
 
 took {} ms
 {} ミリ秒かかりました
+
+top level only
+最上位のみ
 
 turned off
 オフ
@@ -25891,6 +26050,9 @@ other: 予備のリセット {n} 回
 {n} blocked
 other: ブロック中 {n} 件
 
+{n} blocks
+other: {n} 個のブロック
+
 {n} can’t sign in
 other: サインインできない {n}件
 
@@ -25902,6 +26064,9 @@ other: {n}件クローン済み
 
 {n} coming up
 other: 今後の予定 {n} 件
+
+{n} conflict copies
+other: 競合コピー {n} 件
 
 {n} conversations
 other: {n}件の会話
@@ -26512,6 +26677,9 @@ other: {n} 作業中
 {} bytes
 {}バイト
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} はログインサーバーからサインインできなくなります。開いているセッションは終了するまで継続します。
+
 {} can use passwordless sudo on this computer.
 {} は このコンピューターでパスワードなしの sudo を使えます。
 
@@ -26652,6 +26820,9 @@ other: {n} 作業中
 
 {} didn’t download: {}
 {}をダウンロードできませんでした：{}
+
+{} didn’t say how it is set.
+{} から設定の情報が届きませんでした。
 
 {} didn’t say how its limits stand.
 {}から上限の設定状況が返されませんでした。
@@ -43668,3 +43839,179 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwordsに提供できるSSH鍵がありません
+Adding {} to the rex group
+{} を rex グループに追加中
+
+Allowing {} to sign in
+{} のサインインを許可中
+
+Apply the suggested settings
+推奨設定を適用
+
+Apply “{}”
+「{}」を適用
+
+Applying the suggested settings
+推奨設定を適用中
+
+Applying “{}”
+「{}」を適用中
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo は GitHub のプロジェクトから Brush をダウンロードし、既知のビルドと照合して動作を確認してからアカウントに割り当てます。
+
+Brush is then taken off.
+その後、Brush をアンインストールします。
+
+Brush stays installed: {} still use it.
+{} がまだ Brush を使っているため、インストールしたままにします。
+
+Brush stays installed: {} still uses it.
+{} がまだ Brush を使っているため、インストールしたままにします。
+
+Connections already open aren’t touched.
+現在の接続は維持されます。
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+すべての設定は再起動後も保持されます。「詳細設定」の「元に戻す…」で以前の設定に戻せます。すでに高い値は引き下げません。
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+「詳細設定」の「元に戻す…」を選ぶと、新規アカウント用のシェルと、Rex が変更した各アカウントのシェルがそれぞれ元に戻ります。
+
+It starts now, and whenever the machine starts.
+今すぐサーバーを起動し、以後はコンピューターの起動時にも起動します。
+
+It stays stopped, even when the machine restarts, until you start it here.
+ここで起動するまで、コンピューターを再起動してもサーバーは停止したままです。
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+新規アカウント用のシェルと、Rex が変更した各アカウントのシェルがそれぞれ元に戻ります。
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo のファイルを削除します。Rex サーバーは次回起動時に元の上限に戻ります。今は再起動しません。
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo のファイルを削除します。共有 Rex サーバーは次回起動時に元の上限に戻ります。今は再起動しません。
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo のファイルを削除し、ホスト本来の設定に戻します。
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo のファイルを削除し、ホスト本来の設定に戻します。
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+変更するのはこのホスト上のあなたの Rex サーバーだけです。他のアカウントに影響はありません。新しい上限は次回起動時に反映されます。「詳細設定」の「元に戻す…」で以前の上限に戻せます。再起動するとすべてのタブでプログラムが終了します。
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+あなたの上限設定ファイルだけを削除します。他のアカウントに影響はありません。あなたの Rex サーバーは次回起動時に元の上限に戻ります。実行中のサーバーは再起動しません。
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+変更するのはこのホスト上の {} の Rex サーバーだけです。他のアカウントに影響はありません。新しい上限は次回起動時に反映されます。「詳細設定」の「元に戻す…」で以前の上限に戻せます。再起動するとすべてのタブでプログラムが終了します。
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+{} の上限設定ファイルだけを削除します。他のアカウントに影響はありません。{} の Rex サーバーは次回起動時に元の上限に戻ります。実行中のサーバーは再起動しません。
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+開くファイルと一時ファイルの設定は、各プログラムの次回のサインイン時または起動時に反映されます。
+
+Open sessions keep running.
+開いているセッションは引き続き実行されます。
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+各プログラムは次回のサインイン時または起動時から /var/tmp を使います。コンピューターの再起動時に /tmp は空になりますが、/var/tmp の内容は残ります。
+
+Programs use /tmp again, from their next sign-in or start.
+各プログラムは次回のサインイン時または起動時から再び /tmp を使います。
+
+Put back “{}”
+「{}」を元に戻す
+
+Putting back “{}”
+「{}」を元に戻しています
+
+Removing {}
+「{}」を削除中
+
+Restart the login server
+ログインサーバーを再起動
+
+Restart the shared server
+共有サーバーを再起動
+
+Restarting the login server
+ログインサーバーを再起動中
+
+Restarting the shared server
+共有サーバーを再起動中
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Rex サーバーは次回の起動時に新しい上限を使います。再起動するとすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+{} の共有 Rex サーバーは次回の起動時に新しい上限を使います。再起動すると全員のすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Rex のサービスが変更されました。Olo は現在の上限を保持して新しいサービスに合わせて設定ファイルを作り直します。変更は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウインドウから再起動してください。
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex のサービスが変更されました。Olo は現在の上限を保持してあなたの設定ファイルを作り直します。変更するのはこのホスト上のあなたの Rex サーバーだけです。他のアカウントに影響はありません。再起動するとすべてのタブでプログラムが終了します。
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex のサービスが変更されました。Olo は現在の上限を保持して {} の設定ファイルを作り直します。変更するのはこのホスト上の {} の Rex サーバーだけです。他のアカウントに影響はありません。再起動するとすべてのタブでプログラムが終了します。
+
+Starting the login server
+ログインサーバーを起動中
+
+Starting the shared server
+共有サーバーを起動中
+
+Stopping the login server
+ログインサーバーを停止中
+
+Stopping the shared server
+共有サーバーを停止中
+
+Take {} out of the rex group
+{} を rex グループから削除
+
+Taking {} out of the rex group
+{} を rex グループから削除中
+
+The SSH server reads its settings again; open connections stay.
+SSH サーバーが設定を読み直します。現在の接続は維持されます。
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+新しい値は再起動後も保持されます。「詳細設定」の「元に戻す…」で以前の値に戻せます。
+
+The shared server’s limit file ({}) stays as it is.
+共有サーバーの上限設定ファイル（{}）は変更しません。
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+表は次回の起動時の設定です。実行中のサーバーはまだ以前の上限を使っています。
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+次回のサインインから {} は共有サーバーを使えます。サーバー上のすべてのターミナルは rex アカウントで動作します。
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+新しい上限は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウインドウから再起動してください。「詳細設定」の「元に戻す…」で以前の上限に戻せます。
+
+Updating Rex
+Rex を更新中
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+あなたの Rex サーバーは次回の起動時に新しい上限を使います。再起動するとすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
+
+Your own Rex server keeps its limits.
+あなたの個人用 Rex サーバーは現在の上限を維持します。
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+次回のサインインから {} は共有サーバーを使えなくなります。開いているセッションは終了するまで引き続き実行されます。
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+{} の Rex サーバーは次回の起動時に新しい上限を使います。再起動するとすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
+
+{}’s own Rex server keeps its limits.
+{} の個人用 Rex サーバーは現在の上限を維持します。
+
+“{}” is removed from “accounts” and “defaults”.
+「accounts」と「defaults」から「{}」を削除します。

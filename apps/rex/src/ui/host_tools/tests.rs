@@ -2,6 +2,80 @@ use super::*;
 use crate::hub::{HostRuntime, RexHub};
 
 #[test]
+fn server_confirmations_explain_the_consequences_in_german() {
+    use crate::server::{Managed, Stage};
+    use olo_kit::{
+        Element, IntoElement, ParentElement, View, WindowOptions, lint,
+        widgets::{AlertFrame, Button},
+        words,
+    };
+    use olo_rex_client::{
+        manage::{Action, Service, upgrade::Channel},
+        tune::Tune,
+    };
+    use olo_rex_panels::server_panel::{SERVER_WIDTH, render_stage};
+
+    struct Review(Managed);
+    impl View for Review {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let sheet = |icon: &str, body: Vec<Element>, foot: Element| AlertFrame::new(icon.to_owned()).children(body).child(foot).into_element();
+            render_stage(&self.0, 0., SERVER_WIDTH, false, None, &sheet, &|label, _| Button::new(label), |_, _| {}, |_, _| {}).unwrap()
+        }
+    }
+
+    let test = "ui::host_tools::tests::server_confirmations_explain_the_consequences_in_german";
+    if !crate::ui::client_tests::isolated_in(test, false, Some("de")) {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    words::set("de");
+    let read = |managed| {
+        let window = olo_kit::open_window(WindowOptions::alert("Server", SERVER_WIDTH, 120.), move |_| Review(managed));
+        lint::settle(&window);
+        let nodes = lint::nodes(&window);
+        window.close();
+        let text = nodes.iter().filter(|n| !n.offscreen).filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join(" ");
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    for (fixture, action, warning) in [
+        ("confirm-stop", Action::Stop(Service::Shared), "Alle Sitzungen auf dem gemeinsamen Server und alle darin laufenden Programme enden."),
+        ("login", Action::Stop(Service::Login), "Bis zum Neustart des Anmeldeservers kann sich niemand anmelden."),
+        ("login", Action::Remove("alice".into()), "alice kann sich nicht mehr über den Anmeldeserver anmelden."),
+        ("confirm-writeback", Action::Tune(vec![Tune::Writeback]), "Bei einem Stromausfall können die Schreibvorgänge der letzten Minute verloren gehen."),
+        ("confirm-channel", Action::ChangeChannel(Channel::Stable), "Sie wechseln zu einer älteren Version."),
+        ("confirm-channel", Action::ChangeChannel(Channel::Preview), "Künftige Updates kommen aus dem gewählten Kanal."),
+        ("confirm-update", Action::Update, "Sichern Sie vor dem Update des gemeinsamen Servers die Arbeit aller Benutzer."),
+    ] {
+        let mut managed = crate::server::demo(fixture).unwrap();
+        if matches!(action, Action::Update) {
+            let server = managed.server.as_mut().unwrap();
+            std::mem::swap(&mut server.facts.login, &mut server.facts.shared);
+            server.sessions = vec![("rex".into(), 3)];
+            server.upgrade.scope = Some(olo_rex_client::tune::RexScope::Shared);
+        }
+        managed.stage = Stage::Confirm { action, choose: false };
+        let text = read(managed);
+        assert!(text.contains("Abbrechen") && text.contains("build") && text.contains(warning), "{text}");
+        match fixture {
+            "confirm-stop" => {
+                assert!(text.contains("Gemeinsamen Server stoppen") && text.contains("auch nach einem Neustart"), "{text}");
+                let mut working = crate::server::demo(fixture).unwrap();
+                working.stage = Stage::Working { action: Action::Stop(Service::Shared), said: "systemctl stop rex.service".into() };
+                let progress = read(working);
+                assert!(progress.contains("Gemeinsamer Server wird gestoppt") && progress.contains("systemctl stop rex.service"), "{progress}");
+            }
+            "confirm-writeback" => {
+                assert!(text.contains("Auf Festplatte schreiben") && text.contains("Die neuen Werte bleiben"), "{text}");
+            }
+            "confirm-update" => assert!(text.contains("1.1.0-snapshot.3930"), "{text}"),
+            _ => {}
+        }
+    }
+}
+
+#[test]
 fn setup_requires_an_explicit_click_before_ending_shared_sessions() {
     use crate::setup::{Setup, Stage};
     use olo_kit::{Element, View, WindowOptions, lint, words};

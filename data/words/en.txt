@@ -499,6 +499,8 @@ Also copy your {} folders in /var/tmp ({})
 Also copy ~/.cache (rebuilt as it’s used)
 Also for subagents watched by a minder
 Also from the Deskbar: click the cup.
+Also give Brush to the {} accounts already on {}
+Also give Brush to {}, the account already on {}
 Also here: {}
 Also leave out:
 Also remove Olo Agent Armada state and logs
@@ -751,6 +753,7 @@ Asking the host for this project’s agents.
 Asking the host what screens it has.
 Asking the host…
 Asking whether {} can use sudo
+Asking {} about its backup service…
 Asking {} for its mail settings…
 Asking…
 Asks a question
@@ -895,6 +898,8 @@ Olo skipped the backup’s copy of {} because the login keyring entry changed du
 Import it to restore {}.
 {n} passwords and sign-ins
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+Backup Service Stopped
+Backup Service Update Required
 Backup didn’t finish
 Backup stopped
 Backups
@@ -1071,6 +1076,7 @@ Can’t come back as it was: {} and {} more.
 Can’t come back as it was: {}.
 Can’t move {} to {}
 Can’t reach {}
+Can’t run
 Can’t sign in
 Cap unwritten data in memory
 Caps Lock
@@ -1162,6 +1168,7 @@ Choices
 Choose
 Choose All
 Choose Another Folder…
+Choose Another Host…
 Choose Conversation…
 Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
 Choose None
@@ -1408,6 +1415,8 @@ Connect to a host before making a project.
 Connect to a host before opening a terminal.
 Connect to a host before signing in to a provider.
 Connect to this host to see its files.
+Connect to {} to see how it is set.
+Connect to {} to set up or manage its backups.
 Connect when Olo Rex Client starts
 Connect with a Token…
 Connect your phone
@@ -1852,6 +1861,7 @@ Authorization code must be a single line without control characters.
 {} sign-in has ended. Start a new sign-in.
 The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 Direct sign-in
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
 Direct host sign-in ({})
 Disable Copy-on-Write on index.db
 Disable copy-on-write
@@ -2776,6 +2786,7 @@ If Chrome is open, quit it to switch copies.
 If Passwords asks, allow it there.
 If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
+If the machine loses power, up to a minute of what was just written can be lost.
 If you wait, Agent Screens updates by itself when the screens have stopped.
 Ignore
 Ignore Spelling
@@ -2921,6 +2932,7 @@ Installing {}…
 Installing…
 Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 Installs {}, which this host lacks.
 Install…
@@ -3267,6 +3279,8 @@ Update Passwords and try again.
 Update without these packages?
 These packages need something that can’t be found: {}. The rest can be updated without them, which Arch calls a partial upgrade.
 Don’t Update
+Update once the running screens below are stopped.
+Update once they are stopped.
 Update the Rest
 Which package should provide {}?
 The update needs {}, and several packages provide it. Choose the one to install.
@@ -3403,6 +3417,7 @@ Keeping what’s done…
 Keeps a build’s files in memory and running programs out of swap.
 Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
+Keeps programs’ scratch files on disk where /tmp is in memory.
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 Keeps typing quick over a slow link.
 Keeps your olo-armadad user daemon and its projects’ agents running across SSH disconnects and reboots.
@@ -3531,6 +3546,7 @@ Olo couldn’t read this computer’s list of keyboard layouts.
 {} is kept for “Release keyboard capture”. Choose other keys.
 {} releases it
 {}, can’t be changed
+{}, {} after Rex restarts
 {}: keyboards there use {} too.
 Couldn’t load {}. Olo is using {}.
 This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
@@ -3541,6 +3557,7 @@ The login screen uses this computer’s layout, {}.
 This computer’s keyboard is {}
 Olo is set to English (US).
 Keep English (US)
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
 {}’s replies show here.
 “Release keyboard capture” always needs keys. It still has {}.
 “{}” is still open on the host.
@@ -3594,8 +3611,10 @@ Let this host sign in to other hosts with your SSH keys
 Let your other devices reach this computer’s sessions over Tailscale
 Let {} run containers
 Let {} use Token Manager?
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
 Lets a build’s many small writes reach the disk together.
 Lets agents there use your accounts, even with this computer off.
+Lets builds and agents open many files and start many tasks at once.
 Lets coding agents title their Terminal tab.
 Lets programs there use links, Passwords, SSH keys and Agent Screens here.
 Lets xdg-open, notify-send and copy and paste commands there act here.
@@ -4289,6 +4308,7 @@ No widgets: add one below.
 No {} for this account.
 No, Exit
 No: it did no better ({}), so the weights before stay
+Nobody can sign in through it until it is started again. Open sessions keep running.
 Nobody holds it.
 Nobody is in the rex group.
 Nobody waits.
@@ -4376,6 +4396,8 @@ Not opened: from a terminal, only web and mail links open (this one is {}).
 Not paired
 Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
+Not reached over SSH
+Not read
 Not recognised. Try again
 Software updates and Reload Olo need an Olo session.
 Not running under olo-session.
@@ -4561,6 +4583,7 @@ Olo Rex Client adds these entries to {} as {}:
 Olo Rex Client and Its Server
 Olo Rex Client and Preferences are of different releases. Quit both and open them again.
 Olo Rex Client and Preferences are of different releases: open both again
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
 Olo Rex Client changes {} as {}:
 Olo Rex Client connects to a host once it has an address.
 Olo Rex Client couldn’t ask the host to close “{}”.
@@ -5200,6 +5223,7 @@ Rain and snow
 Raise Limit…
 Raise Soft Limit to Hard
 Raise the limits on open files and file watches
+Raises the kernel’s ceilings that file watchers and large programs hit.
 Ran for
 Ran {n} jobs again.
 Range
@@ -5212,6 +5236,7 @@ Reaches:
 React
 Read
 Read Quota Now
+Read Settings
 Read and set the clipboard
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 Read from the screen (the harness’s hook didn’t report it).
@@ -5226,6 +5251,7 @@ Reading /etc/hosts…
 Reading Activity…
 Reading Project…
 Reading Your Password Store
+Reading backup settings from {}…
 Reading battery…
 Reading file…
 Reading hardware…
@@ -5473,6 +5499,8 @@ Restart the Window Server?\n\nThe screen goes blank for a moment while every win
 Restart to update
 Restart, Asking First
 Restarted Codex service (pid {}).
+Restarting ends every tab’s program. To restart:
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
 Restarting or stopping it ends every session.
 Restarting or stopping it leaves open sessions running.
 Restarting…
@@ -5522,10 +5550,12 @@ Rex Server…
 Rex and Olo on this host.
 Rex and Olo there:
 Rex isn’t installed
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
 Rex server
 Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
 Rex’s own installer puts it in ~/.local/bin.
 Rex’s own server. It can’t be disconnected or removed.
+Rex’s service changed after these limits were set. Apply them again.
 Rich Text (RTF)…
 Right
 Right Arrow
@@ -5788,6 +5818,7 @@ Sep
 Separated by spaces
 Server
 Server delivers at
+Server window
 Server:
 Servers of Your Own
 Servers of your own are asked in place of what each network hands out, on every link. Search domains are tried after a short name: nas, then nas.corp.example.
@@ -6260,6 +6291,7 @@ Stopped before step {} of {}
 Stopped before step {} of {} ({}). No further changes were made.
 Stopped part way, {}
 Stopped the screen {}.
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Stopped {n} screens.
 Stopped · {}
 Stopped.
@@ -6529,6 +6561,7 @@ The authentication helper is unavailable.
 The backup can’t be opened: {}.
 The backup goes on by itself once it’s back, from where it got to.
 The backup is damaged.
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
 The backup {} didn’t finish: {}
 The backup’s password is needed to open it.
 The backups can’t be listed: {}.
@@ -6872,6 +6905,7 @@ This computer’s git doesn’t say who you are.
 This computer’s kernel can’t load another scheduler (sched_ext: Linux 6.12 and later have it), so the kernel’s own schedules.
 This conversation belongs to {}. {} cannot resume it.
 This display reports no modes.
+This ends every session on the shared server, and every program running in them.
 This event
 This file was removed from the host and wasn’t saved on this computer.
 This folder has {n} Codex rules files
@@ -7381,6 +7415,7 @@ Update Agent Screens
 Update Agent Screens ({} → {})
 Update Agent Screens (→ {})
 Update Agent Screens now?
+Update All
 Update Interval
 Update Now
 Update Now…
@@ -7423,6 +7458,7 @@ Update and Reload
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Update available
 Update every:
+Update failed
 Update failed: {} ({})
 Update hands over to the new one: nothing it’s answering is cut.
 Update installs it, with Rex’s installer.
@@ -7443,6 +7479,7 @@ Updates Token Manager on this host ({} → {}) as {} using in-place handover so 
 Updates Token Manager on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
 Updates Token Manager on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
 Updates are downloaded and wait for the computer to restart: they’re installed then.
+Updates automatically next time you connect.
 Update…
 Updating Agent Screens brings it in step with the daemon.
 Updating Agent Screens enables taking control and stopping screens cleanly.
@@ -7577,6 +7614,7 @@ Your home folder on {} is backed up every hour, leaving out what can be download
 Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
 Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
+Backup service is installed on {}.
 Backup service isn’t running
 Restore To
 Connect Google Drive
@@ -8080,6 +8118,7 @@ cancelled before it started
 cancelled by {}
 cancelled by {} before it started
 cannot connect to {}: {}
+can’t apply here
 can’t be offered to SSH: {}
 can’t be read
 can’t be read: it’s a folder
@@ -8133,6 +8172,7 @@ every 6 hours
 every day
 every hour
 every {n} minutes
+excluding
 exit code {}
 exited
 fan {} refused Olo’s curve
@@ -8174,6 +8214,7 @@ in {n} days
 in {n} minutes
 in {}
 install {n} packages
+installed, not what new accounts are given
 installing
 invalid SSH private key from op://: {}
 is cut off at line {} column {}
@@ -8268,6 +8309,7 @@ lock {}
 low
 medium
 minimum and maximum both {}%
+mirrored
 misses, the last 24 hours
 more than {} files in ~/.ssh Set Up didn’t look in
 more than {} other private keys in ~/.ssh
@@ -8282,7 +8324,12 @@ no SSH keys
 no agents
 no display ports
 no limit
+no limit on blocks
+no limit on panes
+no limit on sessions
+no limit on tabs
 no limit to its space
+no longer applied
 no network: it goes on once there’s one
 no sessions open
 no wired network: it waits for one
@@ -8320,6 +8367,8 @@ of {} and {} more
 of {} it may use
 of {} · {} swap used
 offline: sent when back
+older build in use
+older build on host
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada and home directory removed
 olo-agent-armada existed before setup (left untouched)
@@ -8392,6 +8441,7 @@ plugged in
 plugged in, not charging
 process {}
 pull request #{} {}{}
+put back
 putting it in place
 quitting in {} s at most
 read-only
@@ -8525,6 +8575,8 @@ through QUIC
 through SSH
 tidying
 timed out connecting to SSH at {}:{}
+to push from here.
+to sync edits both ways, or
 today
 today at {}
 today or tomorrow
@@ -8540,6 +8592,7 @@ tomorrow.io’s answer wasn’t a forecast.
 tomorrow.io’s limit for your key is reached for now{}
 too large; not read
 took {} ms
+top level only
 turned off
 turned off for every host
 typing in {}’s message bar
@@ -8628,10 +8681,12 @@ your own picture
 {n} backups chosen.
 {n} banked resets
 {n} blocked
+{n} blocks
 {n} can’t sign in
 {n} changes
 {n} cloned
 {n} coming up
+{n} conflict copies
 {n} conversations
 {n} couldn’t be done
 {n} critical problems
@@ -8835,6 +8890,7 @@ Quiet by schedule
 {} begins a new conversation at its next start. Choose one of these to resume it instead, while it is stopped.
 {} begun in the last minute (swipes, pinches, holds)
 {} bytes
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
 {} can use passwordless sudo on this computer.
 {} can use passwordless sudo on {}.
 {} can use sudo there without a password, so Olo Rex Client signs in as {}@{} and runs these with sudo. Nothing is changed until sudo works.
@@ -8882,6 +8938,7 @@ Quiet by schedule
 {} didn’t answer
 {} didn’t answer. Check the port, or try again later.
 {} didn’t download: {}
+{} didn’t say how it is set.
 {} didn’t say how its limits stand.
 {} didn’t take the user name and password ({}).
 {} different commands, of {} run
@@ -14554,3 +14611,62 @@ Start…
 Stop…
 Allow…
 Olo Passwords has no SSH keys to offer
+Adding {} to the rex group
+Allowing {} to sign in
+Apply the suggested settings
+Apply “{}”
+Applying the suggested settings
+Applying “{}”
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Brush is then taken off.
+Brush stays installed: {} still use it.
+Brush stays installed: {} still uses it.
+Connections already open aren’t touched.
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+It starts now, and whenever the machine starts.
+It stays stopped, even when the machine restarts, until you start it here.
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo’s file is taken away, and the host’s own settings again.
+Olo’s files are taken away, and the host’s own settings again.
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Open files and temporary files take effect from each program’s next sign-in or start.
+Open sessions keep running.
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+Programs use /tmp again, from their next sign-in or start.
+Put back “{}”
+Putting back “{}”
+Removing {}
+Restart the login server
+Restart the shared server
+Restarting the login server
+Restarting the shared server
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Starting the login server
+Starting the shared server
+Stopping the login server
+Stopping the shared server
+Take {} out of the rex group
+Taking {} out of the rex group
+The SSH server reads its settings again; open connections stay.
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+The shared server’s limit file ({}) stays as it is.
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+Updating Rex
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Your own Rex server keeps its limits.
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+{}’s own Rex server keeps its limits.
+“{}” is removed from “accounts” and “defaults”.

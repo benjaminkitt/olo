@@ -1504,6 +1504,12 @@ Also for subagents watched by a minder
 Also from the Deskbar: click the cup.
 也可以點按 Deskbar 上的杯子。
 
+Also give Brush to the {} accounts already on {}
+也為現有的 {} 個帳號設定 Brush（主機 {}）
+
+Also give Brush to {}, the account already on {}
+也為現有帳號 {} 設定 Brush（主機 {}）
+
 Also here: {}
 也在這裡：{}
 
@@ -2260,6 +2266,9 @@ Asking the host…
 Asking whether {} can use sudo
 正在確認 {} 能否使用 sudo
 
+Asking {} about its backup service…
+正在查詢 {} 的備份服務…
+
 Asking {} for its mail settings…
 正在向 {} 詢問郵件設定…
 
@@ -2691,6 +2700,12 @@ other: {n} 項密碼與登入資訊
 
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
 other: 儲存設定後又建立了 {n} 個檔案。先前的備份無法還原這些檔案原來的內容。
+
+Backup Service Stopped
+備份服務已停止
+
+Backup Service Update Required
+需要更新備份服務
 
 Backup didn’t finish
 備份未完成
@@ -3220,6 +3235,9 @@ Can’t move {} to {}
 Can’t reach {}
 無法連接 {}
 
+Can’t run
+無法執行
+
 Can’t sign in
 無法登入
 
@@ -3492,6 +3510,9 @@ Choose All
 
 Choose Another Folder…
 選擇其他資料夾…
+
+Choose Another Host…
+選擇其他主機…
 
 Choose Conversation…
 選擇對話…
@@ -4230,6 +4251,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 連線到此主機以查看其檔案。
+
+Connect to {} to see how it is set.
+連線到 {} 即可查看設定。
+
+Connect to {} to set up or manage its backups.
+連線到 {} 即可設定或管理備份。
 
 Connect when Olo Rex Client starts
 啟動 Olo Rex Client 時自動連線
@@ -5562,6 +5589,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 直接登入
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+直接備份需要透過 SSH 連線。Olo 透過其他方式連線到 {}。
 
 Direct host sign-in ({})
 直接登入主機（{}）
@@ -8335,6 +8365,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 如果觸控板沒有反應，說明衣袖碰不到它。按空白鍵跳過。
 
+If the machine loses power, up to a minute of what was just written can be lost.
+如果電腦斷電，可能會遺失最後一分鐘內寫入的資料。
+
 If you wait, Agent Screens updates by itself when the screens have stopped.
 如果等待，代理螢幕會在螢幕停止後自動更新。
 
@@ -8769,6 +8802,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 將 Olo 主機輔助程式安裝至 ~/.local/share/olo/rex-link（帳號：{}，經 SHA-256 驗證）。
+
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+為新帳號安裝與 bash 相容的快速登入 shell。
 
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 安裝 systemd 服務（KillMode=process，SIGURG 熱升級），啟動它，並等待常駐程式回應。
@@ -9808,6 +9844,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 Don’t Update
 不更新
 
+Update once the running screens below are stopped.
+請先停止下方執行中的畫面，再更新。
+
+Update once they are stopped.
+請在這些畫面停止後更新。
+
 Update the Rest
 更新其餘部分
 
@@ -10216,6 +10258,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 儲存其他應用程式的密碼，登入時自動解鎖。
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+當 /tmp 位於記憶體時，將程式的暫存檔存放在磁碟上。
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 大量同步寫入或捨棄作業湧入 NVMe 硬碟時，可將讀取延遲維持在上限內；Linux 預設的「none」僅會節流背景回寫（queue/scheduler）。
 
@@ -10600,6 +10645,9 @@ other: {} 傳來 {n} 則回覆
 {}, can’t be changed
 {}，無法更改
 
+{}, {} after Rex restarts
+{}，Rex 重新啟動後為 {}
+
 {}: keyboards there use {} too.
 {}的鍵盤也使用{}。
 
@@ -10629,6 +10677,9 @@ Olo 目前設定為英語 (美式)。
 
 Keep English (US)
 保留英語 (美式)
+
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+{} 的備份服務來自舊版 Olo。請先更新服務，才能在這裡管理備份。現有設定和備份都會保留。
 
 {}’s replies show here.
 {} 的回覆顯示在這裡。
@@ -10789,11 +10840,17 @@ Let {} run containers
 Let {} use Token Manager?
 允許 {} 使用 Token Manager？
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+允許使用更多分頁、窗格和工作階段。Rex 預設允許開啟 64 個分頁。
+
 Lets a build’s many small writes reach the disk together.
 讓建置產生的大量小型寫入集中送至磁碟。
 
 Lets agents there use your accounts, even with this computer off.
 即使這台電腦關機，該主機上的代理程式也能使用您的帳號。
+
+Lets builds and agents open many files and start many tasks at once.
+允許建置作業和代理程式同時開啟大量檔案並啟動多項工作。
 
 Lets coding agents title their Terminal tab.
 允許程式設計代理設定其 Terminal 分頁標題。
@@ -12874,6 +12931,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 否：效果未改善（{}），保留原權重
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+重新啟動伺服器前，任何人都無法透過它登入。已開啟的工作階段會繼續執行。
+
 Nobody holds it.
 無人持有。
 
@@ -13134,6 +13194,12 @@ Not pasted: it’s more than a terminal takes at once ({}).
 
 Not raised: no sudo here
 未提高：此處沒有 sudo
+
+Not reached over SSH
+未透過 SSH 連線
+
+Not read
+尚未讀取
 
 Not recognised. Try again
 未辨識，請再試一次
@@ -13689,6 +13755,9 @@ Olo Rex Client 與偏好設定的版本不同。請結束兩者，然後重新�
 
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client 與偏好設定的版本不同：請重新開啟兩者
+
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client 透過 SSH 以 root 身分變更設定。Olo 透過其他方式連線到 {}。
 
 Olo Rex Client changes {} as {}:
 Olo Rex Client 會以 {1} 身分變更 {0}：
@@ -15607,6 +15676,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 提高開啟檔案與檔案監看上限
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+提高檔案監視工具和大型程式可能達到的核心上限。
+
 Ran for
 運作時間
 
@@ -15642,6 +15714,9 @@ Read
 
 Read Quota Now
 立即讀取額度
+
+Read Settings
+讀取設定
 
 Read and set the clipboard
 讀取與設定剪貼簿
@@ -15684,6 +15759,9 @@ Reading Project…
 
 Reading Your Password Store
 正在讀取您的密碼庫
+
+Reading backup settings from {}…
+正在讀取 {} 的備份設定…
 
 Reading battery…
 正在讀取電池資訊…
@@ -16426,6 +16504,12 @@ Restart, Asking First
 Restarted Codex service (pid {}).
 已重新啟動 Codex 服務（pid {}）。
 
+Restarting ends every tab’s program. To restart:
+重新啟動會結束所有分頁中的程式。請執行以下指令
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+重新啟動會結束所有使用者分頁中的程式。請開啟{}以重新啟動。
+
 Restarting or stopping it ends every session.
 重新啟動或停止此伺服器會結束所有工作階段。
 
@@ -16573,6 +16657,9 @@ Rex and Olo there:
 Rex isn’t installed
 尚未安裝 Rex
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex 以 root 身分讀取 {} 的設定。在你選擇操作前不會變更任何設定。
+
 Rex server
 Rex 伺服器
 
@@ -16584,6 +16671,9 @@ Rex 安裝程式會將 Rex 安裝到 ~/.local/bin。
 
 Rex’s own server. It can’t be disconnected or removed.
 Rex 內建伺服器，無法中斷連線或移除。
+
+Rex’s service changed after these limits were set. Apply them again.
+設定這些限制後，Rex 服務有所變更。請重新套用限制。
 
 Rich Text (RTF)…
 富文字（RTF）…
@@ -17370,6 +17460,9 @@ Server
 
 Server delivers at
 伺服器傳輸速率
+
+Server window
+伺服器視窗
 
 Server:
 伺服器：
@@ -18787,6 +18880,9 @@ Stopped part way, {}
 Stopped the screen {}.
 已停止螢幕 {}。
 
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex、代理程式、服務、計時器和 crontab 也會停止。SSH 連線會保持。
+
 Stopped {n} screens.
 other: 已停止 {n} 個螢幕。
 
@@ -19593,6 +19689,9 @@ The backup goes on by itself once it’s back, from where it got to.
 
 The backup is damaged.
 備份已損壞。
+
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+{} 上的備份服務未執行。啟動服務即可恢復排程備份並在這裡管理設定。
 
 The backup {} didn’t finish: {}
 備份 {} 未完成：{}
@@ -20622,6 +20721,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 此顯示器未報告任何顯示模式。
+
+This ends every session on the shared server, and every program running in them.
+共用伺服器上的所有工作階段和其中執行的所有程式都會結束。
 
 This event
 此行程
@@ -22150,6 +22252,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 立即更新代理螢幕？
 
+Update All
+全部更新
+
 Update Interval
 更新間隔
 
@@ -22276,6 +22381,9 @@ Update available
 Update every:
 更新間隔：
 
+Update failed
+更新失敗
+
 Update failed: {} ({})
 更新失敗：{}（{}）
 
@@ -22335,6 +22443,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 更新會先下載，等電腦重新啟動時安裝。
+
+Updates automatically next time you connect.
+下次連線時會自動更新。
 
 Update…
 更新…
@@ -22737,6 +22848,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 要中斷 {} 與 Google Drive（{}）的連線嗎？備份將停止，並刪除 {} 上的登入資訊。Drive 中的備份會保留。重新連線後即可繼續備份或回復檔案。
+
+Backup service is installed on {}.
+{} 上已安裝備份服務。
 
 Backup service isn’t running
 備份服務未執行
@@ -24247,6 +24361,9 @@ cancelled by {} before it started
 cannot connect to {}: {}
 無法連線 {}：{}
 
+can’t apply here
+無法在這裡套用
+
 can’t be offered to SSH: {}
 無法提供給 SSH：{}
 
@@ -24406,6 +24523,9 @@ every hour
 every {n} minutes
 other: 每 {n} 分鐘
 
+excluding
+不包括
+
 exit code {}
 結束代碼 {}
 
@@ -24528,6 +24648,9 @@ in {}
 
 install {n} packages
 other: 安裝 {n} 個套件
+
+installed, not what new accounts are given
+已安裝，但新帳號不會預設使用
 
 installing
 正在安裝
@@ -24811,6 +24934,9 @@ medium
 minimum and maximum both {}%
 最小值和最大值均為 {}%
 
+mirrored
+鏡像
+
 misses, the last 24 hours
 過去 24 小時的未命中次數
 
@@ -24853,8 +24979,23 @@ no display ports
 no limit
 無限制
 
+no limit on blocks
+區塊數量不限
+
+no limit on panes
+窗格數量不限
+
+no limit on sessions
+工作階段數量不限
+
+no limit on tabs
+分頁數量不限
+
 no limit to its space
 儲存空間不限
+
+no longer applied
+已不再生效
 
 no network: it goes on once there’s one
 無網路，重新連網後繼續
@@ -24966,6 +25107,12 @@ of {} · {} swap used
 
 offline: sent when back
 離線：重新連線後傳送
+
+older build in use
+正在使用舊版本
+
+older build on host
+主機上的是舊版本
 
 olo-agent-armada and /home/olo-agent-armada kept as requested
 已依要求保留 olo-agent-armada 和 /home/olo-agent-armada
@@ -25182,6 +25329,9 @@ process {}
 
 pull request #{} {}{}
 合併請求 #{} {}{}
+
+put back
+已還原
 
 putting it in place
 正在部署安裝
@@ -25582,6 +25732,12 @@ tidying
 timed out connecting to SSH at {}:{}
 連線到 {}:{} 的 SSH 逾時
 
+to push from here.
+以從這裡推送變更。
+
+to sync edits both ways, or
+以雙向同步變更，或加入
+
 today
 今天
 
@@ -25626,6 +25782,9 @@ too large; not read
 
 took {} ms
 耗時 {} 毫秒
+
+top level only
+僅限最上層
 
 turned off
 已關閉
@@ -25891,6 +26050,9 @@ other: {n} 次備用重設
 {n} blocked
 other: {n} 項受阻
 
+{n} blocks
+other: {n} 個區塊
+
 {n} can’t sign in
 other: {n} 個無法登入
 
@@ -25902,6 +26064,9 @@ other: 已複製 {n} 個
 
 {n} coming up
 other: {n} 項即將到期
+
+{n} conflict copies
+other: {n} 份衝突副本
 
 {n} conversations
 other: {n} 個對話
@@ -26512,6 +26677,9 @@ other: {n} 個工作中
 {} bytes
 {} 位元組
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} 將無法再透過登入伺服器登入。這個帳號已開啟的工作階段會繼續執行，直到結束為止。
+
 {} can use passwordless sudo on this computer.
 {} 可以在這台電腦上使用免密碼 sudo。
 
@@ -26652,6 +26820,9 @@ other: {n} 個工作中
 
 {} didn’t download: {}
 {} 下載失敗：{}
+
+{} didn’t say how it is set.
+{} 沒有提供設定資訊。
 
 {} didn’t say how its limits stand.
 {} 未回報其上限狀態。
@@ -43668,3 +43839,179 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwords 中沒有可用的 SSH 金鑰
+Adding {} to the rex group
+正在將 {} 加入 rex 群組
+
+Allowing {} to sign in
+正在允許 {} 登入
+
+Apply the suggested settings
+套用建議設定
+
+Apply “{}”
+套用「{}」
+
+Applying the suggested settings
+正在套用建議設定
+
+Applying “{}”
+正在套用「{}」
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo 會從 GitHub 上的專案下載 Brush，核對已知的建置版本並測試，然後才將它設為帳號的 shell。
+
+Brush is then taken off.
+接著會解除安裝 Brush。
+
+Brush stays installed: {} still use it.
+{} 仍在使用 Brush，因此會保留安裝。
+
+Brush stays installed: {} still uses it.
+{} 仍在使用 Brush，因此會保留安裝。
+
+Connections already open aren’t touched.
+現有連線不受影響。
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+重新啟動後仍保留所有設定。如要恢復原來的設定，請在「微調」中選擇「還原…」。原來較高的值不會降低。
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+在「微調」中選擇「還原…」，即可恢復新帳號原先使用的 shell，Rex 修改過的每個帳號也會恢復各自原來的 shell。
+
+It starts now, and whenever the machine starts.
+伺服器現在就會啟動，日後每次開機也會啟動。
+
+It stays stopped, even when the machine restarts, until you start it here.
+伺服器會維持停止狀態，即使重新啟動電腦也一樣，直到你在這裡啟動它。
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+新帳號會恢復原先使用的 shell，Rex 修改過的每個帳號也會恢復各自原來的 shell。
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+移除 Olo 的檔案。Rex 伺服器會在下次啟動時恢復本身的限制，現在不會重新啟動。
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+移除 Olo 的檔案。共用 Rex 伺服器會在下次啟動時恢復本身的限制，現在不會重新啟動。
+
+Olo’s file is taken away, and the host’s own settings again.
+移除 Olo 的檔案，恢復主機原來的設定。
+
+Olo’s files are taken away, and the host’s own settings again.
+移除 Olo 的檔案，恢復主機原來的設定。
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+這項變更只影響你在這台主機上的 Rex 伺服器，其他帳號不受影響。新限制會在下次啟動時生效。如要恢復原來的限制，請在「微調」中選擇「還原…」。重新啟動會結束所有分頁中的程式。
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+只移除你的限制檔，其他帳號不受影響。你的 Rex 伺服器會在下次啟動時恢復本身的限制。執行中的伺服器不會重新啟動。
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+這項變更只影響這台主機上 {} 的 Rex 伺服器，其他帳號不受影響。新限制會在下次啟動時生效。如要恢復原來的限制，請在「微調」中選擇「還原…」。重新啟動會結束所有分頁中的程式。
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+只移除 {} 的限制檔，其他帳號不受影響。{} 的 Rex 伺服器會在下次啟動時恢復本身的限制。執行中的伺服器不會重新啟動。
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+開啟檔案和暫存檔的設定會從各程式下次登入或啟動時生效。
+
+Open sessions keep running.
+已開啟的工作階段會繼續執行。
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+各程式會從下次登入或啟動起使用 /var/tmp。重新啟動電腦會清空 /tmp，但不會清空 /var/tmp。
+
+Programs use /tmp again, from their next sign-in or start.
+各程式會從下次登入或啟動起重新使用 /tmp。
+
+Put back “{}”
+還原「{}」
+
+Putting back “{}”
+正在還原「{}」
+
+Removing {}
+正在移除「{}」
+
+Restart the login server
+重新啟動登入伺服器
+
+Restart the shared server
+重新啟動共用伺服器
+
+Restarting the login server
+正在重新啟動登入伺服器
+
+Restarting the shared server
+正在重新啟動共用伺服器
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Rex 伺服器會在下次啟動時採用新限制。由於重新啟動會結束所有分頁中的程式，Olo 不會自動重新啟動伺服器。
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+{} 上的共用 Rex 伺服器會在下次啟動時採用新限制。由於重新啟動會結束所有使用者各分頁中的程式，Olo 不會自動重新啟動伺服器。
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Rex 服務已變更。Olo 會根據新服務重新建立限制檔，並保留你的設定。變更會在 {} 上的共用 Rex 伺服器下次啟動時生效。重新啟動會結束所有使用者各分頁中的程式。準備好後，請自行從「伺服器」視窗重新啟動。
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex 服務已變更。Olo 會重新建立你的限制檔，並保留你的設定。這項變更只影響你在這台主機上的 Rex 伺服器，其他帳號不受影響。重新啟動會結束所有分頁中的程式。
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex 服務已變更。Olo 會重新建立 {} 的限制檔，並保留你的設定。這項變更只影響這台主機上 {} 的 Rex 伺服器，其他帳號不受影響。重新啟動會結束所有分頁中的程式。
+
+Starting the login server
+正在啟動登入伺服器
+
+Starting the shared server
+正在啟動共用伺服器
+
+Stopping the login server
+正在停止登入伺服器
+
+Stopping the shared server
+正在停止共用伺服器
+
+Take {} out of the rex group
+將 {} 移出 rex 群組
+
+Taking {} out of the rex group
+正在將 {} 移出 rex 群組
+
+The SSH server reads its settings again; open connections stay.
+SSH 伺服器會重新讀取設定，現有連線會保持開啟。
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+重新啟動後仍保留新值。如要恢復原來的值，請在「微調」中選擇「還原…」。
+
+The shared server’s limit file ({}) stays as it is.
+共用伺服器的限制檔（{}）維持不變。
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+表格顯示下次啟動時的設定。執行中的伺服器仍沿用原來的限制。
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+從下次登入開始，{} 就能使用共用伺服器。伺服器上的所有終端機都以 rex 帳號執行。
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+新限制會在 {} 上的共用 Rex 伺服器下次啟動時生效。重新啟動會結束所有使用者各分頁中的程式。準備好後，請自行從「伺服器」視窗重新啟動。如要恢復原來的限制，請在「微調」中選擇「還原…」。
+
+Updating Rex
+正在更新 Rex
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+你的 Rex 伺服器會在下次啟動時採用新限制。由於重新啟動會結束所有分頁中的程式，Olo 不會自動重新啟動伺服器。
+
+Your own Rex server keeps its limits.
+你的個人 Rex 伺服器會保留原來的限制。
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+從下次登入開始，{} 將無法再使用共用伺服器。已開啟的工作階段會繼續執行，直到工作階段結束。
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+{} 的 Rex 伺服器會在下次啟動時採用新限制。由於重新啟動會結束所有分頁中的程式，Olo 不會自動重新啟動伺服器。
+
+{}’s own Rex server keeps its limits.
+{} 的個人 Rex 伺服器會保留原來的限制。
+
+“{}” is removed from “accounts” and “defaults”.
+將從「accounts」和「defaults」中移除「{}」。

@@ -755,20 +755,13 @@ pub(crate) fn tweaks_suggested(tuning: &olo_rex_client::tune::Tuning) -> Vec<olo
 /// Plain-word amount for one Rex server limit value ("512 tabs", "1 tab",
 /// "no limit on tabs").
 fn rex_limit_amount(flag: &str, value: u64) -> String {
-    use olo_rex_client::tune::said;
     let (singular, plural, none) = match flag {
-        "--max-windows" => ("1 tab", "{} tabs", "no limit on tabs"),
-        "--max-panes" => ("1 pane", "{} panes", "no limit on panes"),
-        "--max-sessions" => ("1 session", "{} sessions", "no limit on sessions"),
-        _ => ("1 block", "{} blocks", "no limit on blocks"),
+        "--max-windows" => ("1 tab", "{n} tabs", "no limit on tabs"),
+        "--max-panes" => ("1 pane", "{n} panes", "no limit on panes"),
+        "--max-sessions" => ("1 session", "{n} sessions", "no limit on sessions"),
+        _ => ("1 block", "{n} blocks", "no limit on blocks"),
     };
-    if value == u64::MAX {
-        olo_kit::words::tr(none).into()
-    } else if value == 1 {
-        olo_kit::words::tr(singular).into()
-    } else {
-        olo_kit::words::tr(plural).replace("{}", &said(flag, value))
-    }
+    if value == u64::MAX { olo_kit::words::tr(none).into() } else { olo_kit::words::grouped_count(value, singular, plural) }
 }
 
 /// Plain-word waiting-for-restart status for [`Tune::RexLimits`]: names the
@@ -792,7 +785,10 @@ fn pending_restart_status(kept: bool, running: olo_rex_client::tune::RexLimitVal
 /// status words (after the dot beside the tweak's name).
 pub(crate) fn tweak_state(tuning: &olo_rex_client::tune::Tuning, tune: olo_rex_client::tune::Tune) -> (Light, String) {
     use olo_rex_client::tune::Tune;
-    let said = |name: &str, value| olo_kit::words::of_said(&olo_rex_client::tune::said(name, value));
+    let said = |name: &str, value| match tune {
+        Tune::Sessions | Tune::RexLimits if value != u64::MAX => style::integer(value),
+        _ => olo_kit::words::of_said(&olo_rex_client::tune::said(name, value)),
+    };
     let stands = tuning.of(tune);
     let short: Vec<_> = stands.values.iter().filter(|v| !v.met()).collect();
     if tune == Tune::RexLimits && tuning.rex_limits.blocked.is_some() {
@@ -2283,6 +2279,20 @@ mod tests {
         assert_eq!((said(&ss), ss.busy), ((Light::On, "Syncing…", None), true));
         let gone = Kept { state: KeptState::Gone, conflicts: vec![], ..base_kept };
         assert_eq!(said(&kept_stands(&gone)), (Light::Off, "Gone from the host", None));
+    }
+
+    #[test]
+    fn german_host_limits_show_local_counts_and_units() {
+        use olo_rex_client::tune::{Tune, Tuning};
+
+        crate::test_language::in_language("de", || {
+            let t = Tuning::read(
+                "MaxSessions 10\nrex.v1.mode=shared\nrex.v1.kept.system=0\nrex.v1.status.system=ok\nrex.v1.unit.system=/usr/bin/rex server run\n\
+                 rex.v1.loaded.system=/usr/bin/rex server run --max-windows 512 --max-panes 128 --max-sessions 128\n",
+            );
+            assert_eq!(tweak_state(&t, Tune::Sessions).1, "10 jetzt, 1.024 empfohlen");
+            assert_eq!(tweak_state(&t, Tune::RexLimits).1, "1.024 Blöcke jetzt, 4.096 empfohlen");
+        });
     }
 
     #[test]
