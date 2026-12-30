@@ -10,8 +10,9 @@ its color.
 
 * For presets, use `outline` with `query: "swatches"`. Extend
   `session-swatches` in a layer to keep the existing presets. Rex
-  displays the first three entries in a roomy window. Check the
-  order in the preview. See `otalk guide change` for a complete layer.
+  displays the first three entries. Check the order in a 440 × 340
+  preview and a wider one with RGB controls. For an older base,
+  start with the wide preview in `otalk guide change`.
 * To change which parts of the window use the chosen color, replace
   `session-window-style`. The original `WindowStyle(accent: chosen)`
   supplies the menu, active border and focus ring. For only the menu

@@ -47,7 +47,12 @@ session to use its own color. Two Rex windows showing the same
 session follow the same choice. **Reset** clears the choice for
 the selected session.
 
-A personal layer can change `session-swatches` and
+Extend `session-swatches` in a personal layer to add named presets.
+Rex shows the first three even when you tile the window on the left
+or right half of the desktop. In a narrow column or a short tile,
+use the color wheel.
+
+To choose which controls use that color, replace
 `session-window-style`. For example, use
 `WindowStyle(menu_highlight: chosen, active_border: chosen)` to
 keep focus rings in the desktop color. A layer can test

@@ -2256,8 +2256,13 @@ fn an_author_can_preview_the_session_preset_from_the_change_guide() -> anyhow::R
                 draft = made["draft"].as_str().unwrap().to_owned();
             }
             Some("preview") => {
-                let tried = success(&client, request).result;
-                assert!(tried["after"]["view"].to_string().contains("#136d76"));
+                let mut compact = request.clone();
+                compact["id"] = json!("half-screen");
+                compact["fixture"] = json!({"width":440,"height":340});
+                for preview in [request, compact] {
+                    let tried = success(&client, preview).result;
+                    assert!(tried["after"]["view"].to_string().contains("#136d76"));
+                }
                 assert_eq!(registry.status("rex")?.revision, live.revision);
                 return Ok(());
             }

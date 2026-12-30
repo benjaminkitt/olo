@@ -186,8 +186,9 @@ in the field’s module, call it from the field and replace only that
 function in the layer. Explain that disabling the layer restores
 the original hints and leaves the helper in the source.
 
-In Rex, extend `session-swatches` to add presets. A wide color editor
-shows the first three. Replace `session-window-style` to choose the
+In Rex, extend `session-swatches` to add presets. Check the first
+three in a wide preview. On the current base, try a 440 × 340
+preview too. Replace `session-window-style` to choose the
 color roles. For the menu and border only, set
 `WindowStyle(menu_highlight: chosen, active_border: chosen)`.
 `accent` also changes focus rings. Use `guide rex` to simulate sessions

@@ -72,20 +72,22 @@ view accentEditor() for line rex.accent {
     let key = sessionKey
     let color = sessionAccent() ?? theme.accent
     Panel(density: .compact) {
-        Row(gap: 6, align: .center) {
+        Row(gap: 10, align: .center) {
             ColorPicker(color, plane: true, id: "session-wheel", name: "Session hue and saturation",
                 change: c => setAccent(key, c.hex))
             if window.roomy && !window.short {
-                ColorPicker(color, id: "session-rgb", name: "Session RGB channels",
-                    change: c => setAccent(key, c.hex))
+                Pane(kind: .detail, grow: 1, max_width: 368) {
+                    ColorPicker(color, id: "session-rgb", name: "Session RGB channels",
+                        change: c => setAccent(key, c.hex))
+                }
             }
-            Column(grow: 1, gap: 6) {
+            Column(gap: 6, min_width: if !window.narrow { 260 } else { 0 }) {
                 Row(gap: 6, align: .center) {
                     if !window.narrow { Text("Session Color", id: "session-heading", emphasis: true) }
                     Text(color.hex, id: "session-hex", mono: true, fill: color, color: swatchText(color.hex), pad_x: 3)
                 }
                 let samples = sessionSwatches()
-                if window.roomy && !window.short && !samples.is_empty {
+                if !window.narrow && !window.short && !samples.is_empty {
                     ActionBar(density: .compact, position: .start) {
                         for i, sample in samples.take(3) {
                             if validInk(sample.hex) {
