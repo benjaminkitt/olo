@@ -10332,6 +10332,14 @@ With `--map-root-user` tsession looks for its busd in root's home, and
 doesn't start. `unshare` goes on after a `SIGTERM`, so a limit on it is
 `timeout -s KILL`.
 
+The same applies to `olo-screen stop`. Separate `OLO_SCREENS_STATE`
+and `XDG_RUNTIME_DIR` folders isolate the descriptors. Stop also looks
+for sessions that started before they could write a descriptor. A test
+in Jato's user namespace could see a running Agent Screen outside the
+test but could not read its environment. Stop correctly refused the
+cleanup. Give the CLI and both test sessions a private process list
+as in `apps/screen/tests/screens_state_isolation.rs`.
+
 ## A click can come before what it is for is on the screen (2026-12-26)
 
 An app's tree (`{"tree":true}`) lists a surface's controls once they are

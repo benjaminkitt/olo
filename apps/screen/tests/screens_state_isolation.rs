@@ -4,6 +4,8 @@
 //! `rename`, `list`, and `stop`, and is recognised as isolating by `olo-armada-core`'s
 //! `ScreenManager`.
 
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
@@ -450,6 +452,25 @@ fn real_olo_screen_isolates_same_named_screens_by_olo_screens_state() {
 
 #[test]
 fn two_agents_with_real_olo_screen_keep_same_named_screens_apart_across_list_rename_and_stop() {
+    // Stop checks for sessions without a descriptor too. Private runtime
+    // folders alone leave the host's sessions visible in /proc.
+    if std::process::id() != 1 {
+        let thread = std::thread::current();
+        let mut child = Command::new("/usr/bin/unshare")
+            .args(["--user", "--map-current-user", "--pid", "--fork", "--mount-proc", "--kill-child"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", thread.name().unwrap(), "--quiet"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let status = test_child::wait(&mut child, Instant::now() + HANG_GUARD);
+        let output = child.wait_with_output().unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(status.success() && report.contains("1 passed"), "screen isolation in private /proc ({status})\n{report}");
+        return;
+    }
+    assert_eq!(std::fs::read_link("/proc/self").unwrap(), Path::new("1"), "the test must see its own process list");
     let real_bin = PathBuf::from(env!("CARGO_BIN_EXE_olo-screen"));
     let dir = test_dir::new("os-two-agents-");
     let home = dir.path().join("home");
