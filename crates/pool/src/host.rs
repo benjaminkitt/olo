@@ -75,6 +75,27 @@ pub fn desktop_socket() -> PathBuf {
     olo_xdg::state_dir().join("pool.sock")
 }
 
+/// The only operations that can discard an unresolved reset. An old
+/// host must reject the new envelope before it can attempt the change.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum AccountChange {
+    Add {
+        provider: Provider,
+    },
+    SignIn {
+        id: String,
+    },
+    Remove {
+        id: String,
+    },
+    Take {
+        accounts: Vec<Synced>,
+        #[serde(default)]
+        from: String,
+    },
+}
+
 /// One thing asked of a pool.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -121,6 +142,11 @@ pub enum Ask {
         #[serde(default)]
         credit: Option<String>,
     },
+    ChangeAccount {
+        change: AccountChange,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirmation: Option<crate::gateway::ResetConfirmation>,
+    },
     /// Every account's quota read now.
     Refresh,
     /// "Never use usage credits", on or off.
@@ -146,6 +172,14 @@ pub enum Ask {
     Give {
         ids: Vec<String>,
         to: String,
+    },
+    /// A giver must support a safe return before a Sync begins.
+    GiveForSync {
+        ids: Vec<String>,
+        to: String,
+    },
+    ReturnSync {
+        receipt: String,
     },
     /// Accounts given by another pool taken in ([`Shared::take`]).
     Take {
@@ -264,10 +298,18 @@ impl Shared {
                 error: p.error.clone(),
                 save_error: p.save_error.clone(),
                 never_credits: p.saved.never_credits,
-                accounts: p.saved.accounts.iter().filter(|a| a.provider.is_served()).cloned().map(|mut a| {
-                    a.pending_grant = None;
-                    a
-                }).collect(),
+                accounts: p
+                    .saved
+                    .accounts
+                    .iter()
+                    .filter(|a| a.provider.is_served())
+                    .cloned()
+                    .map(|mut a| {
+                        a.hide_pending_grant();
+                        a.redeeming = None;
+                        a
+                    })
+                    .collect(),
                 sign_ins: p
                     .saved
                     .accounts
@@ -329,15 +371,25 @@ impl Shared {
     /// one. Its id, its name, and whether the pool had it already. Blocks
     /// (the client's files; the vault's save, ten seconds at most).
     pub fn add_local(self: &Arc<Self>, provider: Provider, target: Option<&str>) -> Result<(String, String, bool), String> {
+        self.add_local_confirmed(provider, target, None).map_err(|e| e.to_string())
+    }
+
+    fn add_local_confirmed(
+        self: &Arc<Self>,
+        provider: Provider,
+        target: Option<&str>,
+        confirmation: Option<&crate::gateway::ResetConfirmation>,
+    ) -> Result<(String, String, bool), crate::gateway::ChangeError> {
         let _work = crate::ownership::admit(provider)?;
         if !provider.is_served() {
-            return Err(format!(/* words */ "Token Manager doesn’t serve {}.", provider.client()));
+            return Err(format!(/* words */ "Token Manager doesn’t serve {}.", provider.client()).into());
         }
         let found = crate::import::this_computer(provider).found?;
         let said = SignedInAs { email: found.email.clone(), plan: found.plan.clone(), org: found.org.clone(), separate: false };
         let mut a = Account::new(crate::store::new_id(), found.name(), found.provider);
         (a.email, a.plan, a.org) = (found.email, found.plan, found.org);
-        let taken = self.take_sign_in(target, a, found.credential, said, |_| true)?.ok_or_else(|| /* words */ "A newer sign-in for that account was taken meanwhile.".to_owned())?;
+        let taken =
+            self.take_sign_in_confirmed(target, a, found.credential, said, confirmation, |_| true)?.ok_or_else(|| /* words */ "A newer sign-in for that account was taken meanwhile.".to_owned())?;
         // (Said added once the vault holds it: a sign-in only memory has
         // is lost with the process.)
         self.keep(Duration::from_secs(10)).map_err(|e| format!(/* words */ "{} was read, but couldn’t be saved yet ({e}). It is tried again by itself.", taken.1))?;
@@ -354,37 +406,53 @@ pub const KEPT_ENV: &str = "OLO_POOL_HOST_KEPT";
 // plus time for the saver to write and reply.
 const SAVE_WITHIN: Duration = crate::store::LOCK_WAIT.saturating_add(Duration::from_secs(5));
 
+fn change_account(shared: &Arc<Shared>, change: AccountChange, confirmation: Option<&crate::gateway::ResetConfirmation>) -> Value {
+    use crate::gateway::ChangeError;
+    let taking = matches!(&change, AccountChange::Take { .. });
+    let result = match change {
+        AccountChange::Add { provider } => shared.add_local_confirmed(provider, None, confirmation).map(|(id, name, again)| json!({"ok": true, "id": id, "name": name, "again": again})),
+        AccountChange::SignIn { id } => {
+            let Some(provider) = shared.pool.lock().unwrap().account(&id).map(|a| a.provider) else {
+                return json!({"error": /* words */ "That account isn’t in Token Manager any more."});
+            };
+            shared.add_local_confirmed(provider, Some(&id), confirmation).map(|(id, name, _)| json!({"ok": true, "id": id, "name": name, "again": true}))
+        }
+        AccountChange::Remove { id } => {
+            let Some(name) = shared.pool.lock().unwrap().account(&id).map(|a| a.name.clone()) else {
+                return json!({"error": /* words */ "That account isn’t in Token Manager any more."});
+            };
+            shared.remove_confirmed(&id, confirmation).map(|()| json!({"ok": true, "name": name}))
+        }
+        AccountChange::Take { accounts, from } => shared.take_confirmed(accounts, &from, confirmation).map(|taken| json!({"ok": true, "taken": taken})),
+    };
+    let mut refusal = match result {
+        Ok(answer) => return answer,
+        // Older senders reclaim the sign-ins on any top-level error.
+        // They leave them here if the response has no `taken` list.
+        Err(ChangeError::TransferUncertain) => return json!({"transfer_uncertain": true}),
+        Err(ref why @ ChangeError::Confirm(ref need)) => json!({"error": why.to_string(), "confirm_reset": need}),
+        Err(ChangeError::Refused(why)) => json!({"error": why}),
+    };
+    if taking {
+        refusal["not_taken"] = true.into();
+    }
+    refusal
+}
+
 /// Answers one asking (public for tests over the wire). `Watch`, `Stop`
 /// and `Upgrade` are the listener's own ([`serve`]).
 pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
+    let for_sync = matches!(&ask, Ask::GiveForSync { .. });
     let failed = |why: String| json!({"error": why});
     let done = || json!({"ok": true});
     match ask {
         Ask::Status => shared.hosted_status(),
         Ask::View { running } => serde_json::to_value(shared.view(running)).unwrap_or_else(|e| failed(e.to_string())),
         Ask::Watch => failed("a watch is kept open: `olo-pool-host watch`".into()),
-        Ask::Add { provider } => match shared.add_local(provider, None) {
-            Ok((id, name, again)) => json!({"ok": true, "id": id, "name": name, "again": again}),
-            Err(why) => failed(why),
-        },
-        Ask::SignIn { id } => {
-            let Some(provider) = shared.pool.lock().unwrap().account(&id).map(|a| a.provider) else {
-                return failed(/* words */ "That account isn’t in Token Manager any more.".into());
-            };
-            match shared.add_local(provider, Some(&id)) {
-                Ok((id, name, _)) => json!({"ok": true, "id": id, "name": name, "again": true}),
-                Err(why) => failed(why),
-            }
-        }
-        Ask::Remove { id } => {
-            let Some(name) = shared.pool.lock().unwrap().account(&id).map(|a| a.name.clone()) else {
-                return failed(/* words */ "That account isn’t in Token Manager any more.".into());
-            };
-            match shared.remove(&id) {
-                Ok(()) => json!({"ok": true, "name": name}),
-                Err(why) => failed(why),
-            }
-        }
+        Ask::ChangeAccount { change, confirmation } => change_account(shared, change, confirmation.as_ref()),
+        Ask::Add { provider } => change_account(shared, AccountChange::Add { provider }, None),
+        Ask::SignIn { id } => change_account(shared, AccountChange::SignIn { id }, None),
+        Ask::Remove { id } => change_account(shared, AccountChange::Remove { id }, None),
         Ask::Rename { id, name } => {
             let name = name.trim();
             if name.is_empty() {
@@ -440,21 +508,24 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
             Ok(pid) => json!({"ok": true, "pid": pid}),
             Err(why) => failed(why.to_string()),
         },
-        Ask::Give { ids, to } => {
+        Ask::ReturnSync { receipt } => shared.return_sync(&receipt).map_or_else(failed, |()| done()),
+        Ask::Give { ids, to } | Ask::GiveForSync { ids, to } => {
             if !shared.has_runtime() {
                 return failed(/* words */ "Token Manager’s gateway isn’t running yet.".into());
             }
             let s = shared.clone();
-            match shared.wait(async move { s.give(&ids, &to).await }) {
-                Some(Ok(accounts)) => json!({"ok": true, "accounts": accounts}),
+            match shared.wait(async move {
+                let receipt = for_sync.then(crate::store::new_uuid);
+                let accounts = s.give_for_sync(&ids, &to, receipt.as_deref()).await?;
+                Ok::<_, String>((accounts, receipt))
+            }) {
+                Some(Ok((accounts, Some(receipt)))) => json!({"ok": true, "accounts": accounts, "receipt": receipt}),
+                Some(Ok((accounts, None))) => json!({"ok": true, "accounts": accounts}),
                 Some(Err(why)) => failed(why),
                 None => failed(/* words */ "Token Manager didn’t answer in time; nothing was given.".into()),
             }
         }
-        Ask::Take { accounts, from } => match shared.take(accounts, &from) {
-            Ok(taken) => json!({"ok": true, "taken": taken}),
-            Err(why) => failed(why),
-        },
+        Ask::Take { accounts, from } => change_account(shared, AccountChange::Take { accounts, from }, None),
         Ask::Stop => match shared.stop(SAVE_WITHIN) {
             Ok(()) => json!({"stopping": true}),
             Err(why) => failed(format!("Token Manager is still running. It couldn’t save the accounts. {why}")),

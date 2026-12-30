@@ -43,6 +43,17 @@ impl Pool {
                     r#"{"off":false,"clients":[["claude",true],["codex",false]],"proxy_port":0}"#
                 } else if line.contains("\"status\"") {
                     r#"{"off":false,"accounts":[]}"#
+                } else if line.contains("\"change_account\"") {
+                    let ask: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    assert!(ask["confirmation"].is_null());
+                    match ask["change"]["id"].as_str() {
+                        Some("pending") => r#"{"error":"This account has an unanswered reset request. Confirm before discarding it.","confirm_reset":{"account":"pending","token":"private-choice"}}"#,
+                        Some("older") => r#"{"error":"not understood: unknown variant `change_account`"}"#,
+                        _ => r#"{"ok":true}"#,
+                    }
+                } else if line.contains("\"remove\"") {
+                    // An older service would accept an unguarded removal.
+                    r#"{"ok":true}"#
                 } else {
                     r#"{"error":"not asked of this pool"}"#
                 };
@@ -266,6 +277,12 @@ fn only_the_accounts_own_daemon_asks_its_pool_uses_its_tmp_and_writes_its_skills
     assert!(own.claude_pooled(), "the account's pool serves Claude Code, and its daemon says it doesn't");
     let asked = pool.asked.lock().unwrap().clone();
     assert!(asked.iter().any(|l| l.contains("\"status\"")) && asked.iter().any(|l| l.contains("\"view\"")), "{asked:?}");
+    let remove = |id: &str| own.ask(Request::PoolAccountRemove { account_id: id.into() }).expect("the daemon answers");
+    let pending = remove("pending");
+    assert!(!pending.ok && pending.error.as_deref().is_some_and(|why| why.contains("Token Manager") && why.contains("reset") && !why.contains("private-choice")));
+    let older = remove("older");
+    assert!(!older.ok && older.error.as_deref().is_some_and(|why| why.contains("Update Token Manager")));
+    assert!(remove("ready").ok);
 
     // A person's Install Skills on a host with no project yet (it needs a host, never a
     // project): the folder Codex, Antigravity and Pi share, said of each.

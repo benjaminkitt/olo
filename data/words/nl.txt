@@ -44511,3 +44511,30 @@ De eigen Rex-server van {} behoudt zijn limieten.
 
 “{}” is removed from “accounts” and “defaults”.
 ‘{}’ wordt verwijderd uit ‘accounts’ en ‘defaults’.
+
+This account has an unanswered reset request. Confirm before discarding it.
+Voor dit account staat nog een verzoek om vernieuwing open. Bevestig dat je het wilt verwijderen.
+
+The reset request or account changed. Review the account and try again.
+Het verzoek om vernieuwing of het account is gewijzigd. Controleer het account en probeer het opnieuw.
+
+Sync one account at a time when several have unanswered reset requests.
+Als er voor meerdere accounts nog een verzoek om vernieuwing openstaat, synchroniseer dan één account tegelijk.
+
+Remove “{}” and discard its unanswered reset request?
+“{}” en het openstaande verzoek om vernieuwing verwijderen?
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+De aanmelding voor “{}” vervangen en het openstaande verzoek om vernieuwing verwijderen?
+
+Token Manager can no longer check whether the provider used a reset credit.
+Token Manager kan dan niet meer controleren of de aanbieder vernieuwingstegoed heeft gebruikt.
+
+Update Token Manager on the host before changing accounts.
+Werk Token Manager op de host bij voordat je accounts wijzigt.
+
+This transfer has ended or changed.
+Deze overdracht is beëindigd of gewijzigd.
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager kon de synchronisatie niet ongedaan maken. Controleer op welke computer het account staat voordat je het opnieuw probeert.

@@ -44511,3 +44511,30 @@ Le serveur Rex personnel de {} conserve ses limites.
 
 “{}” is removed from “accounts” and “defaults”.
 « {} » sera retiré de « accounts » et de « defaults ».
+
+This account has an unanswered reset request. Confirm before discarding it.
+Une demande de réinitialisation de ce compte reste sans réponse. Confirmez que vous voulez l’abandonner.
+
+The reset request or account changed. Review the account and try again.
+La demande de réinitialisation ou le compte a changé. Vérifiez le compte et réessayez.
+
+Sync one account at a time when several have unanswered reset requests.
+Si plusieurs comptes ont des demandes de réinitialisation sans réponse, synchronisez-les un par un.
+
+Remove “{}” and discard its unanswered reset request?
+Retirer « {} » et abandonner sa demande de réinitialisation sans réponse ?
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+Remplacer la connexion de « {} » et abandonner sa demande de réinitialisation sans réponse ?
+
+Token Manager can no longer check whether the provider used a reset credit.
+Token Manager ne pourra plus vérifier si le fournisseur a utilisé un crédit de réinitialisation.
+
+Update Token Manager on the host before changing accounts.
+Mettez à jour Token Manager sur l’hôte avant de modifier les comptes.
+
+This transfer has ended or changed.
+Ce transfert est terminé ou a changé.
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager n’a pas pu annuler cette synchronisation. Vérifiez sur quel ordinateur se trouve le compte avant de réessayer.

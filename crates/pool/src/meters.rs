@@ -125,7 +125,7 @@ pub fn of(p: &Pool, paused: &[Provider], paces: &Paces, pid: u32) -> PoolMeters 
                     resets_at: w.resets_at,
                     models: if w.name == "overage" { vec!["overage".to_owned()] } else { w.scoped_models() },
                     since: paces.since(&a.id, &w.name),
-                    resets: a.credits.iter().filter(|c| c.usable_at_limit(now) && c.clears(a.provider, w)).map(|c| c.remaining).sum(),
+                    resets: a.login_credits().iter().filter(|c| c.usable_at_limit(now) && c.clears(a.provider, w)).map(|c| c.remaining).sum(),
                 })
                 .collect(),
         })

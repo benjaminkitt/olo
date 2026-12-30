@@ -14700,3 +14700,12 @@ Your own Rex server keeps its limits.
 {}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
 {}’s own Rex server keeps its limits.
 “{}” is removed from “accounts” and “defaults”.
+This account has an unanswered reset request. Confirm before discarding it.
+The reset request or account changed. Review the account and try again.
+Sync one account at a time when several have unanswered reset requests.
+Remove “{}” and discard its unanswered reset request?
+Replace the sign-in for “{}” and discard its unanswered reset request?
+Token Manager can no longer check whether the provider used a reset credit.
+Update Token Manager on the host before changing accounts.
+This transfer has ended or changed.
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.

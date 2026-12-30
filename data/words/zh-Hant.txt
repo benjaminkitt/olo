@@ -44105,3 +44105,30 @@ Your own Rex server keeps its limits.
 
 “{}” is removed from “accounts” and “defaults”.
 將從「accounts」和「defaults」中移除「{}」。
+
+This account has an unanswered reset request. Confirm before discarding it.
+此帳號有一個尚未收到回覆的重設請求。請先確認是否要捨棄此請求。
+
+The reset request or account changed. Review the account and try again.
+重設請求或帳號已變更。請檢查帳號後再試一次。
+
+Sync one account at a time when several have unanswered reset requests.
+如果多個帳號的重設請求尚未收到回覆，請逐一同步這些帳號。
+
+Remove “{}” and discard its unanswered reset request?
+移除「{}」並捨棄尚未收到回覆的重設請求嗎？
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+取代「{}」的登入資訊並捨棄該帳號尚未收到回覆的重設請求嗎？
+
+Token Manager can no longer check whether the provider used a reset credit.
+之後，Token Manager 將無法再確認供應商是否使用了重設點數。
+
+Update Token Manager on the host before changing accounts.
+請先更新主機上的 Token Manager，再變更帳號。
+
+This transfer has ended or changed.
+此傳輸已結束或已變更。
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager 無法復原這次同步。請確認帳號在哪部電腦上，再試一次。

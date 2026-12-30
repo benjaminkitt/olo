@@ -42,6 +42,50 @@ mod hosted;
 mod reports;
 pub use hosted::{Synced, Taken, Took, same_account};
 
+/// An answer to a single question about a reset. The token cannot be
+/// used for another row, another reset or a different proposed change.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResetConfirmation {
+    pub account: String,
+    pub token: String,
+}
+
+impl std::fmt::Debug for ResetConfirmation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResetConfirmation").finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeError {
+    Refused(String),
+    Confirm(ResetConfirmation),
+    /// The receiver changed its accounts and could still save them.
+    TransferUncertain,
+}
+
+impl From<String> for ChangeError {
+    fn from(why: String) -> Self {
+        Self::Refused(why)
+    }
+}
+
+impl std::fmt::Display for ChangeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused(why) => f.write_str(why),
+            Self::Confirm(_) => f.write_str(/* words */ "This account has an unanswered reset request. Confirm before discarding it."),
+            Self::TransferUncertain => f.write_str(/* words */ "Saving Token Manager’s accounts is taking longer than it should."),
+        }
+    }
+}
+
+impl std::error::Error for ChangeError {}
+
+fn changed_reset() -> ChangeError {
+    ChangeError::Refused(/* words */ "The reset request or account changed. Review the account and try again.".into())
+}
+
 use crate::{
     activity::{Activity, Direct, DirectUse},
     intercept::Route,
@@ -156,6 +200,9 @@ pub struct Pool {
     /// Before the oldest known grant, the whole observation is stale.
     reset_cutoff: HashMap<String, i64>,
     recent_resets: HashMap<String, VecDeque<RecentReset>>,
+    // Only the latest Sync can undo its own transfer. Receipts do not
+    // cross a restart or appear in a snapshot.
+    returns: HashMap<String, hosted::SyncReturn>,
     /// Last `reset_id` seen by this borrower from `(keeper, account)`.
     keeper_reset_id: HashMap<(String, String), String>,
     /// Accounts whose sign-in was just taken in and isn't in the vault yet
@@ -371,7 +418,7 @@ pub const USAGE_EVERY: Duration = Duration::from_secs(30);
 
 /// What a sign-in says of its account, set with it as it's signed in again
 /// ([`Shared::reauth_as`]).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct SignedInAs {
     pub email: Option<String>,
     pub plan: Option<String>,
@@ -386,6 +433,9 @@ type ClientKey = (String, bool);
 type AccountClient = Arc<olo_net::PerNetwork<reqwest::Client>>;
 
 pub struct Shared {
+    // Each running pool issues its own confirmations. A restart,
+    // including a handover, requires a fresh decision.
+    confirmation_key: std::sync::OnceLock<[u8; 32]>,
     pub pool: Mutex<Pool>,
     store: Mutex<Option<Store>>,
     pub(crate) writers: crate::ownership::managed::Writers,
@@ -743,6 +793,7 @@ impl Shared {
             p.resets.clear();
             p.reset_cutoff.clear();
             p.recent_resets.clear();
+            p.returns.clear();
             p.keeper_reset_id.clear();
             let early = p.before_open.take();
             let at = now_ms();
@@ -807,6 +858,7 @@ impl Shared {
         let http = olo_net::PerNetwork::new(new_client);
         let capture_disk = lazy || store.is_some();
         let shared = Arc::new(Shared {
+            confirmation_key: Default::default(),
             pool: Mutex::new(Pool { saved, loaded: !lazy, ..Default::default() }),
             store: Mutex::new(store),
             writers: Default::default(),
@@ -1448,7 +1500,7 @@ impl Shared {
         let p = self.pool.lock().unwrap();
         let mut saved = p.saved.clone();
         for account in &mut saved.accounts {
-            account.pending_grant = None;
+            account.hide_pending_grant();
         }
         // (Its activity read apart, with `activity`.)
         Pool {
@@ -1469,6 +1521,7 @@ impl Shared {
             resets: p.resets.clone(),
             reset_cutoff: HashMap::new(),
             recent_resets: HashMap::new(),
+            returns: HashMap::new(),
             keeper_reset_id: p.keeper_reset_id.clone(),
             unsaved: p.unsaved.clone(),
             renewed_here: p.renewed_here.clone(),
@@ -1528,12 +1581,24 @@ impl Shared {
         said: SignedInAs,
         newest: impl FnOnce(&str) -> bool,
     ) -> Result<Option<(String, String, bool)>, String> {
+        self.take_sign_in_confirmed(target, new, credential, said, None, newest).map_err(|why| why.to_string())
+    }
+
+    pub fn take_sign_in_confirmed(
+        self: &Arc<Self>,
+        target: Option<&str>,
+        new: Account,
+        credential: Credential,
+        said: SignedInAs,
+        confirmation: Option<&ResetConfirmation>,
+        newest: impl FnOnce(&str) -> bool,
+    ) -> Result<Option<(String, String, bool)>, ChangeError> {
         let _work = crate::ownership::admit(new.provider)?;
         let _edit = self.editing()?;
         let taken = {
             let mut p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err(p.error.clone().unwrap_or_else(|| /* words */ "Token Manager’s accounts aren’t open yet.".into()));
+                return Err(ChangeError::Refused(p.error.clone().unwrap_or_else(|| /* words */ "Token Manager’s accounts aren’t open yet.".into())));
             }
             // (Found by its email; else, where it says none, as the account
             // whose sign-in it is already: one taken twice (in the vault
@@ -1563,7 +1628,7 @@ impl Shared {
             {
                 let client = new.provider.client();
                 let other = p.saved.accounts.iter().find(|a| a.id != row.id && hosted::same_account(a.provider, a.email.as_deref(), new.provider, Some(is)));
-                return Err(match other {
+                return Err(ChangeError::Refused(match other {
                     Some(other) => {
                         format!(
                             /* words */ "{client} is signed in as {is}, which is {} in Token Manager, not {} ({was}). Sign in to {client} as {was}, then choose Sign In Again.",
@@ -1574,9 +1639,17 @@ impl Shared {
                         /* words */ "{client} is signed in as {is}, not as {was}. Sign in to {client} as {was}, then choose Sign In Again for {}; or choose Add Account to add {is}.",
                         row.name
                     ),
-                });
+                }));
             }
             let id = existing.clone().unwrap_or_else(|| new.id.clone());
+            let row = p.account(&id);
+            if row.is_some_and(|a| a.provider != new.provider || existing.is_none()) {
+                return Err(changed_reset());
+            }
+            self.can_replace(&p, &id)?;
+            let losing = row.filter(|a| replaces_claim(&p, a, &credential, said.email.as_deref(), said.org.as_deref()));
+            self.check_reset(&p, losing, confirmation, ("sign_in", target, new.provider, &credential, &said))?;
+            let discard = losing.is_some();
             if !newest(&id) {
                 return Ok(None);
             }
@@ -1593,12 +1666,11 @@ impl Shared {
             };
             // (Not in the vault until its first save: neither served,
             // renewed nor carried meanwhile, `Pool::unsaved`.)
-            self.can_replace(&p, &account)?;
             taken_in(&mut p, &account);
-            reauth_locked(&mut p, &account, credential, |a| set_said(a, said)).map(|r| ((account, r.name.clone(), true), r))
+            reauth_locked(&mut p, &account, credential, discard, |a| set_said(a, said)).map(|r| ((account, r.name.clone(), true), r))
         };
         let Some((taken, r)) = taken else {
-            return Err(/* words */ "That account left Token Manager while its sign-in was read.".to_owned());
+            return Err(ChangeError::Refused(/* words */ "That account left Token Manager while its sign-in was read.".into()));
         };
         self.after_reauth(&taken.0, r);
         Ok(Some(taken))
@@ -1616,22 +1688,30 @@ impl Shared {
     /// one that's gone (removed while the sign-in was read: it was kept
     /// with no account); whether it was there.
     pub fn reauth(self: &Arc<Self>, id: &str, credential: Credential) -> bool {
-        self.reauth_with(id, credential, |_| {}).is_some()
+        self.reauth_with(id, credential, None).is_some()
     }
 
     /// [`Shared::reauth`], what the sign-in says of the account set with it
     /// under the same lock, where it was signed in too, whichever way that
     /// changed: its name, None if it's gone.
     pub fn reauth_as(self: &Arc<Self>, id: &str, credential: Credential, said: SignedInAs) -> Option<String> {
-        self.reauth_with(id, credential, move |a| set_said(a, said))
+        self.reauth_with(id, credential, Some(said))
     }
 
-    fn reauth_with(self: &Arc<Self>, id: &str, credential: Credential, update: impl FnOnce(&mut Account)) -> Option<String> {
+    fn reauth_with(self: &Arc<Self>, id: &str, credential: Credential, said: Option<SignedInAs>) -> Option<String> {
         let _edit = self.editing().ok()?;
         let mut pool = self.pool.lock().unwrap();
         let _work = crate::ownership::admit(pool.account(id)?.provider).ok()?;
         self.can_replace(&pool, id).ok()?;
-        let r = reauth_locked(&mut pool, id, credential, update)?;
+        let row = pool.account(id)?;
+        if replaces_claim(&pool, row, &credential, said.as_ref().and_then(|s| s.email.as_deref()), said.as_ref().and_then(|s| s.org.as_deref())) {
+            return None;
+        }
+        let r = reauth_locked(&mut pool, id, credential, false, |a| {
+            if let Some(said) = said {
+                set_said(a, said);
+            }
+        })?;
         drop(pool);
         let name = r.name.clone();
         self.after_reauth(id, r);
@@ -1720,19 +1800,49 @@ impl Shared {
         Ok(())
     }
 
+    /// Called under the same lock as the proposed edit. An approval
+    /// never turns into an unconditional edit if the request has since
+    /// been settled or the target changed.
+    fn check_reset(&self, p: &Pool, losing: Option<&Account>, answer: Option<&ResetConfirmation>, change: impl Serialize) -> Result<(), ChangeError> {
+        let Some(row) = losing else {
+            return if answer.is_some() { Err(changed_reset()) } else { Ok(()) };
+        };
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        use sha2::{Digest as _, Sha256};
+        // The serialized change can contain a sign-in. Keep no copy
+        // after computing the fingerprint, including on cancellation.
+        let state = (&row.id, &row.name, row.provider, row.login, p.identity(&row.id), &row.email, &row.org, &row.redeeming, &row.pending_grant);
+        let data = zeroize::Zeroizing::new(serde_json::to_vec(&(state, p.saved.credentials.get(&row.id), change)).map_err(|_| changed_reset())?);
+        let mut hash = Sha256::new();
+        hash.update(self.confirmation_key.get_or_init(crate::store::random));
+        hash.update(&*data);
+        let confirmation = ResetConfirmation { account: row.id.clone(), token: URL_SAFE_NO_PAD.encode(hash.finalize()) };
+        match answer {
+            Some(proof) if proof == &confirmation => Ok(()),
+            Some(_) => Err(changed_reset()),
+            None => Err(ChangeError::Confirm(confirmation)),
+        }
+    }
+
     /// Take an account out of the pool (not while it's serving).
     pub fn remove(&self, id: &str) -> Result<(), String> {
+        self.remove_confirmed(id, None).map_err(|e| e.to_string())
+    }
+
+    pub fn remove_confirmed(&self, id: &str, confirmation: Option<&ResetConfirmation>) -> Result<(), ChangeError> {
         let _edit = self.editing()?;
         {
             let mut p = self.pool.lock().unwrap();
             let _work = p.account(id).map(|a| crate::ownership::admit(a.provider)).transpose()?;
             if p.busy(id) {
-                return Err(/* words */ "It’s answering a request now; pause it and try again when that’s done.".into());
+                return Err(ChangeError::Refused(/* words */ "It’s answering a request now; pause it and try again when that’s done.".into()));
             }
             self.can_replace(&p, id)?;
+            self.check_reset(&p, p.account(id).filter(|a| a.redeeming.is_some()), confirmation, ("remove", id))?;
             settle_unclear_claims(&mut p, id);
             p.saved.accounts.retain(|a| a.id != id);
             p.saved.credentials.remove(id);
+            p.returns.remove(id);
             p.resets.remove(id);
             p.reset_cutoff.remove(id);
             p.recent_resets.remove(id);
@@ -2547,7 +2657,7 @@ impl Shared {
             return Err(Claimed::NotNow(/* words */ "This copy of Token Manager has handed over.".into()));
         }
         enum PendingCheck {
-            Proceed(Provider, Option<String>, crate::model::ResetCredit, String, bool, u64),
+            Proceed(Provider, Option<String>, crate::model::ResetCredit, String, bool, (u64, i64)),
             AlreadyUsed(RedeemedInfo, bool),
         }
         let check = {
@@ -2557,8 +2667,8 @@ impl Shared {
             // given up where the row is another's by then; Neon's and
             // Astra's second reviews, 2026-11-28, #2 and #24: taken after
             // the sign-in and profile reads, A's grant was claimed as B's.)
-            let claimed_as = p.identity(id);
             let a = p.account(id).ok_or_else(|| Claimed::NotNow(/* words */ "No such account.".into()))?;
+            let claimed_as = (p.identity(id), a.login);
             if !allow_legacy_borrowed && let Some(keeper) = &a.kept_on {
                 return Err(Claimed::NotNow(format!(/* words */ "This account’s reset credits are claimed by {keeper}, which keeps its sign-in.")));
             }
@@ -2573,9 +2683,19 @@ impl Shared {
             }
             let a = p.account_mut(id).expect("account checked under this lock");
             let t = now();
+            // The organization can change between sign-ins under one
+            // address. Its first credit list cannot settle another's claim.
+            if let Some(expected) = a.claim_org()
+                && a.org.as_deref().is_some_and(|org| org != expected)
+            {
+                return Err(Claimed::Unclear(/* words */ "A previous reset claim still needs to be reconciled.".into()));
+            }
             match a.redeeming.clone() {
                 Some((cid, request)) => match a.credits.iter().find(|c| c.id == cid).cloned() {
                     Some(c) => PendingCheck::Proceed(a.provider, a.org.clone(), c, request, true, claimed_as),
+                    None if a.claim_org().is_some() && a.org.is_none() => {
+                        return Err(Claimed::Unclear(/* words */ "A previous reset claim still needs to be reconciled.".into()));
+                    }
                     None => {
                         // (Gone from what the provider lists: it was used.)
                         let pending = a.pending_grant.take().filter(|g| g.request == request && g.id == cid);
@@ -2619,7 +2739,7 @@ impl Shared {
                 }
             }
         };
-        let (provider, mut org, credit, request, had_pending, claimed_as) = match check {
+        let (provider, mut org, credit, request, had_pending, (identity, login)) = match check {
             PendingCheck::Proceed(provider, org, credit, request, had_pending, claimed_as) => (provider, org, credit, request, had_pending, claimed_as),
             PendingCheck::AlreadyUsed(info, resolved) => {
                 if resolved {
@@ -2633,13 +2753,21 @@ impl Shared {
         // failure never leaves a stranded pending reset claim on disk. (Of
         // the identity the grant was chosen for: each write after, a
         // failure's throttle too, made only while the row is still its.)
+        // One email can belong to two workspaces. A new sign-in can
+        // arrive while the first one is renewing or reading its profile.
+        let same_login = |p: &Pool| p.identity(id) == identity && p.account(id).is_some_and(|a| a.login == login);
         let another = || Claimed::NotNow(/* words */ "It was signed in as another account as its reset was claimed.".into());
         let mut cred = match self.fresh(id, provider, None, 60).await {
-            Ok(_) if !self.still_as(id, claimed_as) => return Err(another()),
-            Ok(c) => c,
+            Ok(c) => {
+                let p = self.pool.lock().unwrap();
+                if !same_login(&p) || !p.account(id).is_some_and(|a| p.usable(a)) {
+                    return Err(another());
+                }
+                c
+            }
             Err(e) => {
                 let mut p = self.pool.lock().unwrap();
-                if p.identity(id) == claimed_as
+                if same_login(&p)
                     && let Some(a) = p.account_mut(id)
                 {
                     a.redeem_tried = Some(now());
@@ -2658,7 +2786,7 @@ impl Shared {
                     && self.sync_gen(id) == sgen
                 {
                     let mut p = self.pool.lock().unwrap();
-                    if p.identity(id) != claimed_as {
+                    if !same_login(&p) {
                         return Err(another());
                     }
                     if let Some(a) = p.account_mut(id) {
@@ -2671,7 +2799,7 @@ impl Shared {
             }
             if !Self::valid_claude_org(org.as_deref()) {
                 let mut p = self.pool.lock().unwrap();
-                if p.identity(id) != claimed_as {
+                if !same_login(&p) {
                     return Err(another());
                 }
                 if let Some(a) = p.account_mut(id) {
@@ -2691,7 +2819,7 @@ impl Shared {
             self.ensure_agy_project(id, &mut cred, self.like(id).as_ref(), 0).await;
             if cred.account_id.as_deref().map(str::trim).is_none_or(str::is_empty) {
                 let mut p = self.pool.lock().unwrap();
-                if p.identity(id) != claimed_as {
+                if !same_login(&p) {
                     return Err(another());
                 }
                 if let Some(a) = p.account_mut(id) {
@@ -2739,11 +2867,14 @@ impl Shared {
             if self.drain.retired() {
                 return Err(Claimed::NotNow(/* words */ "This copy of Token Manager has handed over.".into()));
             }
-            if p.identity(id) != claimed_as {
+            if !same_login(&p) {
                 return Err(another());
             }
             if !still_needed(&p) {
                 return Err(no_credit());
+            }
+            if had_pending && p.account(id).and_then(Account::claim_org).is_some_and(|expected| org.as_deref() != Some(expected)) {
+                return Err(Claimed::Unclear(/* words */ "A previous reset claim still needs to be reconciled.".into()));
             }
             let Some(a) = p.account_mut(id) else {
                 return Err(Claimed::NotNow(/* words */ "No such account.".into()));
@@ -2761,8 +2892,10 @@ impl Shared {
         if let Err(e) = self.save_checked().await {
             let mut p = self.pool.lock().unwrap();
             if !had_pending {
-                if p.identity(id) == claimed_as && let Some(a) = p.account_mut(id)
-                    && a.redeeming.as_ref().is_some_and(|(grant, key)| grant == &credit.id && key == &request) {
+                if same_login(&p)
+                    && let Some(a) = p.account_mut(id)
+                    && a.redeeming.as_ref().is_some_and(|(grant, key)| grant == &credit.id && key == &request)
+                {
                     a.end_claim();
                 }
                 if let Some(op) = remote_op {
@@ -2775,7 +2908,7 @@ impl Shared {
         let withdrawn = {
             let mut p = self.pool.lock().unwrap();
             let pending = p.account(id).and_then(|a| a.redeeming.as_ref());
-            if !p.loaded || p.identity(id) != claimed_as || pending.is_none_or(|(grant, key)| grant != &credit.id || key != &request) {
+            if !p.loaded || !same_login(&p) || pending.is_none_or(|(grant, key)| grant != &credit.id || key != &request) {
                 return Err(another());
             }
             let withdrawn = !still_needed(&p);
@@ -2804,7 +2937,7 @@ impl Shared {
             // (Signed in as another account as it was claimed: the old
             // one's, and nothing of it is written on the new one, its
             // meters, its revision, its credits.)
-            if p.identity(id) != claimed_as {
+            if !same_login(&p) {
                 drop(p);
                 tracing::info!("pool: ignored a {} reset reply after account {} changed", provider.client(), journal_account(id));
                 // (Asked by a borrower: settled for good, so it's let go
@@ -2916,7 +3049,7 @@ impl Shared {
     async fn refresh_credits_if_stale(&self, provider: Provider, family: &str) {
         let t = now();
         let fetched_snapshot: HashMap<String, i64> = self.credits_fetched.lock().unwrap().clone();
-        let stale: Vec<(String, bool, bool)> = {
+        let stale: Vec<_> = {
             let p = self.pool.lock().unwrap();
             p.saved
                 .accounts
@@ -2926,7 +3059,7 @@ impl Shared {
                 .map(|a| {
                     let needs_org = provider == Provider::Claude && !Self::valid_claude_org(a.org.as_deref());
                     let needs_usage = a.cooldown_until.is_some_and(|c| c > t) && !a.windows.iter().any(|w| w.applies_to(family) && w.exhausted(t));
-                    (a.id.clone(), needs_org, needs_usage)
+                    (a.id.clone(), a.login, needs_org, needs_usage)
                 })
                 .collect()
         };
@@ -2934,7 +3067,7 @@ impl Shared {
             return;
         }
         let mut changed = false;
-        for (id, needs_org, needs_usage) in stale {
+        for (id, login, needs_org, needs_usage) in stale {
             if self.drain.retired() {
                 break;
             }
@@ -2989,14 +3122,11 @@ impl Shared {
                 };
                 (fetched_windows, fetched_org, fetched_credits)
             };
-            if self.sync_gen(&id) != sgen {
-                continue;
-            }
             let found_candidate = {
                 let mut p = self.pool.lock().unwrap();
                 // (Its order against the other reads checked, and kept, under
                 // the pool's lock with what it writes: one critical section.)
-                if p.reset_revision(&id) != revision || p.identity(&id) != identity || !self.commit_sync_seq(&id, seq) {
+                if !p.still(&id, revision, identity) || p.account(&id).is_none_or(|a| a.login != login) || self.sync_gen(&id) != sgen || !self.commit_sync_seq(&id, seq) {
                     continue;
                 }
                 if let Some(a) = p.account_mut(&id) {
@@ -3007,14 +3137,15 @@ impl Shared {
                         a.merge_windows(w);
                         changed = true;
                     }
+                    if let Some(org) = fetched_org {
+                        a.org = Some(org);
+                        changed = true;
+                    }
                     if let Some(c) = fetched_credits
+                        && a.credits_match_login()
                         && a.credits != c
                     {
                         a.credits = c;
-                        changed = true;
-                    }
-                    if let Some(org) = fetched_org {
-                        a.org = Some(org);
                         changed = true;
                     }
                     !a.claims_for(family, t).is_empty()
@@ -3224,7 +3355,7 @@ impl Shared {
             return;
         }
         let t = now();
-        let accounts: Vec<(String, Provider, bool)> = {
+        let accounts: Vec<_> = {
             let p = self.pool.lock().unwrap();
             let due = self.due.lock().unwrap();
             p.saved
@@ -3233,10 +3364,10 @@ impl Shared {
                 .filter(|a| a.provider.is_served())
                 .filter(|a| only.is_none_or(|o| o == a.id) && (only.is_some() || a.enabled) && a.signed_out.is_none())
                 .filter(|a| only.is_some() || due.get(&a.id).is_none_or(|(at, _)| *at <= t))
-                .map(|a| (a.id.clone(), a.provider, a.provider == Provider::Claude && !Self::valid_claude_org(a.org.as_deref())))
+                .map(|a| (a.id.clone(), a.login, a.provider, a.provider == Provider::Claude && !Self::valid_claude_org(a.org.as_deref())))
                 .collect()
         };
-        for (id, provider, needs_org) in accounts {
+        for (id, login, provider, needs_org) in accounts {
             let Ok(_work) = crate::ownership::admit(provider) else { continue };
             let (revision, identity) = {
                 let p = self.pool.lock().unwrap();
@@ -3346,20 +3477,19 @@ impl Shared {
                 };
                 (report, fetched_org, credits)
             };
-            if self.sync_gen(&id) != sgen {
-                continue;
-            }
             let mut p = self.pool.lock().unwrap();
             // (Its order against the other reads checked, and kept, under the
             // pool's lock with what it writes: one critical section.)
-            if p.reset_revision(&id) != revision || p.identity(&id) != identity || !self.commit_sync_seq(&id, seq) {
+            if !p.still(&id, revision, identity) || p.account(&id).is_none_or(|a| a.login != login) || self.sync_gen(&id) != sgen || !self.commit_sync_seq(&id, seq) {
                 continue;
             }
             let Some(a) = p.account_mut(&id) else { continue };
             if let Some(org) = fetched_org {
                 a.org = Some(org);
             }
-            if let Some(c) = credits {
+            if let Some(c) = credits
+                && a.credits_match_login()
+            {
                 a.credits = c;
             }
             let failed = match report {
@@ -3613,7 +3743,7 @@ pub fn status_json(p: &Pool) -> Value {
             json!({
                 "id": a.id, "name": a.name, "provider": a.provider, "enabled": a.enabled,
                 "email": a.email, "plan": a.plan, "signed_out": a.signed_out,
-                "reset_credits": a.credits.iter().map(|c| json!({"remaining": c.remaining, "usable": c.usable, "needs_limit": c.needs_limit, "unavailable_reason": c.unavailable_reason, "expires_at": c.expires_at})).collect::<Vec<_>>(),
+                "reset_credits": a.login_credits().iter().map(|c| json!({"remaining": c.remaining, "usable": c.usable, "needs_limit": c.needs_limit, "unavailable_reason": c.unavailable_reason, "expires_at": c.expires_at})).collect::<Vec<_>>(),
                 "blocked_until": schedule::blocked_until(a, "", t),
                 // (Its allowance out, its provider answering from usage
                 // credits until then: the last the pool turns to.)
@@ -6234,8 +6364,8 @@ fn taken_found(saved: &mut Saved, found: Saved) {
 /// with none, the same access token.
 fn same_sign_in(a: &Credential, b: &Credential) -> bool {
     match (&a.refresh, &b.refresh) {
-        (Some(x), Some(y)) => x == y,
-        _ => a.access == b.access,
+        (Some(x), Some(y)) if !x.trim().is_empty() && !y.trim().is_empty() => x == y,
+        _ => !a.access.trim().is_empty() && a.access == b.access,
     }
 }
 
@@ -6367,6 +6497,7 @@ fn taken_in(p: &mut Pool, id: &str) {
 /// it: checked under this lock against its identity's generation as it's
 /// written, and what the copy handed over from saw of it before, by when.
 fn new_identity(p: &mut Pool, id: &str) {
+    p.returns.remove(id);
     p.renewed_here.remove(id);
     if let Some(a) = p.account_mut(id) {
         a.windows.clear();
@@ -6410,7 +6541,48 @@ fn settle_unclear_claims(p: &mut Pool, id: &str) {
     let _ = Shared::resolve_pending_ops_for_account_locked(p, id, Err(&why));
 }
 
-fn reauth_locked(p: &mut Pool, id: &str, credential: Credential, update: impl FnOnce(&mut Account)) -> Option<Reauthed> {
+/// An email identifies an account only within the same provider and
+/// workspace. Missing identity on a different sign-in is not proof.
+fn replaces_claim(p: &Pool, row: &Account, credential: &Credential, email: Option<&str>, org: Option<&str>) -> bool {
+    if row.redeeming.is_none() {
+        return false;
+    }
+    let prior = p.saved.credentials.get(&row.id);
+    let same = hosted::same_account(row.provider, row.email.as_deref(), row.provider, email);
+    let unchanged = prior.is_some_and(|c| same_sign_in(c, credential));
+    if !same && !(unchanged && email.is_none()) {
+        return true;
+    }
+    match row.provider {
+        Provider::Claude => {
+            let known = row.claim_org().or(row.org.as_deref());
+            match (known, org.filter(|s| !s.trim().is_empty())) {
+                (Some(before), Some(after)) => before != after,
+                (Some(_), None) => !unchanged && row.claim_org().is_none(),
+                (None, _) => !unchanged,
+            }
+        }
+        Provider::Codex => {
+            let before = prior.and_then(|c| c.account_id.as_deref()).filter(|s| !s.trim().is_empty());
+            match before {
+                // An older record without a workspace ID can still
+                // identify a renewal of the very same sign-in.
+                None => !unchanged,
+                Some(id) => credential.account_id.as_deref() != Some(id),
+            }
+        }
+        Provider::Antigravity => true,
+    }
+}
+
+fn reauth_locked(p: &mut Pool, id: &str, credential: Credential, discard: bool, update: impl FnOnce(&mut Account)) -> Option<Reauthed> {
+    let same_known = |before: Option<&str>, after: Option<&str>| match (before, after) {
+        (Some(old), Some(new)) if !old.trim().is_empty() && !new.trim().is_empty() => Some(old == new),
+        _ => None,
+    };
+    let prior = p.saved.credentials.get(id);
+    let changed_sign_in = prior.is_some_and(|c| !same_sign_in(c, &credential));
+    let same_id = same_known(prior.and_then(|c| c.account_id.as_deref()), credential.account_id.as_deref());
     let a = p.account_mut(id)?;
     let was = a.email.clone();
     a.signed_out = None;
@@ -6425,13 +6597,22 @@ fn reauth_locked(p: &mut Pool, id: &str, credential: Credential, update: impl Fn
     // sign-in's real organization; its plan as the new sign-in says, the
     // old one's kept only for the same account (Neon's review, 2026-11-28,
     // #6).
-    a.org = None;
+    let was_org = a.org.take();
     let was_plan = a.plan.take();
     update(a);
-    // Another account's now, or one that can't be told from another (its
-    // sign-in says no email).
-    // (The same in whatever case: its history is its own still.)
-    let same = hosted::same_account(a.provider, was.as_deref(), a.provider, a.email.as_deref());
+    // A sign-in can change workspaces during renewal, before a claim
+    // was written. A pending claim has its own identity check above.
+    let same_workspace = match a.provider {
+        Provider::Claude => same_known(was_org.as_deref(), a.org.as_deref()),
+        Provider::Codex => same_id,
+        Provider::Antigravity => Some(true),
+    };
+    let same = !discard && (a.redeeming.is_some() || (same_workspace != Some(false) && hosted::same_account(a.provider, was.as_deref(), a.provider, a.email.as_deref())));
+    // Keep the account's quotas. Its old credits cannot be spent with
+    // fresh credentials until a report ties them to this sign-in.
+    if same && a.redeeming.is_none() && changed_sign_in && same_workspace.is_none() {
+        a.credits.clear();
+    }
     if same && a.plan.is_none() {
         a.plan = was_plan;
     }
@@ -6449,6 +6630,7 @@ fn reauth_locked(p: &mut Pool, id: &str, credential: Credential, update: impl Fn
     let prev = a.kept_on.take();
     a.reauth_pending_host = None;
     let name = a.name.clone();
+    p.returns.remove(id);
     p.saved.credentials.insert(id.to_owned(), credential);
     Some(Reauthed { name, prev_keeper: prev, another: !same })
 }
@@ -6686,7 +6868,17 @@ mod tests {
         };
         let before = now_ms() - 5;
         let cred = Credential { access: "t2".into(), refresh: None, expires_at: None, account_id: None };
-        s.reauth_as("a", cred, SignedInAs { email: Some("sam@example.com".into()), plan: None, org: None, separate: false }).unwrap();
+        let sign_in = |email: &str, answer| {
+            let said = SignedInAs { email: Some(email.into()), plan: None, org: None, separate: true };
+            let row = Account::new("new".into(), "Work".into(), Provider::Claude);
+            s.take_sign_in_confirmed(Some("a"), row, cred.clone(), said, answer, |_| true)
+        };
+        // This older vault has only a grant and request ID. A reply to
+        // the question for Sam cannot approve signing in as someone else.
+        let Err(ChangeError::Confirm(answer)) = sign_in("sam@example.com", None) else { panic!("no confirmation for the pending request") };
+        assert!(sign_in("other@example.com", Some(&answer)).is_err());
+        assert!(s.snapshot().account("a").unwrap().redeeming.is_some());
+        sign_in("sam@example.com", Some(&answer)).unwrap().unwrap();
         {
             let p = s.pool.lock().unwrap();
             let a = p.account("a").unwrap();

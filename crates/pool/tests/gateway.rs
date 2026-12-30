@@ -1271,6 +1271,103 @@ async fn an_unclear_claim_survives_a_failed_profile_read_after_sign_in() {
     assert!(made[0] == made[1], "the retry asked the provider for a second reset");
 }
 
+/// The old credit was visible when the new sign-in began. An action
+/// from that menu must wait for a credit list from the current login.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_without_a_workspace_waits_for_its_own_reset_credits() {
+    for (org, grant) in [("org-b", "gb"), ("org-a", "ga")] {
+        let state = claims_state();
+        let grants = [("a", "ga"), ("next", grant)];
+        let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, Arc::new(|_, _, _| (200, json!({"result":"reset"}))))
+            .route("/api/oauth/profile", get(move || async move { axum::Json(json!({"organization":{"uuid":org}})) }));
+        let (s, _, _) = out_of_quota(&["a"], &grants, fake).await;
+        s.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+        let said = gateway::SignedInAs { email: Some("pat@example.invalid".into()), org: None, plan: None, separate: true };
+        assert!(s.reauth_as("a", cred("next"), said).is_some());
+        let stale = s.redeem_credit("a", Some("ga"), gateway::Why::Asked).await;
+        assert!(state.made.lock().unwrap().is_empty(), "a prior login's credit was sent before checking the new workspace");
+        assert!(stale.is_err());
+
+        s.sync(Some("a")).await;
+        s.redeem("a").await.unwrap();
+        let made = state.made.lock().unwrap();
+        assert_eq!(made.len(), 1);
+        assert_eq!((made[0].0.as_str(), made[0].1.as_str()), (org, grant));
+    }
+}
+
+/// A profile read after a sign-in can be the first evidence that the
+/// same email address now uses another organization's reset credits.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unanswered_reset_is_never_sent_to_a_different_organization_after_reload() {
+    let state = claims_state();
+    let grants = [("a", "ga")];
+    let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, Arc::new(|_, _, _| (503, json!({}))))
+        .route("/api/oauth/profile", get(|| async { axum::Json(json!({"organization":{"uuid":"org-b"}})) }));
+    let (s, _, host) = out_of_quota(&["a"], &grants, fake).await;
+    s.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+    assert!(s.redeem("a").await.is_err());
+    let said = gateway::SignedInAs { email: Some("pat@example.invalid".into()), org: None, plan: None, separate: true };
+    assert!(s.reauth_as("a", cred("again"), said).is_some());
+    let dir = test_dir::new("pool-pending-");
+    let disk = olo_token_pool::store::Store::with_key(dir.path().join("pool.vault"), [7; 32]);
+    disk.save(&s.pool.lock().unwrap().saved).unwrap();
+    let next = Shared::new(disk.read().unwrap(), None, Upstreams::fake(&format!("http://{host}")), || {});
+    assert!(next.redeem("a").await.is_err());
+    assert_eq!(state.made.lock().unwrap().len(), 1, "the other organization received the request");
+    next.sync(Some("a")).await;
+    disk.save(&next.pool.lock().unwrap().saved).unwrap();
+    let next = Shared::new(disk.read().unwrap(), None, Upstreams::fake(&format!("http://{host}")), || {});
+    assert_eq!(next.view(false).accounts[0].org.as_deref(), Some("org-b"));
+    assert!(next.view(false).accounts[0].credits.is_empty());
+    assert_eq!(next.hosted_status()["accounts"][0]["reset_credits"], json!([]));
+    {
+        let p = next.pool.lock().unwrap();
+        let a = p.account("a").unwrap();
+        assert!(a.manual_credit(now()).is_none() && a.claims_for("", now()).is_empty() && a.expiring_claim(now()).is_none());
+        let meters = olo_token_pool::meters::of(&p, &[], &Default::default(), 1);
+        assert_eq!(meters.accounts[0].windows[0].resets, 0);
+        assert!(!olo_token_pool::told::more(&p.saved.accounts, Provider::Claude, "", Some("a"), now(), |_| true));
+    }
+    assert!(next.redeem("a").await.is_err());
+    assert!(next.snapshot().account("a").unwrap().redeeming.is_some(), "the other organization's credit list settled the request");
+
+    let back = gateway::SignedInAs { email: Some("pat@example.invalid".into()), org: Some("org-a".into()), plan: None, separate: true };
+    assert!(next.reauth_as("a", cred("a"), back).is_some());
+    assert!(next.redeem("a").await.is_err(), "the other organization's empty list settled the request on return");
+    let made = state.made.lock().unwrap();
+    assert_eq!(made.len(), 2, "the original organization did not get the retry");
+    assert!(made[0] == made[1], "returning to the original organization spent another reset");
+}
+
+/// An unanswered request is the only way to repeat the same spend.
+/// A sign-in for another account must wait for the user's decision.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unanswered_reset_survives_a_cancelled_sign_in_and_each_legacy_edit() {
+    let state = claims_state();
+    let grants = [("a", "ga")];
+    let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, Arc::new(|_, _, _| (503, json!({}))));
+    let (s, _, _) = out_of_quota(&["a", "b"], &grants, fake).await;
+    s.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+    assert!(s.redeem("a").await.is_err());
+    let said = gateway::SignedInAs { email: Some("sam@example.invalid".into()), org: Some("org-other".into()), plan: None, separate: true };
+    let before = s.snapshot().saved;
+    assert!(before.accounts[0].redeeming.is_some());
+    let attempted = s.take_sign_in(Some("a"), account("new", 3, 1000), cred("other"), said.clone(), |_| true);
+    assert!(attempted.is_err(), "the replacement dropped the request without confirmation");
+    assert!(s.reauth_as("a", cred("other"), said).is_none());
+    assert!(!s.reauth("a", cred("other")));
+    assert!(s.remove("a").is_err());
+    let after = s.snapshot().saved;
+    assert!(before.accounts == after.accounts && before.credentials == after.credentials, "the canceled change affected the account");
+    assert!(s.redeem("a").await.is_err());
+    let sent = state.made.lock().unwrap();
+    assert!(sent.len() == 2 && sent[0] == sent[1], "the retry did not reuse the original request");
+}
+
 /// One account, two grants that would let the request through: the first
 /// refused (nothing spent), the second is claimed (Codex's review: the
 /// search ended at the first).
@@ -2582,38 +2679,42 @@ async fn a_claim_awaiting_its_answer_blocks_sync_only_until_cancelled() {
 #[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_claim_is_given_up_when_its_account_is_signed_in_as_another() {
-    let state = claims_state();
-    let grants = [("a", "ga")];
-    let pool: Arc<std::sync::OnceLock<Arc<Shared>>> = Default::default();
-    let p2 = pool.clone();
-    let fake = claims_fake(state.clone(), grants.to_vec(), std::time::Duration::ZERO, Arc::new(|_, _, _| (200, json!({"result": "reset"})))).route(
-        "/oauth",
-        post(move || {
-            let p2 = p2.clone();
-            async move {
-                // (Signed in as another account as the old one's sign-in
-                // is renewed.)
-                if let Some(s) = p2.get() {
-                    let said = gateway::SignedInAs { email: Some("sam@example.com".into()), plan: None, org: None, separate: false };
-                    s.reauth_as("a", cred("b"), said).unwrap();
+    for (email, org) in [("sam@example.com", None), ("pat@example.com", Some("org-b")), ("pat@example.com", None)] {
+        let state = claims_state();
+        let grants = [("a", "ga")];
+        let pool: Arc<std::sync::OnceLock<Arc<Shared>>> = Default::default();
+        let p2 = pool.clone();
+        let fake = claims_fake(state.clone(), grants.to_vec(), std::time::Duration::ZERO, Arc::new(|_, _, _| (200, json!({"result": "reset"})))).route(
+            "/oauth",
+            post(move || {
+                let p2 = p2.clone();
+                async move {
+                    // (Signed in as another account as the old one's sign-in
+                    // is renewed.)
+                    if let Some(s) = p2.get() {
+                        let said = gateway::SignedInAs { email: Some(email.into()), plan: None, org: org.map(str::to_owned), separate: false };
+                        s.reauth_as("a", cred("b"), said).unwrap();
+                    }
+                    axum::Json(json!({"access_token": "a2", "refresh_token": "r-a2", "expires_in": 3600}))
                 }
-                axum::Json(json!({"access_token": "a2", "refresh_token": "r-a2", "expires_in": 3600}))
-            }
-        }),
-    );
-    let (shared, addr, _) = out_of_quota(&["a"], &grants, fake).await;
-    let _ = pool.set(shared.clone());
-    {
-        let mut p = shared.pool.lock().unwrap();
-        p.account_mut("a").unwrap().email = Some("pat@example.com".into());
-        // (Due to be renewed as the claim gets it.)
-        p.saved.credentials.insert("a".into(), Credential { access: "a".into(), refresh: Some("r-a".into()), expires_at: Some(now() + 30), account_id: None });
+            }),
+        );
+        let (shared, addr, _) = out_of_quota(&["a"], &grants, fake).await;
+        let _ = pool.set(shared.clone());
+        {
+            let mut p = shared.pool.lock().unwrap();
+            p.account_mut("a").unwrap().email = Some("pat@example.com".into());
+            // (Due to be renewed as the claim gets it.)
+            p.saved.credentials.insert("a".into(), Credential { access: "a".into(), refresh: Some("r-a".into()), expires_at: Some(now() + 30), account_id: None });
+        }
+        let _ = ask_claude(addr).await;
+        assert!(claimed_grants(&state).is_empty(), "the old account's grant claimed after it was signed in as another");
+        let p = shared.snapshot();
+        let a = p.account("a").unwrap();
+        assert_eq!((a.email.as_deref(), &a.redeeming), (Some(email), &None), "the old account's claim left on the new one");
+        assert_eq!(a.org.as_deref(), org);
+        assert!(a.credits.is_empty(), "the replacement account inherited a reset credit");
     }
-    let _ = ask_claude(addr).await;
-    assert!(claimed_grants(&state).is_empty(), "the old account's grant claimed after it was signed in as another");
-    let p = shared.snapshot();
-    let a = p.account("a").unwrap();
-    assert_eq!((a.email.as_deref(), &a.redeeming), (Some("sam@example.com"), &None), "the old account's claim left on the new one");
 }
 /// A dormant Antigravity account — an older build's, left in the vault — is
 /// never asked anything: a whole background cycle (quota reads, sign-in

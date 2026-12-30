@@ -44105,3 +44105,30 @@ Your own Rex server keeps its limits.
 
 “{}” is removed from “accounts” and “defaults”.
 ‘accounts’와 ‘defaults’에서 ‘{}’ 항목을 제거합니다.
+
+This account has an unanswered reset request. Confirm before discarding it.
+이 계정의 초기화 요청에 아직 답변이 없습니다. 요청을 삭제하기 전에 확인하세요.
+
+The reset request or account changed. Review the account and try again.
+초기화 요청이나 계정이 변경되었습니다. 계정을 확인한 후 다시 시도하세요.
+
+Sync one account at a time when several have unanswered reset requests.
+초기화 요청에 답변이 없는 계정이 여러 개라면 한 번에 하나씩 동기화하세요.
+
+Remove “{}” and discard its unanswered reset request?
+“{}” 계정을 제거하고 답변이 없는 초기화 요청을 삭제할까요?
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+“{}” 계정의 로그인 정보를 바꾸고 답변이 없는 초기화 요청을 삭제할까요?
+
+Token Manager can no longer check whether the provider used a reset credit.
+이제 Token Manager에서 제공업체가 초기화 크레딧을 사용했는지 확인할 수 없게 됩니다.
+
+Update Token Manager on the host before changing accounts.
+계정을 변경하기 전에 호스트의 Token Manager를 업데이트하세요.
+
+This transfer has ended or changed.
+이 전송이 끝났거나 내용이 변경되었습니다.
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager에서 이 동기화를 되돌리지 못했습니다. 어느 컴퓨터에 계정이 있는지 확인한 후 다시 시도하세요.

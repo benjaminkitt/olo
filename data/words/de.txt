@@ -44511,3 +44511,30 @@ Der eigene Rex-Server von {} behält seine Grenzen.
 
 “{}” is removed from “accounts” and “defaults”.
 „{}“ wird aus „accounts“ und „defaults“ entfernt.
+
+This account has an unanswered reset request. Confirm before discarding it.
+Für dieses Konto ist eine Anfrage zum Zurücksetzen offen. Bestätigen Sie, dass Sie sie verwerfen möchten.
+
+The reset request or account changed. Review the account and try again.
+Die Anfrage oder das Konto hat sich geändert. Prüfen Sie das Konto und versuchen Sie es erneut.
+
+Sync one account at a time when several have unanswered reset requests.
+Wenn bei mehreren Konten Anfragen zum Zurücksetzen offen sind, synchronisieren Sie die Konten einzeln.
+
+Remove “{}” and discard its unanswered reset request?
+„{}“ entfernen und die offene Anfrage zum Zurücksetzen verwerfen?
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+Die Anmeldung für „{}“ ersetzen und die offene Anfrage zum Zurücksetzen verwerfen?
+
+Token Manager can no longer check whether the provider used a reset credit.
+Token Manager kann dann nicht mehr prüfen, ob der Anbieter ein Rücksetz-Guthaben verbraucht hat.
+
+Update Token Manager on the host before changing accounts.
+Aktualisieren Sie Token Manager auf dem Host, bevor Sie Konten ändern.
+
+This transfer has ended or changed.
+Diese Übertragung ist beendet oder hat sich geändert.
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager konnte die Synchronisierung nicht rückgängig machen. Prüfen Sie vor dem nächsten Versuch, auf welchem Computer sich das Konto befindet.

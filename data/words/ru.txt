@@ -45323,3 +45323,30 @@ Your own Rex server keeps its limits.
 
 “{}” is removed from “accounts” and “defaults”.
 Запись «{}» будет удалена из «accounts» и «defaults».
+
+This account has an unanswered reset request. Confirm before discarding it.
+Для этого аккаунта есть запрос на сброс без ответа. Подтвердите, что хотите удалить запрос.
+
+The reset request or account changed. Review the account and try again.
+Запрос на сброс или аккаунт изменился. Проверьте аккаунт и повторите попытку.
+
+Sync one account at a time when several have unanswered reset requests.
+Если запросы на сброс остались без ответа для нескольких аккаунтов, синхронизируйте их по одному.
+
+Remove “{}” and discard its unanswered reset request?
+Удалить аккаунт «{}» и его запрос на сброс без ответа?
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+Заменить данные для входа в аккаунт «{}» и удалить его запрос на сброс без ответа?
+
+Token Manager can no longer check whether the provider used a reset credit.
+Token Manager больше не сможет проверить, использовал ли поставщик кредит сброса.
+
+Update Token Manager on the host before changing accounts.
+Перед изменением аккаунтов обновите Token Manager на хосте.
+
+This transfer has ended or changed.
+Передача завершена или изменена.
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager не удалось отменить синхронизацию. Прежде чем повторить попытку, проверьте, на каком компьютере находится аккаунт.

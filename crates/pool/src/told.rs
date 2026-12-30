@@ -51,7 +51,7 @@ pub fn more(accounts: &[Account], provider: Provider, family: &str, serving: Opt
         // EVERY exhausted window blocking `family` (e.g. a 5-hour credit does
         // not unlock an exhausted weekly bucket).
         let out: Vec<_> = a.windows.iter().filter(|w| w.applies_to(family) && w.exhausted(now)).collect();
-        a.credits.iter().any(|c| {
+        a.login_credits().iter().any(|c| {
             c.usable_at_limit(now) && a.grant_lifts_holds(c, family, now) && if out.is_empty() { c.applies_to_family(a.provider, family) } else { out.iter().all(|w| c.clears(a.provider, w)) }
         })
     })
