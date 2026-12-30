@@ -1893,15 +1893,43 @@ impl Shared {
     }
 
     pub fn remove_confirmed(&self, id: &str, confirmation: Option<&ResetConfirmation>) -> Result<(), ChangeError> {
+        self.remove_selected(id, confirmation, |_| true)
+    }
+
+    /// Resolve a reset question on the window thread. Then run the
+    /// removal on the sign-in worker, where a blocked capture can wait.
+    /// Check again if an earlier sign-in replaced the selected row.
+    pub fn prepare_removal(self: &Arc<Self>, id: &str, confirmation: Option<&ResetConfirmation>) -> Result<impl FnOnce() -> Result<String, ChangeError> + Send + use<>, ChangeError> {
+        let _edit = self.editing()?;
+        let p = self.pool.lock().unwrap();
+        let _work = self.check_removal(&p, id, confirmation)?;
+        let row = p.account(id).ok_or_else(changed_reset)?;
+        let (login, identity, provider, name) = (row.login, p.identity(id), row.provider, row.name.clone());
+        let (shared, id, answer) = (self.clone(), id.to_owned(), confirmation.cloned());
+        Ok(move || {
+            shared.remove_selected(&id, answer.as_ref(), |p| p.identity(&id) == identity && p.account(&id).is_some_and(|a| a.login == login && a.provider == provider && a.name == name))?;
+            Ok(name)
+        })
+    }
+
+    fn check_removal(&self, p: &Pool, id: &str, confirmation: Option<&ResetConfirmation>) -> Result<Option<crate::ownership::Work>, ChangeError> {
+        let work = p.account(id).map(|a| crate::ownership::admit(a.provider)).transpose()?;
+        if p.busy(id) {
+            return Err(ChangeError::Refused(/* words */ "It’s answering a request now; pause it and try again when that’s done.".into()));
+        }
+        self.can_replace(p, id)?;
+        self.check_reset(p, p.account(id).filter(|a| a.redeeming.is_some()), confirmation, ("remove", id))?;
+        Ok(work)
+    }
+
+    fn remove_selected(&self, id: &str, confirmation: Option<&ResetConfirmation>, current: impl FnOnce(&Pool) -> bool) -> Result<(), ChangeError> {
         let _edit = self.editing()?;
         {
             let mut p = self.pool.lock().unwrap();
-            let _work = p.account(id).map(|a| crate::ownership::admit(a.provider)).transpose()?;
-            if p.busy(id) {
-                return Err(ChangeError::Refused(/* words */ "It’s answering a request now; pause it and try again when that’s done.".into()));
+            if !current(&p) {
+                return Err(changed_reset());
             }
-            self.can_replace(&p, id)?;
-            self.check_reset(&p, p.account(id).filter(|a| a.redeeming.is_some()), confirmation, ("remove", id))?;
+            let _work = self.check_removal(&p, id, confirmation)?;
             settle_unclear_claims(&mut p, id);
             p.saved.accounts.retain(|a| a.id != id);
             p.saved.credentials.remove(id);
@@ -2236,6 +2264,10 @@ impl Shared {
     /// work, under the store's lock, keeping the sign-ins it renewed.
     /// Blocks.
     fn write(&self, file_lock: bool) -> Result<(), String> {
+        self.write_opening(file_lock, Store::open)
+    }
+
+    fn write_opening(&self, file_lock: bool, open: impl FnOnce() -> Result<(Store, Saved), String>) -> Result<(), String> {
         // (Under the store's lock every time: another copy's renewal, and a
         // backup put back by Preferences, are made under it too; #17.)
         let held = if file_lock { self.store_lock()? } else { None };
@@ -2283,11 +2315,15 @@ impl Shared {
             // folder that came back, a restore meanwhile): what's there taken
             // in with what's here, never written over; Astra's second
             // review, 2026-11-28, #14.)
-            let (st, found) = Store::open()?;
+            let (st, found) = open()?;
             if !found.accounts.is_empty() || !found.credentials.is_empty() {
                 let mut p = self.pool.lock().unwrap();
                 taken_found(&mut p.saved, found);
                 snapshot = p.saved.clone();
+            } else if found.never_credits {
+                // A backup can restore the preference without any rows.
+                self.pool.lock().unwrap().saved.never_credits = true;
+                snapshot.never_credits = true;
             }
             *store = Some(st);
         }
@@ -7430,6 +7466,43 @@ mod tests {
     }
 
     #[test]
+    fn the_first_save_keeps_the_credits_preference_of_a_vault_with_no_rows() {
+        for (layout, local, expected) in [("empty", false, false), ("empty", true, true), ("sidecar", false, true), ("inline", false, true)] {
+            let dir = crate::test_dir::new("late-policy-");
+            let path = dir.path().join("pool.vault");
+            let store = || Store::with_key(path.clone(), [7; 32]);
+            let shared = Shared::make(Saved::default(), None, Upstreams::fake("http://127.0.0.1:0"), true, || {});
+            // Nothing was there at startup. Add a row before the first save.
+            shared.take_opened(None, Saved::default());
+            {
+                let mut p = shared.pool.lock().unwrap();
+                p.saved.never_credits = local;
+                p.saved.accounts.push(Account::new("local".into(), "Sample".into(), Provider::Codex));
+            }
+            if layout == "sidecar" {
+                store().save(&Saved { never_credits: true, ..Default::default() }).unwrap();
+                std::fs::remove_file(&path).unwrap();
+            }
+            shared
+                .write_opening(false, || {
+                    let found = if layout == "inline" {
+                        // Before the sidecar the field was in the vault itself.
+                        serde_json::from_str(r#"{"accounts":[],"credentials":{},"never_credits":true}"#).unwrap()
+                    } else {
+                        store().read()?
+                    };
+                    Ok((store(), found))
+                })
+                .unwrap();
+            let back = store().read().unwrap();
+            assert_eq!(back.never_credits, expected, "{layout} on disk");
+            assert_eq!(shared.never_credits(), expected, "{layout} while running");
+            assert_eq!(back.accounts.len(), 1);
+            assert_eq!(back.accounts[0].id, "local");
+        }
+    }
+
+    #[test]
     fn the_first_vault_open_keeps_what_the_previous_copy_finished() {
         let dir = crate::test_dir::new("pool-");
         let path = dir.path().join("pool.vault");
@@ -7916,6 +7989,53 @@ mod tests {
         // (Cookies set for the account stay with it.)
         assert!(!returned("set-cookie") && !returned("transfer-encoding"));
         assert!(returned("anthropic-ratelimit-unified-5h-utilization") && returned("content-encoding") && returned("content-length"));
+    }
+
+    #[test]
+    fn a_blocked_capture_write_never_holds_the_window_during_removal() {
+        use std::sync::mpsc;
+        let dir = crate::test_dir::new("pool-capture-delayed-");
+        let at = dir.path().join("other.json");
+        let lock = std::fs::File::create(dir.path().join(".captures.lock")).unwrap();
+        lock.lock().unwrap();
+        let account = Account::new("row".into(), "Sample".into(), Provider::Claude);
+        let shared = Shared::new(Saved { accounts: vec![account], ..Saved::default() }, None, Upstreams::fake("http://127.0.0.1:0"), || {});
+        let sample = crate::capture::Capture {
+            provider: Provider::Codex,
+            version: "1".into(),
+            installed: "sample".into(),
+            account: "other".into(),
+            at: 1,
+            login: None,
+            account_uuid: None,
+            requests: vec![],
+            hellos: vec![],
+        };
+        let (saving, started) = mpsc::channel();
+        let (delivered, queued) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                let _capture = shared.captures_gen.lock().unwrap();
+                saving.send(()).unwrap();
+                crate::capture::save_to(&at, &sample).unwrap();
+            });
+            if started.recv_timeout(Duration::from_secs(5)).is_err() {
+                drop(lock);
+                panic!("the capture writer did not start");
+            }
+            let window = scope.spawn(|| {
+                let remove = shared.prepare_removal("row", None).unwrap();
+                delivered.send(()).unwrap();
+                remove().unwrap()
+            });
+            let free = queued.recv_timeout(Duration::from_secs(3));
+            drop(lock);
+            writer.join().unwrap();
+            assert_eq!(window.join().unwrap(), "Sample");
+            assert!(free.is_ok(), "the capture save held the window");
+        });
+        assert!(shared.snapshot().account("row").is_none());
+        assert!(crate::capture::load_from(&at).as_ref() == Some(&sample));
     }
 
     fn claude_sample(s: &Shared, uuid: Option<&str>) -> crate::capture::Capture {

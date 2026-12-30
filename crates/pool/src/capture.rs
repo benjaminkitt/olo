@@ -374,8 +374,25 @@ fn write_capture<'a>(p: &Path, mut c: Cow<'a, Capture>) -> Result<Cow<'a, Captur
     {
         c.to_mut().account_uuid = Some(id);
     }
-    let text = serde_json::to_vec_pretty(&*c).map_err(|e| e.to_string())?;
-    crate::store::write_private(p, &text).map_err(|e| e.to_string())?;
+    // Count the actual JSON after merging the previous capture. Stop
+    // before replacing a readable file or buffering an unbounded record.
+    struct Encoded(Vec<u8>);
+    impl std::io::Write for Encoded {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if bytes.len() > MAX_CAPTURE as usize - self.0.len() {
+                return Err(std::io::Error::other("The capture is too large to save."));
+            }
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut text = Encoded(Vec::new());
+    serde_json::to_writer_pretty(&mut text, &*c).map_err(|e| e.to_string())?;
+    crate::store::write_private(p, &text.0).map_err(|e| e.to_string())?;
     Ok(c)
 }
 
@@ -2431,6 +2448,45 @@ mod tests {
         let fine = with("grant_type=refresh_token&refresh_token={{refresh_token}}&client_id=cid");
         save_to(&at, &fine).unwrap();
         assert_eq!(load_from(&at), Some(fine));
+    }
+
+    #[test]
+    fn an_oversized_capture_never_replaces_the_last_readable_copy() {
+        let dir = crate::test_dir::new("olo-pool-capture-limit-");
+        let path = dir.path().join("sample.json");
+        let mut sample = Capture {
+            provider: Provider::Codex,
+            version: "1".into(),
+            installed: "test".into(),
+            account: "sample".into(),
+            at: 1,
+            login: None,
+            account_uuid: None,
+            requests: vec![Sent {
+                run: "test".into(),
+                host: "example.invalid".into(),
+                method: "GET".into(),
+                target: "/sample".into(),
+                headers: vec![],
+                body: String::new(),
+                body_len: 0,
+                alpn: vec![],
+                suites: vec![],
+                schemes: vec![],
+                passed_on: false,
+            }],
+            hellos: vec![],
+        };
+        // Escaping and indentation count toward the limit on disk.
+        let overhead = serde_json::to_vec_pretty(&sample).unwrap().len();
+        sample.installed.push_str(&"a".repeat(MAX_CAPTURE as usize - overhead));
+        save_to(&path, &sample).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), MAX_CAPTURE);
+        sample.installed.push('"');
+        let saved = save_to(&path, &sample);
+        sample.installed.pop();
+        assert!(saved.is_err(), "saved a capture the reader must refuse");
+        assert!(load_from(&path).as_ref() == Some(&sample), "lost the preceding capture");
     }
 
     /// An unfit capture is removed only while it's the one read: a fit one

@@ -304,6 +304,48 @@ async fn a_sign_in_made_for_a_row_is_that_rows_only_where_it_is_its_account() {
     assert_eq!(there.snapshot().saved.accounts.len(), 4);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sync_reply_too_large_to_read_leaves_the_accounts_here() {
+    for guarded in [false, true] {
+        let mut saved = Saved::default();
+        account(&mut saved, "a", "a@example.invalid", "", 1);
+        account(&mut saved, "b", "b@example.invalid", "", 1);
+        // Count the escaping of the label and the receipt on newer replies.
+        saved.accounts[1].name = "Sample \"two\"".into();
+        let send = |source: &Arc<Shared>| {
+            let ids = vec!["a".into(), "b".into()];
+            let to = "other".into();
+            let ask = if guarded { Ask::GiveForSync { ids, to } } else { Ask::Give { ids, to } };
+            tokio::task::block_in_place(|| host::answer(source, ask))
+        };
+        let small = send(&pool("http://127.0.0.1:0", saved.clone()));
+        assert!(small["ok"] == true);
+        assert_eq!(small["receipt"].is_string(), guarded);
+        let room = host::MOST_SAID - serde_json::to_vec(&small).unwrap().len();
+        saved.accounts[1].name.push_str(&"x".repeat(room + 1));
+        let source = pool("http://127.0.0.1:0", saved);
+        let refused = send(&source);
+        assert!(refused["error"].is_string() && refused.get("accounts").is_none(), "gave an unreadable reply");
+        {
+            let mut p = source.pool.lock().unwrap();
+            assert!(p.saved.accounts.iter().all(|a| a.kept_on.is_none()), "the oversized transfer changed ownership");
+            p.account_mut("b").unwrap().name.pop();
+        }
+        let fits = send(&source);
+        assert!(fits["ok"] == true);
+        assert_eq!(serde_json::to_vec(&fits).unwrap().len(), host::MOST_SAID);
+        assert!(source.pool.lock().unwrap().saved.accounts.iter().all(|a| a.kept_on.as_deref() == Some("other")));
+        if guarded {
+            let receipt = fits["receipt"].as_str().unwrap().to_owned();
+            drop(fits);
+            source.pool.lock().unwrap().account_mut("b").unwrap().name.push('x');
+            assert!(send(&source)["error"].is_string());
+            let returned = tokio::task::block_in_place(|| host::answer(&source, Ask::ReturnSync { receipt }));
+            assert!(returned["ok"] == true, "an oversized retry invalidated the prior receipt");
+        }
+    }
+}
+
 /// Accounts are given all or none: with one that can't be (signed out
 /// here, so its sign-in is no good to anyone), none is marked as gone, and
 /// the pool goes on using the others.

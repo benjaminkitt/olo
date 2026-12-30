@@ -111,15 +111,13 @@ fn open_beneath(base: &Path, path: &Path) -> std::io::Result<Option<std::fs::Fil
     }
 }
 
-/// The file at `path`, if there is one: a sign-in's, so a plain file of a
-/// sign-in's size. Opened without waiting (a pipe or a device put there
-/// can't hold the reader, and with it Cancel and the wait's end) and read
-/// no further than that size. A link is followed only `Within::Anywhere`
+/// Open a regular file without waiting. A pipe or device must not hold
+/// up Cancel. A link is followed only `Within::Anywhere`
 /// (the person's own client's files, which a dotfiles folder may hold
 /// as links; never in a sign-in's private directory, where one is
 /// planted).
-fn bytes(path: &Path, within: Within) -> Result<Option<Vec<u8>>, String> {
-    use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
+fn plain_file(path: &Path, within: Within) -> Result<Option<std::fs::File>, String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
     let couldnt = |e: std::io::Error| format!(/* words */ "Couldn’t read {}: {e}", path.display());
     let file = match within {
         Within::Anywhere => match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path) {
@@ -136,6 +134,18 @@ fn bytes(path: &Path, within: Within) -> Result<Option<Vec<u8>>, String> {
     if !file.metadata().map_err(couldnt)?.is_file() {
         return Err(format!(/* words */ "{} isn’t a file.", path.display()));
     }
+    Ok(Some(file))
+}
+
+/// Check a newly created entry without reading a file still being written.
+pub(crate) fn check_created_file(dir: &Path, path: &Path) -> Result<(), String> {
+    plain_file(path, Within::Private(dir)).map(drop)
+}
+
+fn bytes(path: &Path, within: Within) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read as _;
+    let Some(file) = plain_file(path, within)? else { return Ok(None) };
+    let couldnt = |e: std::io::Error| format!(/* words */ "Couldn’t read {}: {e}", path.display());
     let mut b = Vec::new();
     file.take(MAX_SIGN_IN + 1).read_to_end(&mut b).map_err(couldnt)?;
     if b.len() as u64 > MAX_SIGN_IN {
@@ -187,16 +197,20 @@ impl Unread {
 
 /// What `path` beneath the private directory `dir` holds, if it's a plain
 /// file of no more than `most` bytes, opened as a separate sign-in's are
-/// ([`open_beneath`]: no link followed, no wait).
-pub(crate) fn read_beneath(dir: &Path, path: &Path, most: usize) -> Option<Vec<u8>> {
+/// ([`open_beneath`]: no link followed, no wait). Only a missing entry
+/// returns None. An unreadable marker tells us nothing about its owner.
+pub(crate) fn read_beneath(dir: &Path, path: &Path, most: usize) -> std::io::Result<Option<Vec<u8>>> {
     use std::io::Read as _;
-    let file = open_beneath(dir, path).ok()??;
-    if !file.metadata().ok()?.is_file() {
-        return None;
+    let Some(file) = open_beneath(dir, path)? else { return Ok(None) };
+    if !file.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidData.into());
     }
     let mut b = Vec::new();
-    file.take(most as u64 + 1).read_to_end(&mut b).ok()?;
-    (b.len() <= most).then_some(b)
+    file.take(most as u64 + 1).read_to_end(&mut b)?;
+    if b.len() > most {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(Some(b))
 }
 
 /// Claude Code's sign-in in `dir` (its config directory), its account's

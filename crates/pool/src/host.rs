@@ -439,6 +439,31 @@ fn change_account(shared: &Arc<Shared>, change: AccountChange, confirmation: Opt
     refusal
 }
 
+#[derive(Serialize)]
+struct GiveReply<'a> {
+    ok: bool,
+    accounts: &'a [Synced],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    receipt: Option<&'a str>,
+}
+
+// Both readers count the JSON bytes before the newline. Stop counting
+// at the limit without keeping another copy of any account data.
+fn fits_reply(accounts: &[Synced], receipt: Option<&str>) -> bool {
+    struct Remaining(usize);
+    impl std::io::Write for Remaining {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.checked_sub(bytes.len()).ok_or(std::io::ErrorKind::WriteZero)?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Remaining(MOST_SAID), &GiveReply { ok: true, accounts, receipt }).is_ok()
+}
+
 /// Answers one asking (public for tests over the wire). `Watch`, `Stop`
 /// and `Upgrade` are the listener's own ([`serve`]).
 pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
@@ -516,11 +541,10 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
             let s = shared.clone();
             match shared.wait(async move {
                 let receipt = for_sync.then(crate::store::new_uuid);
-                let accounts = s.give_for_sync(&ids, &to, receipt.as_deref()).await?;
+                let accounts = s.give_for_sync(&ids, &to, receipt.as_deref(), fits_reply).await?;
                 Ok::<_, String>((accounts, receipt))
             }) {
-                Some(Ok((accounts, Some(receipt)))) => json!({"ok": true, "accounts": accounts, "receipt": receipt}),
-                Some(Ok((accounts, None))) => json!({"ok": true, "accounts": accounts}),
+                Some(Ok((accounts, receipt))) => json!(GiveReply { ok: true, accounts: &accounts, receipt: receipt.as_deref() }),
                 Some(Err(why)) => failed(why),
                 None => failed(/* words */ "Token Manager didn’t answer in time; nothing was given.".into()),
             }
