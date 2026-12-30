@@ -5140,6 +5140,9 @@ Não foi possível ler os campos deste item
 Couldn’t read your password store: {}
 Não foi possível ler seu cofre de senhas: {}
 
+Couldn’t read {}’s settings
+Não foi possível ler as configurações de {}
+
 Couldn’t read “{}”: {}.
 Não foi possível ler “{}”: {}.
 

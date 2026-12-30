@@ -5140,6 +5140,9 @@ De velden van dit onderdeel konden niet worden gelezen
 Couldn’t read your password store: {}
 Je wachtwoordopslag kon niet worden gelezen: {}
 
+Couldn’t read {}’s settings
+De instellingen van {} konden niet worden gelezen
+
 Couldn’t read “{}”: {}.
 ‘{}’ kon niet worden gelezen: {}.
 

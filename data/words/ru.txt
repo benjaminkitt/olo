@@ -5224,6 +5224,9 @@ Couldn’t read this item’s fields
 Couldn’t read your password store: {}
 Не удалось прочитать ваше хранилище паролей: {}
 
+Couldn’t read {}’s settings
+Не удалось прочитать настройки {}
+
 Couldn’t read “{}”: {}.
 Не удалось прочитать «{}»: {}.
 

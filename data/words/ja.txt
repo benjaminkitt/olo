@@ -5098,6 +5098,9 @@ Couldn’t read this item’s fields
 Couldn’t read your password store: {}
 パスワード保管場所を読めませんでした: {}
 
+Couldn’t read {}’s settings
+{} の設定を読み取れませんでした
+
 Couldn’t read “{}”: {}.
 「{}」を読めませんでした：{}。
 

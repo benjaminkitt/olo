@@ -1697,6 +1697,7 @@ Couldn’t read the files pasted into {}: {}.
 Couldn’t read the key: {}
 Couldn’t read this item’s fields
 Couldn’t read your password store: {}
+Couldn’t read {}’s settings
 Couldn’t read “{}”: {}.
 Couldn’t remove
 Couldn’t remove the account: {}

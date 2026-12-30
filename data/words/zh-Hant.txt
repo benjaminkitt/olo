@@ -5098,6 +5098,9 @@ Couldn’t read this item’s fields
 Couldn’t read your password store: {}
 無法讀取你的密碼庫：{}
 
+Couldn’t read {}’s settings
+無法讀取 {} 的設定
+
 Couldn’t read “{}”: {}.
 無法讀取「{}」：{}。
 

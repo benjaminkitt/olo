@@ -5098,6 +5098,9 @@ Couldn’t read this item’s fields
 Couldn’t read your password store: {}
 암호 저장소를 읽을 수 없습니다: {}
 
+Couldn’t read {}’s settings
+{}의 설정을 읽을 수 없습니다
+
 Couldn’t read “{}”: {}.
 “{}”을(를) 읽을 수 없습니다: {}.
 

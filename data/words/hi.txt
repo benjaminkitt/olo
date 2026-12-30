@@ -5140,6 +5140,9 @@ Couldn’t read this item’s fields
 Couldn’t read your password store: {}
 आपका पासवर्ड भंडार पढ़ा नहीं जा सका: {}
 
+Couldn’t read {}’s settings
+{} की सेटिंग पढ़ी नहीं जा सकी
+
 Couldn’t read “{}”: {}.
 “{}” पढ़ा नहीं जा सका: {}।
 

@@ -5140,6 +5140,9 @@ Die Felder dieses Objekts konnten nicht gelesen werden
 Couldn’t read your password store: {}
 Ihr Passwortspeicher konnte nicht gelesen werden: {}
 
+Couldn’t read {}’s settings
+Die Einstellungen von {} konnten nicht gelesen werden
+
 Couldn’t read “{}”: {}.
 „{}“ konnte nicht gelesen werden: {}.
 

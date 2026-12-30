@@ -5140,6 +5140,9 @@ Impossible de lire les champs de cet élément
 Couldn’t read your password store: {}
 Impossible de lire votre coffre de mots de passe : {}
 
+Couldn’t read {}’s settings
+Impossible de lire les réglages de {}
+
 Couldn’t read “{}”: {}.
 Impossible de lire « {} » : {}.
 

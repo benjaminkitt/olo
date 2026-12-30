@@ -5140,6 +5140,9 @@ No se pudieron leer los campos de este elemento
 Couldn’t read your password store: {}
 No se pudo leer tu almacén de contraseñas: {}
 
+Couldn’t read {}’s settings
+No se pudo leer la configuración de {}
+
 Couldn’t read “{}”: {}.
 No se pudo leer «{}»: {}.
 
