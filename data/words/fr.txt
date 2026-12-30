@@ -3641,6 +3641,21 @@ Changement…
 Charging resumes below {}%.
 La charge reprend sous {} %.
 
+Loading messages…
+Chargement des messages…
+
+No messages here yet.
+Pas encore de messages ici.
+
+Chat List
+Liste des discussions
+
+Scroll to Newest
+Afficher le dernier message
+
+Cancel Reply
+Annuler la réponse
+
 Chat
 Discussion
 
@@ -9469,6 +9484,359 @@ Installé, mais son service ne tourne pas.
 
 Installing
 Installation
+
+The host needs newer system libraries ({}). Update its operating system.
+L’hôte a besoin de bibliothèques système plus récentes ({}). Mettez à jour son système d’exploitation.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+Des bibliothèques manquent sur l’hôte ({}). Installez-les en tant que root, puis cliquez sur « {} ».
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+L’hôte ne dispose pas de moteur de rendu logiciel. Installez la bibliothèque EGL et les pilotes de Mesa en tant que root, puis cliquez sur « {} ».
+
+{n} screens are running ({}).
+one: {n} écran est actif ({}).
+other: {n} écrans sont actifs ({}).
+
+Preparing Chrome
+Préparation de Chrome
+
+Downloading an emoji font
+Téléchargement d’une police d’émojis
+
+Downloading Chrome
+Téléchargement de Chrome
+
+Unpacking Chrome
+Décompression de Chrome
+
+A screen is still running. Stop it below, then try again.
+Un écran est encore actif. Arrêtez-le ci-dessous, puis réessayez.
+
+Screens are still running. Stop them below, then try again.
+Des écrans sont encore actifs. Arrêtez-les ci-dessous, puis réessayez.
+
+Couldn’t stop {}
+Impossible d’arrêter {}
+
+it’s no longer running.
+cet écran n’est plus actif.
+
+the host didn’t give a reason.
+l’hôte n’a pas précisé la raison.
+
+Installing the typing helper
+Installation de l’assistant de frappe
+
+Checking for Olo releases
+Recherche de versions d’Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Mettez à jour l’assistant de frappe dans l’onglet Rex avant d’installer Écrans d’agents.
+
+Stop the running screens ({}) before updating.
+Arrêtez les écrans actifs ({}) avant la mise à jour.
+
+You set up this forward.
+Vous avez configuré cette redirection.
+
+The olo forward command set this up.
+La commande olo forward a configuré cette redirection.
+
+Opening a link set up this forward.
+L’ouverture d’un lien a configuré cette redirection.
+
+Rex restores it after a restart. Stop removes it.
+Rex la rétablit au redémarrage. « Arrêter » la supprime.
+
+It ends when its session closes.
+Elle prend fin à la fermeture de sa session.
+
+It ends when you stop it or close Rex.
+Elle prend fin quand vous l’arrêtez ou quittez Rex.
+
+This port is on this computer. Click Open to view it in your browser.
+Ce port est sur cet ordinateur. Cliquez sur « Ouvrir » pour y accéder dans le navigateur.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Ce port est sur {}. Cliquez sur « Ouvrir » pour le rediriger ici et y accéder dans le navigateur.
+
+This forward ends when you stop it or its session closes.
+Cette redirection prend fin quand vous l’arrêtez ou que sa session se ferme.
+
+Forward expired
+La redirection a expiré
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Le trafic local s’est arrêté. Vérifiez l’hôte. Rex n’a pas pu confirmer la fermeture du port d’écoute.
+
+Sync conflict on {}
+Conflit de synchronisation sur {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex a enregistré une copie du fichier en conflit sous le nom « {} ».
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex a enregistré {n} copie en conflit dans « {} ».
+other: Rex a enregistré {n} copies en conflit dans « {} ».
+
+This forward closes after {n} minutes, even with active connections.
+one: La redirection prend fin après {n} minute, même si des connexions sont actives.
+other: La redirection prend fin après {n} minutes, même si des connexions sont actives.
+
+This forward closes after {n} minutes without connections.
+one: La redirection prend fin après {n} minute sans connexion.
+other: La redirection prend fin après {n} minutes sans connexion.
+
+This forward closes after {n} seconds, even with active connections.
+one: La redirection prend fin après {n} seconde, même si des connexions sont actives.
+other: La redirection prend fin après {n} secondes, même si des connexions sont actives.
+
+This forward closes after {n} seconds without connections.
+one: La redirection prend fin après {n} seconde sans connexion.
+other: La redirection prend fin après {n} secondes sans connexion.
+
+Claim Banked Reset…
+Utiliser une réinitialisation en réserve…
+
+Claim Reset
+Utiliser une réinitialisation
+
+Sign In Again with Link…
+Se reconnecter avec un lien…
+
+A .repo file’s address
+Adresse d’un fichier .repo
+
+A Copr project
+Un projet Copr
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+RPM Fusion pour les codecs et pilotes que Fedora ne peut pas distribuer
+
+Mute notifications
+Couper les notifications
+
+Pin in chat list
+Épingler dans la liste des discussions
+
+Replace all occurrences
+Remplacer toutes les occurrences
+
+Rule for Control
+Règle de la commande
+
+Inspect an otalk app or layer without installing it.
+Examinez une application ou une couche otalk sans l’installer.
+
+No package
+Aucun paquet
+
+Open Package…
+Ouvrir un paquet…
+
+Open a package to inspect its source and requested access.
+Ouvrez un paquet pour examiner son code source et les autorisations demandées.
+
+Save the original package, including its source and assets.
+Enregistrez le paquet d’origine avec son code source et ses ressources.
+
+otalk access
+Accès d’otalk
+
+Claim one of {}’s banked resets now?
+Utiliser maintenant une réinitialisation en réserve de {} ?
+
+Claim one of {}’s banked resets now (expires {})?
+Utiliser maintenant une réinitialisation en réserve de {} (expiration à {}) ?
+
+This refills the quota immediately and uses one banked reset.
+Le quota est immédiatement rétabli et une réinitialisation en réserve est utilisée.
+
+Replace All
+Tout remplacer
+
+Change App
+Modifier l’app
+
+Change Game
+Modifier le jeu
+
+Edit Source…
+Modifier le code source…
+
+Show Rules…
+Afficher les règles…
+
+Manage Layers…
+Gérer les calques…
+
+Ask for a Change…
+Demander une modification…
+
+Review Access…
+Vérifier l’accès…
+
+otalk Packages
+Paquets otalk
+
+Open Package
+Ouvrir un paquet
+
+Save Package Copy
+Enregistrer une copie du paquet
+
+Check Feature
+Vérifier la fonctionnalité
+
+Try Copy
+Essayer la copie
+
+Check the package
+Vérifier le paquet
+
+Reading package…
+Lecture du paquet…
+
+No changes applied.
+Aucune modification appliquée.
+
+Saving copy…
+Enregistrement de la copie…
+
+Copy saved.
+Copie enregistrée.
+
+Checking the package…
+Vérification du paquet…
+
+Stopped waiting.
+Attente interrompue.
+
+Allow for 15 Minutes
+Autoriser pendant 15 min
+
+Allow for an Hour
+Autoriser pendant 1 h
+
+Allow for 24 Hours
+Autoriser pendant 24 h
+
+Deny Access
+Refuser l’accès
+
+Revoke Access
+Révoquer l’accès
+
+Apply Mapping
+Appliquer la correspondance
+
+Open Private Preview
+Ouvrir l’aperçu privé
+
+Remove Backup Service
+Supprimer le service de sauvegarde
+
+Run Command on This Computer
+Exécuter la commande sur cet ordinateur
+
+A session on {} wants to run this command.
+Une session sur {} demande à exécuter cette commande.
+
+Run Command
+Exécuter la commande
+
+Or look at the camera.
+Ou regardez la caméra.
+
+You can also use Touch ID or look at the camera.
+Vous pouvez aussi utiliser Touch ID ou regarder la caméra.
+
+You can also use Touch ID to approve the command.
+Vous pouvez aussi utiliser Touch ID pour approuver la commande.
+
+Enter Key Mode
+Activer le mode clavier
+
+Check the list to see which changes took effect.
+Consultez la liste pour voir quelles modifications ont pris effet.
+
+“{}” has an older typing helper. Click to open “{}”.
+« {} » utilise un ancien assistant de frappe. Cliquez pour ouvrir « {} ».
+
+Olo’s skill for agents is up to date on “{}”.
+La compétence Olo pour les agents est à jour sur « {} ».
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+Une mise à jour de la compétence Olo pour les agents est disponible sur « {} ». Cliquez pour ouvrir les réglages du compte.
+
+Olo’s typing helper is up to date on “{}”.
+L’assistant de frappe d’Olo est à jour sur « {} ».
+
+The typing helper on “{}” has an update. Click to open “{}”.
+Une mise à jour de l’assistant de frappe est disponible sur « {} ». Cliquez pour ouvrir « {} ».
+
+{n} members
+one: {n} membre
+other: {n} membres
+
+{n} subscribers
+one: {n} abonné
+other: {n} abonnés
+
+Add This Computer’s {} Sign-In
+Ajouter la connexion à {} de cet ordinateur
+
+Use This Computer’s {} Sign-In
+Utiliser la connexion à {} de cet ordinateur
+
+Add {} Sign-In from {}
+Ajouter la connexion à {} depuis {}
+
+Use {} Sign-In from {}
+Utiliser la connexion à {} depuis {}
+
+channel
+chaîne
+
+group
+groupe
+
+bot
+bot
+
+Listed publisher
+Éditeur indiqué
+
+Host versions
+Versions de l’hôte
+
+App versions
+Versions de l’application
+
+{} through {}
+de {} à {} inclus
+
+Requires {} version {} or later
+Nécessite {} en version {} ou ultérieure
+
+Requires layer {}
+Nécessite la couche {}
+
+Access declared in source
+Accès déclarés dans le code source
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo n’a pas pu lire les autorisations déclarées. Vérifiez le code source avant d’essayer cette application.
+
+Access listed by the publisher
+Accès indiqués par l’éditeur
+
+Review {} at line {}
+Vérifier {} à la ligne {}
+
+Package contents
+Contenu du paquet
 
 Installing Olo
 Installation d’Olo
@@ -18639,6 +19007,9 @@ Tableau {}, {}
 Only the first {} of {} are shown and searched.
 Sur {1}, seules les {0} premières sont affichées et incluses dans la recherche.
 
+Global search
+Recherche globale
+
 Searching…
 Recherche…
 
@@ -20341,6 +20712,10 @@ Arrêter {} ?
 {n} subagents
 one: {n} sous-agent
 other: {n} sous-agents
+
+{n} more commands are waiting.
+one: Il y a encore {n} commande en attente.
+other: Il y a encore {n} commandes en attente.
 
 {n} commands
 one: {n} commande
@@ -28556,6 +28931,15 @@ other: {n} à faire
 one: {n} tâche
 other: {n} tâches
 
+unknown sender
+expéditeur inconnu
+
+mentioned
+mention non lue
+
+muted
+notifications coupées
+
 {n} unread
 one: {n} non lu
 other: {n} non lus
@@ -32405,6 +32789,12 @@ mise à jour de sécurité
 
 All Inboxes
 Toutes les boîtes de réception
+
+Unread Messages
+Messages non lus
+
+Broadcast
+Publication dans le canal
 
 Unread
 Non lus
@@ -51150,9 +51540,6 @@ Répéter les colonnes
 Repeat rows
 Répéter les lignes
 
-Replace All
-Tout remplacer
-
 Replace Text
 Remplacer le texte
 
@@ -52278,9 +52665,6 @@ Bureau à distance nécessite un formulaire de connexion complet et une barre de
 Remove comments and use the server’s identifier quotes.
 Supprimez les commentaires et utilisez les guillemets du serveur pour les identifiants.
 
-Review Access…
-Vérifier l’accès…
-
 Select a BLOB or text value.
 Sélectionnez un BLOB ou une valeur de texte.
 
@@ -52791,15 +53175,6 @@ Autoriser cette lecture ?
 Allow activity readings?
 Autoriser la lecture des données d’activité ?
 
-Allow for 15 Minutes
-Autoriser pendant 15 min
-
-Allow for 24 Hours
-Autoriser pendant 24 h
-
-Allow for an Hour
-Autoriser pendant 1 h
-
 Allow in This Window
 Autoriser dans cette fenêtre
 
@@ -52866,9 +53241,6 @@ Impossible d’enregistrer cette autorisation. Olo redemandera votre accord.
 Delete {}
 Supprimer {}
 
-Deny Access
-Refuser l’accès
-
 Duplicate Page
 Dupliquer la page
 
@@ -52932,9 +53304,6 @@ Vérification annulée. L’accès reste inchangé.
 Revoke
 Révoquer
 
-Revoke Access
-Révoquer l’accès
-
 Revoke Access?
 Révoquer l’accès ?
 
@@ -52980,9 +53349,6 @@ Afficher les avis
 
 Activity (otalk)
 Activité (otalk)
-
-Run Command
-Exécuter une commande
 
 Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
 Afficher l’activité en temps réel dans cette fenêtre ? Activité peut consulter les processus, les fichiers ouverts et les variables d’environnement accessibles en lecture à votre compte.
@@ -53161,9 +53527,6 @@ Historique des révisions
 
 Safe start
 Démarrage sécurisé
-
-Manage Layers…
-Gérer les calques…
 
 New access
 Nouveaux droits d’accès
@@ -53366,26 +53729,8 @@ Preview screen “{}”
 The two windows use sample records.
 Les deux fenêtres utilisent des enregistrements d’exemple.
 
-Change App
-Modifier l’app
-
-Change Game
-Modifier le jeu
-
 Game
 Jeu
-
-Ask for a Change…
-Demander une modification…
-
-Edit Source…
-Modifier le code source…
-
-Show Rules…
-Afficher les règles…
-
-Rule for Control
-Règle de la commande
 
 Expression is nested too deeply
 Trop de niveaux imbriqués
@@ -53986,9 +54331,6 @@ Passwords n’a pas pu synchroniser ces modifications, car deux éléments ont l
 Private Preview
 Aperçu privé
 
-Open Private Preview
-Ouvrir l’aperçu privé
-
 Copy fields from {n} records into a private preview of “{}”?
 one: Copier les champs de {n} enregistrement dans un aperçu privé de « {} » ?
 other: Copier les champs de {n} enregistrements dans un aperçu privé de « {} » ?
@@ -54004,9 +54346,6 @@ Seul ce brouillon s’exécute. La fenêtre isolée garde la copie en mémoire j
 
 Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
 Appliquer cette correspondance à « {} » ? Elle change les enregistrements que l’app utilise. Vérifiez les accès séparément.
-
-Apply Mapping
-Appliquer la correspondance
 
 OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
 Dans une fenêtre large et peu haute, « Précédent » et « Suivant » restent au-dessus de la liste. Billing regroupe les entrées par semaine de début, à raison de 100 par page. Pour changer de semaine, effacez ou finalisez le brouillon.

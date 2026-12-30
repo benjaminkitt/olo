@@ -3679,6 +3679,21 @@ Changing…
 Charging resumes below {}%.
 Зарядка возобновится при заряде ниже {}%.
 
+Loading messages…
+Загрузка сообщений…
+
+No messages here yet.
+Здесь пока нет сообщений.
+
+Chat List
+Список чатов
+
+Scroll to Newest
+К последнему сообщению
+
+Cancel Reply
+Отменить ответ
+
 Chat
 Чат
 
@@ -9615,6 +9630,375 @@ Installed, but its service isn’t running.
 
 Installing
 Установка
+
+The host needs newer system libraries ({}). Update its operating system.
+Узлу нужны более новые системные библиотеки ({}). Обновите его операционную систему.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+На узле нет нужных библиотек ({}). Установите их от имени root и нажмите «{}».
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+На узле нет программного рендерера. Установите библиотеку EGL и драйверы Mesa от имени root и нажмите «{}».
+
+{n} screens are running ({}).
+one: Запущен {n} экран ({}).
+few: Запущено {n} экрана ({}).
+many: Запущено {n} экранов ({}).
+other: Запущено {n} экрана ({}).
+
+Preparing Chrome
+Подготовка Chrome
+
+Downloading an emoji font
+Загрузка шрифта с эмодзи
+
+Downloading Chrome
+Загрузка Chrome
+
+Unpacking Chrome
+Распаковка Chrome
+
+A screen is still running. Stop it below, then try again.
+Один экран ещё работает. Остановите его ниже и повторите попытку.
+
+Screens are still running. Stop them below, then try again.
+Некоторые экраны ещё работают. Остановите их ниже и повторите попытку.
+
+Couldn’t stop {}
+Не удалось остановить {}
+
+it’s no longer running.
+этот экран уже остановлен.
+
+the host didn’t give a reason.
+узел не указал причину.
+
+Installing the typing helper
+Установка помощника ввода
+
+Checking for Olo releases
+Поиск выпусков Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Перед установкой экранов агентов обновите помощник ввода на вкладке Rex.
+
+Stop the running screens ({}) before updating.
+Перед обновлением остановите работающие экраны ({}).
+
+You set up this forward.
+Вы настроили этот проброс порта.
+
+The olo forward command set this up.
+Команда olo forward настроила этот проброс порта.
+
+Opening a link set up this forward.
+Проброс порта настроен при открытии ссылки.
+
+Rex restores it after a restart. Stop removes it.
+Rex восстанавливает его после перезапуска. Чтобы удалить его, нажмите «Остановить».
+
+It ends when its session closes.
+Он прекращается при закрытии сеанса.
+
+It ends when you stop it or close Rex.
+Он прекращается, когда вы его останавливаете или закрываете Rex.
+
+This port is on this computer. Click Open to view it in your browser.
+Порт находится на этом компьютере. Нажмите «Открыть», чтобы открыть его в браузере.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Порт находится на узле {}. Нажмите «Открыть», чтобы пробросить его сюда и открыть в браузере.
+
+This forward ends when you stop it or its session closes.
+Проброс прекращается, когда вы его останавливаете или сеанс закрывается.
+
+Forward expired
+Срок действия проброса порта истёк
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Локальный трафик остановлен. Проверьте узел. Rex не удалось подтвердить, что порт прослушивания закрыт.
+
+Sync conflict on {}
+Конфликт синхронизации на узле {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex сохранил копию конфликтующего файла под именем «{}».
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex сохранил {n} конфликтную копию в «{}».
+few: Rex сохранил {n} конфликтные копии в «{}».
+many: Rex сохранил {n} конфликтных копий в «{}».
+other: Rex сохранил {n} конфликтной копии в «{}».
+
+This forward closes after {n} minutes, even with active connections.
+one: Проброс прекратится через {n} минуту, даже если есть активные соединения.
+few: Проброс прекратится через {n} минуты, даже если есть активные соединения.
+many: Проброс прекратится через {n} минут, даже если есть активные соединения.
+other: Проброс прекратится через {n} минуты, даже если есть активные соединения.
+
+This forward closes after {n} minutes without connections.
+one: Если в течение {n} минуты нет соединений, проброс прекратится.
+few: Если в течение {n} минут нет соединений, проброс прекратится.
+many: Если в течение {n} минут нет соединений, проброс прекратится.
+other: Если в течение {n} минут нет соединений, проброс прекратится.
+
+This forward closes after {n} seconds, even with active connections.
+one: Проброс прекратится через {n} секунду, даже если есть активные соединения.
+few: Проброс прекратится через {n} секунды, даже если есть активные соединения.
+many: Проброс прекратится через {n} секунд, даже если есть активные соединения.
+other: Проброс прекратится через {n} секунды, даже если есть активные соединения.
+
+This forward closes after {n} seconds without connections.
+one: Если в течение {n} секунды нет соединений, проброс прекратится.
+few: Если в течение {n} секунд нет соединений, проброс прекратится.
+many: Если в течение {n} секунд нет соединений, проброс прекратится.
+other: Если в течение {n} секунд нет соединений, проброс прекратится.
+
+Claim Banked Reset…
+Использовать отложенный сброс…
+
+Claim Reset
+Использовать сброс
+
+Sign In Again with Link…
+Войти снова по ссылке…
+
+A .repo file’s address
+Адрес файла .repo
+
+A Copr project
+Проект Copr
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+RPM Fusion для кодеков и драйверов, которые Fedora не может распространять
+
+Mute notifications
+Отключить уведомления
+
+Pin in chat list
+Закрепить в списке чатов
+
+Replace all occurrences
+Заменить все вхождения
+
+Rule for Control
+Правило для элемента управления
+
+Inspect an otalk app or layer without installing it.
+Проверьте приложение или слой otalk без установки.
+
+No package
+Нет пакета
+
+Open Package…
+Открыть пакет…
+
+Open a package to inspect its source and requested access.
+Откройте пакет, чтобы просмотреть исходный код и запрашиваемые разрешения.
+
+Save the original package, including its source and assets.
+Сохраните исходный пакет вместе с исходным кодом и ресурсами.
+
+otalk access
+Доступ otalk
+
+Claim one of {}’s banked resets now?
+Использовать отложенный сброс для {} сейчас?
+
+Claim one of {}’s banked resets now (expires {})?
+Использовать отложенный сброс для {} сейчас (действует до {})?
+
+This refills the quota immediately and uses one banked reset.
+Квота сразу пополнится, и будет использован один отложенный сброс.
+
+Replace All
+Заменить всё
+
+Change App
+Изменить приложение
+
+Change Game
+Изменить игру
+
+Edit Source…
+Изменить исходный код…
+
+Show Rules…
+Показать правила…
+
+Manage Layers…
+Управление слоями…
+
+Ask for a Change…
+Запросить изменение…
+
+Review Access…
+Проверить доступ…
+
+otalk Packages
+Пакеты otalk
+
+Open Package
+Открыть пакет
+
+Save Package Copy
+Сохранить копию пакета
+
+Check Feature
+Проверить функцию
+
+Try Copy
+Опробовать копию
+
+Check the package
+Проверить пакет
+
+Reading package…
+Чтение пакета…
+
+No changes applied.
+Изменения не применены.
+
+Saving copy…
+Сохранение копии…
+
+Copy saved.
+Копия сохранена.
+
+Checking the package…
+Проверка пакета…
+
+Stopped waiting.
+Ожидание прервано.
+
+Allow for 15 Minutes
+Разрешить на 15 минут
+
+Allow for an Hour
+Разрешить на час
+
+Allow for 24 Hours
+Разрешить на 24 часа
+
+Deny Access
+Запретить доступ
+
+Revoke Access
+Отозвать доступ
+
+Apply Mapping
+Применить сопоставление
+
+Open Private Preview
+Открыть приватный предпросмотр
+
+Remove Backup Service
+Удалить службу резервного копирования
+
+Run Command on This Computer
+Выполнить команду на этом компьютере
+
+A session on {} wants to run this command.
+Сеанс на {} запрашивает разрешение выполнить эту команду.
+
+Run Command
+Выполнить команду
+
+Or look at the camera.
+Или посмотрите в камеру.
+
+You can also use Touch ID or look at the camera.
+Можно также использовать Touch ID или посмотреть в камеру.
+
+You can also use Touch ID to approve the command.
+Команду также можно подтвердить с помощью Touch ID.
+
+Enter Key Mode
+Перейти в режим клавиш
+
+Check the list to see which changes took effect.
+Проверьте в списке, какие изменения вступили в силу.
+
+“{}” has an older typing helper. Click to open “{}”.
+На узле «{}» установлена устаревшая версия помощника ввода. Нажмите, чтобы открыть «{}».
+
+Olo’s skill for agents is up to date on “{}”.
+На узле «{}» установлен актуальный навык Olo для агентов.
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+На узле «{}» доступно обновление навыка Olo для агентов. Нажмите, чтобы открыть настройки учётной записи.
+
+Olo’s typing helper is up to date on “{}”.
+На узле «{}» установлен актуальный помощник ввода Olo.
+
+The typing helper on “{}” has an update. Click to open “{}”.
+На узле «{}» доступно обновление помощника ввода. Нажмите, чтобы открыть «{}».
+
+{n} members
+one: {n} участник
+few: {n} участника
+many: {n} участников
+other: {n} участника
+
+{n} subscribers
+one: {n} подписчик
+few: {n} подписчика
+many: {n} подписчиков
+other: {n} подписчика
+
+Add This Computer’s {} Sign-In
+Добавить вход в {} с этого компьютера
+
+Use This Computer’s {} Sign-In
+Использовать вход в {} с этого компьютера
+
+Add {} Sign-In from {}
+Добавить вход в {} с узла {}
+
+Use {} Sign-In from {}
+Использовать вход в {} с узла {}
+
+channel
+канал
+
+group
+группа
+
+bot
+бот
+
+Listed publisher
+Указанный издатель
+
+Host versions
+Версии узла
+
+App versions
+Версии приложения
+
+{} through {}
+от {} до {} включительно
+
+Requires {} version {} or later
+Требуется {} версии {} или новее
+
+Requires layer {}
+Требуется слой {}
+
+Access declared in source
+Разрешения, объявленные в исходном коде
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo не удалось прочитать объявленные разрешения. Проверьте исходный код, прежде чем пробовать приложение.
+
+Access listed by the publisher
+Разрешения, указанные издателем
+
+Review {} at line {}
+Проверить {} в строке {}
+
+Package contents
+Содержимое пакета
 
 Installing Olo
 Установка Olo
@@ -18895,6 +19279,9 @@ No rows match.
 Only the first {} of {} are shown and searched.
 Показаны только первые {0} из {1}. Поиск идёт только по ним.
 
+Global search
+Глобальный поиск
+
 Searching…
 Поиск…
 
@@ -20607,6 +20994,12 @@ one: {n} субагента
 few: {n} субагентов
 many: {n} субагентов
 other: {n} субагента
+
+{n} more commands are waiting.
+one: В очереди ещё {n} команда.
+few: В очереди ещё {n} команды.
+many: В очереди ещё {n} команд.
+other: В очереди ещё {n} команды.
 
 {n} commands
 one: {n} команду
@@ -29200,6 +29593,15 @@ few: {n} задачи
 many: {n} задач
 other: {n} задачи
 
+unknown sender
+неизвестный отправитель
+
+mentioned
+вас упомянули
+
+muted
+уведомления отключены
+
 {n} unread
 one: {n} непрочитанное
 few: {n} непрочитанных
@@ -33129,6 +33531,12 @@ Security Update
 
 All Inboxes
 Все входящие
+
+Unread Messages
+Непрочитанные сообщения
+
+Broadcast
+Публикация в канале
 
 Unread
 Непрочитанные
@@ -52066,9 +52474,6 @@ Repeat columns
 Repeat rows
 Повторять строки
 
-Replace All
-Заменить всё
-
 Replace Text
 Заменить текст
 
@@ -53194,9 +53599,6 @@ Remote Desktop needs a complete sign-in form and session bar.
 Remove comments and use the server’s identifier quotes.
 Удалите комментарии и используйте принятые на сервере кавычки для идентификаторов.
 
-Review Access…
-Проверить доступ…
-
 Select a BLOB or text value.
 Выберите BLOB или текстовое значение.
 
@@ -53713,15 +54115,6 @@ Allow This Read?
 Allow activity readings?
 Разрешить чтение данных об активности?
 
-Allow for 15 Minutes
-Разрешить на 15 минут
-
-Allow for 24 Hours
-Разрешить на 24 часа
-
-Allow for an Hour
-Разрешить на час
-
 Allow in This Window
 Разрешить в этом окне
 
@@ -53788,9 +54181,6 @@ Couldn’t save this permission. Olo will ask again.
 Delete {}
 Удалять {}
 
-Deny Access
-Запретить доступ
-
 Duplicate Page
 Дублировать страницу
 
@@ -53854,9 +54244,6 @@ Review canceled. Access is unchanged.
 Revoke
 Отозвать
 
-Revoke Access
-Отозвать доступ
-
 Revoke Access?
 Отозвать доступ?
 
@@ -53904,9 +54291,6 @@ Show notices
 
 Activity (otalk)
 Активность (otalk)
-
-Run Command
-Выполнить команду
 
 Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
 Показывать активность в этом окне в реальном времени? Приложение «Активность» может просматривать процессы, открытые файлы и переменные окружения, доступные для чтения вашей учётной записи.
@@ -54087,9 +54471,6 @@ Revision history
 
 Safe start
 Безопасный запуск
-
-Manage Layers…
-Управление слоями…
 
 New access
 Новые права доступа
@@ -54292,26 +54673,8 @@ Preview screen “{}”
 The two windows use sample records.
 В обоих окнах показаны примеры записей.
 
-Change App
-Изменить приложение
-
-Change Game
-Изменить игру
-
 Game
 Игра
-
-Ask for a Change…
-Запросить изменение…
-
-Edit Source…
-Изменить исходный код…
-
-Show Rules…
-Показать правила…
-
-Rule for Control
-Правило для элемента управления
 
 Expression is nested too deeply
 Слишком много уровней
@@ -54922,9 +55285,6 @@ Passwords не удалось синхронизировать эти измен
 Private Preview
 Приватный предпросмотр
 
-Open Private Preview
-Открыть приватный предпросмотр
-
 Copy fields from {n} records into a private preview of “{}”?
 one: Скопировать поля из {n} записи в приватный предпросмотр «{}»?
 few: Скопировать поля из {n} записей в приватный предпросмотр «{}»?
@@ -54942,9 +55302,6 @@ Only this draft runs. The isolated window keeps the copy in memory until you clo
 
 Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
 Применить это сопоставление к «{}»? От него зависит, какие записи использует приложение. Проверьте права доступа отдельно.
-
-Apply Mapping
-Применить сопоставление
 
 OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
 В широком невысоком окне кнопки «Previous» и «Next» остаются над списком. Billing группирует записи по неделе начала работы и показывает по 100 записей на странице. Чтобы перейти к другой неделе, очистите черновик или завершите оформление счёта.

@@ -1586,7 +1586,16 @@ mod tests {
             let mut combined_edges = hit_rects(o, m, &laid);
             for_each_extra_pointer_edge(o, m, &laid, |r| combined_edges.push(r));
             assert!(combined_edges.contains(&meta), "combined pointer edges must include bare_meta_rect for id={}", m.id);
-            assert!(combined_edges.contains(&ib), "combined pointer edges must include primary media/emoji rect for id={}", m.id);
+            // Clipping reconstructs the width from the right edge. A fractional
+            // emoji width can round differently while all four edges still agree.
+            assert!(combined_edges.iter().any(|r| r.origin == ib.origin && r.bottom_right() == ib.bottom_right()), "pointer edges must match the agent target {ib:?} for id={}", m.id);
+            let c = ib.center();
+            for (d, inside) in [(px(0.5), true), (px(-0.5), false)] {
+                for q in [point(ib.left() + d, c.y), point(ib.right() - d, c.y), point(c.x, ib.top() + d), point(c.x, ib.bottom() - d)] {
+                    assert_eq!(contains(o, m, &laid, q), inside, "hover at {q:?} for id={}", m.id);
+                    assert_eq!(hit_at(o, m, &laid, q), (inside && m.media.is_some()).then_some(Hit::Media), "click at {q:?} for id={}", m.id);
+                }
+            }
             // Check empty horizontal strip beside whichever of content or timestamp is narrower.
             let b = laid.bubble.at(o);
             if meta.size.width + px(8.0) < b.size.width {

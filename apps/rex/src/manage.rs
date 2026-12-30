@@ -1387,6 +1387,74 @@ mod tests {
     }
 
     #[test]
+    fn screen_setup_translates_host_status_and_preserves_the_reported_names() {
+        use crate::host_screens::{self, Heard, Installing};
+
+        let Some(_hub) = move_fixture() else { return };
+        olo_kit::words::set("de");
+        assert_eq!(olo_kit::words::tr("Check Again"), "Erneut prüfen");
+        let status = r#"{"installed":"2026.11.26","missing":["libEGL.so.1","Open"],"running":["Open","画面"]}"#;
+        let host = host_screens::read(Some(3), status).unwrap();
+        assert_eq!(host.lacking().as_deref(), Some("Auf dem Host fehlen Bibliotheken (libEGL.so.1, Open). Installieren Sie sie als root und klicken Sie auf „Erneut prüfen“."));
+        assert_eq!(host.running_said().as_deref(), Some("2 Bildschirme laufen (Open, 画面)."));
+        let mut install = Installing::default();
+        assert!(matches!(install.hear(r#"{"doing":"chrome"}"#), Heard::Progress(_, _)));
+        assert!(matches!(install.hear(r#"{"doing":"downloading"}"#), Heard::Progress(label, _) if label == "Chrome wird heruntergeladen"));
+        assert_eq!(install.hear(r#"{"error":"Open"}"#), Heard::Error("Open".into()));
+    }
+
+    #[test]
+    fn ports_explain_a_saved_forward_without_translating_the_command_or_errors() {
+        let Some(hub) = move_fixture() else { return };
+        {
+            let mut state = hub.state.lock().unwrap();
+            state.kept_forwards.push(olo_protocol::RexKeptForward {
+                host: "Open".into(),
+                remote_host: "example.invalid".into(),
+                remote_port: 8000,
+                local_port: 48000,
+                made: olo_protocol::RexForwardMaker::Agent,
+            });
+        }
+        for (language, expected) in [
+            ("en", "The olo forward command set this up. Rex restores it after a restart. Stop removes it."),
+            ("de", "Der Befehl olo forward hat diese Weiterleitung eingerichtet. Rex stellt sie beim Neustart wieder her. „Stoppen“ entfernt sie."),
+        ] {
+            olo_kit::words::set(language);
+            let row = ports(&hub).rows.into_iter().find(|r| r.host == "Open").unwrap();
+            assert!(row.trouble.is_none());
+            assert!(row.kept);
+            assert_eq!(row.line, expected);
+        }
+        hub.state.lock().unwrap().kept_forward_errors.insert(("Open".into(), "example.invalid".into(), 8000, 48000), "Open".into());
+        let failed = ports(&hub).rows.into_iter().find(|r| r.host == "Open").unwrap();
+        assert_eq!(failed.trouble.as_deref(), Some("Open"));
+    }
+
+    #[test]
+    fn host_indicators_name_the_window_each_one_opens_in_the_desktop_language() {
+        use olo_rex_client::{RexEndpoint, SshSessionPool};
+        use olo_rex_panels::records::HostHelper;
+
+        let Some(hub) = move_fixture() else { return };
+        let mut state = hub.state.lock().unwrap();
+        let mut host = HostRuntime::test_connected("sample", HashMap::new());
+        host.is_local = false;
+        host.label = "Open".into();
+        host.endpoint = Some(RexEndpoint::parse("ssh://you@example.invalid", Arc::new(SshSessionPool::default()), None).unwrap());
+        host.helper = HostHelper::Used;
+        host.helper_current = Some(false);
+        host.skill_there = Some(true);
+        host.skill_current = Some(false);
+        state.hosts.insert("sample".into(), host);
+        olo_kit::words::set("de");
+        let marks = state.host_has("sample").unwrap();
+        assert!(marks.helper.on);
+        assert_eq!(marks.helper.said, "Für die Tipphilfe auf „Open“ ist ein Update verfügbar. Hier klicken, um „Olo-Integration“ zu öffnen.");
+        assert_eq!(marks.skill.unwrap().said, "Für Olos Skill für Agenten auf „Open“ ist ein Update verfügbar. Hier klicken, um die Kontoeinstellungen zu öffnen.");
+    }
+
+    #[test]
     fn preferences_receives_the_translated_move_failure_and_original_host_message() {
         use crate::moving::{self, Stage};
         let Some(hub) = move_fixture() else { return };

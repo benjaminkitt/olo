@@ -3641,6 +3641,21 @@ Wijzigen…
 Charging resumes below {}%.
 Opladen hervat onder {}%.
 
+Loading messages…
+Berichten laden…
+
+No messages here yet.
+Hier zijn nog geen berichten.
+
+Chat List
+Chatlijst
+
+Scroll to Newest
+Naar het nieuwste bericht
+
+Cancel Reply
+Antwoord annuleren
+
 Chat
 Chat
 
@@ -9469,6 +9484,359 @@ Geïnstalleerd, maar de dienst draait niet.
 
 Installing
 Installeren
+
+The host needs newer system libraries ({}). Update its operating system.
+De host heeft nieuwere systeembibliotheken nodig ({}). Werk het besturingssysteem van de host bij.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+Op de host ontbreken bibliotheken ({}). Installeer ze als root en klik op ‘{}’.
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+De host heeft geen softwarerenderer. Installeer de EGL-bibliotheek en stuurprogramma’s van Mesa als root en klik op ‘{}’.
+
+{n} screens are running ({}).
+one: Er is {n} scherm actief ({}).
+other: Er zijn {n} schermen actief ({}).
+
+Preparing Chrome
+Chrome voorbereiden
+
+Downloading an emoji font
+Een emojilettertype downloaden
+
+Downloading Chrome
+Chrome downloaden
+
+Unpacking Chrome
+Chrome uitpakken
+
+A screen is still running. Stop it below, then try again.
+Er is nog een scherm actief. Stop het hieronder en probeer het opnieuw.
+
+Screens are still running. Stop them below, then try again.
+Er zijn nog schermen actief. Stop ze hieronder en probeer het opnieuw.
+
+Couldn’t stop {}
+Kan {} niet stoppen
+
+it’s no longer running.
+het scherm is niet meer actief.
+
+the host didn’t give a reason.
+de host heeft geen reden opgegeven.
+
+Installing the typing helper
+Typhulp installeren
+
+Checking for Olo releases
+Zoeken naar versies van Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Werk de typhulp op het tabblad Rex bij voordat u Agentschermen installeert.
+
+Stop the running screens ({}) before updating.
+Stop de actieve schermen ({}) voordat u de update uitvoert.
+
+You set up this forward.
+U hebt deze doorsturing ingesteld.
+
+The olo forward command set this up.
+De opdracht olo forward heeft deze doorsturing ingesteld.
+
+Opening a link set up this forward.
+Deze doorsturing is ingesteld bij het openen van een link.
+
+Rex restores it after a restart. Stop removes it.
+Rex herstelt de doorsturing na een herstart. Met ‘Stoppen’ verwijdert u deze.
+
+It ends when its session closes.
+De doorsturing eindigt als de sessie sluit.
+
+It ends when you stop it or close Rex.
+De doorsturing eindigt als u deze stopt of Rex sluit.
+
+This port is on this computer. Click Open to view it in your browser.
+Deze poort staat op deze computer. Klik op ‘Openen’ om de poort in uw browser te bekijken.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Deze poort staat op {}. Klik op ‘Openen’ om de poort hierheen door te sturen en in uw browser te bekijken.
+
+This forward ends when you stop it or its session closes.
+De doorsturing eindigt als u deze stopt of de sessie sluit.
+
+Forward expired
+Doorsturing verlopen
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Het lokale verkeer is gestopt. Controleer de host. Rex kon niet bevestigen dat de luisterpoort is gesloten.
+
+Sync conflict on {}
+Synchronisatieconflict op {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex heeft een kopie van het conflicterende bestand opgeslagen als ‘{}’.
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex heeft {n} conflictkopie opgeslagen in ‘{}’.
+other: Rex heeft {n} conflictkopieën opgeslagen in ‘{}’.
+
+This forward closes after {n} minutes, even with active connections.
+one: Deze doorsturing stopt na {n} minuut, ook bij actieve verbindingen.
+other: Deze doorsturing stopt na {n} minuten, ook bij actieve verbindingen.
+
+This forward closes after {n} minutes without connections.
+one: Deze doorsturing stopt na {n} minuut zonder verbindingen.
+other: Deze doorsturing stopt na {n} minuten zonder verbindingen.
+
+This forward closes after {n} seconds, even with active connections.
+one: Deze doorsturing stopt na {n} seconde, ook bij actieve verbindingen.
+other: Deze doorsturing stopt na {n} seconden, ook bij actieve verbindingen.
+
+This forward closes after {n} seconds without connections.
+one: Deze doorsturing stopt na {n} seconde zonder verbindingen.
+other: Deze doorsturing stopt na {n} seconden zonder verbindingen.
+
+Claim Banked Reset…
+Bewaarde reset gebruiken…
+
+Claim Reset
+Reset gebruiken
+
+Sign In Again with Link…
+Opnieuw aanmelden met een link…
+
+A .repo file’s address
+Adres van een .repo-bestand
+
+A Copr project
+Een Copr-project
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+RPM Fusion voor codecs en stuurprogramma’s die Fedora niet kan leveren
+
+Mute notifications
+Meldingen dempen
+
+Pin in chat list
+Vastmaken in de chatlijst
+
+Replace all occurrences
+Alle treffers vervangen
+
+Rule for Control
+Regel voor bedieningselement
+
+Inspect an otalk app or layer without installing it.
+Bekijk een otalk-app of -laag zonder deze te installeren.
+
+No package
+Geen pakket
+
+Open Package…
+Pakket openen…
+
+Open a package to inspect its source and requested access.
+Open een pakket om de broncode en gevraagde toegangsrechten te bekijken.
+
+Save the original package, including its source and assets.
+Bewaar het oorspronkelijke pakket met de broncode en alle bijbehorende bestanden.
+
+otalk access
+Toegang voor otalk
+
+Claim one of {}’s banked resets now?
+Nu een bewaarde reset van {} gebruiken?
+
+Claim one of {}’s banked resets now (expires {})?
+Nu een bewaarde reset van {} gebruiken (geldig tot {})?
+
+This refills the quota immediately and uses one banked reset.
+Het quotum wordt direct aangevuld. Dit kost één bewaarde reset.
+
+Replace All
+Alles vervangen
+
+Change App
+App wijzigen
+
+Change Game
+Spel wijzigen
+
+Edit Source…
+Broncode bewerken…
+
+Show Rules…
+Regels tonen…
+
+Manage Layers…
+Lagen beheren…
+
+Ask for a Change…
+Om een wijziging vragen…
+
+Review Access…
+Toegang controleren…
+
+otalk Packages
+otalk-pakketten
+
+Open Package
+Pakket openen
+
+Save Package Copy
+Pakketkopie bewaren
+
+Check Feature
+Functie controleren
+
+Try Copy
+Kopie proberen
+
+Check the package
+Het pakket controleren
+
+Reading package…
+Pakket lezen…
+
+No changes applied.
+Geen wijzigingen toegepast.
+
+Saving copy…
+Kopie bewaren…
+
+Copy saved.
+Kopie bewaard.
+
+Checking the package…
+Pakket controleren…
+
+Stopped waiting.
+Wachten gestopt.
+
+Allow for 15 Minutes
+15 minuten toestaan
+
+Allow for an Hour
+1 uur toestaan
+
+Allow for 24 Hours
+24 uur toestaan
+
+Deny Access
+Toegang weigeren
+
+Revoke Access
+Toegang intrekken
+
+Apply Mapping
+Toewijzing toepassen
+
+Open Private Preview
+Privévoorbeeld openen
+
+Remove Backup Service
+Back-upservice verwijderen
+
+Run Command on This Computer
+Opdracht uitvoeren op deze computer
+
+A session on {} wants to run this command.
+Een sessie op {} wil deze opdracht uitvoeren.
+
+Run Command
+Opdracht uitvoeren
+
+Or look at the camera.
+Of kijk naar de camera.
+
+You can also use Touch ID or look at the camera.
+U kunt ook Touch ID gebruiken of naar de camera kijken.
+
+You can also use Touch ID to approve the command.
+U kunt de opdracht ook met Touch ID goedkeuren.
+
+Enter Key Mode
+Toetsmodus inschakelen
+
+Check the list to see which changes took effect.
+Bekijk in de lijst welke wijzigingen zijn doorgevoerd.
+
+“{}” has an older typing helper. Click to open “{}”.
+‘{}’ heeft een oudere versie van de typhulp. Klik om ‘{}’ te openen.
+
+Olo’s skill for agents is up to date on “{}”.
+De Olo-vaardigheid voor agents is bijgewerkt op ‘{}’.
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+Er is een update voor de Olo-vaardigheid voor agents op ‘{}’. Klik om de accountinstellingen te openen.
+
+Olo’s typing helper is up to date on “{}”.
+De typhulp van Olo is bijgewerkt op ‘{}’.
+
+The typing helper on “{}” has an update. Click to open “{}”.
+Er is een update voor de typhulp op ‘{}’. Klik om ‘{}’ te openen.
+
+{n} members
+one: {n} lid
+other: {n} leden
+
+{n} subscribers
+one: {n} abonnee
+other: {n} abonnees
+
+Add This Computer’s {} Sign-In
+Aanmelding voor {} op deze computer toevoegen
+
+Use This Computer’s {} Sign-In
+Aanmelding voor {} op deze computer gebruiken
+
+Add {} Sign-In from {}
+Aanmelding voor {} van {} toevoegen
+
+Use {} Sign-In from {}
+Aanmelding voor {} van {} gebruiken
+
+channel
+kanaal
+
+group
+groep
+
+bot
+bot
+
+Listed publisher
+Vermelde uitgever
+
+Host versions
+Hostversies
+
+App versions
+Appversies
+
+{} through {}
+{} tot en met {}
+
+Requires {} version {} or later
+Vereist {} versie {} of hoger
+
+Requires layer {}
+Vereist laag {}
+
+Access declared in source
+In de broncode vermelde toegangsrechten
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo kon de opgegeven toegangsrechten niet lezen. Controleer de broncode voordat u deze app probeert.
+
+Access listed by the publisher
+Door de uitgever vermelde toegangsrechten
+
+Review {} at line {}
+Controleer {} op regel {}
+
+Package contents
+Pakketinhoud
 
 Installing Olo
 Olo installeren
@@ -18639,6 +19007,9 @@ Geen overeenkomende rijen.
 Only the first {} of {} are shown and searched.
 Van {1} worden alleen de eerste {0} getoond en doorzocht.
 
+Global search
+Globaal zoeken
+
 Searching…
 Bezig met zoeken…
 
@@ -20341,6 +20712,10 @@ Stop {}?
 {n} subagents
 one: {n} subagent
 other: {n} subagenten
+
+{n} more commands are waiting.
+one: Er wacht nog {n} opdracht.
+other: Er wachten nog {n} opdrachten.
 
 {n} commands
 one: {n} opdracht
@@ -28556,6 +28931,15 @@ other: {n} openstaand
 one: {n} taak
 other: {n} taken
 
+unknown sender
+onbekende afzender
+
+mentioned
+u bent genoemd
+
+muted
+meldingen gedempt
+
 {n} unread
 one: {n} ongelezen
 other: {n} ongelezen
@@ -32405,6 +32789,12 @@ beveiligingsupdate
 
 All Inboxes
 Alle postvakken IN
+
+Unread Messages
+Ongelezen berichten
+
+Broadcast
+Kanaalbericht
 
 Unread
 Ongelezen
@@ -51150,9 +51540,6 @@ Kolommen herhalen
 Repeat rows
 Rijen herhalen
 
-Replace All
-Alles vervangen
-
 Replace Text
 Tekst vervangen
 
@@ -52278,9 +52665,6 @@ Extern bureaublad vereist een volledig aanmeldformulier en een sessiebalk.
 Remove comments and use the server’s identifier quotes.
 Verwijder opmerkingen en gebruik de aanhalingstekens van de server voor namen.
 
-Review Access…
-Toegang controleren…
-
 Select a BLOB or text value.
 Selecteer een BLOB of tekstwaarde.
 
@@ -52791,15 +53175,6 @@ Deze leesopdracht toestaan?
 Allow activity readings?
 Activiteitsgegevens laten lezen?
 
-Allow for 15 Minutes
-15 minuten toestaan
-
-Allow for 24 Hours
-24 uur toestaan
-
-Allow for an Hour
-1 uur toestaan
-
 Allow in This Window
 In dit venster toestaan
 
@@ -52866,9 +53241,6 @@ Deze toestemming kon niet worden opgeslagen. Olo vraagt het opnieuw.
 Delete {}
 {} verwijderen
 
-Deny Access
-Toegang weigeren
-
 Duplicate Page
 Pagina dupliceren
 
@@ -52932,9 +53304,6 @@ Controle geannuleerd. De toegang blijft ongewijzigd.
 Revoke
 Intrekken
 
-Revoke Access
-Toegang intrekken
-
 Revoke Access?
 Toegang intrekken?
 
@@ -52980,9 +53349,6 @@ Meldingen tonen
 
 Activity (otalk)
 Activiteit (otalk)
-
-Run Command
-Opdracht uitvoeren
 
 Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
 Liveactiviteit in dit venster tonen? Activiteit kan processen, geopende bestanden en omgevingsvariabelen bekijken die je account mag lezen.
@@ -53161,9 +53527,6 @@ Revisiegeschiedenis
 
 Safe start
 Veilig opstarten
-
-Manage Layers…
-Lagen beheren…
 
 New access
 Nieuwe toegangsrechten
@@ -53366,26 +53729,8 @@ Voorbeeldscherm ‘{}’
 The two windows use sample records.
 Beide vensters gebruiken voorbeeldrecords.
 
-Change App
-App wijzigen
-
-Change Game
-Spel wijzigen
-
 Game
 Spel
-
-Ask for a Change…
-Om een wijziging vragen…
-
-Edit Source…
-Broncode bewerken…
-
-Show Rules…
-Regels tonen…
-
-Rule for Control
-Regel voor bedieningselement
 
 Expression is nested too deeply
 Te diep genest
@@ -53986,9 +54331,6 @@ Passwords kon deze wijzigingen niet synchroniseren omdat twee onderdelen dezelfd
 Private Preview
 Privévoorbeeld
 
-Open Private Preview
-Privévoorbeeld openen
-
 Copy fields from {n} records into a private preview of “{}”?
 one: Velden uit {n} record kopiëren naar een privévoorbeeld van ‘{}’?
 other: Velden uit {n} records kopiëren naar een privévoorbeeld van ‘{}’?
@@ -54004,9 +54346,6 @@ Alleen dit concept wordt uitgevoerd. Het afgeschermde venster houdt de kopie in 
 
 Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
 Deze toewijzing toepassen op ‘{}’? Dit verandert welke records de app gebruikt. Controleer de toegangsrechten apart.
-
-Apply Mapping
-Toewijzing toepassen
 
 OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
 In brede, lage vensters blijven ‘Vorige’ en ‘Volgende’ boven de lijst staan. Billing groepeert de urenregistraties per startweek, met 100 per pagina. Wis de conceptfactuur of maak die definitief om van week te wisselen.

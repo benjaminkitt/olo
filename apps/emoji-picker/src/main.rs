@@ -731,7 +731,16 @@ impl Picker {
                 if n == 0 {
                     return true;
                 }
-                let at = self.current_tab().unwrap_or(0);
+                let mut at = self.current_tab().unwrap_or(0);
+                // Several short groups can share the last scroll position.
+                // Continue from the selected one when its heading can't
+                // reach the top. A selection scrolled away above stays put.
+                if self.scroll + self.view_height() >= self.content_height()
+                    && let Some((line, _)) = self.place(self.selected)
+                    && let Some(group) = self.tabs.iter().rposition(|&(_, _, heading)| heading <= line)
+                {
+                    at = at.max(group);
+                }
                 let to = if k.modifiers.shift { (at + n - 1) % n } else { (at + 1) % n };
                 self.go_to(to, cx);
             }
@@ -1349,6 +1358,52 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_flag_symbol_cannot_open_an_empty_emoji_group() {
+        use olo_kit::lint::{DRAWN_GUARD, Lint, drawn};
+
+        let _lint = Lint::new();
+        let mut options = overlay();
+        options.size = (1024.0, 768.0);
+        // This font has the plain flag used on the tab, but no flag emoji.
+        let draws = |s: &str| matches!(s, "😀" | "🐶" | "⚑");
+        let all = data::load(draws);
+        let icons = data::Drawn::new(&all, false, draws);
+        let window = olo_kit::open_window(options, move |cx| Picker::new(Some(Arc::new(all)), Arc::new(icons), Arc::new(Mutex::new(Recents::default())), cx));
+        let nodes = || drawn(&window, |cx| agent::tree(cx).nodes);
+        let tabs = || nodes().into_iter().filter(|n| n.role == "Tab").filter_map(|n| n.name).collect::<Vec<_>>();
+        assert_eq!(tabs(), ["Smileys & Emotion", "Animals & Nature"]);
+        drawn(&window, |cx| cx.update_main_view(|p: &mut Picker, cx| p.query.update(cx, |f, cx| f.replace_all("face", cx))));
+        assert!(nodes().iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some("face")));
+        assert_eq!(tabs(), ["Smileys & Emotion", "Animals & Nature"]);
+        let animal = nodes().into_iter().find(|n| n.role == "Tab" && n.name.as_deref() == Some("Animals & Nature")).unwrap();
+        let at = point(px(animal.x + animal.width / 2.0), px(animal.y + animal.height / 2.0));
+        drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(DRAWN_GUARD).unwrap();
+        let shown = nodes();
+        window.close();
+        assert!(shown.iter().any(|n| n.role == "TextInput" && n.value.as_deref().unwrap_or("").is_empty()));
+        assert!(shown.iter().any(|n| n.role == "Button" && n.selected == Some(true) && n.value.as_deref() == Some("🐶")));
+    }
+
+    #[test]
+    fn tab_reaches_the_last_group_when_several_fit_on_screen() {
+        use olo_kit::lint::{DRAWN_GUARD, Lint, drawn};
+
+        let _lint = Lint::new();
+        let mut options = overlay();
+        options.size = (1024.0, 768.0);
+        let draws = |s: &str| matches!(s, "😀" | "🐶" | "🏁");
+        let all = data::load(draws);
+        let icons = data::Drawn::new(&all, true, draws);
+        let window = olo_kit::open_window(options, move |cx| Picker::new(Some(Arc::new(all)), Arc::new(icons), Arc::new(Mutex::new(Recents::default())), cx));
+        for (key, expected) in [("tab", "🐶"), ("tab", "🏁"), ("tab", "😀"), ("shift-tab", "🏁")] {
+            drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(DRAWN_GUARD).unwrap();
+            let selected = drawn(&window, |cx| agent::tree(cx).nodes.into_iter().find(|n| n.role == "Button" && n.selected == Some(true)).and_then(|n| n.value));
+            assert_eq!(selected.as_deref(), Some(expected));
+        }
+        window.close();
+    }
 
     #[test]
     fn the_arrow_keys_still_move_between_emoji_after_a_click_on_a_tab() {

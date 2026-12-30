@@ -3622,6 +3622,21 @@ Changing…
 Charging resumes below {}%.
 残量が{}%を下回ると充電を再開します。
 
+Loading messages…
+メッセージを読み込み中…
+
+No messages here yet.
+まだメッセージはありません。
+
+Chat List
+チャット一覧
+
+Scroll to Newest
+最新のメッセージに移動
+
+Cancel Reply
+返信をキャンセル
+
 Chat
 チャット
 
@@ -9396,6 +9411,351 @@ Installed, but its service isn’t running.
 
 Installing
 インストール中
+
+The host needs newer system libraries ({}). Update its operating system.
+ホストには新しいバージョンのシステムライブラリ（{}）が必要です。ホストの OS を更新してください。
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+ホストにライブラリ（{}）がありません。root でインストールしてから「{}」をクリックしてください。
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+ホストにソフトウェアレンダラーがありません。Mesa の EGL ライブラリとドライバーを root でインストールしてから「{}」をクリックしてください。
+
+{n} screens are running ({}).
+other: 画面 {n}個が実行中です（{}）。
+
+Preparing Chrome
+Chrome を準備中
+
+Downloading an emoji font
+絵文字フォントをダウンロード中
+
+Downloading Chrome
+Chrome をダウンロード中
+
+Unpacking Chrome
+Chrome を展開中
+
+A screen is still running. Stop it below, then try again.
+実行中の画面があります。下の一覧で停止してから、もう一度お試しください。
+
+Screens are still running. Stop them below, then try again.
+実行中の画面があります。下の一覧ですべて停止してから、もう一度お試しください。
+
+Couldn’t stop {}
+{} を停止できませんでした
+
+it’s no longer running.
+すでに停止しています。
+
+the host didn’t give a reason.
+ホストから理由が返されませんでした。
+
+Installing the typing helper
+入力ヘルパーをインストール中
+
+Checking for Olo releases
+Olo のリリースを確認中
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+エージェント画面をインストールする前に、「Rex」タブで入力ヘルパーを更新してください。
+
+Stop the running screens ({}) before updating.
+更新する前に実行中の画面（{}）を停止してください。
+
+You set up this forward.
+この転送はご自身で設定しました。
+
+The olo forward command set this up.
+この転送は olo forward コマンドで設定されました。
+
+Opening a link set up this forward.
+リンクを開いたときにこの転送が設定されました。
+
+Rex restores it after a restart. Stop removes it.
+Rex を再起動すると復元されます。「停止」で削除できます。
+
+It ends when its session closes.
+セッションを閉じると終了します。
+
+It ends when you stop it or close Rex.
+転送を停止するか Rex を閉じると終了します。
+
+This port is on this computer. Click Open to view it in your browser.
+このポートはこのコンピュータにあります。「開く」をクリックするとブラウザで表示できます。
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+このポートは {} にあります。「開く」をクリックすると、このコンピュータに転送してブラウザで表示できます。
+
+This forward ends when you stop it or its session closes.
+この転送は停止するかセッションを閉じると終了します。
+
+Forward expired
+転送の有効期限が切れました
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+ローカル通信が停止しました。Rex はリスナーが閉じたことを確認できませんでした。ホストを確認してください。
+
+Sync conflict on {}
+{} で同期が競合しました
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex は競合したファイルのコピーを「{}」として保存しました。
+
+Rex saved {n} conflict copies in “{}”.
+other: Rex は競合したファイルのコピーを {n}件「{}」に保存しました。
+
+This forward closes after {n} minutes, even with active connections.
+other: 接続中でも {n}分後にこの転送が終了します。
+
+This forward closes after {n} minutes without connections.
+other: 接続がない状態が {n}分続くとこの転送が終了します。
+
+This forward closes after {n} seconds, even with active connections.
+other: 接続中でも {n}秒後にこの転送が終了します。
+
+This forward closes after {n} seconds without connections.
+other: 接続がない状態が {n}秒続くとこの転送が終了します。
+
+Claim Banked Reset…
+予備のリセットを使用…
+
+Claim Reset
+リセットを使用
+
+Sign In Again with Link…
+リンクで再度サインイン…
+
+A .repo file’s address
+.repo ファイルのアドレス
+
+A Copr project
+Copr プロジェクト
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+Fedora が配布できないコーデックやドライバー用の RPM Fusion
+
+Mute notifications
+通知をミュート
+
+Pin in chat list
+チャット一覧に固定
+
+Replace all occurrences
+一致するすべての箇所を置換
+
+Rule for Control
+コントロールのルール
+
+Inspect an otalk app or layer without installing it.
+otalk アプリやレイヤーをインストールせずに調べます。
+
+No package
+パッケージなし
+
+Open Package…
+パッケージを開く…
+
+Open a package to inspect its source and requested access.
+パッケージを開くと、ソースコードと要求されるアクセス権を確認できます。
+
+Save the original package, including its source and assets.
+ソースコードや素材を含む元のパッケージを保存します。
+
+otalk access
+otalk のアクセス権
+
+Claim one of {}’s banked resets now?
+{} の予備のリセットを今すぐ 1回使用しますか？
+
+Claim one of {}’s banked resets now (expires {})?
+{} の予備のリセットを今すぐ 1回使用しますか（{} まで有効）？
+
+This refills the quota immediately and uses one banked reset.
+利用枠がすぐに回復し、予備のリセットを 1回消費します。
+
+Replace All
+すべて置換
+
+Change App
+アプリを変更
+
+Change Game
+ゲームを変更
+
+Edit Source…
+ソースを編集…
+
+Show Rules…
+ルールを表示…
+
+Manage Layers…
+レイヤーを管理…
+
+Ask for a Change…
+変更を依頼…
+
+Review Access…
+アクセスを確認…
+
+otalk Packages
+otalk パッケージ
+
+Open Package
+パッケージを開く
+
+Save Package Copy
+パッケージのコピーを保存
+
+Check Feature
+機能を確認
+
+Try Copy
+コピーを試す
+
+Check the package
+パッケージを確認
+
+Reading package…
+パッケージを読み込み中…
+
+No changes applied.
+変更は適用されませんでした。
+
+Saving copy…
+コピーを保存中…
+
+Copy saved.
+コピーを保存しました。
+
+Checking the package…
+パッケージを確認中…
+
+Stopped waiting.
+待機を中止しました。
+
+Allow for 15 Minutes
+15分間許可
+
+Allow for an Hour
+1時間許可
+
+Allow for 24 Hours
+24時間許可
+
+Deny Access
+アクセスを拒否
+
+Revoke Access
+アクセスを取り消す
+
+Apply Mapping
+マッピングを適用
+
+Open Private Preview
+プライベートプレビューを開く
+
+Remove Backup Service
+バックアップサービスを削除
+
+Run Command on This Computer
+このコンピューターでコマンドを実行
+
+A session on {} wants to run this command.
+ホスト {} のセッションがこのコマンドの実行を求めています。
+
+Run Command
+コマンドを実行
+
+Or look at the camera.
+またはカメラを見てください。
+
+You can also use Touch ID or look at the camera.
+Touch ID を使うか、カメラを見ることもできます。
+
+You can also use Touch ID to approve the command.
+Touch ID でコマンドを承認することもできます。
+
+Enter Key Mode
+キーモードに入る
+
+Check the list to see which changes took effect.
+どの変更が反映されたか一覧で確認してください。
+
+“{}” has an older typing helper. Click to open “{}”.
+「{}」の入力ヘルパーは古いバージョンです。クリックすると「{}」が開きます。
+
+Olo’s skill for agents is up to date on “{}”.
+「{}」のエージェント用 Olo スキルは最新です。
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+「{}」のエージェント用 Olo スキルに更新があります。クリックするとアカウント設定が開きます。
+
+Olo’s typing helper is up to date on “{}”.
+「{}」の Olo 入力ヘルパーは最新です。
+
+The typing helper on “{}” has an update. Click to open “{}”.
+「{}」の入力ヘルパーに更新があります。クリックすると「{}」が開きます。
+
+{n} members
+other: メンバー {n}人
+
+{n} subscribers
+other: 登録者 {n}人
+
+Add This Computer’s {} Sign-In
+このコンピュータの {} のサインインを追加
+
+Use This Computer’s {} Sign-In
+このコンピュータの {} のサインインを使用
+
+Add {} Sign-In from {}
+{1} の {0} のサインインを追加
+
+Use {} Sign-In from {}
+{1} の {0} のサインインを使用
+
+channel
+チャンネル
+
+group
+グループ
+
+bot
+ボット
+
+Listed publisher
+記載された発行元
+
+Host versions
+ホストのバージョン
+
+App versions
+アプリのバージョン
+
+{} through {}
+{} から {} まで
+
+Requires {} version {} or later
+{} のバージョン {} 以降が必要です
+
+Requires layer {}
+レイヤー {} が必要です
+
+Access declared in source
+ソースコードで宣言されたアクセス権
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo はアクセス権の宣言を読み取れませんでした。このアプリを試す前にソースコードを確認してください。
+
+Access listed by the publisher
+発行元が記載したアクセス権
+
+Review {} at line {}
+{1} 行目の {0} を確認
+
+Package contents
+パッケージの内容
 
 Installing Olo
 Olo をインストール中
@@ -18511,6 +18871,9 @@ No rows match.
 Only the first {} of {} are shown and searched.
 全{1}のうち、先頭の{0}行のみが表示と検索の対象です。
 
+Global search
+グローバル検索
+
 Searching…
 検索中…
 
@@ -20208,6 +20571,9 @@ Stop {}?
 
 {n} subagents
 other: {n} サブエージェント
+
+{n} more commands are waiting.
+other: ほかに{n}件のコマンドが待機中です。
 
 {n} commands
 other: {n} コマンド
@@ -28234,6 +28600,15 @@ other: 未完了 {n}件
 {n} to-dos
 other: タスク {n}件
 
+unknown sender
+不明な送信者
+
+mentioned
+メンションあり
+
+muted
+通知をミュート中
+
 {n} unread
 other: 未読{n}件
 
@@ -32043,6 +32418,12 @@ Security Update
 
 All Inboxes
 すべての受信箱
+
+Unread Messages
+未読メッセージ
+
+Broadcast
+チャンネルへの投稿
 
 Unread
 未読
@@ -50692,9 +51073,6 @@ Repeat columns
 Repeat rows
 繰り返す行
 
-Replace All
-すべて置換
-
 Replace Text
 テキストを置換
 
@@ -51820,9 +52198,6 @@ Remote Desktop needs a complete sign-in form and session bar.
 Remove comments and use the server’s identifier quotes.
 コメントを削除し、識別子にはサーバで使用する引用符を使ってください。
 
-Review Access…
-アクセスを確認…
-
 Select a BLOB or text value.
 BLOB またはテキスト値を選択してください。
 
@@ -52330,15 +52705,6 @@ Allow This Read?
 Allow activity readings?
 アクティビティ情報の読み取りを許可しますか？
 
-Allow for 15 Minutes
-15分間許可
-
-Allow for 24 Hours
-24時間許可
-
-Allow for an Hour
-1時間許可
-
 Allow in This Window
 このウィンドウで許可
 
@@ -52405,9 +52771,6 @@ Couldn’t save this permission. Olo will ask again.
 Delete {}
 {} を削除
 
-Deny Access
-アクセスを拒否
-
 Duplicate Page
 ページを複製
 
@@ -52471,9 +52834,6 @@ Review canceled. Access is unchanged.
 Revoke
 取り消す
 
-Revoke Access
-アクセスを取り消す
-
 Revoke Access?
 アクセスを取り消しますか？
 
@@ -52518,9 +52878,6 @@ Show notices
 
 Activity (otalk)
 アクティビティ (otalk)
-
-Run Command
-コマンドを実行
 
 Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
 このウィンドウに現在のアクティビティを表示しますか？アクティビティは、このアカウントで読み取れるプロセス、開いているファイル、環境変数を確認できます。
@@ -52698,9 +53055,6 @@ Revision history
 
 Safe start
 セーフモードで起動
-
-Manage Layers…
-レイヤーを管理…
 
 New access
 新しいアクセス権
@@ -52903,26 +53257,8 @@ Preview screen “{}”
 The two windows use sample records.
 どちらのウインドウもサンプルレコードを使用しています。
 
-Change App
-アプリを変更
-
-Change Game
-ゲームを変更
-
 Game
 ゲーム
-
-Ask for a Change…
-変更を依頼…
-
-Edit Source…
-ソースを編集…
-
-Show Rules…
-ルールを表示…
-
-Rule for Control
-コントロールのルール
 
 Expression is nested too deeply
 式の入れ子が深すぎます
@@ -53518,9 +53854,6 @@ Passwords couldn’t sync these changes because two items have the same ID.
 Private Preview
 プライベートプレビュー
 
-Open Private Preview
-プライベートプレビューを開く
-
 Copy fields from {n} records into a private preview of “{}”?
 other: {n}件のレコードのフィールドを「{}」のプライベートプレビューにコピーしますか？
 
@@ -53535,9 +53868,6 @@ Only this draft runs. The isolated window keeps the copy in memory until you clo
 
 Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
 このマッピングを「{}」に適用しますか？アプリが使用するレコードが変わります。アクセス権は別途確認してください。
-
-Apply Mapping
-マッピングを適用
 
 OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
 幅が広く高さの低いウインドウでは、「前へ」と「次へ」が一覧の上に並びます。Billing は作業記録を開始日が属する週ごとにまとめ、1ページに 100件ずつ表示します。週を切り替えるには、下書きを消去するか、請求書を確定してください。

@@ -30,6 +30,43 @@ fn accounts(host: bool, updated: i64) -> olo_kit::WindowHandle<PoolWindow> {
 }
 
 #[test]
+fn the_account_menus_name_the_source_of_each_sign_in_in_the_selected_language() {
+    let _lint = lint::Lint::new();
+    words::set("de");
+    for host in [false, true] {
+        let window = accounts(host, 0);
+        let at = olo_kit::Bounds::default();
+        let labels = |message| {
+            window.messenger().send(message);
+            lint::drawn(&window, |cx| {
+                let open = olo_kit::menu::open_menus(cx);
+                olo_kit::menu::put_away(cx);
+                open.into_iter()
+                    .flat_map(|m| m.items)
+                    .filter_map(|item| match item {
+                        olo_kit::MenuItem::Action(a) => Some((a.command.to_string(), a.label.to_string())),
+                        _ => None,
+                    })
+                    .collect::<std::collections::HashMap<_, _>>()
+            })
+        };
+        let add = labels(WinMsg::AddMenu(at));
+        let edit = labels(WinMsg::AccountMenu("work".into(), at));
+        for (key, client) in [("import:claude", "Claude Code"), ("import:codex", "Codex")] {
+            let expected = if host { olo_kit::tr!("Add {} Sign-In from {}", client, "build") } else { olo_kit::tr!("Add This Computer’s {} Sign-In", client) };
+            assert_eq!(add[key], expected);
+        }
+        let expected = if host { olo_kit::tr!("Use {} Sign-In from {}", "Claude Code", "build") } else { olo_kit::tr!("Use This Computer’s {} Sign-In", "Claude Code") };
+        assert_eq!(edit["sign-in"], expected);
+        for (command, key) in [("reset", "Claim Banked Reset…"), ("sign-in-link", "Sign In Again with Link…")] {
+            assert_ne!(words::tr(key), key);
+            assert_eq!(edit[command], words::tr(key));
+        }
+        window.close();
+    }
+}
+
+#[test]
 fn signing_in_keeps_the_account_name_below_the_heading_in_a_horizontal_third() {
     let _lint = lint::Lint::new();
     words::set("fr");
@@ -92,6 +129,35 @@ fn a_dotted_account_name_keeps_digits_beside_sign_in_again() {
     let baseline = lines.iter().find(|t| t.label == "Refresh Quota").unwrap().baseline;
     assert!(lines.iter().any(|t| t.baseline == baseline && t.label.starts_with("192")), "the footer lost the name: {lines:?}");
     window.close();
+}
+
+#[test]
+fn the_reset_question_keeps_the_account_and_expiration_in_the_selected_language() {
+    let _lint = lint::Lint::new();
+    words::set("de");
+    for timed in [true, false] {
+        let mut account = demo_data().pool.saved.accounts.into_iter().find(|a| a.id == "acc-c1").unwrap();
+        if !timed {
+            account.credits[0].expires_at = None;
+        }
+        let expected = match account.credit().unwrap().expires_at {
+            Some(at) => olo_kit::tr!("Claim one of {}’s banked resets now (expires {})?", account.name, olo_pool_ui::clock(at)),
+            None => olo_kit::tr!("Claim one of {}’s banked resets now?", account.name),
+        };
+        let window = window_of(790., 570., false, vec![account]);
+        window.messenger().send(WinMsg::Account("acc-c1".into(), "reset".into()));
+        let visible = || lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|n| !n.offscreen).filter_map(|n| n.name).collect::<Vec<_>>();
+        let labels = visible();
+        assert!(labels.contains(&expected), "missing {expected} in {labels:?}");
+        for key in ["Claim Reset", "Cancel", "This refills the quota immediately and uses one banked reset."] {
+            let label = words::tr(key);
+            assert_ne!(label, key);
+            assert!(labels.iter().any(|s| s == label), "missing {label}");
+        }
+        window.messenger().send(WinMsg::ResetCredit(None));
+        assert!(!visible().contains(&expected));
+        window.close();
+    }
 }
 
 #[test]

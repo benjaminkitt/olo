@@ -67,7 +67,7 @@ fn a_partial_redraw_reaches_every_row_of_a_scrolled_quad() {
         ..Default::default()
     });
     let list = Arc::new(Recording { bounds: scene.extent(), scene });
-    now.items.push(Item { list, by: point(ScaledPixels(0.), ScaledPixels(9_000_000.)), clip: rect(0., 9_000_000., 4., 4.), layer: 1 });
+    now.items.push(Item { list, by: point(ScaledPixels(0.), ScaledPixels(9_000_000.)), clip: Some(rect(0., 9_000_000., 4., 4.)), layer: 1 });
     let mut parts = Vec::new();
     damage(&before, &now, &scrollers, &mut parts);
     let painted = |parts: Option<&[Bounds<ScaledPixels>]>| {
@@ -80,6 +80,198 @@ fn a_partial_redraw_reaches_every_row_of_a_scrolled_quad() {
     };
     assert_eq!(painted(None), [true, true, false]);
     assert_eq!(painted(Some(&parts)), painted(None), "a row went stale with damage {parts:?}");
+}
+
+fn check_retained_glyph(width: i32, bearing: i32, clipped: bool, inset: i32) {
+    use crate::{AtlasTextureId, AtlasTextureKind, AtlasTile, DevicePixels, FontId, GlyphId, GlyphRun, Painter, TileId};
+
+    let handle = ScrollHandle::new();
+    let tile = AtlasTile {
+        texture_id: AtlasTextureId { index: 0, kind: AtlasTextureKind::Monochrome },
+        tile_id: TileId(7),
+        padding: 0,
+        bounds: Bounds::new(Point::default(), size(DevicePixels(width), DevicePixels(8))),
+    };
+    let mut gfx = crate::scene::test_glyph_gfx(tile);
+    gfx.scale_factor = 2.5;
+    gfx.glyph_memo.get_mut(&(0, 7, 12f32.to_bits(), 0, 0)).unwrap().as_mut().unwrap().0.origin.x = DevicePixels(bearing);
+    let mut row = |painted_at: f32, shade, corner: f32, extra: bool, scroll_to: f32| {
+        let mut scene = Scene::recording();
+        let (mut notes, mut state) = (crate::painter::Notes::default(), None);
+        let mut painter = Painter::new(&mut gfx, &mut scene, &mut notes, &mut state, Bounds::default(), 1., vec![]);
+        let origin = point(px(painted_at), px(0.));
+        let mask = clipped.then_some(crate::ContentMask { bounds: Bounds::new(origin, size(px(2.), px(8.))) });
+        painter.with_content_mask(mask, |p| {
+            p.paint_glyph_run(&mut GlyphRun::default(), point(px(corner), px(0.)), 0, |emit| {
+                if extra {
+                    emit(point(px(painted_at - corner - 2_000_000.), px(0.)), FontId(0), GlyphId(7), px(12.), crate::hsla(0., 0., shade, 1.));
+                }
+                emit(point(px(painted_at - corner + inset as f32), px(0.)), FontId(0), GlyphId(7), px(12.), crate::hsla(0., 0., shade, 1.));
+            });
+        });
+        scene.seal();
+        let mut frame = content(&handle);
+        frame.scale = 2.5;
+        let at = px(scroll_to);
+        frame.layers[1].axes = (true, false);
+        frame.layers[1].max = size(at, px(0.));
+        frame.layers[1].at.0 = point(-at, px(0.));
+        // The line can move in its layer before the layer scrolls.
+        let by = device(point(at - px(painted_at), px(0.)), frame.scale);
+        let list = Arc::new(Recording { bounds: scene.extent(), scene });
+        if list.shows(by, None) {
+            frame.items.push(Item { list, by, clip: None, layer: 1 });
+        }
+        frame
+    };
+    // Two placements at 9 million device pixels, then direct scrolls to
+    // 11 million and 17 million. Also keep a distant glyph on the line.
+    for (x, corner, extra, at) in [
+        (3_600_000., 3_600_000., false, 3_600_000.),
+        (6_800_000., 6_800_000., false, 3_600_000.),
+        (4_400_000., 4_400_000., false, 4_400_000.),
+        (6_800_000., 6_800_000., false, 6_800_000.),
+        (6_800_000., 6_800_000., true, 3_600_000.),
+        (6_800_000., 0., true, 3_600_000.),
+    ] {
+        let old = row(x, 0., corner, extra, at);
+        let now = row(x, 1., corner, extra, at);
+        let mut scrollers = FxHashMap::default();
+        scrollers.insert(handle.id(), Scroller { shown: now.layers[1].at.0, ..Default::default() });
+        let mut parts = Vec::new();
+        damage(&old, &now, &scrollers, &mut parts);
+        let paint = |frame: &Commit, damage: Option<&[Bounds<ScaledPixels>]>, mut pixels: [Option<f32>; 10]| {
+            let mut drawn = Scene::default();
+            assemble(frame, &scrollers, &mut drawn, damage);
+            drawn.finish();
+            let glyphs = drawn.drawn_glyphs();
+            for (col, color) in pixels.iter_mut().enumerate() {
+                let p = point(ScaledPixels(col as f32 + 0.5), ScaledPixels(0.5));
+                if damage.is_none_or(|parts| parts.iter().any(|clip| clip.contains(&p))) {
+                    *color = glyphs.iter().find(|g| g.bounds.contains(&p) && g.content_mask.bounds.contains(&p)).map(|g| g.color.l);
+                }
+            }
+            pixels
+        };
+        let previous = paint(&old, None, [None; 10]);
+        let full = paint(&now, None, [None; 10]);
+        let retained = paint(&now, Some(&parts), previous);
+        // Two points at 2.5× cover the first five columns of the row.
+        let first = bearing + inset * 5 / 2;
+        let end = if clipped { (first + width).min(5) } else { first + width };
+        let expected = |shade| -> [Option<f32>; 10] { std::array::from_fn(|i| (first..end).contains(&(i as i32)).then_some(shade)) };
+        assert_eq!([previous, full, retained], [expected(0.), expected(1.), expected(1.)], "row at {x}, damage {parts:?}");
+    }
+}
+
+#[test]
+fn a_retained_glyph_keeps_its_bearing_after_a_long_scroll() {
+    check_retained_glyph(8, 1, false, 0);
+}
+
+#[test]
+fn a_retained_glyph_keeps_a_single_column_after_a_long_scroll() {
+    check_retained_glyph(1, 0, false, 0);
+}
+
+#[test]
+fn a_retained_glyph_keeps_its_bearing_under_a_partial_clip() {
+    check_retained_glyph(8, 1, true, 0);
+}
+
+#[test]
+fn a_retained_glyph_keeps_its_inset_after_a_long_scroll() {
+    check_retained_glyph(2, 0, false, 2);
+}
+
+#[test]
+fn a_parent_clip_does_not_hide_a_scrolled_hairline() {
+    let handle = ScrollHandle::new();
+    let mut frame = content(&handle);
+    frame.scale = 2.5;
+    let layer = &mut frame.layers[1];
+    layer.axes = (true, false);
+    layer.max = size(px(6_800_000.), px(0.));
+    layer.at.0 = point(px(-6_800_000.), px(0.));
+    let shift = layer.at.0;
+    let mut scrollers = FxHashMap::default();
+    scrollers.insert(handle.id(), Scroller { shown: shift, ..Default::default() });
+
+    let x = 17_000_000.;
+    let mut scene = Scene::recording();
+    scene.insert_primitive(Quad { bounds: rect(x, 0., 1., 8.), content_mask: ContentMask { bounds: rect(x, 0., 8., 8.) }, background: crate::hsla(0., 0., 1., 1.).into(), ..Default::default() });
+    let list = Arc::new(Recording { bounds: scene.extent(), scene });
+    for (offset, expected) in [(0., true), (2., false)] {
+        let clip = Some(rect(x + offset, 0., 8., 8.));
+        frame.items.clear();
+        if list.shows(Point::default(), clip) {
+            frame.items.push(Item { list: list.clone(), by: Point::default(), clip, layer: 1 });
+        }
+        let mut drawn = Scene::default();
+        assemble(&frame, &scrollers, &mut drawn, Some(&[rect(0., 0., 1., 1.)]));
+        let pixel = point(ScaledPixels(0.5), ScaledPixels(0.5));
+        assert_eq!(drawn.quads.iter().any(|q| q.bounds.contains(&pixel) && q.content_mask.bounds.contains(&pixel)), expected);
+    }
+}
+
+#[test]
+fn a_scrolled_row_keeps_the_last_pixel_inside_nested_overflow_clips() {
+    use crate::{Cx, Element, InteractiveElement as _, ParentElement as _, Styled as _, View, div, rgb};
+    const ROW: f32 = 6_800_000.;
+    struct Rows(ScrollHandle);
+
+    impl View for Rows {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let strip = |height: f32| div().w_full().h(px(height)).flex_shrink_0();
+            let mark = |color| strip(8.).bg(rgb(color));
+            // The first clip takes its height from layout. The second
+            // starts eight points high and loses six to its border. Its
+            // height before clipping is exact even at 17 million pixels.
+            let short = div().w(px(24.)).h(px(2.)).overflow_hidden().child(mark(0xff0000));
+            let inset = div().w(px(24.)).h(px(8.)).border_b_6().border_color(rgb(0)).overflow_hidden().child(mark(0x0000ff));
+            // This eight-pixel box loses two pixels to its bottom border.
+            let border = div().w(px(24.)).h(px(3.)).border_b_1().border_color(rgb(0)).overflow_hidden().child(mark(0x00ff00));
+            let wide = strip(8.).flex().flex_row().overflow_hidden().child(short).child(inset).child(border);
+            div().size_full().flex().flex_col().overflow_y_scroll().track_scroll(&self.0).child(strip(ROW)).child(wide).child(strip(150.))
+        }
+    }
+
+    crate::clock_tests::program();
+    let window = crate::open_window(WindowSpec::new("Clips", 96., 96.), |cx| {
+        let rows = ScrollHandle::new();
+        rows.set_offset_once_laid_out(cx, point(px(0.), px(-ROW)));
+        Rows(rows)
+    });
+    window.with(|cx| cx.set_headless_scale(2.5));
+    let until = Instant::now() + Duration::from_secs(20);
+    let pixels = loop {
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.with(move |cx| {
+            cx.flush_then(move |cx| {
+                let scale = cx.scale_factor();
+                let page = frame(&cx.core.items, &cx.core.layers, scale);
+                let row = [(1.5, 0xff0000), (61.5, 0x0000ff), (121.5, 0x00ff00)].map(|(x, color)| {
+                    let ink = crate::Hsla::from(rgb(color));
+                    [3.5, 4.5, 5.5, 6.5].map(|y| {
+                        let p = point(ScaledPixels(x), ScaledPixels(y));
+                        page.quads.iter().any(|q| q.background.solid == ink && q.bounds.contains(&p) && q.content_mask.bounds.contains(&p))
+                    })
+                });
+                let _ = tx.send((scale, row));
+            });
+        });
+        let (scale, row) = rx.recv_timeout(until.saturating_duration_since(Instant::now())).expect("the scrolled window drew");
+        if scale == 2.5 {
+            break row;
+        }
+        assert!(Instant::now() < until, "the window did not take 2.5×");
+    };
+    window.close();
+    let five = [true, true, false, false];
+    let six = [true, true, true, false];
+    assert_eq!(pixels, [five, five, six], "the last pixel of each nested clip at 2.5×");
 }
 
 #[test]

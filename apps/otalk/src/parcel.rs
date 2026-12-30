@@ -10,6 +10,7 @@ use olo_kit::{
     },
     metrics as m, px,
     widgets::{Button, MenuField, StringView, TextView, Tone, alert_card_plain, text_view},
+    words::{count, tr},
 };
 use otalk_package::{Inspection, Preview};
 use std::{
@@ -56,45 +57,48 @@ impl Document {
         let preview = exchange::inspect(path.to_str().context("Choose a package with a UTF-8 path.")?)?;
         let declarations = exchange::declarations(&preview);
         let Preview { inspection: info, source, review } = preview;
-        let mut summary = format!("{}  ·  Version {}\nListed publisher    {}\nID    {}\nHost versions    {} to {}\n", info.name, info.version, info.publisher, info.id, info.host[0], info.host[1]);
+        let mut summary = format!("{}  ·  {}\n", info.name, olo_kit::tr!("Version {}", info.version));
+        writeln!(summary, "{}    {}", tr("Listed publisher"), info.publisher)?;
+        writeln!(summary, "{}    {}", tr("ID"), info.id)?;
+        writeln!(summary, "{}    {}", tr("Host versions"), olo_kit::tr!("{} to {}", info.host[0], info.host[1]))?;
         if let Some([min, max]) = info.base {
-            writeln!(summary, "App versions    {min} through {max}")?;
+            writeln!(summary, "{}    {}", tr("App versions"), olo_kit::tr!("{} through {}", min, max))?;
         }
         for (id, version) in &info.dependencies {
-            writeln!(summary, "Requires {id} version {version} or later")?;
+            writeln!(summary, "{}", olo_kit::tr!("Requires {} version {} or later", id, version))?;
         }
         for item in &info.requires {
-            writeln!(summary, "Requires layer {item}")?;
+            writeln!(summary, "{}", olo_kit::tr!("Requires layer {}", item))?;
         }
         match declarations {
             Ok(needs) if !needs.is_empty() => {
-                summary.push_str("\nAccess declared in source\n");
+                writeln!(summary, "\n{}", tr("Access declared in source"))?;
                 for item in needs {
                     writeln!(summary, "{item}")?;
                 }
             }
-            Err(_) => summary.push_str("\nOlo couldn’t read the access declarations. Review the source before trying this app.\n"),
+            Err(_) => writeln!(summary, "\n{}", tr("Olo couldn’t read the access declarations. Review the source before trying this app."))?,
             _ => (),
         }
         if !info.access.is_empty() {
-            summary.push_str("\nAccess listed by the publisher\n");
+            writeln!(summary, "\n{}", tr("Access listed by the publisher"))?;
             for item in &info.access {
                 writeln!(summary, "{item}")?;
             }
         }
         for warning in review {
-            writeln!(summary, "\nReview {} at line {}\n{}", warning.file, warning.line, warning.reason)?;
+            writeln!(summary, "\n{}\n{}", olo_kit::tr!("Review {} at line {}", warning.file, warning.line), warning.reason)?;
         }
-        summary.push_str("\nPackage contents\n");
+        writeln!(summary, "\n{}", tr("Package contents"))?;
         for (file, size) in &info.files {
-            writeln!(summary, "{file}    {size} bytes")?;
+            writeln!(summary, "{file}    {}", count(*size as u64, "1 byte", "{n} bytes"))?;
         }
         for (key, value) in &info.settings {
             writeln!(summary, "{key} = {value}")?;
         }
         writeln!(summary, "\nSHA-256\n{}", info.sha256)?;
         let mut sections = vec![];
-        for (title, content) in std::iter::once(("Overview".to_owned(), summary)).chain(source) {
+        for (title, content) in std::iter::once((tr("Overview").to_owned(), summary)).chain(source) {
             // Bound the text the kit shapes when a section is picked. Split
             // at a line boundary where possible, including for UTF-8 files.
             let mut rest = content.as_str();
@@ -428,7 +432,7 @@ impl View for Viewer {
         let items = self.doc.iter().flat_map(|d| &d.sections).map(|(name, _)| SharedString::from(name.clone())).collect();
         let pick = MenuField::new("section", items, self.choice).name("Section").empty("No package").enabled(loaded).on_change(cx.msg_with(|n: &usize| Msg::Pick(*n)));
         let top = div().flex().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(pick)).child(Button::new("Open…").enabled(free).on_click(cx.msg_with(|_| Msg::Choose(false))));
-        let mut footer = div().flex().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(StringView::new(self.status.clone()).dim(true).cut_words(true)));
+        let mut footer = div().flex().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(StringView::new(olo_kit::words::of_text(&self.status)).dim(true).cut_words(true)));
         footer = if self.issue.is_some() {
             footer.child(Button::new("Dismiss").on_click(cx.msg_with(|_| Msg::Dismiss)))
         } else if free {
@@ -439,7 +443,7 @@ impl View for Viewer {
         let mut body = div().flex().flex_col().flex_1().min_h_0().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).child(top);
         if let Some(issue) = &self.issue {
             let end = issue.floor_char_boundary(if f32::from(cx.viewport_size().height) < 255. { 65 } else { 137 });
-            body = body.child(alert_card_plain(Tone::Failure, "Check the package", issue[..end].to_owned())).child(div().flex_1());
+            body = body.child(alert_card_plain(Tone::Failure, olo_kit::words::of("Check the package"), issue[..end].to_owned())).child(div().flex_1());
         } else {
             body = body.child(div().flex_1().min_h_0().child(&self.text));
         }
@@ -460,8 +464,34 @@ impl View for Viewer {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_opens_with_its_actions_and_status_in_german() {
+        test_language::in_language("de", || {
+            use olo_kit::lint;
+            let _lint = lint::Lint::new();
+            let dir = tempfile::tempdir().unwrap();
+            let profile = Profile::new(Some(&dir.path().join("profile"))).unwrap();
+            let file = dir.path().join("notes.otpack");
+            otalk_package::Package::create("notes", "Notes", "sample").unwrap().pack(&file).unwrap();
+            let window = olo_kit::open_window(WindowOptions::new("otalk Packages", 620., 480.), move |cx| Viewer::new(profile, Some(file), None, cx));
+            lint::until_drawn(&window, "the package inspection", |app, _| app.doc.is_some() || app.issue.is_some());
+            let nodes = lint::nodes(&window);
+            let report = lint::drawn(&window, |cx| cx.update_main_view(|app: &mut Viewer, cx| app.text.read(cx).text().to_owned()).unwrap());
+            window.close();
+            assert!(report.contains("Angegebener Herausgeber    sample"));
+            assert!(report.contains("Paketinhalt"));
+            assert!(report.lines().any(|line| line.starts_with("app.otalk ") && line.ends_with(" Byte")));
+            assert!(nodes.iter().any(|n| n.name.as_deref() == Some("Keine Änderungen angewendet.")));
+            assert!(nodes.iter().any(|n| n.role == "Button" && n.enabled && n.name.as_deref() == Some("Kopie ausprobieren")));
+        });
+    }
 
     #[test]
     fn show_source_requests_and_save_only_the_reviewed_copy() -> Result<()> {

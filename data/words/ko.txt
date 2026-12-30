@@ -3622,6 +3622,21 @@ Changing…
 Charging resumes below {}%.
 {}% 아래로 내려가면 충전을 재개합니다.
 
+Loading messages…
+메시지 불러오는 중…
+
+No messages here yet.
+아직 메시지가 없습니다.
+
+Chat List
+채팅 목록
+
+Scroll to Newest
+최신 메시지로 이동
+
+Cancel Reply
+답장 취소
+
 Chat
 채팅
 
@@ -9396,6 +9411,351 @@ Installed, but its service isn’t running.
 
 Installing
 설치 중
+
+The host needs newer system libraries ({}). Update its operating system.
+호스트에 더 최신 버전의 시스템 라이브러리({})가 필요합니다. 호스트의 운영 체제를 업데이트하세요.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+호스트에 라이브러리({})가 없습니다. root로 설치한 다음 “{}”을 클릭하세요.
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+호스트에 소프트웨어 렌더러가 없습니다. Mesa의 EGL 라이브러리와 드라이버를 root로 설치한 다음 “{}”을 클릭하세요.
+
+{n} screens are running ({}).
+other: 화면 {n}개가 실행 중입니다({}).
+
+Preparing Chrome
+Chrome 준비 중
+
+Downloading an emoji font
+이모지 글꼴 다운로드 중
+
+Downloading Chrome
+Chrome 다운로드 중
+
+Unpacking Chrome
+Chrome 압축 해제 중
+
+A screen is still running. Stop it below, then try again.
+화면 하나가 아직 실행 중입니다. 아래에서 중지한 후 다시 시도하세요.
+
+Screens are still running. Stop them below, then try again.
+아직 실행 중인 화면이 있습니다. 아래에서 모두 중지한 후 다시 시도하세요.
+
+Couldn’t stop {}
+{}을(를) 중지할 수 없습니다
+
+it’s no longer running.
+이미 중지되었습니다.
+
+the host didn’t give a reason.
+호스트에서 이유를 알려 주지 않았습니다.
+
+Installing the typing helper
+입력 도우미 설치 중
+
+Checking for Olo releases
+Olo 릴리스 확인 중
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+에이전트 화면을 설치하기 전에 Rex 탭에서 입력 도우미를 업데이트하세요.
+
+Stop the running screens ({}) before updating.
+업데이트하기 전에 실행 중인 화면({})을 중지하세요.
+
+You set up this forward.
+이 전달은 직접 설정했습니다.
+
+The olo forward command set this up.
+olo forward 명령으로 이 전달을 설정했습니다.
+
+Opening a link set up this forward.
+링크를 열 때 이 전달이 설정되었습니다.
+
+Rex restores it after a restart. Stop removes it.
+Rex를 다시 시작하면 복원됩니다. “중지”를 누르면 삭제됩니다.
+
+It ends when its session closes.
+세션이 닫히면 종료됩니다.
+
+It ends when you stop it or close Rex.
+전달을 중지하거나 Rex를 닫으면 종료됩니다.
+
+This port is on this computer. Click Open to view it in your browser.
+이 포트는 이 컴퓨터에 있습니다. 브라우저에서 보려면 “열기”를 클릭하세요.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+이 포트는 {}에 있습니다. “열기”를 클릭하면 여기로 전달하여 브라우저에서 볼 수 있습니다.
+
+This forward ends when you stop it or its session closes.
+전달을 중지하거나 세션이 닫히면 이 전달이 종료됩니다.
+
+Forward expired
+포트 전달 만료
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+로컬 트래픽이 중지되었습니다. Rex가 리스너 종료를 확인하지 못했습니다. 호스트를 확인하세요.
+
+Sync conflict on {}
+{}에서 동기화 충돌 발생
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex가 충돌한 파일의 사본을 “{}” 이름으로 저장했습니다.
+
+Rex saved {n} conflict copies in “{}”.
+other: Rex가 충돌한 파일의 사본 {n}개를 “{}”에 저장했습니다.
+
+This forward closes after {n} minutes, even with active connections.
+other: 활성 연결이 있어도 {n}분 후에 이 전달이 종료됩니다.
+
+This forward closes after {n} minutes without connections.
+other: {n}분 동안 연결이 없으면 이 전달이 종료됩니다.
+
+This forward closes after {n} seconds, even with active connections.
+other: 활성 연결이 있어도 {n}초 후에 이 전달이 종료됩니다.
+
+This forward closes after {n} seconds without connections.
+other: {n}초 동안 연결이 없으면 이 전달이 종료됩니다.
+
+Claim Banked Reset…
+저장된 초기화 사용…
+
+Claim Reset
+초기화 사용
+
+Sign In Again with Link…
+링크로 다시 로그인…
+
+A .repo file’s address
+.repo 파일 주소
+
+A Copr project
+Copr 프로젝트
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+Fedora에서 배포할 수 없는 코덱 및 드라이버용 RPM Fusion
+
+Mute notifications
+알림 끄기
+
+Pin in chat list
+채팅 목록에 고정
+
+Replace all occurrences
+일치하는 항목 모두 바꾸기
+
+Rule for Control
+컨트롤 규칙
+
+Inspect an otalk app or layer without installing it.
+otalk 앱이나 레이어를 설치하지 않고 살펴봅니다.
+
+No package
+패키지 없음
+
+Open Package…
+패키지 열기…
+
+Open a package to inspect its source and requested access.
+패키지를 열어 소스 코드와 요청한 접근 권한을 확인하세요.
+
+Save the original package, including its source and assets.
+소스 코드와 리소스를 포함한 원본 패키지를 저장합니다.
+
+otalk access
+otalk 접근 권한
+
+Claim one of {}’s banked resets now?
+{}의 저장된 초기화를 지금 한 번 사용하시겠습니까?
+
+Claim one of {}’s banked resets now (expires {})?
+{}의 저장된 초기화를 지금 한 번 사용하시겠습니까? ({}까지 유효)
+
+This refills the quota immediately and uses one banked reset.
+할당량이 즉시 채워지며 저장된 초기화 한 번이 사용됩니다.
+
+Replace All
+모두 바꾸기
+
+Change App
+앱 변경
+
+Change Game
+게임 변경
+
+Edit Source…
+소스 코드 편집…
+
+Show Rules…
+규칙 보기…
+
+Manage Layers…
+레이어 관리…
+
+Ask for a Change…
+변경 요청…
+
+Review Access…
+접근 권한 검토…
+
+otalk Packages
+otalk 패키지
+
+Open Package
+패키지 열기
+
+Save Package Copy
+패키지 사본 저장
+
+Check Feature
+기능 확인
+
+Try Copy
+사본 사용해 보기
+
+Check the package
+패키지 확인
+
+Reading package…
+패키지 읽는 중…
+
+No changes applied.
+변경 사항을 적용하지 않았습니다.
+
+Saving copy…
+사본 저장 중…
+
+Copy saved.
+사본을 저장했습니다.
+
+Checking the package…
+패키지 확인 중…
+
+Stopped waiting.
+대기를 중지했습니다.
+
+Allow for 15 Minutes
+15분 동안 허용
+
+Allow for an Hour
+1시간 동안 허용
+
+Allow for 24 Hours
+24시간 동안 허용
+
+Deny Access
+접근 거부
+
+Revoke Access
+접근 권한 취소
+
+Apply Mapping
+매핑 적용
+
+Open Private Preview
+비공개 미리보기 열기
+
+Remove Backup Service
+백업 서비스 제거
+
+Run Command on This Computer
+이 컴퓨터에서 명령 실행
+
+A session on {} wants to run this command.
+호스트 {}의 세션에서 이 명령의 실행을 요청합니다.
+
+Run Command
+명령 실행
+
+Or look at the camera.
+또는 카메라를 바라보세요.
+
+You can also use Touch ID or look at the camera.
+Touch ID를 사용하거나 카메라를 바라볼 수도 있습니다.
+
+You can also use Touch ID to approve the command.
+Touch ID로 명령을 승인할 수도 있습니다.
+
+Enter Key Mode
+키 모드로 전환
+
+Check the list to see which changes took effect.
+목록에서 어떤 변경 사항이 적용되었는지 확인하세요.
+
+“{}” has an older typing helper. Click to open “{}”.
+“{}”에서 이전 버전의 입력 도우미를 사용하고 있습니다. “{}”을 열려면 클릭하세요.
+
+Olo’s skill for agents is up to date on “{}”.
+“{}”의 에이전트용 Olo 스킬이 최신 상태입니다.
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+“{}”의 에이전트용 Olo 스킬에 업데이트가 있습니다. 계정 설정을 열려면 클릭하세요.
+
+Olo’s typing helper is up to date on “{}”.
+“{}”의 Olo 입력 도우미가 최신 상태입니다.
+
+The typing helper on “{}” has an update. Click to open “{}”.
+“{}”의 입력 도우미에 업데이트가 있습니다. “{}”을 열려면 클릭하세요.
+
+{n} members
+other: 멤버 {n}명
+
+{n} subscribers
+other: 구독자 {n}명
+
+Add This Computer’s {} Sign-In
+이 컴퓨터의 {} 로그인 추가
+
+Use This Computer’s {} Sign-In
+이 컴퓨터의 {} 로그인 사용
+
+Add {} Sign-In from {}
+{1}의 {0} 로그인 추가
+
+Use {} Sign-In from {}
+{1}의 {0} 로그인 사용
+
+channel
+채널
+
+group
+그룹
+
+bot
+봇
+
+Listed publisher
+명시된 게시자
+
+Host versions
+호스트 버전
+
+App versions
+앱 버전
+
+{} through {}
+{}부터 {}까지
+
+Requires {} version {} or later
+{} 버전 {} 이상 필요
+
+Requires layer {}
+{} 레이어 필요
+
+Access declared in source
+소스 코드에 선언된 접근 권한
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo가 선언된 접근 권한을 읽을 수 없습니다. 이 앱을 사용해 보기 전에 소스 코드를 검토하세요.
+
+Access listed by the publisher
+게시자가 명시한 접근 권한
+
+Review {} at line {}
+{1}행의 {0} 검토
+
+Package contents
+패키지 내용
 
 Installing Olo
 Olo 설치 중
@@ -18511,6 +18871,9 @@ No rows match.
 Only the first {} of {} are shown and searched.
 전체 {1} 중 처음 {0}개 행만 표시하고 검색합니다.
 
+Global search
+전체 검색
+
 Searching…
 검색하는 중…
 
@@ -20208,6 +20571,9 @@ Stop {}?
 
 {n} subagents
 other: 하위 에이전트 {n}개
+
+{n} more commands are waiting.
+other: 명령 {n}개가 더 대기 중입니다.
 
 {n} commands
 other: 명령 {n}개
@@ -28234,6 +28600,15 @@ other: 미완료 {n}건
 {n} to-dos
 other: 할 일 {n}건
 
+unknown sender
+알 수 없는 발신자
+
+mentioned
+멘션 있음
+
+muted
+알림 꺼짐
+
 {n} unread
 other: 읽지 않음 {n}개
 
@@ -32043,6 +32418,12 @@ Security Update
 
 All Inboxes
 모든 받은편지함
+
+Unread Messages
+읽지 않은 메시지
+
+Broadcast
+채널 게시물
 
 Unread
 읽지 않음
@@ -50692,9 +51073,6 @@ Repeat columns
 Repeat rows
 반복할 행
 
-Replace All
-모두 바꾸기
-
 Replace Text
 텍스트 바꾸기
 
@@ -51820,9 +52198,6 @@ Remote Desktop needs a complete sign-in form and session bar.
 Remove comments and use the server’s identifier quotes.
 주석을 제거하고 서버에서 사용하는 식별자 따옴표를 쓰세요.
 
-Review Access…
-접근 권한 검토…
-
 Select a BLOB or text value.
 BLOB 또는 텍스트 값을 선택하세요.
 
@@ -52330,15 +52705,6 @@ Allow This Read?
 Allow activity readings?
 활동 정보 읽기를 허용할까요?
 
-Allow for 15 Minutes
-15분 동안 허용
-
-Allow for 24 Hours
-24시간 동안 허용
-
-Allow for an Hour
-1시간 동안 허용
-
 Allow in This Window
 이 창에서 허용
 
@@ -52405,9 +52771,6 @@ Couldn’t save this permission. Olo will ask again.
 Delete {}
 {} 삭제
 
-Deny Access
-접근 거부
-
 Duplicate Page
 페이지 복제
 
@@ -52471,9 +52834,6 @@ Review canceled. Access is unchanged.
 Revoke
 권한 취소
 
-Revoke Access
-접근 권한 취소
-
 Revoke Access?
 접근 권한을 취소할까요?
 
@@ -52518,9 +52878,6 @@ Show notices
 
 Activity (otalk)
 활동 (otalk)
-
-Run Command
-명령 실행
 
 Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
 이 창에 실시간 활동을 표시할까요? 활동 앱은 이 계정으로 읽을 수 있는 프로세스, 열린 파일 및 환경 변수를 확인할 수 있습니다.
@@ -52698,9 +53055,6 @@ Revision history
 
 Safe start
 안전 모드로 시작
-
-Manage Layers…
-레이어 관리…
 
 New access
 새 접근 권한
@@ -52903,26 +53257,8 @@ Preview screen “{}”
 The two windows use sample records.
 두 창 모두 예시 레코드를 사용합니다.
 
-Change App
-앱 변경
-
-Change Game
-게임 변경
-
 Game
 게임
-
-Ask for a Change…
-변경 요청…
-
-Edit Source…
-소스 코드 편집…
-
-Show Rules…
-규칙 보기…
-
-Rule for Control
-컨트롤 규칙
 
 Expression is nested too deeply
 수식이 너무 많이 중첩됐습니다
@@ -53518,9 +53854,6 @@ Passwords couldn’t sync these changes because two items have the same ID.
 Private Preview
 비공개 미리보기
 
-Open Private Preview
-비공개 미리보기 열기
-
 Copy fields from {n} records into a private preview of “{}”?
 other: 레코드 {n}개의 필드를 ‘{}’의 비공개 미리보기에 복사할까요?
 
@@ -53535,9 +53868,6 @@ Only this draft runs. The isolated window keeps the copy in memory until you clo
 
 Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
 이 매핑을 ‘{}’에 적용할까요? 앱이 사용하는 레코드가 달라집니다. 접근 권한은 별도로 검토하세요.
-
-Apply Mapping
-매핑 적용
 
 OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
 창이 가로로 넓고 세로로 짧을 때도 ‘Previous’와 ‘Next’는 목록 위에 표시됩니다. Billing은 항목을 시작일이 속한 주에 따라 묶어 한 페이지에 100개씩 표시합니다. 다른 주로 이동하려면 초안을 지우거나 청구서를 확정하세요.

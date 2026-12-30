@@ -19692,7 +19692,7 @@ spaces when another filter changes. Four tests, each failing on main
   lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on that limit.
+- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes.
 
 #### Features and enhancements
 
@@ -20091,11 +20091,14 @@ spaces when another filter changes. Four tests, each failing on main
   SSH keys, and `op` in Rex in stages after the release ships, tested in
   private homes with a fake 1Password desktop socket. Leave issue #131
   open until this work lands.
-- **Armada Add Account after a crash (P2).** A crash over SSH
-  or QUIC can still leave Add Account disabled for up to ten
-  minutes. This also applies locally when the kernel cannot
-  confirm the app’s exit. A dropped connection must still let
-  the owner reconnect with the key held in memory.
+- **Armada Add Account after a crash (P2).** Armada releases
+  the sign-in if it cannot send the first reconnect key to
+  the app or its relay. Once a relay accepts that key, an SSH
+  or QUIC disconnect cannot tell the daemon whether the app
+  exited. A crash can still leave Add Account disabled for up
+  to ten minutes. This also applies locally when the kernel
+  cannot confirm the app’s exit. The owner can reconnect with
+  the key held in memory.
 - **Reviewing a release before publication.** A single publisher
   run checks the same files through upload. A separate dry run still
   builds its own copies. The proposed workflow would let the lead
@@ -21181,7 +21184,7 @@ spaces when another filter changes. Four tests, each failing on main
     cases `auto-approve` (allowed by its hook 5 s after its call),
     `auto-approve-stopped` and `auto-approve-resized` (one countdown
     through a resize, 30 s) passed on its own build.
-  - [ ] **ARMADA-HOST-4 B, the lead's live run of the rebased bundle
+  - [x] **ARMADA-HOST-4 B, the lead's live run of the rebased bundle
     (07:48 to 07:57 UTC, a real Claude Code 2.1.339, the app through
     its own controls): four faults, back as `FIX`.** (1) A real
     compaction isn't seen, so reminders are never given again: the
@@ -21517,7 +21520,7 @@ spaces when another filter changes. Four tests, each failing on main
     probe and Armada host setup. After Armada dropped the per-agent
     sandbox, the confined-container test verified that Set Up can
     start an agent there.
-  - [ ] **Three decisions open on Ben's pin** (2026-12-08). **L1**
+  - [x] **Decisions on Ben's pin, answered below** (2026-12-08). **L1**
     (10:09 UTC): a lead can't approve what Claude Code's auto mode
     refuses (ARMADA-HOST-15, above). **C1**: what
     Codex agents start with now there is no sandbox (its own auto
@@ -21986,8 +21989,13 @@ spaces when another filter changes. Four tests, each failing on main
     the pane’s controls, the Notes and Repeat marks, and the proposal
     to reuse Calendar’s list colors for review.
   - `terminal.patch` (one tab repeating the window, the Tabs menu).
-  - `calendar-rest.patch` (staggered events' styling, the all-day band, the last week cut off, the day list out of sight in some tiles; Go ▸ Back and Forward and the keys for Previous and Next; to-dos due shown in Calendar).
-  - `viewer.patch`, `weather.patch` (the forecast off screen in a half and a third, the now marker, hourly icons off their hours), `deskcalc.patch`, `emoji-picker.patch` (with the leaf icon and Flags greyed: Astra R2 31, 32), `styled-edit.patch`, `diskbackup.patch`, `passwords.patch`, `phone.patch`, `disk-usage.patch`.
+  - Review the remaining Calendar proposals in `calendar-rest.patch`.
+    They cover staggered events, the all-day band, Back and Forward,
+    keys for Previous and Next, and showing tasks on their due date.
+  - Review the proposed leaf icon in `emoji-picker.patch`. The other
+    proposed changes are in `viewer.patch`, `deskcalc.patch`,
+    `styled-edit.patch`, `diskbackup.patch`, `passwords.patch`,
+    `phone.patch` and `disk-usage.patch`.
   - *One wording, "Auto-Approve", everywhere* (**Ben's to say**: the feature's name is his, "Auto Approve" in every menu, in Preferences and in the catalogs today; two looks asked for the hyphen. Not landed in halves, and not at all without his word. If yes: Terminal, Rex, the kit's countdown and marks (`crates/kit/src/agent.rs`, `widgets/banner.rs`, `widgets/agent_marks.rs`), Preferences, and the seven phrases of every catalog in `data/words` renamed with them, in one change; Terminal's half is in `land.patch` as the builder gave it.)
   - *Selected overdue dates.* The current row uses the selection’s
     text color. If the proposed patch uses red, check the contrast on
@@ -23342,23 +23350,6 @@ spaces when another filter changes. Four tests, each failing on main
     Recheck when Rex changes its default selection. An explicit
     `-C` with the connected client's ID worked. Olo's bridge
     selected that client on its own.
-  - **Kit damage at large coordinates.** Check what a partial redraw
-    actually paints. Comparing the old and new grouping algorithms
-    alone can miss the same error in both. The November 22 review
-    found these examples before the glyph comparison changed.
-    - A union of three glyphs at −6,000,000, 2 and −12,000,000
-      stopped at 8 instead of 8.625. Intersecting a quad from
-      −16,777,216 to 2 with a clip starting at −16,777,215 lost
-      a column at the right.
-    - Moving the joined rectangle in `stage::damage` ended at 4
-      while the quad reached 5.
-    - Check the unions in `push_triangle`. At 2.5×, `Path::scale`
-      recorded a right edge of 8 for an edge drawn at 8.75
-      (3.5 points). A glyph 33,554,432 pixels from the origin
-      lost its bearing and moved one pixel.
-    - Keep minimum and maximum edges through grouping, clipping
-      and overlap checks. Avoid padding damage with extra pixels.
-      See “Fast and light” in HACKING.md.
 - **Every agent feature, with Antigravity's TUI too** (Ben,
   2026-11-23: "make sure that keep it going and auto approve and any
   and all other agent features for both terminal and olo rex work
@@ -32006,6 +31997,65 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Calendar in a short tile.**~~ Choosing a date in the next or
+  previous month brings its week into view. Scrolling still lets you
+  look elsewhere. Dates outside the current month are easier to read.
+- ~~**Weather's forecast charts.**~~ The hour labels, scale numbers
+  and legends now use the same ink as other readable details. With
+  Night Light on, contrast rose from 2.86:1 to 4.85:1. The forecast
+  scrolls into view in a half or a third of the screen. Each sky
+  icon sits over the hour it describes. The red line marks the
+  current time.
+- ~~**Empty groups in Emoji Picker.**~~ If a font has a flag symbol
+  but no flag emoji, the picker leaves out the Flags tab. Return
+  can no longer insert the previous choice from an empty group.
+  Tab and Shift-Tab can move between groups that share the last
+  page of the grid.
+- ~~**Language changes in open windows.**~~ The Kit refreshes field
+  names and hints without replacing the text or selection. In
+  Telegram, the date headings, unread counts and search results
+  follow the new language. The messages and unsent text stay
+  intact. In StyledEdit, Replace All keeps both entries.
+- ~~**Translated requests and settings.**~~ All twelve translations
+  now include 92 more labels and messages. Rex translates the
+  request and queue count and keeps the original command. Token
+  Manager names the sign-in source and the expiration of a saved
+  reset. OS Updates distinguishes Preview from the Look setting.
+  The otalk package overview keeps the publisher, ID and filenames.
+  The catalog check accepts the folder before the count in the
+  Hindi Rex notice and checks each field number.
+- ~~**Telegram stickers and emoji.**~~ The test now compares the
+  exact corners of the target. Clipping can round the width of an
+  emoji even when both edges stay put. The same test checks clicks
+  and hover on both sides of each edge.
+
+- ~~**Partial redraws at large coordinates.**~~ The Kit keeps the
+  two corners of a drawing while it groups, clips and moves the
+  drawing. A partial redraw reaches the same last column as a full
+  one. A line whose origin is far offscreen keeps each visible
+  glyph’s bearing. The tests compare the last painted pixel and its
+  neighbor, including a path scaled to 2.5×.
+- ~~**Rex host setup and port descriptions.**~~ Preferences now
+  explains missing libraries, running screens and saved forwards in
+  the desktop language. Names, commands and host replies stay as
+  supplied. Japanese refusal messages keep one final punctuation
+  mark. The private tests used idle port rows and synthetic hosts.
+- ~~**A window returning to its saved place.**~~ The window server’s
+  private desktop checks covered a reconnect within one minute and
+  a restart after that minute when the old process was gone.
+- ~~**An interrupted Add Account request.**~~ A failed first reply
+  releases the sign-in slot before Token Manager starts work.
+  An interruption while reconnecting still lets the app use the
+  same key and recover the terminal output. A relay that has
+  already accepted the key is a separate case.
+- ~~**Scrolling a distant row into view.**~~ A narrow nested clip
+  can start millions of pixels above or below the window. The
+  layout pass keeps signed half-pixel offsets when it rounds that
+  row. The frame clips a drawing to the window after scrolling
+  even when it has no clip of its own. A software Vulkan check
+  compared full and partial redraws of one, five and eight
+  columns.
 
 - ~~**Where the host installer can put Agent Screens.**~~
   Host setup and removal leave Olo Desktop and the account’s other

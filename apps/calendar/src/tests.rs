@@ -346,6 +346,40 @@ fn a_double_click_near_the_foot_of_the_month_opens_the_same_event() {
 }
 
 #[test]
+fn a_day_chosen_across_a_month_boundary_stays_in_view() {
+    use olo_kit::MouseButton;
+    if !own_home() {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let view = window_at(1254.0, 226.0, Some(json!({"cursor":"2026-08-31","mode":"month"}).to_string()));
+    on(&view, |v, cx| {
+        v.sources.push(ada());
+        v.settings.week_start = Some(6);
+        cx.invalidate();
+    });
+    lint::drawn(&view, |cx| cx.update_main_view(|v: &mut Calendar, cx| v.month_scroll.scroll_to_bottom(cx)));
+    lint::settle(&view);
+    // September 1 is in the sixth row of August and the first row of September.
+    for day in [jiff::civil::date(2026, 9, 1), jiff::civil::date(2026, 8, 31)] {
+        let cell = || {
+            let name = words::long_day(day);
+            let nodes = lint::drawn(&view, |cx| cx.agent_nodes());
+            let n = nodes.into_iter().find(|n| n.role == "Cell" && n.name.as_ref().is_some_and(|s| s.as_str() == name)).unwrap();
+            let clip = n.clip.unwrap();
+            assert!(n.bounds.top() >= clip.top() && n.bounds.bottom() <= clip.bottom(), "{n:?}");
+            n
+        };
+        let at = cell().bounds.center();
+        for down in [true, false] {
+            lint::drawn(&view, move |cx| cx.headless_clicks(at, MouseButton::Left, down, Default::default(), 1)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        }
+        assert_eq!(cell().selected, Some(true));
+    }
+    view.close();
+}
+
+#[test]
 fn the_small_month_stays_inside_the_sidebar_after_a_resize() {
     use olo_kit::{px, size};
     if !own_home() {

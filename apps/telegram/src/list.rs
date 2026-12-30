@@ -136,16 +136,20 @@ pub fn shown(store: &Store, view: &View) -> Vec<ChatId> {
 /// The text a row's name and preview say, for agents.
 fn describe(c: &Chat) -> String {
     let mut s = c.title.clone();
+    let mut status = |text: &str| {
+        s.push_str(", ");
+        s.push_str(text);
+    };
     if c.unknown {
-        s.push_str(", unknown sender");
+        status(olo_kit::words::tr("unknown sender"));
     } else if c.unread > 0 {
-        s.push_str(&format!(", {} unread", c.unread));
+        status(&olo_kit::words::count(c.unread.into(), "1 unread", "{n} unread"));
     }
     if c.mentions > 0 {
-        s.push_str(", mentioned");
+        status(olo_kit::words::tr("mentioned"));
     }
     if c.muted {
-        s.push_str(", muted");
+        status(olo_kit::words::tr("muted"));
     }
     if let Some(l) = &c.last {
         s.push_str(": ");
@@ -245,7 +249,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
     if !searching && (tg.view.archive || tg.view.unknown || !tg.store.folders.is_empty()) {
         let row = r(x0, top, w, FOLDERS);
         if tg.view.archive || tg.view.unknown {
-            let title = if tg.view.archive { "Archived Chats" } else { "Unknown Senders" };
+            let title = olo_kit::words::tr(if tg.view.archive { "Archived Chats" } else { "Unknown Senders" });
             let (t, tm) = (me.clone(), me.clone());
             let group = Group::of(&tg.view);
             hits.push(
@@ -264,7 +268,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
                 let ink = c(p.panel_text);
                 back_arrow(g, point(row.origin.x + px(m::SPACING + 4.0), row.center().y), ink);
                 style::label(g, row.origin.x + px(m::SPACING + 16.0), row.center().y, Align::Left, title, style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), ink);
-                olo_kit::agent::record(g, olo_kit::agent::Node::button("Back to Chats", row));
+                olo_kit::agent::record(g, olo_kit::agent::Node::button(olo_kit::words::tr("Back to Chats"), row));
             }));
         } else {
             let chips: Vec<(Option<i32>, String, u32)> = std::iter::once((None, olo_kit::words::tr("All Chats").to_owned(), 0))
@@ -318,7 +322,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
             }
             if !hidden.is_empty() {
                 // The chosen one's name when it's among them.
-                let label = hidden.iter().find(|h| h.0 == current).map_or_else(|| "More".to_owned(), |h| h.1.clone());
+                let label = hidden.iter().find(|h| h.0 == current).map_or_else(|| olo_kit::words::tr("More").to_owned(), |h| h.1.clone());
                 // (The chosen one's own count; More's, the chats unread in
                 // any behind it, each once. Their sum, kept, said "Unread 6"
                 // of four, two of them in Groups too: both looks, Round 1.)
@@ -426,15 +430,15 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
     let mut draws = Vec::new();
     for (i, row) in rows.iter().enumerate().take(last).skip(first) {
         let d = match *row {
-            Row::Heading(t) => Draw::Heading(t),
+            Row::Heading(t) => Draw::Heading(olo_kit::words::tr(t)),
             Row::Archive | Row::Unknown => {
                 let archive = *row == Row::Archive;
                 let pile: Vec<&Chat> = tg.store.order.iter().filter_map(|id| tg.store.chats.get(id)).filter(|c| if archive { c.archived } else { c.unknown && !c.archived }).collect();
                 let names = pile.iter().take(4).map(|c| c.title.as_str()).collect::<Vec<_>>().join(", ");
                 if archive {
-                    Draw::Pile { title: "Archived Chats", icon: "archive", names, unread: pile.iter().map(|c| c.unread).sum() }
+                    Draw::Pile { title: olo_kit::words::tr("Archived Chats"), icon: "archive", names, unread: pile.iter().map(|c| c.unread).sum() }
                 } else {
-                    Draw::Pile { title: "Unknown Senders", icon: "mail", names, unread: 0 }
+                    Draw::Pile { title: olo_kit::words::tr("Unknown Senders"), icon: "mail", names, unread: 0 }
                 }
             }
             Row::Chat(id) => {

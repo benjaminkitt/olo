@@ -6387,7 +6387,8 @@ impl View for FindView {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let divider = if self.replace { 86.0 } else { 40.0 };
+        cx.set_window_title(olo_kit::words::tr(if self.replace { "Replace" } else { "Find" }));
+        let divider = if self.replace { olo_kit::widgets::divider_for(&["Find:", "Replace with:"]).max(86.0) } else { 40.0 };
         let check = |label: &'static str, on: bool, set: fn(&mut Search, bool)| {
             CheckBox::new(label, on).on_toggle(cx.listener(move |v: &mut FindView, on: &bool, cx| {
                 set(&mut v.s, *on);
@@ -10748,6 +10749,55 @@ mod tests {
         });
         assert_eq!(rx.recv_timeout(HANG_GUARD).ok(), Some((false, false, "abé".to_owned())), "a spelling command about a word that is gone ran, or took the window down");
         window.close();
+    }
+
+    #[test]
+    fn the_german_replace_window_replaces_every_occurrence() {
+        use olo_kit::{lint, point, px};
+        if !own_program("the_german_replace_window_replaces_every_occurrence") {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        olo_kit::words::set("de");
+        let window = open(None);
+        let panel = on(&window, |d, cx| {
+            typed(d, "red blue red");
+            d.select_bytes(0..0);
+            d.shared.common().search.find = "red".into();
+            d.shared.common().search.replace = "green".into();
+            d.open_find(true, cx);
+            d.finds[1].unwrap().handle(cx)
+        });
+        for (language, title, find, replace) in [("en", "Replace", "Find", "Replace with"), ("de", "Ersetzen", "Suchen", "Ersetzen durch")] {
+            panel.update(move |_, cx| {
+                olo_kit::words::set(language);
+                cx.refresh();
+            });
+            let (caption, fields, lines) = lint::drawn(&panel, |cx| {
+                let fields = olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "TextInput").collect::<Vec<_>>();
+                (cx.window_title().to_string(), fields, olo_kit::review::drawn_lines(cx))
+            });
+            for label in [find, replace] {
+                let painted = format!("{label}:");
+                assert!(lines.iter().any(|(s, _, _)| s == &painted), "Missing {painted} in {lines:?}");
+            }
+            assert_eq!(fields.len(), 2);
+            assert_eq!(fields[0].x, fields[1].x);
+            assert_eq!((caption.as_str(), fields[0].name.as_deref(), fields[1].name.as_deref()), (title, Some(find), Some(replace)));
+        }
+        for (role, label) in [("CheckBox", "Alle Vorkommen ersetzen"), ("Button", "Alle ersetzen")] {
+            let click = lint::drawn(&panel, move |cx| {
+                olo_kit::agent::tree(cx)
+                    .nodes
+                    .into_iter()
+                    .find(|n| n.role == role && n.name.as_deref() == Some(label))
+                    .map(|n| cx.headless_click(point(px(n.x + n.width / 2.0), px(n.y + n.height / 2.0))))
+            });
+            click.unwrap_or_else(|| panic!("Missing {label}")).recv_timeout(HANG_GUARD).unwrap();
+        }
+        let text = on(&window, |d, _| d.doc.text().to_owned());
+        window.close();
+        assert_eq!(text, "green blue green");
     }
 
     /// Find and Replace share the last search for the menus. The two

@@ -1205,6 +1205,11 @@ Changing the rex group as {}
 Changing {} as {}
 Changing…
 Charging resumes below {}%.
+Loading messages…
+No messages here yet.
+Chat List
+Scroll to Newest
+Cancel Reply
 Chat
 Chat Info
 Check
@@ -3130,6 +3135,121 @@ Installed in your home folder there, as you; git alone needs root.
 Installed in your home folder there, as you; nothing runs as root.
 Installed, but its service isn’t running.
 Installing
+The host needs newer system libraries ({}). Update its operating system.
+The host is missing libraries ({}). Install them as root, then click “{}”.
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+{n} screens are running ({}).
+Preparing Chrome
+Downloading an emoji font
+Downloading Chrome
+Unpacking Chrome
+A screen is still running. Stop it below, then try again.
+Screens are still running. Stop them below, then try again.
+Couldn’t stop {}
+it’s no longer running.
+the host didn’t give a reason.
+Installing the typing helper
+Checking for Olo releases
+Update the typing helper on the Rex tab before installing Agent Screens.
+Stop the running screens ({}) before updating.
+You set up this forward.
+The olo forward command set this up.
+Opening a link set up this forward.
+Rex restores it after a restart. Stop removes it.
+It ends when its session closes.
+It ends when you stop it or close Rex.
+This port is on this computer. Click Open to view it in your browser.
+This port is on {}. Click Open to forward it here and view it in your browser.
+This forward ends when you stop it or its session closes.
+Forward expired
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Sync conflict on {}
+Rex saved a copy of the conflicting file as “{}”.
+Rex saved {n} conflict copies in “{}”.
+This forward closes after {n} minutes, even with active connections.
+This forward closes after {n} minutes without connections.
+This forward closes after {n} seconds, even with active connections.
+This forward closes after {n} seconds without connections.
+Claim Banked Reset…
+Claim Reset
+Sign In Again with Link…
+A .repo file’s address
+A Copr project
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+Mute notifications
+Pin in chat list
+Replace all occurrences
+Rule for Control
+Inspect an otalk app or layer without installing it.
+No package
+Open Package…
+Open a package to inspect its source and requested access.
+Save the original package, including its source and assets.
+otalk access
+Claim one of {}’s banked resets now?
+Claim one of {}’s banked resets now (expires {})?
+This refills the quota immediately and uses one banked reset.
+Replace All
+Change App
+Change Game
+Edit Source…
+Show Rules…
+Manage Layers…
+Ask for a Change…
+Review Access…
+otalk Packages
+Open Package
+Save Package Copy
+Check Feature
+Try Copy
+Check the package
+Reading package…
+No changes applied.
+Saving copy…
+Copy saved.
+Checking the package…
+Stopped waiting.
+Allow for 15 Minutes
+Allow for an Hour
+Allow for 24 Hours
+Deny Access
+Revoke Access
+Apply Mapping
+Open Private Preview
+Remove Backup Service
+Run Command on This Computer
+A session on {} wants to run this command.
+Run Command
+Or look at the camera.
+You can also use Touch ID or look at the camera.
+You can also use Touch ID to approve the command.
+Enter Key Mode
+Check the list to see which changes took effect.
+“{}” has an older typing helper. Click to open “{}”.
+Olo’s skill for agents is up to date on “{}”.
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+Olo’s typing helper is up to date on “{}”.
+The typing helper on “{}” has an update. Click to open “{}”.
+{n} members
+{n} subscribers
+Add This Computer’s {} Sign-In
+Use This Computer’s {} Sign-In
+Add {} Sign-In from {}
+Use {} Sign-In from {}
+channel
+group
+bot
+Listed publisher
+Host versions
+App versions
+{} through {}
+Requires {} version {} or later
+Requires layer {}
+Access declared in source
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Access listed by the publisher
+Review {} at line {}
+Package contents
 Installing Olo
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 Installing {} ({}, {}%). Click to open Software Update.
@@ -6168,6 +6288,7 @@ No rows.
 No rows match.
 {} table, {}
 Only the first {} of {} are shown and searched.
+Global search
 Searching…
 Second
 Second folder
@@ -6734,6 +6855,7 @@ Stop Subagents…
 Stop {}…
 Stop {}?
 {n} subagents
+{n} more commands are waiting.
 {n} commands
 {}, and {}
 This interrupts {}. Its tab will close.
@@ -9409,6 +9531,9 @@ Quiet by schedule
 {n} to come
 {n} to do
 {n} to-dos
+unknown sender
+mentioned
+muted
 {n} unread
 {n} waiting
 {n} waiting in their apps
@@ -10679,6 +10804,8 @@ New Version
 Other Update
 Security Update
 All Inboxes
+Unread Messages
+Broadcast
 Unread
 Starred
 Snoozed
@@ -16895,7 +17022,6 @@ Rename track
 Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
 Repeat columns
 Repeat rows
-Replace All
 Replace Text
 Replace and keep backup
 Replace the selected swatch
@@ -17271,7 +17397,6 @@ Recovered copy of “{}”
 Refresh the row.
 Remote Desktop needs a complete sign-in form and session bar.
 Remove comments and use the server’s identifier quotes.
-Review Access…
 Select a BLOB or text value.
 Select complete rows that haven’t been deleted.
 Session Color…
@@ -17441,9 +17566,6 @@ Align Top
 Allow This Edit?
 Allow This Read?
 Allow activity readings?
-Allow for 15 Minutes
-Allow for 24 Hours
-Allow for an Hour
 Allow in This Window
 Allow “{}” to control “{}” with this certificate each time you sign in?
 Allow “{}” to use {}?
@@ -17466,7 +17588,6 @@ Copy text to the clipboard
 Couldn’t save this permission.
 Couldn’t save this permission. Olo will ask again.
 Delete {}
-Deny Access
 Duplicate Page
 Fields “{}”
 Layer “{}”
@@ -17488,7 +17609,6 @@ Read Documents
 Read {}
 Review canceled. Access is unchanged.
 Revoke
-Revoke Access
 Revoke Access?
 Revoke Access…
 Revoke “{}” for “{}”?
@@ -17504,7 +17624,6 @@ Select Layer
 Select Page
 Show notices
 Activity (otalk)
-Run Command
 Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
 Start Monitoring
 Start Monitoring…
@@ -17564,7 +17683,6 @@ Resolve the conflicts first.
 Installed source
 Revision history
 Safe start
-Manage Layers…
 New access
 Rules
 Results
@@ -17632,13 +17750,7 @@ No source files changed.
 Changed files
 Preview screen “{}”
 The two windows use sample records.
-Change App
-Change Game
 Game
-Ask for a Change…
-Edit Source…
-Show Rules…
-Rule for Control
 Expression is nested too deeply
 Expression is too long
 Personal server
@@ -17837,13 +17949,11 @@ The item changed or was removed. Check the list and try again.
 This vault is no longer available. Check the vault list and try again.
 Passwords couldn’t sync these changes because two items have the same ID.
 Private Preview
-Open Private Preview
 Copy fields from {n} records into a private preview of “{}”?
 Draft {}
 OTalk links only
 Only this draft runs. The isolated window keeps the copy in memory until you close it. It uses local IDs and sample text. It sends nothing and saves no changes.
 Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
-Apply Mapping
 OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
 OTalk update fieldbook · The calendar marks saved outings. Enter a site to see its dates. Press Alt+Down in Date, move with the arrow keys and press Enter. Escape cancels.
 OTalk update fieldbook · Correct the species, count or note in place. If the saved sighting has changed, Fieldbook keeps your draft and disables Save Changes and Remove.

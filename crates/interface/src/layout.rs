@@ -595,6 +595,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn half_pixel_edges_in_a_distant_row_round_in_window_coordinates() {
+        for start in [17_000_000., -17_000_000.] {
+            let mut layout: Layout<u32> = Layout::new();
+            let mut add = |element: crate::Element, children: &[LayoutId]| {
+                let id = layout.add(&style(element), px(16.), 1., None);
+                layout.set_children(id, children);
+                id
+            };
+            let step = if start > 0. { -0.5 } else { 0.5 };
+            let half = add(div().absolute().top(px(step)).h(px(2.5)).w(px(8.)), &[]);
+            let ledge = add(div().absolute().top(px(0.)).h(px(2.5)).w(px(8.)), &[]);
+            let row = add(div().absolute().top(px(start)).h(px(8.)).w(px(12.)), &[half, ledge]);
+            let root = add(div().size_full().relative(), &[row]);
+            let side = AvailableSpace::Definite(px(100.));
+            layout.compute(root, size(side, side), 1., |_, _, _| Size::default());
+            let child = layout.placed(half, 1.).0;
+            let edge = layout.placed(ledge, 1.).0;
+            let actual = (child.origin.y, child.size.height, edge.size.height);
+            let expected = if start > 0. { (px(0.), px(2.), px(3.)) } else { (px(0.), px(3.), px(2.)) };
+            assert_eq!(actual, expected, "row at {start}");
+        }
+    }
+
     /// What follows a row begins where the row ends, to the device pixel,
     /// however deep each is and whatever the scale: a node's place summed
     /// down the tree is the edge its neighbour's size was cut to. Rex at

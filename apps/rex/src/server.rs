@@ -520,7 +520,7 @@ fn still(server: Option<&Server>, action: &Action) -> String {
         // (Several tweaks at once are each applied by itself: one
         // that couldn't be doesn't keep the others from it, and
         // "nothing else was changed" would be untrue of them.)
-        (_, Action::Tune(kinds)) if kinds.len() > 1 => olo_kit::words::tr("What could be applied was: the list shows how each stands now.").to_string(),
+        (_, Action::Tune(kinds)) if kinds.len() > 1 => olo_kit::words::tr("Check the list to see which changes took effect.").to_string(),
         (_, Action::Update | Action::ChangeChannel(_)) => olo_kit::words::tr("Check the installed and running versions before trying again.").to_string(),
         _ => nothing_else,
     }
@@ -1461,7 +1461,7 @@ mod tests {
         assert!(still(None, &Action::Update).contains("installed and running"));
         use olo_rex_client::tune::Tune;
         assert_eq!(still(Some(&running), &Action::Tune(vec![Tune::Kernel])), "Nothing else was changed.");
-        assert_eq!(still(Some(&running), &Action::Tune(vec![Tune::Kernel, Tune::Memory])), "What could be applied was: the list shows how each stands now.");
+        assert_eq!(still(Some(&running), &Action::Tune(vec![Tune::Kernel, Tune::Memory])), "Check the list to see which changes took effect.");
         for stage in DEMO_STAGES.into_iter().chain(TWEAK_STAGES) {
             assert!(demo(stage).is_some(), "{stage}");
         }

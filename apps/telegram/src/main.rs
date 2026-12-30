@@ -1991,7 +1991,7 @@ impl View for Tg {
                         lw,
                         f32::from(full.origin.y),
                         f32::from(full.size.height),
-                        "Chat List",
+                        olo_kit::words::tr("Chat List"),
                         cx.listener(|_: &mut Tg, _: &(), cx| cx.invalidate()),
                     ));
                 }
@@ -2156,6 +2156,152 @@ mod test_invocation;
 #[cfg(test)]
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
+
+#[test]
+fn chat_info_offers_the_translated_switches_for_the_selected_chat() {
+    use olo_kit::lint;
+    test_language::in_language("de", || {
+        let _lint = lint::Lint::new();
+        let (send, received) = std::sync::mpsc::channel();
+        let window = olo_kit::open_window(WindowOptions::new("Alex", 300.0, 420.0), move |cx: &mut Cx<Info>| Info {
+            main: cx.messenger().map(move |payload: Payload| {
+                let _ = send.send(payload);
+            }),
+            chat: 7,
+            ch: Some(Chat { id: 7, title: "Alex".into(), ..Chat::default() }),
+            pic: None,
+            focus: FocusHandle::new(),
+        });
+        for (label, action) in [("Mitteilungen stummschalten", "chat:mute"), ("In der Chatliste anheften", "chat:pin")] {
+            let click = lint::drawn(&window, move |cx| {
+                olo_kit::agent::tree(cx)
+                    .nodes
+                    .into_iter()
+                    .find(|n| n.role == "CheckBox" && n.name.as_deref() == Some(label))
+                    .map(|n| cx.headless_click(point(px(n.x + n.width / 2.0), px(n.y + n.height / 2.0))))
+            });
+            click.unwrap_or_else(|| panic!("Missing {label}")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+            let event = received.recv_timeout(lint::DRAWN_GUARD).unwrap();
+            assert!(matches!(event.downcast_ref::<Picked>(), Some(Picked::Chat(7, command)) if *command == action));
+        }
+        window.close();
+    });
+}
+
+#[test]
+fn chat_and_info_show_the_count_in_the_window_language() {
+    use olo_kit::lint;
+    let root = test_dir::new("olo-tg-counts-");
+    let dir = root.path().to_str().unwrap();
+    let bus = format!("unix:path={dir}/no-bus");
+    let env = [
+        ("OLO_TELEGRAM_DEMO", "1"),
+        ("OLO_TELEGRAM_CACHE", dir),
+        ("OLO_TELEGRAM_SECRETS", dir),
+        ("HOME", dir),
+        ("XDG_RUNTIME_DIR", dir),
+        ("XDG_CONFIG_HOME", dir),
+        ("XDG_CACHE_HOME", dir),
+        ("DBUS_SESSION_BUS_ADDRESS", bus.as_str()),
+    ];
+    test_language::in_locale("de", "UTC", &env, || {
+        assert_eq!(std::env::var("OLO_TELEGRAM_DEMO").as_deref(), Ok("1"));
+        let _lint = lint::Lint::new();
+        let backend = Backend::start(drop);
+        let window = olo_kit::open_window(WindowOptions::new("Telegram", 800.0, 380.0), move |cx| Tg::new(backend, Saved::default(), cx));
+        for (id, kind, n, header, detail) in [
+            (7, ChatKind::Channel, Some(24_310), "24K Abonnenten", "24.310 Abonnenten"),
+            (8, ChatKind::Channel, Some(1), "1 Abonnent", "1 Abonnent"),
+            (9, ChatKind::Group, Some(1), "1 Mitglied", "1 Mitglied"),
+            (10, ChatKind::Forum, Some(1_284), "1.284 Mitglieder", "1.284 Mitglieder"),
+            (11, ChatKind::Channel, None, "Kanal", ""),
+            (12, ChatKind::Group, None, "Gruppe", ""),
+            (13, ChatKind::Bot, None, "Bot", ""),
+        ] {
+            let info = lint::drawn(&window, move |cx| {
+                cx.update_main_view(|tg: &mut Tg, cx| {
+                    tg.store.put_chat(Chat { id, kind, title: "North".into(), members: n, ..Chat::default() });
+                    tg.open_chat(id, None, cx);
+                    tg.open_info(id, cx);
+                    tg.info.as_ref().unwrap().0.handle(cx)
+                })
+                .unwrap()
+            });
+            let chat = lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect::<Vec<_>>());
+            let shown = lint::drawn(&info, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect::<Vec<_>>());
+            assert!(chat.iter().any(|s| s == header), "Expected {header}. Chat {chat:?}, Info {shown:?}");
+            if n.is_some() {
+                assert!(shown.iter().any(|s| s == detail), "Expected {detail}. Info {shown:?}");
+            } else {
+                assert!(!shown.iter().any(|s| s.starts_with('0')), "Info {shown:?}");
+            }
+        }
+        let labels = || lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect::<Vec<_>>());
+        let loading = labels();
+        for label in ["Nachrichten werden geladen …", "Chatliste", "Chat-Info", "Dateien anhängen", "Sprachnachricht aufnehmen"] {
+            assert!(loading.iter().any(|s| s == label), "Missing {label} in {loading:?}");
+        }
+        window.update(|tg, cx| {
+            tg.store.page(13, None, Vec::new(), false, true);
+            tg.field.update(cx, |f, cx| f.set_text("Draft", cx));
+            cx.invalidate();
+        });
+        let empty = labels();
+        for label in ["Noch keine Nachrichten.", "Senden"] {
+            assert!(empty.iter().any(|s| s == label), "Missing {label} in {empty:?}");
+        }
+        window.update(|tg, cx| {
+            let message = Message { chat: 14, id: 1, text: "Save".into(), ..Message::default() };
+            tg.store.put_chat(Chat { id: 14, title: "More".into(), kind: ChatKind::Channel, unread: 1, muted: true, last: Some(olo_tg::Preview::of(&message)), ..Chat::default() });
+            tg.store.put_chat(Chat { id: 15, title: "Work".into(), archived: true, ..Chat::default() });
+            tg.store.put_chat(Chat { id: 16, title: "More News".into(), unknown: true, unread: 3, ..Chat::default() });
+            tg.store.put_chat(Chat { id: 17, title: "More Music".into(), kind: ChatKind::Group, unread: 2, mentions: 1, ..Chat::default() });
+            tg.store.folders.push(olo_tg::Folder { id: 1, title: "A folder too long for the remaining space in the sidebar".into(), ..Default::default() });
+            tg.store.sort();
+            tg.store.page(14, None, vec![message], false, true);
+            tg.open_chat(14, None, cx);
+        });
+        let lines = lint::drawn(&window, |cx| olo_kit::review::drawn_lines(cx).into_iter().map(|(s, _, _)| s).collect::<Vec<_>>());
+        for label in ["Ungelesene Nachrichten", "Kanalbeitrag", "Archivierte Chats", "Unbekannte Absender", "Mehr", "More"] {
+            assert!(lines.iter().any(|s| s == label), "Missing {label} in {lines:?}");
+        }
+        for (language, search, message, broadcast) in [("en", "Search", "Message", "Broadcast"), ("de", "Suchen", "Nachricht", "Kanalbeitrag")] {
+            window.update(move |_, cx| {
+                olo_kit::words::set(language);
+                cx.refresh();
+            });
+            let (fields, ink, chat) = lint::drawn(&window, |cx| {
+                let names = olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "TextInput").filter_map(|n| n.name).collect::<Vec<_>>();
+                let ink = olo_kit::review::drawn_lines(cx).into_iter().map(|(s, _, _)| s).collect::<Vec<_>>();
+                (names, ink, cx.window_title().to_string())
+            });
+            assert_eq!(chat, "More");
+            assert!(fields.iter().any(|s| s == search) && fields.iter().any(|s| s == message), "{language} fields {fields:?}");
+            assert!(ink.iter().any(|s| s == search) && ink.iter().any(|s| s == broadcast), "{language} text {ink:?}");
+            assert!(ink.contains(&when::day(0, when::now())), "{language} date in {ink:?}");
+        }
+        window.update(|tg, cx| {
+            tg.search.update(cx, |field, cx| field.set_text("More", cx));
+            tg.search_changed(cx);
+        });
+        let pending = labels();
+        window.update(|tg, cx| tg.event(Event::Results { query: "More".into(), chats: Vec::new(), msgs: Vec::new() }, cx));
+        let results = labels();
+        assert!(pending.iter().any(|s| s == "Suche läuft …"), "{pending:?}");
+        for label in ["Globale Suche", "Nachrichten", "More", "More, 1 ungelesen, stummgeschaltet: Save", "More News, unbekannter Absender", "More Music, 2 ungelesen, erwähnt"] {
+            assert!(results.iter().any(|s| s == label), "Missing {label} in {results:?}");
+        }
+        window.update(|_, cx| {
+            olo_kit::words::set("en");
+            cx.refresh();
+        });
+        let results = labels();
+        for label in ["More, 1 unread, muted: Save", "More News, unknown sender", "More Music, 2 unread, mentioned"] {
+            assert!(results.iter().any(|s| s == label), "Missing {label} in {results:?}");
+        }
+        window.close();
+    });
+}
 
 #[test]
 fn telegram_banners_translate_actions_and_keep_the_chat_text_and_path() {
@@ -2492,8 +2638,8 @@ impl View for Info {
         let pic = self.pic.clone();
         let sub = match ch.kind {
             ChatKind::User | ChatKind::Bot => ch.seen.as_ref().map(|s| s.describe(when::now())).unwrap_or_default(),
-            ChatKind::Channel => ch.members.map(|n| format!("{n} subscribers")).unwrap_or_default(),
-            ChatKind::Group | ChatKind::Forum => ch.members.map(|n| format!("{n} members")).unwrap_or_default(),
+            ChatKind::Channel => ch.members.map(|n| olo_kit::words::grouped_count(n.into(), "{n} subscriber", "{n} subscribers")).unwrap_or_default(),
+            ChatKind::Group | ChatKind::Forum => ch.members.map(|n| olo_kit::words::grouped_count(n.into(), "{n} member", "{n} members")).unwrap_or_default(),
             ChatKind::Saved => olo_kit::words::tr("Your notes, files and forwarded messages").into(),
         };
         let (title, id) = (ch.title.clone(), ch.id);

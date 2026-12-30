@@ -229,14 +229,6 @@ impl Of {
     pub fn place(&self) -> String {
         self.host.clone().unwrap_or_else(|| olo_kit::words::tr("This Computer").to_string())
     }
-
-    /// "This Computer’s", or "build’s".
-    pub fn places(&self) -> String {
-        match &self.host {
-            Some(host) => format!("{host}’s"),
-            None => olo_kit::words::tr("This Computer’s").to_string(),
-        }
-    }
 }
 
 /// How a pool's service stands.
@@ -2320,13 +2312,17 @@ pub fn requested_tab(args: &[String]) -> Option<Tab> {
 }
 
 /// The Accounts menu (and Add Account…'s): the sign-in each client has on
-/// the pool's computer (`whose`: "This Computer’s", or a host's name's).
+/// the pool's computer.
 /// None begun while another is under way (`busy`): one at a time, its
 /// Cancel Sign-In in the footer (Opus's review, 2026-11-28).
-fn add_menu(whose: &str, busy: bool) -> Menu {
+fn add_menu(host: Option<&str>, busy: bool) -> Menu {
     let mut menu = Menu::new("Accounts");
     for p in PROVIDERS {
-        menu = menu.item(format!("Add {whose} {} Sign-In", p.client()), format!("import:{}", p.key())).enabled(!busy);
+        let label = match host {
+            Some(host) => olo_kit::tr!("Add {} Sign-In from {}", p.client(), host),
+            None => olo_kit::tr!("Add This Computer’s {} Sign-In", p.client()),
+        };
+        menu = menu.item(label, format!("import:{}", p.key())).enabled(!busy);
     }
     // (A sign-in of the pool's own, made in the browser: any account,
     // whichever one its client is signed in as.)
@@ -4007,7 +4003,7 @@ impl PoolWindow {
             .checked(self.never_credits())
             .enabled(loaded)
             .close_item();
-        let mut accounts = add_menu(&self.of.places(), self.signing_in() || !runs);
+        let mut accounts = add_menu(self.of.host.as_deref(), self.signing_in() || !runs);
         // (The page of the sign-in waited for, for another browser or a
         // private window: the one it opened in is signed in as one
         // account, and this may be for another.)
@@ -4045,9 +4041,12 @@ impl PoolWindow {
     }
 
     /// An account's menu; its sign-in not begun while another is under way
-    /// (`busy`, [`add_menu`]). `whose`: the pool's computer's ("This
-    /// Computer’s").
-    fn account_menu_items(a: &Account, whose: &str, busy: bool) -> Menu {
+    /// (`busy`, [`add_menu`]).
+    fn account_menu_items(a: &Account, host: Option<&str>, busy: bool) -> Menu {
+        let sign_in = match host {
+            Some(host) => olo_kit::tr!("Use {} Sign-In from {}", a.provider.client(), host),
+            None => olo_kit::tr!("Use This Computer’s {} Sign-In", a.provider.client()),
+        };
         Menu::new("Account")
             .item("Rename…", "rename")
             .item("Refresh Quota", "refresh")
@@ -4059,7 +4058,7 @@ impl PoolWindow {
             .enabled(!busy)
             .item("Sign In Again with Link…", "sign-in-link")
             .enabled(!busy)
-            .item(format!("Use {whose} {} Sign-In", a.provider.client()), "sign-in")
+            .item(sign_in, "sign-in")
             .enabled(!busy)
             .separator()
             .item("Remove Account…", "remove")
@@ -4701,11 +4700,14 @@ impl PoolWindow {
                 widgets::button_row().flex_1().child(Button::new("Cancel").on_click(cx.msg(WinMsg::Renamed(false)))).child(Button::new("Rename").default(true).on_click(cx.msg(WinMsg::Renamed(true)))),
             ));
         } else if self.resetting_credit.as_deref() == Some(account.id.as_str()) {
-            let when = account.credit().and_then(|c| c.expires_at).map(|e| format!(" (expires {})", clock(e))).unwrap_or_default();
+            let question = match account.credit().and_then(|c| c.expires_at).map(clock).filter(|time| !time.is_empty()) {
+                Some(time) => olo_kit::tr!("Claim one of {}’s banked resets now (expires {})?", account.name, time),
+                None => olo_kit::tr!("Claim one of {}’s banked resets now?", account.name),
+            };
             body = body.child(div().pt(px(4.0)).child(warning_confirm(
                 p,
-                format!("Claim one of {}’s banked resets now{when}?", account.name),
-                "Its quota refills immediately, and one banked reset is spent.".into(),
+                question,
+                olo_kit::words::tr("This refills the quota immediately and uses one banked reset.").into(),
                 None,
                 Button::new("Cancel").on_click(cx.msg(WinMsg::ResetCredit(None))),
                 Button::new("Claim Reset").on_click(cx.msg(WinMsg::ResetCredit(Some(account.id.clone())))),
@@ -5715,13 +5717,13 @@ impl View for PoolWindow {
             WinMsg::ClearPick => self.activity_picked = None,
             WinMsg::AddMenu(at) => {
                 let chosen = cx.msg_with(|command: &str| WinMsg::Account(String::new(), command.to_owned()));
-                menu::popup(cx, add_menu(&self.of.places(), self.signing_in()), at, Corner::BottomLeft, chosen);
+                menu::popup(cx, add_menu(self.of.host.as_deref(), self.signing_in()), at, Corner::BottomLeft, chosen);
                 return;
             }
             WinMsg::AccountMenu(id, at) => {
                 let pool = if demo_enabled() { demo_data().pool } else { self.shared.snapshot() };
                 let Some(a) = pool.account(&id).cloned() else { return };
-                let m = Self::account_menu_items(&a, &self.of.places(), self.signing_in());
+                let m = Self::account_menu_items(&a, self.of.host.as_deref(), self.signing_in());
                 let chosen = cx.msg_with(move |command: &str| WinMsg::Account(id.clone(), command.to_owned()));
                 menu::popup(cx, m, at, Corner::BottomLeft, chosen);
                 return;
@@ -5730,7 +5732,7 @@ impl View for PoolWindow {
                 self.selected_account = Some(id.clone());
                 let pool = if demo_enabled() { demo_data().pool } else { self.shared.snapshot() };
                 let Some(a) = pool.account(&id).cloned() else { return };
-                let m = Self::account_menu_items(&a, &self.of.places(), self.signing_in());
+                let m = Self::account_menu_items(&a, self.of.host.as_deref(), self.signing_in());
                 let chosen = cx.msg_with(move |command: &str| WinMsg::Account(id.clone(), command.to_owned()));
                 menu::context_menu(cx, m, pos, chosen);
                 return;

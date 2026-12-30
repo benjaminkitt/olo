@@ -253,27 +253,33 @@ impl Drawn {
         Drawn { known: true, colour: true, tones: true, icons: GROUPS.iter().map(|(_, icon)| Some((*icon).to_owned())).collect(), recent: "🕘".into() }
     }
 
-    /// As soon as the fonts are looked at, before the emoji are read: the
-    /// tabs whose icons can be drawn (`new` gives the rest theirs).
+    /// Show the available tab symbols while the emoji list loads.
     pub fn early(colour: bool, draws: impl Fn(&str) -> bool) -> Drawn {
-        Drawn::new(&[], colour, draws)
-    }
-
-    /// For `all` (those that can be drawn), by what `draws` says can be:
-    /// a tab's icon its group's own with the colour font, else a plain
-    /// one (`PLAIN_ICONS`), else the group's first that can be drawn.
-    pub fn new(all: &[Emoji], colour: bool, draws: impl Fn(&str) -> bool) -> Drawn {
         let icons = GROUPS
             .iter()
             .enumerate()
             .map(|(g, (_, icon))| {
                 let own = (colour && draws(icon)).then(|| (*icon).to_owned());
-                own.or_else(|| PLAIN_ICONS[g].iter().find(|i| draws(i)).map(|i| (*i).to_owned())).or_else(|| all.iter().find(|e| e.group == g).map(|e| e.e.as_str().to_owned()))
+                own.or_else(|| PLAIN_ICONS[g].iter().find(|i| draws(i)).map(|i| (*i).to_owned()))
             })
             .collect();
         let tones = emojis::get("✋").and_then(|h| h.with_skin_tone(emojis::SkinTone::Medium)).is_some_and(|h| draws(h.as_str()));
         let recent = ["🕘", "⏲", "★"].into_iter().find(|i| draws(i)).unwrap_or("★").to_owned();
         Drawn { known: true, colour, tones, icons, recent }
+    }
+
+    /// A plain flag can stand for Flags even when the font draws no
+    /// flag emoji. Offer a tab only if there is something to pick.
+    pub fn new(all: &[Emoji], colour: bool, draws: impl Fn(&str) -> bool) -> Drawn {
+        let mut drawn = Self::early(colour, draws);
+        for (g, icon) in drawn.icons.iter_mut().enumerate() {
+            if let Some(first) = all.iter().find(|e| e.group == g) {
+                icon.get_or_insert_with(|| first.e.as_str().to_owned());
+            } else {
+                *icon = None;
+            }
+        }
+        drawn
     }
 }
 

@@ -583,7 +583,7 @@ pub fn thing_stands(host: &HostStands, shown: &Shown, thing: HostThing) -> Stand
         // words, the host's last line in them.)
         if matches!(thing, HostThing::Screens | HostThing::Pool) {
             let said = said.trim();
-            let sentence = if said.ends_with(['.', '!', '?', '…']) { said.to_owned() } else { format!("{said}.") };
+            let sentence = if said.ends_with(['.', '!', '?', '…', '。', '！', '？', '।']) { said.to_owned() } else { format!("{said}.") };
             return Stands { why: Some(sentence), can: Some((op, true)), keeps_note: thing == HostThing::Screens, ..stands(Light::Down, word) };
         }
         return Stands { host_said: Some(said.to_owned()), there, behind: op == HostOp::Update, can: Some((op, true)), ..stands(Light::Down, word) };
@@ -2135,7 +2135,7 @@ mod tests {
         assert_eq!((said(&s), s.can), ((Light::On, "Installed", Some("Olo 2026.11.26, Chrome 158, 2.2 GB")), Some((HostOp::Remove, false))));
         assert_eq!((s.there, s.behind, s.which.clone()), (false, false, None), "not Remove All's, nor Update All's");
         h.screens = Some(ScreensThere { running: vec!["review".into()], ..all.clone() });
-        assert_eq!(of(&h, &shown).which.as_deref(), Some("1 screen running: review."));
+        assert_eq!(of(&h, &shown).which.as_deref(), Some("1 screen is running (review)."));
         // (Where the host listed its screens, the list under the line
         // says which run: once. The list's rows, running first as the
         // host's answer was read, each with what is being done to it.)
@@ -2157,7 +2157,7 @@ mod tests {
         h.this_olo = Some((300, "2026.11.27-0a1b2c3d".into()));
         let s = of(&h, &shown);
         assert_eq!((said(&s), s.can, s.behind), ((Light::Waiting, "Update available", Some("2026.11.26 → 2026.11.27")), Some((HostOp::Update, false)), false));
-        assert_eq!(s.which.as_deref(), Some("1 screen running: review. Update once they are stopped."));
+        assert_eq!(s.which.as_deref(), Some("1 screen is running (review). Update once they are stopped."));
         // (The same release, or a host's later one: none.)
         h.this_olo = Some((200, "2026.11.26-c2a7db3c".into()));
         assert_eq!(said(&of(&h, &shown)).1, "Installed");
@@ -2188,6 +2188,9 @@ mod tests {
         shown.failed = vec![(HostThing::Screens, HostOp::Remove, "Still running: review. Stop it, then try again.".into())];
         let s = of(&h, &shown);
         assert_eq!((s.why.as_deref(), s.keeps_note), (Some("Still running: review. Stop it, then try again."), true));
+        let japanese = "実行中の画面があります。下の一覧ですべて停止してから、もう一度お試しください。";
+        shown.failed = vec![(HostThing::Screens, HostOp::Remove, japanese.into())];
+        assert_eq!(of(&h, &shown).why.as_deref(), Some(japanese));
         // The typing helper's own line says what runs through it, where Olo is there for screens.
         h.helper = HostHelper::Used;
         h.helper_current = Some(true);

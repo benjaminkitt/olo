@@ -27,12 +27,19 @@ pub(crate) fn expirations() -> tokio::sync::watch::Receiver<()> {
 }
 
 pub(crate) fn closing(limit: Option<Lifetime>) -> String {
+    use olo_kit::words::count;
     match limit {
         None => olo_kit::words::tr("This forward ends when you stop it or its session closes.").into(),
-        Some(Lifetime::After(seconds)) if seconds % 60 == 0 => olo_kit::tr!("This forward closes after {} minutes, even with active connections.", seconds / 60).into(),
-        Some(Lifetime::Idle(seconds)) if seconds % 60 == 0 => olo_kit::tr!("This forward closes after {} minutes without connections.", seconds / 60).into(),
-        Some(Lifetime::After(seconds)) => olo_kit::tr!("This forward closes after {} seconds, even with active connections.", seconds).into(),
-        Some(Lifetime::Idle(seconds)) => olo_kit::tr!("This forward closes after {} seconds without connections.", seconds).into(),
+        Some(Lifetime::After(seconds)) if seconds % 60 == 0 => {
+            count(u64::from(seconds / 60), "This forward closes after 1 minute, even with active connections.", "This forward closes after {n} minutes, even with active connections.")
+        }
+        Some(Lifetime::Idle(seconds)) if seconds % 60 == 0 => {
+            count(u64::from(seconds / 60), "This forward closes after 1 minute without connections.", "This forward closes after {n} minutes without connections.")
+        }
+        Some(Lifetime::After(seconds)) => {
+            count(u64::from(seconds), "This forward closes after 1 second, even with active connections.", "This forward closes after {n} seconds, even with active connections.")
+        }
+        Some(Lifetime::Idle(seconds)) => count(u64::from(seconds), "This forward closes after 1 second without connections.", "This forward closes after {n} seconds without connections."),
     }
 }
 

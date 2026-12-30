@@ -575,7 +575,9 @@ impl Terminal {
         use Kind::*;
         let Ok(Event::Connect(app, version)) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) else { return Ok(NoAccount) };
         self.connect(app, version, session);
-        if !lease.engine.login_owner(lease.program) {
+        // The first reply contains only the new key. If that write
+        // failed, nobody can return. A later visitor already has the key.
+        if self.app.is_none() || !lease.engine.login_owner(lease.program) {
             return Ok(NoAccount);
         }
         let (mut stage, root) = Stage::open(lease, deadline, session).inspect_err(|_| self.reason = Some(Failure::CouldNotStart))?;

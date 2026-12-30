@@ -3641,6 +3641,21 @@ Changing…
 Charging resumes below {}%.
 {}% से कम होने पर चार्जिंग फिर शुरू होगी।
 
+Loading messages…
+संदेश लोड हो रहे हैं…
+
+No messages here yet.
+यहाँ अभी कोई संदेश नहीं है।
+
+Chat List
+चैट सूची
+
+Scroll to Newest
+सबसे नए संदेश पर जाएँ
+
+Cancel Reply
+जवाब रद्द करें
+
 Chat
 चैट
 
@@ -9469,6 +9484,359 @@ Installed, but its service isn’t running.
 
 Installing
 इंस्टॉल हो रहा है
+
+The host needs newer system libraries ({}). Update its operating system.
+होस्ट को नई सिस्टम लाइब्रेरी चाहिए ({}). उसका ऑपरेटिंग सिस्टम अपडेट करें।
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+होस्ट पर कुछ लाइब्रेरी नहीं हैं ({})। उन्हें root के रूप में इंस्टॉल करें, फिर “{}” पर क्लिक करें।
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+होस्ट पर सॉफ़्टवेयर रेंडरर नहीं है। Mesa की EGL लाइब्रेरी और ड्राइवर root के रूप में इंस्टॉल करें, फिर “{}” पर क्लिक करें।
+
+{n} screens are running ({}).
+one: {n} स्क्रीन चल रही है ({})।
+other: {n} स्क्रीन चल रही हैं ({})।
+
+Preparing Chrome
+Chrome तैयार किया जा रहा है
+
+Downloading an emoji font
+इमोजी फ़ॉन्ट डाउनलोड हो रहा है
+
+Downloading Chrome
+Chrome डाउनलोड हो रहा है
+
+Unpacking Chrome
+Chrome निकाला जा रहा है
+
+A screen is still running. Stop it below, then try again.
+एक स्क्रीन अब भी चल रही है। उसे नीचे रोकें और फिर कोशिश करें।
+
+Screens are still running. Stop them below, then try again.
+कुछ स्क्रीन अब भी चल रही हैं। उन्हें नीचे रोकें और फिर कोशिश करें।
+
+Couldn’t stop {}
+{} को रोका नहीं जा सका
+
+it’s no longer running.
+यह अब नहीं चल रही है।
+
+the host didn’t give a reason.
+होस्ट ने वजह नहीं बताई।
+
+Installing the typing helper
+टाइपिंग सहायक इंस्टॉल हो रहा है
+
+Checking for Olo releases
+Olo के रिलीज़ खोजे जा रहे हैं
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+एजेंट स्क्रीन इंस्टॉल करने से पहले Rex टैब में टाइपिंग सहायक अपडेट करें।
+
+Stop the running screens ({}) before updating.
+अपडेट करने से पहले चल रही स्क्रीन ({}) रोकें।
+
+You set up this forward.
+आपने यह पोर्ट फ़ॉरवर्डिंग सेट की थी।
+
+The olo forward command set this up.
+olo forward कमांड ने यह पोर्ट फ़ॉरवर्डिंग सेट की थी।
+
+Opening a link set up this forward.
+लिंक खोलने पर यह पोर्ट फ़ॉरवर्डिंग सेट हुई थी।
+
+Rex restores it after a restart. Stop removes it.
+Rex दोबारा शुरू होने पर इसे बहाल करता है। “रोकें” इसे हटा देता है।
+
+It ends when its session closes.
+सत्र बंद होने पर यह खत्म हो जाती है।
+
+It ends when you stop it or close Rex.
+इसे रोकने या Rex बंद करने पर यह खत्म हो जाती है।
+
+This port is on this computer. Click Open to view it in your browser.
+यह पोर्ट इसी कंप्यूटर पर है। इसे ब्राउज़र में देखने के लिए “खोलें” पर क्लिक करें।
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+यह पोर्ट {} पर है। इसे यहाँ फ़ॉरवर्ड करने और ब्राउज़र में देखने के लिए “खोलें” पर क्लिक करें।
+
+This forward ends when you stop it or its session closes.
+यह फ़ॉरवर्डिंग आपके रोकने या सत्र बंद होने पर खत्म हो जाती है।
+
+Forward expired
+फ़ॉरवर्डिंग का समय पूरा हुआ
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+स्थानीय ट्रैफ़िक रुक गया है। होस्ट की जाँच करें। Rex पुष्टि नहीं कर सका कि लिसनर बंद हो गया है।
+
+Sync conflict on {}
+{} पर सिंक में टकराव
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex ने टकराव वाली फ़ाइल की एक कॉपी “{}” नाम से सहेजी है।
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex ने “{0}” में टकराव वाली {n} कॉपी सहेजी है।
+other: Rex ने “{0}” में टकराव वाली {n} कॉपियाँ सहेजी हैं।
+
+This forward closes after {n} minutes, even with active connections.
+one: कनेक्शन चालू होने पर भी यह फ़ॉरवर्डिंग {n} मिनट बाद बंद हो जाती है।
+other: कनेक्शन चालू होने पर भी यह फ़ॉरवर्डिंग {n} मिनट बाद बंद हो जाती है।
+
+This forward closes after {n} minutes without connections.
+one: {n} मिनट तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+other: {n} मिनट तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+
+This forward closes after {n} seconds, even with active connections.
+one: कनेक्शन चालू होने पर भी यह फ़ॉरवर्डिंग {n} सेकंड बाद बंद हो जाती है।
+other: कनेक्शन चालू होने पर भी यह फ़ॉरवर्डिंग {n} सेकंड बाद बंद हो जाती है।
+
+This forward closes after {n} seconds without connections.
+one: {n} सेकंड तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+other: {n} सेकंड तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+
+Claim Banked Reset…
+संचित रीसेट इस्तेमाल करें…
+
+Claim Reset
+रीसेट इस्तेमाल करें
+
+Sign In Again with Link…
+लिंक से फिर साइन इन करें…
+
+A .repo file’s address
+.repo फ़ाइल का पता
+
+A Copr project
+Copr प्रोजेक्ट
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+उन कोडेक और ड्राइवर के लिए RPM Fusion जिन्हें Fedora वितरित नहीं कर सकता
+
+Mute notifications
+सूचनाएँ म्यूट करें
+
+Pin in chat list
+चैट सूची में पिन करें
+
+Replace all occurrences
+जहाँ भी मिले वहाँ बदलें
+
+Rule for Control
+नियंत्रण का नियम
+
+Inspect an otalk app or layer without installing it.
+otalk ऐप या लेयर को इंस्टॉल किए बिना जाँचें।
+
+No package
+कोई पैकेज नहीं
+
+Open Package…
+पैकेज खोलें…
+
+Open a package to inspect its source and requested access.
+सोर्स कोड और माँगी गई अनुमतियाँ देखने के लिए पैकेज खोलें।
+
+Save the original package, including its source and assets.
+सोर्स कोड और संसाधनों समेत मूल पैकेज सहेजें।
+
+otalk access
+otalk का ऐक्सेस
+
+Claim one of {}’s banked resets now?
+अभी {} का एक संचित रीसेट इस्तेमाल करें?
+
+Claim one of {}’s banked resets now (expires {})?
+अभी {} का एक संचित रीसेट इस्तेमाल करें (समय सीमा {})?
+
+This refills the quota immediately and uses one banked reset.
+इससे कोटा तुरंत फिर से भर जाता है और एक संचित रीसेट खर्च होता है।
+
+Replace All
+सभी बदलें
+
+Change App
+ऐप बदलें
+
+Change Game
+गेम बदलें
+
+Edit Source…
+स्रोत कोड संपादित करें…
+
+Show Rules…
+नियम दिखाएँ…
+
+Manage Layers…
+परतें प्रबंधित करें…
+
+Ask for a Change…
+बदलाव का अनुरोध करें…
+
+Review Access…
+ऐक्सेस की समीक्षा करें…
+
+otalk Packages
+otalk पैकेज
+
+Open Package
+पैकेज खोलें
+
+Save Package Copy
+पैकेज की कॉपी सहेजें
+
+Check Feature
+फ़ीचर जाँचें
+
+Try Copy
+कॉपी आज़माएँ
+
+Check the package
+पैकेज जाँचें
+
+Reading package…
+पैकेज पढ़ा जा रहा है…
+
+No changes applied.
+कोई बदलाव लागू नहीं हुआ।
+
+Saving copy…
+कॉपी सहेजी जा रही है…
+
+Copy saved.
+कॉपी सहेज ली गई।
+
+Checking the package…
+पैकेज की जाँच हो रही है…
+
+Stopped waiting.
+इंतज़ार बंद किया गया।
+
+Allow for 15 Minutes
+15 मिनट की अनुमति दें
+
+Allow for an Hour
+एक घंटे की अनुमति दें
+
+Allow for 24 Hours
+24 घंटे की अनुमति दें
+
+Deny Access
+पहुँच न दें
+
+Revoke Access
+पहुँच वापस लें
+
+Apply Mapping
+मैपिंग लागू करें
+
+Open Private Preview
+निजी पूर्वावलोकन खोलें
+
+Remove Backup Service
+बैकअप सेवा हटाएँ
+
+Run Command on This Computer
+इस कंप्यूटर पर कमांड चलाएँ
+
+A session on {} wants to run this command.
+होस्ट {} के एक सत्र ने यह कमांड चलाने की अनुमति माँगी है।
+
+Run Command
+कमांड चलाएँ
+
+Or look at the camera.
+या कैमरे की ओर देखें।
+
+You can also use Touch ID or look at the camera.
+आप Touch ID का इस्तेमाल भी कर सकते हैं या कैमरे की ओर देख सकते हैं।
+
+You can also use Touch ID to approve the command.
+कमांड की अनुमति देने के लिए आप Touch ID का इस्तेमाल भी कर सकते हैं।
+
+Enter Key Mode
+कुंजी मोड में जाएँ
+
+Check the list to see which changes took effect.
+सूची में देखें कि कौन से बदलाव लागू हुए।
+
+“{}” has an older typing helper. Click to open “{}”.
+“{}” पर पुराना टाइपिंग सहायक है। “{}” खोलने के लिए क्लिक करें।
+
+Olo’s skill for agents is up to date on “{}”.
+“{}” पर एजेंटों के लिए Olo की स्किल अप-टू-डेट है।
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+“{}” पर एजेंटों के लिए Olo की स्किल का अपडेट है। खाता सेटिंग खोलने के लिए क्लिक करें।
+
+Olo’s typing helper is up to date on “{}”.
+“{}” पर Olo का टाइपिंग सहायक अप-टू-डेट है।
+
+The typing helper on “{}” has an update. Click to open “{}”.
+“{}” पर टाइपिंग सहायक का अपडेट है। “{}” खोलने के लिए क्लिक करें।
+
+{n} members
+one: {n} सदस्य
+other: {n} सदस्य
+
+{n} subscribers
+one: {n} सब्सक्राइबर
+other: {n} सब्सक्राइबर
+
+Add This Computer’s {} Sign-In
+इस कंप्यूटर का {} साइन-इन जोड़ें
+
+Use This Computer’s {} Sign-In
+इस कंप्यूटर का {} साइन-इन इस्तेमाल करें
+
+Add {} Sign-In from {}
+{1} से {0} का साइन-इन जोड़ें
+
+Use {} Sign-In from {}
+{1} से {0} का साइन-इन इस्तेमाल करें
+
+channel
+चैनल
+
+group
+ग्रुप
+
+bot
+बॉट
+
+Listed publisher
+सूची में दिया गया प्रकाशक
+
+Host versions
+होस्ट के संस्करण
+
+App versions
+ऐप के संस्करण
+
+{} through {}
+{} से {} तक
+
+Requires {} version {} or later
+{} का संस्करण {} या इसके बाद का संस्करण चाहिए
+
+Requires layer {}
+लेयर {} चाहिए
+
+Access declared in source
+सोर्स कोड में घोषित अनुमतियाँ
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo घोषित अनुमतियाँ नहीं पढ़ सका। ऐप आज़माने से पहले सोर्स कोड की समीक्षा करें।
+
+Access listed by the publisher
+प्रकाशक की बताई अनुमतियाँ
+
+Review {} at line {}
+पंक्ति {1} में {0} की समीक्षा करें
+
+Package contents
+पैकेज की सामग्री
 
 Installing Olo
 Olo इंस्टॉल हो रहा है
@@ -18639,6 +19007,9 @@ No rows match.
 Only the first {} of {} are shown and searched.
 {1} में से सिर्फ़ पहली {0} पंक्तियाँ दिखाई जाती हैं और खोजी जाती हैं।
 
+Global search
+वैश्विक खोज
+
 Searching…
 खोजा जा रहा है…
 
@@ -20341,6 +20712,10 @@ Stop {}?
 {n} subagents
 one: {n} सब-एजेंट
 other: {n} सब-एजेंट
+
+{n} more commands are waiting.
+one: {n} और कमांड इंतज़ार में है।
+other: {n} और कमांड इंतज़ार में हैं।
 
 {n} commands
 one: {n} कमांड
@@ -28556,6 +28931,15 @@ other: {n} कार्य बाकी
 one: {n} कार्य
 other: {n} कार्य
 
+unknown sender
+अनजान प्रेषक
+
+mentioned
+आपका ज़िक्र हुआ है
+
+muted
+सूचनाएँ म्यूट हैं
+
 {n} unread
 one: {n} अपठित
 other: {n} अपठित
@@ -32405,6 +32789,12 @@ Security Update
 
 All Inboxes
 सभी इनबॉक्स
+
+Unread Messages
+बिना पढ़े संदेश
+
+Broadcast
+चैनल पोस्ट
 
 Unread
 बिना पढ़े
@@ -51150,9 +51540,6 @@ Repeat columns
 Repeat rows
 पंक्तियाँ दोहराएँ
 
-Replace All
-सभी बदलें
-
 Replace Text
 पाठ बदलें
 
@@ -52278,9 +52665,6 @@ Remote Desktop needs a complete sign-in form and session bar.
 Remove comments and use the server’s identifier quotes.
 टिप्पणियाँ हटाएँ और पहचानकर्ताओं के लिए सर्वर के उद्धरण चिह्न इस्तेमाल करें।
 
-Review Access…
-ऐक्सेस की समीक्षा करें…
-
 Select a BLOB or text value.
 BLOB या टेक्स्ट मान चुनें।
 
@@ -52791,15 +53175,6 @@ Allow This Read?
 Allow activity readings?
 गतिविधि के आँकड़े पढ़ने दें?
 
-Allow for 15 Minutes
-15 मिनट की अनुमति दें
-
-Allow for 24 Hours
-24 घंटे की अनुमति दें
-
-Allow for an Hour
-एक घंटे की अनुमति दें
-
 Allow in This Window
 इस विंडो में अनुमति दें
 
@@ -52866,9 +53241,6 @@ Couldn’t save this permission. Olo will ask again.
 Delete {}
 {} मिटाएँ
 
-Deny Access
-पहुँच न दें
-
 Duplicate Page
 पेज की प्रतिलिपि बनाएँ
 
@@ -52932,9 +53304,6 @@ Review canceled. Access is unchanged.
 Revoke
 अनुमति वापस लें
 
-Revoke Access
-पहुँच वापस लें
-
 Revoke Access?
 पहुँच वापस लें?
 
@@ -52980,9 +53349,6 @@ Show notices
 
 Activity (otalk)
 गतिविधि (otalk)
-
-Run Command
-कमांड चलाएँ
 
 Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
 इस विंडो में लाइव गतिविधि दिखाएँ? गतिविधि उन प्रक्रियाओं, खुली फ़ाइलों और एनवायरमेंट वैरिएबल की जाँच कर सकती है जिन्हें आपका खाता पढ़ सकता है।
@@ -53161,9 +53527,6 @@ Revision history
 
 Safe start
 सुरक्षित शुरुआत
-
-Manage Layers…
-परतें प्रबंधित करें…
 
 New access
 नई पहुँच
@@ -53366,26 +53729,8 @@ Preview screen “{}”
 The two windows use sample records.
 दोनों विंडो में नमूना रिकॉर्ड हैं।
 
-Change App
-ऐप बदलें
-
-Change Game
-गेम बदलें
-
 Game
 गेम
-
-Ask for a Change…
-बदलाव का अनुरोध करें…
-
-Edit Source…
-स्रोत कोड संपादित करें…
-
-Show Rules…
-नियम दिखाएँ…
-
-Rule for Control
-नियंत्रण का नियम
 
 Expression is nested too deeply
 व्यंजक में बहुत ज़्यादा स्तर
@@ -53986,9 +54331,6 @@ Passwords couldn’t sync these changes because two items have the same ID.
 Private Preview
 निजी पूर्वावलोकन
 
-Open Private Preview
-निजी पूर्वावलोकन खोलें
-
 Copy fields from {n} records into a private preview of “{}”?
 one: {n} रिकॉर्ड के फ़ील्ड “{}” के निजी पूर्वावलोकन में कॉपी करें?
 other: {n} रिकॉर्ड के फ़ील्ड “{}” के निजी पूर्वावलोकन में कॉपी करें?
@@ -54004,9 +54346,6 @@ Only this draft runs. The isolated window keeps the copy in memory until you clo
 
 Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
 यह मैपिंग “{}” पर लागू करें? इससे ऐप के इस्तेमाल किए जाने वाले रिकॉर्ड बदल जाते हैं। ऐक्सेस की समीक्षा अलग से करें।
-
-Apply Mapping
-मैपिंग लागू करें
 
 OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
 कम ऊँचाई वाली चौड़ी विंडो में “पिछला” और “अगला” सूची के ऊपर रहते हैं। Billing में हर प्रविष्टि उस हफ़्ते में दिखती है जिसमें काम शुरू हुआ था। हर पेज पर 100 प्रविष्टियाँ दिखती हैं। हफ़्ता बदलने के लिए मसौदा साफ़ करें या पूरा करें।

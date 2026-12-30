@@ -38,21 +38,43 @@ pub struct ContentMask<P: Clone + Debug + Default + PartialEq> {
 impl ContentMask<Pixels> {
     /// Scale the content mask's pixel units by the given scaling factor.
     pub fn scale(&self, factor: f32) -> ContentMask<ScaledPixels> {
+        if self == &Self::everything() {
+            return ContentMask::everything();
+        }
         ContentMask { bounds: self.bounds.scale(factor) }
     }
 
     /// Intersect the content mask with the given content mask.
     pub fn intersect(&self, other: &Self) -> Self {
-        let bounds = self.bounds.intersect(&other.bounds);
-        ContentMask { bounds }
+        Self { bounds: intersect_clips(&self.bounds, &other.bounds) }
     }
 }
 
-impl ContentMask<Pixels> {
+/// Two masks in the same layer, before it scrolls. Measure the remaining
+/// lengths from their common origin. Forming the far edges in f32 can
+/// round off a column that should appear when the layer moves.
+pub(crate) fn intersect_clips<U>(a: &Bounds<U>, b: &Bounds<U>) -> Bounds<U>
+where
+    U: Copy + Debug + Default + PartialOrd + From<f32> + Into<f64>,
+{
+    let origin = a.origin.max(&b.origin);
+    let rest = |start: U, length: U, cut: U| {
+        if cut == start { length } else { U::from((length.into() - (cut.into() - start.into())) as f32) }
+    };
+    let remaining = |b: &Bounds<U>| size(rest(b.origin.x, b.size.width, origin.x), rest(b.origin.y, b.size.height, origin.y));
+    Bounds { origin, size: remaining(a).min(&remaining(b)) }
+}
+
+impl<U: Copy + Debug + Default + PartialEq + From<f32>> ContentMask<U> {
     /// No clip at all: what a view's own drawing starts with (what holds
     /// it clips it when the window is put together).
     pub(crate) fn everything() -> Self {
-        ContentMask { bounds: Bounds { origin: point(px(-8_000_000.), px(-8_000_000.)), size: size(px(16_000_000.), px(16_000_000.)) } }
+        // A recording can be anywhere along a scroll. This marker spans
+        // every finite position. Its near edge is finite so adding the
+        // size gives a defined far edge. Never scale or move the marker.
+        let start = U::from(f32::MIN);
+        let length = U::from(f32::INFINITY);
+        ContentMask { bounds: Bounds::new(point(start, start), size(length, length)) }
     }
 }
 
@@ -267,7 +289,10 @@ impl<'a> Painter<'a> {
     /// Paints clipped to `mask` (and to any clip already in force).
     pub fn with_content_mask<R>(&mut self, mask: Option<ContentMask<Pixels>>, f: impl FnOnce(&mut Self) -> R) -> R {
         if let Some(mask) = mask {
-            let mask = mask.intersect(&self.content_mask());
+            let mask = match self.content_mask_stack.last() {
+                Some(parent) => mask.intersect(parent),
+                None => mask,
+            };
             self.content_mask_stack.push(mask);
             let result = f(self);
             self.content_mask_stack.pop();
@@ -576,7 +601,7 @@ impl<'a> Painter<'a> {
         let outline = path.outline.take();
         if let Some(outline) = &outline
             && color.tag == crate::BackgroundTag::Solid
-            && let Some(placed) = crate::outline::place(outline, path.bounds, scale_factor)
+            && let Some(placed) = crate::outline::place(outline, path.bounds.bounds(), scale_factor)
             && let Ok(Some(tile)) = self.gfx.outlines.tile(self.gfx.sprite_atlas.as_ref(), &placed.key)
         {
             self.scene.insert_primitive(MonochromeSprite {
@@ -824,7 +849,7 @@ impl<'a> Painter<'a> {
         let content_mask = self.content_mask().scale(self.scale_factor());
         let mut sprites = Vec::new();
         for (origin, font_id, glyph_id, font_size, color) in glyphs {
-            if let Some((bounds, tile)) = self.glyph_sprite(origin, font_id, glyph_id, font_size) {
+            if let Some((bounds, tile)) = self.glyph_sprite(glyph_at(origin, self.scale_factor()), font_id, glyph_id, font_size) {
                 sprites.push(MonochromeSprite {
                     order: 0,
                     coverage: self.mask_flags(),
@@ -850,82 +875,126 @@ impl<'a> Painter<'a> {
         let device = glyph_at(origin, scale_factor);
         // Its whole device pixel and where within it (in 64ths).
         let base = Point { x: device.x.0.floor(), y: device.y.0.floor() };
-        let phase = (((device.x.0 - base.x) * 64.0).round() as i32, ((device.y.0 - base.y) * 64.0).round() as i32);
-        let key = GlyphRunKey { scale: scale_factor.to_bits(), rendering: self.gfx.text_rendering, display_p3: self.display_p3, stamp, phase };
-        if run.key != Some(key) {
-            let cold = crate::stats::frame_phases().then(std::time::Instant::now);
-            run.key = Some(key);
-            let mut found = Vec::new();
-            glyphs(&mut |at, font_id, glyph_id, font_size, color| found.push((origin + at, font_id, glyph_id, font_size, color)));
-            let mut sprites = Vec::with_capacity(found.len());
-            for (at, font_id, glyph_id, font_size, color) in found {
-                if let Some((bounds, tile)) = self.glyph_sprite(at, font_id, glyph_id, font_size) {
-                    let rel = Bounds { origin: Point { x: ScaledPixels(bounds.origin.x.0 - base.x), y: ScaledPixels(bounds.origin.y.0 - base.y) }, size: bounds.size };
-                    sprites.push(MonochromeSprite { order: 0, coverage: self.mask_flags(), bounds: rel, content_mask: ContentMask::default(), color, tile, transformation: TransformationMatrix::unit() });
-                }
-            }
-            // (Not known when a glyph shows nothing: each is looked at.
-            // Nor when one lies too far from the line's corner to add
-            // exactly, below.)
-            let exact = |g: &MonochromeSprite| [g.bounds.origin.x.0, g.bounds.origin.y.0, g.bounds.size.width.0, g.bounds.size.height.0].into_iter().all(adds_exactly);
-            run.reach = match sprites.iter().any(|g| g.bounds.is_empty() || !exact(g)) {
-                true => Bounds::default(),
-                false => sprites.iter().map(|g| g.bounds).reduce(|a, b| a.union(&b)).unwrap_or_default(),
+        // A float has 24 significant bits. Beyond 18 whole bits it can
+        // round a glyph 63/64 of a pixel along to the next column. That
+        // would change the bearing and carry it back to a nearer line.
+        const LIMIT: f32 = 262_144.;
+        // Only the sprite positions need those fractional bits. A line
+        // origin can still hold a whole-pixel offset to a nearby glyph.
+        let near = adds_exactly(base.x) && adds_exactly(base.y);
+        let rendering = self.gfx.text_rendering;
+        let display_p3 = self.display_p3;
+        let key = |relative| {
+            let position = if relative {
+                GlyphPosition::Phase(((device.x.0 - base.x) * 64.0).round() as i32, ((device.y.0 - base.y) * 64.0).round() as i32)
+            } else {
+                GlyphPosition::Absolute(origin.x.0.to_bits(), origin.y.0.to_bits())
             };
-            // Those of a texture together (a batch is one texture), as a
-            // drawing would sort them: nearly always one.
-            let texture = |g: &MonochromeSprite| crate::scene::texture_key(&g.tile);
-            sprites.sort_by_key(texture);
-            run.parts.clear();
-            for (i, g) in sprites.iter().enumerate() {
-                match run.parts.last_mut() {
-                    Some((t, end)) if *t == texture(g) => *end = i as u32 + 1,
-                    _ => run.parts.push((texture(g), i as u32 + 1)),
+            GlyphRunKey { scale: scale_factor.to_bits(), rendering, display_p3, stamp, position }
+        };
+        if run.key != Some(key(near && matches!(&run.saved, SavedGlyphs::Line(_)))) {
+            let cold = crate::stats::frame_phases().then(std::time::Instant::now);
+            let mut relative = near;
+            let mut groups = Vec::new();
+            let mut anchor = base;
+            let mut sprites = Vec::new();
+            glyphs(&mut |at, font_id, glyph_id, font_size, color| {
+                let ordinary = glyph_at(origin + at, scale_factor);
+                // Switch on the first distant glyph. Earlier sprites
+                // already use the line's base as their group anchor.
+                relative &= ordinary.x.0.abs() < LIMIT && ordinary.y.0.abs() < LIMIT;
+                let position = if relative {
+                    ordinary
+                } else {
+                    // Round before subtracting. A negative offset
+                    // halfway between steps must keep the same row.
+                    let snap = |start: Pixels, offset: Pixels, whole: f32, rounded: ScaledPixels| {
+                        if whole.abs() < LIMIT && rounded.0.abs() < LIMIT {
+                            f64::from(rounded.0)
+                        } else {
+                            let v = (f64::from(start.0) + f64::from(offset.0)) * f64::from(scale_factor);
+                            (v * 64.).round() / 64.
+                        }
+                    };
+                    let (x, y) = (snap(origin.x, at.x, base.x, ordinary.x), snap(origin.y, at.y, base.y, ordinary.y));
+                    let local = |p: Point<f32>| point(ScaledPixels((x - f64::from(p.x)) as f32), ScaledPixels((y - f64::from(p.y)) as f32));
+                    let offset = local(anchor);
+                    if offset.x.0.abs() >= LIMIT || offset.y.0.abs() >= LIMIT {
+                        if !sprites.is_empty() {
+                            groups.push((anchor, GlyphBatch::new(std::mem::take(&mut sprites))));
+                        }
+                        let anchor_at = |v: f64| if v.abs() < f64::from(LIMIT) { 0. } else { v.floor() as f32 };
+                        anchor = point(anchor_at(x), anchor_at(y));
+                        local(anchor)
+                    } else {
+                        offset
+                    }
+                };
+                if let Some((mut bounds, tile)) = self.glyph_sprite(position, font_id, glyph_id, font_size) {
+                    if relative {
+                        bounds.origin = bounds.origin - point(ScaledPixels(base.x), ScaledPixels(base.y));
+                    }
+                    sprites.push(MonochromeSprite { order: 0, coverage: self.mask_flags(), bounds, content_mask: ContentMask::default(), color, tile, transformation: TransformationMatrix::unit() });
                 }
+            });
+            run.key = Some(key(relative));
+            if relative {
+                match &mut run.saved {
+                    SavedGlyphs::Line(line) => line.set(sprites),
+                    saved => *saved = SavedGlyphs::Line(GlyphBatch::new(sprites)),
+                }
+            } else {
+                if !sprites.is_empty() {
+                    groups.push((anchor, GlyphBatch::new(sprites)));
+                }
+                run.saved = SavedGlyphs::Groups(groups);
             }
-            run.sprites = sprites.into();
-            run.found = FOUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if let Some(t) = cold {
                 crate::stats::FRAME_WORK.note(&crate::stats::FRAME_WORK.runs, t);
             }
         }
+        match &run.saved {
+            SavedGlyphs::Line(line) => self.paint_glyph_batch(line, base, true),
+            SavedGlyphs::Groups(groups) => {
+                for (at, group) in groups {
+                    self.paint_glyph_batch(group, *at, false);
+                }
+            }
+        }
+    }
+
+    fn paint_glyph_batch(&mut self, run: &GlyphBatch, base: Point<f32>, relative: bool) {
+        let anchored = !relative && base != Point::default();
+        let scale_factor = self.scale_factor();
         let element_opacity = self.element_opacity();
         let content_mask = self.content_mask().scale(scale_factor);
         let at = |rel: &Bounds<ScaledPixels>| Bounds { origin: Point { x: ScaledPixels(rel.origin.x.0 + base.x), y: ScaledPixels(rel.origin.y.0 + base.y) }, size: rel.size };
-        // All of it within its clip (a line on a screen, nearly always):
-        // whole, shared, what it reaches and its textures as they were
-        // found. What it reaches is taken from the line's corner and
-        // then moved, where its glyphs are each moved and then reach as
-        // far as they do: the same thing while the sums are exact
-        // (`adds_exactly`), and only then is the line put in whole, since
-        // its reach is taken at its word for what its glyphs show (a
-        // frame passes over a line whose reach it doesn't touch; a
-        // drawing compared with the last takes a line that changed by
-        // its reach). A line a glyph of which lies half a billion pixels
-        // from its corner reached 64 pixels where its glyphs reached 72
-        // (Astra's review, 2026-11-22).
+        // Use the full line when its clip and its measured reach agree.
+        // A line half a billion pixels from its corner used to report a
+        // reach of 64 pixels while its glyphs covered 72.
         let reach = at(&run.reach);
-        if self.scene.is_recording() && !run.reach.is_empty() && adds_exactly(base.x) && adds_exactly(base.y) && reach.is_contained_within(&content_mask.bounds) {
+        // Keep a distant line in its own coordinates even under a partial
+        // clip. Cutting it now could move a glyph by a pixel.
+        if self.scene.is_recording() && !run.reach.is_empty() && (anchored || (relative && reach.is_contained_within(&content_mask.bounds))) {
             let c = &content_mask.bounds;
             let made = crate::scene::RunMade {
                 found: run.found,
+                anchored,
                 at: [base.x.to_bits(), base.y.to_bits()],
                 clip: [c.origin.x.0.to_bits(), c.origin.y.0.to_bits(), c.size.width.0.to_bits(), c.size.height.0.to_bits()],
                 opacity: element_opacity.to_bits(),
                 part: 0,
             };
-            self.scene.insert_kept_run(&run.sprites, &run.parts, reach, made);
+            self.scene.insert_kept_run(&run.sprites, &run.parts, if anchored { run.reach } else { reach }, made);
         } else {
             self.scene.insert_sprites(run.sprites.iter().map(|g| MonochromeSprite { bounds: at(&g.bounds), content_mask: content_mask.clone(), color: g.color.opacity(element_opacity), ..g.clone() }));
         }
     }
 
-    /// A glyph at `origin` (its baseline): where its sprite goes, in
-    /// device pixels (whole ones), and its tile (looked up once a frame
-    /// a glyph).
-    fn glyph_sprite(&mut self, origin: Point<Pixels>, font_id: FontId, glyph_id: GlyphId, font_size: Pixels) -> Option<(Bounds<ScaledPixels>, AtlasTile)> {
+    /// Place the sprite at the supplied baseline in device pixels.
+    /// The atlas lookup is shared within a frame.
+    fn glyph_sprite(&mut self, glyph_origin: Point<ScaledPixels>, font_id: FontId, glyph_id: GlyphId, font_size: Pixels) -> Option<(Bounds<ScaledPixels>, AtlasTile)> {
         let scale_factor = self.scale_factor();
-        let glyph_origin = glyph_at(origin, scale_factor);
         let subpixel_variant = subpixel_variant(glyph_origin);
         let key = (font_id.0 as u32, glyph_id.0, font_size.0.to_bits(), subpixel_variant.x, subpixel_variant.y);
         let found = match self.gfx.glyph_memo.get(&key) {
@@ -1221,6 +1290,23 @@ pub fn outline(bounds: impl Into<Bounds<Pixels>>, border_color: impl Into<Hsla>,
 #[derive(Clone, Default)]
 pub struct GlyphRun {
     key: Option<GlyphRunKey>,
+    saved: SavedGlyphs,
+}
+
+#[derive(Clone)]
+enum SavedGlyphs {
+    Line(GlyphBatch),
+    Groups(Vec<(Point<f32>, GlyphBatch)>),
+}
+
+impl Default for SavedGlyphs {
+    fn default() -> Self {
+        Self::Line(GlyphBatch::default())
+    }
+}
+
+#[derive(Clone, Default)]
+struct GlyphBatch {
     /// Each glyph's sprite, from the run's whole device pixel (its tile
     /// and colour; its order, clip and opacity set where it's put),
     /// those of a texture together: shared with the drawings it's in
@@ -1238,6 +1324,38 @@ pub struct GlyphRun {
     found: u64,
 }
 
+impl GlyphBatch {
+    fn new(sprites: Vec<MonochromeSprite>) -> Self {
+        let mut batch = Self::default();
+        batch.set(sprites);
+        batch
+    }
+
+    fn set(&mut self, mut sprites: Vec<MonochromeSprite>) {
+        // (Not known when a glyph shows nothing: each is looked at.
+        // Nor when one lies too far from the line's corner to add
+        // exactly, below.)
+        let exact = |g: &MonochromeSprite| [g.bounds.origin.x.0, g.bounds.origin.y.0, g.bounds.size.width.0, g.bounds.size.height.0].into_iter().all(adds_exactly);
+        self.reach = match sprites.iter().any(|g| g.bounds.is_empty() || !exact(g)) {
+            true => Bounds::default(),
+            false => sprites.iter().map(|g| g.bounds).reduce(|a, b| a.union(&b)).unwrap_or_default(),
+        };
+        // Those of a texture together (a batch is one texture), as a
+        // drawing would sort them: nearly always one.
+        let texture = |g: &MonochromeSprite| crate::scene::texture_key(&g.tile);
+        sprites.sort_by_key(texture);
+        self.parts.clear();
+        for (i, g) in sprites.iter().enumerate() {
+            match self.parts.last_mut() {
+                Some((t, end)) if *t == texture(g) => *end = i as u32 + 1,
+                _ => self.parts.push((texture(g), i as u32 + 1)),
+            }
+        }
+        self.sprites = sprites.into();
+        self.found = FOUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Each finding of a run's glyphs, numbered (never 0).
 static FOUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -1247,7 +1365,13 @@ struct GlyphRunKey {
     rendering: TextRendering,
     display_p3: bool,
     stamp: u64,
-    phase: (i32, i32),
+    position: GlyphPosition,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GlyphPosition {
+    Phase(i32, i32),
+    Absolute(u32, u32),
 }
 
 /// A picture's place in device pixels: its corner floored and its size

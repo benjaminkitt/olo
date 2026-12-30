@@ -552,7 +552,7 @@ impl IntoElement for Timeline {
             // share their edges).
             let snap_x = |t: f64| px((f32::from(x_of(t)) * s).round() / s);
             let text = style::c(p.document_text);
-            let dim = style::disabled_text(&p);
+            let dim = style::secondary_on(&p, p.document_background);
             let grid = style::c(olo_theme::mix(p.document_text, p.document_background, 0.9));
             let midnight_line = style::c(olo_theme::mix(p.document_text, p.document_background, 0.78));
             let night = style::c(olo_theme::mix(p.document_background, [0, 0, 0, 255], if p.is_dark() { 0.28 } else { 0.055 }));
@@ -967,7 +967,7 @@ fn paint_axis(g: &mut Painter, top: Pixels, plots: Bounds<Pixels>, start: f64, e
     let x_of = |t: f64| plots.left() + px(((t - start) / span) as f32 * width);
     let snap_x = |t: f64| px((f32::from(x_of(t)) * s).round() / s);
     let text = style::c(p.document_text);
-    let dim = style::disabled_text(&p);
+    let dim = style::secondary_on(&p, p.document_background);
     let midnight_line = style::c(olo_theme::mix(p.document_text, p.document_background, 0.78));
     let small = style::ui_font(FontWeight::NORMAL);
     let bold = style::ui_font(FontWeight::BOLD);

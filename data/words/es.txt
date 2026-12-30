@@ -3641,6 +3641,21 @@ Cambiando…
 Charging resumes below {}%.
 La carga se reanuda por debajo del {} %.
 
+Loading messages…
+Cargando mensajes…
+
+No messages here yet.
+Aún no hay mensajes aquí.
+
+Chat List
+Lista de chats
+
+Scroll to Newest
+Ir al mensaje más reciente
+
+Cancel Reply
+Cancelar respuesta
+
 Chat
 Chat
 
@@ -9469,6 +9484,359 @@ Instalado, pero su servicio no está en marcha.
 
 Installing
 Instalando
+
+The host needs newer system libraries ({}). Update its operating system.
+El host necesita bibliotecas del sistema más recientes ({}). Actualiza su sistema operativo.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+Faltan bibliotecas en el host ({}). Instálalas como root y haz clic en «{}».
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+El host no tiene un renderizador por software. Instala la biblioteca EGL y los controladores de Mesa como root y haz clic en «{}».
+
+{n} screens are running ({}).
+one: Hay {n} pantalla en ejecución ({}).
+other: Hay {n} pantallas en ejecución ({}).
+
+Preparing Chrome
+Preparando Chrome
+
+Downloading an emoji font
+Descargando una fuente de emojis
+
+Downloading Chrome
+Descargando Chrome
+
+Unpacking Chrome
+Descomprimiendo Chrome
+
+A screen is still running. Stop it below, then try again.
+Una pantalla sigue en ejecución. Detenla abajo y vuelve a intentarlo.
+
+Screens are still running. Stop them below, then try again.
+Hay pantallas en ejecución. Detenlas abajo y vuelve a intentarlo.
+
+Couldn’t stop {}
+No se pudo detener {}
+
+it’s no longer running.
+ya no está en ejecución.
+
+the host didn’t give a reason.
+el host no indicó el motivo.
+
+Installing the typing helper
+Instalando el asistente de escritura
+
+Checking for Olo releases
+Buscando versiones de Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Actualiza el asistente de escritura en la pestaña Rex antes de instalar Pantallas de agentes.
+
+Stop the running screens ({}) before updating.
+Antes de actualizar, detén las pantallas en ejecución ({}).
+
+You set up this forward.
+Has configurado este reenvío.
+
+The olo forward command set this up.
+El comando olo forward configuró este reenvío.
+
+Opening a link set up this forward.
+Este reenvío se configuró al abrir un enlace.
+
+Rex restores it after a restart. Stop removes it.
+Rex lo restaura al reiniciarse. «Detener» lo elimina.
+
+It ends when its session closes.
+Termina cuando se cierra su sesión.
+
+It ends when you stop it or close Rex.
+Termina cuando lo detienes o cierras Rex.
+
+This port is on this computer. Click Open to view it in your browser.
+Este puerto está en este equipo. Haz clic en «Abrir» para verlo en el navegador.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Este puerto está en {}. Haz clic en «Abrir» para reenviarlo aquí y verlo en el navegador.
+
+This forward ends when you stop it or its session closes.
+Este reenvío termina cuando lo detienes o se cierra su sesión.
+
+Forward expired
+El reenvío ha caducado
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+El tráfico local se ha detenido. Comprueba el host. Rex no pudo confirmar que se cerrara el puerto de escucha.
+
+Sync conflict on {}
+Conflicto de sincronización en {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex guardó una copia del archivo en conflicto como «{}».
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex guardó {n} copia en conflicto en «{}».
+other: Rex guardó {n} copias en conflicto en «{}».
+
+This forward closes after {n} minutes, even with active connections.
+one: Este reenvío se cierra al cabo de {n} minuto, incluso con conexiones activas.
+other: Este reenvío se cierra al cabo de {n} minutos, incluso con conexiones activas.
+
+This forward closes after {n} minutes without connections.
+one: Este reenvío se cierra tras {n} minuto sin conexiones.
+other: Este reenvío se cierra tras {n} minutos sin conexiones.
+
+This forward closes after {n} seconds, even with active connections.
+one: Este reenvío se cierra al cabo de {n} segundo, incluso con conexiones activas.
+other: Este reenvío se cierra al cabo de {n} segundos, incluso con conexiones activas.
+
+This forward closes after {n} seconds without connections.
+one: Este reenvío se cierra tras {n} segundo sin conexiones.
+other: Este reenvío se cierra tras {n} segundos sin conexiones.
+
+Claim Banked Reset…
+Usar un reinicio guardado…
+
+Claim Reset
+Usar reinicio
+
+Sign In Again with Link…
+Volver a iniciar sesión con un enlace…
+
+A .repo file’s address
+Dirección de un archivo .repo
+
+A Copr project
+Un proyecto de Copr
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+RPM Fusion para códecs y controladores que Fedora no puede distribuir
+
+Mute notifications
+Silenciar notificaciones
+
+Pin in chat list
+Fijar en la lista de chats
+
+Replace all occurrences
+Reemplazar todas las coincidencias
+
+Rule for Control
+Regla del control
+
+Inspect an otalk app or layer without installing it.
+Inspecciona una aplicación o capa de otalk sin instalarla.
+
+No package
+Sin paquete
+
+Open Package…
+Abrir paquete…
+
+Open a package to inspect its source and requested access.
+Abre un paquete para revisar su código fuente y los permisos que solicita.
+
+Save the original package, including its source and assets.
+Guarda el paquete original, incluido el código fuente y los recursos.
+
+otalk access
+Acceso de otalk
+
+Claim one of {}’s banked resets now?
+¿Usar ahora un reinicio guardado de {}?
+
+Claim one of {}’s banked resets now (expires {})?
+¿Usar ahora un reinicio guardado de {} (caduca a las {})?
+
+This refills the quota immediately and uses one banked reset.
+La cuota se repone de inmediato y se consume un reinicio guardado.
+
+Replace All
+Reemplazar todo
+
+Change App
+Modificar app
+
+Change Game
+Modificar juego
+
+Edit Source…
+Editar código fuente…
+
+Show Rules…
+Mostrar reglas…
+
+Manage Layers…
+Gestionar capas…
+
+Ask for a Change…
+Pedir un cambio…
+
+Review Access…
+Revisar acceso…
+
+otalk Packages
+Paquetes de otalk
+
+Open Package
+Abrir paquete
+
+Save Package Copy
+Guardar copia del paquete
+
+Check Feature
+Comprobar función
+
+Try Copy
+Probar copia
+
+Check the package
+Comprobar el paquete
+
+Reading package…
+Leyendo paquete…
+
+No changes applied.
+No se aplicó ningún cambio.
+
+Saving copy…
+Guardando copia…
+
+Copy saved.
+Copia guardada.
+
+Checking the package…
+Comprobando el paquete…
+
+Stopped waiting.
+Se dejó de esperar.
+
+Allow for 15 Minutes
+Permitir 15 minutos
+
+Allow for an Hour
+Permitir una hora
+
+Allow for 24 Hours
+Permitir 24 horas
+
+Deny Access
+Denegar acceso
+
+Revoke Access
+Revocar acceso
+
+Apply Mapping
+Aplicar mapeo
+
+Open Private Preview
+Abrir vista previa privada
+
+Remove Backup Service
+Eliminar servicio de copias de seguridad
+
+Run Command on This Computer
+Ejecutar comando en este ordenador
+
+A session on {} wants to run this command.
+Una sesión en {} quiere ejecutar este comando.
+
+Run Command
+Ejecutar comando
+
+Or look at the camera.
+O mira a la cámara.
+
+You can also use Touch ID or look at the camera.
+También puedes usar Touch ID o mirar a la cámara.
+
+You can also use Touch ID to approve the command.
+También puedes usar Touch ID para aprobar el comando.
+
+Enter Key Mode
+Entrar en modo de teclas
+
+Check the list to see which changes took effect.
+Consulta la lista para ver qué cambios surtieron efecto.
+
+“{}” has an older typing helper. Click to open “{}”.
+«{}» tiene un asistente de escritura antiguo. Haz clic para abrir «{}».
+
+Olo’s skill for agents is up to date on “{}”.
+La habilidad de Olo para agentes está al día en «{}».
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+Hay una actualización de la habilidad de Olo para agentes en «{}». Haz clic para abrir los ajustes de la cuenta.
+
+Olo’s typing helper is up to date on “{}”.
+El asistente de escritura de Olo está al día en «{}».
+
+The typing helper on “{}” has an update. Click to open “{}”.
+Hay una actualización del asistente de escritura en «{}». Haz clic para abrir «{}».
+
+{n} members
+one: {n} miembro
+other: {n} miembros
+
+{n} subscribers
+one: {n} suscriptor
+other: {n} suscriptores
+
+Add This Computer’s {} Sign-In
+Añadir el inicio de sesión de {} de este equipo
+
+Use This Computer’s {} Sign-In
+Usar el inicio de sesión de {} de este equipo
+
+Add {} Sign-In from {}
+Añadir el inicio de sesión de {} de {}
+
+Use {} Sign-In from {}
+Usar el inicio de sesión de {} de {}
+
+channel
+canal
+
+group
+grupo
+
+bot
+bot
+
+Listed publisher
+Editor indicado
+
+Host versions
+Versiones del host
+
+App versions
+Versiones de la aplicación
+
+{} through {}
+de {} a {}, ambas incluidas
+
+Requires {} version {} or later
+Requiere {} en la versión {} o posterior
+
+Requires layer {}
+Requiere la capa {}
+
+Access declared in source
+Permisos declarados en el código fuente
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo no pudo leer los permisos declarados. Revisa el código fuente antes de probar esta aplicación.
+
+Access listed by the publisher
+Permisos indicados por el editor
+
+Review {} at line {}
+Revisar {} en la línea {}
+
+Package contents
+Contenido del paquete
 
 Installing Olo
 Instalando Olo
@@ -18639,6 +19007,9 @@ Tabla {}, {}
 Only the first {} of {} are shown and searched.
 De {1}, solo se muestran y se buscan las primeras {0}.
 
+Global search
+Búsqueda global
+
 Searching…
 Buscando…
 
@@ -20341,6 +20712,10 @@ Stop {}?
 {n} subagents
 one: {n} subagente
 other: {n} subagentes
+
+{n} more commands are waiting.
+one: Hay {n} comando más en espera.
+other: Hay {n} comandos más en espera.
 
 {n} commands
 one: {n} comando
@@ -28556,6 +28931,15 @@ other: {n} pendientes
 one: {n} tarea
 other: {n} tareas
 
+unknown sender
+remitente desconocido
+
+mentioned
+te mencionaron
+
+muted
+notificaciones silenciadas
+
 {n} unread
 one: {n} sin leer
 other: {n} sin leer
@@ -32405,6 +32789,12 @@ actualización de seguridad
 
 All Inboxes
 Todas las entradas
+
+Unread Messages
+Mensajes sin leer
+
+Broadcast
+Publicación en el canal
 
 Unread
 Sin leer
@@ -51150,9 +51540,6 @@ Repetir columnas
 Repeat rows
 Repetir filas
 
-Replace All
-Reemplazar todo
-
 Replace Text
 Reemplazar texto
 
@@ -52278,9 +52665,6 @@ Escritorio remoto necesita un formulario de inicio de sesión completo y una bar
 Remove comments and use the server’s identifier quotes.
 Quita los comentarios y usa las comillas del servidor para los identificadores.
 
-Review Access…
-Revisar acceso…
-
 Select a BLOB or text value.
 Selecciona un BLOB o un valor de texto.
 
@@ -52791,15 +53175,6 @@ Allow This Read?
 Allow activity readings?
 ¿Permitir la lectura de datos de actividad?
 
-Allow for 15 Minutes
-Permitir 15 minutos
-
-Allow for 24 Hours
-Permitir 24 horas
-
-Allow for an Hour
-Permitir una hora
-
 Allow in This Window
 Permitir en esta ventana
 
@@ -52866,9 +53241,6 @@ No se pudo guardar este permiso. Olo volverá a preguntar.
 Delete {}
 Eliminar {}
 
-Deny Access
-Denegar acceso
-
 Duplicate Page
 Duplicar página
 
@@ -52932,9 +53304,6 @@ Revisión cancelada. El acceso no ha cambiado.
 Revoke
 Revocar
 
-Revoke Access
-Revocar acceso
-
 Revoke Access?
 ¿Revocar el acceso?
 
@@ -52980,9 +53349,6 @@ Mostrar avisos
 
 Activity (otalk)
 Actividad (otalk)
-
-Run Command
-Ejecutar comando
 
 Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
 ¿Mostrar la actividad en tiempo real en esta ventana? Actividad puede consultar los procesos, archivos abiertos y variables de entorno que tu cuenta puede leer.
@@ -53161,9 +53527,6 @@ Historial de revisiones
 
 Safe start
 Inicio seguro
-
-Manage Layers…
-Gestionar capas…
 
 New access
 Nuevos permisos
@@ -53366,26 +53729,8 @@ Pantalla de vista previa “{}”
 The two windows use sample records.
 Ambas ventanas usan registros de ejemplo.
 
-Change App
-Modificar app
-
-Change Game
-Modificar juego
-
 Game
 Juego
-
-Ask for a Change…
-Pedir un cambio…
-
-Edit Source…
-Editar código fuente…
-
-Show Rules…
-Mostrar reglas…
-
-Rule for Control
-Regla del control
 
 Expression is nested too deeply
 Demasiados niveles
@@ -53986,9 +54331,6 @@ Passwords no pudo sincronizar estos cambios porque dos elementos tienen el mismo
 Private Preview
 Vista previa privada
 
-Open Private Preview
-Abrir vista previa privada
-
 Copy fields from {n} records into a private preview of “{}”?
 one: ¿Copiar los campos de {n} registro a una vista previa privada de «{}»?
 other: ¿Copiar los campos de {n} registros a una vista previa privada de «{}»?
@@ -54004,9 +54346,6 @@ Solo se ejecuta este borrador. La ventana aislada mantiene la copia en memoria h
 
 Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
 ¿Aplicar este mapeo a «{}»? Cambia los registros que usa la app. Revisa el acceso por separado.
-
-Apply Mapping
-Aplicar mapeo
 
 OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
 En ventanas anchas y de poca altura, «Anterior» y «Siguiente» se mantienen encima de la lista. Billing agrupa las entradas por la semana en que empiezan, con 100 por página. Para cambiar de semana, borra el borrador o finaliza la factura.

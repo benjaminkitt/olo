@@ -84,6 +84,61 @@ const BLINK_FOR: Duration = Duration::from_secs(10);
 /// How many steps undo keeps.
 const UNDO: usize = 100;
 
+/// The field survives a language change. Keep the literal key even if
+/// its translation is identical to a name supplied by the app.
+#[derive(Default)]
+struct FieldWord {
+    source: SharedString,
+    translated: Cell<Option<(&'static crate::words::Language, &'static str)>>,
+}
+
+impl FieldWord {
+    fn set(&mut self, text: SharedString) -> bool {
+        if self.source == text && self.source.as_static().is_some() == text.as_static().is_some() {
+            return false;
+        }
+        self.source = text;
+        self.translated.set(None);
+        true
+    }
+
+    fn set_hint(&mut self, hint: SharedString) -> bool {
+        if hint.as_static().is_none() {
+            crate::words::unasked(&hint);
+        }
+        self.set(hint)
+    }
+
+    fn translation(&self) -> Option<&'static str> {
+        let key = self.source.as_static()?;
+        if let Some((lang, text)) = self.translated.get()
+            && std::ptr::eq(lang, crate::words::current())
+        {
+            return Some(text);
+        }
+        let (lang, [text]) = crate::words::tr_together([key]);
+        self.translated.set(Some((lang, text)));
+        Some(text)
+    }
+
+    fn shown(&self) -> SharedString {
+        self.translation().map(SharedString::new_static).unwrap_or_else(|| self.source.clone())
+    }
+
+    fn shown_if_set(&self) -> Option<SharedString> {
+        (!self.source.is_empty()).then(|| self.shown())
+    }
+}
+
+impl AsRef<str> for FieldWord {
+    fn as_ref(&self) -> &str {
+        match self.translation() {
+            Some(text) => text,
+            None => self.source.as_str(),
+        }
+    }
+}
+
 pub struct TextField {
     /// It has the keyboard (as its `body` last found).
     focused: Cell<bool>,
@@ -110,7 +165,7 @@ pub struct TextField {
     no_controls: bool,
     color: Option<Hsla>,
     align: Align,
-    name: SharedString,
+    name: FieldWord,
     unlabelled: bool,
     may_shorten: bool,
     path: bool,
@@ -140,8 +195,8 @@ pub struct TextField {
     written: u64,
     cleared: u64,
     /// Shown dim while it's empty ("Password").
-    hint: SharedString,
-    compact_hint: SharedString,
+    hint: FieldWord,
+    compact_hint: FieldWord,
     /// Can't be typed in now (a password while PAM checks the last).
     enabled: bool,
     /// Its text's colours, from its text (a search's filters).
@@ -268,7 +323,7 @@ impl TextField {
             no_controls: false,
             color: None,
             align: Align::Left,
-            name: SharedString::default(),
+            name: FieldWord::default(),
             unlabelled: false,
             may_shorten: false,
             path: false,
@@ -288,8 +343,8 @@ impl TextField {
             written: 0,
             cleared: 0,
             enabled: true,
-            hint: SharedString::default(),
-            compact_hint: SharedString::default(),
+            hint: FieldWord::default(),
+            compact_hint: FieldWord::default(),
             colors: None,
             multiline: false,
             enter_sends: false,
@@ -416,18 +471,18 @@ impl TextField {
 
     /// What it shows, dim, while it's empty.
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = crate::words::of(hint);
+        self.hint.set_hint(hint.into());
         self
     }
 
     /// In a single-line field, show this shorter hint if the full hint
     /// would be cut off. Leave the field blank if neither fits.
     pub fn compact_hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.compact_hint = crate::words::of(hint);
+        self.compact_hint.set_hint(hint.into());
         self
     }
 
-    /// Changes the hint (a composer's "Message" or "Edit message").
+    /// Change the hint and clear any compact alternative.
     pub fn set_hint(&mut self, hint: impl Into<SharedString>, cx: &mut Cx<Self>) {
         self.set_hints(hint, SharedString::default(), cx);
     }
@@ -435,11 +490,9 @@ impl TextField {
     /// Update both hints together. An empty compact hint restores the
     /// normal single hint. The text and selection stay put.
     pub fn set_hints(&mut self, hint: impl Into<SharedString>, compact: impl Into<SharedString>, cx: &mut Cx<Self>) {
-        let hint = crate::words::of(hint);
-        let compact = crate::words::of(compact);
-        if hint != self.hint || compact != self.compact_hint {
-            self.hint = hint;
-            self.compact_hint = compact;
+        let changed = self.hint.set_hint(hint.into());
+        let compact_changed = self.compact_hint.set_hint(compact.into());
+        if changed || compact_changed {
             cx.notify();
         }
     }
@@ -610,15 +663,13 @@ impl TextField {
 
     /// What agents call it.
     pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = crate::words::of_name(name);
+        self.name.set(name.into());
         self
     }
 
     /// Change the name that screen readers and agents use.
     pub fn set_name(&mut self, name: impl Into<SharedString>, cx: &mut Cx<Self>) {
-        let name = crate::words::of_name(name);
-        if self.name != name {
-            self.name = name;
+        if self.name.set(name.into()) {
             cx.notify();
         }
     }
@@ -1202,13 +1253,9 @@ impl TextField {
     /// was cut at its edge mid-word: Olo Agent Armada's Keep It Going
     /// words, 2026-12-08).
     fn hint_rows(&self, width: Pixels) -> usize {
-        if self.hint.is_empty() {
-            return 1;
-        }
-        let run = TextRun { len: self.hint.len(), font: self.face(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
-        olo_interface::thread_text_system()
-            .shape_text(self.hint.clone(), px(self.font_size), &[run], Some(width), None)
-            .map_or(1, |lines| lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum::<usize>().max(1))
+        let Some(hint) = self.hint.shown_if_set() else { return 1 };
+        let run = TextRun { len: hint.len(), font: self.face(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+        olo_interface::thread_text_system().shape_text(hint, px(self.font_size), &[run], Some(width), None).map_or(1, |lines| lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum::<usize>().max(1))
     }
 
     fn content_height(&self) -> Pixels {
@@ -1564,7 +1611,6 @@ impl TextField {
             text
         }
     }
-
 }
 
 impl TextInput for TextField {
@@ -1715,7 +1761,7 @@ impl View for TextField {
             .child(cx.canvas(Self::paint).size_full());
         let secret = self.password || self.secret;
         if !self.unlabelled {
-            root = if secret { root.agent("PasswordInput", self.name.clone()) } else { root.agent("TextInput", self.name.clone()).agent_value(self.text.clone()) }.agent_clickable(true);
+            root = if secret { root.agent("PasswordInput", self.name.shown()) } else { root.agent("TextInput", self.name.shown()).agent_value(self.text.clone()) }.agent_clickable(true);
         }
         if let Some(handle) = self.scroller.clone().filter(|_| self.multiline) {
             root = self.scrolled(root, &handle, cx);
@@ -1879,7 +1925,7 @@ impl TextField {
         let drawn = Bounds { origin: point(left, top), size: size(line.width, height) };
         let selected = field.to_shown(field.selected.start)..field.to_shown(field.selected.end);
         let (caret, caret_on) = (field.to_shown(field.caret()), field.caret_on && field.enabled);
-        let (hint, marked) = (field.hint.clone(), field.marked.clone());
+        let marked = field.marked.clone();
         let tip = over && !focused && !field.password;
         // Wider than the field and not being edited: cut short with "…",
         // as a label is (`style::fit`), and whole in the tip; edited, it
@@ -1901,7 +1947,7 @@ impl TextField {
             shape(g, shown.clone(), &[TextRun { len: shown.len(), ..plain.clone() }])
         });
         if cut.as_ref().is_some_and(|shown| gap.is_none() || shown.width > bounds.size.width) && line.width > bounds.size.width && !field.may_shorten {
-            crate::review::field_cut(g, bounds, &field.name, line.width);
+            crate::review::field_cut(g, bounds, field.name.as_ref(), line.width);
         }
         let painted = cut.as_ref().filter(|_| gap.is_some()).unwrap_or(&line);
         // (A line longer than the field scrolls across it: what the field
@@ -1929,7 +1975,10 @@ impl TextField {
             if cut.is_none() && !bare {
                 crate::review::text(g, drawn, baseline, &text, size_px);
             }
-            if text.is_empty() && !hint.is_empty() && marked.is_none() {
+            if text.is_empty()
+                && marked.is_none()
+                && let Some(hint) = field.hint.shown_if_set()
+            {
                 let ink = field.hint_ink(&palette);
                 // Keep one device pixel between the caret and the hint,
                 // even during the part of the blink when the caret is hidden.
@@ -1942,8 +1991,8 @@ impl TextField {
                 let font = style::ui_font(olo_interface::FontWeight::NORMAL);
                 let room = (bounds.size.width - hint_gap).max(px(0.));
                 let private = field.password || field.secret;
-                if !field.compact_hint.is_empty() {
-                    let shown = [&hint, &field.compact_hint].into_iter().find(|text| style::text_width((*text).clone(), size_px, font.clone()) <= room);
+                if let Some(compact) = field.compact_hint.shown_if_set() {
+                    let shown = [&hint, &compact].into_iter().find(|text| style::text_width((*text).clone(), size_px, font.clone()) <= room);
                     if shown != Some(&hint) && !private {
                         g.note_cut(hint.clone(), bounds);
                     }
@@ -1991,7 +2040,7 @@ impl TextField {
         let focused = field.focused.get();
         let (caret, caret_on) = (field.to_shown(field.caret()), field.caret_on && field.enabled);
         let selected = field.to_shown(field.selected.start)..field.to_shown(field.selected.end);
-        let (hint, marked, scroll) = (field.hint.clone(), field.marked.clone(), field.scroll.get());
+        let (marked, scroll) = (field.marked.clone(), field.scroll.get());
         // Laid out: where the caret is, and the scroll that keeps it in view.
         *field.paragraphs.borrow_mut() = paragraphs.clone();
         field.line_height.set(lh);
@@ -2046,14 +2095,16 @@ impl TextField {
             for (k, p) in paragraphs.iter().enumerate() {
                 let _ = p.paint(point(origin.x, origin.y + tops[k].1), lh, olo_interface::TextAlign::Left, None, g);
             }
-            if text.is_empty() && !hint.is_empty() && marked.is_none() {
+            if text.is_empty()
+                && marked.is_none()
+                && let Some(hint) = field.hint.shown_if_set()
+            {
                 // Drawn as the first row's text is (a shaped line, in its
                 // height), so the first letter typed lands where the hint
                 // was: drawn as a label (its capitals centred) it sat a device
                 // pixel higher at 1.5×, and its line stood out of the field.
                 // Wrapped as its text would be (`hint_rows`).
                 let ink = field.hint_ink(&palette);
-                let hint = SharedString::from(hint.to_string());
                 let run = TextRun { len: hint.len(), font: font.clone(), color: ink, background_color: None, underline: None, strikethrough: None, size: None };
                 let lines: Vec<olo_interface::WrappedLine> = g.text_system().shape_text(hint.clone(), px(size_px), &[run], Some(bounds.size.width), None).map(|l| l.into_vec()).unwrap_or_default();
                 let mut top = origin.y;
@@ -2157,3 +2208,116 @@ impl PathGap {
 
 #[cfg(test)]
 mod input_method_tests;
+
+#[cfg(test)]
+mod language_tests {
+    use super::*;
+    use crate::{lint, search::SearchField};
+
+    struct Form {
+        draft: Child<TextField>,
+        empty: Child<TextField>,
+        search: Child<SearchField>,
+    }
+
+    impl View for Form {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let row = |field| div().w_full().h(px(36.)).child(field);
+            div().size_full().flex().flex_col().child(row(self.draft.element())).child(row(self.empty.element())).child(row(self.search.element()))
+        }
+    }
+
+    #[test]
+    fn a_narrow_field_distinguishes_compact_hint_keys_from_app_text() {
+        const FULL: &str = "Find a command or key…";
+        crate::test_language::in_language("en", || {
+            let _lint = lint::Lint::new();
+            let window = crate::open_window(crate::WindowOptions::new("Commands", 96., 32.), |_| TextField::new().name("Find").hint(FULL).compact_hint("Command"));
+            let painted = |language: &'static str| {
+                window.with(move |cx| {
+                    crate::words::set(language);
+                    cx.refresh();
+                });
+                let ink = lint::drawn(&window, crate::review::drawn_text);
+                assert_eq!(ink.len(), 1, "{ink:?}");
+                ink.into_iter().next().unwrap().label
+            };
+            assert_eq!(painted("de"), "Befehl");
+            assert_eq!(painted("en"), "Command");
+
+            // Both sources change while the English wording stays the same.
+            window.update(|field, cx| field.set_hints(FULL.to_owned(), "Command".to_owned(), cx));
+            assert_eq!(painted("de"), "Command");
+            assert_eq!(painted("en"), "Command");
+            window.update(|field, cx| field.set_hints(FULL, "Command", cx));
+            assert_eq!(painted("de"), "Befehl");
+
+            // Replacing the hint during composition clears the short alternative.
+            let edit = lint::drawn(&window, |cx| {
+                cx.update_main_view(|field: &mut TextField, cx| {
+                    cx.focus();
+                    field.set_marked_text("ä", cx);
+                    field.set_hint(FULL, cx);
+                    let edit = (field.text().to_owned(), field.selection(), field.is_composing());
+                    field.delete_marked_text(cx);
+                    edit
+                })
+                .unwrap()
+            });
+            assert_eq!(edit, ("ä".to_owned(), 2..2, true));
+            assert!(painted("de").starts_with("Befehl "));
+            window.close();
+        });
+    }
+
+    #[test]
+    fn changing_language_updates_field_names_and_hints_without_replacing_the_draft() {
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            let window = crate::open_window(crate::WindowOptions::new("Fields", 320., 128.), |cx| Form {
+                draft: text_field(cx, |f| f.name("Find").with_text("Save café")),
+                empty: text_field(cx, |f| f.name("Message").hint("Replace with").multiline(true).font_size(13.)),
+                search: crate::search::search_field(cx, "Search"),
+            });
+            window.update(|form, cx| form.draft.update(cx, |f, cx| f.set_selection(0..4, cx)));
+            for (language, find, name, hint, search) in
+                [("de", "Suchen", "Nachricht", "Ersetzen durch", "Suchen"), ("en", "Find", "Message", "Replace with", "Search"), ("de", "Suchen", "Message", "Replace with", "Suchen")]
+            {
+                window.with(move |cx| {
+                    crate::words::set(language);
+                    cx.refresh();
+                });
+                let (names, ink, (selection, rows)) = lint::drawn(&window, |cx| {
+                    let fields = crate::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "TextInput").collect::<Vec<_>>();
+                    let state = cx
+                        .update_main_view(|form: &mut Form, cx| {
+                            let width = style::text_width("Replace with", 13., style::ui_font(olo_interface::FontWeight::NORMAL)) + px(1.);
+                            (form.draft.read(cx).selection(), form.empty.read(cx).rows_at(width))
+                        })
+                        .unwrap();
+                    (fields, crate::review::drawn_lines(cx), state)
+                });
+                assert_eq!(names.len(), 3);
+                assert_eq!(names[0].value.as_deref(), Some("Save café"));
+                assert_eq!(selection, 0..4);
+                assert_eq!(rows, if hint == "Ersetzen durch" { 2 } else { 1 }, "wrapped height of {hint}");
+                assert_eq!(names.iter().map(|n| n.name.as_deref().unwrap()).collect::<Vec<_>>(), [find, name, search]);
+                for expected in [hint, search] {
+                    assert!(ink.iter().any(|(text, _, _)| text == expected), "missing {expected} in {ink:?}");
+                }
+                if language == "en" {
+                    // Same visible strings, now supplied as data.
+                    window.update(|form, cx| {
+                        form.empty.update(cx, |f, cx| {
+                            f.set_name("Message".to_owned(), cx);
+                            f.set_hint("Replace with".to_owned(), cx);
+                        })
+                    });
+                }
+            }
+            window.close();
+        });
+    }
+}
