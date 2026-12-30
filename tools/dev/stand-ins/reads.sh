@@ -38,11 +38,12 @@ pasted() {
 	return 1
 }
 
-# The cursor rests on the blank line below the footer. The chooser's last row
-# is footer + 1 lines above it. Only an arrow or a left press moves the mark.
-# Wheel and drag reports are recorded for comparison with the real programs.
+# Arrow keys move the mark. Codex 0.180 and Claude Code 2.1.358
+# leave it in place through a wheel step or drag. In Claude Code
+# a click on No declines on release. No sits just above the footer
+# and the cursor rests on the blank line below the footer.
 question() {
-	local which=$1 rows=$2 footer=$3 mark=$4 column=$5 chosen=1 next height
+	local which=$1 rows=$2 footer=$3 mark=$4 column=$5 chosen=1 next height release= click=${6:-}
 	local press='^\[<0;[0-9]+;([0-9]+)M$'
 	printf 'question:[%s]\n' "$which" >> "$out"
 	asking "$which"
@@ -52,10 +53,19 @@ question() {
 		'true[<'*)
 			echo "$got" >> "$out.mouse"
 			printf 'mouse:[%s]\n' "$got" >> "$out"
-			if [[ $got =~ $press ]]; then
+			if [[ -n $release && $got == "$release" ]]; then
+				printf 'selection:[%d]\nanswer:[click]\n' "$rows" >> "$out"
+				return
+			fi
+			release=
+			if [[ -n $click && $got =~ $press ]]; then
 				height=${LINES:-0}
 				if [[ -t 0 ]]; then read -r height _ < <(stty size); fi
-				next=$((10#${BASH_REMATCH[1]} - height + footer + rows + 1))
+				if [[ $click == press ]]; then
+					next=$((10#${BASH_REMATCH[1]} - height + footer + rows + 1))
+				elif (( 10#${BASH_REMATCH[1]} == height - footer - 1 )); then
+					release=${got%M}m
+				fi
 			fi ;;
 		'true[200~') pasted || return 1; echo 'paste' >> "$out" ;;
 		true | 'true[27u' | 'true[27;'*) echo 'answer:[esc]' >> "$out"; return ;;

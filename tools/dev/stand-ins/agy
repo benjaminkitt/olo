@@ -14,7 +14,7 @@ asking() { pad; printf "● Bash(rm $1.txt) (ctrl+o to expand)\nCommand\n%s\nReq
 idle() { pad; printf '  DONE\n%s\n> Accept-edits mode: file edits auto-approved (shift+tab to cycle)\n%s\n? for shortcuts\n' "$RULE" "$RULE"; }
 full_screen
 working; sleep 3
-ask() { question "$1" 4 2 '>' 1; }
+ask() { question "$1" 4 2 '>' 1 press; }
 ask one
 # (`two`: a second question, of another command, for what is tried at a question beside its answer.)
 if [ "${2:-}" = two ]; then working; sleep 1; ask two; fi
