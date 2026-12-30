@@ -68,6 +68,8 @@ const APP_ID: &str = "olo.screenshot";
 const WIDTH: f32 = 580.0;
 /// The preview's share of the window, beside the form.
 const PREVIEW_W: f32 = 240.0;
+/// The caption can move up by the leading above its text.
+const CAPTION_ROOM: f32 = (m::LABEL_ROW - style::PLAIN_SIZE) / 2.0;
 /// The preview's height over the form, in a window too narrow for the
 /// two side by side: as wide as the window at the picture's shape, so
 /// tall at least and at most.
@@ -410,8 +412,14 @@ fn button_widths() -> [f32; 4] {
 /// apart: room for Save's ring. (Laid out for `WIDTH` whatever its
 /// width, a third of the smallest screen had Save and the form's fields
 /// past the window's edge: QA, 2026-11-28.)
-fn layout(width: f32, aspect: f32, widths: [f32; 4]) -> Layout {
-    let over_h = ((width - 2.0 * m::WINDOW_INSET) / aspect.max(0.1)).clamp(PREVIEW_OVER_LEAST, PREVIEW_OVER_MOST).round();
+fn layout(width: f32, aspect: f32, widths: [f32; 4], scale: f32) -> Layout {
+    // The aspect belongs to the image inside the two lines of the
+    // bevel. Allow a whole pixel for its last row before fitting the
+    // form below it.
+    let border = 4.0 * style::line_pixels(scale);
+    let inner_w = ((width - 2.0 * m::WINDOW_INSET) * scale).round() - border;
+    let outer_h = (inner_w / aspect.max(0.1)).ceil() + border;
+    let over_h = (outer_h / scale).ceil().clamp(PREVIEW_OVER_LEAST, PREVIEW_OVER_MOST);
     layout_over(width, over_h, widths)
 }
 
@@ -454,8 +462,8 @@ fn layout_over(width: f32, over_h: f32, widths: [f32; 4]) -> Layout {
 /// then, its preview at its least. (Laid out narrower whenever the wider
 /// was taller, a height the narrower then fitted showed no bar and 14
 /// points empty at its right: Neon's review, 2026-11-28.)
-fn layout_held(width: f32, height: f32, aspect: f32, widths: [f32; 4]) -> Layout {
-    let l = layout(width, aspect, widths);
+fn layout_held(width: f32, height: f32, aspect: f32, widths: [f32; 4], scale: f32) -> Layout {
+    let l = layout(width, aspect, widths, scale);
     if l.height <= height + 0.5 {
         return l;
     }
@@ -826,12 +834,11 @@ impl Screenshot {
         let k = (iw / w).min(ih / h);
         let (mut pw, mut ph) = ((w * k).round().max(1.0), (h * k).round().max(1.0));
         let top = dev(f32::from(area.top())) + edge;
-        // Its caption a few points under the middle of a row of the form
-        // beside it: the picture a little smaller, so the caption is level
-        // with that row (`body` lines it up with one just below).
+        // Use the space above the caption first. Only shrink the picture
+        // if the caption needs more room to line up with a form row.
         let caption = (top + ph + edge) / scale + m::TIGHT + m::LABEL_ROW / 2.0;
         if l.beside
-            && let Some(r) = l.rows.iter().map(|(t, h)| t + h / 2.0).find(|r| (caption - m::LABEL_ROW / 2.0..caption).contains(r))
+            && let Some(r) = l.rows.iter().map(|(t, h)| t + h / 2.0).find(|r| (caption - m::LABEL_ROW / 2.0..caption - CAPTION_ROOM).contains(r))
         {
             ph = (ph - ((caption - r) * scale).ceil()).max(1.0);
             pw = (w * ph / h).round().max(1.0);
@@ -995,7 +1002,7 @@ impl View for Screenshot {
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
         let held = cx.held_state().held();
         let (aspect, widths) = (self.aspect(), button_widths());
-        let l = if held { layout_held(vw, vh, aspect, widths) } else { layout(unheld_width(vw), aspect, widths) };
+        let l = if held { layout_held(vw, vh, aspect, widths, scale) } else { layout(unheld_width(vw), aspect, widths, scale) };
         let extra = vh - l.height;
         let l = if held { l.pinned(extra) } else { l };
         self.want_preview(scale, &l, cx);
@@ -1015,11 +1022,9 @@ impl View for Screenshot {
             (None, None, Some(s)) => olo_kit::tr!("{} × {} pixels", s.image.width(), s.image.height()),
             (None, None, None) => String::new(),
         };
-        // Almost level with a row of the form, it's lined up with it (a
-        // little further from the picture); else it's on a grid of its
-        // own, level with the form only at some shapes.
+        // Line the caption up with a nearby row of the form.
         let caption_y = f32::from(frame.bottom()) + m::TIGHT + m::LABEL_ROW / 2.0;
-        let caption_y = rows.iter().map(|(top, h)| top + h / 2.0).find(|r| l.beside && (0.0..=m::LABEL_ROW / 2.0).contains(&(r - caption_y))).unwrap_or(caption_y);
+        let caption_y = rows.iter().map(|(top, h)| top + h / 2.0).find(|r| l.beside && (-CAPTION_ROOM..=m::LABEL_ROW / 2.0).contains(&(r - caption_y))).unwrap_or(caption_y);
         let area = l.area;
         let look = style::key((
             self.taken,
@@ -1139,7 +1144,7 @@ fn silent(window: bool, window_id: Option<olo_protocol::WindowId>, to: Option<(&
     });
     match result {
         Ok((path, _)) if to.is_some() => written(&path),
-        Ok((path, id)) => saved(&path, id),
+        Ok((path, id)) => saved(&path, id, None),
         Err(e) => {
             recording::warn(e);
             std::process::ExitCode::FAILURE
@@ -1176,13 +1181,13 @@ fn written(path: &Path) -> std::process::ExitCode {
 /// back here while this holds it (saved.rs), and sent before this ends.
 /// What it says is made first (the file `id` kept as Screenshot's, read
 /// for its size): the clipboard, ready, only sends it.
-fn saved(path: &Path, id: olo_protocol::notifications::FileId) -> std::process::ExitCode {
+fn saved(path: &Path, id: olo_protocol::notifications::FileId, output: Option<String>) -> std::process::ExitCode {
     let said = path.display().to_string();
     recording::tell_out(said);
     if std::env::args_os().any(|a| a == "--for-app") {
         return std::process::ExitCode::SUCCESS;
     }
-    let mut prepared = saved::prepare(path, saved::Identity::Written(id), saved::Kind::Picture, None);
+    let mut prepared = saved::prepare(path, saved::Identity::Written(id), saved::Kind::Picture, None).map(|p| p.on_output(output));
     let mut notes = None;
     let mut tell = || {
         if let Some(p) = prepared.take() {
@@ -1295,7 +1300,7 @@ pub fn run() -> std::process::ExitCode {
     if command == Some("--region") {
         return match region::run(to) {
             Ok(Some((path, _, _))) if to.is_some() => written(&path),
-            Ok(Some((path, id, _))) => saved(&path, id),
+            Ok(Some((path, id, output))) => saved(&path, id, output),
             Ok(None) => std::process::ExitCode::SUCCESS,
             Err(e) => {
                 recording::warn(e);
@@ -1347,7 +1352,7 @@ pub fn run() -> std::process::ExitCode {
             if message.is::<Launch>() {
                 olo_kit::raise(window.as_ref());
             } else if let Ok(first) = message.downcast::<First>() {
-                let mut options = WindowOptions::new("Screenshot", WIDTH, layout(WIDTH, DEFAULT_ASPECT, button_widths()).height).fits_content();
+                let mut options = WindowOptions::new("Screenshot", WIDTH, layout(WIDTH, DEFAULT_ASPECT, button_widths(), 1.0).height).fits_content();
                 options.fixed = true;
                 window = Some(olo_kit::open_window(options, move |cx| Screenshot::new(*first, Screenshot::recording_settings(cx), cx)));
             }
@@ -1372,16 +1377,62 @@ fn sound_parts(sound: &str) -> (bool, bool) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn save_folder_follows_the_choice_when_it_disappears_and_returns() {
-        use olo_kit::lint::{Lint, own_program_with, until_drawn};
+    fn private_window() -> bool {
         let mut scratch = None;
-        if own_program_with(std::thread::current().name().unwrap(), |child| {
+        olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
             let home = scratch.insert(crate::test_dir::new("screenshot-folder.")).path();
             child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", "en");
         })
-        .is_some()
-        {
+        .is_none()
+    }
+
+    #[test]
+    fn the_preview_aligns_with_the_buttons_when_its_caption_meets_a_form_row() {
+        use olo_kit::lint::{Lint, drawn, until_drawn};
+        if !private_window() {
+            return;
+        }
+        let _lint = Lint::new();
+        let mut missed = Vec::new();
+        let mut windows = Vec::new();
+        for width in [WIDTH, 349.0] {
+            // The 2208 × 1600 display's aspect puts the caption just
+            // below Save as. The picture itself can fill the column.
+            let shot = Shot { png: capture::home().join("synthetic.png"), image: Arc::new(image::RgbaImage::new(690, 500)) };
+            let first = First::new(Settings::default(), Ok(shot), None);
+            let mut options = WindowOptions::new("Screenshot", width, 400.0);
+            options.fixed = true;
+            let window = olo_kit::open_window(options, move |cx| Screenshot::new(first, std::sync::mpsc::channel().0, cx));
+            for scale in [2., 1.75, 1.5, 1.25, 1.] {
+                drawn(&window, move |cx| cx.set_headless_scale(scale));
+                until_drawn(&window, "the preview at the new scale", move |view, cx| cx.scale_factor() == scale && view.preview.is_some());
+                let (actual, expected) = drawn(&window, move |cx| {
+                    let pixel = |x: f32| (x * scale).round() as i32;
+                    // Only the preview's bevel starts at the inset. A
+                    // window scrollbar begins at the top of the frame.
+                    let sides =
+                        olo_kit::review::drawn_fills(cx).into_iter().map(|f| f.rect).filter(|r| (m::WINDOW_INSET..m::WINDOW_INSET + 4.).contains(&r.min.y) && r.height() > 100. && r.width() <= 1.1);
+                    let edges = sides.fold((i32::MAX, 0), |(left, right), r| (left.min(pixel(r.min.x)), right.max(pixel(r.max.x))));
+                    let right = if width == WIDTH { m::WINDOW_INSET + PREVIEW_W } else { f32::from(cx.viewport_size().width) - m::WINDOW_INSET };
+                    (edges, (pixel(m::WINDOW_INSET), pixel(right)))
+                });
+                if actual != expected {
+                    missed.push((width, scale, actual, expected));
+                }
+            }
+            // Closing a Screenshot window quits its program.
+            windows.push(window);
+        }
+        for window in windows {
+            window.close();
+        }
+        assert!(missed.is_empty(), "(width, scale, painted edges, column edges) {missed:?}");
+    }
+
+    #[test]
+    fn save_folder_follows_the_choice_when_it_disappears_and_returns() {
+        use olo_kit::lint::{Lint, until_drawn};
+        if !private_window() {
             return;
         }
         let _lint = Lint::new();
@@ -1422,13 +1473,13 @@ mod tests {
     /// without the bar's width.
     #[test]
     fn held_or_scrolled_its_width_is_what_shows() {
-        let l = layout_held(349.0, 565.0, 1.6, ENGLISH);
+        let l = layout_held(349.0, 565.0, 1.6, ENGLISH, 1.0);
         assert_eq!(l.width, 349.0, "no phantom gutter");
         assert!(l.height <= 565.5, "it fits: no scroll bar");
         assert!(f32::from(l.area.size.height) >= PREVIEW_OVER_LEAST);
-        let tall = layout_held(349.0, 760.0, 1.6, ENGLISH);
-        assert_eq!((tall.width, tall.height), (layout(349.0, 1.6, ENGLISH).width, layout(349.0, 1.6, ENGLISH).height), "room to spare: as it is");
-        let short = layout_held(349.0, 300.0, 1.6, ENGLISH);
+        let tall = layout_held(349.0, 760.0, 1.6, ENGLISH, 1.0);
+        assert_eq!((tall.width, tall.height), (layout(349.0, 1.6, ENGLISH, 1.0).width, layout(349.0, 1.6, ENGLISH, 1.0).height), "room to spare: as it is");
+        let short = layout_held(349.0, 300.0, 1.6, ENGLISH, 1.0);
         assert_eq!(short.width, 349.0 - olo_kit::widgets::SCROLL_BAR, "scrolled: beside the bar");
         assert!(short.height > 300.0);
         assert_eq!(unheld_width(WIDTH), WIDTH);
@@ -1468,7 +1519,7 @@ mod tests {
     /// box's top level with the preview's, the buttons on one row.
     #[test]
     fn its_own_width_is_as_it_was() {
-        let l = layout(WIDTH, DEFAULT_ASPECT, ENGLISH);
+        let l = layout(WIDTH, DEFAULT_ASPECT, ENGLISH, 1.0);
         assert!(l.beside && l.button_rows == 1);
         assert_eq!((f32::from(l.area.origin.x), f32::from(l.area.origin.y), f32::from(l.area.size.width), f32::from(l.area.size.height)), (16.0, 16.0, 240.0, 204.0));
         assert_eq!(l.rows[0].0 + (m::MARK_ROW - m::MARK_SIZE) / 2.0, f32::from(l.area.origin.y), "the check box level with the preview");
@@ -1490,7 +1541,7 @@ mod tests {
         let mut one_row = 0;
         for widths in [ENGLISH, LONG] {
             for width in [WIDTH, 590.0, 530.0, 500.0, 478.0] {
-                let l = layout(width, 1.38, widths);
+                let l = layout(width, 1.38, widths, 1.0);
                 if l.button_rows != 1 {
                     continue;
                 }
@@ -1509,7 +1560,7 @@ mod tests {
         let inset = m::WINDOW_INSET;
         for widths in [ENGLISH, LONG] {
             for width in [WIDTH, 530.0, 500.0, 478.0, 420.0, 349.0, 335.0, 317.0, 304.0] {
-                let l = layout(width, 1.38, widths);
+                let l = layout(width, 1.38, widths, 1.0);
                 assert!(l.form_x >= inset && l.form_x + l.form_w <= width - inset + 0.01, "{width}: the form");
                 assert!(l.form_w >= FORM_LEAST.min(width - 2.0 * inset), "{width}: the form's room");
                 assert!(f32::from(l.area.right()) <= width - inset, "{width}: the preview");
@@ -1532,13 +1583,13 @@ mod tests {
                 assert_eq!(l.height, l.last_row + m::CONTROL_HEIGHT + inset);
             }
         }
-        let third = layout(349.0, 1.38, ENGLISH);
+        let third = layout(349.0, 1.38, ENGLISH, 1.0);
         assert!(!third.beside && third.button_rows == 2, "a third: the preview over the form, two rows of buttons");
         assert_eq!(f32::from(third.area.size.width), 317.0, "the preview as wide as the window");
-        assert_eq!(layout(349.0, 1.38, LONG).button_rows, 4, "longer words: one a row");
-        assert!(layout(530.0, 1.38, ENGLISH).beside && layout(530.0, 1.38, ENGLISH).button_rows == 1, "a quarter: as wide");
+        assert_eq!(layout(349.0, 1.38, LONG, 1.0).button_rows, 4, "longer words: one a row");
+        assert!(layout(530.0, 1.38, ENGLISH, 1.0).beside && layout(530.0, 1.38, ENGLISH, 1.0).button_rows == 1, "a quarter: as wide");
         // Held taller (tiling): the buttons at the foot, a window's inset over it.
-        let pinned = layout(349.0, 1.38, ENGLISH).pinned(200.0);
+        let pinned = layout(349.0, 1.38, ENGLISH, 1.0).pinned(200.0);
         assert_eq!(pinned.last_row - third.last_row, 200.0);
         assert_eq!(pinned.height, third.height + 200.0);
     }

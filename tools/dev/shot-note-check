@@ -324,8 +324,11 @@ class Desk:
         return was[0]
 
     def menu_items(self):
-        """The items of a menu of the service's that's up (a card's, opened with a right click), by name."""
-        return [n.get("name") for t in ask_app(self.pid, {"tree": True}) or [] for n in t.get("nodes", []) if n.get("role") == "MenuItem"]
+        """The rows in the popup opened by right-clicking a card."""
+        # The banner layer also lists actions that lack buttons as MenuItems
+        # for agents. Those entries stay in its tree when the popup closes.
+        return [n.get("name") for t in ask_app(self.pid, {"tree": True}) or [] if not t.get("layer")
+                for n in t.get("nodes", []) if n.get("role") == "MenuItem"]
 
     def history_picture(self, name):
         """Read the card and the drop exclusion from the same settled History window."""
@@ -573,7 +576,7 @@ def main():
         ts("click", NAME, *map(str, middle(delete)), "right", check=True)
         items = until("the card's menu", lambda: desk.menu_items(), 5)
         ts("shot", NAME, os.path.join(OUT, "right-click-delete.png"), check=True)
-        if not ("Copy" in items and items[-1] == "Delete"):
+        if not ("Copy" in items and items.count("Show in Tracker") == 1 and items[-1] == "Delete"):
             sys.exit(f"FAILED: a right click on Delete didn't open the card's menu, its actions in it and Delete last: {items}")
         # (Escape: the menu goes, nothing chosen.)
         ts("key", NAME, "1")

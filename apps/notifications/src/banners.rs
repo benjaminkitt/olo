@@ -142,6 +142,8 @@ enum Did {
 pub enum Told {
     /// The model changed (a card came, went, was pinned).
     Changed,
+    /// Move this layer without discarding an unfinished reply.
+    Corner(bool),
     /// A card's menu's command (`note_menu`, or `action:KEY`), for note
     /// `id`.
     Command(u32, String),
@@ -167,6 +169,7 @@ type Whose = (String, Option<String>, Option<String>, Option<[u8; 3]>, bool, Opt
 
 pub struct Banners {
     shared: Shared,
+    output: Option<String>,
     /// Faces measured, by card.
     faces: HashMap<u32, (FaceKey, look::Laid, Row)>,
     /// The surface's height and keyboard last asked for.
@@ -382,10 +385,19 @@ pub fn draggable(look: &NoteLook) -> Option<PathBuf> {
     id.still_at(&path).then_some(path)
 }
 
+pub fn anchor(up: bool) -> (bool, bool, bool, bool) {
+    (up, !up, false, true)
+}
+
+pub fn margin(up: bool) -> (i32, i32, i32, i32) {
+    if up { (GAP as i32, GAP as i32, 0, 0) } else { (0, GAP as i32, GAP as i32, 0) }
+}
+
 impl Banners {
     pub fn new(shared: Shared, _: &mut Cx<Self>) -> Banners {
         Banners {
             shared,
+            output: None,
             faces: HashMap::new(),
             height: 0.0,
             keyboard: false,
@@ -397,6 +409,11 @@ impl Banners {
             press: None,
             dragging: None,
         }
+    }
+
+    pub fn on_output(mut self, output: Option<String>) -> Self {
+        self.output = output;
+        self
     }
 
     /// A press on card `id`'s picture moved far enough: its file dragged
@@ -440,7 +457,7 @@ impl Banners {
         let most = olo_kit::display_height(cx) - 2.0 * SCREEN_EDGE;
         let shared = self.shared.clone();
         let app = shared.lock().unwrap();
-        let cards: Vec<&Card> = app.cards.iter().take(SHOWN).collect();
+        let cards: Vec<&Card> = app.cards.iter().filter(|c| c.output == self.output).take(SHOWN).collect();
         // Each card's face, measured once for what it shows.
         let mut placed: Vec<Placed> = Vec::new();
         let mut seen = Vec::new();
@@ -619,6 +636,10 @@ impl View for Banners {
     fn message(&mut self, told: Told, cx: &mut Cx<Self>) {
         match told {
             Told::Changed => {}
+            Told::Corner(up) => {
+                cx.set_layer_place(anchor(up), 0);
+                cx.set_layer_margin(margin(up));
+            }
             // (One of its actions, chosen from its menu: as its button.)
             Told::Command(id, command) => match command.strip_prefix("action:") {
                 Some(key) => self.did(id, Did::Action(key.to_owned()), cx),
@@ -657,13 +678,16 @@ impl View for Banners {
         // Those coming on screen have their time from now.
         let (hovered, more) = {
             let mut n = self.shared.lock().unwrap();
-            if fits > n.fits {
-                let from = n.fits;
-                n.wake(from..fits);
+            let old = n.fits.get(&self.output).copied().unwrap_or_default();
+            if fits > old {
+                n.wake(&self.output, old..fits);
             }
-            n.fits = fits;
-            self.dragging = n.cards.iter().find_map(|c| c.drag.map(|_| c.note.id));
-            (n.hovered, n.cards.len().saturating_sub(fits))
+            if let Some(count) = n.fits.get_mut(&self.output) {
+                *count = fits;
+            }
+            let cards = n.cards.iter().filter(|c| c.output == self.output);
+            self.dragging = cards.clone().find_map(|c| c.drag.map(|_| c.note.id));
+            (n.hovered, cards.count().saturating_sub(fits))
         };
         // As tall as they are (and a line under them while more wait
         // their turn than fit: they're in the list and on the bell, and
@@ -866,7 +890,11 @@ impl View for Banners {
             .on_hover(cx.listener(|b: &mut Banners, inside: &bool, cx| {
                 if !*inside {
                     b.close_hover = None;
-                    with(&b.shared, |n| n.hover(None));
+                    with(&b.shared, |n| {
+                        if n.cards.iter().any(|c| Some(c.note.id) == n.hovered && c.output == b.output) {
+                            n.hover(None);
+                        }
+                    });
                     if b.picture_lit.take().is_some() {
                         cx.invalidate();
                     }

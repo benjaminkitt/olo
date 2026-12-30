@@ -263,6 +263,9 @@ pub mod hint {
     pub const FIELDS: &str = "x-olo-fields";
     /// A picture (a path) to show large: a screenshot, a photo.
     pub const IMAGE: &str = "x-olo-image";
+    /// The local connector a saved capture came from. Older services
+    /// ignore this hint and show the banner on the main display.
+    pub const OUTPUT: &str = "x-olo-output";
     /// How it is laid out: [`NoteStyle`]'s names.
     pub const STYLE: &str = "x-olo-style";
     /// How big a card it wants in the history: [`CardSize`]'s names.

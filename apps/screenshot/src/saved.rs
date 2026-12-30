@@ -727,6 +727,13 @@ pub fn prepare(path: &Path, identity: Identity, kind: Kind, made: Option<&crate:
 }
 
 impl Prepared {
+    pub fn on_output(mut self, output: Option<String>) -> Self {
+        if let Some(output) = output {
+            self.note = self.note.on_output(output);
+        }
+        self
+    }
+
     /// Sends it. Its actions come back here while this program runs,
     /// each done as it would be once it has gone: by Screenshot started
     /// again for it. Keep what's given for as long as the program runs,
@@ -748,7 +755,7 @@ impl Prepared {
 
 /// [`prepare`] and [`Prepared::send`], at once.
 pub fn tell(path: &Path, identity: Identity, kind: Kind, made: Option<&crate::recording::Made>) -> Option<Notifier> {
-    prepare(path, identity, kind, made).map(Prepared::send)
+    prepare(path, identity, kind, made).map(|p| p.on_output(made.and_then(|m| m.display.clone())).send())
 }
 
 /// Screenshot started again to do `action` to the file saved as

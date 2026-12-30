@@ -81,6 +81,8 @@ pub struct Note {
     pub app_name: String,
     /// The sending app's desktop entry (`org.gnome.Calendar`), when it says.
     pub desktop_entry: Option<String>,
+    /// A saved capture's preferred display. This belongs only to the live banner.
+    pub output: Option<String>,
     /// An icon name or path (ours, the theme's, or a file).
     pub icon: Option<String>,
     pub picture: Option<Picture>,
@@ -1056,6 +1058,14 @@ pub fn note(id: u32, replaces: bool, app_name: String, app_icon: String, summary
         t if t < 0 => Some(DEFAULT_TIMEOUT),
         t => Some(Duration::from_millis(t as u64)),
     };
+    let output = text(hint::OUTPUT).filter(|name| {
+        name.len() <= 255
+            && !name.contains(char::is_control)
+            && reply.is_none()
+            && desktop_entry.as_deref().is_some_and(|e| e.trim_end_matches(".desktop") == "olo-screenshot")
+            && file_id.is_some()
+            && said == Some(file_id)
+    });
     let mut note = Note {
         id,
         sender: None,
@@ -1063,6 +1073,7 @@ pub fn note(id: u32, replaces: bool, app_name: String, app_icon: String, summary
         replaces,
         app_name,
         desktop_entry,
+        output,
         icon,
         picture,
         summary: markup::plain(&markup::parse(&summary)),
@@ -2144,11 +2155,13 @@ mod tests {
         hints.insert(hint::FILE_ID.into(), s(&receipt));
         hints.insert(hint::LENGTH.into(), OwnedValue::from(4u32));
         hints.insert("desktop-entry".into(), s("olo-screenshot"));
+        hints.insert(hint::OUTPUT.into(), s("HEADLESS-2"));
         // (Its Delete called "Open" by whoever sent it: said as what it does.)
         let actions = ["default", "Open", "copy", "Copy", "show", "Show in Tracker", "edit", "Edit", "more", "More", "trap", "Open", "elsewhere", "Copy", "stale", "Stale", "delete", "Open"]
             .map(String::from)
             .to_vec();
         let n = note(9, false, "Screenshot".into(), "".into(), "screenshot 4.png".into(), "".into(), actions, &hints, -1);
+        assert_eq!(n.output.as_deref(), Some("HEADLESS-2"));
         assert_eq!(n.show, saved("open"));
         assert_eq!(n.runs.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["copy", "delete"]);
         assert_eq!(n.runs_for("delete"), Some(&saved("delete")[..]));
@@ -2164,12 +2177,14 @@ mod tests {
         let mut closed = kept.clone();
         closed.live = false;
         let again = closed.to_note(None);
+        assert_eq!(again.output, None, "a restored entry has no live capture display");
         assert_eq!(again.actions.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["copy", "delete"]);
         // Another file given its name between the save and the note: not the file its sender wrote, so not
         // known as it, and none of Screenshot's actions offered on it.
         for stale in ["1-2-3", "broken"] {
             hints.insert(hint::FILE_ID.into(), s(stale));
             let n = note(9, false, "Screenshot".into(), "".into(), "".into(), "".into(), vec!["copy".into(), "Copy".into()], &hints, -1);
+            assert_eq!(n.output, None);
             assert_eq!((n.look.file_id, n.runs.len(), n.show.len()), (None, 0, 0));
             assert_eq!((n.look.image, n.look.image_id, n.look.image_size), (None, None, None), "a replacement picture was shown");
         }
