@@ -36097,6 +36097,66 @@ Discard your written answer?
 Keep Open
 開いたままにする
 
+High video quality
+高
+
+Medium video quality
+中
+
+Low video quality
+低
+
+Quality:
+画質：
+
+MP4 Video
+MP4 動画
+
+Animated GIF
+アニメーション GIF
+
+Full Size
+フルサイズ
+
+Three Quarters
+4分の3
+
+Half Size
+半分
+
+Quarter Size
+4分の1
+
+As Recorded
+録画時と同じ
+
+50 a Second
+毎秒50フレーム
+
+60 a Second
+毎秒60フレーム
+
+30 a Second
+毎秒30フレーム
+
+24 a Second
+毎秒24フレーム
+
+15 a Second
+毎秒15フレーム
+
+10 a Second
+毎秒10フレーム
+
+Frame rate:
+フレーム/秒：
+
+Stop Editing
+編集を終了
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+書き出さずに編集を終了しますか？変更内容は書き出されていません。元のビデオに変更はありません。
+
 Keep Editing
 編集を続ける
 

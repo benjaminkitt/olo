@@ -36501,6 +36501,66 @@ Descartar a resposta escrita?
 Keep Open
 Manter aberta
 
+High video quality
+Alta
+
+Medium video quality
+Média
+
+Low video quality
+Baixa
+
+Quality:
+Qualidade:
+
+MP4 Video
+Vídeo MP4
+
+Animated GIF
+GIF animado
+
+Full Size
+Tamanho completo
+
+Three Quarters
+Três quartos
+
+Half Size
+Metade
+
+Quarter Size
+Um quarto
+
+As Recorded
+Como na gravação
+
+50 a Second
+50 por segundo
+
+60 a Second
+60 por segundo
+
+30 a Second
+30 por segundo
+
+24 a Second
+24 por segundo
+
+15 a Second
+15 por segundo
+
+10 a Second
+10 por segundo
+
+Frame rate:
+Quadros/s:
+
+Stop Editing
+Parar de editar
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+Parar de editar sem exportar? Suas alterações não foram exportadas. O vídeo original continua intacto.
+
 Keep Editing
 Continuar editando
 

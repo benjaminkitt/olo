@@ -36501,6 +36501,66 @@ Supprimer votre réponse écrite ?
 Keep Open
 Garder ouvert
 
+High video quality
+Élevée
+
+Medium video quality
+Moyenne
+
+Low video quality
+Faible
+
+Quality:
+Qualité :
+
+MP4 Video
+Vidéo MP4
+
+Animated GIF
+GIF animé
+
+Full Size
+Pleine taille
+
+Three Quarters
+Trois quarts
+
+Half Size
+Demi-taille
+
+Quarter Size
+Quart de taille
+
+As Recorded
+Comme à l’enregistrement
+
+50 a Second
+50 par seconde
+
+60 a Second
+60 par seconde
+
+30 a Second
+30 par seconde
+
+24 a Second
+24 par seconde
+
+15 a Second
+15 par seconde
+
+10 a Second
+10 par seconde
+
+Frame rate:
+Cadence :
+
+Stop Editing
+Arrêter le montage
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+Arrêter le montage sans exporter ? Vos modifications n’ont pas été exportées. La vidéo d’origine reste intacte.
+
 Keep Editing
 Continuer à modifier
 

@@ -36501,6 +36501,66 @@ Ihre geschriebene Antwort verwerfen?
 Keep Open
 Offen lassen
 
+High video quality
+Hoch
+
+Medium video quality
+Mittel
+
+Low video quality
+Niedrig
+
+Quality:
+Qualität:
+
+MP4 Video
+MP4-Video
+
+Animated GIF
+Animiertes GIF
+
+Full Size
+Volle Größe
+
+Three Quarters
+Drei Viertel
+
+Half Size
+Halbe Größe
+
+Quarter Size
+Viertelgröße
+
+As Recorded
+Wie aufgenommen
+
+50 a Second
+50 pro Sekunde
+
+60 a Second
+60 pro Sekunde
+
+30 a Second
+30 pro Sekunde
+
+24 a Second
+24 pro Sekunde
+
+15 a Second
+15 pro Sekunde
+
+10 a Second
+10 pro Sekunde
+
+Frame rate:
+Bildrate:
+
+Stop Editing
+Bearbeitung beenden
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+Bearbeitung ohne Export beenden? Ihre Änderungen wurden nicht exportiert. Das ursprüngliche Video bleibt unverändert.
+
 Keep Editing
 Weiter bearbeiten
 

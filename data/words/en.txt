@@ -12030,6 +12030,26 @@ Choose an answer to send it now.
 Your answer
 Discard your written answer?
 Keep Open
+High video quality
+Medium video quality
+Low video quality
+Quality:
+MP4 Video
+Animated GIF
+Full Size
+Three Quarters
+Half Size
+Quarter Size
+As Recorded
+50 a Second
+60 a Second
+30 a Second
+24 a Second
+15 a Second
+10 a Second
+Frame rate:
+Stop Editing
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
 Keep Editing
 The question changed. This draft cannot be sent.
 Send Answer

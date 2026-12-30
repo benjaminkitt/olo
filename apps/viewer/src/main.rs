@@ -4715,6 +4715,18 @@ mod key_tests {
         loaded(&window, "video-cut-first.mp4");
         olo_kit::lint::until_drawn(&window, "video duration", |d, cx| matches!(&d.content, Content::Other(p) if p.read(cx).duration().is_some_and(|n| n > 1.0)));
         edit_video(&window);
+        for scale in [2.0, 1.75, 1.5, 1.25, 1.0] {
+            olo_kit::lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+            olo_kit::lint::settle(&window);
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            let row = |label: &str| {
+                let (_, baseline, _) = lines.iter().find(|(s, _, _)| s.contains(label)).unwrap_or_else(|| panic!("Missing {label} in {lines:?}"));
+                (baseline * scale).round() as i32
+            };
+            for label in ["Cut", "Add Mark", "Crop", " kept of ", "Export", "Done"] {
+                assert_eq!(row(label), row("Mute"), "{label} and Mute at {scale}×. {lines:?}");
+            }
+        }
         window.update(|d, cx| {
             d.video_edit.as_mut().expect("video editor").selection = Some((0.3, 0.9));
             d.run("edit-cut", cx);

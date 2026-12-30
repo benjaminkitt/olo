@@ -36501,6 +36501,66 @@ Discard your written answer?
 Keep Open
 खुला रखें
 
+High video quality
+उच्च
+
+Medium video quality
+मध्यम
+
+Low video quality
+निम्न
+
+Quality:
+गुणवत्ता:
+
+MP4 Video
+MP4 वीडियो
+
+Animated GIF
+ऐनिमेटेड GIF
+
+Full Size
+पूरा आकार
+
+Three Quarters
+तीन चौथाई
+
+Half Size
+आधा आकार
+
+Quarter Size
+चौथाई आकार
+
+As Recorded
+रिकॉर्डिंग के अनुसार
+
+50 a Second
+50 प्रति सेकंड
+
+60 a Second
+60 प्रति सेकंड
+
+30 a Second
+30 प्रति सेकंड
+
+24 a Second
+24 प्रति सेकंड
+
+15 a Second
+15 प्रति सेकंड
+
+10 a Second
+10 प्रति सेकंड
+
+Frame rate:
+फ़्रेम दर:
+
+Stop Editing
+संपादन रोकें
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+बिना निर्यात किए संपादन रोकें? आपके बदलाव निर्यात नहीं हुए हैं। मूल वीडियो में कोई बदलाव नहीं हुआ है।
+
 Keep Editing
 लिखना जारी रखें
 

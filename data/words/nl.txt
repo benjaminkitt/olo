@@ -36501,6 +36501,66 @@ Je geschreven antwoord weggooien?
 Keep Open
 Open laten
 
+High video quality
+Hoog
+
+Medium video quality
+Gemiddeld
+
+Low video quality
+Laag
+
+Quality:
+Kwaliteit:
+
+MP4 Video
+MP4-video
+
+Animated GIF
+Geanimeerde GIF
+
+Full Size
+Volledig formaat
+
+Three Quarters
+Driekwart
+
+Half Size
+Half formaat
+
+Quarter Size
+Kwart formaat
+
+As Recorded
+Zoals opgenomen
+
+50 a Second
+50 per seconde
+
+60 a Second
+60 per seconde
+
+30 a Second
+30 per seconde
+
+24 a Second
+24 per seconde
+
+15 a Second
+15 per seconde
+
+10 a Second
+10 per seconde
+
+Frame rate:
+Beelden/s:
+
+Stop Editing
+Stoppen met bewerken
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+Stoppen met bewerken zonder te exporteren? Uw wijzigingen zijn niet geëxporteerd. De oorspronkelijke video is ongewijzigd.
+
 Keep Editing
 Verder bewerken
 

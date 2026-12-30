@@ -36097,6 +36097,66 @@ Discard your written answer?
 Keep Open
 保持開啟
 
+High video quality
+高
+
+Medium video quality
+中
+
+Low video quality
+低
+
+Quality:
+畫質：
+
+MP4 Video
+MP4 影片
+
+Animated GIF
+動態 GIF
+
+Full Size
+完整尺寸
+
+Three Quarters
+四分之三
+
+Half Size
+一半
+
+Quarter Size
+四分之一
+
+As Recorded
+與錄製時相同
+
+50 a Second
+每秒 50 個影格
+
+60 a Second
+每秒 60 個影格
+
+30 a Second
+每秒 30 個影格
+
+24 a Second
+每秒 24 個影格
+
+15 a Second
+每秒 15 個影格
+
+10 a Second
+每秒 10 個影格
+
+Frame rate:
+影格率：
+
+Stop Editing
+停止編輯
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+要停止編輯而不輸出嗎？你的變更尚未輸出。原始影片保持不變。
+
 Keep Editing
 繼續編輯
 
