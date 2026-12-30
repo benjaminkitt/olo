@@ -104,7 +104,7 @@ usage: olo-screen                         open Agent Screens (watch, take contro
                                              the menus of a window's app (default: the focused one)
        olo-screen invoke NAME COMMAND [--window ID]
                                              choose a menu command (as `menus` lists it,
-                                             or by its label)
+                                             or by a label that names one item)
        olo-screen review NAME [--window ID] [--json]
                                              the layout review of Olo apps' windows as drawn
                                              now: errors (blurry, seams), then what almost
@@ -134,8 +134,8 @@ usage: olo-screen                         open Agent Screens (watch, take contro
                                              the fingers lift after, unless --no-end
        olo-screen wheel NAME NOTCHES [H-NOTCHES]
                                              mouse-wheel notches (positive: down/right), one at a time
-       olo-screen key NAME CHORD…         e.g. Cmd+S, Ctrl+Shift+T, Enter, Esc, Tab, Down
-       olo-screen type NAME TEXT          type text (what a US keyboard types)
+       olo-screen key NAME CHORD…         US key names, e.g. Cmd+S, Ctrl+Shift+T, Enter, Esc, Tab, Down
+       olo-screen type NAME TEXT          type text, including characters outside the US layout
        olo-screen type NAME --stdin       type plain text, dropping one final newline
                                            To press Return, add a second newline or run
                                            olo-screen key NAME Return afterward.
@@ -1838,8 +1838,17 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             let entries = menus_of(&w, target.is_some())?.map(|m| m.entries).unwrap_or_default();
             // Its label (or its command but for case), the one item so
             // named: that item, chosen. (Agents write what the menu says.)
-            let named: Vec<&commands::Entry> = entries.iter().filter(|e| e.command != command && (find::plain(&e.label) == find::plain(&command) || find::plain(&e.command) == find::plain(&command))).collect();
+            let plain = find::plain(&command);
+            let named: Vec<&commands::Entry> = entries.iter().filter(|e| e.command != command && (find::plain(&e.label) == plain || find::plain(&e.command) == plain)).collect();
             let exact = entries.iter().find(|e| e.command == command);
+            if exact.is_none() && named.len() > 1 {
+                let choices = named.iter().take(8).map(|e| {
+                    let path = e.path.iter().chain([&e.label]).map(String::as_str).collect::<Vec<_>>().join(" ▸ ");
+                    let state = if e.enabled { "" } else { " (disabled)" };
+                    format!("{path} ({:?}){state}", e.command)
+                }).collect::<Vec<_>>().join("\n");
+                return Err(format!("{} menu items match {command:?}. Use the command from `menus` to choose one.\n{choices}", named.len()));
+            }
             if exact.is_none() && let [e] = named[..]
                 && e.enabled
                 && invoke_in(&w, target.is_some(), &e.command)?
@@ -2004,7 +2013,14 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             let chords = rest.get(1..).filter(|c| !c.is_empty()).ok_or("key needs a chord, such as Cmd+S")?;
             let mut events = Vec::new();
             for c in chords {
-                events.extend(screens::chord(&screens::parse_chord(c)?));
+                let chord = screens::parse_chord(c).map_err(|why| {
+                    if !c.is_ascii() && why.starts_with("unknown key ") {
+                        format!("The screen uses US key names and has no key for {c:?}. For a menu shortcut, use `menus NAME` to find its command and `invoke NAME COMMAND` to choose it.")
+                    } else {
+                        why
+                    }
+                })?;
+                events.extend(screens::chord(&chord));
             }
             let s = screen()?;
             s.input(events)?;
@@ -5087,7 +5103,9 @@ mod tests {
                 assert_eq!(request, json!({"menus":true}));
                 json!({"app_id":"fixture", "entries":[
                     {"path":["File"], "command":"close", "label":"Close Window", "enabled":false},
-                    {"path":["Tab"], "command":"close-tab", "label":"Close", "enabled":true}
+                    {"path":["Tab"], "command":"close-tab", "label":"Close", "enabled":true},
+                    {"path":["Datei"], "command":"open-document", "label":"Öffnen…", "enabled":true},
+                    {"path":["Projekt"], "command":"open-project", "label":"Öffnen…", "enabled":false}
                 ]})
             }
         });
@@ -5096,6 +5114,11 @@ mod tests {
         assert!(answer.is_err());
         cli(&args(&["invoke", name, "Close-Tab", "--quick"])).unwrap().unwrap();
         assert_eq!(received.try_iter().collect::<Vec<_>>(), ["Close-Tab", "close-tab"]);
+        let error = cli(&args(&["invoke", name, "öffnen...", "--quick"])).unwrap().unwrap_err();
+        assert_eq!(received.try_iter().collect::<Vec<_>>(), ["öffnen..."], "a duplicate label selected a command");
+        for choice in ["Datei", "open-document", "Projekt", "open-project"] {
+            assert!(error.contains(choice), "{error}");
+        }
 
         // The app has already acted when the reader closes its pipe. Its
         // action must be in history and the next controller free to start.
@@ -5112,6 +5135,35 @@ mod tests {
         assert!(result.is_err(), "the closed output pipe went unnoticed");
         assert_eq!(received.try_iter().collect::<Vec<_>>(), ["Close-Tab", "close-tab"]);
         assert!(history::read(name).last().is_some_and(|a| a.error.is_none() && a.result.as_ref().is_some_and(|r| r["invoked"] == "close-tab")));
+    }
+
+    #[test]
+    fn a_menu_key_outside_the_screens_layout_leaves_the_whole_sequence_unsent() {
+        if private_cli_test("tests::a_menu_key_outside_the_screens_layout_leaves_the_whole_sequence_unsent") {
+            return;
+        }
+        let name = "keys";
+        let _child = live_cli_fixture(name);
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let (inputs, sent) = std::sync::mpsc::channel();
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| match serde_json::from_str::<Request>(line).unwrap() {
+            Request::ListWindows => json!({"type":"windows","windows":[]}),
+            Request::Synthetic { events } => {
+                inputs.send(events).unwrap();
+                json!({"type":"ok"})
+            }
+            other => panic!("unexpected request {other:?}"),
+        });
+        for chord in ["Cmd+Ö", "Cmd+Ä", "Cmd+Ñ", "Ctrl+Ж"] {
+            let error = cli(&args(&["key", name, "Cmd+A", chord, "--quick"])).unwrap().unwrap_err();
+            assert!(sent.try_recv().is_err(), "part of the sequence reached the screen");
+            assert!(error.contains(chord) && error.contains("US") && error.contains("menus") && error.contains("invoke"), "{error}");
+        }
+        let bad_modifier = cli(&args(&["key", name, "Wrong+Ö", "--quick"])).unwrap().unwrap_err();
+        assert!(bad_modifier.contains("modifier") && bad_modifier.contains("Wrong"), "{bad_modifier}");
+        cli(&args(&["key", name, "Cmd+A", "Page_Down", "--quick"])).unwrap().unwrap();
+        let events = sent.try_recv().unwrap();
+        assert!(matches!(events.as_slice(), [SyntheticEvent::Key { key: 125, pressed: true }, .., SyntheticEvent::Key { key: 109, pressed: false }]));
     }
 
     fn fill_fixture(name: &str, ready: Reply, verify_end: bool) -> CliFixtureServer {

@@ -1209,9 +1209,9 @@ fn remote_sidebar_last_used(host_key: &str, screen: &RexScreen, latest: Option<&
     screen.last_used.max(replay)
 }
 
-fn ordered_remote_screens<'a>(host: &'a RexHost, show_archived: bool, latest: Option<&(ScreenId, u64)>) -> Vec<&'a RexScreen> {
+fn ordered_remote_screens<'a>(host: &'a RexHost, show_archived: bool, revealed: Option<&str>, latest: Option<&(ScreenId, u64)>) -> Vec<&'a RexScreen> {
     let latest = latest.filter(|_| host.state.is_connected());
-    let mut list: Vec<&RexScreen> = host.screens.iter().filter(|s| show_archived || s.state != HostScreenState::Archived).collect();
+    let mut list: Vec<&RexScreen> = host.screens.iter().filter(|s| show_archived || s.state != HostScreenState::Archived || revealed == Some(s.name.as_str())).collect();
     list.sort_by_key(|s| {
         let rank = match s.state {
             HostScreenState::Running => 0u8,
@@ -1723,6 +1723,8 @@ pub struct Viewer {
     anchor: Option<ScreenId>,
     /// The archived screens listed too, in a section of their own.
     show_archived: bool,
+    /// A named archive stays visible until the selection or filter changes.
+    revealed_archive: Option<ScreenId>,
     /// Cached multi-host outline rebuilt only on structural changes (B.11 / #29).
     outline_cache: Option<MultiOutlineCache>,
     /// Replay activity shown in the sidebar for the selected screen.
@@ -1871,6 +1873,7 @@ impl Viewer {
             proxy,
             anchor: None,
             show_archived: !saved.hide_archived,
+            revealed_archive: None,
             outline_cache: None,
             replay_sidebar_used: None,
             shares_everywhere: None,
@@ -1981,6 +1984,22 @@ impl Viewer {
         cx.activate_window();
     }
 
+    fn select_requested(&mut self, id: ScreenId, cx: &mut Cx<Self>) {
+        self.pending_target = None;
+        self.choice.clear_also();
+        self.anchor = Some(id.clone());
+        self.expand_host_of(&id);
+        self.select_named(id, cx);
+    }
+
+    fn select_named(&mut self, id: ScreenId, cx: &mut Cx<Self>) {
+        if !self.show_archived && self.is_id_archived(&id) {
+            self.revealed_archive = Some(id.clone());
+            self.outline_cache = None;
+        }
+        self.select(Some(Selection::Screen(id)), cx);
+    }
+
     /// Attempt to satisfy `self.pending_target` from whichever authoritative
     /// list has arrived (Final pass B.10 / #18, #32):
     /// - Never resolves a local target before `self.local_ready`.
@@ -1996,11 +2015,7 @@ impl Viewer {
                     }
                     match self.resolve_target(spec) {
                         Ok(id) => {
-                            self.pending_target = None;
-                            self.choice.clear_also();
-                            self.anchor = Some(id.clone());
-                            self.expand_host_of(&id);
-                            self.select(Some(Selection::Screen(id)), cx);
+                            self.select_requested(id, cx);
                             self.pane.update(cx, |p, cx| p.set_tab(Tab::Live, cx));
                         }
                         Err(err) => {
@@ -2015,11 +2030,7 @@ impl Viewer {
                 }
                 match self.resolve_target(spec) {
                     Ok(id) => {
-                        self.pending_target = None;
-                        self.choice.clear_also();
-                        self.anchor = Some(id.clone());
-                        self.expand_host_of(&id);
-                        self.select(Some(Selection::Screen(id)), cx);
+                        self.select_requested(id, cx);
                         self.pane.update(cx, |p, cx| p.set_tab(Tab::Live, cx));
                     }
                     Err(err) => {
@@ -2057,7 +2068,7 @@ impl Viewer {
                         ScreenLocation::Host { host_id, .. } => self.find_remote(host_id, &id.name).map_or_else(|| id.clone(), |(h, _)| ScreenId::host(&h.key, &h.label, &id.name)),
                     };
                     self.pending_target = None;
-                    self.select(Some(Selection::Screen(resolved)), cx);
+                    self.select_named(resolved, cx);
                 } else if id.is_local()
                     || (self.rex_connected
                         && !match &id.location {
@@ -2238,6 +2249,10 @@ impl Viewer {
 
     fn select(&mut self, sel: Option<Selection>, cx: &mut Cx<Self>) {
         if self.choice.show(sel) {
+            if self.revealed_archive.is_some() && self.revealed_archive.as_ref() != self.selected_screen() {
+                self.revealed_archive = None;
+                self.outline_cache = None;
+            }
             self.clear_replay_sidebar();
             self.sync_pane(cx);
             cx.invalidate();
@@ -2993,6 +3008,7 @@ impl Viewer {
             "sidebar" => self.side_pane.toggle(),
             "show-archived" => {
                 self.show_archived = !self.show_archived;
+                self.revealed_archive = None;
                 self.outline_cache = None;
                 self.keep_choice_listed(cx);
             }
@@ -3027,8 +3043,9 @@ impl Viewer {
                 }
             }
         }
-        if self.show_archived {
-            groups.push(("Archived", self.rows.iter().filter(|r| !running(&r.name) && r.archived).collect()));
+        let revealed = self.revealed_archive.as_ref().filter(|id| id.is_local()).map(|id| id.name.as_str());
+        if self.show_archived || revealed.is_some() {
+            groups.push(("Archived", self.rows.iter().filter(|r| (self.show_archived || revealed == Some(r.name.as_str())) && !running(&r.name) && r.archived).collect()));
         }
         groups
     }
@@ -3036,7 +3053,8 @@ impl Viewer {
     /// Visible screens of a remote host ordered Running -> Stopped -> Archived,
     /// most recently used first within each tier.
     fn host_visible_screens<'a>(&self, host: &'a RexHost) -> Vec<&'a RexScreen> {
-        ordered_remote_screens(host, self.show_archived, self.replay_sidebar_used.as_ref())
+        let revealed = self.revealed_archive.as_ref().filter(|id| matches!(&id.location, ScreenLocation::Host { host_id, .. } if *host_id == host.key)).map(|id| id.name.as_str());
+        ordered_remote_screens(host, self.show_archived, revealed, self.replay_sidebar_used.as_ref())
     }
 
     /// All screens visible in the current outline (skipping children of folded
@@ -3061,6 +3079,9 @@ impl Viewer {
     /// Fast O(1)-amortized check whether at least one screen is visible in the
     /// outline without sorting or allocating every host's screens (B.11 / #29).
     fn has_any_visible_screen(&self) -> bool {
+        if self.revealed_archive.as_ref().is_some_and(|id| self.is_id_visible(id)) {
+            return true;
+        }
         let multi = self.has_remote_hosts();
         if (!multi || !self.collapsed_hosts.contains(LOCAL_HOST_KEY)) && self.rows.iter().any(|r| self.show_archived || !r.archived || self.screens.iter().any(|s| s.name == r.name)) {
             return true;
@@ -3071,15 +3092,16 @@ impl Viewer {
     /// Whether a single screen `id` is currently visible in the outline.
     fn is_id_visible(&self, id: &ScreenId) -> bool {
         let multi = self.has_remote_hosts();
+        let archived = self.show_archived || self.revealed_archive.as_ref() == Some(id);
         match &id.location {
             ScreenLocation::Local => {
                 if multi && self.collapsed_hosts.contains(LOCAL_HOST_KEY) {
                     return false;
                 }
-                self.rows.iter().any(|r| r.name == id.name && (self.show_archived || !r.archived || self.screens.iter().any(|s| s.name == r.name)))
+                self.rows.iter().any(|r| r.name == id.name && (archived || !r.archived || self.screens.iter().any(|s| s.name == r.name)))
             }
             ScreenLocation::Host { host_id, .. } => {
-                !self.collapsed_hosts.contains(host_id) && self.find_remote(host_id, &id.name).is_some_and(|(_, s)| self.show_archived || s.state != HostScreenState::Archived)
+                !self.collapsed_hosts.contains(host_id) && self.find_remote(host_id, &id.name).is_some_and(|(_, s)| archived || s.state != HostScreenState::Archived)
             }
         }
     }
@@ -3320,6 +3342,10 @@ impl Viewer {
     }
 
     fn keep_choice_listed(&mut self, cx: &mut Cx<Self>) {
+        if self.revealed_archive.as_ref().is_some_and(|id| !self.is_id_archived(id)) {
+            self.revealed_archive = None;
+            self.outline_cache = None;
+        }
         let visible = self.visible_listed_ids();
         let visible_set: HashSet<&ScreenId> = visible.iter().collect();
         self.choice.retain_also(|n| visible_set.contains(n));
@@ -4530,6 +4556,49 @@ mod tests {
     }
 
     #[test]
+    fn watch_reveals_only_the_named_archive_without_changing_the_filter() {
+        let own = crate::test_dir::with_limit("screen-watch-", 107 - "/olo-menus-4294967295.sock".len());
+        if !in_own_program("viewer::tests::watch_reveals_only_the_named_archive_without_changing_the_filter", own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Watch", 1000.0, 680.0), |cx| Viewer::new(Some("qa".into()), cx));
+        let (tell, got) = mpsc::channel();
+        window.update(move |v, cx| {
+            v.show_archived = false;
+            let rows = ["qa", "other", "notes"].map(|name| Row { name: name.into(), title: None, archived: name != "notes", last_used: None, unreadable: false, local_history: None });
+            let seq = begin_list(v);
+            v.told(Box::new(Msg::Refreshed(seq, vec![], rows.into())), cx);
+            let report = |v: &Viewer, cx: &WindowCx| {
+                let saved: Saved = serde_json::from_str(&v.saved(cx)).unwrap();
+                (v.chosen(), v.visible_listed_ids(), saved.hide_archived)
+            };
+            let local = report(v, cx);
+            let mut host = sample_host("h1", "studio", RexHostConn::Connected, true);
+            for name in ["qa", "other"] {
+                host.screens.push(serde_json::from_value(serde_json::json!({"name":name, "state":"archived", "actions":0})).unwrap());
+            }
+            hosts_are(v, cx, vec![host]);
+            v.show(Some("studio:qa".into()), cx);
+            let remote = report(v, cx);
+            v.show(Some("notes".into()), cx);
+            tell.send([local, remote, report(v, cx)]).unwrap();
+        });
+        let notes = ScreenId::local("notes");
+        let seen = got.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap();
+        for (id, (chosen, visible, hidden)) in [ScreenId::local("qa"), ScreenId::host("h1", "studio", "qa"), notes.clone()].into_iter().zip(seen) {
+            assert!(hidden, "watch changed the saved filter");
+            assert_eq!(chosen, [id.clone()]);
+            let mut expected = vec![notes.clone()];
+            if id != notes {
+                expected.push(id);
+            }
+            assert_eq!(visible, expected);
+        }
+        window.close();
+    }
+
+    #[test]
     fn a_stale_archive_menu_cannot_hide_a_replacement_with_empty_history() {
         let own = tempfile::tempdir().unwrap();
         if !in_own_program("viewer::tests::a_stale_archive_menu_cannot_hide_a_replacement_with_empty_history", own.path()) {
@@ -5138,12 +5207,17 @@ mod tests {
             v.select(Some(Selection::Host("h".into())), cx);
             v.pick(ScreenId::local("qa"), false, cx);
             v.rows[0].unreadable = true;
-            let seq = v.list_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            // The drive watcher must not replace the stale list while
+            // Stop is reading the actual history.
+            let seq = begin_list(v);
             v.command("stop", cx);
             let mut rows = v.rows.clone();
             (rows[0].unreadable, rows[0].last_used) = (false, None);
             v.told(Box::new(Msg::Refreshed(seq, v.screens.clone(), rows)), cx);
         });
+        olo_kit::lint::until_drawn(&window, "the Stop history check", |v, _| v.checking_stop.is_none());
+        let stale = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|v: &mut Viewer, _| v.rows.iter().any(|row| row.name == "qa" && !row.unreadable && row.last_used.is_none())).unwrap());
+        assert!(stale, "a fresh sidebar row hid the stale history during Stop");
         let asked = end_stop_messages(&window, |cx| {
             cx.headless_key("enter");
         });
@@ -5425,7 +5499,7 @@ mod tests {
         let mut outline = None;
         assert!(update_replay_sidebar_activity(&[], std::slice::from_ref(&host), &mut display, &mut outline, &c, Some(151)));
         host.screens[1].last_used = Some(149);
-        let initial = ordered_remote_screens(&host, true, display.as_ref());
+        let initial = ordered_remote_screens(&host, true, None, display.as_ref());
         assert_eq!(initial.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["C", "A"]);
         let entries = initial.iter().map(|s| Entry::Screen { label: s.name.clone().into(), value: None, dot: DotKind::Stopped, agent_name: s.name.clone().into() }).collect();
         let targets: Vec<_> = initial.iter().map(|s| SidebarTarget::Screen(ScreenId::host(&host.key, &host.label, &s.name))).collect();
@@ -5436,7 +5510,7 @@ mod tests {
         assert_eq!(display, Some((c.clone(), 151)));
         assert!(outline.is_some());
         let withdrawn = update_replay_sidebar_activity(&[], std::slice::from_ref(&host), &mut display, &mut outline, &c, None);
-        let order = ordered_remote_screens(&host, true, display.as_ref()).into_iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
+        let order = ordered_remote_screens(&host, true, None, display.as_ref()).into_iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
         assert_eq!((withdrawn, display, outline.is_none(), order, host.screens[1].last_used), (true, None, true, vec!["A", "C"], Some(149)));
     }
 
@@ -5503,7 +5577,7 @@ mod tests {
             let hosts = snap.hosts.unwrap();
             // No intervening replay event: History is paused while the two updates coalesce.
             clear_stale_remote_replay_activity(&mut display, &snap.replay_eligible);
-            let order = ordered_remote_screens(&hosts[0], true, display.as_ref()).into_iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
+            let order = ordered_remote_screens(&hosts[0], true, None, display.as_ref()).into_iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
             assert_eq!(hosts[0].screens[1].last_used, Some(149));
             assert!(hosts[0].screens[1].started.is_none());
             if retirement == "unrelated" {
@@ -5546,7 +5620,7 @@ mod tests {
             let c = ScreenId::host(&host.key, &host.label, "C");
             let mut display = None;
             assert_eq!(note_replay_activity(&[], std::slice::from_ref(&host), &mut display, &c, 151), Some(151));
-            let initial = ordered_remote_screens(&host, true, display.as_ref()).into_iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
+            let initial = ordered_remote_screens(&host, true, None, display.as_ref()).into_iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
             assert_eq!(initial, ["C", "A"]);
 
             let mut other = host.clone();
@@ -5573,7 +5647,7 @@ mod tests {
             host.screens[1].state = HostScreenState::Stopped;
             host.state = RexHostConn::Connected;
             clear_stale_remote_replay_activity(&mut display, &eligible_remote_replay_ids(std::slice::from_ref(&host)));
-            let order = ordered_remote_screens(&host, true, display.as_ref()).into_iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
+            let order = ordered_remote_screens(&host, true, None, display.as_ref()).into_iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
             let age = remote_sidebar_last_used(&host.key, &host.screens[1], display.as_ref());
             results.push(cleared && display.is_none() && order == ["A", "C"] && age == Some(149) && host.screens[1].started.is_none());
         }
@@ -5641,7 +5715,7 @@ mod tests {
                     started_by: None,
                 })
                 .collect();
-            let initial = ordered_remote_screens(&host, true, None);
+            let initial = ordered_remote_screens(&host, true, None, None);
             let entries = initial.iter().map(|s| Entry::Screen { label: s.name.clone().into(), value: None, dot, agent_name: s.name.clone().into() }).collect();
             let targets: Vec<_> = initial.iter().map(|s| SidebarTarget::Screen(ScreenId::host(&host.key, &host.label, &s.name))).collect();
             let timestamps = initial.iter().map(|s| if dot == DotKind::Stopped { s.last_used } else { None }).collect();
@@ -5651,9 +5725,9 @@ mod tests {
             let mut display = None;
             let replay = note_replay_activity(&[], std::slice::from_ref(&host), &mut display, &id, 151);
             let patch = replay.map_or(OutlinePatch::Unchanged, |used| cache.patch_remote_last_used(&host.key, "C", used, 151, now));
-            let order: Vec<_> = ordered_remote_screens(&host, true, display.as_ref()).into_iter().map(|s| s.name.as_str()).collect();
+            let order: Vec<_> = ordered_remote_screens(&host, true, None, display.as_ref()).into_iter().map(|s| s.name.as_str()).collect();
             let stale = (id, 151);
-            let stale_order: Vec<_> = ordered_remote_screens(&host, true, Some(&stale)).into_iter().map(|s| s.name.as_str()).collect();
+            let stale_order: Vec<_> = ordered_remote_screens(&host, true, None, Some(&stale)).into_iter().map(|s| s.name.as_str()).collect();
             let b = order.iter().position(|name| *name == "B").unwrap();
             let c = order.iter().position(|name| *name == "C").unwrap();
             let range = &order[b.min(c)..=b.max(c)];
@@ -5681,7 +5755,7 @@ mod tests {
                 screen.actions = actions;
                 let mut cached = Some(cache);
                 let redraw = patch_remote_follow_outline(&mut cached, &key, &name, last_used, 151, now);
-                let pick_order: Vec<_> = ordered_remote_screens(&host, true, None).into_iter().map(|s| s.name.as_str()).collect();
+                let pick_order: Vec<_> = ordered_remote_screens(&host, true, None, None).into_iter().map(|s| s.name.as_str()).collect();
                 let displayed: Vec<_> = cached.as_ref().map_or_else(
                     || pick_order.clone(),
                     |cache| {
