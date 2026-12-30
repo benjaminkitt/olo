@@ -6323,8 +6323,9 @@ pub(crate) fn sound_finding(r: &mut Report, mut parts: Vec<&str>, waiting: Vec<S
 /// (A marker older than the process is another's, left by one that
 /// ended before it could take it away, whose pid this one has again.)
 fn finishing(roots: &Roots, pid: i32) -> bool {
-    let Ok(marked) = std::fs::metadata(roots.temp.runtime.join("olo-upgrade-waits").join(pid.to_string())) else { return false };
-    let marked_ago = marked.modified().ok().and_then(|t| t.elapsed().ok()).map_or(0.0, |d| d.as_secs_f64());
+    let path = roots.temp.runtime.join("olo-upgrade-waits").join(pid.to_string());
+    let Ok(Some(marked)) = olo_kit_base::restore::UpgradeMarker::modified(&path) else { return false };
+    let marked_ago = marked.elapsed().map_or(0.0, |d| d.as_secs_f64());
     age(&roots.fs, pid).is_none_or(|running| marked_ago <= running + 1.0)
 }
 
@@ -8422,6 +8423,11 @@ mod tests {
         w("proc/951/environ", "OLO_POOL_PORT=27891\0");
         assert!(scan(&roots).find("token-pool:no-gateway").is_none());
         std::fs::remove_file(fs.join("proc/951/environ")).unwrap();
+        // A link under the service's PID does not mean an upgrade waits.
+        w("run/user/1000/other", "");
+        link("../other", "run/user/1000/olo-upgrade-waits/951");
+        assert!(scan(&roots).find("token-pool:no-gateway").is_some(), "a linked marker hid the missing gateway");
+        std::fs::remove_file(fs.join("run/user/1000/olo-upgrade-waits/951")).unwrap();
         // A marker older than the process (another's, its pid again)
         // doesn't make it one finishing.
         w("run/user/1000/olo-upgrade-waits/951", "");

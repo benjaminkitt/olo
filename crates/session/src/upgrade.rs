@@ -994,7 +994,8 @@ pub(super) fn leftover(runtime: &Path, pid: i32) -> Option<(u64, String)> {
     let started = start_time(pid)?;
     let env = std::fs::read(process.join("environ")).ok()?;
     let (runtime, display) = display_of(&env, runtime)?;
-    if runtime.join(display).try_exists().ok()? || runtime.join("olo-upgrade-waits").join(pid.to_string()).try_exists().ok()? {
+    let marker = runtime.join("olo-upgrade-waits").join(pid.to_string());
+    if runtime.join(display).try_exists().ok()? || olo_kit_base::restore::UpgradeMarker::modified(&marker).ok()?.is_some() {
         return None;
     }
     Some((started, format!("{name} (pid {pid}): its display {} has gone", display.display())))
@@ -1722,6 +1723,38 @@ mod tests {
         }
         assert_eq!(byte, *b"R");
         child
+    }
+
+    #[test]
+    fn only_a_regular_waiting_marker_keeps_a_program_with_no_display() {
+        use std::{fs, os::unix::fs::symlink};
+        let scratch = crate::test_dir::new("olo-leftover-marker-");
+        let run = scratch.path();
+        let program = run.join("olo-test");
+        fs::copy("/usr/bin/bash", &program).unwrap();
+        let mut child = running(&program, "", run, Some("wayland-gone"));
+        let pid = child.id() as i32;
+        let dir = run.join("olo-upgrade-waits");
+        let marker = dir.join(pid.to_string());
+        let other = run.join("other");
+        fs::create_dir(&other).unwrap();
+        let file = other.join(pid.to_string());
+        fs::write(&file, "").unwrap();
+        symlink(&other, &dir).unwrap();
+        let folder_link = leftover(run, pid).is_some();
+        fs::remove_file(&dir).unwrap();
+        fs::create_dir(&dir).unwrap();
+        symlink(&file, &marker).unwrap();
+        let pid_link = leftover(run, pid).is_some();
+        fs::remove_file(&marker).unwrap();
+        fs::create_dir(&marker).unwrap();
+        let pid_folder = leftover(run, pid).is_some();
+        fs::remove_dir(&marker).unwrap();
+        fs::write(&marker, "").unwrap();
+        let waiting = leftover(run, pid).is_none();
+        assert!(child.wait().unwrap().success());
+        assert!(folder_link && pid_link && pid_folder, "a link or a directory was treated as an upgrade wait");
+        assert!(waiting, "an older program's marker was ignored");
     }
 
     #[test]

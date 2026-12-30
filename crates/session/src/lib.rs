@@ -1643,7 +1643,9 @@ impl Session {
         // new version (olo_kit_base::restore::mark_waiting: Token Manager
         // streaming an answer) is left to it.
         stale.retain(|(pid, name)| {
-            let waits = runtime_dir().join("olo-upgrade-waits").join(pid.to_string()).exists();
+            let path = runtime_dir().join("olo-upgrade-waits").join(pid.to_string());
+            // Leave the program running if we cannot check its marker.
+            let waits = !matches!(olo_kit_base::restore::UpgradeMarker::modified(&path), Ok(None));
             if waits && stage == 1 {
                 log(format!("{name} (pid {pid}) is still the old version; left to finish what it has under way"));
             }
