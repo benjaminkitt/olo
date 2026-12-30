@@ -3338,8 +3338,8 @@ impl View for Doc {
                         // would take the picture's place. Put them beside it.
                         let fixed = olo_kit::menu::BAR_HEIGHT + olo_preview::kit::UNDER_VIDEO + video_edit::TIMELINE_H + 2.0 * video_edit::BAR_H;
                         if !show && cx.viewport_size().height < px(fixed) {
-                            let panel = div().flex_1().min_w_0().flex().flex_col().bg(style::c(p.panel_background)).child(timeline).child(bar);
-                            area.flex().child(video).child(panel)
+                            let panel = div().flex_1().min_w_0().flex().flex_col().child(timeline).child(bar);
+                            area.flex().gap(px(m::SPACING)).bg(style::c(p.panel_background)).child(video).child(panel)
                         } else {
                             area.flex().flex_col().child(video).child(timeline).child(bar)
                         }
@@ -5320,6 +5320,47 @@ mod key_tests {
         window.update(|d, cx| d.run("save", cx));
         olo_kit::lint::until_drawn(&window, "saved the cropped picture", |d, cx| !d.dirty(cx) && !d.writes_pending());
         assert_eq!(image::image_dimensions(&path).unwrap(), (160, 100));
+        window.close();
+    }
+
+    #[test]
+    fn dragging_a_crop_keeps_the_video_paused_and_the_play_button_usable() {
+        use olo_kit::lint;
+        let _lint = lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-crop-play-");
+        let path = dir.path().join("Trip.mp4");
+        video_fixture(&path);
+        let window = open(path, false);
+        loaded(&window, "Trip.mp4");
+        edit_video(&window);
+        // Opening the editor asks for a taller window. Tile that window
+        // before choosing a crop on the picture at its new size.
+        lint::settle(&window);
+        window.update(|_, cx| cx.resize_window(size(px(1270.), px(236.))));
+        lint::settle(&window);
+        lint::until_drawn(&window, "a picture in the horizontal third", |_, cx| {
+            cx.viewport_size() == size(px(1270.), px(236.)) && olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Image" && n.width > 0. && n.height > 0.)
+        });
+        window.update(|d, cx| {
+            d.run("speed-0.25", cx);
+            d.run("edit-crop", cx);
+        });
+        lint::settle(&window);
+        let offers = |action| lint::nodes(&window).iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr(action)));
+        assert!(offers("Play"));
+        let frame = lint::nodes(&window).into_iter().find(|n| n.role == "Image").unwrap();
+        let at = |f: f32| point(px(frame.x + frame.width * f), px(frame.y + frame.height * f));
+        let (start, end) = (at(0.25), at(0.75));
+        ask(&window, Box::new(move |cx| cx.headless_button(start, MouseButton::Left, true)));
+        ask(&window, Box::new(move |cx| cx.headless_move(end, Some(MouseButton::Left), Default::default())));
+        ask(&window, Box::new(move |cx| cx.headless_button(end, MouseButton::Left, false)));
+        lint::settle(&window);
+        let has_crop = || lint::nodes(&window).iter().any(|n| n.name.as_deref() == Some("32 × 32"));
+        assert!(has_crop(), "No 32 × 32 crop on {frame:?}. Controls after the drag: {:?}", lint::nodes(&window));
+        assert!(offers("Play"), "choosing the crop started the video");
+        click_on(&window, "Button", olo_kit::words::tr("Play"));
+        lint::settle(&window);
+        assert!(offers("Pause") && has_crop());
         window.close();
     }
 

@@ -1035,7 +1035,7 @@ impl PreviewView {
     }
 
     /// Where the video's picture was last drawn (window points), the
-    /// place it's in, and its frame's size (pixels).
+    /// visible area above the playback controls, and its frame size in pixels.
     pub fn video_picture(&self) -> Option<(Bounds<Pixels>, Bounds<Pixels>, (u32, u32))> {
         self.video_placed.get()
     }
@@ -3052,6 +3052,7 @@ impl PreviewView {
             let full = self.fullscreen;
             let info_h = if full { 0.0 } else { VIDEO_INFO + if self.video.is_some() { TRANSPORT } else { 0.0 } };
             let area = Bounds::from_corners(r.origin, point(r.right(), r.bottom() - px(info_h)));
+            let strip = (full && self.video.is_some() && self.controls_showing()).then(|| Bounds::from_corners(point(r.left(), r.bottom() - px(TRANSPORT + 2.0 * m::SPACING)), r.bottom_right()));
             g.paint_quad(olo_kit::fill(area, olo_kit::black()));
             // The frame showing: as decoded (the GPU makes RGB of it), or
             // a picture; its size in pixels either way.
@@ -3080,7 +3081,10 @@ impl PreviewView {
                         VideoZoom::Fill => kw.max(kh),
                     };
                     let ib = style::snap(g, Bounds::centered_at(area.center(), size(px(iw * k), px(ih * k))));
-                    self.video_placed.set(Some((ib, area, (pw, ph))));
+                    // A crop drag belongs to the picture. Leave the controls
+                    // over it available for playback.
+                    let visible = strip.map_or(area, |b| Bounds::from_corners(area.origin, b.top_right()));
+                    self.video_placed.set(Some((ib, visible, (pw, ph))));
                     // (Filling, what overflows its place is cut off.)
                     g.with_content_mask(Some(olo_kit::ContentMask { bounds: area }), |g| match shown {
                         Shown::Yuv(f) => g.paint_yuv(ib, f),
@@ -3099,10 +3103,7 @@ impl PreviewView {
                 }
             }
             if full {
-                if let Some(t) = &self.video
-                    && self.controls_showing()
-                {
-                    let strip = Bounds::from_corners(point(r.left(), r.bottom() - px(TRANSPORT + 2.0 * m::SPACING)), r.bottom_right());
+                if let (Some(t), Some(strip)) = (&self.video, strip) {
                     let p = theme::palette();
                     g.paint_quad(olo_kit::fill(strip, style::c(p.panel_background).opacity(0.92)));
                     placed = paint_transport(g, r.left() + px(m::WINDOW_INSET), r.right() - px(m::WINDOW_INSET), strip.center().y, t, md.duration, false, self.trim, &md.chapters);

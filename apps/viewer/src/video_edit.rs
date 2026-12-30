@@ -1482,13 +1482,15 @@ impl Doc {
                     .items_center()
                     .child(CheckBox::new("Mute", mute).height(SMALL_BUTTON_HEIGHT).enabled(!busy).on_toggle(cx.listener(|d: &mut Doc, _: &bool, cx| d.video_edit_command("edit-mute", cx)))),
             );
-        let mut actions = div().flex().flex_grow().flex_shrink_0().items_center().gap(px(m::SPACING)).child(message);
+        let mut actions = div().flex().flex_none().items_center().gap(px(m::WINDOW_INSET));
         if shown_export {
             actions = actions.child(button("Show in Tracker").on_click(cmd("edit-show")));
         }
         actions =
             if busy { actions.child(button("Cancel").on_click(cmd("edit-export-cancel"))) } else { actions.child(button("Export…").enabled(!e.now.keep().is_empty()).on_click(cmd("edit-export"))) };
-        row.child(actions.child(button("Done").default(true).on_click(cmd("edit-done")))).into_any_element()
+        let actions = actions.child(button("Done").default(true).on_click(cmd("edit-done")));
+        let result = div().flex().flex_grow().flex_shrink_0().items_center().gap(px(m::LABEL_GAP)).child(message).child(actions);
+        row.child(result).into_any_element()
     }
 
     /// While cropping: the frame over the video's picture; else, a crop
@@ -1513,12 +1515,14 @@ impl Doc {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |d: &mut Doc, ev: &MouseDownEvent, cx| {
-                                if let Some(e) = d.video_edit.as_mut()
+                                if view.contains(&ev.position)
+                                    && let Some(e) = d.video_edit.as_mut()
                                     && let Some(f) = e.cropping.as_mut()
                                 {
                                     f.press(ev.position, shown, full);
                                     e.crop_press = Some(false);
                                     cx.invalidate();
+                                    cx.stop_propagation();
                                 }
                             }),
                         )
@@ -1539,7 +1543,7 @@ impl Doc {
                             MouseButton::Left,
                             cx.listener(|d: &mut Doc, _: &MouseUpEvent, cx| {
                                 let Some(e) = d.video_edit.as_mut() else { return };
-                                let moved = e.crop_press.take().unwrap_or(false);
+                                let Some(moved) = e.crop_press.take() else { return };
                                 if let Some(f) = e.cropping.as_mut() {
                                     f.release(moved);
                                 }
