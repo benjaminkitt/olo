@@ -3550,12 +3550,15 @@ fn files_alone(files: Vec<Delivery>, shown: &Shown) -> ActivityPage {
 /// item with the number it came with, whichever page brought it.
 fn counted_in<'a>(items: impl IntoIterator<Item = &'a ActivityItem>) -> Vec<PinCounted> {
     let mut all: Vec<PinCounted> = Vec::new();
+    // Keep the order the pins first appeared in, even across pages.
+    let mut index = std::collections::HashMap::new();
     for item in items {
         let (ActivityTarget::Pin { name }, Some(to)) = (&item.target, item.counted_to) else { continue };
-        match all.iter_mut().find(|c| &c.name == name) {
-            Some(c) => c.to = c.to.max(to),
-            None => all.push(PinCounted { name: name.clone(), to }),
-        }
+        let at = *index.entry(name.as_str()).or_insert_with(|| {
+            all.push(PinCounted { name: name.clone(), to });
+            all.len() - 1
+        });
+        all[at].to = all[at].to.max(to);
     }
     all
 }
@@ -5109,9 +5112,11 @@ pub(crate) mod tests {
         let asked = serve(&sock, move |request| {
             Ok(match request {
                 Request::ActivityList { before_seq: None, .. } => {
-                    ResponseData::Activity(ActivityPage { total: 2, unseen: 2, more: true, items: vec![row(10, "build", 3)], marked: true, ..ActivityPage::default() })
+                    ResponseData::Activity(ActivityPage { total: 4, unseen: 4, more: true, items: vec![row(10, "print", 3), row(9, "build", 9)], marked: true, ..ActivityPage::default() })
                 }
-                Request::ActivityList { .. } => ResponseData::Activity(ActivityPage { total: 2, unseen: 2, items: vec![row(5, "print", 9)], marked: true, ..ActivityPage::default() }),
+                Request::ActivityList { .. } => {
+                    ResponseData::Activity(ActivityPage { total: 4, unseen: 4, items: vec![row(5, "build", 4), row(2, "print", 7)], marked: true, ..ActivityPage::default() })
+                }
                 _ => ResponseData::Ok,
             })
         });
@@ -5129,7 +5134,7 @@ pub(crate) mod tests {
             (app.connecting, app.conn, app.status) = (false, Some(conn), Some(status));
             (app.active_tree, app.activity.tree_id, app.tab) = (Some("t".into()), Some("t".into()), MainTab::Board);
         });
-        for (past, listed) in [(false, 1), (true, 2)] {
+        for (past, listed) in [(false, 2), (true, 4)] {
             ask(&window, move |app, cx| app.activity_ask(past, cx));
             let until = std::time::Instant::now() + WAIT;
             while ask(&window, |app, _| app.activity.items.len()) != listed {
@@ -5148,12 +5153,13 @@ pub(crate) mod tests {
         };
         let seen = marked();
         ask(&window, |app, cx| {
-            app.activity.selected = [5, 10].into();
+            app.activity.selected = [2, 5, 9, 10].into();
             assert!(app.command("activity.archive", cx));
         });
         let archived = marked();
         window.close();
-        let both = (vec![10, 5], vec![("build".to_owned(), 3), ("print".to_owned(), 9)]);
+        // One count per pin, as far as either page reached, in first appearance order.
+        let both = (vec![10, 9, 5, 2], vec![("print".to_owned(), 7), ("build".to_owned(), 9)]);
         assert_eq!((seen, archived), (both.clone(), both));
     }
 
