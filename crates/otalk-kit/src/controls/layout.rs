@@ -257,7 +257,7 @@ fn natural(n: &Node) -> f32 {
         "CommandMenu" => button_width_of(n.string("label").to_owned(), false) + m::CONTROL_PAD,
         "ThemeTool" => button_width(olo_rex::preferences::ThemeEdit::label(n.string("operation")).unwrap_or("Unavailable"), false),
         "ColorPicker" if n.flag("plane") => colors::side(false),
-        "ColorPicker" => 160.,
+        "ColorPicker" => colors::natural_width(),
         "TerminalTool" | "RexSessionTool" | "RexHostTool" | "RexSetupTool" => button_width(platform::terminal_title(n), false),
         "ScreenRecording" | "CopyScreenshot" | "TakeScreenshot" | "SaveScreenshot" => olo_screenshot::CaptureParts::button_width(&n.kind).unwrap_or(m::BUTTON_MIN_WIDTH),
         "Button" => button_width_of(if n.string("label").is_empty() { n.label() } else { n.string("label") }.to_owned(), false),

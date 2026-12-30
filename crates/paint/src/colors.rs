@@ -272,7 +272,7 @@ impl Workspace {
                 div().flex().flex_col().gap(px(m::STACK)).child(heading("Recent").cut(true)).child(self.swatches(&self.palette.recent, usize::MAX, swatch, cx))
             }
             "InkRamps" => ColorControl::new("paint-rgb", self.rgb)
-                .ramp_width(width - 96. - m::SPACING)
+                .ramp_width((width - ColorControl::fields_width() - m::SPACING).max(m::TIGHT))
                 .enabled(self.ready())
                 .on_change(cx.listener(|v, rgb: &[u8; 3], cx| {
                     v.rgb = *rgb;
