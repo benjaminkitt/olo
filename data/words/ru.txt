@@ -5350,6 +5350,9 @@ Cover
 Crate
 Крейт
 
+Create
+Создать
+
 Create Link
 Создать ссылку
 
@@ -7692,6 +7695,18 @@ Find your phone
 
 Find:
 Найти:
+
+Case-sensitive
+Учитывать регистр
+
+Whole words only
+Только слова целиком
+
+Wrap-around search
+Искать по кругу
+
+Search backward
+Искать в обратном направлении
 
 Finding the server…
 Поиск сервера…
@@ -10993,6 +11008,15 @@ Keep It Going enabled.
 Keep It Going in “{}”
 Продолжать работу в «{}»
 
+the coding agent
+агенту программирования
+
+Terminal sends this message to {} in “{}” after a pause.
+После паузы Terminal отправит это сообщение {} во вкладке «{}».
+
+Leave this blank to use “{}” from {}.
+Оставьте поле пустым, чтобы использовать «{}» из {}.
+
 Keep It Going says
 Сообщение для продолжения
 
@@ -13440,6 +13464,9 @@ Olo может задать для Worktrunk папку из раздела {} (
 
 Use Terminal's Place
 Использовать папку Терминала
+
+New Worktree
+Новое рабочее дерево
 
 New Worktree…
 Новое рабочее дерево…
@@ -17703,6 +17730,9 @@ Rename Tab
 
 Rename Tab…
 Переименовать вкладку…
+
+Rename Worktree
+Переименовать рабочее дерево
 
 Rename Worktree…
 Переименовать рабочее дерево…

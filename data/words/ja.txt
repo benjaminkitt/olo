@@ -5224,6 +5224,9 @@ Cover
 Crate
 Crate
 
+Create
+作成
+
 Create Link
 リンクを作成
 
@@ -7491,6 +7494,18 @@ Find your phone
 
 Find:
 検索:
+
+Case-sensitive
+大文字と小文字を区別
+
+Whole words only
+単語全体に一致
+
+Wrap-around search
+端まで来たら折り返して検索
+
+Search backward
+逆方向に検索
 
 Finding the server…
 サーバーを検索中…
@@ -10714,6 +10729,15 @@ Keep It Going enabled.
 Keep It Going in “{}”
 「{}」で作業を続けさせる
 
+the coding agent
+コーディングエージェント
+
+Terminal sends this message to {} in “{}” after a pause.
+「{1}」での操作がしばらく途切れると、Terminal は{0}にこのメッセージを送ります。
+
+Leave this blank to use “{}” from {}.
+空欄にすると、{1} の「{0}」を使います。
+
 Keep It Going says
 作業を続けるときの指示
 
@@ -13116,6 +13140,9 @@ Olo は {} のフォルダー（{}）を使うよう Worktrunk を設定でき�
 
 Use Terminal's Place
 ターミナルの場所を使う
+
+New Worktree
+新しいワークツリー
 
 New Worktree…
 新しいワークツリー…
@@ -17331,6 +17358,9 @@ Rename Tab
 
 Rename Tab…
 タブ名を変更…
+
+Rename Worktree
+ワークツリー名を変更
 
 Rename Worktree…
 ワークツリー名を変更…

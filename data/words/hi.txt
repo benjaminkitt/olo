@@ -5266,6 +5266,9 @@ Cover
 Crate
 Crate
 
+Create
+बनाएँ
+
 Create Link
 लिंक बनाएँ
 
@@ -7558,6 +7561,18 @@ Find your phone
 
 Find:
 खोजें:
+
+Case-sensitive
+बड़े और छोटे अक्षरों में अंतर करें
+
+Whole words only
+सिर्फ़ पूरे शब्द
+
+Wrap-around search
+दूसरे छोर से खोज जारी रखें
+
+Search backward
+पीछे की ओर खोजें
 
 Finding the server…
 सर्वर खोज रहे हैं…
@@ -10807,6 +10822,15 @@ Keep It Going enabled.
 Keep It Going in “{}”
 “{}” में काम जारी रखें
 
+the coding agent
+कोडिंग एजेंट
+
+Terminal sends this message to {} in “{}” after a pause.
+कुछ समय तक कोई गतिविधि न होने पर Terminal “{1}” में {0} को यह संदेश भेजता है।
+
+Leave this blank to use “{}” from {}.
+{1} में तय किए गए “{0}” का इस्तेमाल करने के लिए यह फ़ील्ड खाली छोड़ें।
+
 Keep It Going says
 काम जारी रखने का संदेश
 
@@ -13224,6 +13248,9 @@ Olo, Worktrunk को {} का फ़ोल्डर इस्तेमाल �
 
 Use Terminal's Place
 Terminal का फ़ोल्डर इस्तेमाल करें
+
+New Worktree
+नई वर्कट्री
 
 New Worktree…
 नई वर्कट्री…
@@ -17455,6 +17482,9 @@ Rename Tab
 
 Rename Tab…
 टैब का नाम बदलें…
+
+Rename Worktree
+वर्कट्री का नाम बदलें
 
 Rename Worktree…
 वर्कट्री का नाम बदलें…

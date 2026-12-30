@@ -5266,6 +5266,9 @@ Cobertura
 Crate
 Crate
 
+Create
+Criar
+
 Create Link
 Criar link
 
@@ -7558,6 +7561,18 @@ Encontre seu celular
 
 Find:
 Buscar:
+
+Case-sensitive
+Diferenciar maiúsculas de minúsculas
+
+Whole words only
+Apenas palavras inteiras
+
+Wrap-around search
+Continuar na outra extremidade
+
+Search backward
+Buscar para trás
 
 Finding the server…
 Procurando o servidor…
@@ -10807,6 +10822,15 @@ Continuar tarefa ativado.
 Keep It Going in “{}”
 Continuar tarefa em “{}”
 
+the coding agent
+o agente de programação
+
+Terminal sends this message to {} in “{}” after a pause.
+Após uma pausa, o Terminal envia esta mensagem para {} em “{}”.
+
+Leave this blank to use “{}” from {}.
+Deixe o campo em branco para usar “{}” de {}.
+
 Keep It Going says
 Mensagem de Continuar tarefa
 
@@ -13224,6 +13248,9 @@ O Olo pode configurar o Worktrunk para usar a pasta de {} ({}). Os outros ajuste
 
 Use Terminal's Place
 Usar pasta do Terminal
+
+New Worktree
+Nova árvore de trabalho
 
 New Worktree…
 Nova árvore de trabalho…
@@ -17455,6 +17482,9 @@ Renomear aba
 
 Rename Tab…
 Renomear aba…
+
+Rename Worktree
+Renomear árvore de trabalho
 
 Rename Worktree…
 Renomear árvore de trabalho…

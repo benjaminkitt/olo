@@ -5266,6 +5266,9 @@ Bewolkingsgraad
 Crate
 Crate
 
+Create
+Maken
+
 Create Link
 Koppeling maken
 
@@ -7558,6 +7561,18 @@ Zoek uw telefoon
 
 Find:
 Zoeken:
+
+Case-sensitive
+Hoofdlettergevoelig
+
+Whole words only
+Alleen hele woorden
+
+Wrap-around search
+Doorgaan aan het andere uiteinde
+
+Search backward
+Achteruit zoeken
 
 Finding the server…
 Server zoeken…
@@ -10807,6 +10822,15 @@ Door laten gaan ingeschakeld.
 Keep It Going in “{}”
 Door laten gaan in ‘{}’
 
+the coding agent
+de programmeeragent
+
+Terminal sends this message to {} in “{}” after a pause.
+Na een pauze stuurt Terminal dit bericht naar {} in ‘{}’.
+
+Leave this blank to use “{}” from {}.
+Laat dit veld leeg om ‘{}’ uit {} te gebruiken.
+
 Keep It Going says
 Bericht bij Door laten gaan
 
@@ -13224,6 +13248,9 @@ Olo kan Worktrunk instellen op de map uit {} ({}). De overige instellingen blijv
 
 Use Terminal's Place
 Terminal-map gebruiken
+
+New Worktree
+Nieuwe werkboom
 
 New Worktree…
 Nieuwe werkboom…
@@ -17455,6 +17482,9 @@ Tabblad hernoemen
 
 Rename Tab…
 Tabblad hernoemen…
+
+Rename Worktree
+Werkboom hernoemen
 
 Rename Worktree…
 Werkboom hernoemen…

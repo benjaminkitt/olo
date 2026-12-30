@@ -5266,6 +5266,9 @@ Copertura
 Crate
 Crate
 
+Create
+Crea
+
 Create Link
 Crea collegamento
 
@@ -7558,6 +7561,18 @@ Trova il telefono
 
 Find:
 Trova:
+
+Case-sensitive
+Distingui maiuscole e minuscole
+
+Whole words only
+Solo parole intere
+
+Wrap-around search
+Continua dall’estremità opposta
+
+Search backward
+Cerca all’indietro
 
 Finding the server…
 Ricerca del server…
@@ -10807,6 +10822,15 @@ Continua il lavoro attivato.
 Keep It Going in “{}”
 Continua il lavoro in «{}»
 
+the coding agent
+un agente di programmazione
+
+Terminal sends this message to {} in “{}” after a pause.
+Dopo una pausa, Terminal invia questo messaggio a {} in “{}”.
+
+Leave this blank to use “{}” from {}.
+Lascia vuoto il campo per usare “{}” da {}.
+
 Keep It Going says
 Messaggio di Continua il lavoro
 
@@ -13224,6 +13248,9 @@ Olo può impostare Worktrunk per usare la cartella di {} ({}). Le altre impostaz
 
 Use Terminal's Place
 Usa cartella di Terminale
+
+New Worktree
+Nuovo albero di lavoro
 
 New Worktree…
 Nuovo albero di lavoro…
@@ -17455,6 +17482,9 @@ Rinomina scheda
 
 Rename Tab…
 Rinomina scheda…
+
+Rename Worktree
+Rinomina albero di lavoro
 
 Rename Worktree…
 Rinomina albero di lavoro…

@@ -448,7 +448,7 @@ struct TintTabs(bool);
 /// Under the Keep It Going window's field: what it says left empty
 /// (`default`, Preferences').
 pub(crate) fn keep_going_note(default: &str) -> String {
-    format!("Left empty, it says what Preferences \u{25b8} Terminal has for every tab: \u{201c}{default}\u{201d}.")
+    olo_kit::tr!("Leave this blank to use “{}” from {}.", default, olo_kit::words::menu_path(&["Preferences", "Terminal"]))
 }
 
 /// How much of a message its menu shows (then "…").
@@ -2238,14 +2238,18 @@ const FIND_W: f32 = 340.0;
 const FIND_H: f32 = 2.0 * m::WINDOW_INSET + m::CONTROL_HEIGHT + m::SPACING + 4.0 * m::MARK_ROW + 3.0 * m::TIGHT + m::SPACING + m::CONTROL_HEIGHT;
 
 impl Terminal {
+    fn find_dialog(text: String) -> WindowOptions {
+        let (w, h) = (FIND_W as u32, FIND_H as u32);
+        let field = FieldSpec { text, entered: Some(|t, cx, id| t.find_done(cx, id, true)), ..Default::default() };
+        WindowOptions::new(olo_kit::words::tr("Find"), w, h).min_size(w, h).max_size(900, h).field(field)
+    }
+
     fn open_find(&mut self, cx: &mut Cx, target: WindowId) {
         if let Some((&id, _)) = self.windows.iter().find(|(_, w)| matches!(w, Win::Find { target: t, .. } if *t == target)) {
             cx.activate(id);
             return;
         }
-        let (w, h) = (FIND_W as u32, FIND_H as u32);
-        let field = FieldSpec { text: self.search.text.clone(), entered: Some(|t, cx, id| t.find_done(cx, id, true)), ..Default::default() };
-        let id = cx.open_window(WindowOptions::new("Find", w, h).min_size(w, h).max_size(900, h).field(field));
+        let id = cx.open_window(Self::find_dialog(self.search.text.clone()));
         self.windows.insert(id, Win::Find { target });
     }
 
@@ -2309,8 +2313,8 @@ impl Terminal {
         let Some((win, i)) = self.find_shell(shell) else { return };
         let Some(Win::Term(t)) = self.windows.get(&win) else { return };
         let tab = &t.tabs[i];
-        let agent = tab.agent.map_or("the coding agent", |(a, _)| a.name());
-        let about = format!("What Terminal types to {agent} in \u{201c}{}\u{201d} once it has stopped:", tab.title);
+        let agent = tab.agent.map_or_else(|| olo_kit::words::tr("the coding agent"), |(a, _)| a.name());
+        let about = olo_kit::tr!("Terminal sends this message to {} in “{}” after a pause.", agent, tab.title);
         let says = tab.keep_going_says(&self.keep_going_says).to_owned();
         if let Some((&id, _)) = self.windows.iter().find(|(_, w)| matches!(w, Win::KeepGoingMessage { shell: s, .. } if *s == shell)) {
             cx.activate(id);
@@ -2329,7 +2333,7 @@ impl Terminal {
         let text_w = KEEP_GOING_W as f32 - widgets::alert::ALERT_TEXT_X - m::WINDOW_INSET;
         let words = widgets::alert::paragraph_height(&about, text_w) + widgets::alert::paragraph_height(&keep_going_note(&self.keep_going_says), text_w);
         let h = 2.0 * m::WINDOW_INSET + m::LABEL_ROW + 2.0 * m::TIGHT + 2.0 * m::SPACING + 2.0 * m::CONTROL_HEIGHT + words;
-        let id = cx.open_window(WindowOptions::dialog("Keep It Going", KEEP_GOING_W, h.ceil() as u32).field(field));
+        let id = cx.open_window(WindowOptions::dialog(olo_kit::words::tr("Keep It Going"), KEEP_GOING_W, h.ceil() as u32).field(field));
         self.windows.insert(id, Win::KeepGoingMessage { shell, about });
     }
 
@@ -2379,7 +2383,7 @@ impl Terminal {
             entered: Some(|t, cx, id| t.tab_name_done(cx, id, true)),
             ..Default::default()
         };
-        let id = cx.open_window(WindowOptions::dialog("Rename Tab", KEEP_GOING_W, 1).field(field));
+        let id = cx.open_window(WindowOptions::dialog(olo_kit::words::tr("Rename Tab"), KEEP_GOING_W, 1).field(field));
         self.windows.insert(id, Win::RenameTab { shell, about, initial });
     }
 
@@ -2745,7 +2749,10 @@ fn waits_made_of<'a>(tabs: impl Iterator<Item = (u64, Option<(Agent, State, Inst
     h.finish()
 }
 
-const NAME_W: f32 = 340.0;
+fn group_divider() -> f32 {
+    widgets::divider_for(&["Name:", "Color:"]).max(48.0)
+}
+
 const NAME_H: f32 = 2.0 * m::WINDOW_INSET + m::CONTROL_HEIGHT + 2.0 * m::SPACING + ui::SWATCH + m::SPACING + m::CONTROL_HEIGHT;
 
 impl Terminal {
@@ -2817,7 +2824,9 @@ impl Terminal {
         }
         // The name it would have, selected: typing gives it another.
         let field = FieldSpec { text: name, select_all: true, entered: Some(|t, cx, id| t.name_group_done(cx, id, true)), ..Default::default() };
-        let id = cx.open_window(WindowOptions::new("Group", NAME_W as u32, NAME_H as u32).min_size(NAME_W as u32, NAME_H as u32).max_size(NAME_W as u32, NAME_H as u32).field(field));
+        let swatches = groups::COLORS as f32 * ui::SWATCH + (groups::COLORS - 1) as f32 * m::SPACING;
+        let (w, h) = ((2.0 * m::WINDOW_INSET + group_divider() + swatches).ceil() as u32, NAME_H as u32);
+        let id = cx.open_window(WindowOptions::new(olo_kit::words::tr("Group"), w, h).min_size(w, h).max_size(w, h).field(field));
         self.windows.insert(id, Win::NameGroup { target, group, tab, color });
     }
 

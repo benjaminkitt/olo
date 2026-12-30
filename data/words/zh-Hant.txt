@@ -5224,6 +5224,9 @@ Cover
 Crate
 Crate
 
+Create
+建立
+
 Create Link
 新增連結
 
@@ -7491,6 +7494,18 @@ Find your phone
 
 Find:
 尋找：
+
+Case-sensitive
+區分大小寫
+
+Whole words only
+僅比對完整單字
+
+Wrap-around search
+循環搜尋
+
+Search backward
+反向搜尋
 
 Finding the server…
 正在尋找伺服器…
@@ -10714,6 +10729,15 @@ Keep It Going enabled.
 Keep It Going in “{}”
 在「{}」中繼續工作
 
+the coding agent
+程式設計代理程式
+
+Terminal sends this message to {} in “{}” after a pause.
+「{1}」中的操作暫停一段時間後，Terminal 會將這則訊息傳送給{0}。
+
+Leave this blank to use “{}” from {}.
+留空則使用{1}中設定的「{0}」。
+
 Keep It Going says
 繼續工作提示語
 
@@ -13116,6 +13140,9 @@ Olo 可將 Worktrunk 的資料夾設成{}中的資料夾（{}）。其他 Worktr
 
 Use Terminal's Place
 使用終端機的資料夾
+
+New Worktree
+新增工作樹
 
 New Worktree…
 新增工作樹…
@@ -17331,6 +17358,9 @@ Rename Tab
 
 Rename Tab…
 重新命名分頁…
+
+Rename Worktree
+重新命名工作樹
 
 Rename Worktree…
 重新命名工作樹…

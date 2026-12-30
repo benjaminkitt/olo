@@ -5266,6 +5266,9 @@ Bedeckung
 Crate
 Crate
 
+Create
+Erstellen
+
 Create Link
 Link erstellen
 
@@ -7558,6 +7561,18 @@ Telefon finden
 
 Find:
 Suchen:
+
+Case-sensitive
+Groß- und Kleinschreibung beachten
+
+Whole words only
+Nur ganze Wörter
+
+Wrap-around search
+Suche am anderen Ende fortsetzen
+
+Search backward
+Rückwärts suchen
 
 Finding the server…
 Server wird gesucht …
@@ -10807,6 +10822,15 @@ Keep It Going enabled.
 Keep It Going in “{}”
 Weitermachen lassen in „{}“
 
+the coding agent
+den Coding-Agenten
+
+Terminal sends this message to {} in “{}” after a pause.
+Nach einer Pause sendet Terminal diese Nachricht an {} im Tab „{}“.
+
+Leave this blank to use “{}” from {}.
+Lassen Sie das Feld leer, um „{}“ aus {} zu verwenden.
+
 Keep It Going says
 „Weitermachen“ sagt
 
@@ -13224,6 +13248,9 @@ Olo kann Worktrunk auf den unter {} eingestellten Ordner umstellen ({}). Andere 
 
 Use Terminal's Place
 Terminal-Ordner verwenden
+
+New Worktree
+Neuer Worktree
 
 New Worktree…
 Neuer Worktree …
@@ -17455,6 +17482,9 @@ Tab umbenennen
 
 Rename Tab…
 Tab umbenennen …
+
+Rename Worktree
+Worktree umbenennen
 
 Rename Worktree…
 Worktree umbenennen …

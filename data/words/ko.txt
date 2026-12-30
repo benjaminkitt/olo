@@ -5224,6 +5224,9 @@ Cover
 Crate
 Crate
 
+Create
+만들기
+
 Create Link
 링크 만들기
 
@@ -7491,6 +7494,18 @@ Find your phone
 
 Find:
 찾기:
+
+Case-sensitive
+대소문자 구분
+
+Whole words only
+단어 단위로만 검색
+
+Wrap-around search
+끝에 도달하면 반대쪽 끝부터 계속 검색
+
+Search backward
+역방향 검색
 
 Finding the server…
 서버 찾는 중…
@@ -10714,6 +10729,15 @@ Keep It Going enabled.
 Keep It Going in “{}”
 “{}”에서 계속 진행
 
+the coding agent
+코딩 에이전트
+
+Terminal sends this message to {} in “{}” after a pause.
+‘{1}’에서 활동이 잠시 멈추면 Terminal이 {0}에게 이 메시지를 보냅니다.
+
+Leave this blank to use “{}” from {}.
+비워 두면 {1}에 설정한 ‘{0}’을 사용합니다.
+
 Keep It Going says
 계속 진행 메시지
 
@@ -13116,6 +13140,9 @@ Olo가 {}의 폴더({})를 사용하도록 Worktrunk를 설정할 수 있습니�
 
 Use Terminal's Place
 터미널 폴더 사용
+
+New Worktree
+새 작업 트리
 
 New Worktree…
 새 작업 트리…
@@ -17331,6 +17358,9 @@ Rename Tab
 
 Rename Tab…
 탭 이름 바꾸기…
+
+Rename Worktree
+작업 트리 이름 변경
 
 Rename Worktree…
 작업 트리 이름 변경…

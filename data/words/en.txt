@@ -1739,6 +1739,7 @@ Counting what there is to back up: {}, {} so far.
 Counting what to back up
 Cover
 Crate
+Create
 Create Link
 Create Link Here
 Create Partition…
@@ -2495,6 +2496,10 @@ Find in terminal…
 Find the selection
 Find your phone
 Find:
+Case-sensitive
+Whole words only
+Wrap-around search
+Search backward
 Finding the server…
 Finding what its agent may type…
 Find…
@@ -3569,6 +3574,9 @@ Keep It Going
 Keep It Going disabled.
 Keep It Going enabled.
 Keep It Going in “{}”
+the coding agent
+Terminal sends this message to {} in “{}” after a pause.
+Leave this blank to use “{}” from {}.
 Keep It Going says
 Keep It Going says:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
@@ -4370,6 +4378,7 @@ Worktrunk currently creates worktrees in {}.
 Worktrunk currently creates worktrees beside each repository.
 Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
 Use Terminal's Place
+New Worktree
 New Worktree…
 New connections
 New description
@@ -5775,6 +5784,7 @@ Rename Section
 Rename Session…
 Rename Tab
 Rename Tab…
+Rename Worktree
 Rename Worktree…
 Renamed the project “{}”.
 Renames it “{}”.
