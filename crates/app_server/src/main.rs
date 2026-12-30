@@ -9,6 +9,7 @@ static POSSIBLE_BACKENDS: &[&str] = &[
     "--headless [WxH] : Render offscreen with no display (automated UI tests).",
     #[cfg(feature = "udev")]
     "--probe-gpus : List the DRM devices and what each can do (safe beside a running desktop).",
+    #[cfg(feature = "udev")]
     "--probe-shared [FOLDER [SIZES]] : Draw a window's picture on each GPU and compose it on each other, as for a display on another GPU; say what differs, keeping the pictures in FOLDER; SIZES as 964x507,333x217 (safe beside a running desktop).",
     "--plymouth-theme DIR [--scale S] : Make Olo's boot splash (a Plymouth theme, plymouth.rs) in DIR.",
 ];
