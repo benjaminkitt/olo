@@ -166,17 +166,22 @@ def exercise(session, title, target, intent, sample, *, check, wait_for, save_re
                 [option] = options
                 check(option.get("name") == title and option.get("checked") and option.get("enabled")
                       and not option.get("offscreen"), "Studio must be the only source and selected.")
-                buttons = [n for n in nodes if n["role"] == "Button" and not n.get("offscreen") and n["enabled"]]
+                buttons = [n for n in nodes if n["role"] == "Button" and not n.get("offscreen")]
                 check(sorted(n["name"] for n in buttons) == ["Cancel", "Share"], "This must be a share without control.")
+                # The portal deliberately disables Share while the user
+                # first sees the prompt. Wait for it to accept the click.
+                if not all(n["enabled"] for n in buttons):
+                    return
                 return dialog, next(n for n in buttons if n["name"] == choice)
 
-            wait_for("Studio in Share Screen", picker, 12)
+            shown, _ = wait_for("Studio in Share Screen", picker, 12)
             process = terminal("process")
             helper = process["foreground"]
             check(process["child"]["pid"] == pid and helper["user_id"] == os.getuid() and helper["pid"] != backend.pid
                   and Path(f"/proc/{helper['pid']}/exe").samefile(PORTAL)
                   and not picture.exists() and not shares(), "The request started a stream before approval or changed owner.")
-            dialog, button = picker()
+            dialog, button = wait_for("the same Share Screen picker", picker, 12)
+            check(dialog["id"] == shown["id"], "The share request changed during review.")
             [source] = [w for w in session.screen() if not w.get("minimized") and w["app_id"] != "olo.portal"]
             check(all(source[k] == owner[k] for k in ("id", "surface", "pid", "title")),
                   "The selected window changed.")

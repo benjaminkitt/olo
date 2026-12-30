@@ -476,6 +476,9 @@ fn copy_on_select_handles_double_clicks_a_wrapped_drag_and_release_outside_the_p
     olo_kit::lint::until_drawn(&desk.window, "fractional scale", |_, cx| cx.scale_factor() == 1.25);
     let automatic = "client.setting.terminal.selection.copy_on_select";
     edit(&desk, automatic, json!({"value":false}));
+    // The scale can change while the first grid is still in flight.
+    // Write the wrapped line at the width the drag will use.
+    wait_for_grid(&desk, &block);
     let cols = {
         let mut b = block.lock().unwrap();
         let cols = b.terminal.size().0;
@@ -508,6 +511,7 @@ fn copy_on_select_handles_double_clicks_a_wrapped_drag_and_release_outside_the_p
         assert_eq!(clipboard_text().trim_end(), expected);
     }
 
+    assert_eq!(block.lock().unwrap().terminal.viewport_row_text(4), "e\u{301}nd");
     let from = cell(&desk, cols - 2, 3);
     let to = cell(&desk, 0, 4);
     left(&desk, from, true, 1);

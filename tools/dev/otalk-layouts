@@ -986,7 +986,7 @@ def upkeep_errors(state, nodes, area, text):
     if editing:
         duplicate = state in ("upkeep-duplicate", "upkeep-edit")
         invalid = state == "upkeep-invalid"
-        name = {"upkeep-duplicate": DUPLICATE_JOB.strip(), "upkeep-edit": "Dryer vent"}.get(state, "Guest towels")
+        name = {"upkeep-duplicate": DUPLICATE_JOB, "upkeep-edit": "Dryer vent"}.get(state, "Guest towels")
         if find("TextInput", "Job").get("value") != name:
             yield f"Keep “{name}” in the job editor."
         errors = [n.get("name") for n in nodes if n["role"] == "Error" and visible(n, area)]
@@ -1717,8 +1717,9 @@ class Layouts(otalk["Session"]):
             self.activate(name, "TextInput")
             self.kit("key", 29, 30)  # Ctrl+A
             self.ipc("insert_text", text=value)
-            # The public tree trims the ends but keeps spaces inside the name.
-            self.reading(name, value.strip(), "TextInput")
+            # The editor keeps every space while the duplicate check
+            # compares normalized names.
+            self.reading(name, value, "TextInput")
             if name == "Job":
                 # The field echoes keystrokes before validation can move the
                 # controls below it. Wait for the application's reply.
