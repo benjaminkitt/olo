@@ -1148,6 +1148,10 @@ pub fn clock(ms: u64) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1544,19 +1548,24 @@ mod tests {
         // What another program writes of a screen (Passwords: a passkey
         // used there without asking) is verified in an isolated child process
         // with XDG_STATE_HOME set at launch (zero env mutation in this process).
-        let exe = std::env::current_exe().unwrap();
-        let child = std::process::Command::new(exe)
-            .args(["history::tests::reads_keychain_log_child", "--ignored", "--exact"])
-            .env("XDG_STATE_HOME", state)
-            .env("OLO_HISTORY_CHILD_NAME", name)
-            .status()
-            .unwrap();
-        assert!(child.success(), "child keychain log check failed");
+        check_keychain_child(state, name);
         let (got, _) = r.more_from(&path);
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].kind.as_str(), got[0].args.as_slice()), ("passkey", &["example.com".to_owned(), "Example (ann)".to_owned()][..]));
         assert!(got[0].line().contains("passkey example.com \"Example (ann)\""), "{}", got[0].line());
         assert!(got[0].mentions("example.com") && got[0].at > 1_700_000_000_000);
+    }
+
+    fn check_keychain_child(state: &Path, name: &str) {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["history::tests::reads_keychain_log_child", "--ignored", "--exact"])
+            .env("XDG_STATE_HOME", state)
+            .env("OLO_HISTORY_CHILD_NAME", name)
+            .env_remove("OLO_SCREENS_STATE")
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + crate::test_wait::HANG_GUARD;
+        assert!(test_child::wait(&mut child, deadline).success(), "keychain log check failed for {name}");
     }
 
     #[test]
@@ -1567,103 +1576,53 @@ mod tests {
         assert_eq!(state.parent(), Some(crate::test_dir::root().as_path()), "refusing to run outside test scratch");
         assert!(state.file_name().unwrap().as_encoded_bytes().starts_with(b"olo-screen-pane-history-"), "unexpected history folder: {state:?}");
         let name = std::env::var("OLO_HISTORY_CHILD_NAME").unwrap_or_else(|_| "reader-test".into());
-        std::fs::write(state.join("keychain-ready"), []).unwrap();
-        let receipt = olo_keychain::shared::log_queued(&name, "passkey", &["example.com".into(), "Example (ann)".into()]).unwrap();
-        std::fs::write(state.join("keychain-returned"), []).unwrap();
-        let result = receipt.recv_timeout(std::time::Duration::from_secs(6)).unwrap();
+        let log = |screen: &str| olo_keychain::shared::log_queued(screen, "passkey", &["example.com".into(), "Example (ann)".into()]).unwrap();
+        let root = state.join("olo/screens");
+        let path = root.join("qa/actions.jsonl");
+        let lock = (name == "qa").then(|| {
+            let dir = ensure_screen_dir_fd(&root, &name).unwrap();
+            let lock = olo_screen_codec::history_files::lock_actions(dir.as_fd(), true).unwrap();
+            (lock, std::fs::read(&path).unwrap())
+        });
+        let receipt = log(&name);
+        if let Some((lock, before)) = lock {
+            // The same writer can finish a later passkey on another screen while qa waits.
+            log("other").recv_timeout(crate::test_wait::HANG_GUARD).unwrap().unwrap();
+            assert!(matches!(receipt.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            drop(lock);
+        }
+        let result = receipt.recv_timeout(crate::test_wait::HANG_GUARD).unwrap();
         assert_eq!(result.is_err(), matches!(name.as_str(), "fifo" | "alias" | "../escaped"));
     }
 
     #[test]
     fn history_fix1_keychain_append_shares_the_lock_and_refuses_unsafe_paths() {
-        use std::process::{Child, ExitStatus};
-        use std::time::{Duration, Instant};
-        struct Fixture(Child);
-        impl Drop for Fixture {
-            fn drop(&mut self) {
-                let _ = self.0.kill();
-                let _ = self.0.wait();
-            }
-        }
-        fn wait(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
-            let deadline = Instant::now() + timeout;
-            loop {
-                if let Some(status) = child.try_wait().unwrap() {
-                    return Some(status);
-                }
-                if Instant::now() >= deadline {
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
+        use std::os::unix::fs::FileTypeExt as _;
+
         let folder = crate::test_dir::new("olo-screen-pane-history-");
         let state = folder.path();
         let root = state.join("olo/screens");
-        let launch = |name: &str| {
-            let marker = state.join("keychain-ready");
-            let _ = std::fs::remove_file(&marker);
-            let _ = std::fs::remove_file(state.join("keychain-returned"));
-            let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["history::tests::reads_keychain_log_child", "--ignored", "--exact"])
-                .env("XDG_STATE_HOME", state)
-                .env("OLO_HISTORY_CHILD_NAME", name)
-                .env_remove("OLO_SCREENS_STATE")
-                .spawn()
-                .unwrap();
-            let fixture = Fixture(child);
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while !marker.is_file() {
-                assert!(Instant::now() < deadline, "keychain fixture didn't start");
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            fixture
-        };
-        let dfd = ensure_screen_dir_fd(&root, "qa").unwrap();
-        let lock = olo_screen_codec::history_files::lock_actions(dfd.as_fd(), true).unwrap();
+        ensure_screen_dir_fd(&root, "qa").unwrap();
         let old = act(100, 1, "click", &[], None);
         std::fs::write(root.join("qa/actions.jsonl"), action_line(&old).unwrap()).unwrap();
-        let mut app = launch("qa");
-        let until = Instant::now() + Duration::from_millis(500);
-        while !state.join("keychain-returned").is_file() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let returned_while_locked = state.join("keychain-returned").is_file();
-        let while_locked = wait(&mut app.0, Duration::ZERO);
-        let unchanged = std::fs::read_to_string(root.join("qa/actions.jsonl")).unwrap() == action_line(&old).unwrap();
-        drop(lock);
-        assert!(wait(&mut app.0, Duration::from_secs(3)).unwrap().success());
+        check_keychain_child(state, "qa");
         let actions = read_in(&root, "qa");
         let fifo = root.join("fifo/actions.jsonl");
         std::fs::create_dir_all(fifo.parent().unwrap()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(CString::new(fifo.as_os_str().as_bytes()).unwrap().as_ptr(), 0o600) }, 0);
-        let mut blocked = launch("fifo");
-        let fifo_prompt = wait(&mut blocked.0, Duration::from_secs(1)).is_some_and(|status| status.success());
-        if !fifo_prompt {
-            let _reader = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&fifo).unwrap();
-            assert!(wait(&mut blocked.0, Duration::from_secs(3)).unwrap().success());
-        }
-        use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _};
+        // No reader will ever open this pipe. The keychain must refuse it.
+        check_keychain_child(state, "fifo");
         assert!(std::fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
         let outside = state.join("outside");
         std::fs::create_dir(&outside).unwrap();
         std::os::unix::fs::symlink(&outside, root.join("alias")).unwrap();
         for name in ["alias", "../escaped"] {
-            let mut app = launch(name);
-            assert!(wait(&mut app.0, Duration::from_secs(3)).unwrap().success());
+            check_keychain_child(state, name);
         }
-        assert_eq!(
-            (
-                returned_while_locked,
-                while_locked.is_none(),
-                unchanged,
-                fifo_prompt,
-                actions.len(),
-                outside.join("actions.jsonl").exists(),
-                root.parent().unwrap().join("escaped/actions.jsonl").exists()
-            ),
-            (true, true, true, true, 2, false, false)
-        );
+        assert!(!outside.join("actions.jsonl").exists());
+        assert!(!root.parent().unwrap().join("escaped/actions.jsonl").exists());
+        assert_eq!(actions.len(), 2);
         assert_eq!(actions[0], old);
         assert_eq!(actions[1].kind, "passkey");
     }

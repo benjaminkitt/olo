@@ -3317,7 +3317,7 @@ mod tests {
         }
 
         fn wait_ready(&self, ready: impl Fn() -> bool) {
-            let until = Instant::now() + Duration::from_secs(10);
+            let until = Instant::now() + crate::test_wait::HANG_GUARD;
             while !ready() {
                 assert!(Instant::now() < until, "the fixture session did not appear");
                 std::thread::sleep(Duration::from_millis(5));
@@ -3899,12 +3899,16 @@ mod tests {
         }
         assert_eq!(std::fs::read(&startup_log).unwrap(), b"startup");
         assert_eq!(std::fs::read(&recorder_log).unwrap(), b"recorder");
-        let until = Instant::now() + Duration::from_secs(2);
-        for program in ["foo", "record"] {
-            let expected = logs.join("programs/qa").join(format!("{program}.log"));
-            while std::fs::read(&expected).ok().as_deref() != Some(program.as_bytes()) {
-                assert!(Instant::now() < until, "program output is missing from {}", expected.display());
-                std::thread::sleep(Duration::from_millis(5));
+        let paths = ["foo", "record"].map(|program| logs.join("programs/qa").join(format!("{program}.log")));
+        let (changed, writes) = std::sync::mpsc::channel();
+        let _watch = olo_kit::watch::watch(paths.clone(), move |_| {
+            let _ = changed.send(());
+        })
+        .unwrap();
+        let until = Instant::now() + crate::test_wait::HANG_GUARD;
+        for (expected, program) in paths.iter().zip(["foo", "record"]) {
+            while std::fs::read(expected).ok().as_deref() != Some(program.as_bytes()) {
+                writes.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap_or_else(|e| panic!("program output is missing from {}: {e}", expected.display()));
             }
         }
         let output = logs.join("programs/qa/foo.log");
@@ -5024,48 +5028,32 @@ mod tests {
 
     #[test]
     fn capture_fix1_stray_cleanup_leaves_a_listed_screen_unlocked() {
-        use std::os::unix::process::CommandExt as _;
-        let runtime = crate::test_dir::new("stray-locks-");
-        let dir = runtime.path().join("olo-screens");
-        std::fs::create_dir(&dir).unwrap();
-        let spawn = |name: &str| std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env("OLO_SCREEN", name).env("XDG_RUNTIME_DIR", runtime.path()).spawn().unwrap();
-        let mut listed = spawn("listed");
-        let mut stray = spawn("stray");
-        let listed_pid = listed.id() as i32;
-        let stray_pid = stray.id() as i32;
-        let outcome = std::panic::catch_unwind(|| {
-            let until = Instant::now() + Duration::from_secs(3);
-            while !is_screen_session_alive_in(&dir, listed_pid, "listed", None) || !is_screen_session_alive_in(&dir, stray_pid, "stray", None) {
-                assert!(Instant::now() < until, "fixture sessions were not visible");
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            let descriptor = serde_json::json!({
-                "name": "listed", "wayland_display": "test", "olo_socket": "test.sock",
-                "pid": listed_pid, "width": 800, "height": 600, "scale": 1.0, "sound": false, "started": 1000
-            });
-            std::fs::write(dir.join("listed.json"), serde_json::to_vec(&descriptor).unwrap()).unwrap();
-            STRAY_CANDIDATES.with(|slot| {
-                slot.replace(Some(vec![
-                    StrayCandidate { pid: listed_pid, name: "listed".to_owned(), start_ticks: proc_start_ticks(listed_pid) },
-                    StrayCandidate { pid: stray_pid, name: "stray".to_owned(), start_ticks: proc_start_ticks(stray_pid) },
-                ]));
-            });
-            let inspected = dir.clone();
-            END_SESSIONS.with(|slot| {
-                slot.replace(Some(Box::new(move |pids| {
-                    assert_eq!(pids, [stray_pid]);
-                    assert!(try_lock_lifecycle_in(&inspected, "stray").is_err(), "the stray was not protected");
-                    assert!(try_lock_lifecycle_in(&inspected, "listed").is_ok(), "stray cleanup held the listed screen's lock");
-                })));
-            });
-            let _life = lock_lifecycle_in(&dir, "starting").unwrap();
-            end_strays(&dir, "starting").unwrap();
-        });
-        for child in [&mut listed, &mut stray] {
-            let _ = child.kill();
-            let _ = child.wait();
+        if safety_fixture(concat!(module_path!(), "::capture_fix1_stray_cleanup_leaves_a_listed_screen_unlocked")) {
+            return;
         }
-        outcome.unwrap();
+        let listed = SafetySession::new("listed");
+        let stray = SafetySession::new("stray");
+        listed.publish("listed");
+        let listed_pid = listed.pid();
+        let stray_pid = stray.pid();
+        let dir = dir();
+        STRAY_CANDIDATES.with(|slot| {
+            slot.replace(Some(vec![
+                StrayCandidate { pid: listed_pid, name: "listed".to_owned(), start_ticks: proc_start_ticks(listed_pid) },
+                StrayCandidate { pid: stray_pid, name: "stray".to_owned(), start_ticks: proc_start_ticks(stray_pid) },
+            ]));
+        });
+        let inspected = dir.clone();
+        END_SESSIONS.with(|slot| {
+            slot.replace(Some(Box::new(move |pids| {
+                assert_eq!(pids, [stray_pid]);
+                assert!(try_lock_lifecycle_in(&inspected, "stray").is_err(), "the stray was not protected");
+                assert!(try_lock_lifecycle_in(&inspected, "listed").is_ok(), "stray cleanup held the listed screen's lock");
+            })));
+        });
+        let _life = lock_lifecycle_in(&dir, "starting").unwrap();
+        end_strays(&dir, "starting").unwrap();
+        assert!(END_SESSIONS.with(|slot| slot.take().is_none()), "no cleanup decision");
     }
 
     pub(super) fn record_stray_sweep(name: &str) -> bool {

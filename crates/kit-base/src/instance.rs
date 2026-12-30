@@ -130,12 +130,15 @@ fn open_at(path: &std::path::Path, pid: i32, until: std::time::Instant) -> std::
         return Err(std::io::ErrorKind::TimedOut.into());
     }
     let socket = olo_protocol::services::connect_to_service(path, pid)?;
-    Ok(send_open(socket, until).is_ok())
+    Ok(send_open(socket, || until.saturating_duration_since(std::time::Instant::now())).is_ok())
 }
 
-fn send_open(mut socket: UnixStream, until: std::time::Instant) -> std::io::Result<()> {
+fn send_open(mut socket: UnixStream, mut remaining: impl FnMut() -> std::time::Duration) -> std::io::Result<()> {
     use std::io::{ErrorKind, Read};
-    let left = || until.checked_duration_since(std::time::Instant::now()).filter(|d| !d.is_zero()).ok_or(ErrorKind::TimedOut);
+    let mut left = || {
+        let time = remaining();
+        (!time.is_zero()).then_some(time).ok_or(ErrorKind::TimedOut)
+    };
     let mut request = serde_json::to_vec(&Launch::new(Vec::new(), None))?;
     request.push(b'\n');
     left()?;
@@ -375,9 +378,19 @@ mod tests {
 
         assert_eq!(open(pid + 1, HANG_GUARD).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
         assert_eq!(read(listener.accept().unwrap().0), None);
-        // Nothing answers while the connection waits in the listen queue.
-        assert!(!open(pid, Duration::from_millis(50)).unwrap());
-        let request = read(listener.accept().unwrap().0).unwrap();
+        assert_eq!(open(pid, Duration::ZERO).unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        // Leave a short wait only once the silent peer has the request.
+        let (socket, peer) = UnixStream::pair().unwrap();
+        peer.set_nonblocking(true).unwrap();
+        let mut peer = BufReader::new(peer);
+        let failure = send_open(socket, || match peer.fill_buf() {
+            Ok(_) => Duration::from_millis(1),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => HANG_GUARD,
+            Err(e) => panic!("{e}"),
+        })
+        .unwrap_err();
+        assert!(matches!(failure.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut));
+        let request = peer.lines().next().unwrap().unwrap();
         let launch: Launch = serde_json::from_str(&request).unwrap();
         assert!(launch.args.is_empty() && launch.cwd.is_none());
 

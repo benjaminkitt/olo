@@ -2659,7 +2659,8 @@ mod tests {
         let deadline = Instant::now() + crate::test_wait::HANG_GUARD;
         let alert = olo_kit::tr!("Agent Screens");
         loop {
-            let refused = olo_kit::ask_windows(Duration::from_secs(2), move |cx| {
+            // Once this query closes the alert, no later query can find it.
+            let refused = olo_kit::ask_windows(deadline.saturating_duration_since(Instant::now()), move |cx| {
                 let tree = olo_kit::agent::tree(cx);
                 if tree.title == alert && tree.nodes.iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains("Someone else is controlling"))) {
                     cx.close_window();
@@ -2750,7 +2751,7 @@ mod tests {
                 if controlling() {
                     break false;
                 }
-                let refused = olo_kit::ask_windows(Duration::from_secs(2), move |cx| {
+                let refused = olo_kit::ask_windows(deadline.saturating_duration_since(Instant::now()), move |cx| {
                     let tree = olo_kit::agent::tree(cx);
                     if tree.title == title && tree.nodes.iter().any(|node| node.name.as_deref().is_some_and(|name| name.contains("fixture screenshot unavailable"))) {
                         cx.close_window();
@@ -3221,48 +3222,35 @@ mod tests {
         let sock_path = dir.join("olo.sock");
         let listener = UnixListener::bind(&sock_path).unwrap();
         let ctrl_path = rt.join("qa.control");
-        let (release_tx, release_rx) = channel::<()>();
-
-        let server = std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut writer = stream.try_clone().unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut line = String::new();
-            let _ = reader.read_line(&mut line);
-            writeln!(writer, "{{\"type\":\"ok\"}}").unwrap();
-            writer.flush().unwrap();
-            line.clear();
-            // Hold the final key-up reply until the test releases the barrier!
-            let _ = reader.read_line(&mut line);
-            let _ = release_rx.recv();
-            writeln!(writer, "{{\"type\":\"ok\"}}").unwrap();
-            writer.flush().unwrap();
-        });
-
         let src = LocalScreenSource::from_stopped("qa", None, false, None);
         let lock = screens::try_acquire_control_in(&rt, "qa").unwrap();
         let pinned = PinnedSession::pin(std::process::id() as i32, sock_path);
-        src.begin_control_session(pinned, "wayland-test".into(), lock, Duration::from_secs(2), None).unwrap();
+        src.begin_control_session(pinned, "wayland-test".into(), lock, LONG_ENOUGH, None).unwrap();
 
-        // 1. Short timeout MUST return Err AND keep `pending_release` set in `ControlSlot`.
-        let err = src.finish_control_session_with_timeout(vec![SyntheticEvent::Key { key: 30, pressed: false }], true, Duration::from_millis(45)).unwrap_err();
+        // Start the release and give the first waiter no time to finish it.
+        let err = src.finish_control_session_with_timeout(vec![SyntheticEvent::Key { key: 30, pressed: false }], true, Duration::ZERO).unwrap_err();
         assert!(err.contains("Timed out"), "expected timeout error, got: {err}");
-        assert!(ctrl_path.is_file(), ".control lock must remain held while release worker is still blocked");
+        let (mut peer, request) = next_view_request(&listener, Instant::now() + LONG_ENOUGH).expect("no input request");
+        assert_eq!(request, Request::OwnInput);
+        writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        let mut line = String::new();
+        peer.read_line(&mut line).unwrap();
+        assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), Request::ReleaseInput);
 
-        // 2. A second waiter MUST still see the unfinished pending_release gate and return Err on timeout!
-        let err2 = src.finish_control_session_with_timeout(Vec::new(), true, Duration::from_millis(35)).unwrap_err();
-        assert!(err2.contains("Timed out"), "second waiter must still block on pending_release, got: {err2}");
+        // A second waiter still sees the outstanding release and the lease.
+        let err = src.finish_control_session_with_timeout(Vec::new(), true, Duration::ZERO).unwrap_err();
+        assert!(err.contains("Timed out"), "the second waiter missed the unfinished release: {err}");
+        assert!(ctrl_path.is_file(), "the lease was dropped before the release reply");
 
-        // 3. A reply can take longer than half a second and still arrive
-        // within the compositor's input timeout.
-        let delayed = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(650));
-            release_tx.send(()).unwrap();
-        });
-        let result = src.release_control_and_wait(Vec::new());
-        delayed.join().unwrap();
-        server.join().unwrap();
-        result.expect("release completes once the worker finishes");
+        // Stop used to give up after half a second even when the compositor
+        // still had time to answer. Hold the actual reply past that point.
+        let (finished, result) = channel();
+        let waiting = std::thread::spawn(move || finished.send(src.release_control_and_wait(Vec::new())).unwrap());
+        assert!(matches!(result.recv_timeout(Duration::from_millis(650)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)));
+        assert!(ctrl_path.is_file(), "the lease was dropped while Stop waited");
+        writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        result.recv_timeout(LONG_ENOUGH).unwrap().expect("release completes once the worker finishes");
+        waiting.join().unwrap();
         assert!(!ctrl_path.exists(), ".control must be unlinked once pending release finishes");
     }
 
