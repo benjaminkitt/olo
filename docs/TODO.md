@@ -19661,11 +19661,10 @@ spaces when another filter changes. Four tests, each failing on main
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
 - **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (b) Localize German Doctor findings. (d) Browser `#221`/`#241`: avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops. (e) PR `#237`/`#238`: unify `signalfd` stop-handoff across `remote-desktop` upgrades; (f) Armada/Pins/Activity/Host Files/Tracker/Watch: avoid double thread push on instant hook delivery, fix `presence_queue.rs` idle-reselect latency sample and tie alignment, check Activity marks across older database writes and retention after a clock change, review linear `seqs` scans, share `HashSet` in automatic Look/flush, and localize operating system errors in `home_trash::not_removed`.
-- **Jato release checks (P3).** Check the reports of a truncated
-  14 MB failure and stale `.rmeta` timestamps when switching
-  `JATO_DISABLE=1` on and off.
-- **P3 · Release QA polish across Armada, Agent Screens, Deskbar, Passwords, Preferences, Viewer, and catalogs (`apps/{armada,screen,deskbar,notifications,passwords,preferences,viewer,browser,supervisor,activity,styled-edit,tracker}`, `crates/{kit,kit-base,armada-core,armada-proto}`, `data/words`):** (c) consider `Shift+Command+N` for New Folder in Armada's host folder picker.
-- **P3 · Pre-release P1 review follow-ups across Backup, Passwords, Armada core, and Agent Pins (`apps/preferences/src/backup.rs`, `apps/passwords/src/{view.rs,edit.rs}`, `apps/armada/src/{vault_details.rs,activity_tab.rs,message_row.rs,navigation.rs,pin_attach.rs,pins.rs,pins/comments.rs,pins/blocks.rs,pins/folds.rs,pins/forms.rs,pins/press.rs}`, `crates/armada-core/src/{follow.rs,account_pool.rs,account_holds.rs,home_changes_tests.rs,managed_tests.rs,engine.rs}`, `crates/armada-proto/src/pin_view/controls.rs`, `crates/app_server/src/keyboard_layout_tests.rs`, `crates/kit/src/{file_panel.rs,widgets/text_field.rs}`):** (b) Passwords: reuse `style::label_secret_fit` in `vault_details.rs:409` (SSH key Show/Hide, scrollbar overlap, and public-key wrap landed in `2c82560d5`, `db9f2ccd0`).
+- **Jato release checks (P3).** Check stale `.rmeta` timestamps
+  when switching `JATO_DISABLE=1` on and off. The test runner
+  strips this variable for release checks. If a large diagnostic
+  is cut off again, compare Jato's own log with the captured file.
 - **Window server, Kit and sign-in follow-ups (P3).**
   - Support `xdg_toplevel.show_window_menu` for apps that draw their
     own frames.
@@ -19676,7 +19675,7 @@ spaces when another filter changes. Four tests, each failing on main
   - Decide how Lock should start when PAM asks for a code first,
     and how Greeter should count security-key touches with several
     users.
-- **P3 · Preferences, Passwords, `olo-op`, Tracker, Deskbar, Notifications, Telegram, AirPlay/Cast, Screenshot, Viewer, Doctor, Supervisor, Portal, and Agent Screens follow-ups:** (a) Preferences: decide whether Screen Saver and Power should offer five-second steps for turning off the display. Both save whole minutes. The lock delay already accepts seconds. (c) Tracker and Deskbar. Decide how to place a group of desktop icons when the whole group cannot move by the same offset. Review the contrast of hovered Deskbar buttons in light mode. (d) AirPods, AirPlay and Cast. Check the wear sensor with two players and Bluetooth AVRCP Pause enabled. Decide whether the desktop should also warn when an older AirPlay receiver gets video without AAC sound. (e) Video design. Decide whether Trim and Export should write a leading empty edit to preserve a delay before the first picture or sound. (f) Doctor, Supervisor, Crash, Portal, Agent Screens: Doctor `pqc.rs` native LUKS header inspection (`cryptsetup`); Supervisor alerts for processes that have exited (for design); `olo-portal` `inhibit.rs` startup `NameHasOwner` race, blocked D-Bus write past `COOKIES_OUT`, pending first-grant deadline across snapshot, retry disconnect during live share, and `stream.rs:187-199` prompt end and clearer message on ambiguous window match; Agent Screens cleanup. Use `style::warning_text(&p)` for the two compact warning labels in `crates/screen-pane/src/pane.rs`. Both already compute the same color.
+- **P3 · Preferences, Passwords, `olo-op`, Tracker, Deskbar, Notifications, Telegram, AirPlay/Cast, Screenshot, Viewer, Doctor, Supervisor, Portal, and Agent Screens follow-ups:** (a) Preferences: decide whether Screen Saver and Power should offer five-second steps for turning off the display. Both save whole minutes. The lock delay already accepts seconds. (c) Tracker and Deskbar. Decide how to place a group of desktop icons when the whole group cannot move by the same offset. Review the contrast of hovered Deskbar buttons in light mode. (d) AirPods, AirPlay and Cast. Check the wear sensor with two players and Bluetooth AVRCP Pause enabled. Decide whether the desktop should also warn when an older AirPlay receiver gets video without AAC sound. (e) Video design. Decide whether Trim and Export should write a leading empty edit to preserve a delay before the first picture or sound. (f) Doctor, Supervisor, Crash, Portal, Agent Screens: Doctor `pqc.rs` native LUKS header inspection (`cryptsetup`); Supervisor alerts for processes that have exited (for design); check a blocked D-Bus reply that exceeds `COOKIES_OUT` in `olo-portal` and disconnects during a live share; Agent Screens cleanup. Use `style::warning_text(&p)` for the two compact warning labels in `crates/screen-pane/src/pane.rs`. Both already compute the same color.
 - **Armada Status and Agent Pins (P3).** An ordinary Status draft
   follows the selection. A reply stays with its original recipient.
   Confirm that distinction and whether When should use the saved
@@ -19695,6 +19694,13 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Check the Inbox tips for Clear, Dismiss and Snooze and their durations. In Armada, check the transfer labels in German and “last words” versus “latest words”. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (b) remaining Flat white icons (non-`page()` icons: letters, AirPods, phones, backgrounds, passwords, sensors, slack) rim check and 0.25 px alignment tweak on `presentation` and `header-footer` at 16 px; StyledEdit 1.25x `600x328` cramped ruler digits 1-8; Preferences Shortcuts `uneven-rows` lint; (c) dev tooling: `tools/dev/tsession` checking `olo-app-server` before starting `olo-bus` (leaked bus on failure) and `tsession key` 3.5-5.2 s key-repeat under load; `tools/dev/test-changed --help` traceback and `newuidmap` docstring; `tools/dev/ui-lint --language de` failing when catalog missing; `tools/dev/stay-home` distinguishing `bwrap` startup failure from test exit (`:198-201`) and isolating Smithay Mesa shader cache (`MESA_SHADER_CACHE_DIR`); `tools/dev/deskbar-check` host `olo-supervisor` on `PATH` sensitivity; `tools/dev/share-check:213` waiting on settled non-zero frame; `tools/dev/armada-live:7658` `--carried` hint; `tools/dev/rex-carried-check:35` selecting current-build helper instead of mtime (`tools/carried.rs:139-143` sets the timestamp); `tools/dev/words unasked` split multi-paragraph alerts; `app_server` `--no-default-features` / `--features egl,winit` feature-matrix build; Jato `0.23` `[workspace.metadata.jato] test-threads` measurement and cross-agent env-hash evaluation; (d) test hygiene and newly observed flakes: `crates/todo/src/{store.rs:471,demo.rs:111}` and `crates/video/src/lib.rs` moving scratch off `current_exe()`/`/var/tmp` to `test_dir`; `crates/kit/src/file_panel/tests.rs:782` non-absolute `XDG_RUNTIME_DIR="."`; `crates/armada-core/src/files.rs:1528-1546` mode-`0500` `not_removed` test needing root/`CAP_DAC_OVERRIDE` skip guard; `crates/armada-core` 11 leftover `$TMPDIR` folders; `apps/armada/src/term_sync/window_tests.rs:52` joining listeners; `crates/armada-pty/src/session.rs:2410` `NoNewPrivs != 0` skip; `crates/app_server/src/test_panels.rs:317` `pidfd_open` fallback; `crates/crash/tests/every_program.rs:141` array return / `r#main()`; `crates/rex-link/src/context.rs:572-594` FIFO test deadlock; `apps/armada/src/integrations_tab/dialog.rs:1101` `ask` race; `apps/armada/src/host_setup.rs:8076,8129-8147` `waits_in` dynamic loops and `host_setup.rs:8232` `.replace("/var/tmp/", ...)` doubling the prefix when `TestDir` falls back to `/var/tmp` under long `TMPDIR`; `apps/screenshot/tests/recording_control.rs:383,534,1403` deadline/syscall/reap guards; `apps/passwords/src/panes_test.rs:407` single-button branch; `apps/deskbar/src/sni.rs:835` outgoing signal assertion and `tools/dev/test_dir.rs:33` unused warning; `crates/xdg/src/svg.rs:448` 4-edge check and `telegram/src/bubble.rs:1303` video length sample; `apps/screenshot/tests/to_path.rs:95,150` sibling umask mode; `OLO_ARMADA_RELEASED_DAEMON` live tests creating a project first; and wall-clock/load-sensitive flakes (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `crates/interface/src/elastic.rs:358-370` `a_glide_after_the_fingers_lifted_past_an_end_goes_on_from_there` under high test-thread contention, `armada-core` `holds.rs:196` 10 s, `native_goal.rs:113` 5 s, `follow.rs` `/branch` 2 s, `account_path.rs:167` 1 s, `codex_wait_tests.rs:563`, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, `a_hold_and_a_job_outlive_the_daemons_update` `sleep 4`, Codex handover `confirm_given`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400` / `projects.rs:327`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/notifications/src/store.rs:1424`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`/`waiting_is_interrupted`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `layout.rs:99`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `bundle_input_tests.rs:118`, `crates/kit` `a_program_is_followed_to_its_end`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
 
 #### Features and enhancements
+
+- **Armada’s host folder picker.** Consider Shift+Command+N for
+  New Folder.
+- **Drawing a revealed secret in Armada’s Vault.** Consider using
+  `style::label_secret_fit` in `apps/armada/src/vault_details.rs`.
+  Keep long values wrapped and keep the words out of text caches,
+  tooltips and the window tree.
 
 - **Keyboard layouts.** Consider a shortcut for switching between
   saved layouts. Olo already supports Dvorak (#222).
@@ -20061,7 +20067,9 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (pre-existing rustfmt drift, review, `apps/armada`) · `olo-armada` has 624 rustfmt hunks across 60 files at base `6dd66d6d0`:** Clean up formatting in a dedicated formatting pass so `cargo fmt -p olo-armada -- --check` passes cleanly.
 - **P3 (privacy enhancement follow-up, design review, `apps/phone/src/service.rs:2567,2602,2887-2900` & `apps/chrome/extension/background.js:547`) · Private `Check for Codes` to Phone from an incognito tab:** Phone currently places the reported host in agent-code notifications and appends host/title to `actions.jsonl`, so `#203` keeps incognito `Check for Codes` local to Passwords; add an end-to-end non-persisting private Phone request path if wanted.
 - **P3 (privacy enhancement follow-up, design review, `apps/chrome/extension/background.js:1078-1158`) · Incognito download progress on Deskbar:** `#203` filters `d.incognito` from `tellDownloads`/`tellHeld`/finished notifications so private download URLs never reach native host or notification history; optional future design could show anonymous Deskbar progress with no URL and no notification.
-- **P3 (UX design item, design review, `apps/browser`) · Reload during a stalled initial load could restart the requested address directly:** Today Stop then Reload retries a stalled initial load; consider letting Reload during an initial load restart the requested address in one key as other browsers do (separate behavioral design change).
+- **Reload during the first visit to a page in Browser.** If the
+  page stalls before it appears, Stop followed by Reload retries
+  the requested address. Consider letting Reload do both at once.
 
 - **1Password support across all Olo features
   (issue #131, medium priority, after the upcoming release).** On
@@ -20417,10 +20425,10 @@ spaces when another filter changes. Four tests, each failing on main
       `armada-live`, `bench`, `resize-cost`, `rex-slow/scrolled_menu.py`
       and `armada-vm-loopback-check`. The benchmark still shares
       `/var/tmp/olo-bench/home` when `TSESSION_DIR` is unset.
-- **Host and installation checks from December 11 and 12.** Update
-  the Vault service with its host so the Vault tab doesn't offer a
-  second update. Decide how the face unlock installer should verify
-  where its files came from.
+- **Vault and face unlock installation decisions from December 11
+  and 12.** Include the Vault service in the host update so the
+  Vault tab doesn’t offer a second update. Decide how the face unlock installer
+  should verify where its files came from.
 - **Tab Bundles: put a group's tabs away in a list** (Ben, 2026-12-12,
   request 185, after three design rounds on the pin "Condense Tabs":
   "ohh i love bundle. let's do it: go with bundle and the latest design
@@ -20961,9 +20969,12 @@ spaces when another filter changes. Four tests, each failing on main
     --no-lints`), and some are made as `String`s the words layer never
     sees (`providers.rs`, `program_row`). Gather, sweep, the 12
     translations, and a lint that keeps it so.
-  - [ ] Show Armada notices as desktop notifications. The host
-    marks a batch delivered before its Hello reply reaches the app.
-    Check what happens if the connection drops in transit.
+  - [ ] Show Armada notices as desktop notifications. A reply
+    written to an SSH or QUIC bridge may still be lost before
+    the app receives it. The daemon gets no receipt from the app.
+  - [x] The daemon keeps queued notices when it cannot write
+    the whole reply to its socket. A second reader can receive
+    newer notices without claiming the earlier ones.
   - [x] Set Up leaves queued notices on the host. Once the app
     receives them, a failed listing or a reconnect to the same
     host keeps them for that user.
@@ -24598,28 +24609,18 @@ spaces when another filter changes. Four tests, each failing on main
   the outline icons in a horizontal row. Revisit the bell and cup
   alignment and the weight of the workspace heading.
 
-- **Olo Doctor's report, from the reviewers' looks at it** (Opus's, of
-  the two reworded NVIDIA cards, 2026-11-20; their words and the menu
-  path's wrapping are done): (a) apostrophes are straight (isn't,
-  NVIDIA's) beside curly quotes (“Archive”), in every card and across
-  Olo: the typographic ones, where words are shown (the words layer,
-  or the catalogs), never in a path, a command or what is typed;
-  (b) a card with no fix has its badge where the others have a box
-  before it, so its title starts 18 points right of its paragraph (the
-  badges stand in one column down the list: kept so, or an empty box
-  drawn dim); (c) lines run to 95–100 characters, more than reads
-  well: about 75 if the window is ever narrower (said again of the
-  first card with two paragraphs, 2026-11-21: cap the words at about
-  420 points and leave the buttons at the card's edge); (d) from the
-  same looks: a path in a card in the fixed-width face, and what is
-  reference rather than reason (how a thing is undone) in the quiet
-  colour, which wants spans within a `StringView`.
-
-  And of 2026-11-21 (the card for graphics memory): a card with
-  nothing to press starts its label where a mark would be, leaving a
-  gap at its left that reads as a control that failed to draw (start
-  it at the text's left edge); and such a card is still "Recommended"
-  with nothing to do (a quieter word, or leave it).
+- **Olo Doctor card design from the November 20 and 21 reviews.**
+  Decide where to align the badge and title when a card has no
+  automatic fix. The title starts 18 points to the right of the
+  paragraph so the badges line up. Opus proposed moving the title
+  to the left edge or showing a dim empty box. Consider a quieter
+  label than “Recommended” for these findings.
+  - Try limiting the text to about 420 points or 75 characters
+    per line while leaving the buttons at the edge of the card.
+    Some lines currently run to 95 or 100 characters.
+  - Consider a fixed-width font for paths and quieter text for
+    instructions on undoing a change. That would need support
+    for styled spans in `StringView`.
 - **The kit, from the looks at Doctor's greyed mark and its tip**
   (2026-11-21, both reviewers). Review how easily a tip can be
   distinguished from the text behind it. The suggestions were a
@@ -32353,6 +32354,39 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Missing release diagnostics.**~~ A child holding the output
+  pipe open could keep an entire line out of the log. The runner
+  now saves the bytes as they arrive. The regression test wrote a
+  14 MiB message with no final newline and verified it in the log
+  while the writer was still running (`dbf436dbd`).
+- ~~**A late reply after switching Rex hosts.**~~ Account, Agent
+  Settings and Restore keep the requested host. A delayed reply
+  from a host with the same display name no longer replaces
+  the new page. Matching updates still refresh it.
+- ~~**Keeping the display awake during Portal startup.**~~ Portal
+  releases a request even if the app left before Portal began
+  watching the bus. Four private bus checks covered early exits,
+  restarts and a delayed reply.
+- ~~**A shared window disappeared on reload.**~~ If two windows
+  were indistinguishable before the reload, Portal and AirPlay
+  end the share immediately. Stop during a retry prevents
+  another request. A single matching window can reconnect.
+- ~~**Upgrade Fedora in a horizontal third.**~~ The button and
+  last check share a row in a short window. The warning names
+  the current release and uses the right count. All 13 languages
+  fit at 2×.
+- ~~**About and theme names.**~~ The default About dialog shows
+  the version in the selected language. The theme heading agrees
+  with the selected row, including after switching to Dutch.
+- ~~**Armada notices on an interrupted socket.**~~ The daemon
+  now counts a batch as delivered after it writes the whole
+  reply. If the reader leaves or stops reading halfway through,
+  the notices remain available when that user reconnects.
+- ~~**Apostrophes in Olo Doctor.**~~ Doctor shows “Olo’s” and
+  “can’t” in its window and preserves quoted names. Commands,
+  diagnostic output and files that Doctor installs keep their
+  original text (`7a492984a`).
 
 - ~~**Invalid addresses in Network.**~~ An Ethernet error that
   began with an opening quote could close Preferences. Ethernet,
