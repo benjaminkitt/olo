@@ -4,6 +4,88 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-30
+
+### An existing recording has that name
+
+*00:41*
+
+Screenshot keeps the proposed name in the field. The warning gives the full name, including the extension.
+
+![An existing recording has that name](2026-12-30/004128-an-existing-recording-has-that-name.png)
+
+### When Find has no match
+
+*00:41*
+
+StyledEdit keeps the search text selected and uses a darker red for the message below the options.
+
+![When Find has no match](2026-12-30/004128-when-find-has-no-match.png)
+
+### An invalid archive name
+
+*00:41*
+
+Tracker shows the warning on the light panel as soon as the name contains a slash.
+
+![An invalid archive name](2026-12-30/004128-an-invalid-archive-name.png)
+
+### Upgrade Fedora in a horizontal third
+
+*00:41*
+
+The update notice names the installed release. The last check sits beside the Prepare button, with room below both.
+
+![Upgrade Fedora in a horizontal third](2026-12-30/004128-upgrade-fedora-in-a-horizontal-third.png)
+
+### A Snooze tip inside Deskbar
+
+*00:41*
+
+The German Snooze tip wraps below the clock button. The number and its unit stay on one line.
+
+![A Snooze tip inside Deskbar](2026-12-30/004128-a-snooze-tip-inside-deskbar.png)
+
+### About Mail in German
+
+*00:41*
+
+The standard About dialog uses the app’s language for the version and the button that opens About Olo Desktop.
+
+![About Mail in German](2026-12-30/004128-about-mail-in-german.png)
+
+### A missing name in the hosts table
+
+*00:41*
+
+Network explains in Japanese why it cannot save the address. The address stays in the field for correction.
+
+![A missing name in the hosts table](2026-12-30/004127-a-missing-name-in-the-hosts-table.png)
+
+### The same theme name in two places
+
+*00:41*
+
+The Dutch Themes panel shows Classic in both the selected row and the description heading.
+
+![The same theme name in two places](2026-12-30/004127-the-same-theme-name-in-two-places.png)
+
+### Mail accounts before the first setup
+
+*00:41*
+
+The IMAP panel keeps Add Account and Check Again on the same line in French.
+
+![Mail accounts before the first setup](2026-12-30/004127-mail-accounts-before-the-first-setup.png)
+
+### Display controls in French
+
+*00:41*
+
+The display choices, sensor settings and graphics details fit on one Preferences panel. Identify lines up with the controls above it.
+
+![Display controls in French](2026-12-30/004127-display-controls-in-french.png)
+
 ## 2026-12-29
 
 ### When Kache cannot save a setting
