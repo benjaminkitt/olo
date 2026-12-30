@@ -15,6 +15,8 @@ use olo_screen_fill_wire::Refusal;
 use zbus::{blocking::Connection, zvariant::OwnedObjectPath};
 
 mod focus;
+#[cfg(test)]
+mod menu_tests;
 
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const COMPONENT: &str = "org.a11y.atspi.Component";
@@ -248,16 +250,46 @@ fn a_guarded_fill_requires_one_showing_frame_with_the_window_title() {
     assert_eq!(find(&hidden_match), Err(Refusal::WindowUnidentified));
 }
 
+/// A single labeled-by target on the same AT-SPI connection.
+fn label_for<'a>(node: &Ref, relations: &'a [(u32, Vec<Ref>)]) -> Option<&'a Ref> {
+    const LABELLED_BY: u32 = 2;
+    let mut labels = relations.iter().filter(|(kind, _)| *kind == LABELLED_BY).flat_map(|(_, refs)| refs);
+    let label = labels.next()?;
+    (labels.next().is_none() && label.0 == node.0).then_some(label)
+}
+
+/// GTK 4.22 can omit a menu item's name when its label has the
+/// presentation role. The label still exposes its text.
+fn menu_label(c: &Connection, item: &Ref) -> Option<String> {
+    let relations: Vec<(u32, Vec<Ref>)> = call(c, item, ACCESSIBLE, "GetRelationSet", &())?;
+    let label = label_for(item, &relations)?;
+    if label == item || !label.0.starts_with(':') {
+        return None;
+    }
+    let kind: String = call(c, label, ACCESSIBLE, "GetRoleName", &())?;
+    if !matches!(kind.as_str(), "label" | "presentation") {
+        return None;
+    }
+    let states: Vec<u32> = call(c, label, ACCESSIBLE, "GetState", &())?;
+    if !has(&states, state::SHOWING) || has(&states, state::EDITABLE) {
+        return None;
+    }
+    let count: i32 = property(c, label, TEXT, "CharacterCount")?;
+    if !(1..=4096).contains(&count) {
+        return None;
+    }
+    let text: String = call(c, label, TEXT, "GetText", &(0i32, count))?;
+    (text.chars().take(count as usize + 1).count() == count as usize && !text.trim().is_empty()).then_some(text)
+}
+
 /// Chrome can name a field after an SVG's title inside its label. The
 /// screen tree uses the label's own text and skips the icon. Only read
 /// static text from a wrapping label on the same connection. A failed
 /// read stops the probe. A label with only an icon has empty text.
 fn wrapping_label(c: &Connection, node: &Ref, left: &mut usize) -> Option<Option<String>> {
-    const LABELLED_BY: u32 = 2;
     let relations: Vec<(u32, Vec<Ref>)> = call(c, node, ACCESSIBLE, "GetRelationSet", &())?;
-    let mut labels = relations.iter().filter(|(kind, _)| *kind == LABELLED_BY).flat_map(|(_, refs)| refs);
-    let Some(label) = labels.next() else { return Some(None) };
-    if labels.next().is_some() || label.0 != node.0 || call::<String>(c, label, ACCESSIBLE, "GetRoleName", &())? != "label" {
+    let Some(label) = label_for(node, &relations) else { return Some(None) };
+    if call::<String>(c, label, ACCESSIBLE, "GetRoleName", &())? != "label" {
         return Some(None);
     }
     let children: Vec<Ref> = call(c, label, ACCESSIBLE, "GetChildren", &())?;
@@ -399,7 +431,14 @@ fn read_node(c: &Connection, r: &Ref, named: Option<&str>, root: bool, states: &
     let role_name: String = call(c, r, ACCESSIBLE, "GetRoleName", &()).unwrap_or_default();
     let (role, clicks) = role(&role_name);
     let (x, y, w, h): (i32, i32, i32, i32) = call(c, r, COMPONENT, "GetExtents", &(1u32,)).unwrap_or((0, 0, 0, 0));
-    let name: Option<String> = property::<String>(c, r, ACCESSIBLE, "Name").filter(|n| !n.is_empty());
+    let mut name = property::<String>(c, r, ACCESSIBLE, "Name").filter(|n| !n.is_empty());
+    if name.is_none()
+        && matches!(role_name.as_str(), "menu item" | "menu item radio" | "menu item check box" | "radio menu item" | "check menu item")
+        && has(states, state::SHOWING)
+        && !has(states, state::EDITABLE)
+    {
+        name = menu_label(c, r);
+    }
     let value = value_of(c, r, &role);
     let checkable = has(states, state::CHECKABLE) || matches!(role.as_str(), "CheckBox" | "RadioButton" | "ToggleButton");
     // Containers say nothing to an agent (their children do), nor does
