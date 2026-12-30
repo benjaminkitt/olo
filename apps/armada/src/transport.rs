@@ -58,12 +58,12 @@ pub(crate) const CONNECT_WAIT: Duration = Duration::from_secs(75);
 const PROBE_WAIT: Duration = Duration::from_secs(5);
 
 pub(crate) fn remaining(deadline: Instant) -> Result<Duration, String> {
-    deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| olo_kit::en!("the host didn't answer").to_owned())
+    deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| olo_kit::en!("the host didn’t answer").to_owned())
 }
 
 async fn until<T>(deadline: Option<Instant>, work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
     match deadline {
-        Some(end) => tokio::time::timeout_at(end.into(), work).await.map_err(|_| olo_kit::en!("the host didn't answer").to_owned())?,
+        Some(end) => tokio::time::timeout_at(end.into(), work).await.map_err(|_| olo_kit::en!("the host didn’t answer").to_owned())?,
         None => work.await,
     }
 }
@@ -2649,7 +2649,7 @@ impl OrderedLink {
                         }
                     })
                     .await
-                    .map_err(|_| olo_kit::en!("the host didn't answer").to_owned())?
+                    .map_err(|_| olo_kit::en!("the host didn’t answer").to_owned())?
                 }));
                 if asked.is_err() {
                     self.let_go();
@@ -2693,7 +2693,7 @@ impl OrderedLink {
                         }
                     })
                     .await
-                    .map_err(|_| olo_kit::en!("the host didn't answer").to_owned())?
+                    .map_err(|_| olo_kit::en!("the host didn’t answer").to_owned())?
                 }));
                 if asked.is_err() {
                     self.let_go();
@@ -3171,7 +3171,7 @@ async fn connect_and_auth_ssh_timed(
             if !res.success() {
                 // russh also returns Failure when its reply channel closes.
                 if handle.is_closed() {
-                    return Err(olo_kit::en!("the host didn't answer").into());
+                    return Err(olo_kit::en!("the host didn’t answer").into());
                 }
                 sign_in.needs_person.store(true, Ordering::Release);
                 return Err(olo_kit::en!("SSH server rejected op:// key for {}@{}", ssh_user, ssh_host));
@@ -3193,7 +3193,7 @@ async fn connect_and_auth_ssh_timed(
                 // file can't help on that connection either.
                 Err(_) if handle.is_closed() => {
                     sign_in.needs_person.store(false, Ordering::Release);
-                    return Err(olo_kit::en!("the host didn't answer").into());
+                    return Err(olo_kit::en!("the host didn’t answer").into());
                 }
                 Err(e) if matches!(auth, SshAuth::Agent { .. }) => return Err(e),
                 Err(e) => reasons.push(format!("SSH agent: {e}")),
@@ -3251,7 +3251,7 @@ async fn try_auth_key_file(
     let res = handle.authenticate_publickey(ssh_user, key_with_alg).await.map_err(|e| olo_kit::en!("SSH key auth error: {}", e))?;
     if !res.success() {
         if handle.is_closed() {
-            return Err(olo_kit::en!("the host didn't answer").into());
+            return Err(olo_kit::en!("the host didn’t answer").into());
         }
         sign_in.needs_person.store(true, Ordering::Release);
         return Err(olo_kit::en!("server rejected key {}", path.display()));
@@ -7061,7 +7061,7 @@ pub(crate) mod test_rpc {
         let _ = srv.join();
         assert!(req_read.load(Ordering::SeqCst), "mock server must have received and parsed the client RPC request");
         let err = res.expect_err("slow-drip peer must time out under 120 ms deadline");
-        assert!(err.contains("didn't answer"), "expected deadline timeout error, got: {err}");
+        assert!(err.contains("didn’t answer"), "expected deadline timeout error, got: {err}");
         assert!(elapsed >= Duration::from_millis(100) && elapsed < Duration::from_millis(320), "LocalUnix call_within must enforce one absolute 120 ms deadline, elapsed={elapsed:?}");
     }
 }

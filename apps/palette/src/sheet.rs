@@ -203,7 +203,7 @@ pub fn text_keys(platform: Platform) -> &'static [(&'static str, &'static [(&'st
             ("Start or end of the line", &[("Move to the start of the line", "Cmd+Left"), ("Move to the end of the line", "Cmd+Right")]),
             ("Start or end of the document", &[("Move to the start of the document", "Cmd+Up"), ("Move to the end of the document", "Cmd+Down")]),
             ("A word back or on", &[("Move a word back", "Alt+Left"), ("Move a word on", "Alt+Right")]),
-            ("Delete to the line's start", &[("Delete to the start of the line", "Cmd+Backspace")]),
+            ("Delete to the line’s start", &[("Delete to the start of the line", "Cmd+Backspace")]),
             ("Delete a word", &[("Delete the word before", "Alt+Backspace")]),
         ],
         Platform::Windows => &[

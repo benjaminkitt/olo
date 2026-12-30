@@ -2210,12 +2210,20 @@ fn reason(why: &str) -> String {
         return tr!("the sound server opened the microphone “{}”, not “{}”", actual, wanted).to_string();
     }
     if let Some(name) = why.strip_prefix("the sound server didn't say which microphone it opened for “").and_then(|n| n.strip_suffix('”')) {
-        return tr!("the sound server didn't say which microphone it opened for “{}”", name).to_string();
+        return tr!("the sound server didn’t say which microphone it opened for “{}”", name).to_string();
     }
-    if let Some((said, rest)) = why.split_once(": ")
-        && matches!(said, "the microphone the person agreed to couldn't be opened" | "the sound server can't be asked about the microphone" | "can't reach the sound server" | "can't record")
-    {
-        return tr!("{}: {}", words::of_text(said), reason(rest)).to_string();
+    if why == "the microphone the person agreed to isn't connected any more" {
+        return words::tr("the microphone the person agreed to isn’t connected any more").to_owned();
+    }
+    if let Some((said, rest)) = why.split_once(": ") {
+        let message = match said {
+            "the microphone the person agreed to couldn't be opened" => words::tr("the microphone the person agreed to couldn’t be opened"),
+            "the sound server can't be asked about the microphone" => words::tr("the sound server can’t be asked about the microphone"),
+            "can't reach the sound server" => words::tr("can’t reach the sound server"),
+            "can't record" => words::tr("can’t record"),
+            _ => return words::of_text(why).to_string(),
+        };
+        return tr!("{}: {}", message, reason(rest)).to_string();
     }
     words::of_text(why).to_string()
 }

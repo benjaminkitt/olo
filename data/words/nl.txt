@@ -34,7 +34,7 @@ Voor ! is een geheel getal nodig
 (Pictures need "items": [{"picture": KEY}].)
 (Afbeeldingen hebben "items": [{"picture": KEY}] nodig.)
 
-(The desktop is {} now: these show when it's {}.)
+(The desktop is {} now: these show when it’s {}.)
 (Het bureaublad staat nu op {}. Deze onderdelen verschijnen in de stand {}.)
 
 (The last try didn't go through: {}.)
@@ -76,7 +76,7 @@ other: +{n}
 one: +{n}
 other: +{n}
 
-/etc/hosts can't be read: {}
+/etc/hosts can’t be read: {}
 /etc/hosts kan niet worden gelezen: {}
 
 /etc/sudoers.d/olo-agent-armada removed
@@ -481,7 +481,7 @@ Een back-up leest één bestand tegelijk en geeft het geheugen na het lezen vrij
 A battery kept full wears faster: for a computer that's mostly plugged in.
 Een accu die altijd helemaal vol is, slijt sneller. Gebruik dit voor een computer die meestal op netvoeding werkt.
 
-A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.
+A board’s lanes are the list’s sections, one for each stage of the work, and last what’s done. Drag to-dos between them.
 Elk onderdeel van de lijst is een kolom op het bord voor één fase van het werk. De laatste kolom bevat de afgeronde taken. Sleep taken van de ene kolom naar de andere.
 
 A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.
@@ -592,7 +592,7 @@ Een maand
 A move needs Olo’s helper on both hosts, built for their machines.
 Een verhuizing heeft het hulpprogramma van Olo nodig op beide hosts, gebouwd voor hun machines.
 
-A name can't have a slash, start with a dot or a dash, or end in .lock.
+A name can’t have a slash, start with a dot or a dash, or end in .lock.
 Een naam mag geen schuine streep bevatten, met een punt of streepje beginnen of op .lock eindigen.
 
 A name was taken during the upload. Start the upload again to choose what to do.
@@ -703,7 +703,7 @@ Een verwijzing ziet eruit als op://vault/item/field. U vindt deze in Passwords v
 A repository’s key needs to be trusted
 De sleutel van een pakketbron moet worden vertrouwd
 
-A resting palm can't click (its pressure doesn't count)
+A resting palm can’t click (its pressure doesn’t count)
 Druk van een rustende handpalm telt niet als klik
 
 A rising swell
@@ -882,7 +882,7 @@ Activiteit
 Activity Monitor
 Activiteitenweergave
 
-Activity Monitor doesn't change {}.
+Activity Monitor doesn’t change {}.
 Activiteitenweergave wijzigt {} niet.
 
 Activity Preview
@@ -1140,7 +1140,7 @@ Naar BeOS: glanzend, helder en vriendelijk. Overdag luchtgrijs, ’s nachts ocea
 After Mac OS 9: black outlines, lilac grays.
 Naar Mac OS 9: zwarte contouren en lila grijstinten.
 
-After Mac OS X's Aqua: shinier and bluer, with soft outlines.
+After Mac OS X’s Aqua: shinier and bluer, with soft outlines.
 Naar Aqua van Mac OS X: meer glans en blauw, met zachte contouren.
 
 After a minute
@@ -1954,7 +1954,7 @@ Apply {n} Changes
 one: {n} wijziging toepassen
 other: {n} wijzigingen toepassen
 
-Applying asks for an administrator's password once while this window is open.
+Applying asks for an administrator’s password once while this window is open.
 Zolang dit venster geopend is, vraagt toepassen slechts eenmaal om een beheerderswachtwoord.
 
 Applying…
@@ -2002,7 +2002,7 @@ Apps verschijnen hier zodra ze een melding hebben verstuurd.
 Apps are waiting for logins.
 Er wachten apps op inloggegevens.
 
-Apps get the microphone's sound as it is.
+Apps get the microphone’s sound as it is.
 Apps krijgen het onbewerkte microfoongeluid.
 
 Apr
@@ -2107,7 +2107,7 @@ In orde ({})
 As List
 Als lijst
 
-As Workbench drew its icons: flat faces in a screen's sixteen pens, black outlines.
+As Workbench drew its icons: flat faces in a screen’s sixteen pens, black outlines.
 Zoals de pictogrammen van Workbench: platte vlakken in de zestien schermkleuren met zwarte contouren.
 
 As a board
@@ -2353,7 +2353,7 @@ Bovenaan
 At the start
 Aan het begin
 
-At the time it's due
+At the time it’s due
 Op de vervaltijd
 
 At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
@@ -2404,7 +2404,7 @@ Link bijvoegen…
 Attach a file or a link
 Bestand of link bijvoegen
 
-Attach what's on the clipboard
+Attach what’s on the clipboard
 Inhoud van het klembord bijvoegen
 
 Attached files: {}
@@ -2516,7 +2516,7 @@ other: De automatische modus weigerde {} {n} opdrachten
 Auto mode refused: {}
 Geweigerd door de automatische modus: {}
 
-Auto profile · the firmware's own curve
+Auto profile · the firmware’s own curve
 Automatisch profiel · curve van de firmware
 
 Auto-Tiling
@@ -2852,7 +2852,7 @@ Blauw:
 Bluetooth
 Bluetooth
 
-Bluetooth couldn't be turned on or off.
+Bluetooth couldn’t be turned on or off.
 Bluetooth kon niet worden in- of uitgeschakeld.
 
 Bluetooth couldn’t open the phone’s messages ({}).
@@ -3167,16 +3167,16 @@ Camera nog uit
 Camera still on
 Camera nog aan
 
-Can't make {}: {}
+Can’t make {}: {}
 {} maken mislukt: {}
 
-Can't move it: {}
+Can’t move it: {}
 Verplaatsen mislukt: {}
 
-Can't remove {}: {}
+Can’t remove {}: {}
 {} verwijderen mislukt: {}
 
-Can't tell git where it went: {}
+Can’t tell git where it went: {}
 Git kon de nieuwe locatie niet opslaan: {}
 
 Cancel
@@ -3781,7 +3781,7 @@ Microfoongeluid opschonen
 Clean Up Now
 Nu opruimen
 
-Clean up the microphone's sound
+Clean up the microphone’s sound
 Microfoongeluid opschonen
 
 Cleaned up (made up).
@@ -3797,7 +3797,7 @@ other: Opgeruimd: {n} vermeldingen verwijderd, {} vrijgemaakt
 Cleaning up
 Opruimen
 
-Cleaning up the microphone's sound: {} ms behind{}.
+Cleaning up the microphone’s sound: {} ms behind{}.
 Microfoongeluid opschonen: {} ms vertraging{}.
 
 Clear
@@ -4624,7 +4624,7 @@ Kon het lokale binaire bestand van olo-armadad niet lezen.
 Could not start background SSH runtime.
 Kon de SSH-omgeving op de achtergrond niet starten.
 
-Couldn't be cached
+Couldn’t be cached
 Niet in cache op te slaan
 
 Couldn't check for a newer release.
@@ -4633,37 +4633,37 @@ Controleren op een nieuwere versie is mislukt.
 Couldn’t create a folder: {}
 Map maken mislukt: {}
 
-Couldn't create a link: {}
+Couldn’t create a link: {}
 Koppeling maken mislukt: {}
 
 Couldn't look for a newer release: {}
 Zoeken naar een nieuwere versie is mislukt: {}
 
-Couldn't paste: {}
+Couldn’t paste: {}
 Plakken mislukt: {}
 
 Couldn't reach {} on GitHub.
 Kan {} niet bereiken op GitHub.
 
-Couldn't reload: {}
+Couldn’t reload: {}
 Herstarten mislukt: {}
 
-Couldn't save the change: {}
+Couldn’t save the change: {}
 De wijziging kon niet worden bewaard: {}
 
-Couldn't save the setting: {}
+Couldn’t save the setting: {}
 Instelling opslaan mislukt: {}
 
 Couldn't save update settings: {}
 Kan update-instellingen niet opslaan: {}
 
-Couldn't save what was dropped: {}
+Couldn’t save what was dropped: {}
 Neergezet onderdeel opslaan mislukt: {}
 
-Couldn't save: {}
+Couldn’t save: {}
 Opslaan mislukt: {}
 
-Couldn't search for devices.
+Couldn’t search for devices.
 Er kon niet naar apparaten worden gezocht.
 
 Couldn’t Inspect {}
@@ -5266,7 +5266,7 @@ Deze back-up verwijderen? Ruimte die alleen daarvoor is gebruikt komt vrij. Best
 Delete this comment?
 Deze reactie verwijderen?
 
-Delete to the line's start
+Delete to the line’s start
 Wissen tot het begin van de regel
 
 Delete {n} Screens
@@ -5843,7 +5843,7 @@ other: Niet storen (nog {n} minuten)
 Do Not Disturb is on
 Niet storen staat aan
 
-Do the result's other action
+Do the result’s other action
 De andere actie van het resultaat uitvoeren
 
 Dockerfile
@@ -5875,9 +5875,6 @@ Bezig
 
 Domain:
 Domein:
-
-Don't Allow
-Niet toestaan
 
 Done
 Klaar
@@ -6116,7 +6113,7 @@ ONO
 ESE
 OZO
 
-Each Network's Own
+Each Network’s Own
 Van elk netwerk zelf
 
 Each above everything else, as it started (rtkit)
@@ -6137,7 +6134,7 @@ Elk venster van {} dat Automatisch goedkeuren mag beantwoorden, telt {} af en kr
 Each box {} shows that Auto Approve may answer is answered Yes at once.
 Elk venster van {} dat Automatisch goedkeuren mag beantwoorden, krijgt meteen Ja.
 
-Each cluster's cores change speed together; the governor decides how
+Each cluster’s cores change speed together; the governor decides how
 De kernen van een groep wisselen tegelijk van snelheid. De frequentieregelaar bepaalt hoe
 
 Each command acts on every job selected that it can. Choose one alone to see its output.
@@ -6155,7 +6152,7 @@ Elk scherm heeft zijn eigen werkbladen.
 Each display is at its own best resolution and scale now: no rotation, mirroring, HDR or VRR, and night light off. Yours come back as you leave.
 Elk scherm gebruikt nu de eigen optimale resolutie en schaal, zonder rotatie, spiegeling, HDR, VRR of nachtlicht. Uw instellingen komen bij het verlaten terug.
 
-Each display is drawn by the graphics it's wired to, so no frame crosses between them; the second sleeps while nothing uses it.
+Each display is drawn by the graphics it’s wired to, so no frame crosses between them; the second sleeps while nothing uses it.
 Elk scherm gebruikt de GPU waarop het is aangesloten. Zo hoeven frames niet tussen GPU’s te worden gekopieerd. De tweede GPU slaapt zolang die niets te doen heeft.
 
 Each display’s Deskbar keeps the workspace that display shows open; each other one is its heading, with an arrow that shows its applications and puts them away again, in that Deskbar alone.
@@ -6173,7 +6170,7 @@ Invoer per soort in de afgelopen minuut: alleen aantallen, nooit welke toetsen
 Each kind opens in this app wherever you open it, in Olo and in other programs. You can also choose it in Tracker with {}.
 Bestanden van dit type openen overal in deze app, zowel in Olo als in andere programma’s. Dit is ook in te stellen in Tracker via {}.
 
-Each network's own
+Each network’s own
 Van elk netwerk zelf
 
 Each new window takes a tile, and the others make room.
@@ -6536,7 +6533,7 @@ Ethernet
 Even Columns
 Kolommen even breed maken
 
-Even Out the Voice's Level
+Even Out the Voice’s Level
 Stemvolume gelijkmatig maken
 
 Even With the Lid Closed
@@ -6551,7 +6548,7 @@ De programma’s blijven draaien nadat {} zich afmeldt. Op deze computer ontbree
 Even out the tiles
 Tegels gelijk maken
 
-Even out the voice's level
+Even out the voice’s level
 Stemvolume gelijkmatig maken
 
 Events:
@@ -6638,7 +6635,7 @@ Elke interface
 Every key press and every frame go through the window server’s loop and its input thread. With this on they have processor {}, one of the fastest, to themselves: builds, browsers and every other program of yours run on the others, so nothing can keep them waiting.
 De vensterserver verwerkt elke toetsaanslag en elk frame. Met deze optie zijn de hoofdlus en de invoerthread de enige gebruikers van processor {}, een van de snelste. Builds, browsers en andere programma’s draaien op de overige processors. Zo hoeven scherm en invoer niet te wachten.
 
-Every list's to-dos show here.
+Every list’s to-dos show here.
 Hier staan de taken van alle lijsten.
 
 Every month
@@ -6722,7 +6719,7 @@ Alles
 Everything Else
 Al het overige
 
-Everything else's brightness
+Everything else’s brightness
 Helderheid van de rest van het scherm
 
 Everything in the one you choose is shown until you stop sharing.
@@ -7217,7 +7214,7 @@ Aanpassen aan breedte
 Fix
 Verhelpen
 
-Fix and apply what's checked
+Fix and apply what’s checked
 Aangevinkte items herstellen en toepassen
 
 Fix in Olo Doctor…
@@ -7622,7 +7619,7 @@ Volledig scherm
 Full Width
 Volledige breedte
 
-Full access couldn't be asked for. {}
+Full access couldn’t be asked for. {}
 Volledige toegang aanvragen is mislukt. {}
 
 Full permissions updated; restarting agent seamlessly with verified resume.
@@ -7949,7 +7946,7 @@ H.264 (overal afspeelbaar, via de processor)
 H.264 (plays everywhere, on {})
 H.264 (overal afspeelbaar, via {})
 
-HDR needs a setting at the computer's start: Olo Doctor offers it (“The built-in display's HDR is off”).
+HDR needs a setting at the computer’s start: Olo Doctor offers it (“The built-in display’s HDR is off”).
 Voor HDR is een instelling bij het opstarten nodig. Olo Doctor biedt deze aan onder ‘HDR van het ingebouwde scherm staat uit’.
 
 HDR video and pictures shine up to {} cd/m²; everything else is shown this bright.
@@ -8276,7 +8273,7 @@ Huidige snelheid
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 Het microfoonvolume wordt gemeten terwijl u belt of via Uitproberen.
 
-How many are due today, and the first of them, the overdue first, each in its list's color.
+How many are due today, and the first of them, the overdue first, each in its list’s color.
 Hoeveel er vandaag af moeten, en de eerste daarvan, eerst wat te laat is, elk in de kleur van zijn lijst.
 
 How the host knew them isn’t kept with this
@@ -8418,7 +8415,7 @@ Als Passwords erom vraagt, sta het daar toe.
 If it does, confirm here, and on the phone too.
 Komen de nummers overeen, bevestig dan hier en op de telefoon.
 
-If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
+If nothing shows on the touchpad, your shirt doesn’t reach it: press Space to skip this.
 Registreert het touchpad niets, dan raakt uw mouw het niet. Druk op de spatiebalk om dit over te slaan.
 
 If the machine loses power, up to a minute of what was just written can be lost.
@@ -8454,7 +8451,7 @@ Afbeelding
 Immediately
 Onmiddellijk
 
-Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.
+Immediately needs a small helper that only the administrator can install. Until it’s installed, Immediately restarts or shuts down as Restart and Shut Down do.
 Voor Onmiddellijk is een hulpprogramma nodig dat alleen de beheerder kan installeren. Tot dan volgen onmiddellijk herstarten en uitschakelen de normale procedure.
 
 Import
@@ -8593,7 +8590,7 @@ Beschrijf in de emojikiezer wat u wilt zeggen en druk op ⌘↩ voor vijf passen
 In the middle of the screen
 In het midden van het scherm
 
-In the tray it's an icon's size; its name and value are in its tip.
+In the tray it’s an icon’s size; its name and value are in its tip.
 In het systeemvak is de widget zo groot als een pictogram. Houd de aanwijzer erboven voor naam en waarde.
 
 In use
@@ -8602,7 +8599,7 @@ In gebruik
 In use, with the weights it began from (not fine-tuned yet), on the {}.
 In gebruik op {}, met de oorspronkelijke gewichten (nog niet bijgetraind).
 
-In use: Olo's own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.
+In use: Olo’s own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.
 In gebruik: het Olo-model voor een {}, getraind op {} echte aanrakingen op dat type. Het herkende {}% van de handpalmen en zag {}% van de vingers aan voor handpalmen. Kies Trainen voor uw handpalm om het aan te passen.
 
 In use: yours, trained {} on {} touches; on touches kept back it caught {}% of palms and took {}% of fingers for palms.
@@ -8663,7 +8660,7 @@ Bevat {}. Gebouwd {}. Uw vensters blijven open.
 Includes {}. Choose one item alone to preview it.
 Bevat {}. Kies één onderdeel voor een voorbeeld.
 
-Includes {}. Installing it restarts the window server. Olo's windows stay open, but {} will close.
+Includes {}. Installing it restarts the window server. Olo’s windows stay open, but {} will close.
 Bevat {}. De installatie herstart de vensterserver. Olo-vensters blijven open, maar {} wordt gesloten.
 
 Includes {}. Your windows stay open.
@@ -9011,7 +9008,7 @@ Het houdt de verbindingen met uw hosts. Open het om de hierheen doorgestuurde po
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 Het wordt van de host verwijderd voor iedereen die hem gebruikt; wat u op deze computer hebt opgeslagen, blijft. Om het te houden en uit de weg te hebben, archiveert u het in plaats daarvan.
 
-It isn't a WireGuard configuration: {}.
+It isn’t a WireGuard configuration: {}.
 Dit is geen WireGuard-configuratie: {}.
 
 It isn’t one of your installed applications, and it runs:
@@ -9023,7 +9020,7 @@ Het is er niet meer.
 It lasts until it's turned off, the link goes away or the computer restarts. Changing it asks for an administrator's password once while this window is open.
 Dit geldt totdat u de optie uitzet, de verbinding wegvalt of de computer herstart. Zolang dit venster open is, wordt bij wijzigen één keer om een beheerderswachtwoord gevraagd.
 
-It learned from {} of your touches, but app_server didn't keep it: it's likely older than this Preferences. Upgrade Olo (the new build in Deskbar's tray), then train again.
+It learned from {} of your touches, but app_server didn’t keep it: it’s likely older than this Preferences. Upgrade Olo (the new build in Deskbar’s tray), then train again.
 Het model heeft van {} aanrakingen geleerd, maar app_server heeft het niet bewaard. De server is waarschijnlijk ouder dan deze Voorkeuren. Werk Olo bij via de nieuwe build in het systeemvak van de Deskbar en train opnieuw.
 
 It leaves:
@@ -9107,7 +9104,7 @@ Start niet opnieuw mee wanneer {} herstart.
 It wrote nothing: it ended before it started.
 Hij schreef niets: hij eindigde voordat hij startte.
 
-It's in use now, in place of Olo's own.
+It’s in use now, in place of Olo’s own.
 Uw model is nu in gebruik in plaats van dat van Olo.
 
 Italian
@@ -9155,7 +9152,7 @@ Reden van de controle voor de laatste, hieronder: {}. {} toont de rest.
 Its check’s reason: {}.
 Reden van de controle: {}.
 
-Its click is its own: a resting palm can't press.
+Its click is its own: a resting palm can’t press.
 Het klikken werkt onafhankelijk: een rustende handpalm kan geen klik geven.
 
 Its command is for the agent that asked for it, those above that agent, and the project’s lead.
@@ -9736,10 +9733,10 @@ bijlagen en labels
 attachments, sections and tags
 bijlagen, secties en labels
 
-can't reach the sound server
+can’t reach the sound server
 de geluidsserver is niet bereikbaar
 
-can't record
+can’t record
 opnemen lukt niet
 
 the item lists no ID it can be read by
@@ -9787,10 +9784,10 @@ de camera stopte voordat hij het beeld gaf
 the host answered something else
 de host antwoordde iets anders
 
-the microphone the person agreed to couldn't be opened
+the microphone the person agreed to couldn’t be opened
 de goedgekeurde microfoon kon niet worden geopend
 
-the microphone the person agreed to isn't connected any more
+the microphone the person agreed to isn’t connected any more
 de goedgekeurde microfoon is niet meer aangesloten
 
 the microphone was disconnected
@@ -9799,7 +9796,7 @@ de microfoon is losgekoppeld
 the recorder stopped
 de opname is gestopt
 
-the sound server can't be asked about the microphone
+the sound server can’t be asked about the microphone
 de geluidsserver kan niet naar de microfoon worden gevraagd
 
 the sound server moved the recording to another microphone
@@ -9817,7 +9814,7 @@ de geluidsserver kon de microfoon niet bevestigen
 the sound server opened the microphone “{}”, not “{}”
 de geluidsserver heeft microfoon ‘{}’ geopend in plaats van ‘{}’
 
-the sound server didn't say which microphone it opened for “{}”
+the sound server didn’t say which microphone it opened for “{}”
 de geluidsserver heeft niet gemeld welke microfoon voor ‘{}’ is geopend
 
 the sound server stopped
@@ -10822,7 +10819,7 @@ Herstelmodus verlaten
 Leave it to Claude: nothing is answered; it waits for a person
 Aan Claude laten: er wordt niets geantwoord; het wacht op een persoon
 
-Leave the DNS servers empty to use the network's. DNS servers set for every link (the DNS tab) take the place of these.
+Leave the DNS servers empty to use the network’s. DNS servers set for every link (the DNS tab) take the place of these.
 Laat de DNS-servers leeg om die van het netwerk te gebruiken. DNS-servers die in het tabblad DNS voor alle verbindingen zijn ingesteld, gaan voor.
 
 Leaving zombies
@@ -11064,7 +11061,7 @@ Verbindingssnelheid
 Link…
 Link…
 
-Linux's scheduler as it comes (EEVDF): fair to every program, whatever it's doing. Olo's own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
+Linux’s scheduler as it comes (EEVDF): fair to every program, whatever it’s doing. Olo’s own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
 De standaardscheduler van Linux (EEVDF) verdeelt tijd eerlijk over alle programma’s. Olo-threads waarop iets wacht, draaien bij beide schedulers met realtimeprioriteit. Bij builds en ander zwaar werk reageert het bureaublad met deze scheduler het snelst.
 
 Linux’s own
@@ -11370,7 +11367,7 @@ Lage latentie
 Lower background work
 Achtergrondwerk lagere prioriteit geven
 
-Lower this computer's sound while you speak
+Lower this computer’s sound while you speak
 Computergeluid zachter zetten terwijl u spreekt
 
 Lower to nice
@@ -12030,10 +12027,10 @@ Alle {} gearchiveerde chats terugzetten in de chatlijst?
 Move both archived chats back to your chat list?
 Beide gearchiveerde chats terugzetten in de chatlijst?
 
-Move every tile's window back one
+Move every tile’s window back one
 Elk venster een tegel terug
 
-Move every tile's window on one
+Move every tile’s window on one
 Elk venster een tegel verder
 
 Move the archived chat back to your chat list?
@@ -12045,16 +12042,16 @@ Aanwijzer verplaatsen
 Move the pointer on a thread of its own
 Aanwijzer in een eigen thread verplaatsen
 
-Move the tile's edge down
+Move the tile’s edge down
 Tegelrand omlaag
 
-Move the tile's edge left
+Move the tile’s edge left
 Tegelrand naar links
 
-Move the tile's edge right
+Move the tile’s edge right
 Tegelrand naar rechts
 
-Move the tile's edge up
+Move the tile’s edge up
 Tegelrand omhoog
 
 Move to Another Host…
@@ -12207,7 +12204,7 @@ Naam, kluis, gebruikersnaam of adres
 Name:
 Naam:
 
-Named, it's a heading: its name at the left, the line going on from it.
+Named, it’s a heading: its name at the left, the line going on from it.
 Met een naam wordt het een kop: de naam staat links en de lijn loopt ernaast door.
 
 Names
@@ -12270,7 +12267,7 @@ Netwerk
 Network name
 Netwerknaam
 
-NetworkManager isn't running.
+NetworkManager isn’t running.
 NetworkManager draait niet.
 
 Never
@@ -12472,7 +12469,7 @@ Nieuwe werkbomen in
 New ones go in:
 Nieuwe werkbomen in:
 
-New shells can't start until it's running again.
+New shells can’t start until it’s running again.
 Nieuwe shells kunnen pas worden geopend als de dienst weer actief is.
 
 New since you last looked
@@ -12556,10 +12553,10 @@ Volgend venster boven de tegel
 Next window below the tile
 Volgend venster onder de tegel
 
-Next window to the tile's left
+Next window to the tile’s left
 Volgend venster links van de tegel
 
-Next window to the tile's right
+Next window to the tile’s right
 Volgend venster rechts van de tegel
 
 Next workspace
@@ -13224,13 +13221,13 @@ Niet overgenomen uit de GNOME-sleutelbos (ander wachtwoord): {}.
 Not changed. {}
 Niet gewijzigd. {}
 
-Not changed: an administrator's password is needed.
+Not changed: an administrator’s password is needed.
 Niet gewijzigd: een beheerderswachtwoord is nodig.
 
-Not changed: changes as an administrator are made in the person's own session.
+Not changed: changes as an administrator are made in the person’s own session.
 Niet gewijzigd: beheerderswijzigingen worden in uw eigen sessie uitgevoerd.
 
-Not changed: the network's helper stopped.
+Not changed: the network’s helper stopped.
 Niet gewijzigd: het hulpprogramma voor het netwerk is gestopt.
 
 Not checked ({}).
@@ -13449,7 +13446,7 @@ Er kan vanaf hier niets op {} worden geïnstalleerd: de host is niet via SSH ber
 Nothing can be removed from a read-only disk.
 Van een alleen-lezen schijf kan niets worden verwijderd.
 
-Nothing changed: Olo's own model is still in use.
+Nothing changed: Olo’s own model is still in use.
 Niets gewijzigd. Het model van Olo blijft in gebruik.
 
 Nothing changed: Token Manager can’t read its record of your clients’ settings.
@@ -13818,7 +13815,7 @@ Olo Agent Armada op {} antwoordt 2,5 seconden nadat het een venster ziet, zonder
 Olo Agent Armada on {} waits 20 seconds and has no limit: update it to choose these.
 Olo Agent Armada op {} wacht 20 seconden en heeft geen limiet: werk het bij om deze te kiezen.
 
-Olo Agent Armada's host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.
+Olo Agent Armada’s host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.
 De hostdaemon van Olo Agent Armada (olo-armadad) draait op Linux met systemd. Kies een Linux-host via SSH of draai hem op een Linux-machine.
 
 Olo Desktop
@@ -13839,7 +13836,7 @@ Olo Doctor en Systeemupdates hebben {} nodig om software en updates te installer
 Olo Doctor can set up the hardware power service.
 Olo Doctor kan de dienst voor energiebeheer van de hardware instellen.
 
-Olo Doctor couldn't set it.
+Olo Doctor couldn’t set it.
 Olo Doctor kon de instelling niet toepassen.
 
 Olo Doctor found {} things to fix: {}, and more. Click to see them.
@@ -14091,10 +14088,10 @@ Olo {} staat op de host
 Olo {} is there. {}
 Olo {} staat er. {}
 
-Olo's Choice
+Olo’s Choice
 Keuze van Olo
 
-Olo's boot splash
+Olo’s boot splash
 Opstartscherm van Olo
 
 Olo's display rule is out of date
@@ -14109,16 +14106,16 @@ De invoerregel van Olo is verouderd
 Olo's input rule isn't installed
 De invoerregel van Olo is niet geïnstalleerd
 
-Olo's login screen
+Olo’s login screen
 Aanmeldscherm van Olo
 
-Olo's own
+Olo’s own
 Van Olo
 
-Olo's own model is still in use.
+Olo’s own model is still in use.
 Het model van Olo is nog in gebruik.
 
-Olo's own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)
+Olo’s own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)
 Het handpalmmodel van Olo is getraind op {} echte aanrakingen. Train een eigen model in Voorkeuren ▸ Touchpad en muis ▸ Aanraking
 
 Olo's releases couldn't be listed: {}
@@ -14217,7 +14214,7 @@ Op tv
 On This Computer
 Op deze computer
 
-On a PC keyboard, Alt is where a Mac's ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.
+On a PC keyboard, Alt is where a Mac’s ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.
 Op een pc-toetsenbord zit Alt waar op een Mac ⌘ zit. Na omwisselen wordt de toets naast de spatiebalk ⌘ in het Mac-profiel en de Windows-toets Option. De instelling geldt per toetsenbord, dus een aangesloten Apple-toetsenbord behoudt zijn indeling.
 
 On a call
@@ -14322,7 +14319,7 @@ Misschien staat er nog een bestand in de map van {}: Agent ▸ Geplakte bestande
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Bij dezelfde app, titel en tekst vervangt de nieuwe melding de vorige als die nog zichtbaar of ongelezen is.
 
-One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group’s color, Terminal’s {}.
 Een van de kleuren waarmee Olo onderdelen onderscheidt: labels, grafieken, tabbladgroepen en {} in Terminal.
 
 One of {}'s quotas
@@ -14574,7 +14571,7 @@ Open in een andere app: druk op R
 Open it to see what it and this computer’s Rex server are.
 Open het om te zien wat het en de Rex-server van deze computer zijn.
 
-Open kache's Log
+Open kache’s Log
 Logboek van kache openen
 
 Open links on this computer
@@ -14772,7 +14769,7 @@ Overzicht
 Overview of every window
 Overzicht van alle vensters
 
-Overview of the application's windows
+Overview of the application’s windows
 Overzicht van de vensters van het programma
 
 Overwrite the old data with zeros (slow)
@@ -14826,13 +14823,13 @@ Gekoppeld aan {}.
 Pairing
 Koppeling
 
-Pairing didn't work.
+Pairing didn’t work.
 Het koppelen is niet gelukt.
 
 Pairing didn’t finish. Try again, with the phone unlocked on its Bluetooth settings.
 Het koppelen is niet voltooid. Probeer het opnieuw, met de telefoon ontgrendeld op de Bluetooth-instellingen.
 
-Pairing with {} didn't work: {}.
+Pairing with {} didn’t work: {}.
 Koppelen aan {} is mislukt: {}.
 
 Pairing…
@@ -14877,7 +14874,7 @@ Alinea
 Part of a package group
 Onderdeel van een pakketgroep
 
-Part of an app's name
+Part of an app’s name
 Deel van een appnaam
 
 Partition
@@ -15332,7 +15329,7 @@ Geluid via dit apparaat afspelen
 Play a sound when Olo starts
 Een geluid afspelen bij het starten van Olo
 
-Play or pause the phone's music
+Play or pause the phone’s music
 Muziek van de telefoon afspelen of pauzeren
 
 Play sound through:
@@ -16110,7 +16107,7 @@ Neem een paar seconden van uw stem op zoals u normaal belt, met het gebruikelijk
 Record from:
 Opnemen via:
 
-Record the Computer's Sound
+Record the Computer’s Sound
 Computergeluid opnemen
 
 Record the Microphone
@@ -16176,7 +16173,7 @@ Verwijzing
 Reference:
 Verwijzing:
 
-Refining Olo's model on {} touches…
+Refining Olo’s model on {} touches…
 Olo-model bijtrainen met {} aanrakingen…
 
 Refresh
@@ -16672,7 +16669,7 @@ Nu herstarten…
 Restart Recording
 Opname opnieuw starten
 
-Restart and Shut Down end every program and stop the system in order, as Deskbar's menu does; Immediately doesn't wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).
+Restart and Shut Down end every program and stop the system in order, as Deskbar’s menu does; Immediately doesn’t wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).
 Herstarten en Uitschakelen sluiten alle programma’s en daarna het systeem netjes af, net als het Deskbar-menu. Bij Onmiddellijk wordt daar niet op gewacht. Houdt u de knop lang ingedrukt (vaak 4 tot 10 seconden), dan schakelt de firmware de meeste computers hoe dan ook uit.
 
 Restart kache
@@ -17985,7 +17982,7 @@ Deelt de verbinding van deze computer als eigen wifinetwerk. De adapter verbreek
 Sharing
 Delen
 
-Sharing this computer's connection as “{}”.
+Sharing this computer’s connection as “{}”.
 Deze computer deelt zijn verbinding als ‘{}’.
 
 Shell
@@ -18222,7 +18219,7 @@ Typen direct tonen
 Show what a message says
 Inhoud van berichten tonen
 
-Show what's used, not what's left
+Show what’s used, not what’s left
 Verbruik tonen in plaats van de resterende hoeveelheid
 
 Show:
@@ -18492,7 +18489,7 @@ Klein
 Small Month
 Kleine kalender
 
-Small: one line. Medium and Large: all it shows, Large's sky bigger.
+Small: one line. Medium and Large: all it shows, Large’s sky bigger.
 Klein: één regel. Middelgroot en groot tonen alle gegevens, bij groot met een groter hemelbeeld.
 
 Smaller
@@ -18591,7 +18588,7 @@ Sommige wachten
 Sonnet 5.5
 Sonnet 5.5
 
-Sorry, that didn't work. Please try again.
+Sorry, that didn’t work. Please try again.
 Dat is niet gelukt. Probeer het opnieuw.
 
 Sort By
@@ -19376,7 +19373,7 @@ Door TCP gemeten, in rust
 TCP’s round trip
 TCP-retourtijd
 
-TLS couldn't be set up: {}
+TLS couldn’t be set up: {}
 TLS-verbinding opzetten mislukt: {}
 
 TLS opened in
@@ -19544,7 +19541,7 @@ Meldingen over:
 Tell me when an agent whose pane isn’t in front:
 Geef een melding wanneer een agent op de achtergrond:
 
-Tell me when it runs out, and when it's back
+Tell me when it runs out, and when it’s back
 Melden als het quotum op is of weer vrijkomt
 
 Tell palms apart with a palm model
@@ -19592,7 +19589,7 @@ Terminal laat een instellingenbestand dat het niet kan lezen zoals het is: wat i
 Terminal shows each tab’s pull request on GitHub and whether its checks pass.
 Terminal toont voor elk tabblad de pull request op GitHub en de uitslag van de controles.
 
-Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
+Terminal’s shells here belong to this screen and end with it: open the person’s own Terminal for work to keep
 De shells in Terminal horen bij dit scherm en stoppen tegelijk met het scherm. Gebruik Terminal in uw eigen sessie om door te kunnen werken
 
 Terminals on the shared server run as rex, which the package makes without one.
@@ -19664,10 +19661,10 @@ Dat is de officiële Olo-repository.
 That isn't a telephone number or an address.
 Dit is geen telefoonnummer of adres.
 
-That isn't a value.
+That isn’t a value.
 Ongeldige waarde.
 
-That isn't one of the repository's worktrees.
+That isn’t one of the repository’s worktrees.
 Dit is geen werkboom van deze repository.
 
 That isn’t an SSH address: ssh://you@host
@@ -19700,10 +19697,10 @@ Dit geheim is leeg in Passwords.
 That tab connects the account to Mail and Calendar with its own sign-in.
 Dat tabblad verbindt het account met Mail en Calendar via een eigen login.
 
-That's all of them. Press {} to learn your hands.
+That’s all of them. Press {} to learn your hands.
 Klaar. Druk op {} om het model op uw handen te trainen.
 
-That's all this step needs.
+That’s all this step needs.
 Deze stap heeft genoeg gegevens.
 
 That’s too big to be a .repo file.
@@ -19718,16 +19715,16 @@ De API-ID moet een getal zijn.
 The API hash is 32 letters and digits (0–9, a–f).
 De API-hash bestaat uit 32 tekens (0–9 en a–f).
 
-The AirPods service isn't running.
+The AirPods service isn’t running.
 De AirPods-dienst is niet actief.
 
-The Bluetooth service (bluetoothd) isn't running.
+The Bluetooth service (bluetoothd) isn’t running.
 De Bluetooth-service (bluetoothd) is niet actief.
 
 The CLI’s default
 Standaard van de CLI
 
-The CPU doesn't offer “{}”.
+The CPU doesn’t offer “{}”.
 De CPU ondersteunt ‘{}’ niet.
 
 The DiskBackup service isn’t running
@@ -19817,7 +19814,7 @@ De accounts van de Token Manager konden niet worden verhuisd
 Token Manager’s service couldn’t be started there: {}
 De dienst van de Token Manager kon daar niet worden gestart: {}
 
-The VPN couldn't be saved.
+The VPN couldn’t be saved.
 VPN opslaan is mislukt.
 
 The Vault Is Empty
@@ -19932,7 +19929,7 @@ De laadlimiet is niet meer beschikbaar.
 The clipboard holds no file or picture to attach.
 Het klembord bevat geen bestand of afbeelding om bij te voegen.
 
-The clock service (systemd-timedated) isn't answering.
+The clock service (systemd-timedated) isn’t answering.
 De klokdienst (systemd-timedated) reageert niet.
 
 The code from {}, at {}.
@@ -19971,7 +19968,7 @@ De daemon weigerde.
 The day before, at {}
 De dag ervoor om {}
 
-The day's hit rate, the pool's slots in use, and the last hours' builds and hits.
+The day’s hit rate, the pool’s slots in use, and the last hours' builds and hits.
 Het trefferpercentage van vandaag, de bezette plaatsen in de pool en de builds en treffers van de afgelopen uren.
 
 The default words, under a line that names no one.
@@ -19983,13 +19980,13 @@ De bestemming is gewijzigd tijdens de upload. Controleer deze namen op de host: 
 The destination folder changed. Open it and start the upload again.
 De doelmap is gewijzigd. Open die en start de upload opnieuw.
 
-The device couldn't be disconnected.
+The device couldn’t be disconnected.
 De verbinding met het apparaat kon niet worden verbroken.
 
-The device couldn't be removed.
+The device couldn’t be removed.
 Het apparaat kon niet worden verwijderd.
 
-The device didn't connect.
+The device didn’t connect.
 Het apparaat heeft geen verbinding gemaakt.
 
 The disk is full.
@@ -19998,7 +19995,7 @@ De schijf is vol.
 The displays turn off after {}, before the screen saver can lock the screen.
 De schermen gaan na {} uit, voordat de schermbeveiliging het scherm kan vergrendelen.
 
-The displays' settings are Olo's own again, from when you leave Rescue.
+The displays’ settings are Olo’s own again, from when you leave Rescue.
 Bij het verlaten van de herstelmodus krijgen de schermen weer de standaardinstellingen van Olo.
 
 The export failed: {}
@@ -20151,10 +20148,10 @@ De pictogrammen waarmee {} overal wordt weergegeven.
 The infrared camera couldn’t be opened (its shutter, or another program).
 Kan de infraroodcamera niet openen. Controleer de sluiter en of een ander programma de camera gebruikt.
 
-The journal couldn't be read: {}
+The journal couldn’t be read: {}
 Logboek lezen mislukt: {}
 
-The kernel's own (recommended)
+The kernel’s own (recommended)
 Die van de kernel (aanbevolen)
 
 The key couldn’t be kept ({}).
@@ -20184,7 +20181,7 @@ De wachttijd is verstreken. Het lampje knippert weer. Raak {} nu aan.
 The key this app signs in to the host with isn’t one OpenSSH public key (ed25519, RSA, ECDSA or a security key’s) on one line, so Set Up writes nothing of it. Choose such a key for this host, then try again.
 De sleutel waarmee deze app zich bij de host aanmeldt, is niet één openbare OpenSSH-sleutel (ed25519, RSA, ECDSA of die van een beveiligingssleutel) op één regel, dus Instellen schrijft er niets van. Kies zo’n sleutel voor deze host en probeer het dan opnieuw.
 
-The key to DiskBackup's backups: without it they can't be read. DiskBackup keeps a copy in this computer's keyring; on another computer, it reads it from here.
+The key to DiskBackup’s backups: without it they can’t be read. DiskBackup keeps a copy in this computer’s keyring; on another computer, it reads it from here.
 Met deze sleutel kunnen de back-ups van DiskBackup worden gelezen. DiskBackup bewaart een kopie in de sleutelbos van deze computer. Op een andere computer haalt het de sleutel hier op.
 
 The key was removed: a touch of it no longer stands for your password.
@@ -20232,7 +20229,7 @@ De lijst is gewijzigd. Open het menu opnieuw.
 The list of Google accounts couldn’t be saved ({}).
 Lijst met Google-accounts opslaan is mislukt ({}).
 
-The log can't be opened: {}
+The log can’t be opened: {}
 Logbestand openen mislukt: {}
 
 The log stopped coming: {}
@@ -20253,7 +20250,7 @@ De aanmeldserver neemt het over.
 The look of every icon, window and control, in every app, and a wallpaper to match.
 De vormgeving van alle pictogrammen, vensters en knoppen in elke app, met een bijpassende achtergrond.
 
-The look's own
+The look’s own
 Van de huidige stijl
 
 The loss is a number, in percent.
@@ -20283,7 +20280,7 @@ Opnemen van de microfoon is mislukt ({}).
 The model
 Het model
 
-The model wasn't good enough to keep
+The model wasn’t good enough to keep
 Het model was niet nauwkeurig genoeg om te bewaren
 
 The module
@@ -20301,16 +20298,16 @@ De verhuizing is niet afgemaakt en {} is gestopt
 The move was given up
 De verhuizing is opgegeven
 
-The network couldn't be asked for receivers.
+The network couldn’t be asked for receivers.
 Zoeken naar ontvangers op het netwerk is mislukt.
 
-The network couldn't be forgotten.
+The network couldn’t be forgotten.
 Het netwerk vergeten is mislukt.
 
-The network couldn't be joined.
+The network couldn’t be joined.
 Deelnemen aan het netwerk is mislukt.
 
-The network couldn't be left.
+The network couldn’t be left.
 De verbinding met het netwerk verbreken is mislukt.
 
 The network failed.
@@ -20548,7 +20545,7 @@ De aanmelding is gedaan, maar {} heeft niet bevestigd dat het die heeft ({}). Al
 The sign-in wasn’t finished
 De aanmelding is niet afgerond
 
-The sky and temperature now, and what's coming.
+The sky and temperature now, and what’s coming.
 Het weer en de temperatuur nu, met de verwachting.
 
 The sound stopped reaching the video: {}
@@ -20587,7 +20584,7 @@ De terminal ging niet open: {}
 The terminal you typed in had ended, so what you typed wasn’t sent to it.
 De terminal waarin je typte was al gestopt, dus wat je typte is er niet naartoe gestuurd.
 
-The test didn't finish: {}.
+The test didn’t finish: {}.
 De test is niet voltooid: {}.
 
 The time zone lookup answered {}.
@@ -20626,7 +20623,7 @@ Het tijdelijke uploadbestand is gewijzigd.
 The upload’s temporary folder changed.
 De tijdelijke uploadmap is gewijzigd.
 
-The user session's systemd didn't answer.
+The user session’s systemd didn’t answer.
 Systemd van de gebruikerssessie heeft niet geantwoord.
 
 The video couldn’t be made: {}
@@ -20638,7 +20635,7 @@ De video ‘{}’ is opgeslagen.
 The voice message couldn’t be recorded ({}).
 Spraakbericht opnemen is mislukt ({}).
 
-The voice service isn't running.
+The voice service isn’t running.
 De spraakdienst is niet actief.
 
 The window server didn’t give its settings.
@@ -20650,13 +20647,13 @@ De vensters in rijen van ongeveer vierkante cellen.
 The workspace each display shows stays open in every Deskbar; each other one is its heading, with an arrow that shows its applications and puts them away again.
 De werkbladen die op een scherm te zien zijn, blijven in elke Deskbar uitgeklapt. Bij de andere ziet u alleen de naam en een pijltje waarmee u de apps toont of verbergt.
 
-The {} couldn't be changed.
+The {} couldn’t be changed.
 {} wijzigen is mislukt.
 
 The {} is a whole number.
 Vul voor {} een geheel getal in.
 
-The {} wasn't changed: an administrator's password is needed.
+The {} wasn’t changed: an administrator’s password is needed.
 Om {} te wijzigen is een beheerderswachtwoord nodig.
 
 Their new windows open there, on the display they open on. Uncheck an app to open its windows where you are again.
@@ -20713,13 +20710,13 @@ Er is niet genoeg vrije schijfruimte voor de update. Maak de pakketcache leeg (O
 There isn’t room for them on {}. Choose a shorter time, or make room there.
 Er is niet genoeg ruimte op {}. Kies een kortere periode of maak daar ruimte vrij.
 
-There's no Bluetooth adapter.
+There’s no Bluetooth adapter.
 Er is geen Bluetooth-adapter.
 
 There's no Ethernet adapter. A USB or Thunderbolt one shows here once it's plugged in.
 Geen ethernetadapter. Een USB- of Thunderbolt-adapter verschijnt hier zodra u die aansluit.
 
-There's no Wi-Fi adapter.
+There’s no Wi-Fi adapter.
 Geen wifiadapter.
 
 There: {} <{}>  ·  Here: {} <{}>
@@ -20809,7 +20806,7 @@ Deze computer is al ingesteld
 This Computer Is Ready
 Deze computer is klaar
 
-This Computer's Microphones
+This Computer’s Microphones
 Microfoons van deze computer
 
 This Computer’s
@@ -20896,7 +20893,7 @@ Deze computer draait Fedora {}.
 This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 Deze computer gebruikt het cryptobeleid FUTURE van Fedora. Dat dwingt OpenSSL @SECLEVEL=3 af (RSA van minstens 3072 bits) en blokkeert veelgebruikte sites en hulpmiddelen die nog TLS-certificaten van 2048 bits hebben (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 
-This computer's sensor sees when someone is in front of it.
+This computer’s sensor sees when someone is in front of it.
 De sensor van deze computer detecteert of er iemand voor het scherm zit.
 
 This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
@@ -21108,7 +21105,7 @@ Dit is uw eigen account: systemd schrijft er één koppeling in, {}/.config/syst
 This isn’t an Olo backup.
 Dit is geen back-up van Olo.
 
-This isn't the session at the computer, so the computer isn't restarted.
+This isn’t the session at the computer, so the computer isn’t restarted.
 De computer wordt alleen vanuit de lokale sessie herstart.
 
 This isn’t a repository’s address (git@host:owner/name.git, or https://…).
@@ -21190,10 +21187,10 @@ Deze stap is voltooid
 This step’s input would be sudo’s, which asks for a password here.
 De invoer van deze stap zou die van sudo zijn, en sudo vraagt hier om een wachtwoord.
 
-This touchpad doesn't report pressure, so it is left to libinput.
+This touchpad doesn’t report pressure, so it is left to libinput.
 Dit touchpad geeft geen druk door. Daarom verzorgt libinput de afhandeling.
 
-This touchpad uses libinput's palm rejection.
+This touchpad uses libinput’s palm rejection.
 libinput negeert palmcontact op dit touchpad.
 
 This upload exceeds 16 TiB. Upload the files in smaller groups.
@@ -21871,7 +21868,7 @@ Aanraking
 Touch ID
 Touch ID
 
-Touch ID isn't used here: its sensor works only with the Mac it's paired to, whose Secure Enclave alone can read what it senses. Use the computer's own fingerprint reader, or your password.
+Touch ID isn’t used here: its sensor works only with the Mac it’s paired to, whose Secure Enclave alone can read what it senses. Use the computer’s own fingerprint reader, or your password.
 De Touch ID-sensor werkt alleen met de Mac waaraan deze is gekoppeld. Alleen de Secure Enclave van die Mac kan de sensorgegevens lezen. Gebruik de vingerafdruklezer van deze computer of uw wachtwoord.
 
 Touch ID, touch your security key, or enter your password
@@ -21901,7 +21898,7 @@ Tracker
 Tracker couldn’t show it: {}
 Tracker kon het niet tonen: {}
 
-Tracker's Open With ▸ offers these for this kind, in this order.
+Tracker’s Open With ▸ offers these for this kind, in this order.
 In ‘Openen met’ toont Tracker voor dit bestandstype deze apps in deze volgorde.
 
 Tracking speed
@@ -21925,10 +21922,10 @@ Trainen voor uw handpalm
 Train for Your Palm…
 Trainen voor uw handpalm…
 
-Trained on {} of your touches ({} palms, {} fingers). It's kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.
+Trained on {} of your touches ({} palms, {} fingers). It’s kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.
 Getraind met {} van uw aanrakingen ({} handpalmen, {} vingers). Het model wordt bij uw instellingen en in back-ups bewaard. In Voorkeuren ▸ Touchpad en muis ▸ Aanraking kunt u het bekijken, uitschakelen of vergeten.
 
-Trained on {} of your touches, it did worse than Olo's untrained model on the {} kept back to test it, so it wasn't saved and nothing changed. Train again, resting your hands as you really do.
+Trained on {} of your touches, it did worse than Olo’s untrained model on the {} kept back to test it, so it wasn’t saved and nothing changed. Train again, resting your hands as you really do.
 Na training met {} aanrakingen presteerde dit model op de {} aparte testaanrakingen slechter dan het oorspronkelijke model van Olo. Het is daarom niet opgeslagen. Train opnieuw en laat uw handen rusten zoals u gewend bent.
 
 Transient {} capacity (retrying in {}s) — {}
@@ -22072,7 +22069,7 @@ Schakel toegang op afstand in en scan daarna de code met Rex op uw telefoon.
 Turn the display off after:
 Scherm uitschakelen na:
 
-Turn the tile's split
+Turn the tile’s split
 Splitsing van de tegel draaien
 
 Turn the touchpad off while a mouse is plugged in
@@ -22270,7 +22267,7 @@ Unarchive {} Chats
 Unavailable in this session. Olo Doctor sets this up; then log out and back in.
 Niet beschikbaar in deze sessie. Olo Doctor stelt het in; log daarna uit en weer in.
 
-Unavailable with this computer's power driver.
+Unavailable with this computer’s power driver.
 Niet beschikbaar met het energiestuurprogramma van deze computer.
 
 Under the Tray
@@ -23584,31 +23581,31 @@ Wat je typte heeft {} niet bereikt.
 What {} must not forget: given to it again each time it compacts its context, so it stays with it.
 Wat {} niet mag vergeten: wordt opnieuw gegeven telkens als het zijn context comprimeert, zodat het blijft.
 
-What's checked off shows here, the newest first.
+What’s checked off shows here, the newest first.
 Hier staan de afgeronde taken, de nieuwste eerst.
 
-What's due after today, the soonest first, each by its day.
+What’s due after today, the soonest first, each by its day.
 Wat na vandaag af moet, het eerstvolgende eerst, elk met zijn dag.
 
-What's due today, and anything overdue, shows here.
+What’s due today, and anything overdue, shows here.
 Hier staan de taken die vandaag af moeten of al te laat zijn.
 
-What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
+What’s made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 Wat voor sRGB is gemaakt, zoals vrijwel alle inhoud, behoudt zijn oorspronkelijke kleuren. Alleen inhoud met een groter kleurbereik gebruikt dat bereik.
 
-What's next (or on now): when, what and where, and what comes after it.
+What’s next (or on now): when, what and where, and what comes after it.
 De eerstvolgende of huidige afspraak: wanneer, wat en waar, met de afspraak die erop volgt.
 
-What's on the Clipboard
+What’s on the Clipboard
 Inhoud van het klembord
 
-What's still to come today, in order, each in its calendar's color; then the days after.
+What’s still to come today, in order, each in its calendar’s color; then the days after.
 De resterende afspraken van vandaag op volgorde en elk in de kleur van de eigen agenda. Daarna volgen de komende dagen.
 
-What's unread and what waits in apps, as cards to work through.
+What’s unread and what waits in apps, as cards to work through.
 Kaarten met ongelezen onderdelen en openstaande taken in apps, om één voor één af te handelen.
 
-What's waiting (red)
+What’s waiting (red)
 In afwachting (rood)
 
 Whatever the model says: it adds palms, never takes these away.
@@ -23755,7 +23752,7 @@ Oorzaken van cachemissers
 Wi-Fi
 Wifi
 
-Wi-Fi couldn't be turned on or off.
+Wi-Fi couldn’t be turned on or off.
 Wifi in- of uitschakelen is mislukt.
 
 Wi-Fi networks
@@ -24101,7 +24098,7 @@ U kunt {} blijven gebruiken terwijl uw bestanden worden gekopieerd. Daarna stopt
 You chose {}
 U koos {}
 
-You don't have permission to see inside this folder.
+You don’t have permission to see inside this folder.
 U hebt geen toestemming om de inhoud van deze map te bekijken.
 
 You don’t have permission to read it in 1Password.
@@ -24221,7 +24218,7 @@ Je eigen skills blijven ongemoeid. Verwijder ze om bij de volgende start van een
 Your own:
 Eigen:
 
-Your palm model couldn't be saved
+Your palm model couldn’t be saved
 Uw handpalmmodel kon niet worden opgeslagen
 
 Your palm model is ready: saving…
@@ -24365,7 +24362,7 @@ een back-up
 a backup and the unfinished one
 een back-up en de onvoltooide back-up
 
-a crate's misses together, the last 24 hours
+a crate’s misses together, the last 24 hours
 cachemissers per crate, afgelopen 24 uur
 
 a day ago
@@ -24478,13 +24475,13 @@ beantwoord door een toestaansregel
 answered by {}
 beantwoord door {}
 
-app_server's main thread: nice {}{}, {}
+app_server’s main thread: nice {}{}, {}
 hoofdthread van app_server: nice {}{}, {}
 
 applied
 toegepast
 
-as in 1Password's sidebar, or its UUID
+as in 1Password’s sidebar, or its UUID
 zoals in de zijbalk van 1Password, of de UUID
 
 as it goes
@@ -24631,10 +24628,10 @@ compilaties bezig
 could not load {}: {}
 kan {} niet laden: {}
 
-couldn't save the boost: {}
+couldn’t save the boost: {}
 versterking opslaan mislukt: {}
 
-couldn't save the setting: {}
+couldn’t save the setting: {}
 instelling opslaan mislukt: {}
 
 couldn’t be opened
@@ -24906,7 +24903,7 @@ het kan niet als afbeelding worden gelezen
 it changed as it was read ({} of {})
 het veranderde tijdens het lezen ({} van {})
 
-it couldn't be ended: {}
+it couldn’t be ended: {}
 beëindigen mislukt: {}
 
 it couldn’t be drawn at this size
@@ -25071,19 +25068,19 @@ kache is gestopt: builds gaan zonder cache door
 kache is stopped: it failed
 kache is door een fout gestopt
 
-kache isn't set up as a service
+kache isn’t set up as a service
 kache is niet als dienst ingesteld
 
-kache's daemon answered something unreadable ({})
+kache’s daemon answered something unreadable ({})
 de kache-dienst gaf een onleesbaar antwoord ({})
 
-kache's daemon didn't answer ({})
+kache’s daemon didn’t answer ({})
 de kache-dienst antwoordde niet ({})
 
-kache's daemon isn't answering
+kache’s daemon isn’t answering
 de kache-dienst reageert niet
 
-kache's daemon isn't answering ({})
+kache’s daemon isn’t answering ({})
 de kache-dienst reageert niet ({})
 
 kache's own settings, in {}; kache takes them as it starts again.
@@ -25095,13 +25092,13 @@ standaard van kache: {}
 kache's own: {} now
 standaard van kache: nu {}
 
-kache's service can't be asked
+kache’s service can’t be asked
 de kache-dienst kan niet worden geraadpleegd
 
-kache's service: {}
+kache’s service: {}
 kache-dienst: {}
 
-kache's settings file can't be read: {}
+kache’s settings file can’t be read: {}
 instellingenbestand van kache niet leesbaar: {}
 
 kache{} is running
@@ -25137,10 +25134,10 @@ nog minder dan een minuut
 level {} of 7
 stand {} van 7
 
-libinput's default
+libinput’s default
 standaard van libinput
 
-libinput's own: Olo's touch filter is off
+libinput’s own: Olo’s touch filter is off
 afhandeling door libinput: het aanraakfilter van Olo staat uit
 
 limited
@@ -25369,7 +25366,7 @@ olo-armadad actief
 olo-armadad v{} active
 olo-armadad v{} actief
 
-olo-complete didn't answer while learning.
+olo-complete didn’t answer while learning.
 olo-complete reageerde niet tijdens het leren.
 
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
@@ -25613,7 +25610,7 @@ draait in {}
 sav, sv2
 sav, sv2
 
-scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program's priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel's own. It is loaded over the kernel's own, which takes over again by itself if LAVD ever stops.
+scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program’s priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel’s own. It is loaded over the kernel’s own, which takes over again by itself if LAVD ever stops.
 scx_lavd is bedoeld voor interactief gebruik. Taken waarop iemand wacht krijgen voorrang. Builds en ander langdurig werk draaien eromheen. De ingestelde procesprioriteit weegt weinig mee. Bij zware belasting wachtte de vensterserver drie keer zo lang op de processor als met de kernelscheduler. Als LAVD stopt, neemt de kernelscheduler het automatisch weer over.
 
 server rejected all {} key(s) offered by SSH agent
@@ -25778,7 +25775,7 @@ de host antwoordde iets anders dan het item
 the host couldn’t be reached
 de host was niet bereikbaar
 
-the host didn't answer
+the host didn’t answer
 de host heeft niet geantwoord
 
 the host ended it
@@ -25928,7 +25925,7 @@ zijn eigen ~/.ssh, gemaakt door een oudere versie, met 1 privésleutel (ssh)
 the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
 zijn eigen ~/.ssh, gemaakt door een oudere versie, met {} privésleutels (ssh)
 
-the {} didn't get going: {}
+the {} didn’t get going: {}
 {} startte niet: {}
 
 then “{}” in front
@@ -26876,7 +26873,7 @@ other: {n} bezig
 {} About a microsecond each, on the {}.
 {} Ongeveer een microseconde per keer op de {}.
 
-{} Activity Monitor can do it once you give it full access, with an administrator's password.
+{} Activity Monitor can do it once you give it full access, with an administrator’s password.
 {} Activiteitenweergave kan dit doen als u met een beheerderswachtwoord volledige toegang geeft.
 
 {} Auto Approve answers Yes in {} s.
@@ -27131,13 +27128,13 @@ maximaal {} cd/m², {} over het hele scherm
 {} copied: 1Password doesn’t let other apps read its archive.
 {}. 1Password laat andere apps geen gearchiveerde onderdelen lezen.
 
-{} couldn't be added: {}.
+{} couldn’t be added: {}.
 {} kan niet worden toegevoegd: {}.
 
-{} couldn't be forgotten: {}.
+{} couldn’t be forgotten: {}.
 {} kan niet worden vergeten: {}.
 
-{} couldn't be found: {}
+{} couldn’t be found: {}
 {} niet gevonden: {}
 
 {} couldn’t all be put back: {}
@@ -27185,16 +27182,16 @@ Niet in de prullenbak teruggezet: {}. Kijk in ‘{}’.
 {} days ago
 {} dagen geleden
 
-{} didn't answer ({})
+{} didn’t answer ({})
 {} antwoordde niet ({})
 
-{} didn't answer a request: {}
+{} didn’t answer a request: {}
 {} antwoordde niet op een verzoek: {}
 
-{} didn't say where it is.
+{} didn’t say where it is.
 {} gaf de locatie niet door.
 
-{} didn't start pairing: {}.
+{} didn’t start pairing: {}.
 {} is niet begonnen met koppelen: {}.
 
 {} didn’t accept your keys for root
@@ -27464,7 +27461,7 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 {} is gone: its job can’t run again.
 {} is weg: zijn job kan niet opnieuw draaien.
 
-{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
+{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don’t reach it.
 {} heeft invoerapparaten overgenomen. Een overgenomen muis beweegt via zijn virtuele aanwijzer en reageert niet op instellingen die u hier wijzigt.
 
 {} is in the middle of a step. It reads this when the step ends.
@@ -27596,13 +27593,13 @@ Het quotum voor {} is bij alle accounts op
 {} is {}, {} is {}: programs built for one don’t run on the other.
 {} is {}, {} is {}: programma’s voor de een draaien niet op de ander.
 
-{} isn't paired with.
+{} isn’t paired with.
 {} is niet gekoppeld.
 
-{} isn't running. Start it to see its terminal.
+{} isn’t running. Start it to see its terminal.
 {} draait niet. Start hem om zijn terminal te zien.
 
-{} isn't shaped.
+{} isn’t shaped.
 {} heeft geen verkeersbeperking.
 
 {} isn't there (a disk not plugged in?)
@@ -27767,7 +27764,7 @@ Van elk frame is {} beschikbaar om te tekenen. Een frame begint {} na de vertica
 {} of them
 {} daarvan
 
-{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator's password.
+{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator’s password.
 {} daarvan horen bij een andere gebruiker. Activiteitenweergave kan deze beheren als u met een beheerderswachtwoord volledige toegang geeft.
 
 {} of these are there now.
@@ -28014,7 +28011,7 @@ other: {} heeft de terugrolbuffer op deze host ingesteld op {n} regels.
 {} stayed in the Trash.
 In de prullenbak gebleven: {}.
 
-{} steps in the last minute (a wheel's notches, a touchpad's moves)
+{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
 {} stappen in de afgelopen minuut (wielstappen of touchpadbewegingen)
 
 {} still isn’t set up
@@ -28533,7 +28530,7 @@ quotum {1} van {0}
 {}; not allowed {} (sign in again)
 {}. Geen toegang tot {} (meld u opnieuw aan)
 
-{}Run by {}. Echo cancellation isn't tried: a recording has no speakers' sound beside it to take out.
+{}Run by {}. Echo cancellation isn’t tried: a recording has no speakers' sound beside it to take out.
 {}Uitgevoerd door {}. Echo-onderdrukking wordt niet getest: bij de opname is geen apart luidsprekersignaal om weg te filteren.
 
 {}a heading {}
@@ -28726,7 +28723,7 @@ other: ‘{}’ en nog {n} programma’s zijn actief in dit venster. Toch sluite
 “{}” can’t be imported. {}
 ‘{}’ importeren is niet mogelijk. {}
 
-“{}” can't go inside itself.
+“{}” can’t go inside itself.
 ‘{}’ kan niet naar zichzelf worden verplaatst.
 
 “{}” can’t be deleted: 1Password keeps it for every account.
@@ -28750,7 +28747,7 @@ other: ‘{}’ en nog {n} programma’s zijn actief in dit venster. Toch sluite
 “{}” couldn't be printed. {}
 ‘{}’ afdrukken is mislukt. {}
 
-“{}” couldn't be read: {}
+“{}” couldn’t be read: {}
 ‘{}’ lezen mislukt: {}
 
 “{}” couldn't be saved. {}
@@ -28873,28 +28870,28 @@ Verbinding met ‘{}’ is verbroken.
 “{}” is {}: more than this computer has room for ({} free).
 ‘{}’ is {}: meer dan er op deze computer ruimte is ({} vrij).
 
-“{}” isn't a domain.
+“{}” isn’t a domain.
 ‘{}’ is geen domein.
 
-“{}” isn't a number
+“{}” isn’t a number
 ‘{}’ is geen getal
 
 “{}” isn't a picture StyledEdit can read.
 StyledEdit kan de afbeelding ‘{}’ niet lezen.
 
-“{}” isn't an IP address.
+“{}” isn’t an IP address.
 ‘{}’ is geen IP-adres.
 
 “{}” isn’t in the Trash any more
 ‘{}’ staat niet meer in de prullenbak
 
-“{}” isn't known
+“{}” isn’t known
 ‘{}’ is onbekend
 
 “{}” isn’t there any more
 ‘{}’ staat niet meer op deze plek
 
-“{}” isn't understood
+“{}” isn’t understood
 ‘{}’ wordt niet herkend
 
 “{}” isn’t a day I can read for when it ends: try Nov 20, 2026-11-20 or Friday.
@@ -29276,7 +29273,7 @@ Automatisch: {}
 the display says
 gemeld door het scherm
 
-Olo's guess
+Olo’s guess
 geschat door Olo
 
 your choice
@@ -30560,7 +30557,7 @@ Concepten
 All caught up
 Helemaal bij
 
-Nothing's in any inbox. New mail shows here as it comes.
+Nothing’s in any inbox. New mail shows here as it comes.
 Alle postvakken IN zijn leeg. Nieuwe berichten verschijnen hier.
 
 Reply All
@@ -30608,7 +30605,7 @@ Gevonden: {}. Als u een SSH-sleutel vervangt, voeg dan eerst de nieuwe openbare 
 Search on Server
 Op server zoeken
 
-Only each mailbox's newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
+Only each mailbox’s newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
 Hier staan alleen de nieuwste berichten van elk postvak. Zoek oudere berichten op de server of zoek met ‘in:anywhere’ in alle hier bewaarde berichten.
 
 {} cannot start because pool.accounts is missing. Restore the file from backup.
@@ -31212,13 +31209,13 @@ Onjuist wachtwoord
 Welcome
 Welkom
 
-There's no session to start
+There’s no session to start
 Geen sessie om te starten
 
 The session couldn’t start
 De sessie kon niet starten
 
-The login service isn't answering ({})
+The login service isn’t answering ({})
 Aanmeldservice reageert niet ({})
 
 its connection ended
@@ -31419,10 +31416,10 @@ Olo toevoegen aan het aanmeldscherm
 Adding RPM Fusion
 RPM Fusion toevoegen
 
-Installing Olo's login screen
+Installing Olo’s login screen
 Aanmeldscherm van Olo installeren
 
-Installing Olo's boot splash
+Installing Olo’s boot splash
 Opstartscherm van Olo installeren
 
 {}, {}; {} GB free.
@@ -31491,7 +31488,7 @@ Meer opties
 Installer
 Installatieprogramma
 
-The Installer runs as you, not as root: it asks for the administrator's password when it needs it.
+The Installer runs as you, not as root: it asks for the administrator’s password when it needs it.
 Start het installatieprogramma met uw eigen account. Het vraagt zo nodig om het beheerderswachtwoord.
 
 Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from it (CachyOS, EndeavourOS); this is neither.
@@ -31500,7 +31497,7 @@ Dit systeem wordt niet ondersteund. Olo vereist Fedora 44 of nieuwer, Arch Linux
 Olo needs Fedora 44 or newer; this is Fedora {}. Upgrade Fedora first.
 Olo vereist Fedora 44 of nieuwer. Werk eerst Fedora {} bij.
 
-This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo's repository sets up an atomic one.
+This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo’s repository sets up an atomic one.
 U gebruikt Fedora Atomic (Silverblue, Kinoite). Het installatieprogramma ondersteunt Fedora Workstation. Gebruik voor Fedora Atomic tools/setup.sh uit de Olo-repository.
 
 Olo is made for x86_64 and aarch64 computers; this is {}.
@@ -31515,10 +31512,10 @@ Het installatieprogramma ondersteunt Fedora Workstation 44 of nieuwer, Arch Linu
 Check the network connection, then try again.
 Controleer de netwerkverbinding en probeer het opnieuw.
 
-Check the network connection, then try again. If the system's software was updating, let it finish first.
+Check the network connection, then try again. If the system’s software was updating, let it finish first.
 Controleer de netwerkverbinding. Wacht tot de eventuele systeemupdate klaar is en probeer het opnieuw.
 
-RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
+RPM Fusion’s servers may be busy: try again in a while, or go on without it (Olo works without).
 De servers van RPM Fusion zijn mogelijk bezet. Probeer het later opnieuw of ga verder zonder RPM Fusion. Olo werkt ook zonder.
 
 RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.
@@ -31530,7 +31527,7 @@ Olo zoeken
 Check the network connection, then try again: what has come so far is kept.
 Controleer de netwerkverbinding en probeer het opnieuw. Gedownloade gegevens blijven bewaard.
 
-Try again: if the archive was damaged, it's downloaded again.
+Try again: if the archive was damaged, it’s downloaded again.
 Probeer het opnieuw. Een beschadigd archief wordt opnieuw gedownload.
 
 Another Olo installation is running.
@@ -31548,25 +31545,25 @@ Er ontbreekt een deel van het archief. Probeer het opnieuw.
 Try again.
 Probeer het opnieuw.
 
-The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
+The limits on open files couldn’t be raised ({}): Olo Doctor offers to raise them.
 De limiet voor open bestanden kon niet worden verhoogd ({}). Olo Doctor kan dit doen.
 
-The link couldn't be connected.
+The link couldn’t be connected.
 De koppeling verbinden is mislukt.
 
 Try again: this computer has no other login screen, so Olo needs its own.
 Probeer het opnieuw. Deze computer heeft geen ander aanmeldscherm, dus Olo heeft een eigen scherm nodig.
 
-Try again, or leave it out: Olo is on the login screen's session menu either way.
+Try again, or leave it out: Olo is on the login screen’s session menu either way.
 Probeer het opnieuw of sla deze stap over. Olo staat in beide gevallen in het sessiemenu van het aanmeldscherm.
 
 Try again, or leave it out.
 Probeer het opnieuw of sla deze stap over.
 
-Olo's boot splash couldn't be drawn
+Olo’s boot splash couldn’t be drawn
 Het opstartscherm van Olo kon niet worden getekend.
 
-Olo couldn't be made your session ({}): choose it from the login screen's gear.
+Olo couldn’t be made your session ({}): choose it from the login screen’s gear.
 Olo kon niet als sessie worden ingesteld ({}). Kies Olo via het tandwiel op het aanmeldscherm.
 
 Read Olo’s license. To install Olo, you must agree to it.
@@ -31677,7 +31674,7 @@ deze versie
 Olo settings before an import ({})
 Olo-instellingen vóór het importeren ({})
 
-This account's processes
+This account’s processes
 Processen van dit account
 
 Asking for the password…
@@ -31732,7 +31729,7 @@ Wisselpagina’s per leesbewerking (2ⁿ)
 Memory kept free (KB)
 Vrij te houden geheugen (KB)
 
-Group a session's tasks for fairness
+Group a session’s tasks for fairness
 Taken per sessie groeperen voor eerlijke verdeling
 
 The highest process ID
@@ -31857,7 +31854,7 @@ niet ondersteund door kache
 not a compile
 geen compilatie
 
-kache's own reason
+kache’s own reason
 eigen reden van kache
 
 not recorded
@@ -33162,10 +33159,10 @@ Er is een andere scheduler actief ({}). Olo heeft deze niet geladen.
 Now: another scheduler is loaded ({}) where LAVD would be.
 In plaats van LAVD is een andere scheduler actief ({}).
 
-Now: the kernel's own is scheduling.
+Now: the kernel’s own is scheduling.
 De eigen scheduler van de kernel is actief.
 
-LAVD is chosen, but the kernel's own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
+LAVD is chosen, but the kernel’s own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
 LAVD is gekozen, maar de eigen scheduler van de kernel is nu actief. LAVD is gestopt of de kernel heeft LAVD uitgeschakeld. De reden staat in Logs onder olo-scheduler.
 
 {} KB/s
@@ -36921,7 +36918,7 @@ Ontwikkeling
 Devices
 Apparaten
 
-Don't fade when\nmouse is here
+Don’t fade when\nmouse is here
 Muis hier:\nniet dimmen
 
 Fade now when\nmouse is here
@@ -36978,7 +36975,7 @@ Instellingen voor ‘{}’
 Show a red dot for unread items
 Een rode stip tonen bij ongelezen items
 
-Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
+Show a window from its tab’s menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
 Klik met rechts op de venstertitel of open de vermelding in de Deskbar en kies Tonen op tv. Kies voor een film in Viewer of Tracker Afspelen op.
 
 System tools
@@ -37708,7 +37705,7 @@ achtergrondwerk gestart door {}
 background work (by its name)
 achtergrondwerk (volgens de naam)
 
-a terminal's job, busy for a minute and more
+a terminal’s job, busy for a minute and more
 terminaltaak die al een minuut of langer bezig is
 
 Core limit
@@ -37825,13 +37822,13 @@ Wachten op een wachtwoord…
 Getting an address…
 Adres ophalen…
 
-Couldn't connect
+Couldn’t connect
 Verbinden mislukt
 
-The password wasn't accepted.
+The password wasn’t accepted.
 Het wachtwoord is geweigerd.
 
-The network didn't answer.
+The network didn’t answer.
 Het netwerk reageerde niet.
 
 No address was given out.
@@ -37945,7 +37942,7 @@ Encoder
 Errors
 Fouten
 
-Every program's
+Every program’s
 Alle programma’s
 
 Every thermal sensor
@@ -38065,7 +38062,7 @@ Normaal
 Not running
 Niet actief
 
-Nothing: it's asleep
+Nothing: it’s asleep
 Niets (slaapstand)
 
 Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
@@ -38110,7 +38107,7 @@ Rendering
 Reports a second
 Meldingen per seconde
 
-Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo’s udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
 Er ontbreken meldingen bij het bewegen van de muis. De ontvanger slaapt mogelijk door USB-energiebesparing (de udev-regel van Olo voorkomt dit) of de 2,4 GHz-verbinding verliest pakketten. Plaats de ontvanger dichterbij.
 
 Resident
@@ -38140,7 +38137,7 @@ Programma tonen in Tracker
 Show Programs in Tracker
 Programma’s tonen in Tracker
 
-Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Some touches wait for app_server: the pad’s reports are judged on the thread that draws, and it was busy
 Sommige aanrakingen moesten wachten omdat de tekenthread van app_server die het touchpad uitleest bezig was.
 
 Sooner
@@ -38164,7 +38161,7 @@ Systeemtijd
 Temperatures
 Temperaturen
 
-The mouse's reports arrive as they should
+The mouse’s reports arrive as they should
 De muis geeft bewegingen normaal door
 
 The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
@@ -38271,7 +38268,7 @@ Gebruik van {}
 GPU Clock
 GPU-kloksnelheid
 
-app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server hasn’t said yet, or this session has no displays of its own (a headless one).
 app_server heeft nog geen schermen gemeld of deze sessie heeft geen eigen schermen.
 
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
@@ -38283,10 +38280,10 @@ Een klein lokaal model van uw opdrachten kan de grijze suggesties in brush lever
 On, but olo-complete isn’t running: brush starts it as you next type in it.
 Aan. Bij de volgende invoer start brush olo-complete.
 
-TCP's bytes, each second
+TCP’s bytes, each second
 TCP-bytes per seconde
 
-TCP's bytes, each second (other users' need full access)
+TCP’s bytes, each second (other users' need full access)
 TCP-bytes per seconde (volledige toegang nodig voor andere gebruikers)
 
 Cool: a little ahead of the heat
@@ -38298,7 +38295,7 @@ Koeler (veel eerder koelen, meer geluid)
 Coolest: at the first sign of work, the loudest
 Koelst (koelen bij de eerste belasting, meeste geluid)
 
-Auto: the firmware's own curve
+Auto: the firmware’s own curve
 Automatisch (ventilatorcurve van de firmware)
 
 realtime
@@ -39799,7 +39796,7 @@ De accentkleur van ‘{}’ is niet gewijzigd: {}
 {} on {}, {}
 {} op {}, {}
 
-{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
+{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what’s sent to it.
 {} heeft een ouder AirPlay: een scherm dat erop wordt getoond loopt een paar seconden achter, en anderen op het netwerk zouden kunnen zien wat ernaartoe wordt gestuurd.
 
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
@@ -39998,7 +39995,7 @@ other: De {n} bewerkte video’s worden naast de originelen geëxporteerd als de
 It closes once it’s sent.
 Het sluit zodra het bericht is verzonden.
 
-It couldn't be disconnected.
+It couldn’t be disconnected.
 De verbinding verbreken is mislukt.
 
 {} · Recorder
@@ -40151,7 +40148,7 @@ Geluid afspelen op het andere apparaat
 The connected device didn’t ask for sound when it connected.
 Het verbonden apparaat heeft bij het verbinden geen geluid gevraagd.
 
-The connection couldn't be changed.
+The connection couldn’t be changed.
 De verbinding wijzigen is mislukt.
 
 Share the clipboard’s text
@@ -40525,10 +40522,10 @@ De prullenbak op deze host leidt buiten uw persoonlijke map, dus er wordt vanaf 
 The Trash’s own folders can’t be changed from here.
 De eigen mappen van de prullenbak kunnen vanaf hier niet worden gewijzigd.
 
-The VPN couldn't be connected.
+The VPN couldn’t be connected.
 Verbinden met de VPN is mislukt.
 
-The VPN couldn't be removed.
+The VPN couldn’t be removed.
 De VPN verwijderen is mislukt.
 
 The folder couldn’t be made: {}.
@@ -40543,7 +40540,7 @@ De host kon het verzoek niet lezen. Start de download opnieuw.
 The host’s list of the items to download is damaged, so nothing was downloaded.
 De lijst van de host met de te downloaden onderdelen is beschadigd, dus er is niets gedownload.
 
-The hotspot couldn't be started.
+The hotspot couldn’t be started.
 De hotspot starten is mislukt.
 
 The record of where “{}” came from is damaged.

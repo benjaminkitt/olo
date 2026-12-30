@@ -435,6 +435,22 @@ fn writable(text: &str) -> bool {
     (digits >= 3 && t.chars().all(|ch| ch.is_ascii_digit() || " +-().".contains(ch))) || (t.contains('@') && t.contains('.') && !t.contains(' '))
 }
 
+/// A service reply as the window shows it. Keep paths and diagnostic details
+/// as received. Only change the fixed words of an untranslated English reply.
+fn service_error(text: &str) -> String {
+    let shown = olo_kit::words::of_said(text);
+    if shown != text || !text.contains('\'') {
+        return shown;
+    }
+    if matches!(text, "That isn't a telephone number or an address.") {
+        return text.replace('\'', "’");
+    }
+    if let Some(value) = text.strip_prefix("the phone didn't take it: ") {
+        return format!("the phone didn’t take it: {value}");
+    }
+    shown
+}
+
 impl Phone {
     pub fn new(cx: &mut Cx<Phone>) -> Phone {
         let saved: Saved = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -571,7 +587,7 @@ impl Phone {
                 let threads = match phone::ask(&Request::Conversations, ASK) {
                     Ok(r) if r.ok => Ok(r.conversations.unwrap_or_default()),
                     // (The service's words, in English: in the person's language here.)
-                    Ok(r) => Err(r.error.map(|e| olo_kit::words::of_said(&e)).unwrap_or_else(|| olo_kit::words::tr("The phone service wouldn’t say.").into())),
+                    Ok(r) => Err(r.error.map(|e| service_error(&e)).unwrap_or_else(|| olo_kit::words::tr("The phone service wouldn’t say.").into())),
                     Err(_) => Err(olo_kit::words::tr("The phone service isn’t running.").into()),
                 };
                 let contacts = phone::ask(&Request::Contacts { query: String::new() }, ASK).ok().and_then(|r| r.contacts).unwrap_or_default();
@@ -750,7 +766,7 @@ impl Phone {
         cx.work(
             move || match phone::ask(&Request::Send { to, text }, Duration::from_secs(90)) {
                 Ok(r) if r.ok => Ok(()),
-                Ok(r) => Err(r.error.map(|e| olo_kit::words::of_said(&e)).unwrap_or_else(|| olo_kit::words::tr("The phone didn’t take it.").into())),
+                Ok(r) => Err(r.error.map(|e| service_error(&e)).unwrap_or_else(|| olo_kit::words::tr("The phone didn’t take it.").into())),
                 Err(_) => Err(olo_kit::words::tr("The phone service isn’t running.").into()),
             },
             move |done| Msg::Sent(done, if from_draft { said } else { String::new() }),

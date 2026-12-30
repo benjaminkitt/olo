@@ -334,6 +334,12 @@ fn preferences(items: &mut Vec<Item>, otalk: bool, platform: olo_protocol::Platf
         let previous = |label: &str| match (s.panel, label) {
             ("backgrounds" | "display", "Color") => Some("Colour"),
             ("backgrounds", "Desktop Color") => Some("Desktop Colour"),
+            ("default-apps", "Olo’s Choice") => Some("Olo's Choice"),
+            ("display", "Everything else’s brightness") => Some("Everything else's brightness"),
+            ("performance", "The kernel’s own (recommended)") => Some("The kernel's own (recommended)"),
+            ("sound", "Clean up the microphone’s sound") => Some("Clean up the microphone's sound"),
+            ("sound", "Even out the voice’s level") => Some("Even out the voice's level"),
+            ("touchpad", "A resting palm can’t click (its pressure doesn’t count)") => Some("A resting palm can't click (its pressure doesn't count)"),
             ("notifications", "Bell count color") => Some("Bell count colour"),
             ("power", "Favor the front app as you type and click") => Some("Favour the front app as you type and click"),
             ("terminal", "Fill the chosen tab with its group’s color") => Some("Fill the chosen tab with its group’s colour"),
@@ -1724,6 +1730,12 @@ mod tests {
             }
             assert!(items.iter().any(|i| i.title == "Tastatur" && i.subtitle == "Einstellungen"));
             assert!(items.iter().any(|i| i.title == "Tastaturprofil: Befehlstaste"));
+            let brightness = "spawn:olo-preferences display --tab Colour --group  --show Everything else's brightness";
+            for query in ["everything else's brightness", "everything else’s brightness"] {
+                let hits = ranked(&crate::rank::words(query), items.iter(), |_| 0);
+                let item = hits.iter().find(|(_, i)| i.action.key().as_deref() == Some(brightness)).unwrap_or_else(|| panic!("missing {query}"));
+                assert_eq!(item.1.title, "Helligkeit von allem anderen");
+            }
             let saved = "spawn:olo-preferences backgrounds --tab  --group Desktop Colour --show Colour";
             for query in ["desktop color", "desktop colour"] {
                 let hits = ranked(&crate::rank::words(query), items.iter(), |_| 0);

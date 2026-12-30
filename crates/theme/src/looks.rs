@@ -78,8 +78,8 @@ pub const ICON_SETS: &[IconSet] = &[
     IconSet { id: CLASSIC, name: "Classic", about: "After BeOS: glossy, bright and friendly." },
     IconSet { id: "platinum", name: "Platinum", about: "After Mac OS 9: black outlines, lilac grays." },
     IconSet { id: "beos", name: "BeOS", about: "As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines." },
-    IconSet { id: "amiga", name: "AmigaOS", about: "As Workbench drew its icons: flat faces in a screen's sixteen pens, black outlines." },
-    IconSet { id: "aqua", name: "Aqua", about: "After Mac OS X's Aqua: shinier and bluer, with soft outlines." },
+    IconSet { id: "amiga", name: "AmigaOS", about: "As Workbench drew its icons: flat faces in a screen’s sixteen pens, black outlines." },
+    IconSet { id: "aqua", name: "Aqua", about: "After Mac OS X’s Aqua: shinier and bluer, with soft outlines." },
     IconSet { id: "flat", name: "Flat", about: "Modern and flat: each thing seen straight on, in plain faces, no outlines." },
 ];
 

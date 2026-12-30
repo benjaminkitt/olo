@@ -157,7 +157,7 @@ impl DaemonWin {
         let ours = std::process::id() as i32;
         let (headline, detail) = match &self.status {
             None => (words::tr("Checking…").to_owned(), String::new()),
-            Some(Err(e)) => (e.message(), words::tr("New shells can't start until it's running again.").to_owned()),
+            Some(Err(e)) => (e.message(), words::tr("New shells can’t start until it’s running again.").to_owned()),
             Some(Ok(s)) => {
                 let here = s.shells.iter().filter(|sh| sh.client == Some(ours)).count();
                 let shells = words::count(s.shells.len() as u64, "1 shell", "{n} shells");

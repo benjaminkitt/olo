@@ -209,7 +209,7 @@ fn search(link: &'static Link) {
             Err(e) => {
                 tracing::warn!("airplay: the network couldn't be asked: {e}");
                 s.found.get_or_insert_with(Vec::new);
-                s.said = Some((true, olo_kit::words::tr("The network couldn't be asked for receivers.").into()));
+                s.said = Some((true, olo_kit::words::tr("The network couldn’t be asked for receivers.").into()));
             }
         }
         drop(s);
@@ -255,7 +255,7 @@ fn begin_pairing(link: &'static Link, r: Receiver) {
         s.pairing = Some(Pending { prompt: prompt.clone(), connection: None });
     }
     act(link, key, Some(&prompt), "Asking…", move || {
-        let pairing = Pairing::begin(at, r.older, &r.device_id, &r.name, WAIT).map_err(|e| olo_kit::tr!("{} didn't start pairing: {}.", r.name, e))?;
+        let pairing = Pairing::begin(at, r.older, &r.device_id, &r.name, WAIT).map_err(|e| olo_kit::tr!("{} didn’t start pairing: {}.", r.name, e))?;
         Ok(Done::Code(Box::new(pairing)))
     });
 }
@@ -275,7 +275,7 @@ fn answer(link: &'static Link, prompt: &Arc<Prompt>, code: Option<String>) -> bo
     drop(s);
     let name = prompt.name.clone();
     act(link, prompt.key.clone(), Some(prompt), "Pairing…", move || {
-        p.finish_for_menu(code.trim()).map_err(|e| olo_kit::tr!("Pairing with {} didn't work: {}.", name, e))?;
+        p.finish_for_menu(code.trim()).map_err(|e| olo_kit::tr!("Pairing with {} didn’t work: {}.", name, e))?;
         Ok(Done::Message(olo_kit::tr!("Paired with {}.", name)))
     });
     true
@@ -287,7 +287,7 @@ fn add(link: &'static Link, r: Receiver) {
     let Some(at) = r.at() else { return };
     act(link, key_of(&r), None, "Adding…", move || {
         cast::check(at, WAIT).map_err(|e| format!("{}: {e}.", r.name))?;
-        kept::keep(kept::Kept { device_id: r.device_id, name: r.name.clone(), credentials: String::new(), speaks: r.speaks }).map_err(|e| olo_kit::tr!("{} couldn't be added: {}.", r.name, e))?;
+        kept::keep(kept::Kept { device_id: r.device_id, name: r.name.clone(), credentials: String::new(), speaks: r.speaks }).map_err(|e| olo_kit::tr!("{} couldn’t be added: {}.", r.name, e))?;
         Ok(Done::Message(olo_kit::tr!("Added {}.", r.name)))
     });
 }
@@ -556,7 +556,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     }
     // (One from before AirPlay 2 has no way to encipher what it's sent.)
     if let Some(r) = picked.as_ref().filter(|r| r.found.as_ref().is_some_and(|f| f.older)) {
-        ui.add(inline_warning(olo_kit::tr!("{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.", r.name)));
+        ui.add(inline_warning(olo_kit::tr!("{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what’s sent to it.", r.name)));
     }
     let mut row = div().flex().flex_row().items_center().gap(px(m::SPACING)).child(Button::new(if searching { "Searching…" } else { "Search" }).enabled(!searching).on_click(move |_, _| search(link)));
     if let Some(r) = picked {
@@ -595,12 +595,12 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                     row = row.child(Button::new("Check").enabled(!busy).on_click(move |_, _| {
                         let f = f.clone();
                         act(link, key.clone(), None, "Checking…", move || {
-                            let at = f.at().ok_or_else(|| olo_kit::tr!("{} didn't say where it is.", f.name))?;
+                            let at = f.at().ok_or_else(|| olo_kit::tr!("{} didn’t say where it is.", f.name))?;
                             if f.speaks == Speaks::Cast {
                                 cast::check(at, WAIT).map_err(|e| format!("{}: {e}.", f.name))?;
                                 return Ok(Done::Message(olo_kit::tr!("{} answers.", f.name)));
                             }
-                            let k = kept::of(f.speaks, &f.device_id, &f.name).ok_or_else(|| olo_kit::tr!("{} isn't paired with.", f.name))?;
+                            let k = kept::of(f.speaks, &f.device_id, &f.name).ok_or_else(|| olo_kit::tr!("{} isn’t paired with.", f.name))?;
                             olo_airplay::check(at, &k, WAIT).map_err(|e| format!("{}: {e}.", f.name))?;
                             Ok(Done::Message(olo_kit::tr!("{} knows this computer.", f.name)))
                         });
@@ -611,7 +611,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                     let (kept, name) = (kept.clone(), name.clone());
                     act(link, key.clone(), None, "Forgetting…", move || {
                         // (One that isn't kept any more is forgotten too.)
-                        kept::forget(kept.speaks, &kept.device_id, &kept.name).map_err(|e| olo_kit::tr!("{} couldn't be forgotten: {}.", name, e))?;
+                        kept::forget(kept.speaks, &kept.device_id, &kept.name).map_err(|e| olo_kit::tr!("{} couldn’t be forgotten: {}.", name, e))?;
                         Ok(Done::Message(match speaks {
                             Speaks::Cast => olo_kit::tr!("Forgot {}: add it again to use it.", name),
                             Speaks::AirPlay => olo_kit::tr!("Forgot {}: pair with it again to use it.", name),
@@ -629,7 +629,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         Some((false, done)) => ui.note(done),
         None => {}
     }
-    ui.note("Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.");
+    ui.note("Show a window from its tab’s menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.");
 }
 
 #[cfg(test)]

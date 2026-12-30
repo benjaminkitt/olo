@@ -413,7 +413,7 @@ fn short(cx: &WindowCx) -> bool {
 
 impl MainView {
     pub fn new(cx: &mut Cx<MainView>) -> MainView {
-        let account = text_field(cx, |f| f.name("Account").hint("as in 1Password's sidebar, or its UUID"));
+        let account = text_field(cx, |f| f.name("Account").hint("as in 1Password’s sidebar, or its UUID"));
         let lock = text_field(cx, |f| f.name("Password").password(true).secret(true));
         let search = search_field(cx, "Search");
         cx.subscribe(&lock, |v: &mut MainView, e: &TextFieldEvent, cx| match e {

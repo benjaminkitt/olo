@@ -713,7 +713,7 @@ fn mode_choices(ui: &mut Ui, power: Option<&PowerStatus>, facts: Option<&Facts>,
         for mode in Mode::ALL {
             let enabled = modes.is_some_and(|m| m.available.contains(&mode));
             let server = server.clone();
-            let description = if !enabled && modes.is_some() { "Unavailable with this computer's power driver." } else { mode.about() };
+            let description = if !enabled && modes.is_some() { "Unavailable with this computer’s power driver." } else { mode.about() };
             ui.add(
                 // (A mode the person changed says so, whichever is in use.)
                 RadioButton::new(
@@ -995,7 +995,7 @@ fn presence_box(ui: &mut Ui, sensor: Option<bool>) {
     let presence = ui.collect(|ui| {
         ui.check("Wake the display when you come back", p.wake_on_return, |s, v| s.power.wake_on_return = v);
         ui.check("Dim the display while you look away", p.dim_when_looking_away, |s, v| s.power.dim_when_looking_away = v);
-        ui.note(if readable { "This computer's sensor sees when someone is in front of it." } else { "Olo can't read the sensor yet: Olo Doctor installs what it needs." });
+        ui.note(if readable { "This computer’s sensor sees when someone is in front of it." } else { "Olo can't read the sensor yet: Olo Doctor installs what it needs." });
     });
     crate::windows::section(ui, "Presence", presence);
 }

@@ -355,7 +355,7 @@ fn failed(pending: Pending, e: &std::io::Error, on: &mut dyn FnMut(Update) -> bo
     if (!pending.is_empty() && !on(pending.update())) || !on(Update::Lines { new: Vec::new(), more: Vec::new() }) {
         return;
     }
-    on(Update::Failed(olo_kit::tr!("The journal couldn't be read: {}", e)));
+    on(Update::Failed(olo_kit::tr!("The journal couldn’t be read: {}", e)));
 }
 
 fn build(builder: &mut Builder, entries: &[journal::Entry]) -> Update {
@@ -457,7 +457,7 @@ fn run_file_with(path: &std::path::Path, follow: bool, wake: Wake, on: &mut dyn 
     let unopened = |e: Unopened| {
         Update::Failed(match e {
             Unopened::NotAFile => olo_kit::tr!("“{}” isn’t a file Logs can read.", shown),
-            Unopened::Io(e) => olo_kit::tr!("“{}” couldn't be read: {}", shown, e),
+            Unopened::Io(e) => olo_kit::tr!("“{}” couldn’t be read: {}", shown, e),
         })
     };
     let (mut f, mut id) = match open_log(path) {
@@ -815,7 +815,7 @@ mod tests {
         journal_of(&bad, 200, &["after one"], Damage::Header);
         let (from, to) = (bad.clone(), path.clone());
         let read = journal_followed(&path, vec![Box::new(move || std::fs::rename(from, to).unwrap())], 3);
-        let why = "The journal couldn't be read: not a journal file".to_owned();
+        let why = "The journal couldn’t be read: not a journal file".to_owned();
         assert_eq!(read, Some((vec!["before".to_owned()], Some((why, true)))), "a file that isn't a journal put in its place");
     }
 
@@ -902,7 +902,7 @@ mod tests {
             });
             (said, failed)
         };
-        let failed = |why: &str| (vec!["kept".to_owned()], Some((format!("The journal couldn't be read: {why}"), true)));
+        let failed = |why: &str| (vec!["kept".to_owned()], Some((format!("The journal couldn’t be read: {why}"), true)));
         assert_eq!(read(("kept", Damage::Not), ("lost", Damage::Array)), failed("an entry array that isn't one"), "the file being written");
         assert_eq!(read(("lost", Damage::Array), ("kept", Damage::Not)), (vec!["kept".to_owned()], None), "an older file");
         assert_eq!(read(("kept", Damage::Not), ("lost", Damage::Header)), failed("not a journal file"), "the file being written, not a journal's");

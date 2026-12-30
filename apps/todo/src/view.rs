@@ -546,7 +546,7 @@ fn main_column(v: &mut ToDoApp, width: f32, board_h: f32, cx: &mut Cx<ToDoApp>) 
     let mut col = div().size_full().flex().flex_col().child(header(v, width, cx));
     col = col.child(div().flex_1().min_h_0().child(content));
     if let Some(problem) = &v.problem {
-        col = col.child(div().px(px(list::CHECK_X)).py(px(4.0)).child(StringView::new(olo_kit::tr!("Couldn't save the change: {}", problem)).small(true).color(style::c(p.failure)).cut(true)));
+        col = col.child(div().px(px(list::CHECK_X)).py(px(4.0)).child(StringView::new(olo_kit::tr!("Couldn’t save the change: {}", problem)).small(true).color(style::c(p.failure)).cut(true)));
     }
     // Keys, where nothing that's typed in has the keyboard: ↑ and ↓ step
     // through the to-dos (on a board down a lane, ← and → across the

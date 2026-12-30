@@ -111,6 +111,27 @@ pub enum SetupAsk {
     Key(usize),
 }
 
+/// A service reply as the window shows it. Keep paths and diagnostic details
+/// as received. Only change the fixed words of an untranslated English reply.
+fn setup_reason(text: &str) -> String {
+    let shown = olo_kit::words::of_said(text);
+    if shown != text || !text.contains('\'') {
+        return shown;
+    }
+    if matches!(
+        text,
+        "This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it."
+            | "The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC."
+            | "The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC."
+    ) {
+        return text.replace('\'', "’");
+    }
+    if let Some(value) = text.strip_prefix("This sets Rex up on Linux. That machine runs ").and_then(|rest| rest.strip_suffix(": see Rex's documentation for it.")) {
+        return format!("This sets Rex up on Linux. That machine runs {value}: see Rex’s documentation for it.");
+    }
+    shown
+}
+
 /// The Add Host window while a host is set up: looked at, what it needs
 /// put to the person, root signed in, the steps carried out with what
 /// they write, or why it didn't go. Waiting and working have one
@@ -309,7 +330,7 @@ pub fn render_setup_panel(
         Stage::Cant { what, why } => AlertFrame::new("info")
             .child(alert_title(olo_kit::words::of_said(what)))
             .child(gap(m::TIGHT))
-            .child(body(olo_kit::words::of_said(why)))
+            .child(body(setup_reason(why)))
             .child(gap(m::SPACING))
             .child(buttons().child(button("Back", SetupDo::Back).default(true)))
             .into_element(),

@@ -507,10 +507,10 @@ pub fn view(v: &mut ToDoApp, cx: &mut Cx<ToDoApp>) -> Element {
     let entry = (v.place != Place::Done).then(|| entry_row(v, cx));
     let body = if n == 0 && !v.loading {
         let (text, detail) = match &v.place {
-            Place::Today => ("Nothing due today", "What's due today, and anything overdue, shows here."),
+            Place::Today => ("Nothing due today", "What’s due today, and anything overdue, shows here."),
             Place::Upcoming => ("Nothing coming up", "To-dos due after today show here, by day."),
-            Place::All => ("Nothing to do", "Every list's to-dos show here."),
-            Place::Done => ("Nothing done yet", "What's checked off shows here, the newest first."),
+            Place::All => ("Nothing to do", "Every list’s to-dos show here."),
+            Place::Done => ("Nothing done yet", "What’s checked off shows here, the newest first."),
             Place::List(_) => ("Nothing to do here", "Type a to-do above, and press Return."),
         };
         EmptyState::new(text).icon("todo").detail(detail).into_element()

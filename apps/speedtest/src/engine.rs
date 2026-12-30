@@ -436,8 +436,8 @@ fn server_ms(r: &Response) -> f64 {
 pub fn run(config: &Config, stop: &AtomicBool, tell: &(dyn Fn(Update) + Sync)) -> Result<Results, String> {
     let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     tell(Update::Phase(Phase::Connecting));
-    let tls = if config.server.tls { Some(crate::http::tls_config().map_err(|e| olo_kit::tr!("TLS couldn't be set up: {}", e))?) } else { None };
-    let (addrs, dns_ms) = crate::http::resolve(&config.server).map_err(|e| olo_kit::tr!("{} couldn't be found: {}", config.server.host, e))?;
+    let tls = if config.server.tls { Some(crate::http::tls_config().map_err(|e| olo_kit::tr!("TLS couldn’t be set up: {}", e))?) } else { None };
+    let (addrs, dns_ms) = crate::http::resolve(&config.server).map_err(|e| olo_kit::tr!("{} couldn’t be found: {}", config.server.host, e))?;
     // The first address that answers is every connection's.
     let mut opened = None;
     let mut why = String::new();
@@ -450,9 +450,9 @@ pub fn run(config: &Config, stop: &AtomicBool, tell: &(dyn Fn(Update) + Sync)) -
             Err(e) => why = format!("{addr}: {e}"),
         }
     }
-    let mut first = opened.ok_or_else(|| olo_kit::tr!("{} didn't answer ({})", config.server.host, why))?;
+    let mut first = opened.ok_or_else(|| olo_kit::tr!("{} didn’t answer ({})", config.server.host, why))?;
     let addr = first.peer;
-    let (_, r) = probe(&mut first).map_err(|e| olo_kit::tr!("{} didn't answer a request: {}", config.server.host, e))?;
+    let (_, r) = probe(&mut first).map_err(|e| olo_kit::tr!("{} didn’t answer a request: {}", config.server.host, e))?;
     if r.status != 200 {
         return Err(olo_kit::tr!("{} answered {} (not a speed test server?)", config.server.host, r.status));
     }
@@ -641,7 +641,7 @@ fn transfer(config: &Config, addr: SocketAddr, tls: Option<&Arc<rustls::ClientCo
     let bytes = total;
     if bytes == 0 {
         let why = failed.lock().unwrap().clone().unwrap_or_else(|| olo_kit::words::tr("nothing moved").into());
-        return Err(olo_kit::tr!("the {} didn't get going: {}", if down { "download" } else { "upload" }, why));
+        return Err(olo_kit::tr!("the {} didn’t get going: {}", if down { "download" } else { "upload" }, why));
     }
     // The rate once going: the first fifth left out. The best second.
     let skip = series.len() / 5;
@@ -736,9 +736,9 @@ mod tests {
         let stop = AtomicBool::new(false);
         let nowhere = Config { server: Server { host: "127.0.0.1".into(), port: 1, tls: false }, patience: Duration::from_secs(2), ..Config::default() };
         let e = run(&nowhere, &stop, &|_| {}).unwrap_err();
-        assert!(e.starts_with("127.0.0.1 didn't answer (127.0.0.1:1: "), "{e}");
+        assert!(e.starts_with("127.0.0.1 didn’t answer (127.0.0.1:1: "), "{e}");
         let unnamed = Config { server: Server { host: "no-such-host.invalid".into(), port: 443, tls: false }, ..Config::default() };
-        assert!(run(&unnamed, &stop, &|_| {}).unwrap_err().starts_with("no-such-host.invalid couldn't be found"));
+        assert!(run(&unnamed, &stop, &|_| {}).unwrap_err().starts_with("no-such-host.invalid couldn’t be found"));
     }
 
     #[test]

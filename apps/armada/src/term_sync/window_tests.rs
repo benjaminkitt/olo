@@ -1603,7 +1603,7 @@ fn an_agent_stopped_during_the_first_attach_says_so_in_its_pane() {
     // The host has already stopped the program. Its updated listing is still on the way.
     host.answer(true, 0, Err("no_live_pty"));
     answered_all(&window);
-    assert_eq!(copy(&window).0, olo_kit::tr!("{} isn't running. Start it to see its terminal.", "a"));
+    assert_eq!(copy(&window).0, olo_kit::tr!("{} isn’t running. Start it to see its terminal.", "a"));
     assert_eq!(ask(&window, |app, _| app.toast.clone()), before);
     let mut next = agent("a", AgentState::Working);
     next.pty_id = Some("p2".into());

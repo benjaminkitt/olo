@@ -1307,7 +1307,7 @@ mod tests {
     #[test]
     fn a_legend_wraps_into_even_columns() {
         let item = |name: &str| LegendItem { color: Hsla { h: 0.3, s: 0.5, l: 0.5, a: 1.0 }, name: name.to_owned().into(), value: "19".into() };
-        let items = [item("Hits"), item("Misses"), item("Built incrementally"), item("Couldn't be cached")];
+        let items = [item("Hits"), item("Misses"), item("Built incrementally"), item("Couldn’t be cached")];
         let one_row = legend_places(10_000.0, &items);
         assert!(one_row.iter().all(|(_, row)| *row == 0) && one_row.windows(2).all(|w| w[0].0 < w[1].0));
         // As wide as the first three take, not the four.

@@ -244,7 +244,7 @@ impl Screen {
                 Ok(())
             })();
             proxy.send(Done(match result {
-                Ok(()) => ("The displays' settings are Olo's own again, from when you leave Rescue.".into(), false),
+                Ok(()) => (olo_kit::words::tr("The displays’ settings are Olo’s own again, from when you leave Rescue.").into(), false),
                 Err(e) => (format!("The displays' settings weren't reset: {e}"), true),
             }));
         });

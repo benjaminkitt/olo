@@ -87,9 +87,9 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                         Job::Ask(r) => match ap::ask(&r, Duration::from_secs(20)) {
                             Ok(reply) if reply.ok => None,
                             Ok(reply) => reply.error,
-                            Err(_) => Some(olo_kit::words::tr("The AirPods service isn't running.").to_owned()),
+                            Err(_) => Some(olo_kit::words::tr("The AirPods service isn’t running.").to_owned()),
                         },
-                        Job::Save(s) => s.save().err().map(|e| olo_kit::tr!("Couldn't save: {}", e)),
+                        Job::Save(s) => s.save().err().map(|e| olo_kit::tr!("Couldn’t save: {}", e)),
                     };
                     let mut s = sh.lock().unwrap();
                     if s.error != error {
@@ -425,7 +425,7 @@ fn this_computer(ui: &mut Ui, link: &'static Link, a: &AirPods, settings: &AirPo
         }));
         if a.abilities.adaptive {
             ui.add(
-                CheckBox::new("Lower this computer's sound while you speak", settings.lower_when_speaking)
+                CheckBox::new("Lower this computer’s sound while you speak", settings.lower_when_speaking)
                     .enabled(a.settings.conversation_awareness != Some(false))
                     .on_toggle(save(|s, on| s.lower_when_speaking = on)),
             );
@@ -439,7 +439,7 @@ fn this_computer(ui: &mut Ui, link: &'static Link, a: &AirPods, settings: &AirPo
             ui.note("These need Bluetooth to listen for the AirPods: Olo Doctor can turn that on.");
         }
         let choices =
-            [(MicrophoneChoice::Computer, "This Computer's Microphones"), (MicrophoneChoice::AirPods, "AirPods (High Quality)"), (MicrophoneChoice::AirPodsHeadset, "AirPods (Call Quality)")];
+            [(MicrophoneChoice::Computer, "This Computer’s Microphones"), (MicrophoneChoice::AirPods, "AirPods (High Quality)"), (MicrophoneChoice::AirPodsHeadset, "AirPods (Call Quality)")];
         let at = choices.iter().position(|(c, _)| *c == settings.microphone).unwrap_or(0);
         let names: Vec<SharedString> = choices.iter().map(|(_, n)| SharedString::from(*n)).collect();
         let values: Vec<MicrophoneChoice> = choices.iter().map(|(c, _)| *c).collect();

@@ -144,7 +144,11 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                     s.busy = false;
                     s.error = r.err().map(|e| {
                         tracing::warn!("timedated: {e}");
-                        if systime::needs_auth(&e) { olo_kit::tr!("The {} wasn't changed: an administrator's password is needed.", what) } else { olo_kit::tr!("The {} couldn't be changed.", what) }
+                        if systime::needs_auth(&e) {
+                            olo_kit::tr!("The {} wasn’t changed: an administrator’s password is needed.", what)
+                        } else {
+                            olo_kit::tr!("The {} couldn’t be changed.", what)
+                        }
                     });
                     drop(s);
                     wake();
@@ -263,7 +267,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             _ => clock(ui, &clock_settings, &now),
         }
         if status.is_none() {
-            ui.note("The clock service (systemd-timedated) isn't answering.");
+            ui.note("The clock service (systemd-timedated) isn’t answering.");
         } else if busy {
             ui.note("Changing…");
         } else if let Some(e) = &error {

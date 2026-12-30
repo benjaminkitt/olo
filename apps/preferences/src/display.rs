@@ -758,7 +758,22 @@ fn panel_box(ui: &mut Ui, o: &OutputInfo, label_w: f32, server: &Server, field: 
             server2.configure_output(&name, OutputConfig { text, ..Default::default() });
         });
         // Why, under the fields' text.
-        ui.add(div().pl(px(label_w + m::TEXT_INSET)).child(StringView::new(olo_kit::words::of_said(&panel.text_why)).dim(true).wrap(true)));
+        let mut why = olo_kit::words::of_said(&panel.text_why);
+        // The monitor description stays as supplied. Only the density and
+        // app_server’s explanation of its pixels form this separate line.
+        if why == panel.text_why
+            && let Some((density, reason)) = why.strip_prefix("At ").and_then(|line| line.split_once(" pixels per inch, "))
+            && density.parse::<u32>().is_ok()
+            && matches!(
+                reason,
+                "each pixel's red, green and blue stripes are drawn separately, as ClearType does: a third of a pixel's sharpness across."
+                    | "text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down."
+                    | "text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known."
+            )
+        {
+            why = why.replace('\'', "’");
+        }
+        ui.add(div().pl(px(label_w + m::TEXT_INSET)).child(StringView::new(why).dim(true).wrap(true)));
     })(ui);
 }
 
@@ -785,7 +800,7 @@ fn panel_choices(panel: &olo_protocol::panels::Panel) -> [Vec<String>; 3] {
     use olo_protocol::panels::{Source, Subpixel, TextMode};
     let from = |source: Source| match source {
         Source::Display => tr("the display says"),
-        Source::Guess => tr("Olo's guess"),
+        Source::Guess => tr("Olo’s guess"),
         Source::Setting => tr("your choice"),
     };
     let automatic = || tr("Automatic").to_owned();
@@ -845,7 +860,7 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
                 to.configure_output(&name, OutputConfig { color_mode, ..Default::default() });
             });
             let why = match mode {
-                ColorMode::Accurate => "What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.",
+                ColorMode::Accurate => "What’s made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.",
                 ColorMode::Vivid => "sRGB's colors stretched over the panel's: brighter and more saturated than anything was made.",
             };
             ui.add(div().pl(px(label_w + m::TEXT_INSET)).child(StringView::new(why).dim(true).wrap(true)));
@@ -855,7 +870,7 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
             ui.add(
                 div()
                     .pl(px(label_w + m::TEXT_INSET))
-                    .child(StringView::new("HDR needs a setting at the computer's start: Olo Doctor offers it (“The built-in display's HDR is off”).").dim(true).wrap(true)),
+                    .child(StringView::new("HDR needs a setting at the computer’s start: Olo Doctor offers it (“The built-in display’s HDR is off”).").dim(true).wrap(true)),
             );
         }
         // HDR, kept only once seen to work (an alert asks, and reverts it).
@@ -886,7 +901,7 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
                 ui.add(
                     Slider::new(format!("sdr-{}", o.name), nits, color::MIN_SDR_NITS..=color::MAX_SDR_NITS)
                         .step(1.0)
-                        .label("Everything else's brightness")
+                        .label("Everything else’s brightness")
                         .value_text(format!("{nits:.0} cd/m²"))
                         .on_change(set),
                 );
@@ -1062,7 +1077,7 @@ fn graphics(ui: &mut Ui, outputs: &[OutputInfo], st: &mut State) {
             ui.add(
                 div()
                     .pl(px(label_w + m::TEXT_INSET))
-                    .child(StringView::new("Each display is drawn by the graphics it's wired to, so no frame crosses between them; the second sleeps while nothing uses it.").dim(true).wrap(true)),
+                    .child(StringView::new("Each display is drawn by the graphics it’s wired to, so no frame crosses between them; the second sleeps while nothing uses it.").dim(true).wrap(true)),
             );
         }
     });
@@ -1159,7 +1174,7 @@ mod tests {
     fn its_popups_are_one_width() {
         let short: Vec<String> = vec!["60 Hz".into(), "Standard".into(), "90°".into()];
         assert_eq!(field_width(&short), FIELD);
-        let long = vec!["Automatic: RGB stripes (Olo's guess)".to_owned(), "200% (Retina)".to_owned()];
+        let long = vec!["Automatic: RGB stripes (Olo’s guess)".to_owned(), "200% (Retina)".to_owned()];
         let wide = field_width(short.iter().chain(&long));
         assert!(wide > FIELD && wide % 2.0 == 0.0, "{wide}: wider, on the two-point grid");
         assert_eq!(popup_width("Scale:", 90.0, FIELD), 90.0 + FIELD);

@@ -129,7 +129,7 @@ impl View for Dialog {
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let (title, says) = (self.title(), self.says());
         let choose = |answer| cx.listener(move |d: &mut Self, _: &ClickEvent, cx| d.choose(answer, cx));
-        let refuse = Button::new("Don't Allow").default(true).on_click(choose(Answer::Refuse)).into_element().track_focus(&self.refuse);
+        let refuse = Button::new("Don’t Allow").default(true).on_click(choose(Answer::Refuse)).into_element().track_focus(&self.refuse);
         let allow = Button::new("Allow").on_click(choose(Answer::Allow));
         let below = |gap: f32, child: Element| div().w_full().mt(px(gap)).flex_shrink_0().child(child);
         div()

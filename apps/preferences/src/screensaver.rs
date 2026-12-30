@@ -179,7 +179,7 @@ fn fade(ui: &mut Ui, battery: bool) {
             Some(k) => s.set_corner_use(k, Some(CornerUse::StartScreenSaver)),
             None => s.screen_saver.fade_now = None,
         });
-        let never = corner_monitor(ui, ss.never_fade, "Don't fade when\nmouse is here", desktop, |s, k| match k {
+        let never = corner_monitor(ui, ss.never_fade, "Don’t fade when\nmouse is here", desktop, |s, k| match k {
             Some(k) => s.set_corner_use(k, Some(CornerUse::NoScreenSaver)),
             None => s.screen_saver.never_fade = None,
         });

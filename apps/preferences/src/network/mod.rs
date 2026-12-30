@@ -229,25 +229,25 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                     };
                     let r = match req {
                         Request::EndAdmin => Ok(()),
-                        Request::VpnUp(p) => nm::vpn_up(&p).map_err(|e| (e, tr("The VPN couldn't be connected."))),
-                        Request::Deactivate(a) => nm::deactivate(&a).map_err(|e| (e, tr("It couldn't be disconnected."))),
-                        Request::Delete(p) => nm::delete_profile(&p).map_err(|e| (e, tr("The VPN couldn't be removed."))),
+                        Request::VpnUp(p) => nm::vpn_up(&p).map_err(|e| (e, tr("The VPN couldn’t be connected."))),
+                        Request::Deactivate(a) => nm::deactivate(&a).map_err(|e| (e, tr("It couldn’t be disconnected."))),
+                        Request::Delete(p) => nm::delete_profile(&p).map_err(|e| (e, tr("The VPN couldn’t be removed."))),
                         Request::ImportWireguard(path) => {
                             let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                             done = Some(olo_kit::tr!("“{}” is imported.", name));
                             match std::fs::read_to_string(&path) {
                                 Ok(text) => nm::import_wireguard(&name, &text).map_err(|e| {
                                     said = Some(match &e {
-                                        olo_system::Error::Failure(why) => olo_kit::tr!("It isn't a WireGuard configuration: {}.", why),
-                                        _ => olo_kit::words::tr("The VPN couldn't be saved.").to_owned(),
+                                        olo_system::Error::Failure(why) => olo_kit::tr!("It isn’t a WireGuard configuration: {}.", why),
+                                        _ => olo_kit::words::tr("The VPN couldn’t be saved.").to_owned(),
                                     });
                                     (e, "")
                                 }),
-                                Err(e) => Err((olo_system::Error::Failure(e.to_string()), tr("The file couldn't be read."))),
+                                Err(e) => Err((olo_system::Error::Failure(e.to_string()), olo_kit::words::tr_keyed("The file couldn't be read.", "The file couldn’t be read."))),
                             }
                         }
-                        Request::StartHotspot { device, ssid, password } => nm::start_hotspot(&device, &ssid, &password).map_err(|e| (e, tr("The hotspot couldn't be started."))),
-                        Request::Connect(dev) => nm::connect(&dev).map_err(|e| (e, tr("The link couldn't be connected."))),
+                        Request::StartHotspot { device, ssid, password } => nm::start_hotspot(&device, &ssid, &password).map_err(|e| (e, tr("The hotspot couldn’t be started."))),
+                        Request::Connect(dev) => nm::connect(&dev).map_err(|e| (e, tr("The link couldn’t be connected."))),
                         Request::Addressing { device, profile, ipv4 } => {
                             // As this account, as NetworkManager lets it; else
                             // as root.
@@ -256,7 +256,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                                 Err(olo_system::Error::MethodError(name, ..)) if name.as_str().ends_with("PermissionDenied") => {
                                     ask(serde_json::json!({ "profile": { "profile": profile, "ipv4": ipv4, "device": device } }))
                                 }
-                                r => r.map_err(|e| (e, tr("The connection couldn't be changed."))),
+                                r => r.map_err(|e| (e, tr("The connection couldn’t be changed."))),
                             }
                         }
                         Request::Conf(c) => {
@@ -268,12 +268,12 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                             ask(serde_json::json!({ "hosts": { "text": text, "was": was } }))
                         }
                         Request::Shape { interface, shaping } => {
-                            done = Some(if shaping.is_on() { olo_kit::tr!("Shaping {}.", interface) } else { olo_kit::tr!("{} isn't shaped.", interface) });
+                            done = Some(if shaping.is_on() { olo_kit::tr!("Shaping {}.", interface) } else { olo_kit::tr!("{} isn’t shaped.", interface) });
                             ask(serde_json::json!({ "shape": { "interface": interface, "shaping": shaping } }))
                         }
-                        Request::Wireless(on) => nm::set_wireless_enabled(on).map_err(|e| (e, tr("Wi-Fi couldn't be turned on or off."))),
+                        Request::Wireless(on) => nm::set_wireless_enabled(on).map_err(|e| (e, tr("Wi-Fi couldn’t be turned on or off."))),
                         Request::Join(dev, net, mut pw) => {
-                            let r = nm::join(&dev, &net, pw.as_deref()).map_err(|e| (e, tr("The network couldn't be joined.")));
+                            let r = nm::join(&dev, &net, pw.as_deref()).map_err(|e| (e, tr("The network couldn’t be joined.")));
                             if let Some(pw) = pw.as_mut() {
                                 // SAFETY: zero bytes keep the string valid UTF-8.
                                 unsafe { pw.as_bytes_mut().fill(0) };
@@ -281,15 +281,15 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                             r
                         }
                         Request::JoinEnterprise(dev, net, mut e) => {
-                            let r = nm::join_enterprise(&dev, &net, &e).map_err(|e| (e, tr("The network couldn't be joined.")));
+                            let r = nm::join_enterprise(&dev, &net, &e).map_err(|e| (e, tr("The network couldn’t be joined.")));
                             for secret in [&mut e.password, &mut e.key_password] {
                                 // SAFETY: zero bytes keep the string valid UTF-8.
                                 unsafe { secret.as_bytes_mut().fill(0) };
                             }
                             r
                         }
-                        Request::Disconnect(dev) => nm::disconnect(&dev).map_err(|e| (e, tr("The network couldn't be left."))),
-                        Request::Forget(ssid) => nm::forget(&ssid).map_err(|e| (e, tr("The network couldn't be forgotten."))),
+                        Request::Disconnect(dev) => nm::disconnect(&dev).map_err(|e| (e, tr("The network couldn’t be left."))),
+                        Request::Forget(ssid) => nm::forget(&ssid).map_err(|e| (e, tr("The network couldn’t be forgotten."))),
                     };
                     let ok = r.is_ok();
                     let error = r.err().map(|(e, what)| {
@@ -577,7 +577,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
     };
     let status = match status {
         None => return ui.add(EmptyState::new("Looking for network devices…").icon("network-prefs")),
-        Some(Err(_)) => return ui.add(EmptyState::new("NetworkManager isn't running.").icon("network-prefs")),
+        Some(Err(_)) => return ui.add(EmptyState::new("NetworkManager isn’t running.").icon("network-prefs")),
         Some(Ok(s)) => s,
     };
     match section {
@@ -607,7 +607,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
 fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
     let link = st.link;
     let Some(dev) = status.devices.iter().find(|d| d.kind == Kind::Wifi).cloned() else {
-        ui.note("There's no Wi-Fi adapter.");
+        ui.note("There’s no Wi-Fi adapter.");
         return;
     };
     let text = if !status.wireless_hardware {
@@ -624,7 +624,7 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
             olo_kit::tr!("Connected to “{}”", name)
         }
     } else if dev.state == 120 || (dev.state == 30 && dev.failure().is_some()) {
-        olo_kit::words::tr(dev.failure().unwrap_or("Couldn't connect")).to_owned()
+        olo_kit::words::tr(dev.failure().unwrap_or("Couldn’t connect")).to_owned()
     } else {
         olo_kit::words::tr(dev.state_text()).to_owned()
     };
@@ -768,7 +768,7 @@ fn hotspot(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: bo
     ui.settings_section("Hotspot", |ui| match &extra.hotspot {
         Some(h) => {
             let active = h.active.clone();
-            ui.add(div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().child(StringView::new(olo_kit::tr!("Sharing this computer's connection as “{}”.", h.ssid)))).child(
+            ui.add(div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().child(StringView::new(olo_kit::tr!("Sharing this computer’s connection as “{}”.", h.ssid)))).child(
                 Button::new("Stop").enabled(!busy).on_click(move |_, _| {
                     let _ = link.tx.send(Request::Deactivate(active.clone()));
                 }),

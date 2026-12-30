@@ -96,7 +96,7 @@ impl View for DriveSetup {
                         self.status = (olo_kit::tr!("Backing up to Google Drive ({}), in the folder “{}”.", email, olo_diskbackup::drive::FOLDER), false);
                         self.done = Some(email);
                     }
-                    Err(e) => self.status = (olo_kit::tr!("Not set up: {}.", olo_kit::words::of_said(&e.to_string())), true),
+                    Err(e) => self.status = (olo_kit::tr!("Not set up: {}.", olo_diskbackup_ui::words::service_error(&e.to_string())), true),
                 }
             }
         }

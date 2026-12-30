@@ -64,9 +64,9 @@ impl Ask {
 
     fn failure(self) -> &'static str {
         match self {
-            Ask::On | Ask::Off => tr("Bluetooth couldn't be turned on or off."),
-            Ask::Connect => tr("The device didn't connect."),
-            Ask::Disconnect => tr("The device couldn't be disconnected."),
+            Ask::On | Ask::Off => tr("Bluetooth couldn’t be turned on or off."),
+            Ask::Connect => tr("The device didn’t connect."),
+            Ask::Disconnect => tr("The device couldn’t be disconnected."),
         }
     }
 }
@@ -174,7 +174,7 @@ pub fn dots(b: &Bluetooth, asks: &Asks) -> Option<bool> {
 pub fn tip(b: &Bluetooth, asks: &Asks) -> String {
     let names = |devices: &mut dyn Iterator<Item = &BluetoothDevice>| devices.map(|d| cut(&one_line(&d.name), NAME)).collect::<Vec<_>>().join(", ");
     if b.not_answering && asks.turning(b).is_none() {
-        return tr("Bluetooth's hardware isn't answering").to_owned();
+        return olo_kit::words::tr_keyed("Bluetooth's hardware isn't answering", "Bluetooth’s hardware isn’t answering").to_owned();
     }
     if !b.powered {
         return tr("Bluetooth is off.").to_owned();
@@ -196,7 +196,11 @@ pub fn menu(b: &Bluetooth, asks: &Asks, pods: &AirPodsState) -> Menu {
     let turning = asks.turning(b);
     let mut m = Menu::new("Bluetooth");
     if b.not_answering && turning.is_none() {
-        return m.note("Bluetooth's hardware isn't answering").separator().item("Open Olo Doctor", "run:olo-doctor").settings_item("bluetooth", "pref:bluetooth");
+        return m
+            .note(olo_kit::words::tr_keyed("Bluetooth's hardware isn't answering", "Bluetooth’s hardware isn’t answering"))
+            .separator()
+            .item("Open Olo Doctor", "run:olo-doctor")
+            .settings_item("bluetooth", "pref:bluetooth");
     }
     // (Turned on or off, it shows what was asked for.)
     let on = turning.map_or(b.powered, |ask| ask == Ask::On);

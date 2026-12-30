@@ -104,7 +104,7 @@ pub fn day_field(d: Date) -> String {
 /// The reminders offered for a to-do due at a time: none, then seconds
 /// before (what's kept), each with its words.
 pub const BEFORE_A_TIME: [(i64, &str); 7] = [
-    (0, "At the time it's due"),
+    (0, "At the time it’s due"),
     (5 * 60, "5 minutes before"),
     (15 * 60, "15 minutes before"),
     (30 * 60, "30 minutes before"),

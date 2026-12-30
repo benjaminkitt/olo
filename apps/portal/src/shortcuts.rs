@@ -709,7 +709,7 @@ impl View for Dialog {
         .paint_key(look)
         .w_full()
         .h(px(n as f32 * m::LABEL_ROW));
-        let no = Button::new("Don't Allow").on_click(cx.listener(|d: &mut Dialog, _: &ClickEvent, cx| d.finish(false, cx)));
+        let no = Button::new("Don’t Allow").on_click(cx.listener(|d: &mut Dialog, _: &ClickEvent, cx| d.finish(false, cx)));
         // (Return allows: the default button. Escape doesn't.)
         let yes = Button::new("Allow").default(true).on_click(cx.listener(|d: &mut Dialog, _: &ClickEvent, cx| d.finish(true, cx)));
         div()

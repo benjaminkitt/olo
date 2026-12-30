@@ -34,7 +34,7 @@
 (Pictures need "items": [{"picture": KEY}].)
 (Las imágenes necesitan "items": [{"picture": KEY}].)
 
-(The desktop is {} now: these show when it's {}.)
+(The desktop is {} now: these show when it’s {}.)
 (El escritorio está ahora {}: estos se ven cuando está {}.)
 
 (The last try didn't go through: {}.)
@@ -76,7 +76,7 @@ other: +{n}
 one: +{n} más
 other: +{n} más
 
-/etc/hosts can't be read: {}
+/etc/hosts can’t be read: {}
 No se puede leer /etc/hosts: {}
 
 /etc/sudoers.d/olo-agent-armada removed
@@ -481,7 +481,7 @@ Una copia lee un archivo cada vez y no deja en memoria lo que ha leído: nunca o
 A battery kept full wears faster: for a computer that's mostly plugged in.
 Una batería siempre llena se desgasta antes: para un ordenador que casi siempre está enchufado.
 
-A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.
+A board’s lanes are the list’s sections, one for each stage of the work, and last what’s done. Drag to-dos between them.
 Cada sección de la lista es una columna del tablero para una etapa del trabajo. La última contiene las tareas terminadas. Arrastra las tareas de una columna a otra.
 
 A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.
@@ -592,7 +592,7 @@ Un mes
 A move needs Olo’s helper on both hosts, built for their machines.
 Un traslado necesita el programa auxiliar de Olo en ambos hosts, compilado para sus máquinas.
 
-A name can't have a slash, start with a dot or a dash, or end in .lock.
+A name can’t have a slash, start with a dot or a dash, or end in .lock.
 Un nombre no puede tener una barra, empezar por un punto o un guion, ni terminar en .lock.
 
 A name was taken during the upload. Start the upload again to choose what to do.
@@ -703,7 +703,7 @@ Una referencia es como op://bóveda/elemento/campo (Copiar referencia del secret
 A repository’s key needs to be trusted
 Hay que confiar en la clave de un repositorio
 
-A resting palm can't click (its pressure doesn't count)
+A resting palm can’t click (its pressure doesn’t count)
 Palma apoyada: sin clic (su presión no cuenta)
 
 A rising swell
@@ -882,7 +882,7 @@ Actividad
 Activity Monitor
 Monitor de actividad
 
-Activity Monitor doesn't change {}.
+Activity Monitor doesn’t change {}.
 Monitor de actividad no cambia {}.
 
 Activity Preview
@@ -1140,7 +1140,7 @@ Inspirado en BeOS: brillante, luminoso y amable. Gris cielo de día y azul océa
 After Mac OS 9: black outlines, lilac grays.
 Inspirado en Mac OS 9: contornos negros, grises lila.
 
-After Mac OS X's Aqua: shinier and bluer, with soft outlines.
+After Mac OS X’s Aqua: shinier and bluer, with soft outlines.
 Inspirado en Aqua de Mac OS X: más brillante y más azul, con contornos suaves.
 
 After a minute
@@ -1954,7 +1954,7 @@ Apply {n} Changes
 one: Aplicar cambio
 other: Aplicar {n} cambios
 
-Applying asks for an administrator's password once while this window is open.
+Applying asks for an administrator’s password once while this window is open.
 Al aplicar se pide una vez la contraseña de un administrador mientras esta ventana esté abierta.
 
 Applying…
@@ -2002,7 +2002,7 @@ Las apps aparecen aquí cuando han enviado una notificación.
 Apps are waiting for logins.
 Hay apps esperando datos de inicio de sesión.
 
-Apps get the microphone's sound as it is.
+Apps get the microphone’s sound as it is.
 Las apps reciben el sonido del micrófono tal cual.
 
 Apr
@@ -2107,7 +2107,7 @@ Correctos ({})
 As List
 Como lista
 
-As Workbench drew its icons: flat faces in a screen's sixteen pens, black outlines.
+As Workbench drew its icons: flat faces in a screen’s sixteen pens, black outlines.
 Como Workbench dibujaba sus iconos: caras planas con los dieciséis lápices de la pantalla y contornos negros.
 
 As a board
@@ -2353,7 +2353,7 @@ Arriba
 At the start
 Al empezar
 
-At the time it's due
+At the time it’s due
 Al vencer
 
 At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
@@ -2404,7 +2404,7 @@ Adjuntar enlace…
 Attach a file or a link
 Adjuntar un archivo o un enlace
 
-Attach what's on the clipboard
+Attach what’s on the clipboard
 Adjuntar lo que hay en el portapapeles
 
 Attached files: {}
@@ -2516,7 +2516,7 @@ other: El modo automático le denegó a {} {n} comandos
 Auto mode refused: {}
 Denegado por el modo automático: {}
 
-Auto profile · the firmware's own curve
+Auto profile · the firmware’s own curve
 Perfil automático · la curva propia del firmware
 
 Auto-Tiling
@@ -2852,7 +2852,7 @@ Azul:
 Bluetooth
 Bluetooth
 
-Bluetooth couldn't be turned on or off.
+Bluetooth couldn’t be turned on or off.
 No se pudo activar ni desactivar Bluetooth.
 
 Bluetooth couldn’t open the phone’s messages ({}).
@@ -3167,16 +3167,16 @@ La cámara sigue desactivada
 Camera still on
 La cámara sigue activada
 
-Can't make {}: {}
+Can’t make {}: {}
 No se puede crear {}: {}
 
-Can't move it: {}
+Can’t move it: {}
 No se puede mover: {}
 
-Can't remove {}: {}
+Can’t remove {}: {}
 No se puede quitar {}: {}
 
-Can't tell git where it went: {}
+Can’t tell git where it went: {}
 No se puede decir a git adónde fue: {}
 
 Cancel
@@ -3781,7 +3781,7 @@ Limpiar el sonido del micrófono
 Clean Up Now
 Limpiar ahora
 
-Clean up the microphone's sound
+Clean up the microphone’s sound
 Limpiar el sonido del micrófono
 
 Cleaned up (made up).
@@ -3797,7 +3797,7 @@ other: Limpieza hecha: {n} entradas quitadas, {} liberados
 Cleaning up
 Limpiando
 
-Cleaning up the microphone's sound: {} ms behind{}.
+Cleaning up the microphone’s sound: {} ms behind{}.
 Limpiando el sonido del micrófono: {} ms de retraso{}.
 
 Clear
@@ -4624,7 +4624,7 @@ No se pudo leer el binario local de olo-armadad.
 Could not start background SSH runtime.
 No se pudo iniciar el entorno SSH en segundo plano.
 
-Couldn't be cached
+Couldn’t be cached
 No se pudo guardar en caché
 
 Couldn't check for a newer release.
@@ -4633,37 +4633,37 @@ No se pudo buscar una versión más reciente.
 Couldn’t create a folder: {}
 No se pudo crear una carpeta: {}
 
-Couldn't create a link: {}
+Couldn’t create a link: {}
 No se pudo crear un enlace: {}
 
 Couldn't look for a newer release: {}
 No se pudo buscar una versión más reciente: {}
 
-Couldn't paste: {}
+Couldn’t paste: {}
 No se pudo pegar: {}
 
 Couldn't reach {} on GitHub.
 No se pudo conectar con {} en GitHub.
 
-Couldn't reload: {}
+Couldn’t reload: {}
 No se pudo reiniciar: {}
 
-Couldn't save the change: {}
+Couldn’t save the change: {}
 No se ha podido guardar el cambio: {}
 
-Couldn't save the setting: {}
+Couldn’t save the setting: {}
 No se pudo guardar el ajuste: {}
 
 Couldn't save update settings: {}
 No se pudieron guardar los ajustes de actualización: {}
 
-Couldn't save what was dropped: {}
+Couldn’t save what was dropped: {}
 No se pudo guardar lo que se soltó: {}
 
-Couldn't save: {}
+Couldn’t save: {}
 No se pudo guardar: {}
 
-Couldn't search for devices.
+Couldn’t search for devices.
 No se pudieron buscar dispositivos.
 
 Couldn’t Inspect {}
@@ -5266,7 +5266,7 @@ Delete this backup? The space only it took is freed; files other backups hold to
 Delete this comment?
 ¿Eliminar este comentario?
 
-Delete to the line's start
+Delete to the line’s start
 Borrar hasta el inicio de la línea
 
 Delete {n} Screens
@@ -5843,7 +5843,7 @@ other: No molestar (faltan {n} minutos)
 Do Not Disturb is on
 No molestar está activado
 
-Do the result's other action
+Do the result’s other action
 Hacer la otra acción del resultado
 
 Dockerfile
@@ -5875,9 +5875,6 @@ En curso
 
 Domain:
 Dominio:
-
-Don't Allow
-No permitir
 
 Done
 Hecho
@@ -6116,7 +6113,7 @@ ENE
 ESE
 ESE
 
-Each Network's Own
+Each Network’s Own
 Los de cada red
 
 Each above everything else, as it started (rtkit)
@@ -6137,7 +6134,7 @@ Cada cuadro de {} que Aprobar solo puede responder cuenta atrás {} y luego se r
 Each box {} shows that Auto Approve may answer is answered Yes at once.
 Cada cuadro de {} que Aprobar solo puede responder se responde Sí al instante.
 
-Each cluster's cores change speed together; the governor decides how
+Each cluster’s cores change speed together; the governor decides how
 Los núcleos de un clúster cambian de velocidad juntos; el gobernador decide cómo
 
 Each command acts on every job selected that it can. Choose one alone to see its output.
@@ -6155,7 +6152,7 @@ Cada pantalla tiene sus propios espacios de trabajo.
 Each display is at its own best resolution and scale now: no rotation, mirroring, HDR or VRR, and night light off. Yours come back as you leave.
 Cada pantalla está ahora en su mejor resolución y escala: sin rotación, duplicado, HDR ni VRR, y la luz nocturna apagada. Los tuyos vuelven al salir.
 
-Each display is drawn by the graphics it's wired to, so no frame crosses between them; the second sleeps while nothing uses it.
+Each display is drawn by the graphics it’s wired to, so no frame crosses between them; the second sleeps while nothing uses it.
 Cada pantalla la dibuja la gráfica a la que está conectada, así que ningún fotograma pasa de una a otra; la segunda duerme mientras nada la usa.
 
 Each display’s Deskbar keeps the workspace that display shows open; each other one is its heading, with an arrow that shows its applications and puts them away again, in that Deskbar alone.
@@ -6173,7 +6170,7 @@ Cada tipo de entrada en el último minuto: cuántas, nunca qué teclas
 Each kind opens in this app wherever you open it, in Olo and in other programs. You can also choose it in Tracker with {}.
 Cada tipo se abre en esta app dondequiera que lo abras, en Olo y en otros programas. También puedes elegirla en Tracker con {}.
 
-Each network's own
+Each network’s own
 Los de cada red
 
 Each new window takes a tile, and the others make room.
@@ -6536,7 +6533,7 @@ Ethernet
 Even Columns
 Columnas iguales
 
-Even Out the Voice's Level
+Even Out the Voice’s Level
 Igualar el nivel de la voz
 
 Even With the Lid Closed
@@ -6551,7 +6548,7 @@ Los programas seguirán ejecutándose cuando {} cierre sesión. Este equipo no t
 Even out the tiles
 Igualar las casillas
 
-Even out the voice's level
+Even out the voice’s level
 Igualar el nivel de la voz
 
 Events:
@@ -6638,7 +6635,7 @@ Todas las interfaces
 Every key press and every frame go through the window server’s loop and its input thread. With this on they have processor {}, one of the fastest, to themselves: builds, browsers and every other program of yours run on the others, so nothing can keep them waiting.
 Cada pulsación de tecla y cada fotograma pasan por el bucle del servidor de ventanas y su hilo de entrada. Con esto activado tienen el procesador {}, uno de los más rápidos, para ellos solos: las compilaciones, los navegadores y todos tus demás programas van en los otros, así que nada puede hacerlos esperar.
 
-Every list's to-dos show here.
+Every list’s to-dos show here.
 Aquí aparecen las tareas de todas las listas.
 
 Every month
@@ -6722,7 +6719,7 @@ Todo
 Everything Else
 Todo lo demás
 
-Everything else's brightness
+Everything else’s brightness
 Brillo de todo lo demás
 
 Everything in the one you choose is shown until you stop sharing.
@@ -7217,7 +7214,7 @@ Ajustar al ancho
 Fix
 Arreglar
 
-Fix and apply what's checked
+Fix and apply what’s checked
 Arreglar y aplicar lo marcado
 
 Fix in Olo Doctor…
@@ -7622,7 +7619,7 @@ Pantalla completa
 Full Width
 Ancho completo
 
-Full access couldn't be asked for. {}
+Full access couldn’t be asked for. {}
 No se pudo pedir acceso completo. {}
 
 Full permissions updated; restarting agent seamlessly with verified resume.
@@ -7949,7 +7946,7 @@ H.264 (se reproduce en todas partes, en el procesador)
 H.264 (plays everywhere, on {})
 H.264 (se reproduce en todas partes, en {})
 
-HDR needs a setting at the computer's start: Olo Doctor offers it (“The built-in display's HDR is off”).
+HDR needs a setting at the computer’s start: Olo Doctor offers it (“The built-in display’s HDR is off”).
 El HDR necesita un ajuste al arrancar el ordenador: Olo Doctor lo ofrece («El HDR de la pantalla integrada está desactivado»).
 
 HDR video and pictures shine up to {} cd/m²; everything else is shown this bright.
@@ -8276,7 +8273,7 @@ Qué tan rápido va ahora
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 Lo alto que suena este micrófono se mide mientras hablas en una llamada, o con Probar.
 
-How many are due today, and the first of them, the overdue first, each in its list's color.
+How many are due today, and the first of them, the overdue first, each in its list’s color.
 Cuántas vencen hoy y las primeras de ellas, las vencidas primero, cada una con el color de su lista.
 
 How the host knew them isn’t kept with this
@@ -8418,7 +8415,7 @@ Si Passwords lo pide, permítelo allí.
 If it does, confirm here, and on the phone too.
 Si es así, confírmalo aquí y también en el teléfono.
 
-If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
+If nothing shows on the touchpad, your shirt doesn’t reach it: press Space to skip this.
 Si no aparece nada en el touchpad, tu camisa no llega: pulsa Espacio para saltar esto.
 
 If the machine loses power, up to a minute of what was just written can be lost.
@@ -8454,7 +8451,7 @@ Imagen
 Immediately
 Inmediatamente
 
-Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.
+Immediately needs a small helper that only the administrator can install. Until it’s installed, Immediately restarts or shuts down as Restart and Shut Down do.
 De inmediato necesita un pequeño ayudante que solo el administrador puede instalar. Hasta que se instale, De inmediato reinicia o apaga como lo hacen Reiniciar y Apagar.
 
 Import
@@ -8593,7 +8590,7 @@ En el selector de emojis, describe lo que quieres decir y pulsa ⌘↩ para cinc
 In the middle of the screen
 En el centro de la pantalla
 
-In the tray it's an icon's size; its name and value are in its tip.
+In the tray it’s an icon’s size; its name and value are in its tip.
 En la bandeja tiene el tamaño de un icono; su nombre y valor están en su ayuda.
 
 In use
@@ -8602,7 +8599,7 @@ En uso
 In use, with the weights it began from (not fine-tuned yet), on the {}.
 En uso, con los pesos con los que empezó (aún sin afinar), en el {}.
 
-In use: Olo's own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.
+In use: Olo’s own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.
 En uso: el propio de Olo para un {}, hecho con {} toques de manos reales en uno; detectó el {} % de las palmas y tomó el {} % de los dedos por palmas. Entrenar para tu palma lo ajusta a las tuyas.
 
 In use: yours, trained {} on {} touches; on touches kept back it caught {}% of palms and took {}% of fingers for palms.
@@ -8663,7 +8660,7 @@ Incluye {}. Compilado {}. Tus ventanas siguen abiertas.
 Includes {}. Choose one item alone to preview it.
 Incluye {}. Elige un solo elemento para ver su vista previa.
 
-Includes {}. Installing it restarts the window server. Olo's windows stay open, but {} will close.
+Includes {}. Installing it restarts the window server. Olo’s windows stay open, but {} will close.
 Incluye {}. Instalarla reinicia el servidor de ventanas. Las ventanas de Olo siguen abiertas, pero {} se cerrará.
 
 Includes {}. Your windows stay open.
@@ -9011,7 +9008,7 @@ Mantiene las conexiones con tus hosts. Ábrelo para ver los puertos reenviados a
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 Se elimina del host para todos los que lo usan; lo que guardaste en este ordenador se queda. Para conservarlo y quitarlo de en medio, archívalo en su lugar.
 
-It isn't a WireGuard configuration: {}.
+It isn’t a WireGuard configuration: {}.
 No es una configuración de WireGuard: {}.
 
 It isn’t one of your installed applications, and it runs:
@@ -9023,7 +9020,7 @@ Ya no está ahí.
 It lasts until it's turned off, the link goes away or the computer restarts. Changing it asks for an administrator's password once while this window is open.
 Dura hasta que se desactive, el enlace desaparezca o el ordenador se reinicie. Al cambiarlo se pide una vez la contraseña de un administrador mientras esta ventana esté abierta.
 
-It learned from {} of your touches, but app_server didn't keep it: it's likely older than this Preferences. Upgrade Olo (the new build in Deskbar's tray), then train again.
+It learned from {} of your touches, but app_server didn’t keep it: it’s likely older than this Preferences. Upgrade Olo (the new build in Deskbar’s tray), then train again.
 Aprendió de {} de tus toques, pero app_server no lo guardó: probablemente es más antiguo que estas Preferencias. Actualiza Olo (la compilación nueva en la bandeja de la Deskbar) y vuelve a entrenar.
 
 It leaves:
@@ -9107,7 +9104,7 @@ No volverá a arrancar cuando {} se reinicie.
 It wrote nothing: it ended before it started.
 No escribió nada: terminó antes de empezar.
 
-It's in use now, in place of Olo's own.
+It’s in use now, in place of Olo’s own.
 Ahora está en uso, en lugar del propio de Olo.
 
 Italian
@@ -9155,7 +9152,7 @@ Motivo de la comprobación para el último, abajo: {}. {} muestra los demás.
 Its check’s reason: {}.
 Motivo de la comprobación: {}.
 
-Its click is its own: a resting palm can't press.
+Its click is its own: a resting palm can’t press.
 Su clic es suyo: una palma apoyada no puede pulsar.
 
 Its command is for the agent that asked for it, those above that agent, and the project’s lead.
@@ -9736,10 +9733,10 @@ adjuntos y etiquetas
 attachments, sections and tags
 adjuntos, secciones y etiquetas
 
-can't reach the sound server
+can’t reach the sound server
 no se puede contactar con el servidor de sonido
 
-can't record
+can’t record
 no se puede grabar
 
 the item lists no ID it can be read by
@@ -9787,10 +9784,10 @@ la cámara se detuvo antes de dar la imagen
 the host answered something else
 el host respondió otra cosa
 
-the microphone the person agreed to couldn't be opened
+the microphone the person agreed to couldn’t be opened
 no se pudo abrir el micrófono aceptado
 
-the microphone the person agreed to isn't connected any more
+the microphone the person agreed to isn’t connected any more
 el micrófono aceptado ya no está conectado
 
 the microphone was disconnected
@@ -9799,7 +9796,7 @@ el micrófono se desconectó
 the recorder stopped
 la grabación se detuvo
 
-the sound server can't be asked about the microphone
+the sound server can’t be asked about the microphone
 no se puede consultar el micrófono al servidor de sonido
 
 the sound server moved the recording to another microphone
@@ -9817,7 +9814,7 @@ el servidor de sonido no pudo confirmar el micrófono
 the sound server opened the microphone “{}”, not “{}”
 el servidor de sonido abrió el micrófono «{}» en lugar de «{}»
 
-the sound server didn't say which microphone it opened for “{}”
+the sound server didn’t say which microphone it opened for “{}”
 el servidor de sonido no indicó qué micrófono abrió para «{}»
 
 the sound server stopped
@@ -10822,7 +10819,7 @@ Salir de Rescue
 Leave it to Claude: nothing is answered; it waits for a person
 Dejarlo a Claude: no se responde nada; espera a una persona
 
-Leave the DNS servers empty to use the network's. DNS servers set for every link (the DNS tab) take the place of these.
+Leave the DNS servers empty to use the network’s. DNS servers set for every link (the DNS tab) take the place of these.
 Deja vacíos los servidores DNS para usar los de la red. Los servidores DNS fijados para cada enlace (pestaña DNS) sustituyen a estos.
 
 Leaving zombies
@@ -11064,7 +11061,7 @@ Velocidad del enlace
 Link…
 Enlace…
 
-Linux's scheduler as it comes (EEVDF): fair to every program, whatever it's doing. Olo's own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
+Linux’s scheduler as it comes (EEVDF): fair to every program, whatever it’s doing. Olo’s own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
 El planificador de Linux tal cual viene (EEVDF): justo con cada programa, haga lo que haga. Los hilos propios de Olo que alguien espera son de tiempo real, por encima de cualquier programa con cualquiera de los dos planificadores, y durante compilaciones y otros trabajos pesados el escritorio responde más rápido con este.
 
 Linux’s own
@@ -11370,7 +11367,7 @@ Baja latencia
 Lower background work
 Bajar el trabajo de fondo
 
-Lower this computer's sound while you speak
+Lower this computer’s sound while you speak
 Bajar el sonido de este ordenador mientras hablas
 
 Lower to nice
@@ -12030,10 +12027,10 @@ Move all {} archived chats back to your chat list?
 Move both archived chats back to your chat list?
 ¿Devolver los dos chats archivados a tu lista de chats?
 
-Move every tile's window back one
+Move every tile’s window back one
 Pasar cada ventana a la casilla anterior
 
-Move every tile's window on one
+Move every tile’s window on one
 Pasar cada ventana a la casilla siguiente
 
 Move the archived chat back to your chat list?
@@ -12045,16 +12042,16 @@ Mover el puntero
 Move the pointer on a thread of its own
 Mover el puntero en un hilo propio
 
-Move the tile's edge down
+Move the tile’s edge down
 Mover el borde de la casilla hacia abajo
 
-Move the tile's edge left
+Move the tile’s edge left
 Mover el borde de la casilla a la izquierda
 
-Move the tile's edge right
+Move the tile’s edge right
 Mover el borde de la casilla a la derecha
 
-Move the tile's edge up
+Move the tile’s edge up
 Mover el borde de la casilla hacia arriba
 
 Move to Another Host…
@@ -12207,7 +12204,7 @@ Nombre, bóveda, usuario o dirección
 Name:
 Nombre:
 
-Named, it's a heading: its name at the left, the line going on from it.
+Named, it’s a heading: its name at the left, the line going on from it.
 Con nombre, es un encabezado: su nombre a la izquierda y la línea a continuación.
 
 Names
@@ -12270,7 +12267,7 @@ Red
 Network name
 Nombre de la red
 
-NetworkManager isn't running.
+NetworkManager isn’t running.
 NetworkManager no está en marcha.
 
 Never
@@ -12472,7 +12469,7 @@ Los nuevos van en
 New ones go in:
 Los nuevos van en:
 
-New shells can't start until it's running again.
+New shells can’t start until it’s running again.
 No se pueden iniciar shells nuevas hasta que vuelva a funcionar.
 
 New since you last looked
@@ -12556,10 +12553,10 @@ Siguiente ventana encima de la casilla
 Next window below the tile
 Siguiente ventana debajo de la casilla
 
-Next window to the tile's left
+Next window to the tile’s left
 Siguiente ventana a la izquierda de la casilla
 
-Next window to the tile's right
+Next window to the tile’s right
 Siguiente ventana a la derecha de la casilla
 
 Next workspace
@@ -13224,13 +13221,13 @@ No traído del llavero de GNOME (otra contraseña): {}.
 Not changed. {}
 Sin cambios. {}
 
-Not changed: an administrator's password is needed.
+Not changed: an administrator’s password is needed.
 Sin cambios: se necesita la contraseña de un administrador.
 
-Not changed: changes as an administrator are made in the person's own session.
+Not changed: changes as an administrator are made in the person’s own session.
 Sin cambios: los cambios como administrador se hacen en la sesión propia de la persona.
 
-Not changed: the network's helper stopped.
+Not changed: the network’s helper stopped.
 Sin cambios: el asistente de la red se detuvo.
 
 Not checked ({}).
@@ -13449,7 +13446,7 @@ No se puede instalar nada en {} desde aquí: no se accede por SSH.
 Nothing can be removed from a read-only disk.
 No se puede eliminar nada de un disco de solo lectura.
 
-Nothing changed: Olo's own model is still in use.
+Nothing changed: Olo’s own model is still in use.
 No ha cambiado nada: se sigue usando el modelo propio de Olo.
 
 Nothing changed: Token Manager can’t read its record of your clients’ settings.
@@ -13818,7 +13815,7 @@ Olo Agent Armada en {} responde 2,5 segundos después de ver un cuadro, sin cuen
 Olo Agent Armada on {} waits 20 seconds and has no limit: update it to choose these.
 Olo Agent Armada en {} espera 20 segundos y no tiene límite: actualízalo para elegir estos valores.
 
-Olo Agent Armada's host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.
+Olo Agent Armada’s host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.
 El daemon de host de Olo Agent Armada (olo-armadad) funciona en Linux con systemd. Elige un host Linux por SSH o ejecútalo en una máquina Linux.
 
 Olo Desktop
@@ -13839,7 +13836,7 @@ Olo Doctor y Actualizaciones del sistema necesitan {} para instalar software y a
 Olo Doctor can set up the hardware power service.
 Olo Doctor puede configurar el servicio de energía del hardware.
 
-Olo Doctor couldn't set it.
+Olo Doctor couldn’t set it.
 Olo Doctor no pudo ajustarlo.
 
 Olo Doctor found {} things to fix: {}, and more. Click to see them.
@@ -14091,10 +14088,10 @@ Olo {} está en el host
 Olo {} is there. {}
 Olo {} está allí. {}
 
-Olo's Choice
+Olo’s Choice
 Lo que elija Olo
 
-Olo's boot splash
+Olo’s boot splash
 Pantalla de arranque de Olo
 
 Olo's display rule is out of date
@@ -14109,16 +14106,16 @@ La regla de entrada de Olo está desactualizada
 Olo's input rule isn't installed
 La regla de entrada de Olo no está instalada
 
-Olo's login screen
+Olo’s login screen
 Pantalla de inicio de sesión de Olo
 
-Olo's own
+Olo’s own
 El de Olo
 
-Olo's own model is still in use.
+Olo’s own model is still in use.
 Se sigue usando el modelo propio de Olo.
 
-Olo's own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)
+Olo’s own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)
 El modelo de palmas de Olo, hecho con {} toques de manos reales (Preferencias ▸ Panel táctil y ratón ▸ Toque entrena uno tuyo)
 
 Olo's releases couldn't be listed: {}
@@ -14217,7 +14214,7 @@ En la tele
 On This Computer
 En este ordenador
 
-On a PC keyboard, Alt is where a Mac's ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.
+On a PC keyboard, Alt is where a Mac’s ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.
 En un teclado de PC, Alt está donde un Mac tiene ⌘: al intercambiarlas, la tecla junto a la barra espaciadora es ⌘ (con el perfil de Mac) y la tecla Windows es Opción. Cada teclado conserva su ajuste, así que un teclado de Apple conectado se queda como está.
 
 On a call
@@ -14322,7 +14319,7 @@ Puede que quede un archivo en la carpeta de {}: Agente ▸ Quitar archivos pegad
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Otra igual de la misma app (mismo título y texto) sustituye a la anterior mientras esta siga visible o sin leer.
 
-One of the colors things are told apart by: tags, graphs, a tab group's color, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group’s color, Terminal’s {}.
 Uno de los colores por los que se distinguen las cosas: etiquetas, gráficas, el color de un grupo de pestañas, el {} de Terminal.
 
 One of {}'s quotas
@@ -14574,7 +14571,7 @@ Abierto en otra app: pulsa R
 Open it to see what it and this computer’s Rex server are.
 Ábrelo para ver qué son la aplicación y el servidor Rex de este ordenador.
 
-Open kache's Log
+Open kache’s Log
 Abrir el registro de kache
 
 Open links on this computer
@@ -14772,7 +14769,7 @@ Vista general
 Overview of every window
 Vista general de todas las ventanas
 
-Overview of the application's windows
+Overview of the application’s windows
 Vista general de las ventanas de la aplicación
 
 Overwrite the old data with zeros (slow)
@@ -14826,13 +14823,13 @@ Enlazado con {}.
 Pairing
 Enlazando
 
-Pairing didn't work.
+Pairing didn’t work.
 El enlace no funcionó.
 
 Pairing didn’t finish. Try again, with the phone unlocked on its Bluetooth settings.
 El enlace no terminó. Inténtalo de nuevo, con el teléfono desbloqueado en sus ajustes de Bluetooth.
 
-Pairing with {} didn't work: {}.
+Pairing with {} didn’t work: {}.
 El enlace con {} no funcionó: {}.
 
 Pairing…
@@ -14877,7 +14874,7 @@ Párrafo
 Part of a package group
 Parte de un grupo de paquetes
 
-Part of an app's name
+Part of an app’s name
 Parte del nombre de una app
 
 Partition
@@ -15332,7 +15329,7 @@ Reproducir el sonido por él
 Play a sound when Olo starts
 Reproducir un sonido al iniciar Olo
 
-Play or pause the phone's music
+Play or pause the phone’s music
 Reproducir o pausar la música del teléfono
 
 Play sound through:
@@ -16110,7 +16107,7 @@ Graba unos segundos mientras hablas en una llamada, con la sala tal como está; 
 Record from:
 Grabar desde:
 
-Record the Computer's Sound
+Record the Computer’s Sound
 Grabar el sonido del ordenador
 
 Record the Microphone
@@ -16176,7 +16173,7 @@ Referencia
 Reference:
 Referencia:
 
-Refining Olo's model on {} touches…
+Refining Olo’s model on {} touches…
 Afinando el modelo de Olo con {} toques…
 
 Refresh
@@ -16672,7 +16669,7 @@ Reiniciar ahora…
 Restart Recording
 Reiniciar grabación
 
-Restart and Shut Down end every program and stop the system in order, as Deskbar's menu does; Immediately doesn't wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).
+Restart and Shut Down end every program and stop the system in order, as Deskbar’s menu does; Immediately doesn’t wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).
 Reiniciar y Apagar cierran todos los programas y detienen el sistema en orden, como el menú de la Deskbar; De inmediato no espera a eso. Si se mantiene pulsado, el firmware de la mayoría de los ordenadores corta la corriente se ajuste lo que se ajuste aquí (a menudo tras 4 a 10 segundos).
 
 Restart kache
@@ -17985,7 +17982,7 @@ Comparte la conexión de este ordenador como una red Wi-Fi propia; mientras tant
 Sharing
 Compartir
 
-Sharing this computer's connection as “{}”.
+Sharing this computer’s connection as “{}”.
 Compartiendo la conexión de este ordenador como «{}».
 
 Shell
@@ -18222,7 +18219,7 @@ Mostrar lo escrito al instante
 Show what a message says
 Mostrar lo que dice un mensaje
 
-Show what's used, not what's left
+Show what’s used, not what’s left
 Mostrar lo usado, no lo que queda
 
 Show:
@@ -18492,7 +18489,7 @@ Pequeño
 Small Month
 Calendario pequeño
 
-Small: one line. Medium and Large: all it shows, Large's sky bigger.
+Small: one line. Medium and Large: all it shows, Large’s sky bigger.
 Pequeño: una línea. Medio y Grande: todo lo que muestra, con el cielo de Grande más grande.
 
 Smaller
@@ -18591,7 +18588,7 @@ Algunos esperando
 Sonnet 5.5
 Sonnet 5.5
 
-Sorry, that didn't work. Please try again.
+Sorry, that didn’t work. Please try again.
 Lo siento, no ha funcionado. Inténtalo de nuevo.
 
 Sort By
@@ -19376,7 +19373,7 @@ La de TCP, en reposo
 TCP’s round trip
 Ida y vuelta de TCP
 
-TLS couldn't be set up: {}
+TLS couldn’t be set up: {}
 No se pudo configurar TLS: {}
 
 TLS opened in
@@ -19544,7 +19541,7 @@ Avisarme de:
 Tell me when an agent whose pane isn’t in front:
 Avisarme cuando un agente cuyo panel no esté en primer plano:
 
-Tell me when it runs out, and when it's back
+Tell me when it runs out, and when it’s back
 Avisarme cuando se agote y cuando vuelva
 
 Tell palms apart with a palm model
@@ -19592,7 +19589,7 @@ Terminal deja como está un archivo de ajustes que no puede leer: lo que se acti
 Terminal shows each tab’s pull request on GitHub and whether its checks pass.
 Terminal muestra la pull request de cada pestaña en GitHub y si pasan sus comprobaciones.
 
-Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
+Terminal’s shells here belong to this screen and end with it: open the person’s own Terminal for work to keep
 Las shells de Terminal aquí pertenecen a esta pantalla y terminan con ella: abre el propio Terminal de la persona para el trabajo que haya que conservar
 
 Terminals on the shared server run as rex, which the package makes without one.
@@ -19664,10 +19661,10 @@ Ese es el repositorio oficial de Olo.
 That isn't a telephone number or an address.
 Eso no es un número de teléfono ni una dirección.
 
-That isn't a value.
+That isn’t a value.
 Eso no es un valor.
 
-That isn't one of the repository's worktrees.
+That isn’t one of the repository’s worktrees.
 Ese no es uno de los worktrees del repositorio.
 
 That isn’t an SSH address: ssh://you@host
@@ -19700,10 +19697,10 @@ Ese secreto está vacío en Passwords.
 That tab connects the account to Mail and Calendar with its own sign-in.
 Esa pestaña conecta la cuenta con Mail y Calendar con su propio inicio de sesión.
 
-That's all of them. Press {} to learn your hands.
+That’s all of them. Press {} to learn your hands.
 Ya están todos. Pulsa {} para aprender tus manos.
 
-That's all this step needs.
+That’s all this step needs.
 Es todo lo que necesita este paso.
 
 That’s too big to be a .repo file.
@@ -19718,16 +19715,16 @@ El ID de API es un número.
 The API hash is 32 letters and digits (0–9, a–f).
 El hash de API son 32 letras y dígitos (0–9, a–f).
 
-The AirPods service isn't running.
+The AirPods service isn’t running.
 El servicio de los AirPods no está en marcha.
 
-The Bluetooth service (bluetoothd) isn't running.
+The Bluetooth service (bluetoothd) isn’t running.
 El servicio de Bluetooth (bluetoothd) no está en marcha.
 
 The CLI’s default
 Predeterminado de la CLI
 
-The CPU doesn't offer “{}”.
+The CPU doesn’t offer “{}”.
 La CPU no ofrece «{}».
 
 The DiskBackup service isn’t running
@@ -19817,7 +19814,7 @@ No se pudieron mover las cuentas del Token Manager
 Token Manager’s service couldn’t be started there: {}
 No se pudo iniciar allí el servicio del Token Manager: {}
 
-The VPN couldn't be saved.
+The VPN couldn’t be saved.
 No se pudo guardar la VPN.
 
 The Vault Is Empty
@@ -19932,7 +19929,7 @@ El límite de carga ya no está disponible.
 The clipboard holds no file or picture to attach.
 El portapapeles no tiene ningún archivo ni imagen para adjuntar.
 
-The clock service (systemd-timedated) isn't answering.
+The clock service (systemd-timedated) isn’t answering.
 El servicio del reloj (systemd-timedated) no responde.
 
 The code from {}, at {}.
@@ -19971,7 +19968,7 @@ El daemon se negó.
 The day before, at {}
 El día anterior a las {}
 
-The day's hit rate, the pool's slots in use, and the last hours' builds and hits.
+The day’s hit rate, the pool’s slots in use, and the last hours' builds and hits.
 La tasa de aciertos del día, las plazas del pool en uso y las compilaciones y aciertos de las últimas horas.
 
 The default words, under a line that names no one.
@@ -19983,13 +19980,13 @@ El destino cambió durante la subida. Comprueba estos nombres en el equipo: {}.
 The destination folder changed. Open it and start the upload again.
 La carpeta de destino cambió. Ábrela y vuelve a iniciar la subida.
 
-The device couldn't be disconnected.
+The device couldn’t be disconnected.
 No se pudo desconectar el dispositivo.
 
-The device couldn't be removed.
+The device couldn’t be removed.
 No se pudo quitar el dispositivo.
 
-The device didn't connect.
+The device didn’t connect.
 El dispositivo no se conectó.
 
 The disk is full.
@@ -19998,7 +19995,7 @@ El disco está lleno.
 The displays turn off after {}, before the screen saver can lock the screen.
 Las pantallas se apagan tras {}, antes de que el salvapantallas pueda bloquear la pantalla.
 
-The displays' settings are Olo's own again, from when you leave Rescue.
+The displays’ settings are Olo’s own again, from when you leave Rescue.
 Los ajustes de las pantallas vuelven a ser los de Olo, desde que salgas de Rescue.
 
 The export failed: {}
@@ -20151,10 +20148,10 @@ Los iconos con los que se dibuja {}, en todas partes.
 The infrared camera couldn’t be opened (its shutter, or another program).
 No se pudo abrir la cámara de infrarrojos (su obturador, u otro programa).
 
-The journal couldn't be read: {}
+The journal couldn’t be read: {}
 No se pudo leer el registro del sistema: {}
 
-The kernel's own (recommended)
+The kernel’s own (recommended)
 El propio del núcleo (recomendado)
 
 The key couldn’t be kept ({}).
@@ -20184,7 +20181,7 @@ La llave dejó de esperar sin ningún toque y vuelve a parpadear: toca {} ahora.
 The key this app signs in to the host with isn’t one OpenSSH public key (ed25519, RSA, ECDSA or a security key’s) on one line, so Set Up writes nothing of it. Choose such a key for this host, then try again.
 La clave con la que esta app inicia sesión en el host no es una sola clave pública de OpenSSH (ed25519, RSA, ECDSA o la de una llave de seguridad) en una línea, así que la configuración no escribe nada de ella. Elige una clave así para este host y vuelve a intentarlo.
 
-The key to DiskBackup's backups: without it they can't be read. DiskBackup keeps a copy in this computer's keyring; on another computer, it reads it from here.
+The key to DiskBackup’s backups: without it they can’t be read. DiskBackup keeps a copy in this computer’s keyring; on another computer, it reads it from here.
 La clave de las copias de DiskBackup: sin ella no se pueden leer. DiskBackup guarda una copia en el llavero de este ordenador; en otro ordenador, la lee desde aquí.
 
 The key was removed: a touch of it no longer stands for your password.
@@ -20232,7 +20229,7 @@ La lista cambió. Vuelve a abrir el menú.
 The list of Google accounts couldn’t be saved ({}).
 No se pudo guardar la lista de cuentas de Google ({}).
 
-The log can't be opened: {}
+The log can’t be opened: {}
 No se puede abrir el registro: {}
 
 The log stopped coming: {}
@@ -20253,7 +20250,7 @@ El servidor de inicio de sesión lo sustituirá.
 The look of every icon, window and control, in every app, and a wallpaper to match.
 El aspecto de cada icono, ventana y control, en cada app, y un fondo de pantalla a juego.
 
-The look's own
+The look’s own
 El del aspecto
 
 The loss is a number, in percent.
@@ -20283,7 +20280,7 @@ No se puede grabar el micrófono ({}).
 The model
 El modelo
 
-The model wasn't good enough to keep
+The model wasn’t good enough to keep
 El modelo no era lo bastante bueno para guardarlo
 
 The module
@@ -20301,16 +20298,16 @@ El traslado no terminó y {} está detenido
 The move was given up
 Se abandonó el traslado
 
-The network couldn't be asked for receivers.
+The network couldn’t be asked for receivers.
 No se pudo preguntar a la red por receptores.
 
-The network couldn't be forgotten.
+The network couldn’t be forgotten.
 No se pudo olvidar la red.
 
-The network couldn't be joined.
+The network couldn’t be joined.
 No se pudo conectar a la red.
 
-The network couldn't be left.
+The network couldn’t be left.
 No se pudo desconectar de la red.
 
 The network failed.
@@ -20548,7 +20545,7 @@ Se inició sesión, pero {} no confirmó que la tiene ({}). Si su cuenta sigue a
 The sign-in wasn’t finished
 El inicio de sesión no se completó
 
-The sky and temperature now, and what's coming.
+The sky and temperature now, and what’s coming.
 El cielo y la temperatura ahora, y lo que viene.
 
 The sound stopped reaching the video: {}
@@ -20587,7 +20584,7 @@ El terminal no se abrió: {}
 The terminal you typed in had ended, so what you typed wasn’t sent to it.
 El terminal en el que escribiste había terminado, así que lo que escribiste no se le envió.
 
-The test didn't finish: {}.
+The test didn’t finish: {}.
 La prueba no terminó: {}.
 
 The time zone lookup answered {}.
@@ -20626,7 +20623,7 @@ Cambió el archivo temporal de la subida.
 The upload’s temporary folder changed.
 Cambió la carpeta temporal de la subida.
 
-The user session's systemd didn't answer.
+The user session’s systemd didn’t answer.
 El systemd de la sesión del usuario no respondió.
 
 The video couldn’t be made: {}
@@ -20638,7 +20635,7 @@ Se guardó el vídeo «{}».
 The voice message couldn’t be recorded ({}).
 No se pudo grabar el mensaje de voz ({}).
 
-The voice service isn't running.
+The voice service isn’t running.
 El servicio de voz no está en marcha.
 
 The window server didn’t give its settings.
@@ -20650,13 +20647,13 @@ Las ventanas en filas de celdas casi cuadradas.
 The workspace each display shows stays open in every Deskbar; each other one is its heading, with an arrow that shows its applications and puts them away again.
 El espacio de trabajo que muestra cada pantalla queda abierto en todas las Deskbar; cada uno de los demás es su encabezado, con una flecha que muestra sus aplicaciones y vuelve a guardarlas.
 
-The {} couldn't be changed.
+The {} couldn’t be changed.
 No se pudo cambiar {}.
 
 The {} is a whole number.
 {} es un número entero.
 
-The {} wasn't changed: an administrator's password is needed.
+The {} wasn’t changed: an administrator’s password is needed.
 {} no se cambió: se necesita la contraseña de un administrador.
 
 Their new windows open there, on the display they open on. Uncheck an app to open its windows where you are again.
@@ -20713,13 +20710,13 @@ No hay suficiente espacio libre en el disco para la actualización. Limpie la ca
 There isn’t room for them on {}. Choose a shorter time, or make room there.
 No hay sitio para ellas en {}. Elige menos tiempo o haz espacio allí.
 
-There's no Bluetooth adapter.
+There’s no Bluetooth adapter.
 No hay ningún adaptador Bluetooth.
 
 There's no Ethernet adapter. A USB or Thunderbolt one shows here once it's plugged in.
 No hay ningún adaptador Ethernet. Uno USB o Thunderbolt aparece aquí en cuanto se conecta.
 
-There's no Wi-Fi adapter.
+There’s no Wi-Fi adapter.
 No hay adaptador Wi-Fi.
 
 There: {} <{}>  ·  Here: {} <{}>
@@ -20809,7 +20806,7 @@ Este ordenador ya está configurado
 This Computer Is Ready
 Este ordenador está listo
 
-This Computer's Microphones
+This Computer’s Microphones
 Micrófonos de este ordenador
 
 This Computer’s
@@ -20896,7 +20893,7 @@ Este ordenador ejecuta Fedora {}.
 This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 Este ordenador usa la política criptográfica FUTURE de Fedora. Exige OpenSSL @SECLEVEL=3 (RSA de 3072 bits como mínimo), y dejan de funcionar sitios y herramientas de uso diario que aún tienen certificados TLS de 2048 bits (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 
-This computer's sensor sees when someone is in front of it.
+This computer’s sensor sees when someone is in front of it.
 El sensor de este ordenador detecta cuando hay alguien delante.
 
 This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
@@ -21108,7 +21105,7 @@ Esta es tu propia cuenta: systemd escribe un enlace en ella, {}/.config/systemd/
 This isn’t an Olo backup.
 No es una copia de Olo.
 
-This isn't the session at the computer, so the computer isn't restarted.
+This isn’t the session at the computer, so the computer isn’t restarted.
 Esta no es la sesión del ordenador, así que el ordenador no se reinicia.
 
 This isn’t a repository’s address (git@host:owner/name.git, or https://…).
@@ -21190,10 +21187,10 @@ Este paso está hecho
 This step’s input would be sudo’s, which asks for a password here.
 La entrada de este paso sería la de sudo, que aquí pide una contraseña.
 
-This touchpad doesn't report pressure, so it is left to libinput.
+This touchpad doesn’t report pressure, so it is left to libinput.
 Este touchpad no informa de la presión, así que se deja en manos de libinput.
 
-This touchpad uses libinput's palm rejection.
+This touchpad uses libinput’s palm rejection.
 libinput descarta los contactos de la palma en este panel táctil.
 
 This upload exceeds 16 TiB. Upload the files in smaller groups.
@@ -21871,7 +21868,7 @@ Táctil
 Touch ID
 Touch ID
 
-Touch ID isn't used here: its sensor works only with the Mac it's paired to, whose Secure Enclave alone can read what it senses. Use the computer's own fingerprint reader, or your password.
+Touch ID isn’t used here: its sensor works only with the Mac it’s paired to, whose Secure Enclave alone can read what it senses. Use the computer’s own fingerprint reader, or your password.
 Touch ID no se usa aquí: su sensor solo funciona con el Mac al que está vinculado, cuyo Secure Enclave es el único que puede leer lo que detecta. Usa el lector de huellas del propio ordenador o tu contraseña.
 
 Touch ID, touch your security key, or enter your password
@@ -21901,7 +21898,7 @@ Tracker
 Tracker couldn’t show it: {}
 Tracker no pudo mostrarlo: {}
 
-Tracker's Open With ▸ offers these for this kind, in this order.
+Tracker’s Open With ▸ offers these for this kind, in this order.
 Abrir con ▸ de Tracker ofrece estas para este tipo, en este orden.
 
 Tracking speed
@@ -21925,10 +21922,10 @@ Entrenar para tu palma
 Train for Your Palm…
 Entrenar para tu palma…
 
-Trained on {} of your touches ({} palms, {} fingers). It's kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.
+Trained on {} of your touches ({} palms, {} fingers). It’s kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.
 Entrenado con {} de tus toques ({} palmas, {} dedos). Se guarda con tus ajustes (y en las copias); Preferencias ▸ Touchpad y ratón ▸ Táctil lo muestra y puede desactivarlo u olvidarlo.
 
-Trained on {} of your touches, it did worse than Olo's untrained model on the {} kept back to test it, so it wasn't saved and nothing changed. Train again, resting your hands as you really do.
+Trained on {} of your touches, it did worse than Olo’s untrained model on the {} kept back to test it, so it wasn’t saved and nothing changed. Train again, resting your hands as you really do.
 Entrenado con {} de tus toques, lo hizo peor que el modelo sin entrenar de Olo con los {} apartados para probarlo, así que no se guardó y nada cambió. Vuelve a entrenar apoyando las manos como lo haces de verdad.
 
 Transient {} capacity (retrying in {}s) — {}
@@ -22072,7 +22069,7 @@ Activa el acceso remoto y luego escanea el código con Rex en tu teléfono.
 Turn the display off after:
 Apagar la pantalla al cabo de:
 
-Turn the tile's split
+Turn the tile’s split
 Girar la división de la casilla
 
 Turn the touchpad off while a mouse is plugged in
@@ -22270,7 +22267,7 @@ Desarchivar {} chats
 Unavailable in this session. Olo Doctor sets this up; then log out and back in.
 No disponible en esta sesión. Olo Doctor lo configura; después cierra la sesión y vuelve a iniciarla.
 
-Unavailable with this computer's power driver.
+Unavailable with this computer’s power driver.
 No disponible con el controlador de energía de este ordenador.
 
 Under the Tray
@@ -23584,31 +23581,31 @@ Lo que escribiste no llegó a {}.
 What {} must not forget: given to it again each time it compacts its context, so it stays with it.
 Lo que {} no debe olvidar: se le da de nuevo cada vez que compacta su contexto, para que lo conserve.
 
-What's checked off shows here, the newest first.
+What’s checked off shows here, the newest first.
 Aquí aparecen las tareas completadas, con las más recientes primero.
 
-What's due after today, the soonest first, each by its day.
+What’s due after today, the soonest first, each by its day.
 Lo que vence después de hoy, lo más próximo primero, cada tarea con su día.
 
-What's due today, and anything overdue, shows here.
+What’s due today, and anything overdue, shows here.
 Aquí aparecen las tareas vencidas y las que vencen hoy.
 
-What's made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
+What’s made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 Lo hecho para sRGB (casi todo) se ve como se hizo; los colores más amplios son para lo que los tiene.
 
-What's next (or on now): when, what and where, and what comes after it.
+What’s next (or on now): when, what and where, and what comes after it.
 Lo siguiente (o lo de ahora): cuándo, qué y dónde, y lo que viene después.
 
-What's on the Clipboard
+What’s on the Clipboard
 Contenido del portapapeles
 
-What's still to come today, in order, each in its calendar's color; then the days after.
+What’s still to come today, in order, each in its calendar’s color; then the days after.
 Lo que queda por hoy, en orden, cada cosa con el color de su calendario; luego los días siguientes.
 
-What's unread and what waits in apps, as cards to work through.
+What’s unread and what waits in apps, as cards to work through.
 Lo no leído y lo pendiente en las apps, como tarjetas para ir resolviendo.
 
-What's waiting (red)
+What’s waiting (red)
 Lo pendiente (rojo)
 
 Whatever the model says: it adds palms, never takes these away.
@@ -23755,7 +23752,7 @@ Por qué fallaron los fallos
 Wi-Fi
 Wi-Fi
 
-Wi-Fi couldn't be turned on or off.
+Wi-Fi couldn’t be turned on or off.
 No se pudo activar o desactivar el Wi-Fi.
 
 Wi-Fi networks
@@ -24101,7 +24098,7 @@ Puedes seguir usando {} mientras se copian tus archivos. Después se detiene par
 You chose {}
 Elegiste {}
 
-You don't have permission to see inside this folder.
+You don’t have permission to see inside this folder.
 No tienes permiso para ver dentro de esta carpeta.
 
 You don’t have permission to read it in 1Password.
@@ -24221,7 +24218,7 @@ Tus propias skills se dejan como están. Bórralas para tener las de Olo en el p
 Your own:
 Tuyo:
 
-Your palm model couldn't be saved
+Your palm model couldn’t be saved
 No se pudo guardar tu modelo de palma
 
 Your palm model is ready: saving…
@@ -24365,7 +24362,7 @@ una copia
 a backup and the unfinished one
 una copia y la sin terminar
 
-a crate's misses together, the last 24 hours
+a crate’s misses together, the last 24 hours
 fallos por crate, últimas 24 horas
 
 a day ago
@@ -24478,13 +24475,13 @@ respondida por una regla de permiso
 answered by {}
 respondida por {}
 
-app_server's main thread: nice {}{}, {}
+app_server’s main thread: nice {}{}, {}
 hilo principal de app_server: nice {}{}, {}
 
 applied
 aplicado
 
-as in 1Password's sidebar, or its UUID
+as in 1Password’s sidebar, or its UUID
 como en la barra lateral de 1Password, o su UUID
 
 as it goes
@@ -24631,10 +24628,10 @@ compilaciones en curso
 could not load {}: {}
 no se pudo cargar {}: {}
 
-couldn't save the boost: {}
+couldn’t save the boost: {}
 no se pudo guardar la subida: {}
 
-couldn't save the setting: {}
+couldn’t save the setting: {}
 no se pudo guardar el ajuste: {}
 
 couldn’t be opened
@@ -24906,7 +24903,7 @@ no se puede leer como imagen
 it changed as it was read ({} of {})
 cambió mientras se leía ({} de {})
 
-it couldn't be ended: {}
+it couldn’t be ended: {}
 no se pudo terminar: {}
 
 it couldn’t be drawn at this size
@@ -25071,19 +25068,19 @@ kache está detenido: las compilaciones siguen sin caché
 kache is stopped: it failed
 kache está detenido: falló
 
-kache isn't set up as a service
+kache isn’t set up as a service
 kache no está configurado como servicio
 
-kache's daemon answered something unreadable ({})
+kache’s daemon answered something unreadable ({})
 El demonio de kache respondió algo ilegible ({})
 
-kache's daemon didn't answer ({})
+kache’s daemon didn’t answer ({})
 El demonio de kache no respondió ({})
 
-kache's daemon isn't answering
+kache’s daemon isn’t answering
 El demonio de kache no responde
 
-kache's daemon isn't answering ({})
+kache’s daemon isn’t answering ({})
 El demonio de kache no responde ({})
 
 kache's own settings, in {}; kache takes them as it starts again.
@@ -25095,13 +25092,13 @@ Propio de kache: {}
 kache's own: {} now
 Propio de kache: {} ahora
 
-kache's service can't be asked
+kache’s service can’t be asked
 No se puede preguntar al servicio de kache
 
-kache's service: {}
+kache’s service: {}
 Servicio de kache: {}
 
-kache's settings file can't be read: {}
+kache’s settings file can’t be read: {}
 No se puede leer el archivo de ajustes de kache: {}
 
 kache{} is running
@@ -25137,10 +25134,10 @@ queda menos de un minuto
 level {} of 7
 nivel {} de 7
 
-libinput's default
+libinput’s default
 El predeterminado de libinput
 
-libinput's own: Olo's touch filter is off
+libinput’s own: Olo’s touch filter is off
 El propio de libinput: el filtro táctil de Olo está desactivado
 
 limited
@@ -25369,7 +25366,7 @@ olo-armadad en ejecución
 olo-armadad v{} active
 olo-armadad v{} activo
 
-olo-complete didn't answer while learning.
+olo-complete didn’t answer while learning.
 olo-complete no respondió mientras aprendía.
 
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
@@ -25613,7 +25610,7 @@ en marcha en {}
 sav, sv2
 sav, sv2
 
-scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program's priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel's own. It is loaded over the kernel's own, which takes over again by itself if LAVD ever stops.
+scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program’s priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel’s own. It is loaded over the kernel’s own, which takes over again by itself if LAVD ever stops.
 scx_lavd, hecho para un ordenador ante el que hay alguien sentado: lo que considera que se está esperando se ejecuta primero, con las compilaciones y otros trabajos largos alrededor. Da poco peso a la prioridad de un programa, y con trabajo pesado el servidor de ventanas esperó al procesador el triple que con el propio del núcleo. Se carga sobre el del núcleo, que vuelve a tomar el control por sí solo si LAVD se detiene.
 
 server rejected all {} key(s) offered by SSH agent
@@ -25778,7 +25775,7 @@ el host respondió algo distinto del elemento
 the host couldn’t be reached
 no se pudo contactar con el host
 
-the host didn't answer
+the host didn’t answer
 el host no respondió
 
 the host ended it
@@ -25928,7 +25925,7 @@ el ~/.ssh propio que le dio una versión anterior, con 1 clave privada (ssh)
 the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
 el ~/.ssh propio que le dio una versión anterior, con {} claves privadas (ssh)
 
-the {} didn't get going: {}
+the {} didn’t get going: {}
 la {} no arrancó: {}
 
 then “{}” in front
@@ -26876,7 +26873,7 @@ other: {n} trabajando
 {} About a microsecond each, on the {}.
 {} Un microsegundo cada uno, más o menos, en el {}.
 
-{} Activity Monitor can do it once you give it full access, with an administrator's password.
+{} Activity Monitor can do it once you give it full access, with an administrator’s password.
 {} Monitor de actividad puede hacerlo cuando le des acceso completo, con una contraseña de administrador.
 
 {} Auto Approve answers Yes in {} s.
@@ -27131,13 +27128,13 @@ No se puede leer {}: permiso denegado.
 {} copied: 1Password doesn’t let other apps read its archive.
 {}: 1Password no deja que otras apps lean su archivo.
 
-{} couldn't be added: {}.
+{} couldn’t be added: {}.
 No se pudo añadir {}: {}.
 
-{} couldn't be forgotten: {}.
+{} couldn’t be forgotten: {}.
 No se pudo olvidar {}: {}.
 
-{} couldn't be found: {}
+{} couldn’t be found: {}
 No se encontró {}: {}
 
 {} couldn’t all be put back: {}
@@ -27185,16 +27182,16 @@ hace {} d
 {} days ago
 hace {} días
 
-{} didn't answer ({})
+{} didn’t answer ({})
 {} no respondió ({})
 
-{} didn't answer a request: {}
+{} didn’t answer a request: {}
 {} no respondió a una solicitud: {}
 
-{} didn't say where it is.
+{} didn’t say where it is.
 {} no dijo dónde está.
 
-{} didn't start pairing: {}.
+{} didn’t start pairing: {}.
 {} no empezó el enlace: {}.
 
 {} didn’t accept your keys for root
@@ -27464,7 +27461,7 @@ Instalando {} ({}, {} %). Olo pasa a ella cuando termine: tus ventanas siguen ab
 {} is gone: its job can’t run again.
 {} ya no está: su trabajo no puede ejecutarse de nuevo.
 
-{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
+{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don’t reach it.
 {} está capturando dispositivos de entrada: un ratón capturado se mueve a través de su puntero virtual, y los ajustes hechos aquí no le llegan.
 
 {} is in the middle of a step. It reads this when the step ends.
@@ -27596,13 +27593,13 @@ Olo no pudo restaurar los ajustes anteriores de {}. Revisa los ajustes de pantal
 {} is {}, {} is {}: programs built for one don’t run on the other.
 {} es {} y {} es {}: los programas compilados para uno no funcionan en el otro.
 
-{} isn't paired with.
+{} isn’t paired with.
 {} no está enlazado.
 
-{} isn't running. Start it to see its terminal.
+{} isn’t running. Start it to see its terminal.
 {} no se está ejecutando. Inícialo para ver su terminal.
 
-{} isn't shaped.
+{} isn’t shaped.
 {} no está limitado.
 
 {} isn't there (a disk not plugged in?)
@@ -27767,7 +27764,7 @@ hace {} minutos
 {} of them
 {} de ellos
 
-{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator's password.
+{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator’s password.
 {} pertenecen a otra persona. Monitor de actividad puede actuar sobre ellos cuando le des acceso completo, con una contraseña de administrador.
 
 {} of these are there now.
@@ -28014,7 +28011,7 @@ other: {} fijó el historial de desplazamiento de este host en {n} líneas.
 {} stayed in the Trash.
 Se quedó en la papelera: {}.
 
-{} steps in the last minute (a wheel's notches, a touchpad's moves)
+{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
 {} pasos en el último minuto (muescas de una rueda, movimientos de un panel táctil)
 
 {} still isn’t set up
@@ -28533,7 +28530,7 @@ cuota de {}
 {}; not allowed {} (sign in again)
 {}; no permitido {} (vuelve a entrar)
 
-{}Run by {}. Echo cancellation isn't tried: a recording has no speakers' sound beside it to take out.
+{}Run by {}. Echo cancellation isn’t tried: a recording has no speakers' sound beside it to take out.
 {}Lo hace {}. No se prueba la cancelación de eco: una grabación no tiene al lado el sonido de los altavoces que quitar.
 
 {}a heading {}
@@ -28726,7 +28723,7 @@ No se encuentra «{}».
 “{}” can’t be imported. {}
 No se puede importar «{}». {}
 
-“{}” can't go inside itself.
+“{}” can’t go inside itself.
 «{}» no puede ir dentro de sí mismo.
 
 “{}” can’t be deleted: 1Password keeps it for every account.
@@ -28750,7 +28747,7 @@ No se pudo abrir «{}». {}
 “{}” couldn't be printed. {}
 No se pudo imprimir «{}». {}
 
-“{}” couldn't be read: {}
+“{}” couldn’t be read: {}
 No se pudo leer «{}»: {}
 
 “{}” couldn't be saved. {}
@@ -28873,28 +28870,28 @@ No se pudo poner «{}» en su sitio: {} Su copia está en «{}» y no se pudo qu
 “{}” is {}: more than this computer has room for ({} free).
 «{}» ocupa {}: más de lo que cabe en este ordenador ({} libres).
 
-“{}” isn't a domain.
+“{}” isn’t a domain.
 «{}» no es un dominio.
 
-“{}” isn't a number
+“{}” isn’t a number
 «{}» no es un número
 
 “{}” isn't a picture StyledEdit can read.
 «{}» no es una imagen que StyledEdit pueda leer.
 
-“{}” isn't an IP address.
+“{}” isn’t an IP address.
 «{}» no es una dirección IP.
 
 “{}” isn’t in the Trash any more
 «{}» ya no está en la papelera
 
-“{}” isn't known
+“{}” isn’t known
 «{}» no se conoce
 
 “{}” isn’t there any more
 «{}» ya no está ahí
 
-“{}” isn't understood
+“{}” isn’t understood
 «{}» no se entiende
 
 “{}” isn’t a day I can read for when it ends: try Nov 20, 2026-11-20 or Friday.
@@ -29276,7 +29273,7 @@ Automático: {}
 the display says
 según la pantalla
 
-Olo's guess
+Olo’s guess
 estimación de Olo
 
 your choice
@@ -30560,7 +30557,7 @@ Borradores
 All caught up
 Todo al día
 
-Nothing's in any inbox. New mail shows here as it comes.
+Nothing’s in any inbox. New mail shows here as it comes.
 Todas las bandejas de entrada están vacías. El correo nuevo aparecerá aquí.
 
 Reply All
@@ -30608,7 +30605,7 @@ Se encontró {}. Para cambiar una clave SSH, añade antes la nueva clave públic
 Search on Server
 Buscar en el servidor
 
-Only each mailbox's newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
+Only each mailbox’s newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
 Aquí solo se guardan los mensajes más recientes de cada buzón. Busca los demás en el servidor o usa «in:anywhere» para buscar en todos los mensajes guardados aquí.
 
 {} cannot start because pool.accounts is missing. Restore the file from backup.
@@ -31212,13 +31209,13 @@ Contraseña incorrecta
 Welcome
 Te damos la bienvenida
 
-There's no session to start
+There’s no session to start
 No hay ninguna sesión que iniciar
 
 The session couldn’t start
 No se pudo iniciar la sesión del escritorio
 
-The login service isn't answering ({})
+The login service isn’t answering ({})
 El inicio de sesión no responde ({})
 
 its connection ended
@@ -31419,10 +31416,10 @@ Añadiendo Olo a la pantalla de inicio de sesión
 Adding RPM Fusion
 Añadiendo RPM Fusion
 
-Installing Olo's login screen
+Installing Olo’s login screen
 Instalando la pantalla de inicio de sesión de Olo
 
-Installing Olo's boot splash
+Installing Olo’s boot splash
 Instalando la pantalla de arranque de Olo
 
 {}, {}; {} GB free.
@@ -31491,7 +31488,7 @@ Más opciones
 Installer
 Instalador
 
-The Installer runs as you, not as root: it asks for the administrator's password when it needs it.
+The Installer runs as you, not as root: it asks for the administrator’s password when it needs it.
 Ejecuta el instalador con tu cuenta habitual. Pedirá la contraseña de administrador cuando la necesite.
 
 Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from it (CachyOS, EndeavourOS); this is neither.
@@ -31500,7 +31497,7 @@ Este sistema no es compatible. Olo requiere Fedora 44 o posterior, Arch Linux o 
 Olo needs Fedora 44 or newer; this is Fedora {}. Upgrade Fedora first.
 Olo requiere Fedora 44 o posterior. Actualiza primero Fedora {}.
 
-This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo's repository sets up an atomic one.
+This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo’s repository sets up an atomic one.
 Usas Fedora Atomic (Silverblue, Kinoite). El instalador admite Fedora Workstation. Para Fedora Atomic usa tools/setup.sh del repositorio de Olo.
 
 Olo is made for x86_64 and aarch64 computers; this is {}.
@@ -31515,10 +31512,10 @@ El instalador admite Fedora Workstation 44 o posterior, Arch Linux y CachyOS.
 Check the network connection, then try again.
 Comprueba la conexión de red y vuelve a intentarlo.
 
-Check the network connection, then try again. If the system's software was updating, let it finish first.
+Check the network connection, then try again. If the system’s software was updating, let it finish first.
 Comprueba la conexión de red. Si el sistema se está actualizando, espera a que termine antes de volver a intentarlo.
 
-RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
+RPM Fusion’s servers may be busy: try again in a while, or go on without it (Olo works without).
 Los servidores de RPM Fusion pueden estar ocupados. Inténtalo más tarde o continúa sin RPM Fusion. Olo funciona sin él.
 
 RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.
@@ -31530,7 +31527,7 @@ Buscando Olo
 Check the network connection, then try again: what has come so far is kept.
 Comprueba la conexión de red y vuelve a intentarlo. Se conserva lo descargado.
 
-Try again: if the archive was damaged, it's downloaded again.
+Try again: if the archive was damaged, it’s downloaded again.
 Vuelve a intentarlo. Si el archivo está dañado, se descargará de nuevo.
 
 Another Olo installation is running.
@@ -31548,25 +31545,25 @@ Falta una parte del archivo. Vuelve a intentarlo.
 Try again.
 Vuelve a intentarlo.
 
-The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
+The limits on open files couldn’t be raised ({}): Olo Doctor offers to raise them.
 No se pudo aumentar el límite de archivos abiertos ({}). Puedes aumentarlo con Olo Doctor.
 
-The link couldn't be connected.
+The link couldn’t be connected.
 No se pudo conectar el enlace.
 
 Try again: this computer has no other login screen, so Olo needs its own.
 Vuelve a intentarlo. Este equipo no tiene otra pantalla de inicio de sesión y Olo necesita la suya.
 
-Try again, or leave it out: Olo is on the login screen's session menu either way.
+Try again, or leave it out: Olo is on the login screen’s session menu either way.
 Vuelve a intentarlo u omite este paso. Olo aparecerá igualmente en el menú de sesiones de la pantalla de inicio de sesión.
 
 Try again, or leave it out.
 Vuelve a intentarlo u omite este paso.
 
-Olo's boot splash couldn't be drawn
+Olo’s boot splash couldn’t be drawn
 No se pudo dibujar la pantalla de arranque de Olo.
 
-Olo couldn't be made your session ({}): choose it from the login screen's gear.
+Olo couldn’t be made your session ({}): choose it from the login screen’s gear.
 No se pudo establecer Olo como sesión ({}). Elígelo en el engranaje de la pantalla de inicio de sesión.
 
 Read Olo’s license. To install Olo, you must agree to it.
@@ -31677,7 +31674,7 @@ Inicio de {} · {}
 Olo settings before an import ({})
 Ajustes de Olo antes de importar ({})
 
-This account's processes
+This account’s processes
 Procesos de esta cuenta
 
 Asking for the password…
@@ -31732,7 +31729,7 @@ Páginas de intercambio por lectura (2ⁿ)
 Memory kept free (KB)
 Memoria que se mantiene libre (KB)
 
-Group a session's tasks for fairness
+Group a session’s tasks for fairness
 Agrupar tareas por sesión para un reparto justo
 
 The highest process ID
@@ -31857,7 +31854,7 @@ incompatible con kache
 not a compile
 no es una compilación
 
-kache's own reason
+kache’s own reason
 motivo interno de kache
 
 not recorded
@@ -33162,10 +33159,10 @@ Hay otro planificador activo ({}). No lo ha cargado Olo.
 Now: another scheduler is loaded ({}) where LAVD would be.
 Hay otro planificador activo ({}) en lugar de LAVD.
 
-Now: the kernel's own is scheduling.
+Now: the kernel’s own is scheduling.
 Está activo el planificador del kernel.
 
-LAVD is chosen, but the kernel's own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
+LAVD is chosen, but the kernel’s own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
 Se ha elegido LAVD, pero ahora está activo el planificador del kernel. LAVD se ha detenido o el kernel lo ha desactivado. Consulte el motivo en Logs, en olo-scheduler.
 
 {} KB/s
@@ -36921,7 +36918,7 @@ Desarrollo
 Devices
 Dispositivos
 
-Don't fade when\nmouse is here
+Don’t fade when\nmouse is here
 No atenuar con\nel ratón aquí
 
 Fade now when\nmouse is here
@@ -36978,7 +36975,7 @@ Ajustes que coinciden con «{}»
 Show a red dot for unread items
 Mostrar un punto rojo para los elementos sin leer
 
-Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
+Show a window from its tab’s menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
 Muestra una ventana desde el menú de su pestaña (clic derecho en su título) o su fila de la Deskbar: Mostrar en la tele. Reproduce una película desde Viewer o Tracker: Reproducir en.
 
 System tools
@@ -37708,7 +37705,7 @@ trabajo de fondo iniciado por {}
 background work (by its name)
 trabajo de fondo (por su nombre)
 
-a terminal's job, busy for a minute and more
+a terminal’s job, busy for a minute and more
 tarea de un terminal, ocupada un minuto o más
 
 Core limit
@@ -37825,13 +37822,13 @@ Esperando una contraseña…
 Getting an address…
 Obteniendo una dirección…
 
-Couldn't connect
+Couldn’t connect
 No se pudo conectar
 
-The password wasn't accepted.
+The password wasn’t accepted.
 Se rechazó la contraseña.
 
-The network didn't answer.
+The network didn’t answer.
 La red no respondió.
 
 No address was given out.
@@ -37945,7 +37942,7 @@ Codificador
 Errors
 Errores
 
-Every program's
+Every program’s
 Todos los programas
 
 Every thermal sensor
@@ -38065,7 +38062,7 @@ Normal
 Not running
 Sin ejecutar
 
-Nothing: it's asleep
+Nothing: it’s asleep
 Nada (en reposo)
 
 Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
@@ -38110,7 +38107,7 @@ Renderizado
 Reports a second
 Informes por segundo
 
-Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo’s udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
 Faltan informes al mover el ratón. Puede que el receptor esté suspendido por USB (la regla udev de Olo lo evita) o que el enlace de 2,4 GHz pierda paquetes. Acerque el receptor.
 
 Resident
@@ -38140,7 +38137,7 @@ Mostrar programa en Tracker
 Show Programs in Tracker
 Mostrar programas en Tracker
 
-Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Some touches wait for app_server: the pad’s reports are judged on the thread that draws, and it was busy
 Algunos toques esperaron porque el hilo de dibujo de app_server también procesa los informes del panel y estaba ocupado.
 
 Sooner
@@ -38164,7 +38161,7 @@ Tiempo de sistema
 Temperatures
 Temperaturas
 
-The mouse's reports arrive as they should
+The mouse’s reports arrive as they should
 Los informes del ratón llegan con normalidad
 
 The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
@@ -38271,7 +38268,7 @@ urgentes: {}
 GPU Clock
 Frecuencia de la GPU
 
-app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server hasn’t said yet, or this session has no displays of its own (a headless one).
 app_server aún no ha informado de las pantallas o esta sesión no tiene pantallas propias.
 
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
@@ -38283,10 +38280,10 @@ La sugerencia gris de brush puede venir de un pequeño modelo local de sus coman
 On, but olo-complete isn’t running: brush starts it as you next type in it.
 Activado. brush iniciará olo-complete cuando vuelva a escribir.
 
-TCP's bytes, each second
+TCP’s bytes, each second
 Bytes TCP por segundo
 
-TCP's bytes, each second (other users' need full access)
+TCP’s bytes, each second (other users' need full access)
 Bytes TCP por segundo (ver otros usuarios requiere acceso completo)
 
 Cool: a little ahead of the heat
@@ -38298,7 +38295,7 @@ Más fresco (ventilación más temprana y ruidosa)
 Coolest: at the first sign of work, the loudest
 Lo más fresco (ventilación inmediata y más ruidosa)
 
-Auto: the firmware's own curve
+Auto: the firmware’s own curve
 Automático (curva del firmware)
 
 realtime
@@ -39799,7 +39796,7 @@ El color de acento de «{}» no se cambió: {}
 {} on {}, {}
 {} en {}, {}
 
-{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
+{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what’s sent to it.
 {} tiene un AirPlay más antiguo: una pantalla mostrada en él va unos segundos por detrás, y otros en la red podrían ver lo que se le envía.
 
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
@@ -39998,7 +39995,7 @@ other: Los {n} vídeos editados se exportan junto a los originales como los MP4 
 It closes once it’s sent.
 Se cerrará cuando se haya enviado el mensaje.
 
-It couldn't be disconnected.
+It couldn’t be disconnected.
 No se pudo desconectar.
 
 {} · Recorder
@@ -40151,7 +40148,7 @@ Reproducir el sonido en el otro dispositivo
 The connected device didn’t ask for sound when it connected.
 El dispositivo conectado no pidió sonido al conectarse.
 
-The connection couldn't be changed.
+The connection couldn’t be changed.
 No se pudo cambiar la conexión.
 
 Share the clipboard’s text
@@ -40525,10 +40522,10 @@ La papelera de este host lleva fuera de tu carpeta personal, así que desde aqu�
 The Trash’s own folders can’t be changed from here.
 Las carpetas propias de la papelera no se pueden cambiar desde aquí.
 
-The VPN couldn't be connected.
+The VPN couldn’t be connected.
 No se pudo conectar la VPN.
 
-The VPN couldn't be removed.
+The VPN couldn’t be removed.
 No se pudo eliminar la VPN.
 
 The folder couldn’t be made: {}.
@@ -40543,7 +40540,7 @@ El host no pudo leer lo que se le pidió. Vuelve a iniciar la descarga.
 The host’s list of the items to download is damaged, so nothing was downloaded.
 La lista del host con los elementos que descargar está dañada, así que no se descargó nada.
 
-The hotspot couldn't be started.
+The hotspot couldn’t be started.
 No se pudo iniciar el punto de acceso.
 
 The record of where “{}” came from is damaged.
