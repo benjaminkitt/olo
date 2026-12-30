@@ -10209,6 +10209,35 @@ with `TMPDIR` there. A rename between two subvolumes fails with `EXDEV`,
 so a test that uses this computer's Trash needs `XDG_DATA_HOME` in the
 same one. Emptied, it is removed with `rmdir`.
 
+### Separating file operations from syncs (2026-12-29)
+
+Two smaller tests used fresh Fedora 44 Btrfs guests with four CPUs,
+3 GiB of RAM, normal disk flushes and four writers. In the first,
+the writers stayed on the main subvolume. We moved the test folder.
+The times below are milliseconds for each loaded run. In each pair,
+we ran the main subvolume first, then reversed that order for the
+second pair.
+
+| Operation | Main subvolume | Separate subvolume |
+| --- | --- | --- |
+| Create and remove 1,000 empty files | 27, 28 | 21, 22 |
+| Sync 16 files and their directories | 649, 691 | 1,072, 1,005 |
+| Armada’s small and large upload test | 536, 533 | 636, 655 |
+
+The upload test was `upload_waits_for_other_programs_writes_only_when_it_is_large`.
+In separate traces it made 84 `fsync` and two `syncfs` calls. A
+subvolume shares the filesystem, so `syncfs` still waits for writes
+elsewhere on that filesystem.
+
+In the second guest, the upload stayed in the main subvolume. Moving
+the writers to a separate subvolume increased the two upload times
+from 408 and 450 ms to 540 and 584 ms for repeated 4 KiB replacements.
+With 32 KiB objects and 256-byte indexes the times went from 525 and
+448 ms to 749 and 690 ms. The writers generated files. The test ran
+neither Git nor Zig and did not reproduce the load of 300 above. Use
+the December 22 result for the busy host’s scratch directories. These
+guest results give no reason to move worktrees or caches by default.
+
 ## A held Btrfs folder lists what it had when it was opened (2026-12-24)
 
 On Btrfs a folder's descriptor lists the names it had as it was opened. A
