@@ -3157,6 +3157,40 @@ impl Drop for HelperCheck {
     }
 }
 
+/// A canceled button from the previous install must not stop its successor.
+pub(crate) fn next_screen_operation() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    loop {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        if id != 0 {
+            return id;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ScreenStop {
+    Desktop,
+    Disconnected,
+}
+
+impl ScreenStop {
+    fn message(self) -> String {
+        match self {
+            Self::Desktop => olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop."),
+            Self::Disconnected => olo_kit::words::tr("The host or its connection changed. Choose the host again."),
+        }
+        .to_owned()
+    }
+}
+
+struct ScreenInstall {
+    task: tokio::task::AbortHandle,
+    request: u64,
+    stop: tokio::sync::watch::Sender<Option<ScreenStop>>,
+}
+
 /// Full live state of one connected (or connecting) Rex host.
 pub struct HostRuntime {
     pub key: String,
@@ -3203,6 +3237,8 @@ pub struct HostRuntime {
     /// far putting Olo there is.
     pub screens: Option<crate::host_screens::ScreensThere>,
     pub screens_doing: Option<(String, f32)>,
+    /// Only this host's current installer can publish progress or finish.
+    screens_install: Option<ScreenInstall>,
     /// What Passwords last answered when the host's programs asked the
     /// forwarded agent for the SSH keys: how many, or why none could be
     /// had; none: not asked on this connection. (Unsaid, a host was
@@ -3586,6 +3622,42 @@ struct HeldPaneNotice {
 }
 
 impl HostRuntime {
+    pub(crate) fn screen_operation(&self) -> u64 {
+        self.screens_install.as_ref().filter(|job| !job.task.is_finished() && job.stop.borrow().is_none()).map_or(0, |job| job.request)
+    }
+
+    /// A status change must still complete the original request. Wake the
+    /// owner even if it is waiting for a helper, an SSH channel or output.
+    fn interrupt_screen_install(&mut self, why: ScreenStop) -> bool {
+        let Some(job) = self.screens_install.as_ref() else { return false };
+        if job.stop.borrow().is_some() {
+            return false;
+        }
+        self.screens_doing = None;
+        let _ = job.stop.send_replace(Some(why));
+        true
+    }
+
+    /// Live reports own the rows. A positive desktop report from either
+    /// source must stop an install, even before the other source catches up.
+    fn update_screen_tools(&mut self, probe: Option<crate::host_screens::ScreensThere>, live: Option<&crate::screens_sock::LiveHostScreens>) -> bool {
+        let live = live.filter(|l| l.has_follow_snapshot && self.host_instance_id == l.host_instance_id && self.screens_conn_id != 0 && self.screens_conn_id == l.conn_id);
+        let connection = self.screens_conn_id;
+        let merge = |tools: &mut crate::host_screens::ScreensThere| live.is_some_and(|l| merge_live_screens_into_there(tools, l, connection));
+        let changed = if let Some(mut tools) = probe {
+            let desktop = tools.desktop_managed;
+            merge(&mut tools);
+            tools.desktop_managed |= desktop;
+            let changed = self.screens.as_ref() != Some(&tools);
+            self.screens = Some(tools);
+            changed
+        } else {
+            self.screens.as_mut().is_some_and(merge)
+        };
+        let managed = self.screens.as_ref().is_some_and(|tools| tools.desktop_managed) || live.and_then(|l| l.status.as_ref()).is_some_and(|s| s.desktop_managed);
+        (managed && self.interrupt_screen_install(ScreenStop::Desktop)) || changed
+    }
+
     fn stop_helper_check(&mut self) {
         if self.helper_check.take().is_some_and(|check| !check.0.is_finished()) && self.helper == HostHelper::Installing {
             self.helper = HostHelper::None;
@@ -3682,6 +3754,7 @@ impl HostRuntime {
             commands_sync_err: None,
             screens: None,
             screens_doing: None,
+            screens_install: None,
             agent_keys: None,
             verified_ssh: None,
             account: None,
@@ -3752,6 +3825,7 @@ impl HostRuntime {
             commands_sync_err: None,
             screens: None,
             screens_doing: None,
+            screens_install: None,
             agent_keys: None,
             verified_ssh: None,
             account: None,
@@ -3795,6 +3869,23 @@ impl HubState {
     fn account_endpoint(&self, key: &str, expected: Option<u64>) -> Option<(RexEndpoint, u64)> {
         let host = self.hosts.get(key).filter(|host| expected.is_none_or(|id| id == host.host_instance_id))?;
         Some((host.endpoint.clone()?, host.host_instance_id))
+    }
+
+    pub(crate) fn desktop_manages_screens(&self, host: &HostRuntime) -> bool {
+        if let Some(tools) = &host.screens {
+            return tools.desktop_managed;
+        }
+        // A live status can arrive before the first machine probe.
+        self.host_screens
+            .get(&host.key)
+            .is_some_and(|live| live.has_follow_snapshot && host_matches_pin_in(&self.hosts, &host.key, live.host_instance_id, live.conn_id) && live.status.as_ref().is_some_and(|s| s.desktop_managed))
+    }
+
+    fn screen_connection(&self, key: &str, instance: u64, connection: u64) -> Result<&HostRuntime, String> {
+        self.hosts
+            .get(key)
+            .filter(|h| h.host_instance_id == instance && h.conn_state == HostConnState::Connected && connection != 0 && h.screens_conn_id == connection)
+            .ok_or_else(|| ScreenStop::Disconnected.message())
     }
 
     fn update_account(
@@ -4548,9 +4639,6 @@ struct RexHubInner {
     /// Each connected host's agents service being followed (`follow_agents`),
     /// tagged with its monotonic follower generation.
     agents_following: Mutex<HashMap<String, (u64, tokio::task::AbortHandle)>>,
-    /// Olo being put on a host for its screens (`change_host`, of
-    /// `HostThing::Screens`), by the host: stopped by `cancel_screens`.
-    screens_putting: Mutex<HashMap<String, tokio::task::AbortHandle>>,
     /// Remote host Agent Screens follower, ownership resolver, state file, and
     /// local Unix socket server (`screens_sock`).
     screens_service: Arc<crate::screens_sock::ScreensService>,
@@ -5660,7 +5748,6 @@ impl RexHub {
             agent_net_gen: tokio::sync::watch::channel(0).0,
             keeping: Mutex::new(HashMap::new()),
             agents_following: Mutex::new(HashMap::new()),
-            screens_putting: Mutex::new(HashMap::new()),
             screens_service,
             rt_handle: rt.handle().clone(),
             ui_ready,
@@ -5740,6 +5827,7 @@ impl RexHub {
                 commands_sync_err: None,
                 screens: None,
                 screens_doing: None,
+                screens_install: None,
                 agent_keys: None,
                 verified_ssh: None,
                 account: None,
@@ -5813,6 +5901,7 @@ impl RexHub {
                         commands_sync_err: None,
                         screens: None,
                         screens_doing: None,
+                        screens_install: None,
                         agent_keys: None,
                         verified_ssh: None,
                         account: None,
@@ -5948,8 +6037,7 @@ impl RexHub {
                     let live_ref = st.host_screens.get(&upd.host_key).cloned();
                     if let (Some(live), Some(host)) = (live_ref.as_ref(), st.hosts.get_mut(&upd.host_key))
                         && host.host_instance_id == upd.host_instance_id
-                        && let Some(there) = host.screens.as_mut()
-                        && merge_live_screens_into_there(there, live, host.screens_conn_id)
+                        && host.update_screen_tools(None, Some(live))
                     {
                         changed = true;
                     }
@@ -6076,7 +6164,6 @@ impl RexHub {
             agent_net_gen: tokio::sync::watch::channel(0).0,
             keeping: Mutex::new(HashMap::new()),
             agents_following: Mutex::new(HashMap::new()),
-            screens_putting: Mutex::new(HashMap::new()),
             screens_service,
             rt_handle: rt.handle().clone(),
             ui_ready,
@@ -6673,6 +6760,7 @@ impl RexHub {
             commands_sync_err: None,
             screens: None,
             screens_doing: None,
+            screens_install: None,
             agent_keys: None,
             verified_ssh: None,
             account: None,
@@ -7099,6 +7187,7 @@ impl RexHub {
                     commands_sync_err: None,
                     screens: None,
                     screens_doing: None,
+                    screens_install: None,
                     agent_keys: None,
                     verified_ssh: None,
                     account: None,
@@ -7135,6 +7224,9 @@ impl RexHub {
                 },
             );
             let old_inst = if let Some(mut old) = replaced {
+                if let Some(job) = old.screens_install.take() {
+                    job.task.abort();
+                }
                 st.pools.remove(&id);
                 st.backups.remove(&id);
                 if let Some(retry) = old.retry.take() {
@@ -7276,6 +7368,7 @@ impl RexHub {
             let inst_id = host.host_instance_id;
             let prev_conn_id = host.screens_conn_id;
             let is_ssh = matches!(host.endpoint, Some(RexEndpoint::Ssh { .. })) || crate::screens_sock::is_ssh_endpoint(&host.endpoint_raw);
+            host.interrupt_screen_install(ScreenStop::Disconnected);
             host.screens_conn_id = 0;
             host.screens_state_seq += 1;
             let state_seq = host.screens_state_seq;
@@ -7373,6 +7466,9 @@ impl RexHub {
             let removed = if let Some(host) = st.hosts.remove(&key) {
                 let id = host.host_instance_id;
                 let endpoint = host.endpoint;
+                if let Some(job) = host.screens_install {
+                    job.task.abort();
+                }
                 if let Some(ctrl) = host.control {
                     ctrl.close();
                 }
@@ -9322,10 +9418,6 @@ impl RexHub {
     /// on the hub's threads, once the host has answered, with what it
     /// said if it couldn't. The host is asked what it has again
     /// before that.
-    pub fn change_host(&self, host_key: &str, thing: HostThing, op: HostOp, done: impl FnOnce(Result<(), String>) + Send + 'static) {
-        let _ = self.change_host_for(host_key, None, thing, op, done);
-    }
-
     pub(crate) fn change_host_for(
         &self,
         host_key: &str,
@@ -9334,34 +9426,56 @@ impl RexHub {
         op: HostOp,
         done: impl FnOnce(Result<(), String>) + Send + 'static,
     ) -> Option<tokio::task::AbortHandle> {
-        let (sampled, desktop_managed) = {
-            let state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
-            let host = state.hosts.get(host_key).filter(|h| expected.is_none_or(|id| h.host_instance_id == id));
-            let managed = thing == HostThing::Screens
-                && host.is_some_and(|h| {
-                    if let Some(tools) = &h.screens {
-                        return tools.desktop_managed;
-                    }
-                    // A live status can arrive before the first machine probe.
-                    state.host_screens.get(host_key).is_some_and(|live| {
-                        live.has_follow_snapshot && host_matches_pin_in(&state.hosts, host_key, live.host_instance_id, live.conn_id) && live.status.as_ref().is_some_and(|s| s.desktop_managed)
-                    })
-                });
-            (state.account_endpoint(host_key, expected), managed)
-        };
-        // An older Preferences window can still offer the host bundle's
-        // actions after the host has switched to the desktop.
-        if desktop_managed {
-            done(Err(olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop.").into()));
-            return None;
+        let request = if thing == HostThing::Screens && op != HostOp::Remove { next_screen_operation() } else { 0 };
+        self.change_host_command(host_key, expected, thing, op, request, done)
+    }
+
+    pub(crate) fn change_host_command(
+        &self,
+        host_key: &str,
+        expected: Option<u64>,
+        thing: HostThing,
+        op: HostOp,
+        request: u64,
+        done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) -> Option<tokio::task::AbortHandle> {
+        let desktop = || ScreenStop::Desktop.message();
+        let state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        // An older Preferences window may still show a bundle action.
+        // Check only the host that supplied the original page.
+        if thing == HostThing::Screens
+            && let Some(host) = state.hosts.get(host_key).filter(|h| expected.is_none_or(|id| h.host_instance_id == id))
+        {
+            let refusal = if state.desktop_manages_screens(host) {
+                Some(desktop())
+            } else if host.screens_install.as_ref().is_some_and(|job| !job.task.is_finished()) {
+                Some(olo_kit::words::tr("Wait for it to finish, then try again.").to_owned())
+            } else {
+                None
+            };
+            if let Some(why) = refusal {
+                drop(state);
+                done(Err(why));
+                return None;
+            }
         }
-        let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = sampled else {
+        let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = state.account_endpoint(host_key, expected) else {
+            drop(state);
             done(Err(olo_kit::words::tr("This host isn’t reached over SSH.").into()));
             return None;
         };
+        // Register the task under the same lock as its endpoint. The
+        // installer checks its ownership before doing any work.
+        let putting = thing == HostThing::Screens && op != HostOp::Remove;
+        let connection = state.hosts[host_key].screens_conn_id;
+        if thing == HostThing::Screens && ((putting && request == 0) || state.screen_connection(host_key, inst_id, connection).is_err()) {
+            drop(state);
+            done(Err(ScreenStop::Disconnected.message()));
+            return None;
+        }
+        let registration = putting.then_some((state, host_key));
         let (inner, host_key) = (self.inner.clone(), host_key.to_owned());
-        let (putting, putting_on) = (thing == HostThing::Screens && op != HostOp::Remove, host_key.clone());
-        let task = self.rt.spawn(async move {
+        let work = async move {
             // (A shell's command there; what it wrote last, if it failed.)
             let run = |command: String| {
                 let (pool, target, askpass) = (pool.clone(), target.clone(), askpass.clone());
@@ -9375,6 +9489,26 @@ impl RexHub {
             };
             let script = |script: &str| format!("sh -c {}", shell_quote(script));
             let changed = || Err(olo_kit::words::tr("This host is no longer saved.").to_string());
+            let screens_ready = |st: &HubState| {
+                let host = st.screen_connection(&host_key, inst_id, connection)?;
+                if st.desktop_manages_screens(host) {
+                    return Err(desktop());
+                }
+                if putting && host.screen_operation() != request {
+                    return changed();
+                }
+                Ok(())
+            };
+            // The SSH channel can take time to open. Recheck the same
+            // app request and host after acquisition, before sending exec.
+            let dispatch = |verified: Option<&olo_rex_client::ssh::Verified>| {
+                let st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                screens_ready(&st)?;
+                if st.hosts[&host_key].verified_ssh.as_ref().is_some_and(|pin| Some(pin) != verified) {
+                    return Err(ScreenStop::Disconnected.message());
+                }
+                Ok(())
+            };
             let result = match (thing, op) {
                 (HostThing::Helper, HostOp::Install | HostOp::Update) => 'install: {
                     let helper_lock = crate::files_sock::helper_host_lock(&host_key);
@@ -9454,7 +9588,8 @@ impl RexHub {
                     let mut heard = Installing::default();
                     let (mut error, mut held) = (None, None);
                     let doing = |words: Option<(String, f32)>| {
-                        if let Some(host) = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key).filter(|h| h.host_instance_id == inst_id) {
+                        if let Some(host) = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(&host_key).filter(|h| h.host_instance_id == inst_id && h.screen_operation() == request)
+                        {
                             host.screens_doing = words;
                         }
                         (inner.notify)(HubNotice::StateChanged);
@@ -9466,7 +9601,10 @@ impl RexHub {
                         let _guard = helper_lock.lock().await;
                         let needs_helper = {
                             let st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
-                            let Some(host) = st.hosts.get(&host_key).filter(|h| h.host_instance_id == inst_id) else { break 'screens changed() };
+                            if let Err(why) = screens_ready(&st) {
+                                break 'screens Err(why);
+                            }
+                            let host = &st.hosts[&host_key];
                             host.helper_current != Some(true) && host.screens.as_ref().is_some_and(|screens| !screens.helper)
                         };
                         if needs_helper {
@@ -9478,13 +9616,16 @@ impl RexHub {
                             inner.helper_stands(&host_key, inst_id, stands, None, false);
                         }
                     }
-                    if !inner.has_host_instance(&host_key, inst_id) {
-                        break 'screens changed();
+                    if let Err(why) = screens_ready(&inner.state.lock().unwrap_or_else(|e| e.into_inner())) {
+                        break 'screens Err(why);
                     }
                     doing(Some((olo_kit::words::tr("Checking for Olo releases").to_string(), 0.0)));
+                    // Only a Rex install opts into the host's last check
+                    // before placement. Older helpers keep their arguments.
+                    let action = format!("export OLO_REX_SCREEN_INSTALL=1\n{}", helper_script("install"));
+                    let command = script(&olo_rex_client::ready::cancellable(&action));
                     let ran = pool
-                        // (Ended with its channel, where this is stopped: Cancel.)
-                        .exec(&target, askpass.clone(), &script(&olo_rex_client::ready::cancellable(&helper_script("install"))), &mut |line| match heard.hear(line) {
+                        .exec_bounded_expect_verified(&target, askpass.clone(), &command, 8 * 1024 * 1024, 1024 * 1024, dispatch, &mut |line| match heard.hear(line) {
                             Heard::Progress(words, far) => doing(Some((words, far))),
                             Heard::Error(said) => error = Some(said),
                             Heard::Held(names) => held = Some(names),
@@ -9494,6 +9635,7 @@ impl RexHub {
                     doing(None);
                     match (ran, error, held) {
                         (Err(e), ..) => Err(e.to_string()),
+                        (Ok(ran), ..) if ran.status == Some(5) => Err(desktop()),
                         (Ok(ran), ..) if ran.status == Some(69) => Err(olo_kit::words::tr("Update the typing helper on the Rex tab before installing Agent Screens.").to_string()),
                         (Ok(_), _, Some(names)) => Err(olo_kit::tr!("Stop the running screens ({}) before updating.", names.join(", ")).to_string()),
                         (Ok(_), Some(said), None) => Err(crate::host_screens::why_not_installed(&said)),
@@ -9503,19 +9645,84 @@ impl RexHub {
                         (Ok(ran), None, None) => Err(ran.output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("it didn’t say why").trim().to_owned()),
                     }
                 }
-                (HostThing::Screens, HostOp::Remove) => run(script(&crate::host_screens::helper_script("remove"))).await.map_err(|said| crate::host_screens::why_not_removed(&said)),
+                (HostThing::Screens, HostOp::Remove) => {
+                    let ready = screens_ready(&inner.state.lock().unwrap_or_else(|e| e.into_inner()));
+                    match ready {
+                        Ok(()) => {
+                            let command = script(&crate::host_screens::helper_script("remove"));
+                            match pool.exec_bounded_expect_verified(&target, askpass.clone(), &command, 1024 * 1024, 1024 * 1024, dispatch, &mut |_| {}).await {
+                                Ok(ran) if ran.ok() => Ok(()),
+                                Ok(ran) => Err(crate::host_screens::why_not_removed(ran.output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("it didn’t say why"))),
+                                Err(e) => Err(crate::host_screens::why_not_removed(&e.to_string())),
+                            }
+                        }
+                        Err(why) => Err(why),
+                    }
+                }
             };
-            if thing != HostThing::Helper && thing != HostThing::Pool && inner.has_host_instance(&host_key, inst_id) {
+            let refresh = match thing {
+                HostThing::Helper | HostThing::Pool => false,
+                HostThing::Screens => screens_ready(&inner.state.lock().unwrap_or_else(|e| e.into_inner())).is_ok(),
+                _ => inner.has_host_instance(&host_key, inst_id),
+            };
+            if refresh {
                 inner.ask_what_the_host_has(&host_key, inst_id, &pool, &target, askpass, false).await;
             }
-            inner.screens_putting.lock().unwrap_or_else(|e| e.into_inner()).remove(&host_key);
+            result
+        };
+        if let Some((mut state, key)) = registration {
+            let host = state.hosts.get_mut(key).expect("the sampled host is still locked");
+            let task = self.install_screens(host, request, work, done);
+            drop(state);
+            (self.inner.notify)(HubNotice::StateChanged);
+            return Some(task);
+        }
+        let inner = self.inner.clone();
+        let task = self.rt.spawn(async move {
+            let result = work.await;
             (inner.notify)(HubNotice::StateChanged);
             done(result);
         });
-        if putting {
-            self.inner.screens_putting.lock().unwrap_or_else(|e| e.into_inner()).insert(putting_on, task.abort_handle());
-        }
         Some(task.abort_handle())
+    }
+
+    /// Register while holding the host lock. Dropping the work closes
+    /// the SSH channel and asks the remote installer to stop. Files
+    /// already placed on the host stay there.
+    fn install_screens(
+        &self,
+        host: &mut HostRuntime,
+        request: u64,
+        work: impl std::future::Future<Output = Result<(), String>> + Send + 'static,
+        done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) -> tokio::task::AbortHandle {
+        let (stop, mut stopped) = tokio::sync::watch::channel(None);
+        let (inner, key, instance) = (self.inner.clone(), host.key.clone(), host.host_instance_id);
+        let task = self.rt.spawn(async move {
+            let result = tokio::select! {
+                biased;
+                _ = stopped.changed() => None,
+                result = work => Some(result),
+            };
+            let reason = {
+                let mut st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(host) = st.hosts.get_mut(&key).filter(|h| h.host_instance_id == instance) else { return };
+                let Some(job) = host.screens_install.take_if(|job| job.request == request && job.task.id() == tokio::task::id()) else { return };
+                host.screens_doing = None;
+                *job.stop.borrow()
+            };
+            (inner.notify)(HubNotice::StateChanged);
+            if let Some(why) = reason {
+                done(Err(why.message()));
+            } else if let Some(result) = result {
+                done(result);
+            }
+        });
+        // The installer can wait for another helper operation before it
+        // gets a first progress line. Offer Cancel from the start.
+        host.screens_doing = Some((olo_kit::words::tr("Waiting for the host…").to_owned(), 0.0));
+        host.screens_install = Some(ScreenInstall { task: task.abort_handle(), request, stop });
+        task.abort_handle()
     }
 
     /// Olo being put on a far host for its screens is stopped where it
@@ -9523,14 +9730,20 @@ impl RexHub {
     /// its channel (`ready::cancellable`), what was fetched is kept for
     /// the next try, and the host is asked again what it has. Whether
     /// anything was stopped.
-    pub fn cancel_screens(&self, host_key: &str, done: impl FnOnce() + Send + 'static) -> bool {
-        let Some(task) = self.inner.screens_putting.lock().unwrap_or_else(|e| e.into_inner()).remove(host_key) else { return false };
-        task.abort();
-        if let Some(host) = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get_mut(host_key) {
+    pub fn cancel_screens(&self, host_key: &str, instance: u64, request: u64, done: impl FnOnce() + Send + 'static) -> bool {
+        let task = {
+            let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(host) = st.hosts.get_mut(host_key).filter(|h| h.host_instance_id == instance) else { return false };
+            if request == 0 || host.screen_operation() != request {
+                return false;
+            }
+            let Some(job) = host.screens_install.take() else { return false };
             host.screens_doing = None;
-        }
+            job.task
+        };
+        task.abort();
         (self.inner.notify)(HubNotice::StateChanged);
-        self.check_host(host_key, done);
+        self.check_host_for(host_key, Some(instance), done);
         true
     }
 
@@ -9569,21 +9782,43 @@ impl RexHub {
     /// doesn't say: the host's own (`true`), or this computer's as it
     /// always was. The host's helper keeps the word there (`olo screen
     /// default`); the host is asked again after.
-    pub fn screens_default(&self, host_key: &str, on_host: bool, done: impl FnOnce(Result<(), String>) + Send + 'static) {
-        let sampled = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).account_endpoint(host_key, None);
-        let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = sampled else {
+    pub fn screens_default(&self, host_key: &str, instance: u64, on_host: bool, done: impl FnOnce(Result<(), String>) + Send + 'static) {
+        let sampled = {
+            let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.account_endpoint(host_key, Some(instance)).map(|(ep, _)| (ep, st.hosts[host_key].screens_conn_id))
+        };
+        let Some((RexEndpoint::Ssh { target, pool, askpass }, connection)) = sampled else {
             done(Err(olo_kit::words::tr("This host isn’t reached over SSH.").into()));
             return;
         };
         let (inner, host_key) = (self.inner.clone(), host_key.to_owned());
         self.rt.spawn(async move {
+            let ready = || {
+                let st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.screen_connection(&host_key, instance, connection).map(|_| ())
+            };
+            if let Err(why) = ready() {
+                done(Err(why));
+                return;
+            }
+            // A desktop-managed host still accepts a change of default.
             let command = format!("sh -c {}", shell_quote(&crate::host_screens::helper_script(if on_host { "default host" } else { "default desktop" })));
-            let result = match pool.exec(&target, askpass.clone(), &command, &mut |_| {}).await {
+            let dispatch = |verified: Option<&olo_rex_client::ssh::Verified>| {
+                let st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                let host = st.screen_connection(&host_key, instance, connection)?;
+                if host.verified_ssh.as_ref().is_some_and(|pin| Some(pin) != verified) {
+                    return Err(ScreenStop::Disconnected.message());
+                }
+                Ok(())
+            };
+            let result = match pool.exec_bounded_expect_verified(&target, askpass.clone(), &command, 1024 * 1024, 1024 * 1024, dispatch, &mut |_| {}).await {
                 Ok(ran) if ran.ok() => Ok(()),
-                Ok(ran) => Err(ran.output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("it didn’t say why").trim().to_owned()),
+                Ok(ran) => Err(ran.output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("it didn’t say why").to_owned()),
                 Err(e) => Err(e.to_string()),
             };
-            inner.ask_what_the_host_has(&host_key, inst_id, &pool, &target, askpass, false).await;
+            if ready().is_ok() {
+                inner.ask_what_the_host_has(&host_key, instance, &pool, &target, askpass, false).await;
+            }
             (inner.notify)(HubNotice::StateChanged);
             done(result);
         });
@@ -9626,10 +9861,6 @@ impl RexHub {
     /// hand): the bridge and the skill, its Token Manager, and whether this
     /// app's build of the typing helper is there. `done` once it has
     /// answered.
-    pub fn check_host(&self, host_key: &str, done: impl FnOnce() + Send + 'static) {
-        self.check_host_for(host_key, None, done);
-    }
-
     pub(crate) fn check_host_for(&self, host_key: &str, expected: Option<u64>, done: impl FnOnce() + Send + 'static) {
         let sampled = self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).account_endpoint(host_key, expected);
         let Some((RexEndpoint::Ssh { target, pool, askpass }, inst_id)) = sampled else {
@@ -11019,12 +11250,8 @@ impl RexHubInner {
             // (`chrome`, `missing`, `older`, `software`, `bytes`) ONLY when a
             // real follower snapshot arrived for THIS connection (Findings 12 & 13).
             // Older helpers without `screen follow` keep their probe rows intact!
-            let mut screens = screens.or_else(|| host.screens.clone());
-            if let (Some(there), Some(live)) = (screens.as_mut(), live_screens.as_ref()) {
-                let _ = merge_live_screens_into_there(there, live, probe_conn_id);
-            }
-            let changed = prev != next || host.screens != screens || host.skill_for != skill_for;
-            host.screens = screens;
+            let tools_changed = probe_conn_id == host.screens_conn_id && host.update_screen_tools(screens, live_screens.as_ref());
+            let changed = prev != next || tools_changed || host.skill_for != skill_for;
             host.skill_for = skill_for;
             (host.bridge_there, host.skill_there, host.skill_current, host.skill_sync_err, host.commands_there, host.commands_current, host.commands_sync_err) = next;
             changed
@@ -12979,6 +13206,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(h) = st.hosts.get_mut(&host_key).filter(|h| h.host_instance_id == host_inst_id && h.retry.as_ref().is_some_and(|r| Arc::ptr_eq(r, &retry))) {
                             h.conn_state = HostConnState::Error(err_msg.clone());
+                            h.interrupt_screen_install(ScreenStop::Disconnected);
                             h.screens_conn_id = 0;
                             h.screens_state_seq += 1;
                             h.retry = None;
@@ -13580,6 +13808,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                             h.window_tx = None;
                             h.closing_divider = None;
                             let prev_conn_id = h.screens_conn_id;
+                            h.interrupt_screen_install(ScreenStop::Disconnected);
                             h.screens_conn_id = 0;
                             h.screens_state_seq += 1;
                             let state_seq = h.screens_state_seq;
@@ -13637,6 +13866,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                             h.input_tx = None;
                             h.window_tx = None;
                             h.closing_divider = None;
+                            h.interrupt_screen_install(ScreenStop::Disconnected);
                             h.screens_conn_id = 0;
                             h.screens_state_seq += 1;
                             if manual {

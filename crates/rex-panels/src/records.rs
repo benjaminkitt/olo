@@ -607,6 +607,9 @@ pub struct Shown {
     /// Where an agent's screen opens there is being changed (to the
     /// host's own, `true`): shown as chosen until the host has answered.
     pub screens_default: Option<bool>,
+    /// Only this installation can be cancelled from the displayed page.
+    #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+    pub screen_operation: u64,
     /// A failed default choice and the host's explanation. Retrying
     /// this choice must never install a bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -822,6 +825,9 @@ impl ScreensThere {
 pub struct HostPage {
     pub shown: Shown,
     pub stands: HostStands,
+    /// Preferences can bind changes to this host instance.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bound_controls: bool,
     /// Its Rex server and the machine's own settings can be looked
     /// after from here as root: a host reached over SSH as an account.
     pub managed: bool,

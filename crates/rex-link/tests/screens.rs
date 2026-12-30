@@ -371,6 +371,36 @@ fn a_local_desktop_supplies_screens_without_becoming_an_install_target() {
     expect(false, None);
     std::fs::write(&tool, program).unwrap();
     expect(true, Some("9-test"));
+    drop(watch);
+
+    // Only the Host page asks the helper to keep using Olo Desktop.
+    // Both invocations use the same local archive and private home.
+    let version = "2026.12.14-cccccccc";
+    let dl = host.dir.join("dl");
+    fork_archive(&dl, version);
+    let archive = dl.join(format!("olo-{version}-{}.tar.zst", olo_release::arch()));
+    let install = |from_rex: bool| {
+        let mut cmd = Command::new(HELPER);
+        cmd.env_clear()
+            .current_dir(&host.dir)
+            .env("HOME", host.dir.join("home"))
+            .env("XDG_RUNTIME_DIR", &host.dir)
+            .env("OLO_ALLOW_TEST_SCREEN_CAPS", "1")
+            .args(["screen", "install", "--no-chrome", "--no-emoji-font", "--from"])
+            .arg(&archive);
+        if from_rex {
+            cmd.env("OLO_REX_SCREEN_INSTALL", "1");
+        }
+        output_within(cmd, INSTALL_HANG_GUARD)
+    };
+    let refused = install(true);
+    assert_eq!(refused.status.code(), Some(5), "{} {}", out(&refused), err(&refused));
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&refused.stdout).unwrap()["desktop_managed"], true);
+    assert!(!managed.exists());
+    let explicit = install(false);
+    assert!(matches!(explicit.status.code(), Some(0 | 3)), "{} {}", out(&explicit), err(&explicit));
+    assert_eq!(std::fs::read_to_string(managed.join("share/olo/version")).unwrap().trim(), version);
+    assert_eq!(std::fs::read_to_string(&tool).unwrap(), program);
 }
 
 /// `olo screen` on a host: the desktop's unless told (`--on`, then

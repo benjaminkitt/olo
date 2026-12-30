@@ -4431,10 +4431,16 @@ fn a_stale_host_action_cannot_change_desktop_screen_tools() {
     hub.state.lock().unwrap().hosts.insert("box".into(), host);
     let refused = |op| {
         let (tx, rx) = std::sync::mpsc::channel();
-        hub.change_host("box", HostThing::Screens, op, move |result| tx.send(result).unwrap());
+        let job = hub.change_host_for("box", None, HostThing::Screens, op, move |result| tx.send(result).unwrap());
+        assert!(job.is_none());
         rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap().unwrap_err()
     };
     let desktop = olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop.");
+    // An old action must not learn the replacement’s status or reach it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stale = hub.change_host_for("box", Some(u64::MAX), HostThing::Screens, HostOp::Update, move |result| tx.send(result).unwrap());
+    assert!(stale.is_none());
+    assert_eq!(rx.try_recv().unwrap().unwrap_err(), olo_kit::words::tr("This host isn’t reached over SSH."));
     for op in [HostOp::Install, HostOp::Update, HostOp::Remove] {
         assert_eq!(refused(op), desktop);
     }
@@ -4458,6 +4464,165 @@ fn a_stale_host_action_cannot_change_desktop_screen_tools() {
     assert_eq!(refused(HostOp::Update), desktop);
     hub.state.lock().unwrap().hosts.get_mut("box").unwrap().screens_conn_id += 1;
     assert_eq!(refused(HostOp::Update), olo_kit::words::tr("This host isn’t reached over SSH."));
+
+    // A default chosen on the previous host cannot reach the new SSH
+    // endpoint. A stale action must fail before scheduling a worker.
+    let previous = hub.state.lock().unwrap().hosts["box"].host_instance_id;
+    let fresh = host_over_ssh("box", "Replacement", previous + 1, 2);
+    hub.state.lock().unwrap().hosts.insert("box".into(), fresh);
+    let (tx, rx) = std::sync::mpsc::channel();
+    hub.screens_default("box", previous, true, move |result| tx.send(result).unwrap());
+    assert_eq!(rx.try_recv().unwrap().unwrap_err(), olo_kit::words::tr("This host isn’t reached over SSH."));
+}
+
+#[test]
+fn replacing_a_host_cancels_its_pending_screen_install() {
+    let hub = RexHub::test_offline(|_| {});
+    let key = "installer.invalid";
+    hub.state.lock().unwrap().hosts.insert(key.into(), host_over_ssh(key, "First", u64::MAX, 1));
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let job = hub.change_host_for(key, Some(u64::MAX), HostThing::Screens, HostOp::Install, move |result| {
+        let _ = send.send(result);
+    });
+    assert!(job.is_some());
+
+    // Replace the host before the private runtime first polls the install.
+    // No connection opens and no result should reach the new Host window.
+    hub.add_host_as(key.into(), "Second".into(), "ssh://second.invalid".into(), false, false, false);
+    hub.rt.block_on(async {
+        let reply = tokio::time::timeout(Duration::from_secs(2), receive).await.expect("the old install remained active");
+        assert!(reply.is_err(), "the retired installer still reported {reply:?}");
+    });
+}
+
+#[test]
+fn an_unrelated_host_change_leaves_the_new_screen_install_cancelable() {
+    let hub = RexHub::test_offline(|_| {});
+    let key = "cancel.invalid";
+    hub.state.lock().unwrap().hosts.insert(key.into(), host_over_ssh(key, "First", u64::MAX, 1));
+    // Bridge has no remote action. Replace the host before its status
+    // check so the old operation finishes without a connection.
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let _ = hub.change_host_for(key, Some(u64::MAX), HostThing::Bridge, HostOp::Update, move |_| {
+        let _ = send.send(());
+    });
+    hub.add_host_as(key.into(), "Second".into(), "ssh://second.invalid".into(), false, false, false);
+    let install = hub.rt.spawn(std::future::pending::<()>());
+    let request = next_screen_operation();
+    let (stop, _wait) = tokio::sync::watch::channel(None);
+    let current = {
+        let mut state = hub.state.lock().unwrap();
+        let host = state.hosts.get_mut(key).unwrap();
+        host.screens_install = Some(ScreenInstall { task: install.abort_handle(), request, stop });
+        host.screens_doing = Some(("Installing".into(), 0.5));
+        host.host_instance_id
+    };
+    // A duplicate request cannot displace the task that Cancel owns.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let duplicate = hub.change_host_for(key, Some(current), HostThing::Screens, HostOp::Update, move |result| tx.send(result).unwrap());
+    assert!(duplicate.is_none());
+    assert_eq!(rx.try_recv().unwrap().unwrap_err(), olo_kit::words::tr("Wait for it to finish, then try again."));
+    hub.rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(2), receive).await.expect("the old action never finished").unwrap();
+        assert!(!hub.cancel_screens(key, u64::MAX, request, || panic!("stale Cancel refreshed the replacement")));
+        assert!(hub.state.lock().unwrap().host_stands(key).unwrap().screens_doing.is_some());
+        assert!(hub.cancel_screens(key, current, request, || {}), "Cancel lost the new install");
+        assert!(hub.state.lock().unwrap().host_stands(key).unwrap().screens_doing.is_none());
+        assert!(!hub.cancel_screens(key, current, request, || panic!("a second Cancel started another check")));
+        let ended = tokio::time::timeout(Duration::from_secs(2), install).await.expect("the install never stopped");
+        assert!(ended.unwrap_err().is_cancelled());
+    });
+}
+
+#[test]
+fn a_desktop_report_interrupts_screen_install_and_an_old_cancel_leaves_the_next_one_alone() {
+    use crate::screens_sock::LiveHostScreens;
+    use olo_rex_link::screen_wire::HostScreenStatus;
+    use tokio::sync::oneshot;
+
+    let hub = RexHub::test_offline(|_| {});
+    let key = "interrupted.invalid";
+    let host = HostRuntime::test_connected(key, HashMap::new());
+    let (instance, connection) = (host.host_instance_id, host.screens_conn_id);
+    hub.state.lock().unwrap().hosts.insert(key.into(), host);
+    let live = |conn_id, desktop_managed| LiveHostScreens {
+        host_instance_id: instance,
+        conn_id,
+        has_follow_snapshot: true,
+        status: Some(HostScreenStatus { desktop_managed, ..Default::default() }),
+        ..Default::default()
+    };
+    // Hold a transfer independently of the host status stream. The host
+    // has no transport, and the held future must be dropped on interruption.
+    let start = || {
+        let request = next_screen_operation();
+        let (began, started) = oneshot::channel();
+        let (finish, held) = oneshot::channel();
+        let (answer, reply) = oneshot::channel();
+        let mut state = hub.state.lock().unwrap();
+        let host = state.hosts.get_mut(key).unwrap();
+        let work = async move {
+            let _ = began.send(());
+            let _ = held.await;
+            Ok(())
+        };
+        let _ = hub.install_screens(host, request, work, move |result| {
+            let _ = answer.send(result);
+        });
+        (request, started, finish, reply)
+    };
+    hub.rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let mut previous = 0;
+            for phase in ["queued", "live", "probe", "disconnect"] {
+                let (request, started, finish, reply) = start();
+                if phase != "queued" {
+                    started.await.unwrap();
+                }
+                assert!(!hub.cancel_screens(key, instance, previous, || panic!("a stale cancel refreshed the host")));
+                {
+                    let mut state = hub.state.lock().unwrap();
+                    let host = state.hosts.get_mut(key).unwrap();
+                    if phase != "queued" {
+                        host.screens_doing = Some(("Installing".into(), 0.25));
+                    }
+                    host.update_screen_tools(None, Some(&live(connection + 1, true)));
+                    assert_eq!(host.screen_operation(), request);
+                    assert!(host.screens_doing.is_some());
+                    match phase {
+                        "probe" => {
+                            let probe = crate::host_screens::read(Some(0), r#"{"installed":"2026.11.26","desktop_managed":true}"#);
+                            host.update_screen_tools(probe, Some(&live(connection, false)));
+                        }
+                        "disconnect" => {}
+                        _ => {
+                            host.update_screen_tools(None, Some(&live(connection, true)));
+                        }
+                    }
+                }
+                let why = if phase == "disconnect" {
+                    let _ = hub.detach_host(key);
+                    ScreenStop::Disconnected
+                } else {
+                    ScreenStop::Desktop
+                };
+                {
+                    let state = hub.state.lock().unwrap();
+                    let host = &state.hosts[key];
+                    assert!(host.screens_doing.is_none() && host.screen_operation() == 0, "{phase} still showed progress");
+                }
+                assert_eq!(reply.await.unwrap(), Err(why.message()), "{phase}");
+                assert!(finish.send(()).is_err(), "{phase} still owns the transfer");
+                let mut state = hub.state.lock().unwrap();
+                let host = state.hosts.get_mut(key).unwrap();
+                assert!(host.screens_install.is_none());
+                host.screens = None;
+                previous = request;
+            }
+        })
+        .await
+        .expect("an interrupted screen install never finished");
+    });
 }
 
 #[test]
@@ -5208,7 +5373,6 @@ fn test_inner_with_state(state: Arc<Mutex<HubState>>, rt: &tokio::runtime::Runti
         run_approvals: crate::bridge_run::RunApprovals::new(|| {}, || {}),
         keeping: Mutex::new(HashMap::new()),
         agents_following: Mutex::new(HashMap::new()),
-        screens_putting: Mutex::new(HashMap::new()),
         screens_service,
         rt_handle: rt.handle().clone(),
         ui_ready,

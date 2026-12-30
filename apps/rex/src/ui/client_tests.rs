@@ -898,6 +898,32 @@ fn clicking_the_key_hint_opens_all_continuations_without_sending_a_key() {
 }
 
 #[test]
+fn a_missing_screen_target_cannot_reuse_a_previous_host() {
+    let Some(desk) = Desk::open_otalk("a_missing_screen_target_cannot_reuse_a_previous_host") else { return };
+    // The old page is still open while its host and the requested host
+    // are gone. A saved key can include colons and the command prefix.
+    crate::host::open("alpha:box%2Fone", "Previous", 17);
+    let before = crate::host::current().unwrap();
+    for (key, action) in [
+        ("host.screens:alpha:box%2Fone", "host.screens:host.screens:alpha:box%2Fone:host"),
+        ("host.screen:alpha:box%2Fone", "host.screen:host.screen:alpha:box%2Fone:stop:review"),
+        ("host.cancel:alpha:box%2Fone", "host.cancel:host.cancel:alpha:box%2Fone:screens"),
+        ("alpha:box%2Fone", "host.take:alpha:box%2Fone:screens"),
+    ] {
+        let warned = drawn(&desk.window, move |cx| {
+            cx.update_main_view(|v: &mut RexWindow, cx| {
+                v.clear_feedback();
+                v.command(action, cx);
+                v.notice.text().is_some_and(|text| text.contains(key))
+            })
+            .unwrap()
+        });
+        assert_eq!(crate::host::current().as_ref(), Some(&before), "{action} reached the old page");
+        assert!(warned, "Rex did not name the missing host {key} for {action}");
+    }
+}
+
+#[test]
 fn a_missing_ready_target_cannot_run_on_the_previous_account() {
     let Some(desk) = Desk::open("a_missing_ready_target_cannot_run_on_the_previous_account") else { return };
     crate::account::tests::busy_alpha(&desk.hub);

@@ -402,6 +402,22 @@ pub enum HostDo {
     Backup(olo_diskbackup_ui::BackupAct),
 }
 
+/// The host and any active installation visible at the click.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct HostRequest {
+    pub host_key: String,
+    pub host_instance_id: u64,
+    #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+    pub screen_operation: u64,
+    pub action: HostDo,
+}
+
+impl HostDo {
+    pub fn needs_target(&self) -> bool {
+        matches!(self, Self::ScreensDefault(_) | Self::ScreensCancel | Self::Change(..) | Self::UpdateAll(_) | Self::RemoveAll(_))
+    }
+}
+
 /// How a thing stands, on its line: its light, a word or two, and what
 /// more there is to say of it (set dimmer, after a dot).
 #[derive(Clone, Debug, PartialEq)]

@@ -33,6 +33,7 @@ use olo_rex_manage::{Access, Ask, Diagnostics, Do, Hosts, Page, Ports, Step, Tel
 use olo_rex_panels::{
     account_panel::AccountDo,
     carry::CarryAction,
+    host_panel::{HostDo, HostRequest},
     records::{BackupRestoreDo, PageAction, RestoreTarget},
     repos_panel::ReposAsk,
 };
@@ -91,6 +92,8 @@ impl SeenKey {
 
 #[derive(Default)]
 struct SeenPages {
+    controls: SeenKey,
+    first_screen_operation: u64,
     account: SeenKey,
     // Without a generation an older request can only refer to the
     // first instance of that saved key on this connection.
@@ -102,6 +105,14 @@ struct SeenPages {
 }
 
 impl SeenPages {
+    fn saw_controls(&mut self, key: &str, instance: u64, operation: u64) {
+        self.controls.saw(key);
+        if self.first_screen_operation == 0 {
+            self.first_screen_operation = operation;
+        }
+        self.saw_host(key, instance);
+    }
+
     fn saw_account(&mut self, key: &str, instance: u64) {
         self.account.saw(key);
         self.saw_host(key, instance);
@@ -131,6 +142,22 @@ impl SeenPages {
     // older requests before they enter the UI queue.
     fn bind(&mut self, what: &mut Do, opening_instance: u64) -> bool {
         match what {
+            Do::ShowHost { host: Some(key), .. } => self.saw_controls(key, opening_instance, 0),
+            Do::Host(value) if value.get("action").is_none() => {
+                if let Ok(action) = serde_json::from_value::<HostDo>(value.clone())
+                    && action.needs_target()
+                {
+                    let Some(key) = self.controls.only() else { return false };
+                    let host_instance_id = self.first_instance(key);
+                    if host_instance_id == 0 {
+                        return false;
+                    }
+                    // An unkeyed Cancel can only address the first job this
+                    // connection saw. A new installation has its own ID.
+                    let screen_operation = if matches!(action, HostDo::ScreensCancel) { self.first_screen_operation } else { 0 };
+                    *value = serde_json::to_value(HostRequest { host_key: key.to_owned(), host_instance_id, screen_operation, action }).unwrap_or_default();
+                }
+            }
             Do::ShowAccount { host: Some(key) } => self.saw_account(key, opening_instance),
             Do::ShowCarry { host: Some(key) } => self.saw_carry(key, opening_instance),
             Do::ShowBackupRestore { host: Some(key) } => self.saw_restore(key, opening_instance),
@@ -446,7 +473,12 @@ impl Asked {
                     no_host(host.as_deref().unwrap_or_default())
                 }
             }
-            Do::Host(what) => match serde_json::from_value::<olo_rex_panels::host_panel::HostDo>(what.clone()) {
+            Do::Host(what) if what.get("action").is_some() => match serde_json::from_value::<HostRequest>(what.clone()) {
+                Ok(request) => crate::host::host_request(hub, request).map_err(|why| (why, None)),
+                Err(e) => Err(not_understood(&e)),
+            },
+            Do::Host(what) => match serde_json::from_value::<HostDo>(what.clone()) {
+                Ok(action) if action.needs_target() => Err(crate::asks::account_changed()),
                 Ok(what) => {
                     crate::ui::host_do(hub, what);
                     Ok(())
@@ -653,6 +685,7 @@ fn say_current(server: &Server, current: impl Fn(Page) -> Tell) {
     };
     // (Worked out with no lock of this module's held: the hub's own are
     // taken there.)
+    let mut screens = None;
     let mut account = None;
     let mut carry = None;
     let mut restore = None;
@@ -661,6 +694,10 @@ fn say_current(server: &Server, current: impl Fn(Page) -> Tell) {
         .filter_map(|page| {
             let tell = current(page);
             match &tell {
+                Tell::Host(value) => {
+                    let shown = &value["shown"];
+                    screens = shown["key"].as_str().map(|key| (key.to_owned(), shown["host_instance_id"].as_u64().unwrap_or_default(), shown["screen_operation"].as_u64().unwrap_or_default()));
+                }
                 Tell::Account(value) => {
                     let shown = &value["shown"];
                     account = shown["key"].as_str().map(|key| (key.to_owned(), shown["host_instance_id"].as_u64().unwrap_or_default()));
@@ -691,6 +728,11 @@ fn say_current(server: &Server, current: impl Fn(Page) -> Tell) {
         for (page, line) in &now {
             if conn.shows.contains(page) && conn.said.get(page) != Some(line) {
                 match *page {
+                    Page::Host => {
+                        if let Some((key, instance, operation)) = &screens {
+                            conn.pages.saw_controls(key, *instance, *operation);
+                        }
+                    }
                     Page::Account => {
                         if let Some((key, instance)) = &account {
                             conn.pages.saw_account(key, *instance);
@@ -895,7 +937,7 @@ async fn serve(server: Arc<Server>, hub: Arc<RexHub>, id: u64, stream: UnixStrea
                 // action, before the first page arrives. Sample its instance
                 // before locking the connection list.
                 let opening_instance = match &what {
-                    Do::ShowAccount { host: Some(key) } | Do::ShowCarry { host: Some(key) } | Do::ShowBackupRestore { host: Some(key) } => {
+                    Do::ShowHost { host: Some(key), .. } | Do::ShowAccount { host: Some(key) } | Do::ShowCarry { host: Some(key) } | Do::ShowBackupRestore { host: Some(key) } => {
                         hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(key).map_or(0, |h| h.host_instance_id)
                     }
                     _ => 0,
@@ -1081,6 +1123,94 @@ mod tests {
             })
             .await
             .expect("timed out on the two private Agent Settings connections");
+        });
+    }
+
+    #[test]
+    fn an_older_preferences_cannot_retarget_a_screen_default() {
+        let Some(hub) = move_fixture() else { return };
+        let server = SERVER.get_or_init(Default::default).clone();
+        let open = || {
+            let host = HostRuntime::test_connected("desk", HashMap::new());
+            let instance = host.host_instance_id;
+            hub.state.lock().unwrap().hosts.insert("desk".into(), host);
+            crate::host::open("desk", "Desk", instance);
+            instance
+        };
+        let first = open();
+        hub.rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                let (client, stream) = UnixStream::pair().unwrap();
+                let (tx, mut queued) = mpsc::unbounded_channel();
+                let serving = tokio::spawn(serve(
+                    server.clone(),
+                    hub.clone(),
+                    1,
+                    stream,
+                    Arc::new(move |asked| {
+                        let _ = tx.send(asked);
+                    }),
+                ));
+                let (reading, mut write) = client.into_split();
+                let mut lines = BufReader::new(reading).lines();
+                assert!(matches!(serde_json::from_str::<Tell>(&lines.next_line().await.unwrap().unwrap()).unwrap(), Tell::Hello { .. }));
+                write.write_all(b"{\"show\":[\"host\"]}\n").await.unwrap();
+                let page: Tell = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                assert!(matches!(page, Tell::Host(v) if v["shown"]["host_instance_id"] == first));
+                // Older Preferences sent Cancel without a job number.
+                // It stays pinned to the first installation even after a
+                // new one takes its place on this same connection.
+                for operation in [41, 42] {
+                    say_current(&server, |_| Tell::Host(serde_json::json!({"shown":{"key":"desk","host_instance_id":first,"screen_operation":operation}})));
+                    let page: Tell = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                    assert!(matches!(page, Tell::Host(v) if v["shown"]["screen_operation"] == operation));
+                    write.write_all(b"{\"do\":{\"id\":8,\"what\":{\"host\":\"screens_cancel\"}}}\n").await.unwrap();
+                    let Do::Host(value) = queued.recv().await.unwrap().what else { panic!("expected Cancel") };
+                    let request: HostRequest = serde_json::from_value(value).unwrap();
+                    assert_eq!((request.host_instance_id, request.screen_operation), (first, 41));
+                }
+
+                // The command is already on its way to the app when another
+                // machine replaces the host under the same saved key.
+                write.write_all(b"{\"do\":{\"id\":7,\"what\":{\"host\":{\"screens_default\":true}}}}\n").await.unwrap();
+                let ask = queued.recv().await.unwrap();
+                let second = open();
+                assert_ne!(first, second);
+                ask.go(&hub);
+                let reply: Tell = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                assert!(matches!(reply, Tell::Failed { id: 7, .. }), "{reply:?}");
+                let shown = crate::host::current().unwrap();
+                assert!(shown.screens_default.is_none() && shown.screens_default_failed.is_none());
+
+                // A current client may address the new host. The desktop
+                // supplies its screen tools, but its other components are
+                // still available for Update All and Remove All.
+                use crate::hub::{HostOp, HostThing};
+                hub.state.lock().unwrap().hosts.get_mut("desk").unwrap().screens = crate::host_screens::read(Some(0), r#"{"installed":"test","desktop_managed":true}"#);
+                for (id, action) in [
+                    (9, HostDo::Change(HostThing::Screens, HostOp::Remove)),
+                    (10, HostDo::UpdateAll(vec![HostThing::Screens])),
+                    (11, HostDo::UpdateAll(vec![HostThing::Skill])),
+                    (12, HostDo::RemoveAll(vec![HostThing::Skill])),
+                ] {
+                    let request = HostRequest { host_key: "desk".into(), host_instance_id: second, screen_operation: 0, action };
+                    let line = serde_json::to_string(&Ask::Do { id, what: Do::Host(serde_json::to_value(request).unwrap()) }).unwrap();
+                    write.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+                    queued.recv().await.unwrap().go(&hub);
+                    let reply: Tell = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                    if id <= 10 {
+                        assert!(matches!(reply, Tell::Failed { id: got, .. } if got == id));
+                    } else {
+                        assert_eq!(reply, Tell::Done { id });
+                        let expected = if id == 11 { HostOp::Update } else { HostOp::Remove };
+                        assert_eq!(crate::host::current().unwrap().failed(HostThing::Skill).map(|(op, _)| op), Some(expected));
+                    }
+                }
+                drop(write);
+                serving.await.unwrap();
+            })
+            .await
+            .expect("timed out on the private Preferences socket");
         });
     }
 

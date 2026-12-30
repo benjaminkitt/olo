@@ -562,10 +562,16 @@ pub fn has_page(key: &str) -> bool {
 /// The page of the far host `key`, as the app last said it: nothing
 /// until it has, and while its page is of another host.
 pub fn host(key: &str) -> Of<HostPage> {
-    match &live().host {
+    displayed_host(key).1
+}
+
+pub(super) fn displayed_host(key: &str) -> (u64, Of<HostPage>) {
+    let live = live();
+    let page = match &live.host {
         Of::Said(page) if page.shown.key != key => Of::Nothing,
         said => said.clone(),
-    }
+    };
+    (live.epoch, page)
 }
 
 /// Ask Rex for the selected host and, optionally, a specific tab.
@@ -604,6 +610,29 @@ pub fn show_host(key: Option<&str>, tab: Option<&str>) -> bool {
         live.host_tab = Some(tab.to_owned());
     }
     replaced
+}
+
+/// Only the connection and page that supplied a control may use it.
+/// An older Rex accepts only the original HostDo wire format.
+pub(super) fn host_control(key: &str, instance: u64, epoch: u64, operation: u64, what: &HostDo) {
+    let mut live = live();
+    let Of::Said(page) = &live.host else { return };
+    if live.demo.is_some() || live.epoch != epoch || page.shown.key != key || page.shown.host_instance_id != instance || live.host_asked.as_deref() != Some(key) {
+        return;
+    }
+    let cancel = matches!(what, HostDo::ScreensCancel);
+    if cancel && page.shown.screen_operation != operation {
+        return;
+    }
+    let action = if page.bound_controls {
+        let screen_operation = if cancel { operation } else { 0 };
+        serde_json::to_value(olo_rex_panels::host_panel::HostRequest { host_key: key.to_owned(), host_instance_id: instance, screen_operation, action: what.clone() })
+    } else {
+        serde_json::to_value(what)
+    };
+    if let Ok(action) = action {
+        send_ask(&mut live, Page::Host, Do::Host(action));
+    }
 }
 
 /// What a button of the host's page asks, asked of the app.
@@ -2415,6 +2444,44 @@ mod tests {
     fn settled_nodes<V: olo_kit::View>(window: &olo_kit::WindowHandle<V>) -> Vec<olo_kit_base::commands::UiNode> {
         olo_kit::lint::settle(window);
         olo_kit::lint::nodes(window)
+    }
+
+    #[test]
+    fn a_screen_retry_belongs_to_the_page_and_connection_that_drew_it() {
+        use super::*;
+        use olo_rex_panels::host_panel::HostRequest;
+
+        let Some((_lint, client, mut next)) = private_rex_window() else { return };
+        let mut page = made_up_pages().0.unwrap().remove("dev-box").unwrap();
+        let key = "host.screens:desk%2Fbuild:team";
+        page.shown.key = key.into();
+        page.shown.host_instance_id = 18;
+        page.bound_controls = true;
+        page.shown.screen_operation = 42;
+        let epoch = {
+            let mut live = live();
+            live.demo = None;
+            live.client = Some(client);
+            live.host_asked = Some(key.into());
+            live.host = Of::Said(Box::new(page.clone()));
+            live.epoch += 1;
+            live.epoch
+        };
+        for (host, instance, connection) in [("other", 18, epoch), (key, 17, epoch), (key, 18, epoch - 1)] {
+            host_control(host, instance, connection, 42, &HostDo::ScreensCancel);
+        }
+        host_control(key, 18, epoch, 41, &HostDo::ScreensCancel);
+        host_control(key, 18, epoch, 42, &HostDo::ScreensDefault(true));
+        let Ask::Do { what: Do::Host(request), .. } = next() else { panic!("expected a screen setting") };
+        let request: HostRequest = serde_json::from_value(request).unwrap();
+        assert_eq!((request.host_key.as_str(), request.host_instance_id, request.action), (key, 18, HostDo::ScreensDefault(true)));
+
+        // An older Rex still understands the original setting.
+        page.bound_controls = false;
+        live().host = Of::Said(Box::new(page));
+        host_control(key, 18, epoch, 0, &HostDo::ScreensDefault(false));
+        let Ask::Do { what: Do::Host(request), .. } = next() else { panic!("expected the older setting") };
+        assert_eq!(serde_json::from_value::<HostDo>(request).unwrap(), HostDo::ScreensDefault(false));
     }
 
     #[test]

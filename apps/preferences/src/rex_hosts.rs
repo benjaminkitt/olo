@@ -264,7 +264,7 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
     }
     let own = div().w_full().flex().flex_col().gap(px(m::STACK)).children(settings).into_any_element();
     let lead = Lead { page: own, section: st.detail.unwrap_or_default(), width: ui.width() - 2. * m::WINDOW_INSET };
-    let said = if far { rex_live::host(&key) } else { Of::Nothing };
+    let (epoch, said) = if far { rex_live::displayed_host(&key) } else { (0, Of::Nothing) };
     let Of::Said(page) = said else {
         st.live.rest(ui.cx);
         // The head from what the pane itself knows of the host: its name
@@ -323,7 +323,17 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
         (false, Some(_)) => st.live.rest(ui.cx),
         _ => {}
     }
-    let asked: Rc<dyn Fn(&HostDo, &mut olo_kit::WindowCx)> = Rc::new(ui.on_view(|v: &mut PanelView, what: &HostDo, cx| host_do(v, what, cx)));
+    let (shown, instance, operation) = (page.shown.key.clone(), page.shown.host_instance_id, page.shown.screen_operation);
+    let asked: Rc<dyn Fn(&HostDo, &mut olo_kit::WindowCx)> = Rc::new(ui.on_view(move |v: &mut PanelView, what: &HostDo, cx| {
+        if what.needs_target() {
+            if matches!(&v.state, panel::State::Rex(st) if key_of(&st.selected) == shown) {
+                rex_live::host_control(&shown, instance, epoch, operation, what);
+                cx.notify();
+            }
+        } else {
+            host_do(v, what, cx);
+        }
+    }));
     let chose = ui.on_view(|v: &mut PanelView, _: &(), cx| {
         if let panel::State::Rex(st) = &mut v.state {
             let row = st.live.host_screens.state().single();
