@@ -683,6 +683,10 @@ pub struct Paint<'a> {
 }
 
 fn fill(gr: &mut Painter, b: Bounds<Pixels>, radius: impl Into<Corners<Pixels>>, color: Hsla) {
+    #[cfg(test)]
+    if let Some(fills) = gr.ext::<Vec<Bounds<Pixels>>>() {
+        fills.push(b);
+    }
     gr.paint_quad(quad(b, radius.into(), color, px(0.0), transparent_black(), BorderStyle::Solid));
 }
 
@@ -1114,23 +1118,23 @@ fn paint_media(gr: &mut Painter, r: Bounds<Pixels>, m: &Message, laid: &Laid, pp
             if let Some(f) = pp.progress {
                 ring(gr, c, 18.0, f, white());
             }
-            // The waveform: bars of its samples, the part played in the
-            // accent; each on device pixels, two points wide, its height
-            // whole pixels standing on the same line.
+            // Count the bars at the same whole-pixel pitch we draw them
+            // with. At 1.5× each three-point step takes five pixels.
             let (left, top, right) = (r.origin.x + px(46.0), r.origin.y + px(4.0), r.right());
             let wh = 20.0;
-            let n = ((f32::from(right - left) / 3.0) as usize).max(1);
             let played = pp.playing.unwrap_or(0.0);
             let s = gr.scale_factor();
             let bottom = style::snap_coord(gr, top + px(wh));
-            let (w, step) = ((2.0 * s).round() / s, (3.0 * s).round() / s);
-            let x0 = style::snap_coord(gr, left);
+            let (w, step) = ((2.0 * s).round(), (3.0 * s).round());
+            let x0 = (f32::from(left) * s).round();
+            let span = (f32::from(right) * s).round() - x0;
+            let n = 1 + ((span - w) / step).max(0.0) as usize;
             for i in 0..n {
                 let v = if waveform.is_empty() { 4 } else { waveform[i * waveform.len() / n] } as f32;
                 let h = ((2.0 + v / 31.0 * wh).min(wh) * s).round().max(1.0) / s;
-                let x = x0 + px(i as f32 * step);
+                let x = x0 + i as f32 * step;
                 let ink = if (i as f32 / n as f32) < played { look.accent } else { look.accent.opacity(0.35) };
-                fill(gr, Bounds::from_corners(point(x, bottom - px(h)), point(x + px(w), bottom)), px(1.0), ink);
+                fill(gr, Bounds::from_corners(point(px(x / s), bottom - px(h)), point(px((x + w) / s), bottom)), px(1.0), ink);
             }
             let t = match pp.playing {
                 Some(f) => olo_tg::clock(f * duration),
@@ -1264,6 +1268,44 @@ pub fn ring(gr: &mut Painter, c: Point<Pixels>, radius: f32, fraction: f32, ink:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_voice_waveform_reaches_the_inset_without_leaving_the_bubble() {
+        use olo_kit::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint};
+
+        struct Voice;
+        impl View for Voice {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                canvas(|gr, _| {
+                    let look = Look::of(&olo_kit::theme::palette());
+                    let place = Place { first: true, last: true, many: false };
+                    let m = Message { media: Some(Media::Voice { duration: 14., waveform: vec![16; 64], size: 23000 }), ..Default::default() };
+                    let laid = lay(&m, place, &look, 306., "3:31 PM", None, true);
+                    let style = Paint { look: &look, place, picture: None, sender_pic: None, progress: None, read: false, playing: None, selected: false };
+                    paint(gr, point(px(17.), px(10.)), &m, &laid, &style);
+                })
+                .size_full()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Voice", 352., 112.), |_| Voice);
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+            lint::settle(&window);
+            let gap = lint::drawn(&window, move |cx| {
+                assert_eq!(cx.scale_factor(), scale);
+                let before = cx.set_paint_ext(Some(Box::new(Vec::<Bounds<Pixels>>::new())));
+                cx.refresh();
+                assert!(cx.flush_now());
+                let fills = cx.set_paint_ext(before).unwrap().downcast::<Vec<Bounds<Pixels>>>().unwrap();
+                let right = |bars| fills.iter().filter(|r| (r.size.width <= px(3.)) == bars).map(|r| f32::from(r.right())).reduce(f32::max).unwrap();
+                right(false) - right(true)
+            });
+            assert!((PAD.0 - 0.5..=PAD.0 + 4.0).contains(&gap), "the final bar left {gap} points inside the bubble at {scale}×");
+        }
+        window.close();
+    }
 
     /// Check the sent message as well as its time and ticks on the blue fill.
     #[test]
