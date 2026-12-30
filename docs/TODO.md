@@ -31780,11 +31780,14 @@ people.
   build on it day and night, and their load sets the tail the probe
   sees), and on Ben for the delegation drop-in's root step.
 
-- **Check DRM screenshots on a private seat.** At 4K, check the
-  reusable pixel buffer, mirrored displays and capture across GPUs.
-  Measure how long the compositor waits with an exported fence and
-  with the synchronous fallback. The software EGL checks passed
-  (`cb46f0a36`). Leave the live desktop alone.
+- **DRM screenshots across GPUs.** Check capture on two GPUs
+  and measure time in the compositor with an exported fence and
+  with the synchronous fallback. Verify buffer reuse and the
+  fence wakeup. On a private Fedora seat with one virtual card,
+  the 4K mirror showed the expected 192 pixels of padding on
+  each side. All 45 pixel samples matched with and without
+  deferred readback. Each run took 21 screenshots. The live
+  desktop wasn't involved.
 
 - **The ignored tests that need Ben** (2026-11-08: every other one has
   run to a verdict, each listed with how and its result in
@@ -31998,6 +32001,22 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Project settings for older Armada agents.**~~ When an older
+  agent has a relative working folder, Armada now finds the enclosing
+  Codex project above the daemon’s folder. It respects the project’s
+  keyboard shortcuts and preserves the user’s skill settings.
+  A nearer project still ends the search.
+- ~~**Wide paths and missing masks.**~~ The Interface Kit checks
+  each side of an outline before multiplying the dimensions. A
+  path still draws if it exceeds the atlas limit or the atlas
+  can't supply a tile. Tests check the strip inside the clip,
+  including a path covering over four billion pixels.
+- ~~**A graphics driver lacks the required BGRA format.**~~
+  The desktop reports the device and exits cleanly. It used to
+  panic after opening the device. The private Fedora guest ran the display test from
+  `tools/dev/drm-software-check`. The desktop restarted on the
+  same seat and returned two correct 1280 × 800 pictures.
 
 - ~~**Rex alert spacing, list focus and progress bars.**~~ The two
   Add Host alerts align their titles and explanations. Their icons
@@ -34892,9 +34911,12 @@ people.
   `91c75bb8b`, `de7033094`).**~~ The new copy kept the last renewal
   and booked responses arriving during the switch. A slow reader
   received 128 records in order. The queues hold 512 KiB each on
-  Linux. The old copy reports any loss if a queue fills or a reader
-  stalls through the three-second wait. A reset with an old account
-  ID left a dormant provider alone.
+  Linux. The old copy emits a tracing warning if a queue fills or
+  a reader stalls through the three-second wait. The standalone
+  host has no tracing subscriber. A reset with an old account ID
+  left a dormant provider alone. During handover, a weekly reset
+  preserves a late Claude refusal with a different deadline even
+  if the response omits the meter.
 - ~~**Folder changes and drops (`2264c6826`, `0040ed49a`).**~~
   Tracker saw a file that arrived between listing a folder and
   opening it in another window. A wait for a missing path stayed
