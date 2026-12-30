@@ -20369,10 +20369,12 @@ spaces when another filter changes. Four tests, each failing on main
   key turns the cameras off, only a physical press of it can turn
   them back on. The other PX13 keys are in #64.
 - **The startup chime is silent on a CachyOS laptop (PR #24).**
-  The setting is on in Preferences. Check whether the boot service
-  found the built-in card, whether the output was muted and whether
-  the login session found the boot marker. The boot service marks a
-  playback attempt before opening ALSA to avoid a second chime.
+  The setting is on in Preferences. On the affected machine, check
+  whether the boot service ran, which card and speaker device it
+  found, whether the speakers were muted and whether the session
+  found the boot marker. The December 30 fixes cover USB detection
+  and late speaker devices in a simulated boot. The service keeps
+  its one-attempt marker before opening ALSA.
 - **Two asks from another project's lead using Agent Screens**: a fill's
   refusal should say when Agent Screens still runs an older version than
   the daemon; and a Vault item should be able to hold a one-time code's
@@ -22010,10 +22012,12 @@ spaces when another filter changes. Four tests, each failing on main
 - **Approval countdowns and Stop in Rex and Terminal.** The November
   29 reviews and Claude Code captures are in
   `/var/tmp/olo-hs/wave2-patches/box-identity/`.
-  - Check whether the countdown can start before the last choice
-    appears. Existing tests allow the timer to start if an edit
-    shows only a filename or a trust prompt has no folder path.
-    Decide what the timer should require in each case.
+  - If only Yes and No are visible, the screen looks the same
+    whether a third choice will appear later or the question is
+    complete. Decide whether to require a separate end marker.
+    Some agents show none. Should an edit that shows only a
+    filename or a trust prompt with no folder path count down?
+    Both do today.
   - Check how the agents service can learn of a key a different
     Rex client sends without a visible change to the prompt. The
     server reports the same connections for reads and writes.
@@ -23330,10 +23334,6 @@ spaces when another filter changes. Four tests, each failing on main
   - **Window placement.** With Cascade, opening Hosts and Ports
     from Rex puts the Preferences tab over the first four menu
     titles in Rex. Decide whether to change that placement.
-  - **Host setup.** Check the remaining host settings without
-    systemd. The Rex service limits already report when systemd
-    is unavailable. Check which other changes reach running
-    services and which only write files for the next start.
   - **Private end-to-end checks.** Use test keys to review the
     Passwords question and a forwarded signature. Clone over SSH
     and open a real Agent Screen from the private host. Exercise
@@ -23909,9 +23909,6 @@ spaces when another filter changes. Four tests, each failing on main
     `app_server`; (2) Quit from child dialog routing through parent's
     unsaved-draft prompt (`crates/kit`); (3) `LinkButton` color role on
     lifted dark cards (`crates/kit`).
-  - *Mail engine and sync (Astra R3 #24).* Check how
-    to restore Gmail labels missing from the local copy on Trash
-    Undo. Mail restores the labels it knows for each message.
 
 
 - ~~**Mail in Deskbar: widgets of its own**~~ Done (Wave 1B: Mail
@@ -31994,6 +31991,40 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Gmail labels after Undo in Mail.**~~ Mail asks Gmail for each
+  message’s labels before moving it to Trash. Undo restores missing
+  labels by Gmail ID and keeps labels added later. If the move back
+  succeeds but a label write fails, Mail reports what happened.
+- ~~**Rex host settings without systemd.**~~ If Rex can’t reload SSH
+  or refresh systemd’s limits, it restores the previous SSH session
+  or open-file settings. The kernel tweaks use `sysctl` directly.
+  Rex keeps the temporary folder settings that worked and shows
+  which settings SSH or sudo rejected, even after the list refreshes.
+- ~~**Auto Approve in Rex and Terminal.**~~ A new answer number
+  below Yes and No used to count as part of No. The countdown
+  now waits for the label. If the timer was already running, the
+  complete question gets the full delay again. Moving the selection
+  or typing still leaves the decision to you.
+- ~~**The startup sound could go to a USB display or miss a late
+  speaker device.**~~ Olo checks the driver when a USB ID file
+  is missing. It waits for the control and playback devices, even
+  when their folder first appears after the boot service starts.
+- ~~**Pointer counts in Activity Monitor.**~~ When the pointer stops,
+  app_server now drops reports older than a second and gaps older
+  than a minute as Activity Monitor asks for them. Reading the
+  counters keeps the samples used to draw the pointer. On five
+  private desktops, all 52,404 simulated moves and 11,661 frame
+  requests completed, including during slow sensor reads. The
+  reported freeze on a physical HP laptop (#132) remains open.
+- ~~**Cropping video in Viewer.**~~ A drag over the picture keeps
+  playback paused. The controls below the picture and over it in
+  fullscreen still work without clearing the crop.
+- ~~**Two layout review errors.**~~ The review checks an alert's
+  icon beside its text, leaving out the buttons below it. At
+  1.25× it measures snapped slider edges in device pixels. Five
+  pixels give the full four points of clearance. The review still
+  reports a smaller gap or a misplaced icon.
 
 - ~~**Viewer's video editor in narrow and short tiles.**~~ Export and
   Done stay visible in a vertical third. In a horizontal third the
