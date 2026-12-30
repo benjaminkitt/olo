@@ -21066,12 +21066,19 @@ certificate would change the fingerprint every device saved.
   effect at once. Each connection has an `rd-clipboard` thread that
   follows the session's own display (`clipboard::watch_text`, which
   reads only text, at most 4 MiB, and gives a program 5 s to hand it
-  over), answers the device and converts UTF-16. An `rd-clipboard-put`
-  thread puts the device's text on the session's clipboard
-  (`hold_on_while`); only the newest text waits for it, so a display slow
-  to take one holds up nothing else. A text goes on only while the box,
-  the lock and the device's place are as they were when it came;
-  unticking and ticking the box again counts as a change. The thread
+  over) and answers the device. Olo prefers Unicode (`CF_UNICODETEXT`).
+  For a client that only uses `CF_TEXT`, Olo can exchange ASCII in
+  either direction. It has no code page for other characters.
+  A clipboard reply carries neither the format nor a request ID. Olo
+  asks for one copy at a time and keeps only the newest waiting offer.
+  If the client never replies, further copies from that client wait
+  until the connection ends. An `rd-clipboard-put` thread puts the
+  device's text on the session's clipboard (`hold_on_while`). A slow
+  display can delay a paste without blocking other work.
+  A new copy on either side
+  invalidates an earlier reply. The sharing setting, lock and desktop
+  must still match the request.
+  Clearing and rechecking the box counts as a change. The thread
   checks that once the display has been reached, before it copies the
   text there, and again after, taking the text off again if something
   changed meanwhile. The device's own
