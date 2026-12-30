@@ -19690,10 +19690,6 @@ spaces when another filter changes. Four tests, each failing on main
   addition to the account settings. Replace and Cut still refuse
   to move a file to Trash on another filesystem. Preserve the
   original until a safe destination on its filesystem is available.
-- **Armada account changes without agents (P3).** Providers shows a
-  change of mode even when no agent uses that program. Decide
-  where to record it in Activity when there is no project to
-  receive the notice. Keep other projects’ account details private.
 - **Application error text and catalog terminology (P3).** Check
   remaining uses of `p.failure` for text in apps against the color
   behind the words. Keep status marks and icons separate.
@@ -19723,16 +19719,9 @@ spaces when another filter changes. Four tests, each failing on main
 - **Desktop, Remote Desktop and session follow-ups (P3).**
   - Decide whether DeskCalc should accept Cmd+Q. Add the missing
     wording for Doctor’s polkit prompt.
-  - Check `olo-screen click` and `move` against the display’s bounds
-    in logical points. In `screen-pane/src/pane.rs`, handle InsertText
-    when a dead-key composition is canceled.
   - Help people recover a damaged Remote Desktop certificate in
     Preferences. Check on hardware that the fingerprint reader starts
     listening again when a remote session ends.
-  - When two Olo sessions overlap, ending the newer one first can
-    clear the earlier session’s mark and service names. Check
-    `xdg/src/session.rs` and `session/src/graphical.rs` in that order
-    of shutdown.
 - **BBRv3 and release VM checks.** Check the `in_ack_event`
   timing note against Linux 7.3.10 and run `bbr3-check --compare` on
   an idle host. Consider a balloon device with free page reporting
@@ -19810,6 +19799,11 @@ spaces when another filter changes. Four tests, each failing on main
 
 #### Features and enhancements
 
+- **Design request for Armada Activity.** Providers shows when
+  someone changes the sign-in mode of a program. When no agent uses
+  it, no project receives the notice. Decide where Activity should
+  show this change without revealing account details to unrelated
+  projects.
 - **Agent Pins.** Add a `request` kind for asking someone to
   attach a file, such as a screenshot. A pin can already do that
   with an `attach` block and a button (`ARMADA-HOST-3`).
@@ -22742,20 +22736,6 @@ spaces when another filter changes. Four tests, each failing on main
     A private terminal replay at 56, 46 and 73 columns kept
     `Listening: http://localhost:3000` above the cursor in two rows.
     Check the actual tile before changing how the terminal reflows.
-- **Rex Activity and Tracker checks from the November 28 reviews**
-  (`astra-5f86c5f21e`, `astra-aac5eb42ed`, `agyrev-2c72b828ca`).
-  - With two identically named hosts and a remote named Local,
-    follow a row through Tracker's `stat`, `open_folder`, `list` and
-    child path calls. Verify that every call goes to the selected
-    host. The browser and the Rex authority now distinguish them.
-  - Compare the left edges of zsh and node and the vertical center
-    of each pane header icon. Check the port number in the dark look.
-  - Review the space beneath letters with descenders in a menu,
-    especially above a separator (Neon, first look).
-  - Review the menu text baseline against the selection and check
-    disabled text in the dark look at 1× (Neon, second look).
-  - At 1.25×, 1.75× and 2×, check hover on an unchecked item
-    and a Stop item. A disabled Open in Tracker must stay unlit.
 - **Screenshot files opened by another program (P3).** An external
   Open handler or an app receiving a URI through paste or drag can
   read a replacement at the same path. Decide how a recipient can
@@ -22772,9 +22752,8 @@ spaces when another filter changes. Four tests, each failing on main
     Rex that this start opened that tab. A label alone is not proof.
   - Decide how to handle a person moving the selection back between
     approval arrows on a CLI that combines redraws.
-  - Check directory replacement between the context cleanup check and
-    `rmdir`, and a new forwarded channel or QUIC disconnect arriving
-    during a network change.
+  - Check a new forwarded channel or QUIC disconnect arriving during
+    a network change.
   - Recheck the SSH test that assumes the first poll of a PTY open is
     pending under load (`final_f9_f10_f11_f15_public_pty_and_bounded_stderr`).
     Keep the Jato stale test binary report with the Jato maintainer.
@@ -22848,11 +22827,14 @@ spaces when another filter changes. Four tests, each failing on main
 
 
 - **Auto Approve on another desktop and pointer input in a chooser.**
-  Two Olo desktops can show the same Rex pane. Check whether a
-  click on one can change the choice while the other desktop's
-  countdown is still running. On private Claude Code and Codex
-  screens, check whether a wheel step or a drag moves the mark.
-  Make the test programs reproduce the moves that affect the answer
+  With one second left in a private test, another desktop clicked
+  the second answer. The automatic Return on the first desktop
+  chose that answer before the redraw arrived. A brief Rex command
+  produced the same result. The server reports the same connection
+  events for brief reads and writes. Decide when another client
+  should pause Auto Approve. Check wheel and drag behavior on
+  private Claude Code and Codex screens. Make the test programs
+  reproduce the moves that affect the answer
   (Astra, 2026-11-27, `astra-e95bcee5e0`).
 
 
@@ -24015,11 +23997,6 @@ spaces when another filter changes. Four tests, each failing on main
   in the repository's history; removing them is a history rewrite and
   a word with GitHub, Ben's to choose.
 - **Rex and Kit checks from the November 21 review.**
-  - **No session after accepting the host key.** In one of
-    twelve runs the remote session never appeared. The other tests
-    passed. Retry only in a private SSH fixture. Record the host,
-    the selected connection and what the client reports after it
-    accepts the new key.
   - **Repositories.** During a clone, the Account window has Stop.
     Check the separate Repositories window, which still has no
     Stop action. Check whether replacing the form note with an error
@@ -25143,9 +25120,7 @@ spaces when another filter changes. Four tests, each failing on main
     time column: "show the start time only, in a ≈58pt column".
   - *Doctor's cards* (Opus #4): "set the body in the secondary text
     colour and limit it to 3 lines, with a 'More' disclosure"; the title
-    on a line of its own at the body's edge; the "Problem" tag's orange
-    "about 2.7:1 … darken the orange to ≈#B85C00 … or keep the orange and
-    use near-black text".
+    on a line of its own at the body's edge.
   - *Links as controls, desktop-wide* (Opus #5): "nothing on this desktop
     should be blue text that acts as a button": Doctor's and Updates'
     Choose (a "Select ▾" pop-up), Ignore (a button), Weather's ten
@@ -25234,10 +25209,7 @@ spaces when another filter changes. Four tests, each failing on main
   - *Links as controls* (Opus #3): "Blue, underline-less text used as
     controls is a web convention": Doctor's Ignore (a push button left
     of the primary), the Choose links and "Choose ▾" (a "Select ▾"
-    pop-up), Weather's "New Conversation" (a menu item). With it, Neon
-    4's #11: "Olo Doctor dark-mode `Ignore` and `Choose` links have too
-    little contrast … Use the same lighter dark-mode link blue as
-    Weather's Assistant".
+    pop-up), Weather's "New Conversation" (a menu item).
   - *Empty and error headlines* (Opus #4): "'Can't see the disks', 'The
     packages can't be read', 'Forecasts from tomorrow.io' and 'No
     calendars yet' are all in secondary grey, so they don't separate
@@ -25245,9 +25217,9 @@ spaces when another filter changes. Four tests, each failing on main
     `EmptyState`. (Drive Setup and OS Updates now have Try Again.)
   - *Doctor's cards* (Opus #8): "the checkbox and pill take x=47–125pt,
     so the title gets a ~167pt column … title and body don't share a
-    left edge"; "white bold text on the orange pill is under 3:1"; the
-    udev path in the body font on a line of its own; "cards run 10–15
-    lines each" (a disclosure).
+    left edge". Consider putting the udev path on its own line
+    in the body font and adding a disclosure to cards that run
+    to 10 or 15 lines.
   - *To-Do* (Opus #9): "the bare ◀ … reads as 'previous day'. That is
     exactly what the same glyph means in Calendar": "◀ Lists", or a
     sidebar glyph; header gaps of 8 points; "move the list and due time
@@ -32815,6 +32787,54 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Rex Activity menus and pane headers.**~~ The zsh and node
+  labels share a 38-point inset. At all five scales in light,
+  dark and night modes, the menu highlighted Show Transcript and
+  Stop Subagent under the pointer. A disabled Open in Tracker
+  stayed unlit.
+- ~~**Tracker and same-named Rex hosts.**~~ A private test opens
+  two Build hosts whose IDs differ only in case and remote hosts
+  named Local and local. Tracker keeps the chosen ID when it
+  checks a path, opens the window, lists the folder and builds
+  a child path.
+- ~~**A folder replaced during Rex cleanup.**~~ The host helper
+  checks the directory that actually moved before removing it.
+  A replacement goes back without overwriting a newer folder.
+  If both names are in use, the command reports where it saved the
+  displaced entry (`91d8c116d`).
+- ~~**Files beside the shared Rex skill.**~~ Removing the Codex
+  and Antigravity copy leaves personal files and links in its
+  folder. The helper checks its ownership stamp and refuses to
+  write through a link. An install or update stops if another file
+  takes the destination, and rollback keeps a later user edit.
+  The home directory can be a link. The helper leaves linked skill
+  folders alone, including a link to Claude Code’s installed copy.
+- ~~**Doctor's labels.**~~ The Problem tag's lettering now reads at
+  6.97 to 1 on orange in the light look and 8.51 to 1 in the dark
+  and night looks. Ignore and the footer's All link both cleared
+  4.5 to 1 in the dark and night checks.
+- ~~**Agent Screen input.**~~ Click and Move reject coordinates
+  outside the logical display. In local control a canceled accent
+  reaches the screen once, before the next key. After Stop Controlling,
+  a late text event cannot reach it (`4f93183c0`).
+- ~~**Two desktop logins.**~~ When the newer login ends first, Olo
+  restores the earlier display and keeps its D-Bus services running.
+  A private test checked both logout orders, a marker from an earlier
+  release, a missing PID file and a reused PID (`d230d7141`).
+- ~~**Rex after accepting an SSH host key.**~~ The session appeared
+  and led to the right host on all 14 local connections and 13 more
+  with a private relay delaying both directions.
+- ~~**Ignore in Doctor.**~~ Doctor now names the file it couldn’t
+  save and leaves the repair button alone. Ignoring a driver warning
+  can no longer turn its installation into a retry. The damaged list
+  stayed intact. Two private window tests passed 30 times each
+  (`b755404fa`).
+- ~~**Supervisor after an incomplete scan.**~~ Missing process
+  records can no longer trigger a false alert about unreaped children.
+  A failed read of the online CPU list leaves active limits intact.
+  A pipe in place of a settings file or a quota report no longer
+  stalls startup (`e4561b239`).
 
 - ~~**A host with no Agent Screens.**~~ Armada keeps the name field
   and New Screen below the instructions, even at 346 × 230. The empty
