@@ -187,6 +187,7 @@ struct Client {
     layer_closes: usize,
     layer_frames: usize,
     layer_hidden: bool,
+    layer_buffer_sent: bool,
     synced: usize,
     outputs: std::collections::HashMap<u32, SeenOutput>,
     xdg_outputs: Option<ZxdgOutputManagerV1>,
@@ -454,6 +455,7 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, wl_surface::WlSurface> 
             let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, qh, ());
             surface.attach(Some(&buffer), 0, 0);
             surface.commit();
+            c.layer_buffer_sent = true;
         }
     }
 }
@@ -1317,10 +1319,15 @@ impl KeyboardLayer {
     fn open_with_keyboard(rig: &mut Rig, namespace: &str, keyboard: zwlr_layer_surface_v1::KeyboardInteractivity) -> Self {
         let mut bar = Self::before_first_buffer(rig, namespace, keyboard);
         let deadline = Instant::now() + HANG_GUARD;
-        while !layer_shows(rig, namespace) {
+        // The first commit registers the layer. Its configure tells
+        // this client what to draw. Wait for the server to handle
+        // the buffer commit before the test sends a key.
+        while !bar.client.layer_buffer_sent {
             bar.sync(rig);
-            assert!(Instant::now() < deadline, "hit the hang guard waiting for the layer to show");
+            assert!(Instant::now() < deadline, "waiting for the layer's first configure");
         }
+        bar.sync(rig);
+        assert!(layer_shows(rig, namespace), "{namespace} did not map its first buffer");
         bar
     }
 

@@ -416,6 +416,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if let Some(alert) = &alert {
             self.space.raise_element(alert, true);
         }
+        // A bundle panel or a tab it just uncovered can take focus
+        // while the previous front still owes a resize. The next
+        // gesture needs the current stack before the next paint.
+        if self.twitch.is_none() && self.bundles.of(window.id()).is_some() {
+            super::groups::mark_behind(&self.space);
+        }
         alert
     }
 

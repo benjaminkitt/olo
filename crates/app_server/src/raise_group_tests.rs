@@ -2702,6 +2702,14 @@ fn unmapping_the_bundles_keyboard_owner_hands_off_to_its_drawn_tab() {
         program.unmap(&mut rig, 0);
         assert!(owner.meta().no_buffer.get());
         assert_eq!(focused(&rig), Some(surviving), "the bundle did not hand the keyboard to its drawn tab");
+        // Try the app Overview before a paint has updated the stack.
+        use olo_protocol::SyntheticEvent as S;
+        rig.state.synthetic_input(S::SwipeBegin { fingers: 3 });
+        rig.state.synthetic_input(S::SwipeMove { dx: 0.0, dy: 40.0, ms: None });
+        let preview = rig.state.overview_info();
+        rig.state.synthetic_input(S::SwipeEnd { cancelled: true, ms: None });
+        assert_eq!(preview.app, Some(window(&rig, surviving).app_id()));
+        assert_eq!(preview.windows.iter().map(|w| w.id).collect::<Vec<_>>(), [surviving]);
         tick(&mut rig);
         assert_eq!(focused(&rig), Some(surviving), "the bundle frame took the keyboard back");
     });

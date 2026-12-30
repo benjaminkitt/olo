@@ -1460,6 +1460,26 @@ fn a_shortened_bundle_name_shows_above_the_open_document() {
 }
 
 #[test]
+fn swiping_down_after_showing_a_bundle_row_selects_the_uncovered_app() {
+    isolated("input_handler::bundle_input_tests::swiping_down_after_showing_a_bundle_row_selects_the_uncovered_app", || {
+        use crate::shell::groups;
+        use olo_protocol::{SyntheticEvent, TabChoice};
+        let mut rig = Rig::start();
+        let (_clients, windows) = bundle(&mut rig);
+        groups::mark_behind(&rig.state.space);
+        let panel = rig.state.focused_bundle().unwrap();
+        let chosen = windows.iter().find(|w| *w != &panel).unwrap();
+        panel_choice(&mut rig, Some(chosen.id()), TabChoice::ShowRow);
+        assert_eq!(rig.state.focused_window().as_ref(), Some(chosen));
+        // Swipe before the next paint can update the stack.
+        rig.state.synthetic_input(SyntheticEvent::Swipe { fingers: 3, dx: 0.0, dy: 300.0 });
+        let overview = rig.state.overview_info();
+        assert_eq!(overview.app, Some(chosen.app_id()));
+        assert_eq!(overview.windows.iter().map(|w| w.id).collect::<Vec<_>>(), [chosen.id()]);
+    });
+}
+
+#[test]
 fn overview_names_and_picks_the_panel_instead_of_its_backing_client() {
     isolated("input_handler::bundle_input_tests::overview_names_and_picks_the_panel_instead_of_its_backing_client", || {
         let mut rig = Rig::start();
