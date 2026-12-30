@@ -332,8 +332,8 @@ impl<BackendData: Backend> CompositorHandler for AnvilState<BackendData> {
 }
 
 impl<BackendData: Backend + 'static> AnvilState<BackendData> {
-    /// The last check after reload must keep a tab reachable even if
-    /// Deskbar or the window changed size while the apps reconnected.
+    /// The first placement and the last check after reload must agree
+    /// even if the display or the window changed size in between.
     pub(crate) fn rechecked_location(&self, window: &WindowElement, saved: &crate::layout::Placement) -> Point<i32, Logical> {
         let at = self.saved_location(saved);
         if !self.own_size(window) || window.meta().fullscreen.get() || window.meta().pip.get() || window.meta().confined.borrow().is_some() {
@@ -344,8 +344,13 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         let Some(output) = self.saved_display(saved).or_else(|| self.frame_output(window, Some(frame))) else { return at };
         let Some(display) = self.space.output_geometry(&output) else { return at };
         let previous = if saved.width > 0 && saved.height > 0 { Rectangle::new(at, window.outer_size((saved.width, saved.height).into())) } else { frame };
+        // Keep an intentional overhang while the tab remains in reach.
+        // Keep the buttons visible when a dialog used to fit on this display.
+        let used_to_fit = saved.screen.as_ref().is_some_and(|(_, [_, _, w, h])| Rectangle::new(display.loc, (*w, *h).into()).contains_rect(previous));
+        let spills_over = used_to_fit && !display.contains_rect(frame) && window.0.toplevel().is_some_and(groups::is_dialog);
+        let bring_in = !self.groups.has(window) && (!tiling::in_reach(frame, display) || spills_over);
         let map = layer_map_for_output(&output);
-        wm::fit_after_resize(&map, display, Some((window, previous)), frame).loc
+        wm::fit_after_resize(&map, display, (!bring_in).then_some((window, previous)), frame).loc
     }
 
     fn commit_inner(&mut self, surface: &WlSurface) {
@@ -987,7 +992,8 @@ fn keep_on_screen(space: &mut Space<WindowElement>, surface: &WlSurface, window:
     // Neon's looks, 2026-11-29.)
     // A window that changes its own size can leave the saved position.
     // The resize leaves its identity as a returning window intact.
-    let stay = restored && (asked == Some(content) || zone.contains(geo.loc) && geo.loc.y + geo.size.h + MARGIN <= zone.loc.y + zone.size.h);
+    let fits = zone.contains(geo.loc) && geo.size.w <= zone.size.w && geo.loc.y + geo.size.h + MARGIN <= zone.loc.y + zone.size.h;
+    let stay = restored && (asked == Some(content) || fits || zone.contains_rect(geo) && groups::is_dialog(toplevel));
     if asked != Some(content) {
         window.meta().put_back.set(false);
     }

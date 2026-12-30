@@ -4612,6 +4612,79 @@ fn a_restored_panel_can_refit_before_its_document_draws() {
 }
 
 #[test]
+fn a_restored_dialog_stays_on_its_display_after_a_scale_or_content_change() {
+    crate::test_panels::isolated_with_env(
+        "input_handler::touch_input_tests::raise_group_tests::a_restored_dialog_stays_on_its_display_after_a_scale_or_content_change",
+        &[("WAYLAND_DISPLAY", "wayland-panel-room")],
+        || {
+            let panel = |rig: &mut Rig, size: (i32, i32)| {
+                let mut app = Program::connect(rig, "olo.test.review", false);
+                let n = app.surface();
+                app.heard.sizes.push((app.heard.surfaces[n].clone(), size));
+                app.heard.hold = size.0 == WIDTH;
+                app.begin_panel(rig, n);
+                if app.heard.hold {
+                    // Draw at the new size first. Then answer any smaller
+                    // configure the compositor sent to fit the frame.
+                    app.sync(rig);
+                    app.heard.follow = true;
+                    app.draw(rig, n);
+                    app.draw(rig, n);
+                }
+                let id = app.drawn(rig, n);
+                (app, id)
+            };
+            let small = (120, 80);
+            for (why, x, y, size, scale, overhang) in [
+                ("left over the edge on purpose", 555, 390, small, 1., true),
+                ("wider than before", 500, 16, (300, 80), 1., false),
+                ("taller than before", 500, 350, (120, 180), 1., false),
+                ("wider than the display with its frame", 0, 12, (WIDTH, 80), 1., false),
+                ("larger scale", 500, 350, small, 2., false),
+            ] {
+                let mut rig = Rig::start();
+                // Rig starts with two 1× outputs. Tell the settings
+                // code their initial scale so the 2× change takes effect.
+                rig.state.settings.display.scale = 1.;
+                let (before, id) = panel(&mut rig, small);
+                let saved = olo_protocol::Frame { x, y, ..listed(&mut rig, id).frame.unwrap() };
+                rig.request_ok(Request::Place { id, frame: saved });
+                assert_eq!(listed(&mut rig, id).frame, Some(saved));
+                rig.state.save_layout();
+                before.quit(&mut rig);
+                rig.state.layout = crate::layout::load();
+                if scale != 1. {
+                    let mut settings = rig.state.settings.clone();
+                    settings.display.scale = scale;
+                    for config in settings.display.outputs.values_mut() {
+                        config.scale = None;
+                    }
+                    rig.state.set_settings(settings);
+                }
+                let display = rig.state.space.output_geometry(&rig.panels[0]).unwrap();
+                if scale != 1. {
+                    assert_eq!((display.size.w, display.size.h), (WIDTH / 2, HEIGHT / 2));
+                }
+                let (_app, id) = panel(&mut rig, size);
+                let first = frame(&rig, id);
+                if size.0 == WIDTH {
+                    assert!(first.size.w > WIDTH / 2, "the dialog reverted to its old width");
+                }
+                rig.state.check_restored();
+                if overhang {
+                    assert_eq!(listed(&mut rig, id).frame, Some(saved), "{why}");
+                } else {
+                    let settled = frame(&rig, id);
+                    assert!(display.contains_rect(settled), "{why}: {first:?} became {settled:?} on {display:?}");
+                    assert!(display.contains_rect(first), "{why}: the first frame {first:?} missed {display:?}");
+                    assert_eq!(settled, first, "{why}: the last check moved the dialog again");
+                }
+            }
+        },
+    );
+}
+
+#[test]
 fn checking_restored_windows_keeps_their_tabs_clear_of_deskbar() {
     crate::test_panels::isolated_with_env(
         "input_handler::touch_input_tests::raise_group_tests::checking_restored_windows_keeps_their_tabs_clear_of_deskbar",

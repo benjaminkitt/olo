@@ -996,6 +996,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         if p.tab_order > 0 {
             meta.tab_order.set(p.tab_order);
         }
+        // A wider floating dialog can move its center onto the next
+        // display. Fit it on the saved display before refit chooses one.
+        if !in_tile && !p.zoomed && window.0.toplevel().is_some_and(crate::shell::groups::is_dialog) {
+            let fitted = self.rechecked_location(&window, &p);
+            if fitted != at {
+                self.space.relocate_element(&window, fitted);
+            }
+        }
         // The displays may have changed since it was there: in its tile on
         // the display it is on, or else onto one if it is out of reach. A
         // window of its own size back on the display it was on, as it was,
