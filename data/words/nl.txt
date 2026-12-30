@@ -1199,6 +1199,9 @@ Agentschermen
 Agent Screens Aren’t Set Up on This Computer
 Agentschermen zijn niet ingesteld op deze computer
 
+This release has no Agent Screens installer for {}.
+Deze versie bevat geen installatieprogramma voor agentschermen op {}.
+
 Agent Screens Aren’t Set Up on {}
 Agentschermen zijn niet ingesteld op {}
 
@@ -29655,8 +29658,14 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 {} is busy: it gets this once it’s free.
 {} is bezig: het krijgt dit zodra het vrij is.
 
-{} is connected but plays no sound: {}.
-{} is verbonden maar speelt geen geluid af: {}.
+{} is connected, but sound is turned off.
+{} is verbonden, maar het geluid staat uit.
+
+{} is connected, but Bluetooth audio is unavailable.
+{} is verbonden, maar Bluetooth-audio is niet beschikbaar.
+
+{} is connected, but audio playback didn’t start.
+{} is verbonden, maar het afspelen van geluid is niet gestart.
 
 {} is cut off (line {}, column {}).
 {} is afgebroken (regel {}, kolom {}).
@@ -34369,8 +34378,8 @@ Agentschermen wordt bijgewerkt naar {} zodra de actieve schermen zijn gestopt.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 Agentschermen kon niet worden bijgewerkt naar {} ({}). Druk in Olo Agent Armada op ‘Bijwerken’ om het opnieuw te proberen.
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-Na de update naar {} ontbreekt Agentschermen. Kies ‘Agentschermen instellen’ in Olo Agent Armada.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+Na de update naar {} ontbreken de agentschermen. Controleer het tabblad ‘Agentschermen’ in Olo Agent Armada.
 
 Agent Screens is newer than {}. Keep the installed release.
 Agentschermen is nieuwer dan {}. Behoud de geïnstalleerde versie.
@@ -38610,6 +38619,15 @@ Vastgezet account
 
 Token Manager is off for this agent
 Token Manager staat uit voor deze agent
+
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+Bij het starten stond Token Manager voor deze agent uit. Door de proxyinstellingen van dit account kan Codex er toch gebruik van maken.
+
+Codex follows this account’s proxy settings.
+Codex volgt de proxyinstellingen van dit account.
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+Bij het starten stond Token Manager voor deze agent uit. Claude Code kan de proxy van dit account nog steeds gebruiken, tenzij het instellingenbestand iets anders voorschrijft.
 
 Check program settings and API keys
 Controleer de programma-instellingen en API-sleutels

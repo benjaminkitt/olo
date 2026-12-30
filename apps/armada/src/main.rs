@@ -15672,13 +15672,53 @@ mod tree_rows {
     }
 
     #[test]
+    fn an_account_proxy_warning_is_localized_in_the_agent_and_next_start_settings() {
+        crate::test_language::in_language("de", || {
+            let _lint = olo_kit::lint::Lint::new();
+            for cli in [CliKind::Codex, CliKind::Claude] {
+                let mut shown = agent("a", AgentState::Working);
+                shown.cli = cli;
+                shown.has_pty = true;
+                shown.allow_token_pool = false;
+                let with = olo_armada_proto::StartedWith { codex_pool_proxy: cli == CliKind::Codex, claude_pool_file: cli == CliKind::Claude, ..Default::default() };
+                let english = with.pool_warning().unwrap();
+                let warning = olo_kit::words::tr(english);
+                let note = if cli == CliKind::Claude { warning } else { olo_kit::words::tr("Codex follows this account’s proxy settings.") };
+                assert_ne!(warning, english);
+                assert_ne!(note, "Codex follows this account’s proxy settings.");
+                shown.lineage.started_with = Some(with);
+                let mut on = shown.clone();
+                on.updated_at += 1;
+                let (window, advanced, _dir, _) = advanced_of(shown, PoolStatus::default(), Vec::new());
+                ask(&advanced, move |w, cx| {
+                    w.message(advanced::AdvancedMsg::Agent(Box::new(on)), cx);
+                    w.message(advanced::AdvancedMsg::Choose(3), cx);
+                });
+                let names: Vec<_> = olo_kit::lint::nodes(&advanced).into_iter().filter_map(|n| n.name).collect();
+                assert!(names.iter().any(|s| s == note), "missing {note} in {names:?}");
+                let details = ask(&window, |app, cx| {
+                    assert!(app.command("agent.details", cx));
+                    app.details_window.as_ref().unwrap().0.clone()
+                });
+                ask(&details, |_, _| ());
+                let names: Vec<_> = olo_kit::lint::nodes(&details).into_iter().filter_map(|n| n.name).collect();
+                assert_eq!(names.iter().filter(|s| s.as_str() == warning).count(), 1, "missing {warning} in {names:?}");
+                details.close();
+                advanced.close();
+                window.close();
+            }
+        });
+    }
+
+    #[test]
     fn the_agent_head_follows_activity_and_keeps_details_when_narrow() {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("agent-head");
         let sock = dir.join("d.sock");
         let mut sam = agent("sam", AgentState::Working);
         sam.cli = CliKind::Codex;
-        sam.lineage.started_with = Some(olo_armada_proto::StartedWith { codex_unhooked: Some(olo_armada_proto::CodexUnhooked::Refused), ..Default::default() });
+        sam.allow_token_pool = false;
+        sam.lineage.started_with = Some(olo_armada_proto::StartedWith { codex_pool_proxy: true, codex_unhooked: Some(olo_armada_proto::CodexUnhooked::Refused), ..Default::default() });
         sam.lineage.conversation_id = Some("abcd1234-studio".into());
         sam.owner_label = Some("ana".into());
         sam.has_pty = true;
@@ -15702,6 +15742,9 @@ mod tree_rows {
         assert!(working.iter().any(|s| s.contains("17% CPU")));
         assert!(working.iter().any(|s| s == "Without Hooks"));
         assert!(working.iter().any(|s| s == "Startup settings"));
+        assert_eq!(working.iter().filter(|s| s.as_str() == "Token Manager").count(), 1);
+        ask(&window, |app, cx| app.message(Msg::StartupShown(Some(app.agent_key("t", "sam"))), cx));
+        assert_eq!(names().iter().filter(|s| s.contains(olo_armada_proto::CODEX_POOL_WARNING)).count(), 1);
         waiting.has_pty = false;
         waiting.lineage.started_with = None;
         waiting.state = AgentState::Starting;
@@ -15715,7 +15758,7 @@ mod tree_rows {
         assert!(ask(&window, |app, cx| app.agent_message.field.is_focused(cx)), "the host update took the keyboard");
         let starting = names();
         assert!(starting.iter().any(|s| s.starts_with("Waits for Codex until")), "{starting:?}");
-        assert!(!starting.iter().any(|s| s.contains("% CPU") || s == "Without Hooks"));
+        assert!(!starting.iter().any(|s| s.contains("% CPU") || s == "Without Hooks" || s == "Token Manager" || s.contains(olo_armada_proto::CODEX_POOL_WARNING)));
         let details = ask(&window, |app, cx| {
             assert!(app.command("agent.details", cx));
             app.details_window.as_ref().unwrap().0.clone()
@@ -15854,7 +15897,7 @@ mod tree_rows {
         }
         let opening: Vec<_> = asked.try_iter().collect();
         assert!(opening.iter().any(|request| advanced_sets(request).is_some_and(|set| set.is_empty())), "the opening probe should leave every setting alone");
-        assert!(olo_kit::lint::nodes(&advanced).iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Add Reminder…") && n.enabled), "Add Reminder… should be enabled");
+        assert!(olo_kit::lint::nodes(&advanced).iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Add Reminder…")) && n.enabled), "Add Reminder… should be enabled");
         (window, advanced, dir, asked)
     }
 
@@ -16146,6 +16189,10 @@ mod tree_rows {
             ask(&advanced, move |w, cx| w.message(advanced::AdvancedMsg::PoolChanged(Box::new(told)), cx));
             assert!(says(words), "{words}: {:?}", olo_kit::lint::nodes(&advanced).into_iter().filter_map(|n| n.name).filter(|n| n.contains("Token Manager")).collect::<Vec<_>>());
         }
+        advanced.with(|cx| cx.set_headless_scale(1.25));
+        olo_kit::lint::until_drawn(&advanced, "Advanced at 1.25×", |_, cx| cx.scale_factor() == 1.25);
+        let lines = olo_kit::lint::drawn(&advanced, olo_kit::review::drawn_lines);
+        assert!(lines.iter().any(|(text, ..)| text == "Next start"), "incomplete heading at 1.25×: {lines:?}");
     }
 
     /// A change from Advanced reaches the Agent menu, and a change there reaches Advanced.

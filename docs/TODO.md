@@ -19672,8 +19672,12 @@ spaces when another filter changes. Four tests, each failing on main
     whole minutes. The lock delay already accepts seconds.
   - **Tracker.** Decide how to place a group of desktop icons when
     the whole group cannot move by the same offset.
-  - **AirPods.** Check the wear sensor with two media players and
-    Bluetooth AVRCP Pause enabled.
+  - **AirPods.** Check which events arrive with two players and
+    Bluetooth AVRCP Pause enabled. In a private test, the Bluetooth
+    button paused Radio. The ear sensor then paused Music. On
+    return, both commands went to Music and Radio stayed paused.
+    Record the order of events with the real AirPods before
+    changing which player the Bluetooth button controls.
   - **AirPlay.** Decide whether the desktop should warn when an
     older receiver plays video without AAC sound.
   - **Video.** Decide whether Trim and Export should write a leading
@@ -20164,13 +20168,10 @@ spaces when another filter changes. Four tests, each failing on main
   reformats five untouched files (`about.rs`, `datetime.rs`,
   `display.rs`, `main.rs`, `shortcuts/commands.rs`); run a clean
   formatting commit so future diffs stay noise-free.
-- **Armada offers Agent Screens on a host it can't set up (issue
-  #126, P3).** On an ARM64 Linux host Set Up starts and then stops,
-  since releases have no desktop archive for that processor
-  (`crates/rex-link/src/screens.rs:4580`). Say so before anything
-  starts, in words the lead designs, in all 13 catalogs. It stays
-  worth doing with ARM64 published: an older release and any other
-  processor still have no archive.
+- **Older Agent Screens releases on ARM64 (#126, P3).** When
+  automatic setup supports ARM64, check an older release that
+  has no ARM64 desktop archive. Armada should explain this
+  before offering Set Up.
 - **Menu placement and terminology from the reviews of 2026-12-17 (P3).**
   - A native Japanese reader should check the remaining wording.
     Doctor, StyledEdit and other windows now keep a number and
@@ -20851,13 +20852,12 @@ spaces when another filter changes. Four tests, each failing on main
     page is available. Check the window that stays on screen after
     its drawing thread panics and the terminal that jumps when
     a banner changes its height.
-  - [ ] An agent with Token Manager turned off can still read
-    the saved proxy. Claude Code 2.1.358 now takes a per-run
-    override, including with `--bare` or a final JSON settings
-    argument. When `--settings` ends with a filename, Claude
-    reads the file and can still use the account’s proxy.
-    Codex 0.180.0 reads the saved proxy again at startup.
-    Keep the account settings and any custom proxy intact.
+  - [x] Keep the account's proxy settings when Token Manager is
+    off for an agent. Claude Code accepts a per-run override for
+    inline settings, including with `--bare`. If its final
+    `--settings` names a file or Codex can reload the saved
+    proxy, Armada and `oa` warn and let the agent start
+    (`6c34bbf69`).
   - [x] Claude Code’s transcript must be a regular file. Armada
     can still read it from a linked project folder. It refuses
     to select, import or back up a transcript that is itself
@@ -22205,16 +22205,6 @@ spaces when another filter changes. Four tests, each failing on main
   Recover `/var/tmp/olo-reviews/astra-27bf8eb640/astra-review.md`
   or the descriptions of those findings. Compare each with the
   current host checks before marking it resolved.
-
-- **Agent work that can escape a status check.** The review of the
-  missed shell and the working Codex (Astra 6.2, 2026-11-27,
-  `astra-acd8dc5c6d`) left these cases to check.
-  - **8.** Decide when `watch` should report a finished turn and
-    `olo agent run` should close its tab if the agent still has work
-    running. Status reports `waiting_on: own_run` for a Claude Code
-    build or an Antigravity task listed in the footer. Document the
-    decision in the bridge skill.
-
 
 - **Auto Approve and input from another Rex client.**
   A brief Rex command can send a key that the program never
@@ -31769,13 +31759,15 @@ people.
   sees), and on Ben for the delegation drop-in's root step.
 
 - **4K screenshots on a private hardware seat.** Check capture
-  across two rendering GPUs, a delayed fence waking an idle
-  compositor and time spent waiting with and without exported
-  fences. The private Fedora guest reused the 4K pixel buffer
-  and texture. The mirrored image had 192 pixels of padding on
-  each side. All 45 samples matched across deferred, synchronous
+  across two rendering GPUs and measure the wait with and without
+  exported fences. The private Fedora guest reused the 4K pixel
+  buffer and texture. The mirrored image had 192 pixels of padding
+  on each side. All 45 samples matched across deferred, synchronous
   and second-adapter captures. Both adapters shared a renderer.
-  Every exported fence was already readable when registered.
+  In a separate guest test, VGem delayed a real 4K capture fence.
+  The compositor answered a display request while it waited.
+  Releasing the fence woke it once before the timeout. All 15
+  samples in the three images matched.
 
 - **The ignored tests that need Ben** (2026-11-08: every other one has
   run to a verdict, each listed with how and its result in
@@ -31819,25 +31811,14 @@ people.
   Check whether the USB4 router still affects detection and measure
   the power cost. Let It Sleep removes the rule.
 
-- **AirPods missing from Sound's outputs** (Ben, 2026-11-04): "i
-  paired my airpods and they show up properly in the input menu but in
-  the sound output menu there's no airpods entry (in sound prefs)".
-  Paired and connected, they're an input in Preferences ▸ Sound but not
-  an output: their A2DP (or HFP) sink missing from what the output menu
-  lists. *Looked at* (2026-11-04, AirPods not connected then): Sound
-  lists every sink the sound server has (`audio::devices`, only Olo's
-  None taken out), and the input that showed is Olo's own
-  (`airpods_mic.ADDRESS`, made by olo-airpods over Apple's protocol,
-  there whatever BlueZ's audio profile does). So the likely cause is
-  their card with no audio profile up (A2DP failing, AAC say, or the
-  profile left `off`): to see with them connected (`pactl list cards`,
-  WirePlumber's log), then fixed at the cause, and Sound saying so
-  (their output named, with why it isn't there) rather than nothing. *Sound
-  says so* (2026-11-06): a Bluetooth device connected with no output is
-  named under Output with why (its sound turned off, no way to play
-  offered, or not started) and Play Sound Through It where a profile
-  plays (`audio::Devices::unplayable`). *Left*: with the AirPods
-  connected, which of those it is, and the cause fixed.
+- **AirPods appear only under Input in Sound.** Ben saw this
+  on November 4. Olo supplies its own microphone. The sound server
+  supplies the playback card, profile and output. Sound now
+  explains a missing output even if the server lists no card.
+  With this pair connected, check the card, active profile,
+  available profiles, outputs and WirePlumber log to learn why
+  the output is missing. The simulated card tests cannot establish
+  which part failed on this machine.
 
 - **AirPods and voice processing, tried on the real things** (Ben,
   2026-11-02; what's left of "AirPods, natively" and "Voice processing
@@ -31989,6 +31970,55 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Agent Screens setup on an unsupported host (#126).**~~ Armada
+  names the processor when the helper can’t fetch a desktop for it.
+  It checks again before starting setup. Existing desktops keep
+  working, and older hosts that omit the processor keep the setup
+  choice.
+
+- ~~**An agent could still use Token Manager after it was turned
+  off.**~~ Armada and `oa` explain when Codex or Claude Code may
+  still follow an account proxy. The agent starts, and the launch
+  record keeps the reason without saving proxy values. Tests used
+  synthetic files and checked the warnings in English and German.
+- ~~**Advanced cut “Next start” short at 1.25×.**~~ The title now
+  has one more point for rounding. A test checks the letters the
+  window actually draws.
+
+- ~~**AirPods and a second removal during Play.**~~ Taking a bud
+  back out while one player starts no longer starts the others.
+  Each paused player keeps its original ten-minute deadline.
+  Olo checks the same player again before Pause or Play so it
+  can respect a manual change. A player can still change state
+  between that check and the command.
+- ~~**Sound could show an AirPods microphone with no explanation
+  for the missing output.**~~ Sound checks the microphone's node
+  name and Bluetooth address. It offers Play Sound Through It
+  only when the card has a playback profile. All three reasons
+  now use the display language. Private tests covered no card,
+  a disabled profile and a profile that failed to start.
+
+- ~~**Rex keeps the tab open for a running job.**~~ `olo agent run`
+  returns the reply as soon as the turn ends. If a task or development
+  server is still running, the tab stays open. A question or approval
+  still needs an answer. Rex checks the tab and turn again before
+  closing, so a delayed reply cannot close a replacement.
+
+- ~~**Revert could leave a display in the trial resolution.**~~
+  Display reads the monitor’s modes again. If it still offers the
+  old size, Olo uses the closest refresh rate to the original.
+  Closing the last window lets the restore finish for up to three
+  seconds. A refusal or a different monitor cancels it. In a
+  private Linux guest, 3840 × 2560 appeared after the window
+  opened. Revert, timeout and closing the panel all restored
+  1920 × 1200. Issue #224 still needs the result on the original
+  hardware.
+- ~~**Deskbar’s CPU bars could disappear or touch.**~~ At 1× the
+  12-pixel chart showed five of eight cores. The Kit now reserves
+  a pixel per core before placing gaps. When there are more cores
+  than pixels, a column shows the busiest core in its group. The
+  1.5× check also caught two bars with no gap.
 
 - ~~**Older Armada Activity.**~~ People and the project lead
   can still read the whole history. If an old file, job or pin

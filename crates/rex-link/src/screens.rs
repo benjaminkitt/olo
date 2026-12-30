@@ -3697,7 +3697,7 @@ fn releases_repo(given: Option<String>, prefix: &Path) -> Option<String> {
 
 fn install(args: &[String]) -> ! {
     let prefix = install_target();
-    if olo_release::arch() != "x86_64" && option(args, "--from").is_none() {
+    if !olo_rex_link::screen_wire::has_screen_installer(olo_release::arch()) && option(args, "--from").is_none() {
         fail(format_args!("Olo's releases are for x86_64; this host is {}", olo_release::arch()));
     }
     let ask = olo_release::Install { from: option(args, "--from"), tag: option(args, "--tag"), retire: Vec::new(), without: vec!["olo-wallpapers-".into()] };

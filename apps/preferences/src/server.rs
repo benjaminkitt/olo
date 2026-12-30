@@ -7,10 +7,10 @@ use std::{
     io::ErrorKind,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use olo_kit::{Messenger, Proxy, undo::Purpose};
@@ -20,10 +20,23 @@ use crate::{Msg, PanelMsg};
 
 pub const OTALK_IN_USE: &str = "Close all OTalk windows before turning off OTalk.";
 
+/// Several choices can share the same question. Only the writer knows
+/// whether any took effect when the panel closes before its reply.
+pub(super) type Preview = Arc<AtomicBool>;
+
+struct Revert {
+    monitor: crate::display::Monitor,
+    config: OutputConfig,
+    preview: Preview,
+    until: Instant,
+    _pending: Sender<()>,
+}
+
 enum Out {
     Settings { before: Box<Settings>, settings: Box<Settings>, purpose: Purpose, edit: u64 },
     ReadSettings,
-    Output(String, OutputConfig, Option<Arc<()>>),
+    Output(String, OutputConfig, Option<Preview>),
+    Revert(Revert),
     Caffeinated(bool),
     Mode(olo_protocol::power_mode::Mode),
     Brightness(String, f32),
@@ -106,6 +119,21 @@ impl Server {
         let _ = self.tx.send((out, self.pane.clone()));
     }
 
+    /// The panel tests use the real writer on a private connection.
+    #[cfg(test)]
+    pub(super) fn panel_writer() -> Option<(Self, std::os::unix::net::UnixListener)> {
+        let home = test_dir::new("display-");
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |command| {
+            command.env("HOME", home.path()).env(olo_protocol::SOCKET_ENV, home.path().join("server"));
+        })
+        .is_some()
+        {
+            return None;
+        }
+        let listener = std::os::unix::net::UnixListener::bind(olo_protocol::socket_path().unwrap()).unwrap();
+        Some((Self::writer(Proxy::new(|_| {}), Recorded::default()), listener))
+    }
+
     /// A link to nowhere: what it's asked to send is dropped (for the
     /// layout lint).
     #[cfg(test)]
@@ -162,8 +190,24 @@ impl Server {
         self.queue(Out::Output(name.to_owned(), config, None));
     }
 
-    pub fn preview_output(&self, name: &str, config: OutputConfig, preview: Arc<()>) {
+    pub fn preview_output(&self, name: &str, config: OutputConfig, preview: Preview) {
         self.queue(Out::Output(name.to_owned(), config, Some(preview)));
+    }
+
+    pub(super) fn revert_output(&self, monitor: crate::display::Monitor, config: OutputConfig, preview: Preview) {
+        // Display may be the last window. Keep the app alive while the
+        // writer restores the old mode, even if another change is ahead
+        // of it. A stalled writer must not keep a windowless app alive.
+        let until = Instant::now() + Duration::from_secs(3);
+        let running = olo_kit::expect_window();
+        let (pending, done) = channel();
+        self.queue(Out::Revert(Revert { monitor, config, preview, until, _pending: pending }));
+        if let Err(e) = std::thread::Builder::new().name("display-revert".into()).spawn(move || {
+            let _ = done.recv_timeout(until.saturating_duration_since(Instant::now()));
+            drop(running);
+        }) {
+            tracing::warn!("Waiting for the display to revert: {e}");
+        }
     }
 
     pub fn set_mode(&self, mode: olo_protocol::power_mode::Mode) {
@@ -228,7 +272,7 @@ pub struct Refusal {
     pub reason: String,
     pub purpose: Purpose,
     pub output: Option<String>,
-    pub preview: Option<Arc<()>>,
+    pub preview: Option<Preview>,
 }
 
 impl Refusal {
@@ -298,6 +342,7 @@ impl Drop for Warning {
 
 fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Option<Refusal> {
     let mut preview = None;
+    let mut revert = None;
     let mut purpose = Purpose::Do;
     let req = match out {
         Out::ReadSettings => Request::GetSettings,
@@ -308,6 +353,13 @@ fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Opti
         Out::Output(name, config, token) => {
             preview = token;
             Request::ConfigureOutput { name, config }
+        }
+        Out::Revert(change) => {
+            if !change.preview.load(Ordering::Acquire) {
+                return None;
+            }
+            revert = Some(change);
+            Request::Outputs
         }
         Out::Mode(mode) => Request::SetPowerMode { mode },
         Out::Caffeinated(on) => Request::SetCaffeinated { on, minutes: None, lid: false },
@@ -320,16 +372,43 @@ fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Opti
     };
     for attempt in 0..2 {
         if client.is_none() {
-            *client = Some(Client::connect().inspect_err(|e| tracing::warn!("Connecting to app_server: {e}")).ok()?);
+            let connection = match &revert {
+                Some(change) => Client::connect_until(change.until),
+                None => Client::connect(),
+            };
+            *client = Some(connection.inspect_err(|e| tracing::warn!("Connecting to app_server: {e}")).ok()?);
         }
-        match client.as_mut()?.request(&req) {
+        // Read back on the writer after the preview, including after a
+        // reconnect. No other queued change can pass between these calls.
+        let connection = client.as_mut()?;
+        if let Some(change) = &revert {
+            connection.set_deadline(change.until);
+        }
+        let mut answer = connection.request(&req);
+        let mut restored = None;
+        if let (Some(change), Ok(Reply::Outputs { outputs })) = (&revert, &answer)
+            && let Some(request) = change.monitor.revert(outputs, change.config.clone())
+        {
+            answer = connection.request(&request);
+            restored = Some(request);
+        }
+        if revert.is_some() && connection.clear_deadline().is_err() {
+            *client = None;
+        }
+        match answer {
             Ok(Reply::Settings { settings }) => {
                 proxy.send(Msg::Settings(Box::new(settings), edit));
                 return None;
             }
+            Ok(Reply::Ok) => {
+                if let Some(preview) = preview {
+                    preview.store(true, Ordering::Release);
+                }
+                return None;
+            }
             Ok(_) => return None,
             Err(ClientError::Server(reason)) => {
-                let output = match req {
+                let output = match restored.unwrap_or(req) {
                     Request::ConfigureOutput { name, .. } | Request::SetOutputBrightness { name, .. } => Some(name),
                     _ => None,
                 };

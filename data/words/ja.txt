@@ -1192,6 +1192,9 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 このコンピューターではエージェント画面が未設定です
 
+This release has no Agent Screens installer for {}.
+このリリースには {} 用のエージェント画面のインストーラーがありません。
+
 Agent Screens Aren’t Set Up on {}
 {} にエージェント画面が設定されていません
 
@@ -29317,8 +29320,14 @@ Passwordsの{}で、Passwordsがロックされるまで元に戻せます。
 {} is busy: it gets this once it’s free.
 {} は取り込み中です。空き次第受け取ります。
 
-{} is connected but plays no sound: {}.
-{}は接続されていますが、音が出ません：{}。
+{} is connected, but sound is turned off.
+{}は接続されていますが、音声出力がオフです。
+
+{} is connected, but Bluetooth audio is unavailable.
+{}は接続されていますが、Bluetooth オーディオを利用できません。
+
+{} is connected, but audio playback didn’t start.
+{}は接続されていますが、音声の再生が始まりませんでした。
 
 {} is cut off (line {}, column {}).
 {} は途中で切れています（{}行目、{}列目）。
@@ -33985,8 +33994,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 エージェント画面を {} にアップデートできませんでした（{}）。Olo Agent Armada で「アップデート」を押して再試行してください。
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-{} への更新後、エージェント画面が見つかりません。Olo Agent Armada で「エージェント画面を設定」を選んでください。
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+{} への更新後、エージェント画面が見つかりません。Olo Agent Armada の「エージェント画面」タブを確認してください。
 
 Agent Screens is newer than {}. Keep the installed release.
 エージェント画面は {} より新しいバージョンです。インストール済みのバージョンをそのままお使いください。
@@ -38199,6 +38208,15 @@ Pinned account
 
 Token Manager is off for this agent
 このエージェントでは Token Manager がオフです
+
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+起動時、このエージェントでは Token Manager がオフでした。このアカウントのプロキシ設定により、Codex が引き続き使用する場合があります。
+
+Codex follows this account’s proxy settings.
+Codex はこのアカウントのプロキシ設定に従います。
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+起動時、このエージェントでは Token Manager がオフでした。設定ファイルで別の指定がない限り、Claude Code がこのアカウントのプロキシを引き続き使う場合があります。
 
 Check program settings and API keys
 プログラムの設定と API キーを確認してください

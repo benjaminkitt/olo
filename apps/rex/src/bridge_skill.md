@@ -247,20 +247,19 @@ a review: anything that is a brief in and a final message out.
     olo agent run claude --model claude-opus-5-5 --effort max --name reading-7 \
         --prompt-file brief.md --out reading-7.md
 
-It starts the agent, waits for the prompt's own turn to end, prints its
-whole last message (and writes it to `--out`), and stops its tab; run
-it as a background command of your harness and it ends when the answer
-is in. `--json` gives one object (`ok`, `ended_as`, `last_message`,
-`cli_session_id`, `out`, `stopped`); `--keep-tab` leaves the tab;
-`--timeout SECS` gives up waiting (the tab is kept); everything `start`
-takes goes with it (`--cwd`, `--trust`, `--env`, `--minder … --rules …`).
-Its status says how it went: 0, its turn ended and it has a message to
-give; 1, it failed, exited, never took its prompt up, or came to rest
-with no message of its own (`ended_as`: `error`, `exit`, `unanswered`,
-`silent`: never read "no findings" from one of these); 3, it stands on
-a question or asks leave
-and nobody is set to answer (its tab is kept: answer it with `approve`
-or `send`, or give it a minder next time); 124, your time passed.
+`run` returns the agent's full reply as soon as that turn ends and
+writes it to `--out` if requested. Rex normally closes the tab.
+It leaves the tab open for a background job, including a development
+server, or if the service can't verify that it's safe to close.
+Use `--keep-tab` to leave it open in every case. `--json` reports
+`ended_as`, `last_message` and whether Rex closed the tab (`stopped`).
+You can pass the same options as `start`.
+
+Exit 0 means you got a reply. Exit 1 means the agent failed, exited,
+never took up the prompt or ended the turn without a message. Exit 3
+means a question or approval needs your answer. Use `send` or `approve`
+in the open tab. Exit 124 means `--timeout SECS` expired. The tab
+stays open.
 
 If an agent starts with a prompt and its tab stays blank for two
 minutes with no sign of work, `watch --on question` reports
@@ -431,18 +430,14 @@ model or reasoning effort is used.
   with. A new child has none until it has made one (an Antigravity,
   after its first turn); nothing is guessed, so it never names another
   agent's, and what you read there is safe to `start --resume`.
-  Two more things to know of it. **`state` is the agent's turn, not its
-  pane**: `working` means the model is in a turn. A turn that ended is
-  `done` (or `waiting_question`, `idle`) and is told to `watch` at once,
-  whatever the agent left running; a shell of its own still going (a dev
-  server, a test run, a `sleep` it set itself) is said beside it, in
-  `waiting_on` (`own_run`) and `background_shells` (each with `pid`,
-  `cmd` the agent's own command, whole (its tail is what tells a test
-  run from a server; `cmd_cut: true` only past 32,000 characters),
-  `kind`, and for Claude Code `output`,
-  the file its output goes to, and `last_wrote_ms`, when that was last
-  written), and whether that will wake the agent is yours to judge
-  from its command. **`pid` is the `env` wrapper's for a moment
+  **`watch` reports a finished turn right away.** Check `status` for
+  work that continues after the reply. `waiting_on: own_run` means
+  a task is still running. Antigravity reports its count in `own_tasks`.
+  Check `background_shells` too. A `dev_server` appears there even
+  when `waiting_on` says `someone`. Each shell lists its `pid`, `kind`
+  and command (`cmd`, with `cmd_cut: true` past 32,000 characters).
+  Claude Code also lists its output file and `last_wrote_ms`.
+  **`pid` is the `env` wrapper's for a moment
   after `start`** (a child is started as `env K=V … PROGRAM`), then the
   program's own, the same number: its environment read in that moment
   is `env`'s, without the variables. Read it once `status` shows the

@@ -40,6 +40,8 @@ use crate::engine::{ArmadaEngine, activity::Actor};
 /// (a vault's sync of each) runs the host's program once.
 const LISTED_FOR: Duration = Duration::from_millis(800);
 
+const MISSING_SCREEN_TOOLS: &str = "Agent Screens aren’t set up on this host. Open the Agent Screens tab in Olo Agent Armada to check availability.";
+
 /// A running screen and the compositor it must replace.
 pub(crate) struct ScreenReload {
     screen: RemoteScreenInfo,
@@ -683,7 +685,7 @@ impl ScreenManager {
     /// in its own folder, returning the plain-words refusal otherwise.
     pub fn require_agent_screens(&self) -> Result<(), String> {
         if !self.program().is_file() {
-            return Err("Agent Screens aren’t set up on this host yet: open Olo Agent Armada’s Agent Screens tab and choose Set Up Agent Screens.".into());
+            return Err(MISSING_SCREEN_TOOLS.into());
         }
         if !self.isolates_agent_screens() {
             return Err(self.stale_agent_screens_refusal());
@@ -718,7 +720,7 @@ impl ScreenManager {
     fn tool(&self, args: &[&str]) -> Result<Command, String> {
         let program = self.program();
         if !program.is_file() {
-            return Err("Agent Screens aren’t set up on this host yet: open Olo Agent Armada’s Agent Screens tab and choose Set Up Agent Screens.".into());
+            return Err(MISSING_SCREEN_TOOLS.into());
         }
         let path = std::env::var_os("PATH").unwrap_or_default();
         let path = std::env::join_paths(std::iter::once(self.prefix.join("bin")).chain(std::env::split_paths(&path))).unwrap_or(path);

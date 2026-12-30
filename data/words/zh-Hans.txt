@@ -1192,6 +1192,9 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 此电脑尚未设置智能体屏幕
 
+This release has no Agent Screens installer for {}.
+此版本没有适用于 {} 的智能体屏幕安装程序。
+
 Agent Screens Aren’t Set Up on {}
 {} 上未设置智能体屏幕
 
@@ -29317,8 +29320,14 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is busy: it gets this once it’s free.
 {} 正忙：空闲后就会收到。
 
-{} is connected but plays no sound: {}.
-{} 已连接但不播放声音：{}。
+{} is connected, but sound is turned off.
+{} 已连接，但声音已关闭。
+
+{} is connected, but Bluetooth audio is unavailable.
+{} 已连接，但蓝牙音频不可用。
+
+{} is connected, but audio playback didn’t start.
+{} 已连接，但未能开始播放音频。
 
 {} is cut off (line {}, column {}).
 {} 不完整（第 {} 行，第 {} 列）。
@@ -33985,8 +33994,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 无法将智能体屏幕更新到 {}（{}）。请在 Olo Agent Armada 中按“更新”重试。
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-更新到 {} 后找不到智能体屏幕。请在 Olo Agent Armada 中选择“设置代理屏幕”。
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+更新到 {} 后找不到智能体屏幕。请检查 Olo Agent Armada 中的“智能体屏幕”标签页。
 
 Agent Screens is newer than {}. Keep the installed release.
 智能体屏幕的版本比 {} 新。请保留已安装的版本。
@@ -38199,6 +38208,15 @@ Pinned account
 
 Token Manager is off for this agent
 此智能体已关闭 Token Manager
+
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+启动时未为此智能体启用 Token Manager。由于此账户的代理设置，Codex 仍可能使用 Token Manager。
+
+Codex follows this account’s proxy settings.
+Codex 遵循此账户的代理设置。
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+启动时未为此智能体启用 Token Manager。如果设置文件没有另行指定，Claude Code 仍可能使用此账户的代理。
 
 Check program settings and API keys
 检查程序设置和 API 密钥

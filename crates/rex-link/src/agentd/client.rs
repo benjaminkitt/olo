@@ -194,7 +194,10 @@ pub fn run(mut args: Vec<String>) -> i32 {
             let asked_send_wait = |args: Vec<String>| ask(&server, &paths, &Request { op: "send".to_owned(), args, wait: true, ..req.clone() }, false);
             let has_wait_flag = req.args.iter().take_while(|a| a.as_str() != "--").any(|a| a == "--wait");
             match sub.as_str() {
-                "run" => one_shot(req.args.clone(), &asked, &asked_turn_watch),
+                "run" => {
+                    let run_op = |op: &str, args, obj| ask(&server, &paths, &Request { op: op.to_owned(), args, obj, ..req.clone() }, retriable(op));
+                    one_shot(req.args.clone(), &run_op, &asked_turn_watch)
+                }
                 "send" if !bulk && has_wait_flag => send_and_wait(req.args.clone(), &asked_send_wait, &asked, &asked_turn_watch),
                 "watch" | "wait" if req.args.iter().any(|a| a == "--follow") => follow_watch(req.args.clone(), &asked, &asked_watch),
                 _ => {
@@ -206,7 +209,7 @@ pub fn run(mut args: Vec<String>) -> i32 {
     }
 }
 
-pub const RUN_USAGE: &str = "usage: olo agent run <claude|codex|agy> --model MODEL --effort EFFORT (--prompt TEXT | --prompt-file FILE) [--name NAME] [--out FILE] [--keep-tab] [--timeout SECS] [--json] [what `olo agent start` takes: --cwd, --trust, --env, --minder … --rules …]\n\nOne agent for one prompt: starts it, waits for the prompt's own turn to end, prints its whole last message (and writes it to --out), and stops its tab (unless --keep-tab).\nStatus: 0 its turn ended; 1 it failed or exited before that; 3 it stands on a question or asks leave (its tab is kept: answer it, or look); 124 --timeout passed (its tab is kept).";
+pub const RUN_USAGE: &str = "usage: olo agent run <claude|codex|agy> --model MODEL --effort EFFORT (--prompt TEXT | --prompt-file FILE) [--name NAME] [--out FILE] [--keep-tab] [--timeout SECS] [--json] [what `olo agent start` takes: --cwd, --trust, --env, --minder … --rules …]\n\nStarts one agent, waits for its reply, prints it and writes it to --out if requested. The tab stays open for a running job, a question, an approval, a timeout or --keep-tab. If Rex cannot verify that the same tab is ready to close, it leaves it open.\nExit codes: 0 for a reply, 1 for failure or no reply, 3 for a question or approval and 124 for a timeout.";
 
 /// What every asker of this build understands of the service's answers
 /// (`Request::caps`).
@@ -417,7 +420,7 @@ fn send_and_wait(args: Vec<String>, send_wait: &dyn Fn(Vec<String>) -> Response,
     code
 }
 
-fn one_shot(args: Vec<String>, asked: &dyn Fn(&str, Vec<String>) -> Response, asked_watch: &dyn Fn(Vec<String>, Option<u64>) -> Response) -> i32 {
+fn one_shot(args: Vec<String>, asked: &dyn Fn(&str, Vec<String>, Option<Value>) -> Response, asked_watch: &dyn Fn(Vec<String>, Option<u64>) -> Response) -> i32 {
     let fail = |msg: &str, code: i32| {
         eprintln!("olo agent run: {msg}");
         code
@@ -454,7 +457,7 @@ fn one_shot(args: Vec<String>, asked: &dyn Fn(&str, Vec<String>) -> Response, as
         return fail(&format!("a prompt is what it runs: --prompt TEXT or --prompt-file FILE\n{RUN_USAGE}"), 2);
     }
     start.push("--json".to_owned());
-    let started = asked("start", start);
+    let started = asked("start", start, None);
     if !started.ok {
         return print_answer(started);
     }
@@ -464,20 +467,43 @@ fn one_shot(args: Vec<String>, asked: &dyn Fn(&str, Vec<String>) -> Response, as
     let until = timeout.map(|secs| Instant::now() + Duration::from_secs(secs));
 
     // Its prompt's own turn's end, or what came in its place.
-    let (how, event, cursor) = match turn_end(&id, given, true, until, asked_watch) {
+    let (mut how, mut event, cursor) = match turn_end(&id, given, true, until, asked_watch) {
         Ok(ended) => ended,
         Err(failed) => return print_answer(*failed),
     };
 
-    // Its whole last message (a rest's own event has it; else as it stands now).
-    let status = asked("status", vec![id.clone(), "--json".into()]).data;
+    // A name can resolve to a different tab by the time the reply arrives.
+    // Never borrow that tab's message or send it a stop.
+    let same_tab = |row: &Value| ["id", "window_id", "block_id"].iter().all(|&k| started.data[k].as_str().is_some_and(|s| !s.is_empty()) && row[k] == started.data[k]);
+    if !event.is_null() && !same_tab(&event) {
+        return fail("the answer came from a different tab. No tab was closed.", 1);
+    }
+    let read = asked("status", vec![id.clone(), "--json".into()], None);
+    let status = if read.ok && same_tab(&read.data) && started.data["started_at"].is_i64() && read.data["started_at"] == started.data["started_at"] && read.data["answers"] == given {
+        read.data
+    } else {
+        Value::Null
+    };
     let last = event["last_message"].as_str().or(status["last_message"].as_str()).map(str::to_owned);
+    let decision = |row: &Value| match row["state"].as_str()? {
+        "waiting_question" => Some("question"),
+        "waiting_approval" => Some("approval"),
+        _ => None,
+    };
+    if matches!(how, "done" | "error")
+        && let Some(reason) = decision(&status)
+    {
+        how = reason;
+        event = status.clone();
+    }
     // A turn's end with no message of the agent's is not its prompt's
     // own turn's end, whatever it answers: said, and never a success.
     // (An agent that had done nothing was once reported done, exit 0,
     // `last_message` null: "we nearly read 'no findings' from it", the
     // ShiftUp lead, 2026-11-27, item 46.)
-    let how = if how == "done" && last.as_deref().is_none_or(|m| m.trim().is_empty()) { "silent" } else { how };
+    if how == "done" && last.as_deref().is_none_or(|m| m.trim().is_empty()) {
+        how = "silent";
+    }
     if let (Some(path), Some(text)) = (&out, &last) {
         let dest = Path::new(path);
         let tmp = dest.with_extension(format!("olo-tmp-{}", std::process::id()));
@@ -489,10 +515,28 @@ fn one_shot(args: Vec<String>, asked: &dyn Fn(&str, Vec<String>) -> Response, as
             keep = true;
         }
     }
-    // Stopped when its turn is over or it can do no more; kept where
-    // somebody is to answer it or look.
-    let stop = !keep && matches!(how, "done" | "error" | "unanswered" | "silent");
-    let stopped = stop && asked("stop", vec![id.clone(), "--force".into(), "--json".into()]).ok;
+    // A turn can end while the job it started is still running. Ask the
+    // service to check again at close. An older service sees no target.
+    let mut stopped = false;
+    if !keep
+        && matches!(how, "done" | "error" | "silent")
+        && status["running"] == true
+        && matches!(status["state"].as_str(), Some("idle" | "done" | "error"))
+        && status.get("waiting_on").is_some()
+        && super::ops::no_run_tasks(&status)
+    {
+        let finish = json!({"finish_run":{
+            "id":id, "window_id":status["window_id"], "block_id":status["block_id"], "started_at":status["started_at"], "answers":given
+        }});
+        let result = asked("stop", Vec::new(), Some(finish));
+        stopped = result.ok;
+        if result.code == 3
+            && let Some(reason) = decision(&result.data)
+        {
+            how = reason;
+            event = result.data;
+        }
+    }
     let (code, said) = match how {
         "done" => (0, String::new()),
         "unanswered" => (1, format!("`{name}` came to rest without taking its prompt up")),
@@ -1771,6 +1815,91 @@ mod tests {
             None => wrong.push("a pipe in the place of its word: waited on".to_owned()),
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    // The three responses a one-shot command reads before deciding
+    // what to do with the tab. Only the synthetic service sees a stop.
+    fn run_with_status(event: &str, status: Value, keep: bool) -> (i32, bool, String) {
+        let (_fixture, dir) = crate::scratch::new("agent-run-answer");
+        let out = dir.join("reply");
+        let mut args = vec!["claude".into(), "--prompt".into(), "Check the port".into(), "--out".into(), out.display().to_string()];
+        if keep {
+            args.push("--keep-tab".into());
+        }
+        let stopped = std::cell::Cell::new(false);
+        let launch = json!({"id":"sa-1", "name":"check", "window_id":"w1", "block_id":"b1", "started_at":1234, "cursor":7});
+        let mut current = launch.clone();
+        current["state"] = json!("done");
+        current["answers"] = json!(7);
+        current["running"] = json!(true);
+        current["waiting_on"] = json!("someone");
+        current["background_shells"] = json!([]);
+        current.as_object_mut().unwrap().extend(status.as_object().unwrap().clone());
+        let request = |op: &str, args: Vec<String>, obj: Option<Value>| {
+            let data = match op {
+                "start" => launch.clone(),
+                "status" => current.clone(),
+                "stop" => {
+                    assert!(args.is_empty());
+                    assert_eq!(obj.unwrap(), json!({"finish_run":{"id":"sa-1","window_id":"w1","block_id":"b1","started_at":1234,"answers":7}}));
+                    stopped.set(true);
+                    json!({"ok":true})
+                }
+                _ => panic!("unexpected operation {op}"),
+            };
+            Response::ok(String::new(), data)
+        };
+        let result = |_: Vec<String>, _: Option<u64>| {
+            let state = if event == "unanswered" { "idle" } else { event };
+            let text = (state != "idle").then_some("Which port should I check?");
+            Response::ok(
+                String::new(),
+                json!({
+                    "id":"sa-1", "window_id":"w1", "block_id":"b1", "cursor":8, "answers":if event == "unanswered" { 6 } else { 7 },
+                    "event":state, "state":state, "last_message":text
+                }),
+            )
+        };
+        let code = one_shot(args, &request, &result);
+        let written = if out.exists() { std::fs::read_to_string(out).unwrap() } else { String::new() };
+        (code, stopped.get(), written)
+    }
+
+    #[test]
+    fn run_returns_the_answer_without_stopping_a_background_job() {
+        let reply = "Which port should I check?";
+        for status in [json!({"waiting_on":"own_run"}), json!({"own_tasks":1}), json!({"background_shells":[{"kind":"task"}]}), json!({"state":"working"})] {
+            assert_eq!(run_with_status("done", status.clone(), false), (0, false, reply.into()), "{status}");
+        }
+        assert_eq!(run_with_status("done", json!({}), false), (0, true, reply.into()));
+        assert_eq!(run_with_status("done", json!({}), true), (0, false, reply.into()));
+    }
+
+    #[test]
+    fn run_leaves_a_server_or_job_open_even_when_the_turn_fails() {
+        let server = json!({"background_shells":[{"kind":"dev_server"}]});
+        assert_eq!(run_with_status("done", server.clone(), false), (0, false, "Which port should I check?".into()));
+        for job in [server, json!({"waiting_on":"own_run"})] {
+            assert_eq!(run_with_status("idle", job.clone(), false), (1, false, String::new()));
+            assert_eq!(run_with_status("error", job.clone(), false), (1, false, "Which port should I check?".into()));
+            assert_eq!(run_with_status("unanswered", job, false), (1, false, String::new()));
+        }
+    }
+
+    #[test]
+    fn run_keeps_a_late_chooser_and_never_stops_a_replacement() {
+        let reply = "Which port should I check?";
+        for state in ["waiting_question", "waiting_approval"] {
+            let job = json!({"waiting_on":"own_run"});
+            assert_eq!(run_with_status(state, job, false), (3, false, reply.into()));
+            let late = json!({"state":state, "waiting_on":"own_run"});
+            assert_eq!(run_with_status("done", late, false), (3, false, reply.into()), "{state}");
+        }
+        for changed in
+            [json!({"id":"sa-2"}), json!({"block_id":"b2"}), json!({"window_id":"w2"}), json!({"started_at":1235}), json!({"answers":9, "state":"waiting_question"}), json!({"background_shells":null})]
+        {
+            assert_eq!(run_with_status("done", changed.clone(), false), (0, false, reply.into()), "{changed}");
+        }
     }
 
     /// A turn's wait asked of a service from before watcher labels: refused

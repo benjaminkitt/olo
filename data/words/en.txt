@@ -395,6 +395,7 @@ Agent Screen “{}” is waiting for a code
 Agent Screens Control menu
 Agent Screens
 Agent Screens Aren’t Set Up on This Computer
+This release has no Agent Screens installer for {}.
 Agent Screens Aren’t Set Up on {}
 Agent Screens can use items shared with their project.
 Agent Screens waiting for running screens to stop: {}. Running screens were not interrupted.
@@ -9770,7 +9771,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is back to its own sign-in now.
 {} is being installed ({}, {}%). Olo switches to it when it's done: your windows stay open.
 {} is busy: it gets this once it’s free.
-{} is connected but plays no sound: {}.
+{} is connected, but sound is turned off.
+{} is connected, but Bluetooth audio is unavailable.
+{} is connected, but audio playback didn’t start.
 {} is cut off (line {}, column {}).
 {} is cut off from the daemon
 {} is cut off from the daemon: {}
@@ -11326,7 +11329,7 @@ Host updated to {} · {}
 Connect to the host once with Olo Agent Armada to update Agent Screens to {}.
 Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
 Agent Screens is newer than {}. Keep the installed release.
 Agent Screens is waiting for running screens to stop.
 this release
@@ -12731,6 +12734,9 @@ Stop {} now?
 Missing handoff
 Pinned account
 Token Manager is off for this agent
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+Codex follows this account’s proxy settings.
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
 Check program settings and API keys
 Verify the current session
 Job for {}

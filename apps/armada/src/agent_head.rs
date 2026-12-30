@@ -38,8 +38,13 @@ fn warnings(agent: &AgentView, unlocked: bool) -> Vec<&'static str> {
         } else if agent.restart_pending {
             words.push(olo_kit::words::tr("Changes at next start"));
         }
-        if agent.lineage.started_with.as_ref().is_some_and(|with| with.codex_unhooked.is_some()) {
-            words.push(olo_kit::words::tr("Without Hooks"));
+        if let Some(with) = &agent.lineage.started_with {
+            if with.pool_warning().is_some() {
+                words.push(olo_kit::words::tr("Token Manager"));
+            }
+            if with.codex_unhooked.is_some() {
+                words.push(olo_kit::words::tr("Without Hooks"));
+            }
         }
     }
     words

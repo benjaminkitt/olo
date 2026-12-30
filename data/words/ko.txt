@@ -1192,6 +1192,9 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 이 컴퓨터에 에이전트 화면이 설정되지 않음
 
+This release has no Agent Screens installer for {}.
+이 릴리스에는 {}용 에이전트 화면 설치 프로그램이 없습니다.
+
 Agent Screens Aren’t Set Up on {}
 {}에 에이전트 화면이 설정되지 않음
 
@@ -29317,8 +29320,14 @@ Passwords의 {}(으)로 Passwords가 잠길 때까지 되돌릴 수 있습니다
 {} is busy: it gets this once it’s free.
 {}이(가) 바쁩니다. 한가해지면 받습니다.
 
-{} is connected but plays no sound: {}.
-{} 연결됨, 소리가 재생되지 않음: {}.
+{} is connected, but sound is turned off.
+{}에 연결했지만 소리가 꺼져 있습니다.
+
+{} is connected, but Bluetooth audio is unavailable.
+{}에 연결했지만 Bluetooth 오디오를 사용할 수 없습니다.
+
+{} is connected, but audio playback didn’t start.
+{}에 연결했지만 오디오 재생이 시작되지 않았습니다.
 
 {} is cut off (line {}, column {}).
 {}이(가) 중간에 잘렸습니다({}행, {}열).
@@ -33985,8 +33994,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 에이전트 화면을 {} 버전으로 업데이트하지 못했습니다 ({}). Olo Agent Armada에서 “업데이트”를 눌러 다시 시도하세요.
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-{} 버전으로 업데이트한 후 에이전트 화면을 찾을 수 없습니다. Olo Agent Armada에서 “에이전트 화면 설정”을 선택하세요.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+{} 버전으로 업데이트한 후 에이전트 화면을 찾을 수 없습니다. Olo Agent Armada에서 “에이전트 화면” 탭을 확인하세요.
 
 Agent Screens is newer than {}. Keep the installed release.
 에이전트 화면이 {} 버전보다 최신입니다. 설치된 버전을 유지하세요.
@@ -38199,6 +38208,15 @@ Pinned account
 
 Token Manager is off for this agent
 이 에이전트는 Token Manager가 꺼져 있습니다
+
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+이 에이전트는 시작할 때 Token Manager를 사용하지 않도록 설정되어 있었습니다. 이 계정의 프록시 설정에 따라 Codex가 여전히 Token Manager를 사용할 수 있습니다.
+
+Codex follows this account’s proxy settings.
+Codex는 이 계정의 프록시 설정을 따릅니다.
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+이 에이전트는 시작할 때 Token Manager를 사용하지 않도록 설정되어 있었습니다. 설정 파일에 별도 지정이 없으면 Claude Code가 이 계정의 프록시를 계속 사용할 수 있습니다.
 
 Check program settings and API keys
 프로그램 설정과 API 키 확인

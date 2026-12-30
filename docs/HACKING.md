@@ -30637,16 +30637,14 @@ one are always told apart:
   the default, never listed as a device (`Devices::no_output`).
   `olo_protocol::sound::SoundChoice` remembers it, and Deskbar makes it
   again at login (the sound server forgets it).
-- **A Bluetooth device that plays nothing** (Ben's AirPods, 2026-11-04:
-  an input, but no output): `Devices::unplayable` lists each Bluetooth
-  card (`api.bluez5.address`) with no output of its own, why
-  (`Silence`: its profile `off`; no music or call profile available, its
-  Bluetooth audio not connected; or one chosen yet no output) and the
-  profile that plays (an available `a2dp-sink*`, else
-  `headset-head-unit*`). Preferences ▸ Sound names it under Output ("…
-  is connected but plays no sound: its sound is turned off.") with Play
-  Sound Through It (`set_card_profile`). The watcher follows cards too
-  (`SubscriptionMask::CARD`), so it goes as the profile comes up.
+- **A Bluetooth device with no output.** Preferences ▸ Sound
+  explains why a connected card has no output. Play Sound Through It
+  appears only when `set_card_profile` can select a playback profile
+  (prefer `a2dp-sink*`, then `headset-head-unit*`). The card watcher
+  removes the note when playback starts. If the server lists only
+  an AirPods microphone, `Devices::unplayable` checks its node name
+  against `api.bluez5.address` and shows one explanation for that
+  pair. The microphone alone supplies no playback profile.
 - **UI**: Preferences ▸ Sound's Voice Processing box (and what it's
   doing in a line); Deskbar's speaker menu: "Clean Up Microphone Sound"
   and a Voice Processing submenu.
@@ -30731,14 +30729,16 @@ pair connected (a thread each, asleep on it; tried again for a few
 seconds while their profiles come up), and follows the sound server
 (`audio::watch_devices`; a Bluetooth device's address, codec and
 profile come with it, `audio::Bluetooth`, and cards and their profiles,
-`audio::cards`). What it does, by Olo's settings (`airpods.json`,
-`AirPodsSettings`, followed by inotify): pauses what plays (MPRIS,
-`olo_system::media`) when a bud comes out, if the sound is going to
-them, and plays it again when it's back (within ten minutes); turns
-their output down while Conversation Awareness says the wearer speaks,
-and back after; keeps the computer's microphones as the input (an input
-of theirs that has just come and been made the default is undone), so
-they stay at music quality, unless the person chose theirs. It keeps
+`audio::cards`). The service watches `airpods.json` (`AirPodsSettings`)
+with inotify. When sound goes to the AirPods, taking out a bud can
+pause the active players through MPRIS (`olo_system::media`). Each
+player that accepted Pause can resume within ten minutes. The worker
+checks the player's current state before each command. Taking a bud
+out again during Play leaves the other players paused and keeps
+their original deadlines. Conversation Awareness lowers the volume
+while the wearer speaks and restores it afterward. Unless the wearer
+chooses the AirPods microphone, Olo keeps the computer's microphone
+as the input to preserve music quality. It keeps
 their broadcast keys in `~/.local/state/olo/airpods-keys.json` (0600).
 
 Their broadcast (`olo_system::bluetooth::watch_apple`: BlueZ's
@@ -52774,30 +52774,24 @@ agents through the night, could not move to it.
 - *One agent for one prompt, and a watch that goes on* (`agentd/
   client.rs`, `one_shot` and `follow_watch`; the ShiftUp lead's items
   36 and 38, 2026-11-27, with Ben's words through them: "ergonomics
-  matter i want it to work as seamlessly for you as possible"). Both
-  are several askings of the service made by the command itself:
-  nothing new in the service, so a helper put on a host brings them
-  without its service being replaced.
+  matter i want it to work as seamlessly for you as possible").
   - `olo agent run <claude|codex|agy> --model … --effort … (--prompt
     TEXT | --prompt-file FILE) [--name N] [--out FILE] [--keep-tab]
-    [--timeout SECS] [--json]` and whatever `start` takes (`--minder`
-    among it): "starts it, returns when the prompt's own turn has ended
-    (or it exited or failed), prints its whole last message (and writes
-    it to `--out`), and stops the tab unless told to keep it; non-zero
-    when the turn did not end as a turn". It is `start`, a `watch` of
-    that child from the start's cursor until a rest whose `answers` is
-    that cursor (the prompt's own turn's end, never a rest before it:
-    "Which turn a rest belongs to"), then `stop`. Status 0, its turn
-    ended and it has a message to give; 1, it failed, exited, came to
-    rest without taking its prompt up, or came to rest with no message
-    of its own (`ended_as: "silent"`: a turn's end with nothing of the
-    agent's to give is no reading, whatever it answers; one such was
-    reported done with a null message, the agent having done nothing:
-    the ShiftUp lead's item 46, 2026-11-27); 3, it stands on a question
-    or asks leave and nobody is
-    set to answer (its tab kept, the words say how to answer it); 124,
-    `--timeout` passed (kept). From a parent's shell it is a background
-    command that ends when the reading is in.
+    [--timeout SECS] [--json]` accepts the options of `start`. It
+    watches for the turn that answers the start cursor and returns
+    the reply immediately. A job in `background_shells`, including
+    a development server, or a task in Antigravity's footer keeps
+    the tab open. A question or approval takes priority. Otherwise
+    the service rechecks the original agent, window, block, start
+    time and turn before closing. The structured `finish_run` field
+    gives an older service no ordinary `stop` target, so that service
+    leaves the tab open. Exit 0 means the turn produced a reply.
+    Exit 1 covers a failed agent, an early exit, an unanswered
+    prompt or an empty reply (`ended_as: "silent"`). The ShiftUp
+    lead reported an empty reply as a false success in item 46 on
+    2026-11-27. Exit 3 means the agent needs an answer or approval.
+    Exit 124 means `--timeout` expired. In both cases the tab stays
+    open. With `--json`, `stopped` says whether Rex closed the tab.
   - *From a shell that isn't in Rex* (`ops.rs`, `place`,
     `session_of_tab`; 2026-11-27, the ShiftUp lead's item 45: "a child
     started from a shell that is not in Rex (a cron job, a plain ssh
@@ -63219,21 +63213,23 @@ in it is a fixture, a demo or a painted stand-in):
     (`SessionLineage::started_with`), its view says `restart_pending`
     and the pane says so. Using Token Manager asks first, Cancel the
     default; it is a person's to turn on (an agent may turn it off, on
-    an agent below it, never on itself). The box is the agent's own
-    leave, changeable whether the host's pool serves its harness now or
-    not: the daemon starts it through the pool only when both say so,
-    and the words under the box say what its next start does, as the
-    host's pool stands, the main window telling the window the pool
-    and its programs each time it reads them (`pool_standing`): through
-    the pool; to a pool with no account turned on for it ("…: they
-    fail until it has one"); or with its own sign-in, because no pool
-    runs there, Providers has its program sign in on its own, the pool
-    serves no such program (Antigravity, Pi), or the box is off. They
-    said the pool was used on a host where none ran (the lead's live
-    run, 2026-12-08). Use Token Manager's question says the same of the
-    next start. The audit names who changed
-    what, an agent too. `oa assist --message --model --token-manager` is
-    the same request.
+    an agent below it, never on itself).
+    The daemon routes a start through Token Manager only when the
+    agent and the host both allow it. Advanced shows what the host
+    currently offers and warns when the pool has no enabled account.
+    The audit records who changed the setting. `oa assist --message
+    --model --token-manager` makes the same request.
+
+    A client can still load an account-wide proxy at startup. If
+    Token Manager is off for the agent, Armada warns when Codex can
+    reload Olo’s proxy from its own settings. Claude Code normally
+    accepts an override for the run. If its last `--settings` names
+    a file, Armada leaves the file to Claude and warns that the
+    account’s proxy may apply. The launch still proceeds. Neither
+    case changes the account settings. `StartedWith` records two
+    flags without proxy values. The agent tab and details explain
+    the warning in the display language. `oa` reports it in English
+    and keeps structured output separate.
 - **Change Harness or Model…** is on an agent’s row menu and the Agent
   menu. The sheet asks the host for a preview before the person
   confirms. At Next Start saves the model and effort without stopping

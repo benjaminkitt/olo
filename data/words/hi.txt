@@ -1199,6 +1199,9 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 इस कंप्यूटर पर एजेंट स्क्रीन सेट नहीं हैं
 
+This release has no Agent Screens installer for {}.
+इस रिलीज़ में {} के लिए एजेंट स्क्रीन का इंस्टॉलर नहीं है।
+
 Agent Screens Aren’t Set Up on {}
 {} पर एजेंट स्क्रीन सेट अप नहीं हैं
 
@@ -29655,8 +29658,14 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 {} is busy: it gets this once it’s free.
 {} व्यस्त है: खाली होते ही उसे यह मिलेगा।
 
-{} is connected but plays no sound: {}.
-{} कनेक्ट है लेकिन आवाज़ नहीं आ रही: {}।
+{} is connected, but sound is turned off.
+{} कनेक्ट है, लेकिन आवाज़ बंद है।
+
+{} is connected, but Bluetooth audio is unavailable.
+{} कनेक्ट है, लेकिन Bluetooth ऑडियो उपलब्ध नहीं है।
+
+{} is connected, but audio playback didn’t start.
+{} कनेक्ट है, लेकिन ऑडियो चलना शुरू नहीं हुआ।
 
 {} is cut off (line {}, column {}).
 {} अधूरी है (पंक्ति {}, स्तंभ {})।
@@ -34369,8 +34378,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 एजेंट स्क्रीन को {} पर अपडेट नहीं किया जा सका ({})। फिर से कोशिश करने के लिए Olo Agent Armada में “अपडेट” दबाएँ।
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-{} पर अपडेट के बाद एजेंट स्क्रीन नहीं मिली। Olo Agent Armada में “एजेंट स्क्रीन सेट अप करें” चुनें।
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+{} पर अपडेट के बाद एजेंट स्क्रीन नहीं मिली। Olo Agent Armada में “एजेंट स्क्रीन” टैब देखें।
 
 Agent Screens is newer than {}. Keep the installed release.
 एजेंट स्क्रीन का संस्करण {} से नया है। इंस्टॉल किया गया संस्करण रखें।
@@ -38610,6 +38619,15 @@ Pinned account
 
 Token Manager is off for this agent
 इस एजेंट के लिए Token Manager बंद है
+
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+शुरुआत में इस एजेंट के लिए Token Manager बंद था। इस खाते की प्रॉक्सी सेटिंग के कारण Codex अब भी इसका इस्तेमाल कर सकता है।
+
+Codex follows this account’s proxy settings.
+Codex इस खाते की प्रॉक्सी सेटिंग का पालन करता है।
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+शुरुआत में इस एजेंट के लिए Token Manager बंद था। अगर सेटिंग फ़ाइल इस खाते की प्रॉक्सी सेटिंग नहीं बदलती, तो Claude Code अब भी उस प्रॉक्सी का इस्तेमाल कर सकता है।
 
 Check program settings and API keys
 प्रोग्राम की सेटिंग और API कुंजियाँ जाँचें

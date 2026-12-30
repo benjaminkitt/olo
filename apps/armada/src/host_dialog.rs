@@ -62,10 +62,16 @@ fn dialog_width() -> f32 {
 /// The heading and rule used between groups of fields in Armada dialogs.
 pub(super) fn group_title(label: impl Into<SharedString>) -> Element {
     let title = olo_kit::words::of(label);
-    let width = f32::from(style::text_width(title.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil();
-    div().w_full().flex().flex_row().items_center().gap(px(m::SPACING))
+    let width = f32::from(style::text_width(title.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil() + 1.0;
+    div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(m::SPACING))
         .child(div().w(px(width)).min_w_0().child(StringView::new(title).bold(true).cut(true)))
-        .child(div().flex_1().min_w_0().child(crate::shell::rule())).into_element()
+        .child(div().flex_1().min_w_0().child(crate::shell::rule()))
+        .into_element()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -57,12 +57,24 @@ pub struct Playing {
 }
 
 impl Playing {
+    // A player may have changed while another one was answering.
+    // Keep using the connection and owner that reported the playback.
+    fn status(&self) -> Result<String> {
+        bus::property(&self.connection, &self.owner, PATH, PLAYER, "PlaybackStatus")
+    }
+
     pub fn pause(&self) -> Result<()> {
+        if self.status()? != "Playing" {
+            return Err(zbus::Error::Failure("the player is no longer playing".into()));
+        }
         bus::call(&self.connection, &self.owner, PATH, PLAYER, "Pause", &())
     }
 
     pub fn play(&self) -> Result<()> {
-        bus::call(&self.connection, &self.owner, PATH, PLAYER, "Play", &())
+        if self.status()? == "Paused" {
+            bus::call::<_, ()>(&self.connection, &self.owner, PATH, PLAYER, "Play", &())?;
+        }
+        Ok(())
     }
 }
 
@@ -1387,6 +1399,35 @@ mod tests {
         });
     }
 
+    #[test]
+    fn airpods_leave_manual_playback_changes_alone() {
+        on_a_bus(|stage| {
+            let music = stage.player("music", "Playing");
+            let conn = zbus::blocking::connection::Builder::address(stage.address.as_str()).unwrap().method_timeout(HANG_GUARD).build().unwrap();
+            let current = || playing_on(&conn).unwrap().pop().unwrap();
+
+            // The player can pause on its own while another one's reply
+            // is pending. It must not join the list to resume.
+            let delayed = current();
+            music.plays("Paused");
+            if delayed.pause().is_ok() {
+                delayed.play().unwrap();
+            }
+
+            // After our Pause, a manual Play or Stop supersedes the
+            // pending resume. A player left paused should resume once.
+            for status in ["Playing", "Stopped", "Paused"] {
+                music.plays("Playing");
+                let player = current();
+                player.pause().unwrap();
+                music.plays("Paused");
+                music.plays(status);
+                player.play().unwrap();
+            }
+            assert_eq!(stage.heard.try_iter().collect::<Vec<_>>(), [("music", "Pause"), ("music", "Pause"), ("music", "Pause"), ("music", "Play")]);
+        });
+    }
+
     /// A player's name can change hands while a key waits for the answers.
     /// The key is for the program that has the name now, whether it plays
     /// already or starts and says so. It went to the one that had given the
@@ -1406,8 +1447,10 @@ mod tests {
             let player = active.pop().unwrap();
             player.pause().unwrap();
             assert_eq!(stage.heard.recv_timeout(HANG_GUARD).unwrap(), ("old", "Pause"));
+            original.plays("Paused");
             player.play().unwrap();
             assert_eq!(stage.heard.recv_timeout(HANG_GUARD).unwrap(), ("old", "Play"));
+            original.plays("Playing");
             player.pause().unwrap();
             assert_eq!(stage.heard.recv_timeout(HANG_GUARD).unwrap(), ("old", "Pause"));
 

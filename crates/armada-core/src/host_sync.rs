@@ -773,7 +773,7 @@ impl HostSync {
                     }
                     rebuild_pending(&mut fail_status, &release, engine.screens.stale_installed().as_deref());
                     let (guidance, recovery) = if !fail_status.screens.installed {
-                        ("Choose Set Up Agent Screens in Olo Agent Armada.", SCREENS_MISSING)
+                        ("Check the Agent Screens tab in Olo Agent Armada.", SCREENS_MISSING)
                     } else if newer {
                         ("The host has a newer release. Keep that release.", SCREENS_NEWER)
                     } else {

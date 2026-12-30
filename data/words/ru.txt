@@ -1213,6 +1213,9 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 Экраны агентов не настроены на этом компьютере
 
+This release has no Agent Screens installer for {}.
+В этом выпуске нет установщика экранов агентов для {}.
+
 Agent Screens Aren’t Set Up on {}
 Экраны агентов не настроены на {}
 
@@ -30331,8 +30334,14 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is busy: it gets this once it’s free.
 {} занят: получит это, как только освободится.
 
-{} is connected but plays no sound: {}.
-Подключено {}, но звука нет: {}.
+{} is connected, but sound is turned off.
+Устройство «{}» подключено, но звук выключен.
+
+{} is connected, but Bluetooth audio is unavailable.
+Устройство «{}» подключено, но звук по Bluetooth недоступен.
+
+{} is connected, but audio playback didn’t start.
+Устройство «{}» подключено, но воспроизведение звука не началось.
 
 {} is cut off (line {}, column {}).
 {} обрывается (строка {}, столбец {}).
@@ -35137,8 +35146,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 Не удалось обновить Экраны агентов до {} ({}). Нажмите «Обновить» в Olo Agent Armada, чтобы повторить попытку.
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-После обновления до {} программа «Экраны агентов» не найдена. Выберите «Настроить экраны агентов» в Olo Agent Armada.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+После обновления до {} программа «Экраны агентов» не найдена. Проверьте вкладку «Экраны агентов» в Olo Agent Armada.
 
 Agent Screens is newer than {}. Keep the installed release.
 Версия программы «Экраны агентов» новее {}. Оставьте установленную версию.
@@ -39432,6 +39441,15 @@ Pinned account
 
 Token Manager is off for this agent
 Token Manager выключен для этого агента
+
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+При запуске для этого агента был отключён Token Manager. Из-за настроек прокси этой учётной записи Codex всё же может его использовать.
+
+Codex follows this account’s proxy settings.
+Codex использует настройки прокси этой учётной записи.
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+При запуске для этого агента был отключён Token Manager. Claude Code всё ещё может использовать прокси этой учётной записи, если в файле настроек не указано иное.
 
 Check program settings and API keys
 Проверьте настройки программы и ключи API

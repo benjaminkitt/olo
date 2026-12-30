@@ -148,6 +148,12 @@ fn args_of(raw: &Value) -> Option<Vec<String>> {
     raw.get("args").and_then(Value::as_array).map(|a| a.iter().map(|x| x.as_str().map(str::to_owned).unwrap_or_else(|| x.to_string())).collect())
 }
 
+// Closing the tab can also kill a dev server. It appears in
+// background_shells even though it does not set waiting_on to own_run.
+pub(super) fn no_run_tasks(info: &Value) -> bool {
+    (info["waiting_on"].is_null() || info["waiting_on"] == "someone") && info.get("own_tasks").is_none_or(|n| n.as_u64() == Some(0)) && info["background_shells"].as_array().is_some_and(Vec::is_empty)
+}
+
 fn dialog_up(cls: &ScreenClassification) -> bool {
     cls.approval.is_some() || cls.folder_trust.is_some() || matches!(cls.state, SubagentLiveState::WaitingApproval | SubagentLiveState::WaitingQuestion)
 }
@@ -6228,7 +6234,65 @@ impl Service {
         rows.next().is_none().then(|| row.clone())
     }
 
+    // Only the command that started a one-shot run asks for this kind
+    // of stop. Recheck the original tab, turn, screen and jobs before
+    // closing. A service without this check sees no ordinary stop target.
+    async fn finish_run(self: &Arc<Self>, run: &Value, caller: &Caller) -> Response {
+        let changed = || Response::err("stop", "the original turn could not be verified. The tab is still open.", 1);
+        let (Some(id), Some(turn)) = (run["id"].as_str(), run["answers"].as_u64()) else { return changed() };
+        let same = |e: &NativeSubagent| {
+            e.id == id && e.exited_at.is_none() && e.cli.is_agent() && run["block_id"] == e.block_id && run["window_id"] == e.window_id && run["started_at"] == to_unix_ms(e.started_at)
+        };
+        let Some(entry) = self.resolve(caller, id).ok().filter(&same) else { return changed() };
+        let looked = self.look_ordered(&entry, None).await;
+        if !looked.is_fresh_ordered() {
+            return changed();
+        }
+        let inspected = self.inspect_status(&entry).await;
+        let info = inspected.get(id);
+        let (state, _, _) = super::service::standing(&entry, &looked.cls, info, true, (looked.reports, looked.expects));
+        if self.refresh(&entry.session_id).await.is_err() {
+            return changed();
+        }
+        let Some(current) = self.stop_window(&entry.session_id, &entry.window_id).filter(same) else { return changed() };
+        {
+            let st = self.lock();
+            let Some(live) = st.live.get(id) else { return changed() };
+            let Some(tab) = st.sessions.get(&entry.session_id) else { return changed() };
+            if !tab.fresh
+                || tab.blocks.get(&entry.block_id) != Some(&entry.window_id)
+                || tab.blocks.values().filter(|w| **w == entry.window_id).count() != 1
+                || live.answers != Some(turn)
+                || live.read_seq != looked.seq
+                || live.out_seq != looked.pre_read_out_seq
+            {
+                return changed();
+            }
+        }
+        if matches!(state, SubagentLiveState::WaitingQuestion | SubagentLiveState::WaitingApproval) {
+            let data = json!({"state":state.as_str(), "summary":super::service::summary_of(state, &looked.cls, info), "answers":turn});
+            return Response { data, ..Response::err("stop", "the agent is waiting for an answer", 3) };
+        }
+        let Some(info) = info else { return changed() };
+        let footer_task = entry.cli == AgentCli::Agy && olo_rex_link::agents::state::agy_tasks(&looked.screen) > 0;
+        if footer_task || !no_run_tasks(info) {
+            let waiting = if footer_task { Some("own_run") } else { info["waiting_on"].as_str() };
+            return Response { data: json!({"waiting_on":waiting}), ..Response::err("stop", "a job is still running", 1) };
+        }
+        if info["alive"] != true || !matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done | SubagentLiveState::Error) || looked.expects.is_some() || looked.survey || looked.survey_pending
+        {
+            return changed();
+        }
+        self.stop_entry(current, true, false, false, true, None).await
+    }
+
     async fn stop(self: &Arc<Self>, req: &Request, raw: &Value, caller: &Caller) -> Response {
+        if let Some(run) = raw.get("finish_run") {
+            if !req.args.is_empty() || raw.as_object().is_none_or(|obj| obj.keys().any(|k| !matches!(k.as_str(), "finish_run" | "cwd"))) {
+                return Response::err("stop", "a run cannot include a second target or file operation", 2);
+            }
+            return self.finish_run(run, caller).await;
+        }
         let exact = raw.get("exact_window");
         if exact.is_some() {
             if caller.child.is_some() || req.session.trim().is_empty() || caller.session.as_deref() != Some(req.session.as_str()) {
@@ -6404,6 +6468,10 @@ impl Service {
             None => None,
         };
 
+        self.stop_entry(entry, force, tree, keep_tab, as_json, saved).await
+    }
+
+    async fn stop_entry(self: &Arc<Self>, entry: NativeSubagent, force: bool, tree: bool, keep_tab: bool, as_json: bool, saved: Option<String>) -> Response {
         // Each tab's own program, as it runs now (by its process and
         // when that started: its number given to another later isn't
         // it): what "stopped" must mean when this answers.

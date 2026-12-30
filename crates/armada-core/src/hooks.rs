@@ -151,10 +151,13 @@ const NEVER_AUTO: &[&str] = &["AskUserQuestion", "ExitPlanMode", "EnterPlanMode"
 /// by `--strict-mcp-config` and the start's environment alone (`ENABLE_CLAUDEAI_MCP_SERVERS`),
 /// and its start says so.
 pub fn claude_flags_with_hooks(flags: &[String], hook_cmd: &str, account_mcp: bool) -> (Vec<String>, Option<&'static str>, bool) {
-    claude_flags_for_start(flags, hook_cmd, account_mcp, false)
+    let (flags, why, connectors, _) = claude_flags_for_start(flags, hook_cmd, account_mcp, false);
+    (flags, why, connectors)
 }
 
-pub(super) fn claude_flags_for_start(flags: &[String], hook_cmd: &str, account_mcp: bool, bypass_pool: bool) -> (Vec<String>, Option<&'static str>, bool) {
+/// The last result flags an opt-out that cannot override the saved proxy
+/// because Claude reads a settings file. Leave the file to Claude.
+pub(super) fn claude_flags_for_start(flags: &[String], hook_cmd: &str, account_mcp: bool, bypass_pool: bool) -> (Vec<String>, Option<&'static str>, bool, bool) {
     let ours = claude_hooks(hook_cmd);
     let mut out = flags.to_vec();
     // (None of the account's MCP servers or claude.ai connectors unless a person switched
@@ -188,7 +191,7 @@ pub(super) fn claude_flags_for_start(flags: &[String], hook_cmd: &str, account_m
         }
     }
     if no_hooks.is_some() && !bypass_pool {
-        return (out, no_hooks, !unset);
+        return (out, no_hooks, !unset, false);
     }
     let for_run = |settings: &mut serde_json::Map<String, Value>| {
         if bypass_pool && let Value::Object(env) = settings.entry("env").or_insert_with(|| json!({})) {
@@ -210,16 +213,16 @@ pub(super) fn claude_flags_for_start(flags: &[String], hook_cmd: &str, account_m
             for_run(&mut settings);
             out.push("--settings".into());
             out.push(Value::Object(settings).to_string());
-            (out, no_hooks, no_hooks.is_none() || !unset)
+            (out, no_hooks, no_hooks.is_none() || !unset, false)
         }
         Some((i, joined)) => {
             let given = if joined { Some(&flags[i]["--settings=".len()..]) } else { flags.get(i + 1).map(String::as_str) };
-            let Some(given) = given else { return (out, Some("its --settings has no value"), !unset) };
+            let Some(given) = given else { return (out, Some("its --settings has no value"), !unset, false) };
             if !given.trim_start().starts_with('{') {
-                return (out, Some("its --settings names a file, which the daemon doesn't read"), !unset);
+                return (out, Some("its --settings names a file, which the daemon doesn't read"), !unset, bypass_pool && !given.trim().is_empty());
             }
             let Ok(Value::Object(mut theirs)) = serde_json::from_str::<Value>(given) else {
-                return (out, Some("its --settings isn't JSON that can be read"), !unset);
+                return (out, Some("its --settings isn't JSON that can be read"), !unset, false);
             };
             for_run(&mut theirs);
             // (The hooks added to a copy: where they can't be, its settings go with the
@@ -252,7 +255,7 @@ pub(super) fn claude_flags_for_start(flags: &[String], hook_cmd: &str, account_m
             } else {
                 out[i + 1] = merged;
             }
-            (out, why, no_hooks.is_none() || !unset)
+            (out, why, no_hooks.is_none() || !unset, false)
         }
     }
 }

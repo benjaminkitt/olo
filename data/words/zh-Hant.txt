@@ -1192,6 +1192,9 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 這部電腦尚未設定代理螢幕
 
+This release has no Agent Screens installer for {}.
+此版本沒有適用於 {} 的代理螢幕安裝程式。
+
 Agent Screens Aren’t Set Up on {}
 {} 上未設定代理螢幕
 
@@ -29317,8 +29320,14 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is busy: it gets this once it’s free.
 {} 正忙：空閒後就會收到。
 
-{} is connected but plays no sound: {}.
-{} 已連線但不播放聲音：{}。
+{} is connected, but sound is turned off.
+{} 已連線，但聲音已關閉。
+
+{} is connected, but Bluetooth audio is unavailable.
+{} 已連線，但無法使用藍牙音訊。
+
+{} is connected, but audio playback didn’t start.
+{} 已連線，但未能開始播放音訊。
 
 {} is cut off (line {}, column {}).
 {} 不完整（第 {} 行，第 {} 欄）。
@@ -33985,8 +33994,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 無法將代理螢幕更新至 {}（{}）。請在 Olo Agent Armada 中按「更新」重試。
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-更新至 {} 後找不到代理螢幕。請在 Olo Agent Armada 中選擇「設定代理螢幕」。
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+更新至 {} 後找不到代理螢幕。請查看 Olo Agent Armada 中的「代理螢幕」分頁。
 
 Agent Screens is newer than {}. Keep the installed release.
 代理螢幕的版本比 {} 新。請保留已安裝的版本。
@@ -38199,6 +38208,15 @@ Pinned account
 
 Token Manager is off for this agent
 此代理程式已關閉 Token Manager
+
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+啟動時未為此代理程式啟用 Token Manager。由於此帳號的代理伺服器設定，Codex 仍可能使用 Token Manager。
+
+Codex follows this account’s proxy settings.
+Codex 會沿用此帳號的代理伺服器設定。
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+啟動時未為此代理程式啟用 Token Manager。如果設定檔未另行指定，Claude Code 仍可能使用此帳號的代理伺服器。
 
 Check program settings and API keys
 檢查程式設定與 API 金鑰

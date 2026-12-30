@@ -6,6 +6,94 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Agent Screens setup in a narrow window
+
+*11:25*
+
+The Italian explanation also fits at 2× in a 346 × 230 point window. The host supplies the processor name.
+
+![Agent Screens setup in a narrow window](2026-12-30/112504-agent-screens-setup-in-a-narrow-window.png)
+
+### Armada checks for an Agent Screens installer
+
+*11:25*
+
+The test host reports aarch64. This release has no installer for that processor, so Armada explains why it can’t start setup.
+
+![Armada checks for an Agent Screens installer](2026-12-30/112504-armada-checks-for-an-agent-screens-installer.png)
+
+### The full Next start heading at 1.25×
+
+*11:20*
+
+One point of extra room keeps the last letters visible when the heading falls between device pixels.
+
+![The full Next start heading at 1.25×](2026-12-30/112022-the-full-next-start-heading-at-1-25.png)
+
+### The Advanced heading at 1.25× before the fix
+
+*11:20*
+
+The title ends at “Next sta…” despite the space to its right.
+
+![The Advanced heading at 1.25× before the fix](2026-12-30/112022-the-advanced-heading-at-1-25-before-the-fix.png)
+
+### Claude Code can use a settings file
+
+*11:20*
+
+Advanced explains the account setting when the last settings argument names a file. Armada leaves the file and the account settings intact.
+
+![Claude Code can use a settings file](2026-12-30/112022-claude-code-can-use-a-settings-file.png)
+
+### Codex can still use the account’s proxy
+
+*11:20*
+
+The agent tab flags Token Manager. Startup settings explain why a saved proxy can still apply after the agent starts.
+
+![Codex can still use the account’s proxy](2026-12-30/112021-codex-can-still-use-the-account-s-proxy.png)
+
+### Sound can try a playback profile
+
+*11:09*
+
+When the card offers a playback profile, Sound offers to switch to it. The test speaker and AirPods are simulated.
+
+![Sound can try a playback profile](2026-12-30/110954-sound-can-try-a-playback-profile.png)
+
+### Sound explains the missing output
+
+*11:09*
+
+With the same microphone and no playback card, Sound explains in German that Bluetooth audio is unavailable.
+
+![Sound explains the missing output](2026-12-30/110953-sound-explains-the-missing-output.png)
+
+### Sound before the fix
+
+*11:09*
+
+The sound server lists an AirPods microphone and no playback card. Sound gives no reason for the missing output.
+
+![Sound before the fix](2026-12-30/110953-sound-before-the-fix.png)
+
+### Eight cores in the same space
+
+*10:49*
+
+Deskbar gives every core a pixel before adding gaps. Its sample card shows a full minute of readings.
+
+![Eight cores in the same space](2026-12-30/104949-eight-cores-in-the-same-space.png)
+
+### Three missing CPU bars
+
+*10:49*
+
+At 1×, a 12-pixel well dropped three of the eight readings. The sample card waited for a process list that the demo never requests.
+
+![Three missing CPU bars](2026-12-30/104949-three-missing-cpu-bars.png)
+
 ### Terminal's Coding Agents page
 
 *10:40*

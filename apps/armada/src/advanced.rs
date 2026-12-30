@@ -887,12 +887,20 @@ impl AdvancedWindow {
         // when both say so. Greyed, a person couldn't take the leave back before lending
         // that harness's accounts; the words say what its next start does, and why. They
         // said the pool was used on a host where none ran: the lead's live run, 2026-12-08.)
-        let pool_said = if self.agent.allow_token_pool { self.pool_message(false) } else { olo_kit::tr!("{} starts with its own sign-in.", handle) };
+        let pool_said = if self.agent.allow_token_pool {
+            self.pool_message(false)
+        } else if self.agent.cli == CliKind::Claude && self.agent.lineage.started_with.as_ref().is_some_and(|with| with.claude_pool_file) {
+            olo_kit::words::tr(olo_armada_proto::CLAUDE_POOL_WARNING).to_owned()
+        } else if self.agent.cli == CliKind::Codex && self.agent.account_hold.is_none() {
+            olo_kit::tr!("Codex follows this account’s proxy settings.").to_owned()
+        } else {
+            olo_kit::tr!("{} starts with its own sign-in.", handle)
+        };
         pane = pane.child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(px(m::TIGHT))
                 .w_full()
                 .child(CheckBox::new(olo_kit::tr!("Use Token Manager"), self.agent.allow_token_pool).height(m::CONTROL_HEIGHT).enabled(can).on_toggle(cx.msg_with(|on: &bool| AdvancedMsg::Pool(*on))))
                 .child(div().pl(px(m::MARK_SIZE + m::MARK_GAP)).child(StringView::new(pool_said).size(style::SMALL_SIZE).dim(true).wrap(true))),

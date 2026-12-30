@@ -955,6 +955,12 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
                 eprintln!("error ({}): {}", reply.error_code.as_deref().unwrap_or("error"), reply.error.as_deref().unwrap_or("unknown error"));
                 return 1;
             }
+            if matches!(env.request, Request::AgentStart { .. } | Request::AgentUpsert { start_now: true, .. })
+                && let Some(ResponseData::Agent(agent)) = &reply.data
+                && let Some(warning) = agent.lineage.started_with.as_ref().and_then(|with| with.pool_warning())
+            {
+                eprintln!("warning: {warning}");
+            }
             if matches!(env.request, Request::AgentAckDrain { .. })
                 && let Some(ResponseData::Agent(agent)) = &reply.data
                 && !matches!(agent.state, AgentState::Paused { .. } | AgentState::Draining { .. })
@@ -1221,6 +1227,9 @@ fn show_agent(reply: RpcReply, target: ShowTarget<'_>, json_out: bool) -> i32 {
     // bring that runs as the account, always (ARMADA-HOST-21); Codex's hooks, and whose
     // review decides its commands.)
     if let Some(with) = &a.lineage.started_with {
+        if let Some(warning) = with.pool_warning() {
+            println!("  warning: {warning}");
+        }
         if a.cli == CliKind::Codex {
             if with.codex_update_check_disabled {
                 println!("  updates: passed -c check_for_update_on_startup=false to skip Codex’s update check");

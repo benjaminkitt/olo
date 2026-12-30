@@ -576,6 +576,29 @@ pub(crate) fn claude_pool_proxy(cwd: &Held, home: &Path, manifest: &olo_armada_p
         && env["NODE_EXTRA_CA_CERTS"].as_str().is_some_and(|name| name.ends_with("/olo/pool-ca.pem"))
 }
 
+/// Codex reads its own .env after Armada has prepared the PTY. Match the
+/// same unambiguous pair as Token Manager's repair for a paused Codex client.
+/// The launch record needs only the result, never values from the file.
+pub(crate) fn codex_pool_proxy(cwd: &Held, codex_home: &Path) -> bool {
+    let Ok(folder) = cwd.at(By::Run, codex_home) else { return false };
+    let Ok(Some(bytes)) = read_at(&folder.there, ".env") else { return false };
+    let Ok(text) = std::str::from_utf8(&bytes) else { return false };
+    let single = |name: &str| {
+        let mut entries = text.lines().filter_map(|line| {
+            let line = line.trim();
+            let (key, value) = line.strip_prefix("export ").unwrap_or(line).split_once('=')?;
+            (key.trim() == name).then(|| value.trim())
+        });
+        let value = entries.next()?;
+        if entries.next().is_some() {
+            return None;
+        }
+        Some(value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\''))).unwrap_or(value))
+    };
+    single("HTTPS_PROXY").and_then(|url| url.strip_prefix("http://127.0.0.1:")).is_some_and(|port| port.parse::<u16>().is_ok_and(|n| n != 0))
+        && single("SSL_CERT_FILE").is_some_and(|path| path.ends_with("/olo/pool-ca-bundle.pem"))
+}
+
 /// What `r`'s folder's settings (and Codex's, the account's) bring.
 pub fn read(r: &Reading<'_>) -> FolderBrings {
     let mut reader = Reader::default();

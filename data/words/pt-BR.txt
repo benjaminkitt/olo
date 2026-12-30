@@ -1199,6 +1199,9 @@ Telas de agente
 Agent Screens Aren’t Set Up on This Computer
 As telas de agente não estão configuradas neste computador
 
+This release has no Agent Screens installer for {}.
+Esta versão não inclui um instalador de telas de agente para {}.
+
 Agent Screens Aren’t Set Up on {}
 As telas de agente não estão configuradas em {}
 
@@ -29655,8 +29658,14 @@ Instalando {} ({}, {}%). O Olo passa a usá-lo ao terminar. Suas janelas continu
 {} is busy: it gets this once it’s free.
 {} está ocupado: recebe isto assim que estiver livre.
 
-{} is connected but plays no sound: {}.
-{} está conectado, mas não reproduz som: {}.
+{} is connected, but sound is turned off.
+{} está conectado, mas o som está desativado.
+
+{} is connected, but Bluetooth audio is unavailable.
+{} está conectado, mas o áudio Bluetooth não está disponível.
+
+{} is connected, but audio playback didn’t start.
+{} está conectado, mas a reprodução de áudio não começou.
 
 {} is cut off (line {}, column {}).
 {} está cortado (linha {}, coluna {}).
@@ -34369,8 +34378,8 @@ As Telas de agente serão atualizadas para {} quando as telas em execução para
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 Não foi possível atualizar as Telas de agente para {} ({}). Pressione “Atualizar” no Olo Agent Armada para tentar de novo.
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-Após a atualização para {}, o programa Telas de agente não foi encontrado. Escolha “Configurar telas de agentes” no Olo Agent Armada.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+As telas de agente não foram encontradas após a atualização para {}. Confira a aba “Telas de agente” no Olo Agent Armada.
 
 Agent Screens is newer than {}. Keep the installed release.
 A versão de Telas de agente é mais recente que {}. Mantenha a versão instalada.
@@ -38610,6 +38619,15 @@ Conta fixada
 
 Token Manager is off for this agent
 O Token Manager está desligado para este agente
+
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+Na inicialização, o Token Manager estava desativado para este agente. O Codex ainda pode usá-lo devido às configurações de proxy desta conta.
+
+Codex follows this account’s proxy settings.
+O Codex usa as configurações de proxy desta conta.
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+Na inicialização, o Token Manager estava desativado para este agente. O Claude Code ainda pode usar o proxy desta conta se o arquivo de configuração não alterar esse ajuste.
 
 Check program settings and API keys
 Verificar as configurações do programa e as chaves de API
