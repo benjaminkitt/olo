@@ -1784,8 +1784,11 @@ where it kept the programs. A successful development build records
 `jato-dev` or `debug` in `.olo-dev-profile` under the target directory.
 For ordinary `-p` selections from the workspace root, the script asks
 recent Jato versions to export the executables. This shares cached
-compiler results with dev tests. Examples, shared libraries, custom
-targets and older Jato versions still use Cargo's artifact list.
+compiler results with dev tests. To keep a named example with the
+desktop, use `tools/dev/dev-build -p olo-kit -p app_server -p olo-bus
+--bins --example list`. Run the example from `examples/list` under
+the reported directory. Shared libraries, custom targets, ambiguous
+names and older Jato versions still use Cargo's artifact list.
 
 [tsession](../tools/dev/tsession) and `tools/dev/ui-lint --dev` use
 `TSESSION_TARGET`, then `CARGO_TARGET_DIR`, then the checkout's `target`.
@@ -52230,15 +52233,14 @@ agents through the night, could not move to it.
   for a moment, the old list of processes beside the new file. A live
   test met it two times in five under the suite's own load, and
   a watcher using `waiting_on` to distinguish a finished turn from a wait
-  took a working agent for a finished one at that moment. (`olo agent
-  run` itself ends at the turn's end whatever still runs under the
-  agent, and closes its tab: TODO.) Found by a second investigator, on six failures
-  of six with the times of each step. Now the conversation file is
-  read first and the agent's process tree after it, and the tree is
-  the agent's own alone (`procs::subtree_procs`:
-  `/proc/PID/task/*/children` from its shell down, the whole table
-  only where a kernel hasn't that file); `status` reads the screen
-  before either. One reading of one agent, release build: 122 ms and
+  took a working agent for a finished one at that moment. Six timed
+  failures showed the same sequence. Rex now reads the screen, then
+  the conversation file, then the agent's own process tree. It uses
+  `/proc/PID/task/*/children` where available. If an explicit status
+  check finds a resting agent with no task, it checks the parent IDs
+  in `/proc/PID/stat` before reporting `waiting_on: someone`.
+  `olo agent run` returns the reply and leaves the tab open while a
+  background job runs. One reading of one agent, release build: 122 ms and
   43.9 million instructions before, 1.2 ms and 0.95 million after
   (thirty agents: 134 ms and 3.9 ms).
   `a_background_shell_spawned_before_transcript_end_is_never_missed`
@@ -52313,14 +52315,15 @@ agents through the night, could not move to it.
     with a prompt that loads, is asked the folder's trust and stands at
     its empty prompt is told at rest by none of them, and its turn's
     end answers the start (with the rule as it was, the test fails on
-    the first). The suite is behind a feature: `jato dev test -p
-    olo-rex-link --features agents --test agents`, whole, after any
-    change to the service (without the feature it isn't built, and an
-    assertion in it stood stale for a commit). `agents_live.rs`
-    (Claude Code and Antigravity themselves, a model that takes four
-    seconds): started with a prompt, and a conversation taken up again
-    with one, the first rest told is the prompt's own turn's end and
-    answers the start; after a send, the send.
+    the first). For a private Rex server and the test stand-ins, run
+    `jato dev test -p olo-rex-link --features agents --test agents -- --ignored`.
+    The changed-package and release checks read `required-features`
+    from the selected manifests. `tools/dev/test-changed` runs
+    the affected live tests separately. A missing client counts as
+    “not tried”. The installed clients in `agents_live.rs` use a
+    private service that takes four seconds to answer. A new or
+    resumed conversation reports its first rest when the initial
+    turn ends. Later replies finish the corresponding send.
 - *Auto mode is a child's default* (`spec.rs`, `StartSpec::auto_for`;
   Ben, 2026-11-27: "enable auto mode by default for the olo rex agents
   but provide a way for the parent/launching agent to disable it if

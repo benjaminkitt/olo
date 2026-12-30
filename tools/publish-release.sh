@@ -608,7 +608,7 @@ say "HEAD $SHA, $on, checked out in $ROOT"
 # machine and its suite's runner. For a release they are the commit's own,
 # so that what is published was made as the commit says; a dry run may try
 # them as they are here, against an older commit, and says so.)
-TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade tools/browser/gpu-check tools/dev/release-artifacts)
+TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/dev-build tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade tools/browser/gpu-check tools/dev/release-artifacts)
 # (Untracked ones too: a tool here that the commit lacks isn't the commit's.)
 changed=$( { git -C "$REPO" diff --name-only "$SHA" -- "${TOOLS[@]}" && git -C "$REPO" ls-files --others --exclude-standard -- "${TOOLS[@]}"; } 2>> "$LOG" | tr '\n' ' ') \
     || fail "the release's tools here couldn't be compared with the commit's (see $LOG)"
@@ -637,7 +637,7 @@ if [ "$image_same" = 0 ]; then
     [ "$DRY" = 1 ] || fail "the image's inputs here (tools/release-image, tools/image-pins) aren't the commit's (see $LOG): commit them first, or try them with --dry-run"
     say "dry run: the image is built from tools/release-image and tools/image-pins as they are here, not as the commit has them"
 fi
-cp "$REPO/tools/dev/test-budget" "$WORK/test-budget"
+cp "$REPO/tools/dev/test-budget" "$REPO/tools/dev/dev-build" "$WORK/"
 cp "$REPO/tools/dev/release-artifacts" "$IMAGE_DIR/release-artifacts" || fail "couldn't copy the artifact checker"
 # Choose VERSION and TAG before building so release binaries carry the exact
 # release tag (`OLO_RELEASE_TAG`) and archive version (`OLO_RELEASE_VERSION`)

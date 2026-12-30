@@ -10401,6 +10401,12 @@ commands, use `jato dev build --export-executables DIR -p PKG` (without
 `--message-format`) or `tools/dev/dev-build`, or follow the
 [cache guidance](HACKING.md#keeping-dev-builds-warm).
 
+In a mixed build with a Kit example, use `--bins --example list` to
+keep the desktop programs and the example in one export. With Jato
+0.23.3 a switch to `--message-format=json` caused unrelated compiler
+cache misses. The named example now stays in the shared build and
+`dev-build` puts it under `examples/` in the reported directory.
+
 In a mixed build with `-p olo-airplay`, check the first line from
 `tools/dev/dev-build`. AirPlay requires `show`, which its default
 features already enable. Treating that binary as optional used to

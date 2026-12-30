@@ -143,7 +143,7 @@ impl Rig {
 
     fn start_with_env(tag: &str, extra_env: &[(&str, &str)]) -> Option<Self> {
         if !Path::new(REX).is_file() {
-            eprintln!("skipped: {REX} isn't installed");
+            eprintln!("not tried: {REX} isn't installed");
             return None;
         }
         let (scratch, dir) = scratch::new(tag);
@@ -6893,7 +6893,7 @@ fn round3_9_10_legacy_revocation_and_rpc_close_failures() {
 fn round3_11_send_wait_against_held_older_service() {
     let old_helper = Path::new("/var/tmp/olo-hs/takeover/olo-rex-link-before");
     if !old_helper.is_file() {
-        eprintln!("skipped: {} not present", old_helper.display());
+        eprintln!("not tried: {} not present", old_helper.display());
         return;
     }
     let Some(rig) = Rig::start("r3-held-wait") else { return };

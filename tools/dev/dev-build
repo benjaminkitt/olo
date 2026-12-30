@@ -3,14 +3,16 @@
 
     tools/dev/dev-build -p app_server -p olo-bus -p olo-deskcalc
 
-For ordinary package builds, Jato exports the programs to keep compiler
-results reusable between tests and builds. Other builds use Cargo's JSON
-output. Keep programs in target/jato-dev or, with Cargo, target/debug.
+Jato exports the selected packages' programs and named examples together
+to reuse compiler results between tests and builds. When the target list
+is ambiguous, read Cargo's JSON output. Keep programs in target/jato-dev
+or, with Cargo, target/debug.
 CARGO_TARGET_DIR moves both.
 """
 import argparse
 import json
 import os
+from functools import cache
 from pathlib import Path
 import re
 import runpy
@@ -21,7 +23,42 @@ import tempfile
 import tomllib
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+@cache
+def manifest(folder: Path) -> dict:
+    path = folder / "Cargo.toml"
+    return tomllib.loads(path.read_text()) if path.is_file() else {}
+
+
+@cache
+def members(root: Path) -> set[Path]:
+    workspace = manifest(root).get("workspace", {})
+    def expand(key):
+        return {path for pattern in workspace.get(key, []) if pattern != "." for path in root.glob(pattern) if path.is_dir()}
+    excluded = expand("exclude")
+    return {path for path in expand("members") if not any(path.is_relative_to(skip) for skip in excluded)}
+
+
+def test_features(root, packages=None, *, helpers=None):
+    """Enable required targets only in the packages Cargo will test or build."""
+    required = set()
+    for folder in members(root) | {root}:
+        cargo = manifest(folder)
+        name = cargo.get("package", {}).get("name")
+        if not name or (packages is not None and name not in packages):
+            continue
+        # Cargo compiles examples by default and can build a binary as
+        # an integration test's helper even when its own tests are off.
+        for kind in ("bin", "test", "example", "bench"):
+            for target in cargo.get(kind, []):
+                if helpers is not None and (kind != "bin" or (name, target.get("name")) not in helpers):
+                    continue
+                if kind in ("test", "bench") and not target.get("test", kind == "test"):
+                    continue
+                required.update(f"{name}/{feature}" for feature in target.get("required-features", []))
+    return ["--features", ",".join(sorted(required))] if required else []
 
 
 def command(args, cwd=ROOT):
@@ -111,6 +148,8 @@ def export_names(args):
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
     parser.add_argument("-p", "--package", action="append")
     parser.add_argument("-j", "--jobs")
+    parser.add_argument("--bins", action="store_true")
+    parser.add_argument("--example", action="append")
     parser.add_argument("-q", "--quiet", action="store_true")
     for flag in ("--locked", "--offline", "--frozen"):
         parser.add_argument(flag, action="store_true")
@@ -121,28 +160,52 @@ def export_names(args):
     if other or not options.package:
         return None
     selected = set(options.package)
-    found, required = set(), set()
-    for data, _, names in workspace_binaries(selected):
+    found, programs, examples = set(), set(), set()
+    requested = set(options.example or ())
+    if any(not re.fullmatch(r"[\w-]+", name) for name in requested):
+        return None
+    for data, folder, names in workspace_binaries(selected):
         package = data["package"]["name"]
-        # The accepted flags keep Cargo's defaults. AirPlay requires
-        # "show", which is on by default. A conditional binary outside
-        # those defaults still needs Cargo's full artifact list.
-        defaults = set(data.get("features", {}).get("default", []))
-        if (not names or data.get("lib", {}).get("crate-type")
-                or any(set(b.get("required-features", [])) - defaults for b in data.get("bin", []))
-                or package in found or required.intersection(names)):
+        if package in found:
             return None
         found.add(package)
-        required.update(names)
-    return required if found == selected else None
+        defaults = set(data.get("features", {}).get("default", []))
+        if options.bins or not requested:
+            # Keep Cargo's full artifact list for libraries with other
+            # outputs and for binaries with conditional selection.
+            if ((not names and not requested) or data.get("lib", {}).get("crate-type")
+                    or any(set(b.get("required-features", [])) - defaults for b in data.get("bin", []))
+                    or programs.intersection(names)):
+                return None
+            programs.update(names)
+        if requested:
+            declared = {e["name"]: e for e in data.get("example", [])}
+            for name in requested:
+                if name in declared:
+                    target = declared[name]
+                    if (target.get("crate-type") or set(target.get("required-features", [])) - defaults):
+                        return None
+                else:
+                    source = ROOT / folder / "examples" / name
+                    if not (data["package"].get("autoexamples", True)
+                            and (source.with_suffix(".rs").is_file() or (source / "main.rs").is_file())):
+                        continue
+                if name in examples:
+                    return None
+                examples.add(name)
+    if found != selected or examples != requested or programs.intersection(examples):
+        return None
+    return programs, examples
 
 
 def export_programs(args, target):
     if Path.cwd() != ROOT or os.environ.get("CARGO_BUILD_TARGET"):
         return None
     cmd = command(["build", *args])
-    if cmd[0] != "jato" or not (required := export_names(args)):
+    if cmd[0] != "jato" or not (selection := export_names(args)):
         return None
+    binaries, examples = selection
+    required = binaries | examples
     exports = runpy.run_path(ROOT / "tools/dev/dev-artifacts")
     if not exports["supports_export"]():
         return None
@@ -155,8 +218,11 @@ def export_programs(args, target):
         print("+", *cmd, "--export-executables", destination, file=sys.stderr, flush=True)
         programs = exports["export_executables"](cmd, destination, required, cwd=ROOT)
         output.mkdir(exist_ok=True)
+        if examples:
+            (output / "examples").mkdir(exist_ok=True)
         for name, path in programs.items():
-            path.replace(output / name)
+            folder = output / "examples" if name in examples else output
+            path.replace(folder / name)
     return output
 
 
