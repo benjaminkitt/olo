@@ -299,6 +299,16 @@ pub struct Conflict {
 pub struct Stopped {
     pub code: String,
     pub words: String,
+    /// A failed Trash removal. Older hosts send only the complete English message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removal: Option<RemovalError>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovalError {
+    /// The same display name as in the message. It is never used as a path.
+    pub name: String,
+    pub errno: i32,
 }
 
 /// One item a Find found: its path from home, the item as a listing has it, and for a

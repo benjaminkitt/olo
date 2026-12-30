@@ -42367,6 +42367,27 @@ Ihre ~/.ssh/config legt den SSH-Schlüsselaustausch ohne Post-Quanten-Verfahren 
 “{}” couldn’t be put back: {}.
 „{}“ konnte nicht zurückgelegt werden: {}.
 
+Input/output error
+Ein-/Ausgabefehler
+
+Device or resource busy
+Gerät oder Ressource belegt
+
+Read-only file system
+Dateisystem ist schreibgeschützt
+
+No space left on device
+Kein Speicherplatz mehr auf dem Gerät
+
+The folder isn’t empty
+Der Ordner ist nicht leer
+
+No such file or folder
+Datei oder Ordner nicht gefunden
+
+Operation not permitted
+Vorgang nicht erlaubt
+
 “{}” couldn’t be removed: {}.
 „{}“ konnte nicht entfernt werden: {}.
 

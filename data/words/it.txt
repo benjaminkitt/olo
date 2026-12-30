@@ -42367,6 +42367,27 @@ Impossibile spostare “{}”: {}.
 “{}” couldn’t be put back: {}.
 Impossibile rimettere a posto “{}”: {}.
 
+Input/output error
+Errore di ingresso/uscita
+
+Device or resource busy
+Dispositivo o risorsa in uso
+
+Read-only file system
+File system di sola lettura
+
+No space left on device
+Spazio esaurito sul dispositivo
+
+The folder isn’t empty
+La cartella non è vuota
+
+No such file or folder
+File o cartella inesistente
+
+Operation not permitted
+Operazione non consentita
+
 “{}” couldn’t be removed: {}.
 Impossibile rimuovere “{}”: {}.
 

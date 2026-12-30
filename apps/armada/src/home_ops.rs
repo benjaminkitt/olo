@@ -827,7 +827,38 @@ fn left_where_it_was(skipped: &[String], left: Option<&str>) -> Option<String> {
 
 /// Why a change ended partway, in words, where that wasn't the person's Stop.
 fn refusal(stopped: Option<Stopped>) -> Option<String> {
-    stopped.filter(|why| why.code != "stopped").map(|why| olo_kit_base::words::of_said(&why.words))
+    let why = stopped.filter(|why| why.code != "stopped")?;
+    const REMOVAL: &str = "” couldn’t be removed: ";
+    if matches!(why.code.as_str(), "failed" | "busy") && olo_kit_base::words::current().code != "en" {
+        let Some(error) = &why.removal else {
+            // Older hosts supply only text. A second separator could be part
+            // of the file name or the diagnostic, so keep the whole message.
+            if why.words.starts_with('“') && why.words.match_indices(REMOVAL).nth(1).is_some() {
+                return Some(why.words);
+            }
+            return Some(olo_kit_base::words::of_said(&why.words));
+        };
+        let reason = match error.errno {
+            libc::EACCES => olo_kit::words::tr("you don’t have permission"),
+            libc::EPERM => olo_kit::words::tr("Operation not permitted"),
+            libc::EIO => olo_kit::words::tr("Input/output error"),
+            libc::EBUSY => olo_kit::words::tr("Device or resource busy"),
+            libc::EROFS => olo_kit::words::tr("Read-only file system"),
+            libc::ENOSPC => olo_kit::words::tr("No space left on device"),
+            libc::ENOTEMPTY => olo_kit::words::tr("The folder isn’t empty"),
+            libc::ENOENT => olo_kit::words::tr("No such file or folder"),
+            _ => {
+                // Accept a host diagnostic only after the complete, known name.
+                let prefix = format!("“{}{REMOVAL}", error.name);
+                let Some(detail) = why.words.strip_prefix(prefix.as_str()).and_then(|s| s.strip_suffix('.')) else {
+                    return Some(why.words);
+                };
+                return Some(olo_kit::tr!("“{}” couldn’t be removed: {}.", error.name, detail));
+            }
+        };
+        return Some(olo_kit::tr!("“{}” couldn’t be removed: {}.", error.name, olo_kit::tr!("{} ({})", reason, error.errno)));
+    }
+    Some(olo_kit_base::words::of_said(&why.words))
 }
 
 /// What a change of one ask did, as Undo keeps it.

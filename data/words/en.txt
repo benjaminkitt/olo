@@ -13980,6 +13980,13 @@ Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
 “{}” couldn’t be moved to the Trash: {}.
 “{}” couldn’t be moved: {}.
 “{}” couldn’t be put back: {}.
+Input/output error
+Device or resource busy
+Read-only file system
+No space left on device
+The folder isn’t empty
+No such file or folder
+Operation not permitted
 “{}” couldn’t be removed: {}.
 “{}” couldn’t be renamed: {}.
 “{}” holds another disk’s folder, so it isn’t removed from here.

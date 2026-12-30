@@ -42367,6 +42367,27 @@ Votre ~/.ssh/config fixe l’échange de clés SSH sans algorithme post-quantiqu
 “{}” couldn’t be put back: {}.
 « {} » n’a pas pu être remis en place : {}.
 
+Input/output error
+Erreur d’entrée/sortie
+
+Device or resource busy
+Périphérique ou ressource en cours d’utilisation
+
+Read-only file system
+Système de fichiers en lecture seule
+
+No space left on device
+Plus d’espace disponible sur le périphérique
+
+The folder isn’t empty
+Le dossier n’est pas vide
+
+No such file or folder
+Fichier ou dossier introuvable
+
+Operation not permitted
+Opération non autorisée
+
 “{}” couldn’t be removed: {}.
 « {} » n’a pas pu être supprimé : {}.
 

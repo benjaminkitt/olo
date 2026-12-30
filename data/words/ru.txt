@@ -43207,6 +43207,27 @@ Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
 “{}” couldn’t be put back: {}.
 Не удалось вернуть «{}» на место: {}.
 
+Input/output error
+Ошибка ввода-вывода
+
+Device or resource busy
+Устройство или ресурс занят
+
+Read-only file system
+Файловая система доступна только для чтения
+
+No space left on device
+На устройстве нет свободного места
+
+The folder isn’t empty
+Папка не пуста
+
+No such file or folder
+Нет такого файла или папки
+
+Operation not permitted
+Операция не разрешена
+
 “{}” couldn’t be removed: {}.
 Не удалось удалить «{}»: {}.
 

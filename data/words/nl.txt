@@ -42367,6 +42367,27 @@ Uw ~/.ssh/config legt de SSH-sleuteluitwisseling vast zonder post-kwantumalgorit
 “{}” couldn’t be put back: {}.
 ‘{}’ kon niet worden teruggezet: {}.
 
+Input/output error
+Invoer-/uitvoerfout
+
+Device or resource busy
+Apparaat of bron in gebruik
+
+Read-only file system
+Bestandssysteem is alleen-lezen
+
+No space left on device
+Geen ruimte meer op het apparaat
+
+The folder isn’t empty
+De map is niet leeg
+
+No such file or folder
+Bestand of map niet gevonden
+
+Operation not permitted
+Bewerking niet toegestaan
+
 “{}” couldn’t be removed: {}.
 ‘{}’ kon niet worden verwijderd: {}.
 

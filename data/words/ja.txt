@@ -41947,6 +41947,27 @@ Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
 “{}” couldn’t be put back: {}.
 「{}」を元に戻せませんでした：{}。
 
+Input/output error
+入出力エラー
+
+Device or resource busy
+デバイスまたはリソースが使用中です
+
+Read-only file system
+読み取り専用のファイルシステムです
+
+No space left on device
+デバイスに空き容量がありません
+
+The folder isn’t empty
+フォルダーが空ではありません
+
+No such file or folder
+ファイルまたはフォルダーが見つかりません
+
+Operation not permitted
+操作が許可されていません
+
 “{}” couldn’t be removed: {}.
 「{}」を削除できませんでした：{}。
 

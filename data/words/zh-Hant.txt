@@ -41947,6 +41947,27 @@ Your ~/.ssh/config overrides SSH key exchange without post-quantum algorithms
 “{}” couldn’t be put back: {}.
 無法放回「{}」：{}。
 
+Input/output error
+輸入/輸出錯誤
+
+Device or resource busy
+裝置或資源使用中
+
+Read-only file system
+檔案系統為唯讀
+
+No space left on device
+裝置上沒有可用空間
+
+The folder isn’t empty
+資料夾不是空的
+
+No such file or folder
+找不到該檔案或資料夾
+
+Operation not permitted
+不允許此操作
+
 “{}” couldn’t be removed: {}.
 無法移除「{}」：{}。
 
