@@ -3318,7 +3318,7 @@ impl View for Doc {
                         e.clone(),
                         style::PLAIN_SIZE,
                         style::ui_font(FontWeight::NORMAL),
-                        style::disabled_text(&p),
+                        style::failure_ink(&p, p.panel_background),
                         b.size.width - px(2.0 * m::WINDOW_INSET),
                     );
                     agent::record(g, agent::Node::label(e.clone(), at));
