@@ -2745,6 +2745,282 @@ mod tests {
         }
     }
 
+    // A settled watcher reading goes to Terminal. The link records input
+    // locally and there is no PTY, foreground process or real agent.
+    mod terminal_stop_lifecycle {
+        use super::*;
+        use crate::agent::{self, Agent};
+
+        const QUESTION: &str = "Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n";
+        const PARTIAL: &str = "Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n";
+        const REST: &str = "Claude Code\r\n● Done.\r\n──────────────────────────────\r\n❯ \r\n──────────────────────────────\r\n  ? for shortcuts\r\n";
+        const ID: WindowId = WindowId(100);
+        const SHELL: u64 = 7;
+
+        struct Prompt {
+            terminal: Terminal,
+            sent: crate::client::TestInput,
+            feed: crate::io::Feeder,
+        }
+
+        impl Prompt {
+            fn new(stopped: Option<u64>) -> Self {
+                let (link, sent) = Link::test_recording();
+                let size = Size { cols: 90, rows: 10 };
+                let session = Session::start(olo_kit_base::Proxy::new(|_| {}), &link, size, (8, 16), Scheme::light(), Start::Attach { id: SHELL, pid: None, cwd: None });
+                let mut terminal = terminal_for_undo(link);
+                terminal.windows.insert(ID, Win::Term(Box::new(TermWin::new(vec![Tab::new(session)], 0, None, Vec::new()))));
+                terminal.set_auto_approve_from(&mut Cx, SHELL, true, stopped);
+                Self { terminal, sent, feed: crate::io::Feeder::default() }
+            }
+
+            fn tab(&self) -> &Tab {
+                let Some(Win::Term(win)) = self.terminal.windows.get(&ID) else { unreachable!() };
+                &win.tabs[0]
+            }
+
+            fn counting(&self) -> bool {
+                // Terminal names the pending question to screen readers during the countdown.
+                self.tab().status("").is_some_and(|name| name.contains("Do you want to proceed?"))
+            }
+
+            fn read(&mut self, rows: &str) {
+                let Some(Win::Term(win)) = self.terminal.windows.get_mut(&ID) else { unreachable!() };
+                let tab = &mut win.tabs[0];
+                let mut term = tab.session.term.lock();
+                self.feed.feed(&mut term, &tab.session.shared, format!("\x1b[2J\x1b[H{rows}").as_bytes(), &mut Vec::new());
+                let (screen, state) = agent::activity(Agent::Claude, &term);
+                drop(term);
+                tab.agent = Some((Agent::Claude, state));
+                let ask = agent::Approval::read(Agent::Claude, &screen, state);
+                assert_eq!(matches!(ask, agent::Approval::Question(_)), rows == QUESTION);
+                assert_eq!(olo_agent_screen::at_prompt(Agent::Claude, &screen), rows == REST);
+                self.terminal.auto_approve_asking(&mut Cx, agent::Asking(SHELL, ask));
+                assert!(self.sent.drain().is_empty(), "a reading sent input");
+            }
+
+            fn stop(&mut self) {
+                self.read(QUESTION);
+                assert!(self.counting());
+                self.terminal.auto_approve_stop(&mut Cx, SHELL);
+                assert!(!self.counting());
+            }
+        }
+
+        // Only the dedicated child can touch the layout. It has no
+        // display, daemon or inherited user data.
+        fn private_layout() -> bool {
+            let temp = crate::test_dir::new("terminal-stop-");
+            if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+                cmd.env_clear().env("OLO_HEADLESS", "1");
+                for var in ["HOME", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "OLO_TEST_STOP_HOME"] {
+                    cmd.env(var, temp.path());
+                }
+                if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+                    cmd.env("LD_LIBRARY_PATH", path);
+                }
+            })
+            .is_some()
+            {
+                return false;
+            }
+            let root = std::path::PathBuf::from(std::env::var_os("OLO_TEST_STOP_HOME").unwrap());
+            assert_eq!(crate::layout_path(), Some(root.join("olo/terminal/windows.json")));
+            assert!(!crate::layout_path().unwrap().exists());
+            true
+        }
+
+        fn saved_stop() -> u64 {
+            let layout = crate::remembered().expect("private saved window");
+            assert_eq!(layout.windows[0].tabs, [SHELL]);
+            layout.windows[0].auto_approve[0].expect("Auto Approve stayed on")
+        }
+
+        #[test]
+        fn stop_save_an_older_snapshot_finishes_last() {
+            if !private_layout() {
+                return;
+            }
+            let mut pane = Prompt::new(None);
+            // Hold the first worker's job until Quit has saved the Stop.
+            let older = pane.terminal.layout_write().unwrap();
+            pane.stop();
+            pane.terminal.remember(true);
+            let stopped = saved_stop();
+            assert_ne!(stopped, 0);
+            older();
+            assert_eq!(saved_stop(), stopped, "a late save undid Stop");
+            let mut restored = Prompt::new(Some(saved_stop()));
+            restored.read(QUESTION);
+            assert!(!restored.counting());
+        }
+
+        #[test]
+        fn stop_save_without_drawing_the_window() {
+            if !private_layout() {
+                return;
+            }
+            struct Sent;
+            let (tx, timers) = mpsc::channel();
+            let ended = olo_kit::lint::program_that_ends(move |app| {
+                olo_kit::stay_resident();
+                olo_kit::message_handler(app, move |message, _| {
+                    if message.is::<Sent>() {
+                        tx.send(None).unwrap();
+                    } else if let Ok(timer) = message.downcast::<crate::ui::Later>() {
+                        tx.send(Some(timer)).unwrap();
+                    }
+                });
+            });
+            let mut pane = Prompt::new(None);
+            pane.terminal.remember(true);
+            assert_eq!(saved_stop(), 0);
+            let saved = |pane: &mut Prompt, stopped: bool| {
+                // Deliver queued timers before looking at the file. A
+                // stopped countdown must never receive a tick here.
+                olo_kit::proxy().send(Sent);
+                let wait = Duration::from_secs(3);
+                let end = std::time::Instant::now() + wait;
+                while let Some(mut timer) = timers.recv_timeout(end.saturating_duration_since(std::time::Instant::now())).expect("Terminal timers") {
+                    if timer.wait == crate::REMEMBER_AFTER && !timer.stopped.load(std::sync::atomic::Ordering::Acquire) {
+                        let _ = (timer.then)(&mut pane.terminal, &mut Cx);
+                    }
+                }
+                while (saved_stop() != 0) != stopped && std::time::Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert!(pane.sent.drain().is_empty());
+                assert_eq!(saved_stop() != 0, stopped, "the saved Stop depended on the window drawing");
+            };
+            pane.stop();
+            saved(&mut pane, true);
+            pane.read(REST);
+            saved(&mut pane, false);
+            olo_kit::quit();
+            ended.recv_timeout(Duration::from_secs(3)).unwrap();
+        }
+
+        #[test]
+        fn a_busy_grid_does_not_lose_the_last_field_report() {
+            if !private_layout() {
+                return;
+            }
+            let mut pane = Prompt::new(None);
+            pane.stop();
+            let (tx, rx) = mpsc::channel();
+            let proxy = olo_kit_base::Proxy::new(move |message| {
+                if let Ok(read) = message.downcast::<agent::Asking>() {
+                    let _ = tx.send(*read);
+                }
+            });
+            // The foreground identity is synthetic. The real watcher
+            // reads the emulator, settles the screen and posts changes.
+            pane.terminal.agents = agent::Watcher::watching(proxy, |_| Some(Agent::Claude));
+            let grid = pane.tab().session.term.clone();
+            let shared = pane.tab().session.shared.clone();
+            pane.feed.feed(&mut grid.lock(), &shared, format!("\x1b[2J\x1b[H{REST}").as_bytes(), &mut Vec::new());
+            pane.terminal.agents.watch(SHELL, &grid, &shared);
+            let field = rx.recv_timeout(Duration::from_secs(5)).expect("the first field report");
+            assert!(matches!(field.1, agent::Approval::Field(Agent::Claude)));
+            // A redraw owns the grid as the looper hears about the field.
+            // No more output arrives before the next question.
+            let drawing = grid.lock();
+            pane.terminal.auto_approve_asking(&mut Cx, field);
+            drop(drawing);
+            let retry = rx.recv_timeout(Duration::from_secs(5)).expect("the field should be checked again without new output");
+            assert!(matches!(retry.1, agent::Approval::Field(Agent::Claude)));
+            pane.terminal.auto_approve_asking(&mut Cx, retry);
+            pane.read(QUESTION);
+            assert!(pane.counting(), "the old Stop reached the next question");
+        }
+
+        #[test]
+        fn a_partial_redraw_keeps_the_stop() {
+            let mut pane = Prompt::new(None);
+            pane.stop();
+            pane.read(PARTIAL);
+            pane.read(QUESTION);
+            assert!(!pane.counting(), "the same question started counting down after a partial redraw");
+            pane.terminal.auto_approve_asking(&mut Cx, agent::Asking(SHELL, agent::Approval::Field(Agent::Claude)));
+            pane.read(QUESTION);
+            assert!(!pane.counting(), "a stale field report cleared Stop over a live chooser");
+        }
+
+        #[test]
+        fn returning_to_the_input_field_ends_the_stop() {
+            let mut pane = Prompt::new(None);
+            pane.stop();
+            pane.read(REST);
+            pane.terminal.typed_text(&mut Cx, ID, "x");
+            assert_eq!(pane.sent.drain(), b"x");
+            pane.read(QUESTION);
+            assert!(pane.counting(), "a new question inherited a Stop");
+        }
+
+        #[test]
+        fn a_restored_stop_ends_at_the_input_field() {
+            let mut pane = Prompt::new(None);
+            pane.stop();
+            let saved = pane.tab().auto_approve.as_ref().unwrap().saved();
+            drop(pane);
+            let mut restored = Prompt::new(Some(saved));
+            restored.read(QUESTION);
+            assert!(!restored.counting(), "a restart lost the Stop");
+            restored.read(REST);
+            restored.read(QUESTION);
+            assert!(restored.counting(), "the saved Stop outlived the prompt");
+        }
+
+        #[test]
+        fn typing_while_the_choices_are_being_drawn_claims_the_question() {
+            let mut pane = Prompt::new(None);
+            pane.read(PARTIAL);
+            pane.terminal.typed_text(&mut Cx, ID, "x");
+            assert_eq!(pane.sent.drain(), b"x");
+            pane.read(QUESTION);
+            assert!(!pane.counting(), "the person typed before the choices appeared");
+        }
+
+        #[test]
+        fn empty_text_leaves_the_countdown_alone() {
+            let mut pane = Prompt::new(None);
+            pane.read(QUESTION);
+            pane.terminal.typed_text(&mut Cx, ID, "");
+            assert!(pane.sent.drain().is_empty());
+            assert!(pane.counting(), "the shell received no input");
+        }
+
+        #[test]
+        fn dropped_text_claims_the_question() {
+            let mut pane = Prompt::new(None);
+            pane.read(QUESTION);
+            pane.terminal.dropped(&mut Cx, ID, &[], Some("x"));
+            assert_eq!(pane.sent.drain(), b"x");
+            assert!(!pane.counting(), "the person dropped text into the chooser");
+        }
+
+        #[test]
+        fn moving_the_mark_and_back_claims_the_question() {
+            let mut pane = Prompt::new(None);
+            pane.read(QUESTION);
+            pane.read(&QUESTION.replace("❯ 1.", "  1.").replace("  2.", "❯ 2."));
+            pane.read(QUESTION);
+            assert!(!pane.counting(), "the person selected a different answer");
+        }
+
+        #[test]
+        fn redrawing_the_command_does_not_move_the_mark() {
+            let mut pane = Prompt::new(None);
+            pane.read(QUESTION);
+            // The command has not finished drawing between its dashed
+            // lines. The same two choices and the original mark remain.
+            pane.read("Claude Code\r\n Bash command\r\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\r\n   ls\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n");
+            assert!(!pane.counting(), "the preview was incomplete");
+            pane.read(QUESTION);
+            assert!(pane.counting(), "redrawing the command counted as user input");
+        }
+    }
+
     #[test]
     fn a_tall_question_at_the_foot_of_a_sixty_row_tab_can_be_approved() {
         use crate::agent::{self, Agent, State};
@@ -2768,7 +3044,7 @@ mod tests {
         tab.auto_approve = Some(crate::AutoApprove { pending: None, approved: 0, theirs: None });
         let mut terminal = terminal_for_undo(link);
         terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
-        terminal.auto_approve_asking(&mut Cx, agent::Asking(shell, Some(ask)));
+        terminal.auto_approve_asking(&mut Cx, agent::Asking(shell, agent::Approval::Question(ask)));
         let Some(Win::Term(window)) = terminal.windows.get(&WindowId(100)) else { unreachable!() };
         assert_eq!(window.tabs[0].auto_approve.as_ref().unwrap().pending.as_ref().unwrap().question, "Do you want to proceed?");
         assert!(sent.drain().is_empty(), "the question must wait its turn");

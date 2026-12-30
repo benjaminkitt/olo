@@ -33170,13 +33170,14 @@ logs each look's key). Output held back for a synchronized update and
 shown when it times out pokes the watcher too, as any output does. When it's
 due the screen is read again (a coding agent in the foreground, the same
 question, Yes chosen; a few looks 200 ms apart) before the Return goes.
-Typing in the tab, or Stop in the countdown at the screen's top right
-(`agent_marks::auto_approve_countdown`, "Auto Approve answers Yes in N
-s", a Status to agents, redrawn each second only while a question
-waits; at the bottom right it covered, in a narrow pane, the question
-it was about),
-makes the question the person's; one
-stopped stays theirs across a restart (kept with the window: Some(key)).
+Terminal shows the countdown at the top right of the screen
+(`agent_marks::auto_approve_countdown`, "Auto Approve answers Yes
+in N s"). Agents can read the status. It updates once a second
+while an answer is pending. Stop, a change in the selected answer
+or input sent to the tab leaves the question for the person.
+This includes typing before all the choices appear. Terminal saves
+Stop with the window, even for a hidden tab. A redraw or a restart
+keeps it in effect until the agent returns to its input field.
 The tab's icon carries a green disc with a check at its other bottom
 corner; its name says so ("auto approving: Yes to … in N s"); a
 "needs your answer" notification says when it'll answer; each answer is
