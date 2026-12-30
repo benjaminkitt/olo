@@ -20618,9 +20618,11 @@ spaces when another filter changes. Four tests, each failing on main
     command in the Armada menu. Command diagnostics stay in English.
   - [x] When an older host refuses to remove an agent or accept
     pasted files, Armada names the current command to update it.
-  - [ ] Show Armada notices as desktop notifications. A reply
-    written to an SSH or QUIC bridge may still be lost before
-    the app receives it. The daemon gets no receipt from the app.
+  - [ ] Show Armada notices as desktop notifications.
+  - [x] Armada confirms the IDs of the queued notices it receives.
+    If the bridge loses the reply before the app receives it, the
+    daemon offers the same batch again. Older clients still rely
+    on the daemon's socket write.
   - [x] The daemon keeps queued notices when it cannot write
     the whole reply to its socket. A second reader can receive
     newer notices without claiming the earlier ones.
@@ -21216,9 +21218,14 @@ spaces when another filter changes. Four tests, each failing on main
     the tool went on in a new traced daemon, said). `MAIN` told to all
     four builders. **Pushed 13:11 UTC** (`eb7dad138`, with
     ARMADA-HOST-1 D and item 26; the pre-push checks passed, 266 s).
-  - [ ] Verify short turns on programs that have neither a usable
-    turn record nor a hook. Codex's recorded first and later turns
-    now reach `oa wait` even when the screen misses all of the turn.
+  - [x] When Antigravity finishes between screen reads before
+    creating its record, `oa wait` and `oa last` can report a
+    new prompt's answer from the screen. A draft and a redraw
+    of the previous exchange stay quiet.
+  - [ ] Check other programs with no usable turn record or hook.
+    Identical prompts remain ambiguous when only the screen is
+    available. Codex's recorded first and later turns reach
+    `oa wait` even when the screen misses all of the turn.
   - [ ] **Pi coverage in `armada-live`.** Add the private
     startup, resume, first message and project trust checks.
     Verify other permission questions on a real Pi. Until
@@ -31766,6 +31773,16 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Armada repeated messages after an agent answered (#338).**~~
+  Reading a message with `oa inbox` keeps it in the queue. A saved
+  reply now retires the exact message the recipient answered. A
+  failed reply leaves it queued. A one-line slash command still
+  reaches the prompt. In a private run, the agent answered nine of
+  ten messages during a turn. Only the tenth arrived afterward.
+- ~~**An inbox lookup could remove a reminder.**~~ A project named
+  `unpin` works with `oa inbox TREE HANDLE --id ID`. The command
+  rejects missing or misplaced arguments before it asks the daemon.
 
 - ~~**Resume a project in Agent Armada.**~~ Project Resume and
   `oa tree restore` resume only the runs still paused or draining.

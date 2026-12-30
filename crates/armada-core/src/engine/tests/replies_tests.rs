@@ -138,6 +138,229 @@ fn replaced(eng: &Arc<ArmadaEngine>) {
     }
 }
 
+/// Answering while still working must not start a fresh turn later.
+/// Reading an entry alone leaves it at its original place in the queue.
+#[test]
+fn a_queued_reply_retires_only_the_question_its_recipient_answered() {
+    let (eng, dir) = test_engine();
+    with_three(&eng, &dir);
+    let me = agent_caller(&eng, "site", "b-1");
+    let marker = eng.endpoints.get("site", "b-1").unwrap().dir.join(deliver::MARKER);
+    let get = |id: &str| Request::InboxGet { tree_id: "site".into(), handle: "b-1".into(), item_id: id.into() };
+    let first = send_to(&eng, "b-1", "Keep the original figures").msg_id;
+    let ResponseData::Receipts(mut receipts) = asked(&eng, "sam", sams(&["b-1"], "Check the tax", Some(&first))) else { panic!("no receipt") };
+    let tax = receipts.pop().unwrap().msg_id;
+    let peer = told(&eng, "b-1", "Check the build", false);
+    let last = told(&eng, "b-1", "Keep the notes", true);
+    assert!(marker.exists());
+    asked(&eng, "sam", get(&last));
+    asked_by(&eng, &me, get(&first));
+    asked_by(&eng, &me, get(&tax));
+    asked_by(&eng, &me, get(&peer));
+    assert_eq!(eng.db.messages_not_given("site", "b-1").unwrap(), 4);
+    assert!(!reply(&eng, "w-1", &first, "No.").ok);
+    assert!(reply(&eng, "b-1", &tax, "The tax is right.").ok);
+    assert!(reply(&eng, "b-1", &tax, "I checked again.").ok);
+    assert!(reply(&eng, "b-1", &peer, "It passed.").ok);
+    let words = given(&eng);
+    assert!(words.contains("Keep the original figures") && words.contains("Keep the notes"), "{words}");
+    assert!(!words.contains("Check the tax") && !words.contains("Check the build"), "{words}");
+    assert!(!marker.exists());
+    for id in [tax, peer] {
+        let ResponseData::InboxEntry(entry) = asked_by(&eng, &me, get(&id)) else { panic!("answer removed the original") };
+        assert!(entry.consumed_at.is_some() && entry.delivered_at == entry.consumed_at && entry.via.is_none());
+    }
+    let final_one = told(&eng, "b-1", "Are you ready?", false);
+    assert!(marker.exists());
+    assert!(reply(&eng, "b-1", &final_one, "Ready.").ok);
+    assert!(!marker.exists(), "the hook still sees work");
+    assert!(eng.db.list_undelivered_inbox("site", "b-1").unwrap().is_empty());
+    ended(eng);
+}
+
+#[test]
+fn a_queued_reply_that_cannot_be_kept_leaves_both_questions_waiting() {
+    let (eng, dir) = test_engine();
+    with_three(&eng, &dir);
+    let person = send_to(&eng, "b-1", "Person waiting").msg_id;
+    let peer = told(&eng, "b-1", "Agent waiting", false);
+    eng.db.with_conn(|c| c.execute_batch("CREATE TRIGGER full BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'full'); END").unwrap());
+    for id in [&person, &peer] {
+        assert!(!reply(&eng, "b-1", id, "Yes.").ok);
+    }
+    eng.db.with_conn(|c| c.execute_batch("DROP TRIGGER full").unwrap());
+    let words = given(&eng);
+    assert!(words.contains("Person waiting") && words.contains("Agent waiting"), "{words}");
+    ended(eng);
+}
+
+/// A daemon from before this fix kept both the answer and the question
+/// waiting for delivery. A reply to a removed peer is still in history.
+#[test]
+fn a_queued_reply_kept_by_an_older_daemon_survives_a_direct_upgrade() {
+    let (eng, dir) = test_engine();
+    with_three(&eng, &dir);
+    let delivered = send_to(&eng, "b-1", "Already delivered").msg_id;
+    assert!(given(&eng).contains(&delivered));
+    let get = || Request::InboxGet { tree_id: "site".into(), handle: "b-1".into(), item_id: delivered.clone() };
+    let ResponseData::InboxEntry(before) = asked(&eng, "sam", get()) else { panic!("missing delivery receipt") };
+    assert!(before.delivered_at.is_some() && before.via.is_some());
+    assert!(reply(&eng, "b-1", &delivered, "Already done.").ok);
+    let person = send_to(&eng, "b-1", "Answered person").msg_id;
+    let peer = told(&eng, "b-1", "Answered peer", false);
+    let gone = told_by(&eng, "w-1", "b-1", "Answered before removal", false);
+    for id in [&person, &peer, &gone] {
+        assert!(reply(&eng, "b-1", id, "Done.").ok);
+    }
+    assert!(eng.db.prune_agent("site", "w-1").unwrap());
+    let follow = asked(&eng, "sam", sams(&["b-1"], "Still due", Some(&person)));
+    assert!(matches!(follow, ResponseData::Receipts(_)));
+    eng.db.with_conn(|c| {
+        c.execute("UPDATE inbox SET delivered_at = NULL, consumed_at = NULL, via = NULL WHERE id IN (?1, ?2, ?3)", [&person, &peer, &gone]).unwrap();
+    });
+    ended(eng);
+    let next = opened(&dir);
+    next.reconcile_after_adopt();
+    let words = given(&next);
+    assert!(words.contains("Still due") && !words.contains("Answered") && !words.contains(&delivered), "{words}");
+    let ResponseData::InboxEntry(after) = asked(&next, "sam", get()) else { panic!("lost delivery receipt") };
+    assert_eq!((after.delivered_at, after.via, after.consumed_at), (before.delivered_at, before.via, None));
+    assert!(messages(&next, "sam").iter().any(|m| m.text == "Answered person" && m.state == Some(ReceiptState::Delivered)));
+    ended(next);
+}
+
+/// A tool hook can collect several messages before its answer is written.
+/// A failed write or a daemon update must retry only the ones still owed
+/// delivery, even if two different senders have already been answered.
+#[test]
+fn a_lost_hook_retries_only_the_unanswered_messages_in_its_batch() {
+    for update in [false, true] {
+        let (eng, dir) = test_engine();
+        with_fake_claude(&eng, &dir, "exit 1", Default::default(), Vec::new());
+        let fee = send_to(&eng, "b-1", "Is the fee right?").msg_id;
+        let card = send_to(&eng, "b-1", "Which card?").msg_id;
+        let api = told(&eng, "b-1", "Is the API up?", false);
+        let take = || hook(&eng, serde_json::json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash" })).expect("nothing for the hook");
+        // The worker with an unwritten answer disappears on update.
+        let taken = if update { std::thread::scope(|s| s.spawn(take).join().unwrap()) } else { take() };
+        for id in [&fee, &card, &api] {
+            assert!(taken.contains(id.as_str()), "{taken}");
+        }
+        assert!(reply(&eng, "b-1", &fee, "The fee is correct.").ok);
+        assert!(reply(&eng, "b-1", &api, "It is running.").ok);
+        let eng = if update {
+            ended(eng);
+            let next = opened(&dir);
+            next.reconcile_after_adopt();
+            next
+        } else {
+            eng.request_answered(false);
+            eng
+        };
+        let retried = given(&eng);
+        assert!(retried.contains(card.as_str()) && !retried.contains(fee.as_str()) && !retried.contains(api.as_str()), "update {update}: {retried}");
+        for id in [fee, api] {
+            let ask = Request::InboxGet { tree_id: "site".into(), handle: "b-1".into(), item_id: id };
+            let ResponseData::InboxEntry(entry) = asked(&eng, "sam", ask) else { panic!("message disappeared") };
+            assert!(entry.consumed_at.is_some() && entry.delivered_at == entry.consumed_at && entry.via.is_none(), "a failed hook cannot be the delivery route: {entry:?}");
+        }
+        ended(eng);
+    }
+}
+
+/// A reply answers a message. Only the typed route can carry out a
+/// person's command, even when the agent has replied to its inbox ID.
+#[test]
+fn an_answer_does_not_cancel_a_persons_queued_slash_command() {
+    let (eng, dir) = test_engine();
+    with_fake_claude(&eng, &dir, "exit 1", Default::default(), Vec::new());
+    let peer = told(&eng, "b-1", "/compact", true);
+    let command = send_to(&eng, "b-1", "/compact");
+    assert!(command.as_command);
+    let note = send_to(&eng, "b-1", "/compact\nWhat does this do?");
+    assert!(!note.as_command);
+    files_put(&eng, "b-1", &["example.txt"]);
+    let mut attached = sams(&["b-1"], "/compact", None);
+    let Request::Send { files, .. } = &mut attached else { unreachable!() };
+    files.push("example.txt".into());
+    let attachment = msg_id(&ask(&eng, &person("sam"), attached));
+    for id in [&command.msg_id, &peer, &note.msg_id, &attachment] {
+        let answered = reply(&eng, "b-1", id, "I saw it.");
+        assert!(answered.ok, "{answered:?}");
+    }
+    assert_eq!(kept_ids(&eng, "b-1"), std::slice::from_ref(&command.msg_id));
+    ended(eng);
+    let next = opened(&dir);
+    next.reconcile_after_adopt();
+    assert_eq!(hook(&next, serde_json::json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash" })), None);
+    next.request_answered(true);
+    let typed = next.db.take_kept("site", "b-1", olo_armada_proto::DeliveryRoad::Typed, |_| true).unwrap();
+    assert_eq!(typed.into_iter().map(|item| item.id).collect::<Vec<_>>(), [command.msg_id]);
+    ended(next);
+}
+
+/// One reminder can name two questions. If the hook fails while the
+/// agent answers one, only the other question still needs a reminder.
+#[test]
+fn a_lost_reminder_is_retried_only_for_questions_still_owed_an_answer() {
+    for update in [false, true] {
+        let (eng, dir) = test_engine();
+        with_fake_claude(&eng, &dir, "exit 1", Default::default(), Vec::new());
+        let [fee, card] = ["Is the fee right?", "Which card?"].map(|text| send_to(&eng, "b-1", text).msg_id);
+        given(&eng);
+        turn_ends(&eng, "Checking.");
+        let take = |eng: &Arc<ArmadaEngine>| hook(eng, serde_json::json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash" }));
+        let pending = if update { std::thread::scope(|s| s.spawn(|| take(&eng)).join().unwrap()) } else { take(&eng) }.expect("no reminder");
+        assert!(pending.contains(&fee) && pending.contains(&card), "{pending}");
+        assert!(reply(&eng, "b-1", &fee, "It is.").ok);
+        let eng = if update {
+            ended(eng);
+            let next = opened(&dir);
+            next.reconcile_after_adopt();
+            next
+        } else {
+            eng.request_answered(false);
+            eng
+        };
+        let retried = if let Some(words) = take(&eng) {
+            eng.request_answered(true);
+            words
+        } else {
+            turn_ends(&eng, "Still checking.");
+            given(&eng)
+        };
+        assert!(retried.contains(&card) && !retried.contains(&fee), "update {update}: {retried}");
+        turn_ends(&eng, "The test card.");
+        assert_eq!(stood_in(&eng), [("The test card.".to_owned(), card, false, None)]);
+        ended(eng);
+    }
+}
+
+/// Removing an agent during a pending hook must preserve the receipt
+/// for a question it answered and report only the other one as lost.
+#[test]
+fn an_answered_question_stays_delivered_if_the_agent_leaves_before_the_hook_writes() {
+    let (eng, dir) = test_engine();
+    with_fake_claude(&eng, &dir, "exit 1", Default::default(), Vec::new());
+    let [fee, card] = ["Is the fee right?", "Which card?"].map(|text| send_to(&eng, "b-1", text).msg_id);
+    let pending = hook(&eng, serde_json::json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash" })).expect("no messages");
+    assert!(pending.contains(&fee) && pending.contains(&card));
+    assert!(reply(&eng, "b-1", &fee, "It is.").ok);
+    let status = |id: &str| {
+        let ResponseData::Thread(thread) = asked(&eng, "sam", Request::Thread { message: id.into() }) else { panic!("no thread") };
+        thread[0].state
+    };
+    assert_eq!(status(&fee), Some(ReceiptState::Delivered));
+    let preview = Request::AgentPruneWhat { tree_id: "site".into(), handle: "b-1".into() };
+    let ResponseData::PruneWhat(list) = asked_by(&eng, &CallerContext::operator(), preview) else { panic!("no preview") };
+    assert!(list.stays.iter().any(|s| s.starts_with("1 message it was never given")), "{:?}", list.stays);
+    replaced(&eng);
+    eng.request_answered(false);
+    assert_eq!(status(&fee), Some(ReceiptState::Delivered));
+    assert_eq!(status(&card), Some(ReceiptState::NotDelivered));
+    ended(eng);
+}
+
 /// An agent's reply to a person goes to that person's apps, linked to their message and new
 /// to them alone, and into no terminal; it is in Activity for an app that knows messages, and
 /// an older app is sent no item of a kind it can't read. (Faults: a reply typed where the
@@ -337,8 +560,11 @@ fn a_reminder_is_neither_lost_nor_given_for_what_was_answered() {
     let said = reminders(&eng);
     assert!(said.len() == 1 && [&fee, &card].iter().all(|id| said[0].contains(id.as_str())), "{said:?}");
 
+    let marker = eng.endpoints.get("site", "b-1").unwrap().dir.join(deliver::MARKER);
+    assert!(marker.exists());
     assert!(reply(&eng, "b-1", &fee, "It is.").ok);
     assert!(reminders(&eng).is_empty(), "reminded of a message it has answered");
+    assert!(!marker.exists(), "a withdrawn reminder still wakes the hook");
     turn_ends(&eng, "Still looking.");
     let said = reminders(&eng);
     assert!(said.len() == 1 && said[0].contains(&card) && !said[0].contains(&fee), "{said:?}");
@@ -596,6 +822,7 @@ fn a_message_between_projects_opens_each_sides_own_event() {
     let events = |tree: &str, handle: &str| {
         let ResponseData::Thread(said) = asked_by(&eng, &agent_caller(&eng, tree, handle), Request::Thread { message: id.clone() }) else { panic!("not a conversation") };
         assert_eq!(said.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["Is the fee right?", "It is."]);
+        assert_eq!([said[0].state, said[1].state], [Some(ReceiptState::Delivered), Some(ReceiptState::Kept)]);
         said.into_iter().map(|m| m.seq).collect::<Vec<_>>()
     };
     for (tree, handle) in sides {
@@ -608,8 +835,10 @@ fn a_message_between_projects_opens_each_sides_own_event() {
             .collect();
         assert_eq!(opened, ["Is the fee right?", "It is."], "in {tree}");
     }
-    eng.db.purge_retention("billing", i64::MAX).unwrap();
-    assert_eq!(sides.map(|(tree, handle)| events(tree, handle).iter().flatten().count()), [2, 0]);
+    // The reply still waits in website. Its events can expire there
+    // while both messages remain available to open from billing.
+    eng.db.purge_retention("website", i64::MAX).unwrap();
+    assert_eq!(sides.map(|(tree, handle)| events(tree, handle).iter().flatten().count()), [0, 2]);
 }
 
 /// The conversations older than those an app has are reached though the project's retention

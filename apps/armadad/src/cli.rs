@@ -247,11 +247,13 @@ INBOX, MESSAGING & APPROVALS:
                                                  is enough where only one message matches). It goes to
                                                  whoever sent that message: a person reads it beside
                                                  their message bar in Olo Agent Armada, an agent in its
-                                                 conversation. An agent answers only what was given to
-                                                 it, and may answer one message more than once
+                                                 conversation. An agent can answer a message sent to it
+                                                 more than once. Answering a queued message stops its
+                                                 delivery. A person's slash command still runs
   oa thread ID                                   A message with everything linked to it, in order
   oa inbox TREE HANDLE [--pinned]                List agent durable inbox (--pinned: its reminders)
   oa inbox TREE HANDLE --id ITEM_ID              Show the sender, delivery status and full message
+                                                 without taking it out of the queue
   oa inbox unpin TREE HANDLE ITEM_ID             Remove a reminder (as oa reminder rm)
   oa reminder list TREE HANDLE                   An agent's reminders: given to it again, under the
                                                  line of who set each, each time it compacts
@@ -2323,12 +2325,24 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             _ => Err("usage: oa thread ID (the id in a message’s line)".into()),
         },
         Some("inbox") => {
-            if let Some(at) = args.iter().position(|x| x == "--id") {
-                Ok(Request::InboxGet { tree_id: a(1).ok_or("missing TREE")?.into(), handle: a(2).ok_or("missing HANDLE")?.into(), item_id: args.get(at + 1).ok_or("--id needs an ID")?.clone() })
-            } else if a(1) == Some("unpin") {
-                Ok(Request::InboxUnpin { tree_id: a(2).ok_or("missing TREE")?.into(), handle: a(3).ok_or("missing HANDLE")?.into(), item_id: a(4).ok_or("missing ITEM_ID")?.into() })
-            } else {
-                Ok(Request::InboxList { tree_id: a(1).ok_or("missing TREE")?.into(), handle: a(2).ok_or("missing HANDLE")?.into(), pinned_only: args.iter().any(|x| x == "--pinned") })
+            const USAGE: &str = "usage: oa inbox TREE HANDLE [--pinned | --id ITEM_ID] or oa inbox unpin TREE HANDLE ITEM_ID";
+            // A project can be called unpin. Its --id lookup must remain a
+            // read. Handles can start with two hyphens, but a misplaced inbox
+            // option must never turn a lookup into a removal.
+            let target = |tree: &str, handle: &str| [tree, handle].into_iter().all(|name| !name.trim().is_empty() && !matches!(name.split('=').next(), Some("--id" | "--pinned")));
+            let item = |id: &str| !id.trim().is_empty() && !id.starts_with("--");
+            match &args[1..] {
+                [tree, handle, option, id] if option == "--id" && target(tree, handle) && item(id) => Ok(Request::InboxGet { tree_id: tree.clone(), handle: handle.clone(), item_id: id.clone() }),
+                [verb, tree, handle, id] if verb == "unpin" && target(tree, handle) && item(id) => Ok(Request::InboxUnpin { tree_id: tree.clone(), handle: handle.clone(), item_id: id.clone() }),
+                [tree, handle, rest @ ..] if target(tree, handle) => {
+                    let pinned_only = match rest {
+                        [] => false,
+                        [option] if option == "--pinned" => true,
+                        _ => return Err(USAGE.into()),
+                    };
+                    Ok(Request::InboxList { tree_id: tree.clone(), handle: handle.clone(), pinned_only })
+                }
+                _ => Err(USAGE.into()),
             }
         }
         Some("reminder") => {
@@ -3820,10 +3834,11 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
             }
         }
         ResponseData::InboxEntry(it) => {
-            let given = match (it.delivered_at, it.via) {
-                (Some(at), Some(via)) => format!("given {}, {}", ago(at), via.said()),
-                (Some(at), None) => format!("given {}", ago(at)),
-                (None, _) => "not given yet".to_owned(),
+            let given = match (it.delivered_at, it.via, it.consumed_at) {
+                (Some(at), Some(via), _) => format!("given {}, {}", ago(at), via.said()),
+                (_, None, Some(at)) => format!("answered {} while queued", ago(at)),
+                (Some(at), None, None) => format!("given {}", ago(at)),
+                (None, _, _) => "not given yet".to_owned(),
             };
             println!("{} · from {} · kept {} · {given}", it.id, olo_armada_proto::said_by(&it.envelope), ago(it.created_at));
             if let Some(why) = it.kept_because {

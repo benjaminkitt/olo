@@ -343,7 +343,7 @@ oa send <TREE_ID> --tag builders --pin "Use the sample orders in fixtures/orders
 # it set itself, or one on an agent below it, never a person's, nor its lead's on itself; a
 # person any. A reminder is never given as the harness's own command, a "/" line too.
 # `give` gives one now; --now and the words in either order; words that begin "--" in a
-# file (--file PATH). (`oa send --pin` and `oa inbox --unpin` still work, under the same
+# file (--file PATH). (`oa send --pin` and `oa inbox unpin` still work, under the same
 # rules.)
 oa reminder add <TREE_ID> <HANDLE> ("Use sample orders." | --file PATH) [--now]
 oa reminder list <TREE_ID> <HANDLE> [--json]
@@ -400,8 +400,11 @@ oa inbox <TREE_ID> <HANDLE> --id <ID> [--json]
 # a person reads it in the app, beside their message bar and in Activity, and nothing is
 # typed into any terminal; an agent is given it as a message, "[Reply from the agent
 # TREE/HANDLE to your message ID, …]". ID is the id in the message's line, or its beginning.
-# You can answer only a message given to you. There is no answer line under a reply, a
-# reminder, Keep It Going, a pin press or comment, the daemon's own notices or news.
+# You can answer messages sent to you, including ones you find with `oa wait` while
+# working. Reading one with `oa inbox TREE HANDLE --id ID` leaves it queued. Once you
+# reply, Armada skips that message at the next prompt. A person's slash command still
+# needs to reach the prompt. Replies, reminders, Keep It Going, pin presses or comments,
+# the daemon's own notices and news have no answer line.
 # If your turn ends with a person's message unanswered, the daemon tells you once. If your
 # next turn ends with no reply either, the app shows that turn's last words under the
 # message, marked "last words in its terminal". A person can answer those words: you are

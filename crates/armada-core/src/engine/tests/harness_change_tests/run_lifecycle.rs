@@ -653,6 +653,52 @@ fn an_antigravity_first_answer_excludes_the_account_prompt_and_mode_notice() {
     assert_eq!(words_told(&eng), ["ok", "● First line.\n> A quoted line.\nLast line."]);
 }
 
+/// Antigravity can finish an answer between two idle screens before it
+/// creates a conversation record. A redraw and a draft must stay quiet.
+#[test]
+fn antigravitys_screen_reports_a_fast_reply_before_its_record_exists() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let work = with_fake_claude(&eng, &dir, SHOWS, Default::default(), vec![]);
+    eng.agy_auth.override_cli(CliKind::Antigravity, dir.join("fake-claude"));
+    eng.db.update_agent("site", BUILDER, |a| a.manifest.cli = CliKind::Antigravity).unwrap();
+    let draw = |n: usize, request: &str, answer: &str, draft: &str| {
+        let field = AGY_AT_REST.replace("\n>\n", &format!("\n> {draft}\n"));
+        show(&work, n, &format!("────────────────────────────────────────\n> {request}\n\n  {answer}\n\n{field}"));
+    };
+    let input = |text: &str| {
+        let request = Request::PtyInput { tree_id: "site".into(), handle: BUILDER.into(), bytes: text.as_bytes().to_vec(), writer: None, seq: 0, typed: true, pty_id: None, keys: Vec::new() };
+        assert!(operator(&eng, request).ok);
+    };
+    draw(0, "Old question", "Old reply", "");
+    assert!(start(&eng, BUILDER).ok);
+    until("first prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+    let mut held = hold_look(&eng);
+    let before = words_told(&eng);
+    input("Review fee");
+    draw(1, "Old question", "Old reply", "Review fee");
+    until("draft", 60, &|| visible(&eng, "> Review fee"));
+    held = next_look(&eng, held);
+    input("\r");
+    draw(2, "Old question", "Old reply", "");
+    until("empty editor", 60, &|| !visible(&eng, "> Review fee"));
+    held = next_look(&eng, held);
+    assert_eq!(words_told(&eng), before);
+    for (n, question) in [(3, "Review fee"), (4, "Review tax")] {
+        if n == 4 {
+            input("Review tax\r");
+        }
+        draw(n, question, "Ready.", "");
+        until("answer on screen", 60, &|| visible(&eng, question) && visible(&eng, "Ready."));
+        held = next_look(&eng, next_look(&eng, held));
+        let words = words_told(&eng);
+        assert_eq!(&words[before.len()..], vec!["Ready."; n - 2]);
+        let request = Request::Last { tree_id: "site".into(), handle: BUILDER.into() };
+        let Some(ResponseData::Last(last)) = operator(&eng, request).data else { panic!("no last answer") };
+        assert_eq!((last.words_from.as_deref(), last.words.as_deref()), (Some("screen"), Some("Ready.")));
+    }
+}
+
 #[test]
 fn antigravitys_first_short_turn_can_begin_after_the_startup_checks() {
     for later in [false, true] {
