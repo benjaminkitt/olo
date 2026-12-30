@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Sound recognizes the playing AirPods
+
+*15:58*
+
+The sound server identified this output through its card. Sound shows the active pair without also reporting that the same headphones are silent.
+
+![Sound recognizes the playing AirPods](2026-12-30/155800-sound-recognizes-the-playing-airpods.png)
+
 ### Viewer keeps slide text visible when a font is missing
 
 *15:35*
