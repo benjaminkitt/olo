@@ -1199,6 +1199,74 @@ mod tests {
     }
 
     #[test]
+    fn tray_bars_keep_each_core_and_the_peaks_in_a_dense_strip() {
+        use crate::lint;
+        use olo_interface::{Cx, View};
+
+        const CORES: [f32; 8] = [0.22, 0.17, 0.44, 0.35, 0.12, 0.28, 0.21, 0.37];
+        struct Bars;
+        impl View for Bars {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                canvas(|g, _| {
+                    let ink = olo_interface::hsla(0.6, 0.8, 0.5, 1.);
+                    for (x, y, width) in [(12., 12., 16.), (39.375, 12.625, 17.)] {
+                        let tray = Bounds::new(point(px(x), px(y)), size(px(width), px(16.)));
+                        let inner = paint_well(g, tray, &theme::palette());
+                        paint_bars(g, inner, &CORES, ink);
+                    }
+                    let s = g.scale_factor();
+                    let strip = |x: f32, width: f32| Bounds::new(point(px(x / s), px(64. / s)), size(px(width / s), px(12. / s)));
+                    for width in 8..=15 {
+                        paint_bars(g, strip(16. * (width - 8) as f32, width as f32), &CORES, ink);
+                    }
+                    paint_bars(g, Bounds::new(point(px(5.), px(86.)), size(px(104.), px(12. / s))), &CORES, ink);
+                    // The peaks are in different places in the four groups.
+                    paint_bars(g, strip(128., 4.), &[0., 1., 0.5, 0., 0., 0., 0.25, f32::NAN, 0.75, 0.], ink);
+                })
+                .size_full()
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Bars", 180., 110.), |_| Bars);
+        for (scale, wide_gap) in [(1., 2), (1.25, 2), (1.5, 3), (1.75, 3), (2., 4)] {
+            window.with(move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&window, "bars at the new scale", move |_, cx| cx.scale_factor() == scale);
+            let fills = lint::drawn(&window, crate::review::drawn_fills);
+            let pixel = |v: f32| (v * scale).round() as i32;
+            let bars = |x, bottom, width| {
+                fills
+                    .iter()
+                    .filter(|f| f.color == [0.6, 0.8, 0.5, 1.])
+                    .map(|f| f.rect)
+                    .filter(|r| pixel(r.bottom()) == bottom && (x..x + width).contains(&pixel(r.left())))
+                    .map(|r| (pixel(r.left()) - x, pixel(r.right()) - x, pixel(r.height())))
+                    .collect::<Vec<_>>()
+            };
+            let check = |x, bottom, width, height, gap| {
+                let ink = bars(x, bottom, width);
+                let levels: Vec<_> = ink.iter().map(|r| r.2).collect();
+                assert_eq!(levels, CORES.map(|v| (v * height as f32).round() as i32), "at {scale}× in {width} pixels");
+                assert_eq!((ink[0].0, ink[7].1), (0, width));
+                assert!(ink.iter().all(|r| r.0 < r.1 && (width >= 15 || r.1 == r.0 + 1)));
+                assert!(ink.windows(2).all(|r| r[1].0 - r[0].1 == gap || (width < 15 && r[1].0 == r[0].1)), "at {scale}×: {ink:?}");
+            };
+            let inset = 2 * scale.floor() as i32;
+            let side = pixel(16.) - 2 * inset;
+            check(pixel(12.) + inset, pixel(28.) - inset, side, side, 1);
+            check(pixel(39.375) + inset, pixel(28.625) - inset, pixel(56.375) - pixel(39.375) - 2 * inset, side, 1);
+            check(pixel(5.), pixel(86.) + 12, pixel(109.) - pixel(5.), 12, wide_gap);
+            for width in 8..=15 {
+                check(16 * (width - 8), 76, width, 12, 1);
+            }
+            assert_eq!(bars(128, 76, 4), [(0, 1, 12), (1, 2, 6), (2, 3, 3), (3, 4, 9)], "at {scale}×");
+        }
+        window.close();
+    }
+
+    #[test]
     fn a_scrolled_graph_reads_the_visible_point_in_plot_coordinates() {
         let plot = Bounds::new(point(px(38.), px(237.)), size(px(270.), px(48.)));
         let state = GraphState { inner: plot, drawn_at: plot.origin, now: 60., span: 60., ..Default::default() };
@@ -1416,22 +1484,42 @@ mod tests {
     }
 }
 
-/// Bars side by side across `bounds`, one a level (0 to 1) each, rising
-/// from its foot, a device pixel apart: Pulse's processors.
+/// Bars rise from the bottom of `bounds`, one per level (0 to 1).
+/// Leave a device pixel between them wherever it fits. When there
+/// are more levels than pixels, each column shows the peak of a
+/// group of adjacent levels.
 pub fn paint_bars(g: &mut Painter, bounds: Bounds<Pixels>, levels: &[f32], color: Hsla) {
-    if levels.is_empty() {
+    let scale = g.scale_factor();
+    let edge = |p: Pixels| (f32::from(p) * scale).round();
+    let left = edge(bounds.left());
+    let width = (edge(bounds.right()) - left) as usize;
+    let count = width.min(levels.len());
+    if count == 0 {
         return;
     }
-    let s = g.scale_factor();
-    let gap = (1.0 / s).max(f32::from(bounds.size.width) / levels.len() as f32 * 0.15).min(2.0);
-    let w = (f32::from(bounds.size.width) - gap * (levels.len() - 1) as f32) / levels.len() as f32;
-    let h = f32::from(bounds.size.height);
-    for (i, v) in levels.iter().enumerate() {
-        let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
-        let x = f32::from(bounds.left()) + i as f32 * (w + gap);
-        let top = f32::from(bounds.bottom()) - h * v;
-        let r = style::snap(g, Bounds::from_corners(point(px(x), px(top)), point(px(x + w), bounds.bottom())));
-        style::fill_rect(g, r, color);
+    let bottom = edge(bounds.bottom());
+    let height = bottom - edge(bounds.top());
+    // Give every bar a column before spending pixels on gaps. Divide
+    // both totals at shared boundaries to avoid rounding a gap away.
+    let gap = (0.15 * width as f32 / count as f32).max(1.).min(2. * scale).round() as usize;
+    let gaps = (gap * (count - 1)).min(width - count);
+    let ink = width - gaps;
+    let boundary = |i: usize, pixels: usize, n: usize| (i * pixels + n / 2) / n;
+    let mut start = 0usize;
+    for i in 0..count {
+        let value = if count == levels.len() {
+            levels[i]
+        } else {
+            let group = &levels[i * levels.len() / count..(i + 1) * levels.len() / count];
+            group.iter().copied().filter(|v| v.is_finite()).fold(0., f32::max)
+        };
+        let level = if value.is_finite() { value.clamp(0., 1.) } else { 0. };
+        let top = (bottom - height * level).round();
+        let before = if count == 1 { 0 } else { boundary(i, gaps, count - 1) };
+        let end = boundary(i + 1, ink, count);
+        let x = |column: usize| px((left + (column + before) as f32) / scale);
+        style::fill_rect(g, Bounds::from_corners(point(x(start), px(top / scale)), point(x(end), px(bottom / scale))), color);
+        start = end;
     }
 }
 
