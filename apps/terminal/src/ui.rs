@@ -186,6 +186,25 @@ static TERMINAL: OnceLock<Mutex<Terminal>> = OnceLock::new();
 #[derive(Default)]
 struct MenuPresses(HashMap<MenuKey, String>);
 
+// A program's release belongs to the tab that received the press.
+// Keep the key even when no release was requested, so a repeat can
+// never start typing in a tab that has just taken focus.
+#[derive(Default)]
+pub(super) struct HeldKeys(Vec<(MenuKey, Option<Vec<u8>>)>);
+
+impl HeldKeys {
+    fn release(&mut self, key: &MenuKey, session: &crate::session::Session) -> bool {
+        let Some(index) = self.0.iter().position(|(k, _)| k == key) else { return false };
+        view::release(session, self.0.swap_remove(index).1)
+    }
+
+    pub(super) fn leave(&mut self, session: &crate::session::Session) {
+        for (_, release) in self.0.drain(..) {
+            view::release(session, release);
+        }
+    }
+}
+
 #[derive(PartialEq, Eq, Hash)]
 enum MenuKey {
     Code(u32),
@@ -1475,7 +1494,7 @@ impl Terminal {
     }
 
     /// A key pressed in a terminal window.
-    fn key_down(&mut self, id: WindowId, e: &KeyDownEvent, w: &mut WindowCx) {
+    pub(super) fn key_down(&mut self, id: WindowId, e: &KeyDownEvent, w: &mut WindowCx) {
         let k = &e.keystroke;
         // The command key (⌘, with a Mac's keys: the right Ctrl, as
         // app_server sends it; with others, Ctrl itself).
@@ -1491,8 +1510,14 @@ impl Terminal {
         // busy building).
         let pressed = MenuKey::of(w, k);
         if !e.is_held {
-            // The release may have gone to another window.
             w.window_state::<MenuPresses>().0.remove(&pressed);
+            if let Some(Win::Term(t)) = self.windows.get_mut(&id) {
+                let tab = t.tab_mut();
+                tab.keys.release(&pressed, &tab.session);
+            }
+        } else if !w.window_state::<MenuPresses>().0.contains_key(&pressed) && !matches!(self.windows.get(&id), Some(Win::Term(t)) if t.tab().keys.0.iter().any(|(key, _)| key == &pressed)) {
+            w.stop_propagation();
+            return;
         }
         let shortcut = if command {
             if let Some(menus) = self.menus(id) {
@@ -1542,7 +1567,11 @@ impl Terminal {
         }
         let tab = t.tab_mut();
         let before = tab.session.input_serial();
-        if view::key(&tab.session, key, true, e.is_held) {
+        let press = view::key(&tab.session, key, e.is_held);
+        if !e.is_held {
+            tab.keys.0.push((pressed, press.release));
+        }
+        if press.handled {
             tab.typed_here(&mut Cx, id, before);
             tab.mouse.cancel_link_press();
             let hovered = tab.mouse.clear_hover();
@@ -1556,15 +1585,15 @@ impl Terminal {
         }
     }
 
-    fn key_up(&mut self, id: WindowId, e: &KeyUpEvent, w: &mut WindowCx) {
+    pub(super) fn key_up(&mut self, id: WindowId, e: &KeyUpEvent, w: &mut WindowCx) {
         let pressed = MenuKey::of(w, &e.keystroke);
         if w.window_state::<MenuPresses>().0.remove(&pressed).is_some() {
             w.stop_propagation();
             return;
         }
-        let Some(Win::Term(t)) = self.windows.get(&id) else { return };
-        let key = view::Key::of(&e.keystroke);
-        if view::key(&t.tab().session, key, false, false) {
+        let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
+        let tab = t.tab_mut();
+        if tab.keys.release(&pressed, &tab.session) {
             w.stop_propagation();
         }
     }

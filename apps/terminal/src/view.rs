@@ -1479,17 +1479,19 @@ pub fn kitty_key(k: Key, mode: TermMode, event: u8) -> Option<Vec<u8>> {
     None
 }
 
-/// What a key pressed (or let go) does to the screen: bytes for the
-/// program, the history scrolled; false if it's left to the text it types.
-/// `pressed`, `repeat`: the event; Ctrl here is the shell's (the command
-/// key, ⌘, was taken out by the caller: it's Terminal's or goes on as
-/// Ctrl+key).
-pub fn key(s: &Session, k: Key, pressed: bool, repeat: bool) -> bool {
+/// A scroll consumes its press locally. Only send a release when the
+/// program asked for it, using the modifiers that reached the program.
+pub struct Press {
+    pub handled: bool,
+    pub release: Option<Vec<u8>>,
+}
+
+pub fn key(s: &Session, k: Key, repeat: bool) -> Press {
     if s.exited.is_some() {
-        return false;
+        return Press { handled: false, release: None };
     }
     let mode = s.input_mode();
-    if pressed && k.shift && !mode.contains(TermMode::ALT_SCREEN) {
+    if k.shift && !mode.contains(TermMode::ALT_SCREEN) {
         // Shift+Page Up/Down scroll the history, as everywhere.
         let page = s.size.rows as i32 - 1;
         let scroll = match k.name {
@@ -1501,36 +1503,29 @@ pub fn key(s: &Session, k: Key, pressed: bool, repeat: bool) -> bool {
         };
         if let Some(sc) = scroll {
             s.scroll(sc);
-            return true;
+            return Press { handled: true, release: None };
         }
     }
-    if mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL) {
-        let event = if !pressed {
-            3
-        } else if repeat {
-            2
-        } else {
-            1
-        };
-        if let Some(bytes) = kitty_key(k, mode, event) {
-            if pressed {
-                s.typed();
-            }
-            s.write(bytes);
-            return true;
-        }
+    let release = if repeat { None } else { kitty_key(k, mode, 3) };
+    let pressed = if mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL) { kitty_key(k, mode, if repeat { 2 } else { 1 }) } else { None };
+    if let Some(bytes) = pressed.or_else(|| key_bytes(k, mode)) {
+        s.typed();
+        s.write(bytes);
+        Press { handled: true, release }
+    } else {
+        // Ordinary typing reaches the program through text input.
+        Press { handled: false, release }
     }
-    if !pressed {
-        return false;
+}
+
+pub fn release(s: &Session, bytes: Option<Vec<u8>>) -> bool {
+    if let Some(bytes) = bytes
+        && s.input_mode().contains(TermMode::REPORT_EVENT_TYPES)
+    {
+        s.write(bytes);
+        return true;
     }
-    match key_bytes(k, mode) {
-        Some(bytes) => {
-            s.typed();
-            s.write(bytes);
-            true
-        }
-        None => false,
-    }
+    false
 }
 
 /// Text typed (or an input method's): to the program.
@@ -2260,6 +2255,89 @@ mod tests {
     }
 
     #[test]
+    fn terminal_kitty_releases_follow_the_press_across_repeats_and_tab_changes() {
+        use olo_kit::{Element, KeyDownEvent, KeyUpEvent, Keystroke, View, WindowOptions, div, lint};
+        use olo_protocol::{KeyboardProfile, Platform};
+        // A private headless window and two recording links. Neither
+        // session has a running program, shell or terminal daemon.
+        let home = crate::test_dir::new("terminal-keys-");
+        if lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            cmd.env_clear().env("OLO_HEADLESS", "1");
+            for key in ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"] {
+                cmd.env(key, home.path());
+            }
+            if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+                cmd.env("LD_LIBRARY_PATH", path);
+            }
+        })
+        .is_some()
+        {
+            return;
+        }
+
+        struct Keys;
+        impl View for Keys {
+            type Message = ();
+            fn body(&mut self, _: &mut olo_kit::Cx<Self>) -> Element {
+                div()
+            }
+        }
+        let _lint = lint::Lint::new();
+        olo_kit_base::keys::set_app_id("olo.terminal");
+        let window = olo_kit::open_window(WindowOptions::new("Input", 240., 80.), |_| Keys);
+        let (repeat, scroll, before, after, lost, resumed) = lint::drawn(&window, |cx| {
+            let shell = || {
+                let (link, input) = Link::test_recording();
+                let (session, drawn) = mouse_link_session_on(&link);
+                print_link_row(&session, &link, &drawn, "\x1b[>11u");
+                (Tab::new(session), input, link)
+            };
+            let (one, first, link) = shell();
+            let (two, last, _other) = shell();
+            let mut terminal = terminal_for_undo(link);
+            terminal.retitling = true;
+            let id = WindowId(1);
+            terminal.windows.insert(id, Win::Term(Box::new(TermWin::new(vec![one, two], 0, None, Vec::new()))));
+            let press = |name, is_held| KeyDownEvent { keystroke: Keystroke::parse(name).unwrap(), is_held };
+            let up = |name| KeyUpEvent { keystroke: Keystroke::parse(name).unwrap() };
+            olo_kit_base::keys::set(&KeyboardProfile::builtin(Platform::Windows));
+            terminal.key_down(id, &press("ctrl-shift-r", false), cx);
+            terminal.key_down(id, &press("ctrl-shift-r", true), cx);
+            terminal.key_up(id, &up("ctrl-shift-r"), cx);
+            let repeat = first.drain();
+
+            olo_kit_base::keys::set(&KeyboardProfile::builtin(Platform::Mac));
+            terminal.key_down(id, &press("shift-home", false), cx);
+            terminal.key_up(id, &up("home"), cx);
+            let scroll = first.drain();
+
+            terminal.key_down(id, &press("ctrl-r", false), cx);
+            terminal.key_down(id, &press("ctrl-pagedown", false), cx);
+            terminal.key_up(id, &up("ctrl-pagedown"), cx);
+            terminal.key_down(id, &press("ctrl-r", true), cx);
+            terminal.key_up(id, &up("ctrl-r"), cx);
+            let before = first.drain();
+            let after = last.drain();
+            terminal.key_down(id, &press("ctrl-a", false), cx);
+            let Some(Win::Term(t)) = terminal.windows.get_mut(&id) else { unreachable!() };
+            t.set_focused(false);
+            t.set_focused(true);
+            let lost = last.drain();
+            terminal.key_down(id, &press("ctrl-a", true), cx);
+            terminal.key_up(id, &up("ctrl-a"), cx);
+            let resumed = last.drain();
+            (repeat, scroll, before, after, lost, resumed)
+        });
+        window.close();
+        assert_eq!(repeat, b"\x1b[114;5u\x1b[114;5:2u\x1b[114;5:3u", "the release changed modifiers");
+        assert!(scroll.is_empty(), "history scrolling leaked a release");
+        assert_eq!(before, b"\x1b[114;5u\x1b[114;5:3u");
+        assert!(after.is_empty(), "a held key or the tab shortcut reached the new shell");
+        assert_eq!(lost, b"\x1b[97;5u\x1b[97;5:3u");
+        assert!(resumed.is_empty(), "a canceled key was still held");
+    }
+
+    #[test]
     fn terminal_switching_tabs_releases_the_pressed_button_in_the_original_shell() {
         let (link, input) = Link::test_recording();
         let (a, drawn) = mouse_link_session_on(&link);
@@ -2287,7 +2365,7 @@ mod tests {
                 let step = (olo_kit::ScrollKind::Wheel, olo_kit::TouchPhase::Moved);
                 mouse.wheel(s, &pane, &metrics, bounds, pos, 16.0, step, Mods::default());
                 if keyboard_scroll {
-                    assert!(key(s, Key { name: "end", shift: true, ctrl: false, alt: false }, true, false));
+                    assert!(key(s, Key { name: "end", shift: true, ctrl: false, alt: false }, false).handled);
                     let fingers = (olo_kit::ScrollKind::Fingers, olo_kit::TouchPhase::Moved);
                     mouse.wheel(s, &pane, &metrics, bounds, pos, 10.0, fingers, Mods::default());
                     mouse.wheel(s, &pane, &metrics, bounds, pos, 14.0, fingers, Mods::default());
@@ -2307,14 +2385,15 @@ mod tests {
         print_link_row(&session, &link, &drawn, "\x1b[?2004h\x1b[?1004h\x1b[>3u1\r\n2\r\n3\r\n4\r\n5\r\n6");
         let (early, bytes) = during_locked_reflow(&mut session, &drawn, move |s| {
             let k = Key { name: "c", ctrl: true, alt: false, shift: false };
-            assert!(key(s, k, true, false));
-            assert!(key(s, k, true, true));
-            assert!(key(s, k, false, false));
+            let press = key(s, k, false);
+            assert!(press.handled);
+            assert!(key(s, k, true).handled);
+            assert!(release(s, press.release));
             s.report_focus(false);
             text(s, "猫");
             paste(s, "x\ny");
             s.report_focus(true);
-            assert!(key(s, Key { name: "home", ctrl: false, alt: false, shift: true }, true, false));
+            assert!(key(s, Key { name: "home", ctrl: false, alt: false, shift: true }, false).handled);
             input.drain()
         });
         assert!(early, "key, IME text, paste or keyboard scroll waited for reflow");

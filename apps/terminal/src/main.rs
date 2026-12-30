@@ -295,6 +295,7 @@ impl Settings {
 pub(crate) struct Tab {
     session: Session,
     mouse: Mouse,
+    keys: ui::HeldKeys,
     /// What drawing its screen keeps between frames.
     pane: Arc<Mutex<view::Pane>>,
     /// What its tab says: the name the person gave it, else its agent's
@@ -486,10 +487,16 @@ impl Tab {
         self.attention_seen.filter(|t| t.elapsed() < olo_kit::widgets::strip::dot_fade()).map(Some)
     }
 
+    fn leave(&mut self) {
+        self.keys.leave(&self.session);
+        self.mouse.leave(&self.session);
+    }
+
     fn new(session: Session) -> Tab {
         Tab {
             session,
             mouse: Mouse::default(),
+            keys: ui::HeldKeys::default(),
             pane: Arc::default(),
             title: "Terminal".into(),
             bell: None,
@@ -829,7 +836,7 @@ impl TermWin {
 
     fn leave_active_tab(&mut self) {
         let tab = self.tab_mut();
-        tab.mouse.leave(&tab.session);
+        tab.leave();
         if self.focused {
             self.tab().report_focus(false);
         }
@@ -874,7 +881,7 @@ impl TermWin {
     fn take(&mut self, i: usize) -> Tab {
         let was_active = i == self.active;
         let mut tab = self.tabs.remove(i);
-        tab.mouse.leave(&tab.session);
+        tab.leave();
         if self.active > i {
             self.active -= 1;
         }
@@ -1911,7 +1918,7 @@ impl Terminal {
             // Its window goes, its shells with the tabs.
             let Some(Win::Term(mut t)) = self.windows.remove(&win) else { return };
             let tab = t.tab_mut();
-            tab.mouse.leave(&tab.session);
+            tab.leave();
             cx.close_window(win);
             t.tabs
         } else {
@@ -1980,7 +1987,7 @@ impl Terminal {
         }
         let Some(Win::Term(mut from)) = self.windows.remove(&window) else { return };
         let tab = from.tab_mut();
-        tab.mouse.leave(&tab.session);
+        tab.leave();
         cx.close_window(window);
         let TermWin { tabs, groups, active, .. } = *from;
         let shown = tabs.get(active).map(|x| x.session.id);

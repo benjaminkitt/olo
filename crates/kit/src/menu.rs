@@ -3453,6 +3453,64 @@ impl IntoElement for MenuBar {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "lint")]
+    #[test]
+    fn a_terminal_without_a_keyboard_profile_keeps_plain_control_v_in_the_shell() {
+        use crate::lint;
+        use std::sync::mpsc;
+
+        let mut root = None;
+        if lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            let dir = root.insert(crate::test_dir::new("terminal-keys-")).path();
+            cmd.env_clear()
+                .current_dir(dir)
+                .env("HOME", dir)
+                .env("XDG_RUNTIME_DIR", dir)
+                .env("OLO_SOCKET", dir.join("no-display"))
+                .env("OLO_DATA", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        olo_kit_base::keys::set_app_id("olo.terminal");
+        let _lint = lint::Lint::new();
+        assert!(!olo_kit_base::keys::command_key(), "this test requires a fresh app without a profile");
+        struct Terminal(olo_interface::FocusHandle, mpsc::Sender<String>);
+        impl View for Terminal {
+            type Message = ();
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                let menus = || vec![Menu::new("Edit").item("Paste", "paste").shift_key("v")];
+                let bar = MenuBar::asked(cx, menus(), move |_| Some(menus()), on_command, true);
+                let input = div().size_full().track_focus(&self.0).on_key_down(cx.listener(|w: &mut Self, event: &KeyDownEvent, cx| {
+                    if terminal_shortcut(cx, &event.keystroke).is_none() {
+                        w.1.send("shell".into()).unwrap();
+                        cx.stop_propagation();
+                    }
+                }));
+                div().size_full().flex().flex_col().child(bar).child(input).into_element()
+            }
+            fn command(&mut self, action: &str, _: &mut Cx<Self>) -> bool {
+                self.1.send(action.into()).unwrap();
+                true
+            }
+        }
+        let (sent, seen) = mpsc::channel();
+        let window = crate::open_window(crate::WindowOptions::new("Keys", 320., 180.), move |cx| {
+            let focus = olo_interface::FocusHandle::new();
+            focus.focus(cx);
+            Terminal(focus, sent)
+        });
+        for (stroke, expected) in [("ctrl-v", "shell"), ("ctrl-shift-v", "paste")] {
+            let pressed = key(stroke);
+            let limit = Duration::from_secs(5);
+            lint::drawn(&window, move |cx| cx.headless_key_event(pressed)).recv_timeout(limit).unwrap();
+            assert_eq!(seen.recv_timeout(limit).unwrap(), expected, "{stroke}");
+            lint::settle(&window);
+            assert!(seen.try_recv().is_err(), "{stroke} arrived twice");
+        }
+    }
+
     #[test]
     fn disabled_submenu_withholds_its_commands_and_settings() {
         use crate::app_menu::{first_settings, settings_command};
