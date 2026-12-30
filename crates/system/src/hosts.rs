@@ -32,6 +32,15 @@ pub fn valid_name(s: &str) -> bool {
     !s.is_empty() && s.len() <= 253 && s.split('.').all(|l| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
 }
 
+/// The invalid setting, so a panel can explain it in its own language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostError<'a> {
+    Address(&'a str),
+    MissingName(&'a str),
+    Name(&'a str),
+    Comment,
+}
+
 impl Host {
     /// The machine's own (localhost, its name): shown, not to be edited.
     pub fn system(&self) -> bool {
@@ -39,17 +48,26 @@ impl Host {
     }
 
     pub fn check(&self) -> Result<(), String> {
+        self.validate().map_err(|e| match e {
+            HostError::Address(address) => format!("“{address}” isn't an IP address"),
+            HostError::MissingName(address) => format!("{address} has no name"),
+            HostError::Name(bad) => format!("“{bad}” isn't a host name"),
+            HostError::Comment => "a comment is one line".into(),
+        })
+    }
+
+    pub fn validate(&self) -> Result<(), HostError<'_>> {
         if self.address.parse::<std::net::IpAddr>().is_err() {
-            return Err(format!("“{}” isn't an IP address", self.address));
+            return Err(HostError::Address(&self.address));
         }
         if self.names.is_empty() {
-            return Err(format!("{} has no name", self.address));
+            return Err(HostError::MissingName(&self.address));
         }
         if let Some(bad) = self.names.iter().find(|n| !valid_name(n)) {
-            return Err(format!("“{bad}” isn't a host name"));
+            return Err(HostError::Name(bad));
         }
         if self.comment.contains(['\n', '\r']) {
-            return Err("a comment is one line".into());
+            return Err(HostError::Comment);
         }
         Ok(())
     }

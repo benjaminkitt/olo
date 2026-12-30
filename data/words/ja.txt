@@ -20086,6 +20086,96 @@ The shell didn’t start. {}
 End Keyboard Capture
 キーボードのキャプチャを終了
 
+{} captures the keyboard
+{}がキーボードをキャプチャしています
+
+{} and {} capture the keyboard
+{}と{}がキーボードをキャプチャしています
+
+While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+このアプリのウィンドウが最前面にあるときは、キー入力がそのウィンドウに送られます。復旧モードでは通常どおりキーボードを使えます。
+
+While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+これらのアプリのウィンドウが最前面にあるときは、キー入力がそのウィンドウに送られます。復旧モードでは通常どおりキーボードを使えます。
+
+Keyboard capture has ended
+キーボードのキャプチャが終了しました
+
+The app
+このアプリ
+
+{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.
+{}で再びキーボードをキャプチャするには、アプリを終了して開き直すか、タブのメニューで「{}」を選んでください。
+
+{} can’t capture the keyboard again until you quit it and open it again.
+{}で再びキーボードをキャプチャするには、アプリを終了して開き直してください。
+
+These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.
+これらのアプリで再びキーボードをキャプチャするには、各アプリを終了して開き直すか、タブのメニューで「{}」を選んでください。
+
+These apps can’t capture the keyboard again until you quit them and open them again.
+これらのアプリで再びキーボードをキャプチャするには、各アプリを終了して開き直してください。
+
+An MTU of {} is outside the range of 576 to 65535 bytes.
+MTUの値「{}」は576から65535バイトの範囲外です。
+
+IPv6 needs an MTU of at least 1280 bytes.
+IPv6には1280バイト以上のMTUが必要です。
+
+Enter an IPv4 address, for example 192.168.1.20/24.
+192.168.1.20/24のようにIPv4アドレスを入力してください。
+
+“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.
+「{}」は有効なIPv4アドレスではありません。192.168.1.20/24の形式で入力してください。
+
+“{}” isn’t an IPv4 address for the router.
+「{}」はルーターのIPv4アドレスではありません。
+
+“{}” isn’t an IPv4 address.
+「{}」はIPv4アドレスではありません。
+
+Enter an IP address.
+IPアドレスを入力してください。
+
+{} has no name.
+{}に名前がありません。
+
+“{}” isn’t a valid host name.
+「{}」は有効なホスト名ではありません。
+
+Keep the comment on one line.
+コメントは1行で入力してください。
+
+Enter a whole number for bandwidth.
+帯域幅には整数を入力してください。
+
+Enter a whole number for delay.
+遅延には整数を入力してください。
+
+Enter a whole number for jitter.
+ジッターには整数を入力してください。
+
+Loss must be between 0% and 100%.
+パケット損失は0%から100%の範囲で指定してください。
+
+Delay and jitter can’t exceed one minute.
+遅延とジッターはそれぞれ1分以内にしてください。
+
+Jitter can’t exceed the delay.
+ジッターは遅延以下にしてください。
+
+{} received, {} sent
+受信 {}、送信 {}
+
+{}% lost
+パケット損失 {}%
+
+Shaped. Received: {}. Sent: {}.
+通信制御中。受信は{}、送信は{}です。
+
+{n} apps capture the keyboard
+other: {n}個のアプリがキーボードをキャプチャしています
+
 Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
 Rescueを終了するまでウィンドウを隠し、ディスプレイ、キーボード、ポインタに安全な設定を使用します。Rescueに戻るには{}を押してください。
 

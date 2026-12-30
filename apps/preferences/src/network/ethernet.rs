@@ -8,7 +8,7 @@ use olo_kit::{
     Child, Cx, IntoElement, ParentElement as _, SharedString, Styled as _, WindowCx, div, metrics as m, px,
     widgets::{Button, MenuField, StringView, TextControl, TextField},
 };
-use olo_system::network::{self as nm, Device, Kind, Status};
+use olo_system::network::{self as nm, AddressingError, Device, Kind, Status};
 
 use super::{Extra, Request, State, field, state_of};
 use crate::{PanelView, form::Ui};
@@ -152,7 +152,20 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         }
     }
     let edited = e.edited(ui.cx);
-    let valid = edited.as_ref().map_err(String::clone).and_then(|a| a.check().map_err(|e| format!("{}{}.", e[..1].to_uppercase(), &e[1..])));
+    let valid = edited.as_ref().map_err(String::clone).and_then(|a| {
+        a.validate().map_err(|problem| match problem {
+            AddressingError::Mtu(mtu) => olo_kit::tr!("An MTU of {} is outside the range of 576 to 65535 bytes.", mtu),
+            AddressingError::Ipv6Mtu => olo_kit::words::tr("IPv6 needs an MTU of at least 1280 bytes.").to_owned(),
+            AddressingError::Address("") => olo_kit::words::tr("Enter an IPv4 address, for example 192.168.1.20/24.").to_owned(),
+            AddressingError::Address(_) => {
+                // The entry as typed, without the default /24 added by edited().
+                let address = e.address.read(ui.cx);
+                olo_kit::tr!("“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.", address.text().trim())
+            }
+            AddressingError::Router(router) => olo_kit::tr!("“{}” isn’t an IPv4 address for the router.", router),
+            AddressingError::Dns(server) => olo_kit::tr!("“{}” isn’t an IPv4 address.", server),
+        })
+    });
     let changed = (profile.is_some() && edited.as_ref().is_ok_and(|a| *a != saved)) || edited.is_err();
     let (address, gateway, dns, mtu, ipv6) = (&e.address, &e.gateway, &e.dns, &e.mtu, e.ipv6);
     ui.bbox("TCP/IP", |ui| {
@@ -214,6 +227,6 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         );
     });
     let none = "—".to_owned();
-    let traffic = nm::traffic(&d.interface).map(|(r, s)| format!("{} received, {} sent", olo_kit::files::format_size(r), olo_kit::files::format_size(s))).unwrap_or_else(|| none.clone());
+    let traffic = nm::traffic(&d.interface).map(|(r, s)| olo_kit::tr!("{} received, {} sent", olo_kit::files::format_size(r), olo_kit::files::format_size(s))).unwrap_or_else(|| none.clone());
     super::rows(ui, DIVIDER, &[("Hardware address:", if d.hw_address.is_empty() { none.clone() } else { d.hw_address.clone() }), ("Interface:", d.interface.clone()), ("Traffic:", traffic)]);
 }

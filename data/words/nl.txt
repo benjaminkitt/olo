@@ -20199,6 +20199,97 @@ Kan de shell niet starten. {}
 End Keyboard Capture
 Toetsenbordovername stoppen
 
+{} captures the keyboard
+{} neemt het toetsenbord over
+
+{} and {} capture the keyboard
+{} en {} nemen het toetsenbord over
+
+While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+Als het venster van de app op de voorgrond staat, gaan je toetsaanslagen naar dat venster. In de herstelmodus werkt het toetsenbord zoals gewoonlijk.
+
+While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+Als een van de vensters van deze apps op de voorgrond staat, gaan je toetsaanslagen naar dat venster. In de herstelmodus werkt het toetsenbord zoals gewoonlijk.
+
+Keyboard capture has ended
+De toetsenbordovername is gestopt
+
+The app
+De app
+
+{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.
+{} kan het toetsenbord pas weer overnemen als je de app stopt en opnieuw opent of ‘{}’ kiest in het menu van het tabblad.
+
+{} can’t capture the keyboard again until you quit it and open it again.
+{} kan het toetsenbord pas weer overnemen als je de app stopt en opnieuw opent.
+
+These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.
+Deze apps kunnen het toetsenbord pas weer overnemen als je ze stopt en opnieuw opent of ‘{}’ kiest in het menu van een tabblad.
+
+These apps can’t capture the keyboard again until you quit them and open them again.
+Deze apps kunnen het toetsenbord pas weer overnemen als je ze stopt en opnieuw opent.
+
+An MTU of {} is outside the range of 576 to 65535 bytes.
+De MTU van {} valt buiten het bereik van 576 tot 65535 bytes.
+
+IPv6 needs an MTU of at least 1280 bytes.
+IPv6 vereist een MTU van ten minste 1280 bytes.
+
+Enter an IPv4 address, for example 192.168.1.20/24.
+Voer een IPv4-adres in, bijvoorbeeld 192.168.1.20/24.
+
+“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.
+‘{}’ is geen geldig IPv4-adres. Gebruik de indeling 192.168.1.20/24.
+
+“{}” isn’t an IPv4 address for the router.
+‘{}’ is geen IPv4-adres voor de router.
+
+“{}” isn’t an IPv4 address.
+‘{}’ is geen IPv4-adres.
+
+Enter an IP address.
+Voer een IP-adres in.
+
+{} has no name.
+{} heeft geen naam.
+
+“{}” isn’t a valid host name.
+‘{}’ is geen geldige hostnaam.
+
+Keep the comment on one line.
+Schrijf de opmerking op één regel.
+
+Enter a whole number for bandwidth.
+Vul voor de bandbreedte een geheel getal in.
+
+Enter a whole number for delay.
+Vul voor de vertraging een geheel getal in.
+
+Enter a whole number for jitter.
+Vul voor de jitter een geheel getal in.
+
+Loss must be between 0% and 100%.
+Het verlies moet tussen 0% en 100% liggen.
+
+Delay and jitter can’t exceed one minute.
+De vertraging en de jitter mogen elk niet langer zijn dan één minuut.
+
+Jitter can’t exceed the delay.
+De jitter mag niet groter zijn dan de vertraging.
+
+{} received, {} sent
+{} ontvangen, {} verzonden
+
+{}% lost
+{}% verlies
+
+Shaped. Received: {}. Sent: {}.
+Verkeer beperkt. Ontvangen: {}. Verzonden: {}.
+
+{n} apps capture the keyboard
+one: {n} app neemt het toetsenbord over
+other: {n} apps nemen het toetsenbord over
+
 Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
 Rescue verbergt uw vensters en gebruikt veilige instellingen voor beeldscherm, toetsenbord en aanwijzer tot u Rescue verlaat. Druk op {} om terug te gaan naar Rescue.
 

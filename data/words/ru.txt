@@ -20425,6 +20425,99 @@ The shell didn’t start. {}
 End Keyboard Capture
 Отключить захват клавиатуры
 
+{} captures the keyboard
+{} перехватывает ввод с клавиатуры
+
+{} and {} capture the keyboard
+{} и {} перехватывают ввод с клавиатуры
+
+While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+Пока окно приложения на переднем плане, все нажатия клавиш передаются ему. В режиме восстановления клавиатура работает как обычно.
+
+While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+Пока одно из окон этих приложений на переднем плане, все нажатия клавиш передаются ему. В режиме восстановления клавиатура работает как обычно.
+
+Keyboard capture has ended
+Захват клавиатуры завершён
+
+The app
+Приложение
+
+{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.
+{} сможет снова перехватывать ввод с клавиатуры, когда вы закроете и заново откроете приложение или выберете «{}» в меню его вкладки.
+
+{} can’t capture the keyboard again until you quit it and open it again.
+{} сможет снова перехватывать ввод с клавиатуры, когда вы закроете и заново откроете приложение.
+
+These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.
+Эти приложения смогут снова перехватывать ввод с клавиатуры, когда вы закроете и заново откроете их или выберете «{}» в меню вкладки.
+
+These apps can’t capture the keyboard again until you quit them and open them again.
+Эти приложения смогут снова перехватывать ввод с клавиатуры, когда вы закроете и заново откроете их.
+
+An MTU of {} is outside the range of 576 to 65535 bytes.
+Значение MTU {} выходит за пределы диапазона от 576 до 65535 байт.
+
+IPv6 needs an MTU of at least 1280 bytes.
+Для IPv6 требуется MTU не менее 1280 байт.
+
+Enter an IPv4 address, for example 192.168.1.20/24.
+Введите адрес IPv4, например 192.168.1.20/24.
+
+“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.
+«{}» не является допустимым адресом IPv4. Используйте формат 192.168.1.20/24.
+
+“{}” isn’t an IPv4 address for the router.
+«{}» не является адресом IPv4 маршрутизатора.
+
+“{}” isn’t an IPv4 address.
+«{}» не является адресом IPv4.
+
+Enter an IP address.
+Введите IP-адрес.
+
+{} has no name.
+У адреса {} нет имени.
+
+“{}” isn’t a valid host name.
+«{}» не является допустимым именем хоста.
+
+Keep the comment on one line.
+Комментарий должен занимать одну строку.
+
+Enter a whole number for bandwidth.
+Введите целое число для пропускной способности.
+
+Enter a whole number for delay.
+Введите целое число для задержки.
+
+Enter a whole number for jitter.
+Введите целое число для джиттера.
+
+Loss must be between 0% and 100%.
+Потери должны составлять от 0 % до 100 %.
+
+Delay and jitter can’t exceed one minute.
+Задержка и джиттер не могут превышать одну минуту.
+
+Jitter can’t exceed the delay.
+Джиттер не может превышать задержку.
+
+{} received, {} sent
+Получено {}, отправлено {}
+
+{}% lost
+Потери {} %
+
+Shaped. Received: {}. Sent: {}.
+Трафик ограничен. Приём: {}. Передача: {}.
+
+{n} apps capture the keyboard
+one: {n} приложение перехватывает ввод с клавиатуры
+few: {n} приложения перехватывают ввод с клавиатуры
+many: {n} приложений перехватывают ввод с клавиатуры
+other: {n} приложения перехватывают ввод с клавиатуры
+
 Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
 До выхода из Rescue окна скрыты, а для экранов, клавиатуры и указателя действуют безопасные настройки. Чтобы вернуться в Rescue, нажмите {}.
 

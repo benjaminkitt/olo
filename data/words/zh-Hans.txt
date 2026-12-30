@@ -20086,6 +20086,96 @@ The shell didn’t start. {}
 End Keyboard Capture
 停止捕获键盘
 
+{} captures the keyboard
+{}正在捕获键盘输入
+
+{} and {} capture the keyboard
+{}和{}正在捕获键盘输入
+
+While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+此应用的窗口位于最前方时，按键会发送到该窗口。在救援模式下，键盘照常使用。
+
+While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+这些应用中有窗口位于最前方时，按键会发送到该窗口。在救援模式下，键盘照常使用。
+
+Keyboard capture has ended
+键盘捕获已结束
+
+The app
+此应用
+
+{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.
+要让{}再次捕获键盘输入，请退出并重新打开该应用，或在其标签页菜单中选择“{}”。
+
+{} can’t capture the keyboard again until you quit it and open it again.
+要让{}再次捕获键盘输入，请退出并重新打开该应用。
+
+These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.
+要让这些应用再次捕获键盘输入，请退出并重新打开它们，或在标签页菜单中选择“{}”。
+
+These apps can’t capture the keyboard again until you quit them and open them again.
+要让这些应用再次捕获键盘输入，请退出并重新打开它们。
+
+An MTU of {} is outside the range of 576 to 65535 bytes.
+MTU 值 {} 超出 576 至 65535 字节的范围。
+
+IPv6 needs an MTU of at least 1280 bytes.
+IPv6 要求 MTU 至少为 1280 字节。
+
+Enter an IPv4 address, for example 192.168.1.20/24.
+请输入 IPv4 地址，例如 192.168.1.20/24。
+
+“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.
+“{}”不是有效的 IPv4 地址。请使用 192.168.1.20/24 这样的格式。
+
+“{}” isn’t an IPv4 address for the router.
+“{}”不是路由器的 IPv4 地址。
+
+“{}” isn’t an IPv4 address.
+“{}”不是 IPv4 地址。
+
+Enter an IP address.
+请输入 IP 地址。
+
+{} has no name.
+{} 没有名称。
+
+“{}” isn’t a valid host name.
+“{}”不是有效的主机名。
+
+Keep the comment on one line.
+注释只能写一行。
+
+Enter a whole number for bandwidth.
+请输入整数作为带宽。
+
+Enter a whole number for delay.
+请输入整数作为延迟。
+
+Enter a whole number for jitter.
+请输入整数作为抖动。
+
+Loss must be between 0% and 100%.
+丢包率必须介于 0% 到 100% 之间。
+
+Delay and jitter can’t exceed one minute.
+延迟和抖动都不能超过一分钟。
+
+Jitter can’t exceed the delay.
+抖动不能超过延迟。
+
+{} received, {} sent
+已接收 {}，已发送 {}
+
+{}% lost
+丢包率 {}%
+
+Shaped. Received: {}. Sent: {}.
+已启用流量整形。接收：{}。发送：{}。
+
+{n} apps capture the keyboard
+other: {n} 个应用正在捕获键盘输入
+
 Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
 退出 Rescue 前，窗口会隐藏，显示器、键盘和指针将使用安全设置。按 {} 返回 Rescue。
 

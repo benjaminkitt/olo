@@ -1084,6 +1084,108 @@ mod tests {
     use super::*;
     use olo_kit::lint::{HANG_GUARD, own_program_with};
 
+    /// A wired link and an empty hosts file. These tabs never submit the edits.
+    fn network_fields(section: &str) -> olo_kit::WindowHandle<PanelView> {
+        use crate::Panel;
+        static WIRED: OnceLock<Link> = OnceLock::new();
+        let link = WIRED.get_or_init(|| {
+            let mut status = fake_status();
+            let wired = &mut status.devices[0];
+            wired.kind = Kind::Ethernet;
+            wired.interface = "olo-test-no-adapter".into();
+            let mut extra = Extra { hosts: Some(Ok((Vec::new(), String::new()))), ..Extra::default() };
+            extra.ipv4.push((wired.path.clone(), Some("/fake/profile".into()), nm::Addressing::default()));
+            Link { shared: Arc::new(Mutex::new(Shared { status: Some(Ok(status)), extra, ..Shared::default() })), tx: channel().0 }
+        });
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = Panel::Network;
+        let at = panel.sections().iter().position(|s| s.name == section).unwrap();
+        let (w, h) = panel.design();
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| {
+            let mut v = PanelView::at(panel, at, olo_protocol::Settings::default(), cx);
+            state_of(&mut v).unwrap().link = link;
+            v
+        });
+        olo_kit::lint::settle(&window);
+        window
+    }
+
+    fn enter(window: &olo_kit::WindowHandle<PanelView>, field: &'static str, text: &'static str) {
+        crate::lint::click(window, "TextInput", field);
+        olo_kit::lint::drawn(window, move |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(text.into())));
+        olo_kit::lint::settle(window);
+    }
+
+    fn check_fields(window: &olo_kit::WindowHandle<PanelView>, action: &'static str, problem: Option<&str>) {
+        let nodes = olo_kit::lint::nodes(window);
+        let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(tr(action))).unwrap();
+        assert_eq!(button.enabled, problem.is_none(), "{action}");
+        if let Some(problem) = problem {
+            let notes: Vec<_> = nodes.iter().filter(|n| n.role == "Label" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect();
+            assert!(notes.contains(&problem), "{problem}: {notes:?}");
+        }
+    }
+
+    #[test]
+    fn network_validation_keeps_the_bad_dns_entry_beside_a_good_one() {
+        crate::test_language::in_locale("en", "UTC", &[("OLO_NM_BUS", "")], || {
+            let _lint = olo_kit::lint::Lint::new();
+            for (language, problem) in [("en", "“Île'O{}” isn’t an IPv4 address."), ("de", "„Île'O{}“ ist keine IPv4-Adresse.")] {
+                olo_kit::words::set(language);
+                let window = network_fields("Ethernet");
+                enter(&window, "DNS", "192.0.2.8");
+                check_fields(&window, "Apply", None);
+                olo_kit::lint::drawn(&window, |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(", Île'O{}".into())));
+                olo_kit::lint::settle(&window);
+                check_fields(&window, "Apply", Some(problem));
+                window.close();
+            }
+        });
+    }
+
+    #[test]
+    fn network_validation_explains_host_and_shaping_errors_in_german() {
+        crate::test_language::in_locale("de", "UTC", &[("OLO_NM_BUS", "")], || {
+            let _lint = olo_kit::lint::Lint::new();
+            let window = network_fields("Hosts");
+            crate::lint::click(&window, "Button", "Add");
+            olo_kit::lint::drawn(&window, |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("192.0.2.8".into())));
+            olo_kit::lint::settle(&window);
+            check_fields(&window, "Save", Some("192.0.2.8 hat keinen Namen."));
+            enter(&window, "Names", "München'O");
+            check_fields(&window, "Save", Some("„München'O“ ist kein gültiger Hostname."));
+            window.close();
+
+            let window = network_fields("Shaping");
+            enter(&window, "Received Jitter", "15");
+            check_fields(&window, "Turn On", Some("Der Jitter darf die Verzögerung nicht überschreiten."));
+            enter(&window, "Received Delay", "20");
+            check_fields(&window, "Turn On", None);
+            enter(&window, "Sent Bandwidth", "1.5");
+            check_fields(&window, "Turn On", Some("Geben Sie für die Bandbreite eine ganze Zahl ein."));
+            window.close();
+        });
+    }
+
+    #[test]
+    fn network_validation_shows_the_current_limits_in_german() {
+        crate::test_language::in_locale("de", "UTC", &[("OLO_NM_BUS", "")], || {
+            let _lint = olo_kit::lint::Lint::new();
+            let window = network_fields("Shaping");
+            window.update(|v, cx| {
+                let mut shared = state_of(v).unwrap().link.shared.lock().unwrap();
+                let down = shaping::Shape { loss: 2.0, ..Default::default() };
+                shared.extra.shaping.push(("olo-test-no-adapter".into(), Shaping { down: Some(down), up: None }));
+                cx.invalidate();
+            });
+            olo_kit::lint::settle(&window);
+            let nodes = olo_kit::lint::nodes(&window);
+            window.close();
+            let labels: Vec<_> = nodes.iter().filter(|n| n.role == "Label" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect();
+            assert!(labels.contains(&"Gedrosselt. Empfang: 2 % Verlust. Senden: so schnell es geht."), "{labels:?}");
+        });
+    }
+
     /// A test run with an `OLO_NM_BUS` that names no bus still has the
     /// made-up networks: it never reads this computer's, nor has its Wi-Fi
     /// scan. (Programs of their own, which only ask which they have.)

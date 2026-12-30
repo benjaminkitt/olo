@@ -20199,6 +20199,97 @@ No se pudo iniciar el intérprete de órdenes. {}
 End Keyboard Capture
 Finalizar la captura del teclado
 
+{} captures the keyboard
+{} captura el teclado
+
+{} and {} capture the keyboard
+{} y {} capturan el teclado
+
+While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+Mientras su ventana esté en primer plano, recibirá las pulsaciones de teclas. En Rescue el teclado funciona como siempre.
+
+While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+Mientras una de sus ventanas esté en primer plano, recibirá las pulsaciones de teclas. En Rescue el teclado funciona como siempre.
+
+Keyboard capture has ended
+Ha terminado la captura del teclado
+
+The app
+La app
+
+{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.
+{} no podrá volver a capturar el teclado hasta que la cierres y la abras de nuevo o elijas «{}» en el menú de su pestaña.
+
+{} can’t capture the keyboard again until you quit it and open it again.
+{} no podrá volver a capturar el teclado hasta que la cierres y la abras de nuevo.
+
+These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.
+Estas apps no podrán volver a capturar el teclado hasta que las cierres y las abras de nuevo o elijas «{}» en el menú de una pestaña.
+
+These apps can’t capture the keyboard again until you quit them and open them again.
+Estas apps no podrán volver a capturar el teclado hasta que las cierres y las abras de nuevo.
+
+An MTU of {} is outside the range of 576 to 65535 bytes.
+La MTU de {} está fuera del intervalo de 576 a 65535 bytes.
+
+IPv6 needs an MTU of at least 1280 bytes.
+IPv6 necesita una MTU de al menos 1280 bytes.
+
+Enter an IPv4 address, for example 192.168.1.20/24.
+Introduce una dirección IPv4, por ejemplo 192.168.1.20/24.
+
+“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.
+«{}» no es una dirección IPv4 válida. Usa el formato 192.168.1.20/24.
+
+“{}” isn’t an IPv4 address for the router.
+«{}» no es una dirección IPv4 para el router.
+
+“{}” isn’t an IPv4 address.
+«{}» no es una dirección IPv4.
+
+Enter an IP address.
+Introduce una dirección IP.
+
+{} has no name.
+{} no tiene nombre.
+
+“{}” isn’t a valid host name.
+«{}» no es un nombre de host válido.
+
+Keep the comment on one line.
+Escribe el comentario en una sola línea.
+
+Enter a whole number for bandwidth.
+Introduce un número entero para el ancho de banda.
+
+Enter a whole number for delay.
+Introduce un número entero para el retardo.
+
+Enter a whole number for jitter.
+Introduce un número entero para la fluctuación.
+
+Loss must be between 0% and 100%.
+La pérdida debe estar entre el 0 % y el 100 %.
+
+Delay and jitter can’t exceed one minute.
+Ni el retardo ni la fluctuación pueden superar un minuto.
+
+Jitter can’t exceed the delay.
+La fluctuación no puede superar el retardo.
+
+{} received, {} sent
+{} recibidos, {} enviados
+
+{}% lost
+{} % de pérdida
+
+Shaped. Received: {}. Sent: {}.
+Tráfico limitado. Recepción: {}. Envío: {}.
+
+{n} apps capture the keyboard
+one: {n} app captura el teclado
+other: {n} apps capturan el teclado
+
 Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
 Rescue oculta las ventanas y usa ajustes seguros de pantalla, teclado y puntero hasta que salgas. Pulsa {} para volver a Rescue.
 

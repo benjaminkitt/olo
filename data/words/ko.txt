@@ -20086,6 +20086,96 @@ The shell didn’t start. {}
 End Keyboard Capture
 키보드 캡처 종료
 
+{} captures the keyboard
+{}에서 키보드를 캡처하고 있습니다
+
+{} and {} capture the keyboard
+{} 및 {}에서 키보드를 캡처하고 있습니다
+
+While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+이 앱의 창이 맨 앞에 있으면 키 입력이 그 창으로 전달됩니다. 복구 모드에서는 평소처럼 키보드를 사용할 수 있습니다.
+
+While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+이 앱들의 창 중 하나가 맨 앞에 있으면 키 입력이 그 창으로 전달됩니다. 복구 모드에서는 평소처럼 키보드를 사용할 수 있습니다.
+
+Keyboard capture has ended
+키보드 캡처가 종료되었습니다
+
+The app
+이 앱
+
+{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.
+{}에서 다시 키보드를 캡처하려면 앱을 종료한 후 다시 열거나 탭 메뉴에서 ‘{}’ 항목을 선택하세요.
+
+{} can’t capture the keyboard again until you quit it and open it again.
+{}에서 다시 키보드를 캡처하려면 앱을 종료한 후 다시 여세요.
+
+These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.
+이 앱들에서 다시 키보드를 캡처하려면 각 앱을 종료한 후 다시 열거나 탭 메뉴에서 ‘{}’ 항목을 선택하세요.
+
+These apps can’t capture the keyboard again until you quit them and open them again.
+이 앱들에서 다시 키보드를 캡처하려면 각 앱을 종료한 후 다시 여세요.
+
+An MTU of {} is outside the range of 576 to 65535 bytes.
+입력한 MTU({})는 576~65535바이트 범위를 벗어납니다.
+
+IPv6 needs an MTU of at least 1280 bytes.
+IPv6를 사용하려면 MTU가 1280바이트 이상이어야 합니다.
+
+Enter an IPv4 address, for example 192.168.1.20/24.
+192.168.1.20/24와 같은 IPv4 주소를 입력하세요.
+
+“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.
+‘{}’ 값은 올바른 IPv4 주소가 아닙니다. 192.168.1.20/24 형식을 사용하세요.
+
+“{}” isn’t an IPv4 address for the router.
+‘{}’ 값은 라우터의 IPv4 주소가 아닙니다.
+
+“{}” isn’t an IPv4 address.
+‘{}’ 값은 IPv4 주소가 아닙니다.
+
+Enter an IP address.
+IP 주소를 입력하세요.
+
+{} has no name.
+{}에 이름이 없습니다.
+
+“{}” isn’t a valid host name.
+‘{}’ 값은 올바른 호스트 이름이 아닙니다.
+
+Keep the comment on one line.
+주석은 한 줄로 입력하세요.
+
+Enter a whole number for bandwidth.
+대역폭에 정수를 입력하세요.
+
+Enter a whole number for delay.
+지연에 정수를 입력하세요.
+
+Enter a whole number for jitter.
+지터에 정수를 입력하세요.
+
+Loss must be between 0% and 100%.
+손실은 0%에서 100% 사이여야 합니다.
+
+Delay and jitter can’t exceed one minute.
+지연과 지터는 각각 1분을 초과할 수 없습니다.
+
+Jitter can’t exceed the delay.
+지터는 지연을 초과할 수 없습니다.
+
+{} received, {} sent
+{} 수신, {} 송신
+
+{}% lost
+{}% 손실
+
+Shaped. Received: {}. Sent: {}.
+트래픽 제어 중. 수신: {}. 송신: {}.
+
+{n} apps capture the keyboard
+other: 앱 {n}개에서 키보드를 캡처하고 있습니다
+
 Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
 Rescue를 종료할 때까지 창이 가려지고 디스플레이, 키보드, 포인터에 안전한 설정이 적용됩니다. Rescue로 돌아가려면 {} 키를 누르세요.
 

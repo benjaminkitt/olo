@@ -20199,6 +20199,97 @@ The shell didn’t start. {}
 End Keyboard Capture
 कीबोर्ड कैप्चर बंद करें
 
+{} captures the keyboard
+{} कीबोर्ड कैप्चर कर रहा है
+
+{} and {} capture the keyboard
+{} और {} कीबोर्ड कैप्चर कर रहे हैं
+
+While its window is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+जब इसकी विंडो सबसे आगे होती है, तो आपके कीबोर्ड का इनपुट उसी को भेजा जाता है। बचाव मोड में कीबोर्ड पहले की तरह काम करता है।
+
+While one of their windows is in front, the keys you press go to it. The keyboard works as usual in Rescue.
+जब इनमें से किसी की विंडो सबसे आगे होती है, तो आपके कीबोर्ड का इनपुट उसी को भेजा जाता है। बचाव मोड में कीबोर्ड पहले की तरह काम करता है।
+
+Keyboard capture has ended
+कीबोर्ड कैप्चर बंद हो गया है
+
+The app
+यह ऐप
+
+{} can’t capture the keyboard again until you quit it and open it again, or choose {} in its tab’s menu.
+{} कीबोर्ड फिर से तभी कैप्चर कर सकता है जब आप इसे बंद करके फिर से खोलें या इसके टैब के मेन्यू में “{}” चुनें।
+
+{} can’t capture the keyboard again until you quit it and open it again.
+{} कीबोर्ड फिर से तभी कैप्चर कर सकता है जब आप इसे बंद करके फिर से खोलें।
+
+These apps can’t capture the keyboard again until you quit them and open them again, or choose {} in a tab’s menu.
+ये ऐप कीबोर्ड फिर से तभी कैप्चर कर सकते हैं जब आप इन्हें बंद करके फिर से खोलें या किसी टैब के मेन्यू में “{}” चुनें।
+
+These apps can’t capture the keyboard again until you quit them and open them again.
+ये ऐप कीबोर्ड फिर से तभी कैप्चर कर सकते हैं जब आप इन्हें बंद करके फिर से खोलें।
+
+An MTU of {} is outside the range of 576 to 65535 bytes.
+{} का MTU 576 से 65535 बाइट की सीमा के बाहर है।
+
+IPv6 needs an MTU of at least 1280 bytes.
+IPv6 के लिए MTU कम से कम 1280 बाइट होना चाहिए।
+
+Enter an IPv4 address, for example 192.168.1.20/24.
+IPv4 पता डालें, जैसे 192.168.1.20/24।
+
+“{}” isn’t a valid IPv4 address. Use the format 192.168.1.20/24.
+“{}” मान्य IPv4 पता नहीं है। 192.168.1.20/24 के प्रारूप का इस्तेमाल करें।
+
+“{}” isn’t an IPv4 address for the router.
+“{}” राउटर का IPv4 पता नहीं है।
+
+“{}” isn’t an IPv4 address.
+“{}” IPv4 पता नहीं है।
+
+Enter an IP address.
+IP पता डालें।
+
+{} has no name.
+{} का कोई नाम नहीं है।
+
+“{}” isn’t a valid host name.
+“{}” मान्य होस्ट नाम नहीं है।
+
+Keep the comment on one line.
+टिप्पणी एक ही पंक्ति में लिखें।
+
+Enter a whole number for bandwidth.
+बैंडविड्थ के लिए पूर्णांक डालें।
+
+Enter a whole number for delay.
+देरी के लिए पूर्णांक डालें।
+
+Enter a whole number for jitter.
+विलंब में उतार-चढ़ाव के लिए पूर्णांक डालें।
+
+Loss must be between 0% and 100%.
+हानि 0% और 100% के बीच होनी चाहिए।
+
+Delay and jitter can’t exceed one minute.
+देरी और विलंब में उतार-चढ़ाव एक मिनट से ज़्यादा नहीं हो सकते।
+
+Jitter can’t exceed the delay.
+विलंब में उतार-चढ़ाव देरी से ज़्यादा नहीं हो सकता।
+
+{} received, {} sent
+{} मिले, {} भेजे गए
+
+{}% lost
+{}% हानि
+
+Shaped. Received: {}. Sent: {}.
+ट्रैफ़िक सीमित है। आने वाला: {}। जाने वाला: {}।
+
+{n} apps capture the keyboard
+one: {n} ऐप कीबोर्ड कैप्चर कर रहा है
+other: {n} ऐप कीबोर्ड कैप्चर कर रहे हैं
+
 Rescue hides your windows and uses safe display, keyboard and pointer settings until you leave. Press {} to return to Rescue.
 जब तक आप Rescue से बाहर नहीं निकलते, आपकी विंडो छिपी रहेंगी और डिस्प्ले, कीबोर्ड और पॉइंटर की सुरक्षित सेटिंग इस्तेमाल होंगी। Rescue में लौटने के लिए {} दबाएँ।
 
