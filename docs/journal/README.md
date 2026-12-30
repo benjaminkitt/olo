@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Emoji Picker keeps Search ready after a category click
+
+*05:51*
+
+After choosing Animals & Nature, type “heart” without clicking Search. Return inserts the selected red heart.
+
+![Emoji Picker keeps Search ready after a category click](2026-12-30/055129-emoji-picker-keeps-search-ready-after-a-category.png)
+
 ### Armada keeps the last job list while it reconnects
 
 *05:25*
