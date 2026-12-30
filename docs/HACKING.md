@@ -52343,7 +52343,15 @@ so the app says how things stand and Preferences draws it:
   passed on as it is (`{"do":{"id":4,"what":{"host":"check"}}}`: a
   `HostDo`; `{"server":{"do":"again"}}`: a `ServerAsk`) and done by
   `ui::host_do` and `ui::server_ask`, which the app's windows' buttons
-  called. The app lets go of a host's page, and of root's connection,
+  called. A Tweaks question can also carry `tweak_confirmation`.
+  Preferences keeps that number with the button it drew and replies
+  with `{"host":{"confirm_tweak":N}}`. Rex ignores an answer for a
+  different question. Keep `{"host":{"tweak":"go"}}` for pages from
+  older releases without the number. A disconnect invalidates the
+  inspection even if a new connection uses the same host name.
+  An ongoing change may finish over its own SSH connection.
+
+  The app lets go of a host's page, and of root's connection,
   when the last connection that showed it stops (`manage::let_go`: a
   pane closed, another section chosen, the socket gone). An app of
   protocol 1 doesn't know the two pages' names and would drop a `show`

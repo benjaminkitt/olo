@@ -244,7 +244,8 @@ fn head_of(name: String, mark: Element, state: String, address: &str) -> Element
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(m::SPACING))
+        // The connection label lines up with the text in a Tweaks alert.
+        .gap(px(m::WINDOW_INSET))
         .child(
             canvas(|g, b| {
                 icons::paint(g, b, "network");
@@ -291,6 +292,23 @@ pub fn render_plain_host(name: String, light: Light, state: String, address: &st
         .child(lead.page)
 }
 
+impl crate::records::HostPage {
+    /// The answer to the question on this page, as Preferences sends it.
+    pub fn tweak_answer(&self) -> HostDo {
+        match self.tweak_confirmation {
+            Some(id) => HostDo::ConfirmTweak(id),
+            None => HostDo::Tweak(crate::server_panel::ServerDo::Go),
+        }
+    }
+
+    /// An older Rex can keep sending the last inspection after the
+    /// control connection drops. An ongoing change still has a result
+    /// to show, but a cached list or question is no longer actionable.
+    pub fn visible_tweaks(&self) -> Option<&crate::records::Managed> {
+        self.tweaks.as_ref().filter(|record| self.stands.conn == HostConnState::Connected || record.shows_tweak_result())
+    }
+}
+
 /// What a button of the window asks for.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -325,6 +343,8 @@ pub enum HostDo {
     /// window's own record of the host (`server::for_tweaks`): a tweak
     /// put to the person, agreed to, left; the host looked at again.
     Tweak(crate::server_panel::ServerDo),
+    /// Apply the change shown by this confirmation only.
+    ConfirmTweak(u64),
     /// On Tweaks: a key chosen for root in the menu.
     TweakKey(usize),
     /// On Tweaks, in brush's question: the accounts there are too.

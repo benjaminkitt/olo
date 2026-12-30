@@ -808,12 +808,9 @@ pub fn tweaks_changed() {
 /// one reached over SSH, or isn't connected: the tab says so.
 fn begin_tweaks(hub: &Arc<RexHub>) {
     let Some(shown) = crate::host::current().filter(|shown| shown.tab == crate::host::TWEAKS) else { return };
+    let Some(connection) = crate::server::tweak_connection(hub, &shown) else { return };
     let Some((name, target)) = managed_host(hub, &shown.key) else { return };
-    if crate::server::for_tweaks(crate::server::current).is_some_and(|now| now.target == hub.with_agent(target.clone()) || crate::server::demo_mode()) {
-        return;
-    }
-    let connected = hub.state.lock().unwrap_or_else(|e| e.into_inner()).host_stands(&shown.key).is_some_and(|host| host.conn == crate::hub::HostConnState::Connected);
-    if !connected {
+    if crate::server::tweaks_for(hub, &shown).is_some_and(|now| now.target == hub.with_agent(target.clone()) || crate::server::demo_mode()) {
         return;
     }
     // (Rex's demo, for the tab's pictures and its lint: a made-up
@@ -822,10 +819,10 @@ fn begin_tweaks(hub: &Arc<RexHub>) {
     if crate::server::demo_mode() {
         let stage = std::env::var("OLO_REX_DEMO_TWEAKS").unwrap_or_else(|_| "limits".to_owned());
         crate::server::show_demo_tweaks(&stage, &name, target);
-        tweaks_changed();
-        return;
+    } else {
+        crate::server::for_tweaks(|| crate::server::open(hub, name, target));
     }
-    crate::server::for_tweaks(|| crate::server::open(hub, name, target));
+    crate::server::bind_tweaks(shown.host_instance_id, connection);
 }
 
 /// The move of the account on host `key` (the move under way shown, if
@@ -932,16 +929,14 @@ pub fn host_page(hub: &Arc<RexHub>) -> Option<olo_rex_panels::records::HostPage>
     let shown = crate::host::current()?;
     let (stands, live) = {
         let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.hosts.get(&shown.key)?.host_instance_id != shown.host_instance_id {
+            return None;
+        }
         (st.host_stands(&shown.key)?, st.host_screens.get(&shown.key).is_some_and(crate::activity_screens::host_supports_live_stream))
     };
-    Some(olo_rex_panels::records::HostPage {
-        managed: managed_host(hub, &shown.key).is_some(),
-        live,
-        tweaks: crate::server::for_tweaks(crate::server::current),
-        backup_page: crate::backup::page_for(&shown.key),
-        shown,
-        stands,
-    })
+    let tweaks = crate::server::tweaks_for(hub, &shown);
+    let tweak_confirmation = tweaks.as_ref().and_then(|record| (matches!(record.stage, crate::server::Stage::Confirm { .. }) && record.confirm_id != 0).then_some(record.confirm_id));
+    Some(olo_rex_panels::records::HostPage { managed: managed_host(hub, &shown.key).is_some(), live, tweaks, tweak_confirmation, backup_page: crate::backup::page_for(&shown.key), shown, stands })
 }
 
 /// The Host page is of the host `key` from now, at the tab named where
@@ -1006,6 +1001,20 @@ pub fn show_server(hub: &Arc<RexHub>, key: Option<&str>, update: bool) -> bool {
 pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
     use crate::host_panel::HostDo;
     let hub = hub.clone();
+    if matches!(what, HostDo::Tweak(_) | HostDo::ConfirmTweak(_) | HostDo::TweakKey(_) | HostDo::TweakEveryone(_)) {
+        let Some(shown) = crate::host::current().filter(|s| s.tab == crate::host::TWEAKS) else { return };
+        use crate::server_panel::ServerDo;
+        match crate::server::tweaks_for(&hub, &shown) {
+            None if matches!(what, HostDo::Tweak(ServerDo::Again)) => return begin_tweaks(&hub),
+            None => return,
+            Some(record) if matches!(what, HostDo::ConfirmTweak(id) if id == 0 || id != record.confirm_id) => return,
+            Some(record) => match record.stage {
+                crate::server::Stage::Working { .. } => return,
+                crate::server::Stage::Failed { .. } if record.server.is_some() && !matches!(what, HostDo::Tweak(ServerDo::Back | ServerDo::Close)) => return,
+                _ => {}
+            },
+        }
+    }
     match what {
         HostDo::Move => {
             if let Some(shown) = crate::host::current() {
@@ -1026,8 +1035,8 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
                 crate::backup::show_host(&hub, Some(&shown.key));
             }
             // (On Tweaks, the host's settings are what is asked again.)
-            if crate::host::current().is_some_and(|shown| shown.tab == crate::host::TWEAKS)
-                && crate::server::for_tweaks(crate::server::current).is_some_and(|now| now.stage == crate::server::Stage::Shown)
+            if let Some(shown) = crate::host::current().filter(|s| s.tab == crate::host::TWEAKS)
+                && crate::server::tweaks_for(&hub, &shown).is_some_and(|now| now.stage == crate::server::Stage::Shown)
             {
                 crate::server::for_tweaks(|| crate::server::again(&hub));
             }
@@ -1069,7 +1078,6 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
         HostDo::Tweak(what) => {
             use crate::server_panel::ServerDo;
             match what {
-                ServerDo::Again if crate::server::for_tweaks(crate::server::current).is_none() => begin_tweaks(&hub),
                 ServerDo::Again => crate::server::for_tweaks(|| crate::server::again(&hub)),
                 ServerDo::Back => crate::server::for_tweaks(crate::server::back),
                 ServerDo::Go => crate::server::for_tweaks(|| crate::server::go(&hub)),
@@ -1085,6 +1093,7 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
                 ServerDo::LetIn | ServerDo::ShowLog | ServerDo::LogOf(_) | ServerDo::Refresh | ServerDo::Copy => {}
             }
         }
+        HostDo::ConfirmTweak(_) => crate::server::for_tweaks(|| crate::server::go(&hub)),
         HostDo::TweakKey(i) => crate::server::for_tweaks(|| crate::server::choose_key(i)),
         HostDo::TweakEveryone(on) => crate::server::for_tweaks(|| crate::server::everyone(on)),
         HostDo::ScreensDefault(on_host) => crate::host::screens_default(&hub, on_host),

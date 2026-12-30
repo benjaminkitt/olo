@@ -647,10 +647,17 @@ pub fn render_stage(
                 None => parts::well(parts::mono_lines(lines)),
             };
             said.extend([gap(m::SPACING), small(over).into_element(), gap(m::TIGHT - 2.0), well]);
-            if matches!(action, Action::Untune(olo_rex_client::tune::Tune::RexLimits)) && changes.is_some() {
-                let path = action.shown(server);
-                let paths = div().w_full().flex().flex_col().children(path.lines().map(|p| StringView::new(p.to_owned()).mono(true).size(parts::COMMAND_SIZE).dim(true).height(CHANGE_ROW)));
-                said.extend([gap(m::TIGHT), paths.into_element()]);
+            // Apply and Put Back target the same file for this connection.
+            // A batch can omit Rex limits if the host already meets them.
+            use olo_rex_client::tune::Tune;
+            let rex_file = match action {
+                Action::Tune(kinds) => kinds.contains(&Tune::RexLimits) && server.tuning.as_ref().is_some_and(|t| t.short().contains(&Tune::RexLimits)),
+                Action::Untune(Tune::RexLimits) => true,
+                _ => false,
+            };
+            if rex_file && changes.is_some() {
+                let path = Action::Untune(Tune::RexLimits).shown(server);
+                said.extend([gap(m::TIGHT), StringView::new(path).mono(true).size(parts::COMMAND_SIZE).dim(true).name(true).height(CHANGE_ROW).into_element()]);
             }
             // (The safe button is the one Return presses where
             // something ends by it: a server stopped under its
@@ -723,10 +730,10 @@ pub fn confirm_over(command: bool, action: &Action, root: &str, changes: Option<
         (_, Action::Update | Action::ChangeChannel(_)) => olo_kit::tr!("Olo Rex Client will install this build as {}.", root).into(),
         (true, _) => olo_kit::tr!("Olo Rex Client runs this as {}:", root).into(),
         // (One of them is "this".)
-        (false, Action::Tune(_)) if changed == 1 => olo_kit::tr!("Rex sets this as {}:", root).into(),
+        (false, Action::Tune(_)) if changed == 1 => olo_kit::tr!("Olo Rex Client sets this as {}:", root).into(),
         (false, Action::Tune(_)) if changed > 1 && !shell_only => olo_kit::tr!("Olo Rex Client sets these {} settings as {}:", changed, root).into(),
         (false, Action::Tune(_)) => olo_kit::tr!("Olo Rex Client sets these as {}:", root).into(),
-        (false, Action::Untune(_)) if changed == 1 => olo_kit::tr!("Rex sets this back as {}:", root).into(),
+        (false, Action::Untune(_)) if changed == 1 => olo_kit::tr!("Olo Rex Client sets this back as {}:", root).into(),
         (false, Action::Untune(_)) if changed > 1 && !shell_only => olo_kit::tr!("Olo Rex Client sets these {} settings back as {}:", changed, root).into(),
         (false, Action::Untune(_)) if changes.is_some() => olo_kit::tr!("Olo Rex Client sets these back as {}:", root).into(),
         (false, Action::Untune(_)) if lines_len == 1 => olo_kit::tr!("Olo Rex Client removes this as {}:", root).into(),
@@ -1409,7 +1416,8 @@ mod tests {
         use olo_rex_client::tune::Tune;
         let val = |name: &str| Change::Value { name: name.into(), now: "1".into(), new: "2".into(), plain: false, inside: false, number: true };
         let one = [val("MaxSessions")];
-        assert_eq!(confirm_over(false, &Action::Tune(vec![Tune::Sessions]), "root@dev-box.example", Some(&one), 1), "Rex sets this as root@dev-box.example:");
+        assert_eq!(confirm_over(false, &Action::Tune(vec![Tune::Sessions]), "root@dev-box.example", Some(&one), 1), "Olo Rex Client sets this as root@dev-box.example:");
+        assert_eq!(confirm_over(false, &Action::Untune(Tune::Sessions), "root@dev-box.example", Some(&one), 1), "Olo Rex Client sets this back as root@dev-box.example:");
         let four = [val("--max-windows"), val("--max-panes"), val("--max-sessions"), val("--max-blocks")];
         assert_eq!(confirm_over(false, &Action::Tune(vec![Tune::RexLimits]), "root@dev-box.example", Some(&four), 4), "Olo Rex Client sets these 4 settings as root@dev-box.example:");
         assert_eq!(confirm_over(false, &Action::Untune(Tune::RexLimits), "root@dev-box.example", Some(&four), 2), "Olo Rex Client sets these 4 settings back as root@dev-box.example:");

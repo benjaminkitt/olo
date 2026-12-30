@@ -676,6 +676,12 @@ pub struct Managed {
 }
 
 impl Managed {
+    /// A change running on the host has its own SSH channel. Its progress
+    /// and any failure still belong to that host after Rex disconnects.
+    pub fn shows_tweak_result(&self) -> bool {
+        matches!(self.stage, Stage::Working { .. }) || (self.server.is_some() && matches!(self.stage, Stage::Failed { .. }))
+    }
+
     /// Who runs root's work, as it is said to the person, once, over what
     /// is run ("Olo Rex Client runs this as {}:"): `root@HOST`, or root through the
     /// account's sudo ("root, with sudo as alice": "as alice with sudo"
@@ -774,6 +780,10 @@ pub struct HostPage {
     /// The machine's own settings (the Tweaks tab), as root last found
     /// them, where they have been asked for.
     pub tweaks: Option<Managed>,
+    /// A newer Rex can check the answer against the exact question that
+    /// Preferences drew. Older releases omit this and take a plain Go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tweak_confirmation: Option<u64>,
     /// Live state for the Backups tab (settings, progress, snapshots, Drive
     /// quota, and connected Google accounts).
     #[serde(default)]

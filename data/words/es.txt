@@ -44532,14 +44532,14 @@ Restaurar…
 Reading {}’s settings…
 Leyendo los ajustes de {}…
 
-Rex sets this as {}:
-Rex establece este valor como {}:
+Olo Rex Client sets this as {}:
+Olo Rex Client establece este valor como {}:
 
 Olo Rex Client sets these {} settings as {}:
 Olo Rex Client cambia estos {} ajustes como {}:
 
-Rex sets this back as {}:
-Rex restaura este valor como {}:
+Olo Rex Client sets this back as {}:
+Olo Rex Client restaura este valor como {}:
 
 Olo Rex Client sets these {} settings back as {}:
 Olo Rex Client restaura estos {} ajustes como {}:

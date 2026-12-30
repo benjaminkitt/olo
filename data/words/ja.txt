@@ -44119,14 +44119,14 @@ Put Back…
 Reading {}’s settings…
 {} の設定を読み込み中…
 
-Rex sets this as {}:
-Rex は {} として次の値を設定します:
+Olo Rex Client sets this as {}:
+Olo Rex Client は {} として次の値を設定します:
 
 Olo Rex Client sets these {} settings as {}:
 Olo Rex Client は {1} として次の {0} 件の設定を変更します:
 
-Rex sets this back as {}:
-Rex は {} として次の値を元に戻します:
+Olo Rex Client sets this back as {}:
+Olo Rex Client は {} として次の値を元に戻します:
 
 Olo Rex Client sets these {} settings back as {}:
 Olo Rex Client は {1} として次の {0} 件の設定を元に戻します:

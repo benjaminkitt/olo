@@ -44119,14 +44119,14 @@ Put Back…
 Reading {}’s settings…
 正在讀取 {} 的設定…
 
-Rex sets this as {}:
-Rex 會以 {} 的身分設定下列值：
+Olo Rex Client sets this as {}:
+Olo Rex Client 會以 {} 的身分設定下列值：
 
 Olo Rex Client sets these {} settings as {}:
 Olo Rex Client 會以 {1} 的身分更改下列 {0} 項設定：
 
-Rex sets this back as {}:
-Rex 會以 {} 的身分還原下列值：
+Olo Rex Client sets this back as {}:
+Olo Rex Client 會以 {} 的身分還原下列值：
 
 Olo Rex Client sets these {} settings back as {}:
 Olo Rex Client 會以 {1} 的身分還原下列 {0} 項設定：

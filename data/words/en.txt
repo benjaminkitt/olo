@@ -14704,9 +14704,9 @@ To restart:
 What went wrong:
 Put Back…
 Reading {}’s settings…
-Rex sets this as {}:
+Olo Rex Client sets this as {}:
 Olo Rex Client sets these {} settings as {}:
-Rex sets this back as {}:
+Olo Rex Client sets this back as {}:
 Olo Rex Client sets these {} settings back as {}:
 Olo Rex Client sets these back as {}:
 Olo Rex Client removes this as {}:

@@ -44532,14 +44532,14 @@ Put Back…
 Reading {}’s settings…
 {} की सेटिंग पढ़ी जा रही हैं…
 
-Rex sets this as {}:
-Rex, {} के रूप में यह मान सेट करेगा:
+Olo Rex Client sets this as {}:
+Olo Rex Client, {} के रूप में यह मान सेट करेगा:
 
 Olo Rex Client sets these {} settings as {}:
 Olo Rex Client, {1} के रूप में ये {0} सेटिंग बदलेगा:
 
-Rex sets this back as {}:
-Rex, {} के रूप में यह मान बहाल करेगा:
+Olo Rex Client sets this back as {}:
+Olo Rex Client, {} के रूप में यह मान बहाल करेगा:
 
 Olo Rex Client sets these {} settings back as {}:
 Olo Rex Client, {1} के रूप में ये {0} सेटिंग बहाल करेगा:

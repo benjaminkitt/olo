@@ -45358,14 +45358,14 @@ Put Back…
 Reading {}’s settings…
 Чтение настроек {}…
 
-Rex sets this as {}:
-Rex задаст это значение от имени {}:
+Olo Rex Client sets this as {}:
+Olo Rex Client задаст это значение от имени {}:
 
 Olo Rex Client sets these {} settings as {}:
 Olo Rex Client изменит настройки ({}) от имени {}:
 
-Rex sets this back as {}:
-Rex восстановит это значение от имени {}:
+Olo Rex Client sets this back as {}:
+Olo Rex Client восстановит это значение от имени {}:
 
 Olo Rex Client sets these {} settings back as {}:
 Olo Rex Client восстановит настройки ({}) от имени {}:
