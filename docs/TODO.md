@@ -19678,7 +19678,7 @@ spaces when another filter changes. Four tests, each failing on main
   lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on that limit and revisit the remaining load reports (`apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`).
+- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on that limit.
 
 #### Features and enhancements
 
@@ -22184,8 +22184,6 @@ spaces when another filter changes. Four tests, each failing on main
     - Tracker, small window (Opus #17): "When only one column fits, let it fill the width with its scroll bar flush right"; "Hide the horizontal scroll bar until a second column opens"; "a minimum window height that shows at least 6 rows".
     - Deskbar (Opus #18, #19): menu shortcuts "with no spaces: "⌥⌘Space", "⌘F3", "⌃⌘Q"" and U+2303 for Control, a separator before "Lock Screen"; the tray's four icons "as 16 pt Olo isometric icons".
     - Small items (Opus #20): "Keyboard Shortcuts" needs its "…"; Display's four pop-ups "all four 112 pt"; Date & Time's 28-pt tab inset to 12; a web-document icon for .html; tone hands "16 pt glyphs in 22 pt squares, on a sunken white strip".
-    - Verify the Emoji Picker’s warm-up sizes in the running window,
-      including later pages and skin tones (Astra #26).
     - Consider showing a card for an unreadable PDF in Viewer, as
       for a damaged picture. It could include the icon, filename,
       reason and Show in Tracker.
@@ -22258,7 +22256,7 @@ spaces when another filter changes. Four tests, each failing on main
     decision in the bridge skill.
 
 
-- **Auto Approve on another desktop and pointer input in a chooser.**
+- **Auto Approve and input from another Rex client.**
   A brief Rex command can send a key that the program never
   echoes. Older clients can do the same, as can another desktop
   without permission to control Rex. API revision 31 reports
@@ -22266,9 +22264,6 @@ spaces when another filter changes. Four tests, each failing on main
   server to report accepted input per pane without its contents,
   and to reject an automatic Return if input arrived after the
   last check. Connecting or reading must leave the timer alone.
-  Check wheel and drag behavior on private Claude Code and Codex
-  screens. Make the test programs reproduce the moves that affect
-  the answer
   (Astra, 2026-11-27, `astra-e95bcee5e0`).
 
 
@@ -23372,12 +23367,9 @@ spaces when another filter changes. Four tests, each failing on main
     Account ends the current task and clears the host's setup
     queue. Decide whether Stop in Repositories should end only
     the clone or also clear that queue.
-  - **Window state.** Check a live reload with Preferences open
-    on a Rex host. The saved state restores the host, search and
-    Permissions page in isolation. With Cascade, opening Hosts
-    and Ports from Rex puts the Preferences tab over the first
-    four menu titles in Rex. Decide whether to change that
-    placement. Check for overlap with list headings separately.
+  - **Window placement.** With Cascade, opening Hosts and Ports
+    from Rex puts the Preferences tab over the first four menu
+    titles in Rex. Decide whether to change that placement.
   - **Host setup.** Check the remaining host settings without
     systemd. The Rex service limits already report when systemd
     is unavailable. Check which other changes reach running
@@ -32049,6 +32041,31 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Emoji Picker on later pages.**~~ With the Noto Color Emoji
+  font used by Agent Screens, the picker prepared each grid glyph
+  at the size it drew. We checked all 1,923 choices at five scales
+  and all six skin tone settings at 1×.
+- ~~**Rex host preferences after a reload.**~~ A private desktop
+  kept the selected host, Permissions page and search through
+  four reloads. The Add Host tab cleared the host list headings.
+- ~~**Wheel and drag input in Rex permission choosers.**~~ Codex
+  0.180.0 and Claude Code 2.1.358 kept the selected answer when
+  the wheel turned or a drag began on No. Both test programs
+  used to move the mark as soon as the button went down. They
+  now keep it in place. Claude Code declines a click on No when
+  the button comes up without a drag. The private Rex desktop
+  reproduced both drag failures and passed with the correction.
+- ~~**Rex and AirPlay tests under load.**~~ The simulated Rex desktop
+  now signals when it has the input and waits for the test to interrupt
+  it. A late observer still sees a completed lookup. AirPlay’s simulated
+  receiver uses the playback test’s time limit for its clock reply and
+  both film requests.
+- ~~**Cancel Job during an Armada reconnect.**~~ Armada keeps
+  the last job list visible and disables Cancel Job in the menu
+  and window. The checks covered a single selection and two jobs
+  in the same project. With a host connected, Return dismissed
+  the question. Cancel Job sent the selected job ID.
 
 - ~~**Armada checks under load.**~~ The Codex effort and native
   goal tests can pause for redraws on a private clock. The QUIC
