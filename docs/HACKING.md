@@ -2673,8 +2673,8 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   An app_server from before `EndSession` refuses it as a bad request,
   and Deskbar then does what it did before (`Request::Quit`, or asks
   logind itself). The power button's Log Out, Restart and Shut Down
-  (asking first and not asking) take the same road; Immediately and
-  Ctrl+Alt+Backspace end at once.
+  actions use the same request whether they ask first or not.
+  Immediately and the emergency quit shortcut end the session at once.
 * **Restart, Shut Down and Sleep only on the computer's own session.**
   Deskbar asks logind to restart, shut down or sleep only where
   `PowerStatus::seat` is set (app_server's `Backend::IS_SESSION`: the
@@ -9787,7 +9787,12 @@ Mesa's kmsro, so a primary GPU without modesetting is skipped rather
 than treated as fatal. Under GDM the session's output goes to the journal
 (`journalctl -b | grep olo`). If app_server can't start, the session
 gives up after 5 crashes a minute and the login screen comes back;
-Ctrl+Alt+Backspace, without Command, quits the session.
+The keyboard profile determines which shortcuts reach the session.
+On the US layout with the BeOS profile, Ctrl+right Alt+Backspace
+quits immediately. Left Alt is Command and Ctrl+left Alt+Backspace
+goes to the app. Ctrl+Super+Backspace restores the window. In the
+Mac profile, Ctrl+Alt+Backspace restores it. When an app captures
+the keyboard, the app gets these keys.
 
 ### Renamed from Tabula
 
@@ -28535,13 +28540,16 @@ build tree, which mustn't be installed again).
   database first, `$SHELL` from login after), so its next window is
   brush at once.
 
-- **olo-brush's process goes where the shell is**: brush keeps its
-  working folder for what it runs, not as its own process's, so its
-  `/proc/PID/cwd` stayed where it started, and Terminal (which reads a
-  tab's folder there: its repository, worktree and PR, where a new tab
-  opens) saw a tab `cd`'d into a worktree as still in its first folder.
-  olo-brush's `prompt` hook (vendor/brush-interactive's, called as each
-  prompt shows) moves the process there, as other shells move on `cd`.
+- **Working folders in Terminal.** Doctor installs olo-brush as
+  `brush`. Its prompt hook changes the process directory as the
+  prompt appears. When a folder report differs from that directory,
+  Terminal's output thread checks the running executable for
+  `HINTER_MARK` outside the emulator lock. It caches the result by
+  PID, device and inode. This check also applies to a reattached tab.
+  Only an external brush with a complete, unmarked executable of at
+  most 64 MiB can override the process directory. External brush can
+  keep its folder in memory. A PTY cannot prove who wrote a queued
+  report.
 - **Programs worth having** (`TOOLS`, `tool_list`): just, uv, mise and
   worktrunk (`wt`), each suggested while it's on no folder of PATH nor
   in ~/.local/bin or ~/.cargo/bin (where installers put them, which a
@@ -32819,10 +32827,12 @@ for the hook in `$XDG_RUNTIME_DIR/olo-terminal-groups-<display>.json`
 they change, with `remember`); off, it's removed. The hook
 (`olo-terminal --agent-context`, before anything else in `main`) reads
 the session on stdin (`session_id`, `cwd`, `hook_event_name`) and every
-Terminal's file (tabs whose shells are gone left out), finds the tab:
-Claude Code runs it under the tab's shell (an ancestor's pid), Codex in
-its daemon (by the session's folder, a tab running an agent first, with
-2.5 s for a tab just opened to be written), and prints the block; on
+Terminal's file, ignoring tabs whose shells have exited. Claude
+Code runs the hook under its tab's shell. For Codex's shared server,
+the folder must identify a single possible tab. A tab whose agent
+has yet to appear can be the caller. At session start the hook waits
+up to 2.5 s for the snapshot to identify the tab. It prints the
+group instructions at the start and on
 `UserPromptSubmit` only if it changed since it last told that session
 (`$XDG_RUNTIME_DIR/olo-agent-context/<session>`), so a tab joining or
 leaving the group is known from the next turn.
@@ -32906,8 +32916,8 @@ said). An agent sees it from its next start. The service finds
 the tab from the process that asked (the socket's holder: agents'
 processes, `claude`, `codex`, `node`, looked in first; every process
 of the user's otherwise, about 25 to 45 ms more; only for `tools/call`): it and its ancestors, as the hook does (Claude Code
-is under the tab's shell; Codex by the folder the agent passes as
-`cwd`, the tab running the same agent first). Who asks is an
+is under the tab's shell, and the folder Codex passes as
+`cwd` must identify a single candidate). Who asks is an
 `agent_context::Asker`: its family as far as it says which tab, and
 *nothing from a server all an agent's sessions share on*. Codex's app
 server (`codex app-server`, codex-cli 0.170) is one daemon for every
@@ -47432,35 +47442,29 @@ under the mark (any permission question, whatever its shape: Terminal's
 "Auto Approve", above; `Do::Down` first where that yes is further down,
 then Return once the mark is seen on it), or the
 message (the pane's Agents) then Return 150 ms later into the
-agent's own prompt, its turn over, never into a chooser. Typing in the
-pane, or Stop in the countdown over its screen's top right, makes the
-question the person's (`Help::theirs`, kept). **Typing is keys and
-text, whichever way they go** (`RexHub::write_input`, and
-`send_rex_key` for the keys the server encodes: every key with Control
-or Alt, and all of a program's that asked for the kitty protocol's);
-**what the pointer does is not typing** (`RexHub::send_pointer`: a
-press, a release, a move, the wheel's steps and its arrows, for a
-program that asked to be told). Claude Code and Codex ask for every
-move of the pointer (mode 1003), and each report went as typing until
-2026-11-27: the pointer crossing such a pane, a click to bring it
-forward, or the wheel turned to read a long command took the question
-for the person for good, and no countdown showed (Ben: "it seems auto
-approve still doesn't work in rex terminal? i see no countdown"); it
-also began Keep It Going's quiet again at every cell crossed. A click
-may move the chooser's mark, and Return is pressed on what the screen
-here shows, which is from before the click until the program has
-drawn again. So a click in the pane already in front is the person's,
-as a key is (`send_pointer_press(…, in_front)`, `RexHub::has_focus`
-asked before the click brings the pane forward), and the wheel's
-arrows are keys (`send_input`). A click that brings a pane forward,
-and its release, is neither typing nor nothing: the question stays
-Auto Approve's and is not answered for `agent::SETTLE` (1.5 s) after
-it, then read again (`Watch::touched`: a pause, never a stop). Moves,
-and the wheel's steps told to a program that hears the mouse, are
-passive. (Two code reviews, 2026-11-27: with every click passive, one
-100 ms before the countdown's end that moved the mark to "don't ask
-again" had Return confirm that; a pause alone leaves the same to a
-repaint slower than the pause.) While a question counts
+agent's own prompt once its turn ends. Keep It Going leaves a chooser
+alone.
+
+Before sending an automatic answer, Rex checks the server's latest
+screen against the live pane and the original question. A changed
+selection, missing rows or an incomplete reply leaves the question
+to the person. Connecting or reading alone leaves the countdown
+running. Typing or using Stop pauses approval for that question
+(`Help::theirs`). A press in the active pane and wheel steps sent as
+arrow keys count as input. A click that brings the pane forward gives
+the program 1.5 s to redraw (`agent::SETTLE`). Pointer motion and
+wheel reports to a program that tracks the mouse are passive. Rex
+still checks the choice after the program redraws.
+
+When both desktops allow “Control Rex windows and panes” for this
+host, `olo.approval.input` lets one stop the other's countdown on
+the same pane. Both verify the Unix account and session membership.
+The receiver checks its child policy. The notice carries only the
+question key and process ID. A key sent by an older client or a brief
+command may have no visible effect. Rex API revision 31 gives other
+clients no reliable way to distinguish that case from a read.
+
+While a question counts
 down the window is redrawn once a second, and not otherwise. The tab,
 the pane's head and its Activity row carry the marks
 (`widgets::agent_marks`), and the tab's words say "kept going" and
@@ -52183,6 +52187,16 @@ agents through the night, could not move to it.
   question. What a pattern names, what couldn't be read off the screen
   whole, and a box with no such choice are written down and told as
   before: to its minder if it has one, else on the parent's watch.
+  For a Claude Code MCP call, the service checks the arguments,
+  heading and method. It also checks a version with wrapped words
+  joined. An exception on either reading leaves the question for
+  review. An indented row of dashes belongs to the command. Empty
+  or ambiguous command fences need a manual answer.
+  If the selection moves beyond the arrows the service sent, the
+  list pauses for that question, even if the mark returns. Input
+  accepted through `olo agent send` also pauses it. A read, a
+  refused write and input in another pane leave it running.
+  An explicit `approve` still works.
   Each thing allowed is kept with what a minder answered (`mind NAME`:
   `did: "allowed"`, `by: "list"`, the whole of what was asked), and
   `mind NAME` lists the patterns. No model reads any of it: nothing is
