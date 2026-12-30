@@ -80,6 +80,8 @@ enum Outcome {
     Fixing,
     Fixed,
     Failed(String),
+    /// Only a failed fix can turn the fix button into Try Again.
+    IgnoreFailed(String),
 }
 
 /// What comes back after an upgrade: what was fixed this time, and
@@ -515,8 +517,16 @@ impl Doctor {
     /// and the tray as it says at once.
     fn ignore(&mut self, id: &str, on: bool, cx: &mut Cx<Self>) {
         if let Err(e) = crate::ignored::set(id, on) {
-            self.outcomes.insert(id.to_owned(), Outcome::Failed(format!("It couldn't be kept: {e}.")));
+            use std::io::ErrorKind;
+            let reason = match e.kind() {
+                ErrorKind::InvalidData | ErrorKind::UnexpectedEof | ErrorKind::InvalidInput => olo_kit::en!("The file couldn't be read.").into(),
+                _ => e.to_string(),
+            };
+            self.outcomes.insert(id.to_owned(), Outcome::IgnoreFailed(reason));
             return cx.invalidate();
+        }
+        if matches!(self.outcomes.get(id), Some(Outcome::IgnoreFailed(_))) {
+            self.outcomes.remove(id);
         }
         if let Some(r) = self.report.as_mut() {
             r.move_ignored(id, on);
@@ -754,6 +764,7 @@ impl Doctor {
             Some(Outcome::Fixing) => Some(StringView::new(said).wrap(true).color(going)),
             Some(Outcome::Fixed) => Some(StringView::new(done).color(style::c(p.hue_text(olo_theme::Hue::Green)))),
             Some(Outcome::Failed(e)) => Some(StringView::new(failure(e)).wrap(true).color(style::c(p.failure))),
+            Some(Outcome::IgnoreFailed(e)) => Some(ignore_error(e)),
             None => None,
         };
         // Checked to be done with the others (the button under the list),
@@ -790,11 +801,14 @@ impl Doctor {
             .child(choose)
             .child(Tag::new(f.severity.label()).fill(tag_fill(f.severity, &p)).beside_paragraph(style::PLAIN_SIZE))
             .child(div().flex_1().min_w_0().child(StringView::new(title.clone()).bold(true).wrap(true).color(ink.text)));
-        let mut buttons = div().flex().items_center().gap(px(m::SPACING));
-        let status = if inline {
+        let mut buttons = finding_actions();
+        // Keep the two actions together below an error saving Ignore.
+        let status = if inline || matches!(outcome, Some(Outcome::IgnoreFailed(_))) {
             status
         } else {
-            buttons = buttons.child(div().flex_1().min_w_0().children(status));
+            if let Some(status) = status {
+                buttons = buttons.child(div().flex_1().flex_basis(px(DETAIL_LEAST)).min_w_0().child(status));
+            }
             None
         };
         // Not wanted: set aside, quietly (ignored.rs). A link, so the
@@ -809,14 +823,7 @@ impl Doctor {
             );
         }
         if let Some(fix) = &f.fix {
-            let id = f.id.clone();
-            let label = if matches!(outcome, Some(Outcome::Failed(_))) { olo_kit::words::tr("Try Again").to_owned() } else { button_label(f, fix) };
-            buttons = buttons.child(
-                Button::new(label)
-                    .id(format!("fix-{}", f.id))
-                    .enabled(outcome != Some(&Outcome::Fixing))
-                    .on_click(cx.listener(move |d: &mut Doctor, _: &ClickEvent, cx| d.fix(std::slice::from_ref(&id), cx))),
-            );
+            buttons = buttons.child(fix_button(f, fix, outcome, cx));
         }
         // (Its paragraphs, a blank line between them in the text, set
         // half a line apart: a whole empty line was as much as the room
@@ -835,8 +842,26 @@ impl Doctor {
         // (That a fix may never end is said on a line of its own, the
         // card's whole width, over the row of buttons: beside them it
         // wrapped to three short lines and pushed them off their row.)
-        card(Some(title)).gap(px(m::TIGHT)).child(top).child(detail).children(still).child(div().pt(px(m::TIGHT)).child(buttons))
+        card(Some(title)).gap(px(m::TIGHT)).child(top).child(detail).children(status).children(still).child(div().pt(px(m::TIGHT)).child(buttons))
     }
+}
+
+/// A long translated fix can take a line of its own below Ignore.
+fn finding_actions() -> Element {
+    div().flex().flex_wrap().items_center().justify_end().gap(px(m::SPACING))
+}
+
+fn fix_button(f: &Finding, fix: &Fix, outcome: Option<&Outcome>, cx: &mut Cx<Doctor>) -> Button {
+    let label = if matches!(outcome, Some(Outcome::Failed(_))) { olo_kit::words::tr("Try Again").to_owned() } else { button_label(f, fix) };
+    let button = Button::new(label);
+    // The list has a scrollbar and a two-line border. Some translations
+    // need the small button even when the fix has the whole row.
+    let scale = cx.scale_factor();
+    let edge = 2.0 * style::line_pixels(scale) / scale;
+    let room = f32::from(cx.viewport_size().width) - olo_kit::widgets::SCROLL_BAR - 2.0 * (m::WINDOW_INSET + edge + m::SPACING + m::CARD_INSET);
+    let button = if button.natural_width() > room { button.small().max_width(room) } else { button };
+    let id = f.id.clone();
+    button.id(format!("fix-{id}")).enabled(outcome != Some(&Outcome::Fixing)).on_click(cx.listener(move |d: &mut Doctor, _: &ClickEvent, cx| d.fix(std::slice::from_ref(&id), cx)))
 }
 
 fn button_label(f: &Finding, fix: &Fix) -> String {
@@ -851,6 +876,11 @@ fn button_label(f: &Finding, fix: &Fix) -> String {
 
 fn failure(text: &str) -> String {
     crate::fix::package_refusal(text).unwrap_or_else(|| curled(text))
+}
+
+fn ignore_error(error: &str) -> StringView {
+    let reason = curled(olo_kit_base::files::system_reason(error));
+    StringView::new(olo_kit::tr!("Couldn’t save “{}”: {}", "doctor-ignored.json", reason)).wrap(true).color(style::c(theme::palette().failure))
 }
 
 /// Words as the window shows them: an apostrophe between two letters
@@ -1139,15 +1169,18 @@ impl View for Doctor {
                     let mut lines = card(None).gap(px(m::STACK));
                     // (The tags in a column as wide as the widest, so the
                     // titles line up.)
-                    let tags = r.ignored.iter().map(|f| style::tag_width(f.severity.label(), style::DETAIL_SIZE, &style::ui_font(olo_kit::FontWeight::BOLD))).fold(0.0, f32::max);
+                    let font = style::ui_font(olo_kit::FontWeight::BOLD);
+                    let tags = r.ignored.iter().map(|f| style::tag_width(olo_kit::words::tr(f.severity.label()), style::DETAIL_SIZE, &font)).fold(0.0, f32::max);
+                    let least = tags + m::MARK_GAP + link_button_width(olo_kit::words::tr("Stop Ignoring"));
                     for f in &r.ignored {
                         let outcome = self.outcomes.get(&f.id);
-                        let mut text = div().flex().flex_col().gap(px(2.0)).child(StringView::new(r.shown_detail(&f.title).unwrap_or_else(|| curled(&f.title))).wrap(true).color(ink.dim));
+                        let mut text = div().flex().flex_col().gap(px(m::TIGHT)).child(StringView::new(r.shown_detail(&f.title).unwrap_or_else(|| curled(&f.title))).wrap(true).color(ink.dim));
                         match outcome {
                             Some(Outcome::Fixing) => {
                                 text = text.child(StringView::new(self.progress.get(&f.id).cloned().unwrap_or_else(|| olo_kit::words::tr(words(Some(f.severity)).0).to_owned())).wrap(true).color(ink.dim))
                             }
                             Some(Outcome::Failed(e)) => text = text.child(StringView::new(failure(e)).wrap(true).color(style::c(p.failure))),
+                            Some(Outcome::IgnoreFailed(e)) => text = text.child(ignore_error(e)),
                             _ => {}
                         }
                         // (Back among the rest with a link, as Ignore set
@@ -1161,17 +1194,11 @@ impl View for Doctor {
                                     .on_click(cx.listener(move |d: &mut Doctor, _: &ClickEvent, cx| d.ignore(&id, false, cx))),
                             ),
                         );
-                        let side = f.fix.as_ref().map(|fix| {
-                            let id = f.id.clone();
-                            let label = if matches!(outcome, Some(Outcome::Failed(_))) { olo_kit::words::tr("Try Again").to_owned() } else { button_label(f, fix) };
-                            Button::new(label)
-                                .id(format!("fix-{}", f.id))
-                                .enabled(outcome != Some(&Outcome::Fixing))
-                                .on_click(cx.listener(move |d: &mut Doctor, _: &ClickEvent, cx| d.fix(std::slice::from_ref(&id), cx)))
-                                .into_element()
-                        });
+                        let side = f.fix.as_ref().map(|fix| fix_button(f, fix, outcome, cx));
                         let tag = div().w(px(tags)).flex_shrink_0().child(Tag::new(f.severity.label()).beside_paragraph(style::PLAIN_SIZE));
-                        lines = lines.child(row(tag, text, side));
+                        // Keep Stop Ignoring whole when the fix moves below the title.
+                        let main = row(tag, text, None).flex_1().flex_basis(px(least)).min_w_0();
+                        lines = lines.child(finding_actions().child(main).children(side));
                     }
                     list = list.child(lines);
                 }
@@ -1674,6 +1701,100 @@ pub(crate) mod tests {
 
     fn finding(id: &str, severity: Severity) -> Finding {
         Finding { id: id.into(), severity, title: id.into(), detail: String::new(), fix: Some(Fix { label: "Fix".into(), root: false, steps: vec![] }) }
+    }
+
+    #[test]
+    fn an_ignore_error_never_offers_the_driver_install_as_a_retry() {
+        use olo_kit::lint;
+
+        let home = crate::test_dir::new("doctor-ignore-");
+        if lint::own_program_with("app::tests::an_ignore_error_never_offers_the_driver_install_as_a_retry", |child| {
+            child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_DOCTOR_DEMO", "1");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let path = crate::ignored::path();
+        assert_eq!(path, std::env::temp_dir().join(".config/olo/doctor-ignored.json"));
+        std::fs::create_dir_all(&path).unwrap();
+        let mut report = Report::default();
+        checks::fedora_video(&mut report, Some((true, Vec::new())));
+        let window = olo_kit::open_window(WindowOptions::new(TITLE, 600.0, 580.0), |_| Doctor { report: Some(report), show_ignored: true, ..Doctor::default() });
+        let ignore = |on| {
+            window.update(move |d, cx| d.ignore("video:intel", on, cx));
+            lint::settle(&window);
+            let nodes = lint::nodes(&window);
+            let buttons = nodes.iter().filter(|n| n.role == "Button" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
+            assert!(buttons.contains(&"Install the Full Video Driver") && !buttons.contains(&"Try Again"), "{buttons:?}");
+            let ignored = buttons.contains(&"Stop Ignoring");
+            let error = nodes.iter().any(|n| !n.offscreen && n.name.as_deref().is_some_and(|name| name.contains("doctor-ignored.json")));
+            assert_eq!(error, on != ignored);
+            ignored
+        };
+        assert!(!ignore(true));
+        std::fs::remove_dir(&path).unwrap();
+        let damaged = br#"{"doctor":["other"]"#;
+        std::fs::write(&path, damaged).unwrap();
+        assert!(!ignore(true));
+        assert_eq!(std::fs::read(&path).unwrap(), damaged);
+        std::fs::remove_file(&path).unwrap();
+        assert!(ignore(true));
+        assert!(crate::ignored::all().contains("video:intel"));
+        std::fs::write(&path, damaged).unwrap();
+        assert!(ignore(false));
+        assert_eq!(std::fs::read(&path).unwrap(), damaged);
+        window.close();
+    }
+
+    #[test]
+    fn translated_actions_fit_a_third_of_the_screen_even_when_ignored() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            for lang in ["de", "es", "fr", "nl"] {
+                olo_kit::words::set(lang);
+                let mut report = Report::default();
+                checks::fedora_video(&mut report, Some((true, Vec::new())));
+                let mut temp = finding("tmp:memory", Severity::Advice);
+                temp.title = "Temporary files take memory".into();
+                temp.fix.as_mut().unwrap().label = "Keep Temporary Files on Disk".into();
+                report.ignored.push(temp);
+                let window = olo_kit::open_window(WindowOptions::new(TITLE, MIN_WIDTH, 740.0), move |_| Doctor { report: Some(report), show_ignored: true, ..Doctor::default() });
+                for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                    window.with(move |cx| cx.set_headless_scale(scale));
+                    lint::until_drawn(&window, "Doctor at its new scale", move |_, cx| cx.scale_factor() == scale);
+                    lint::settle(&window);
+                    let nodes = lint::nodes(&window);
+                    let card = nodes.iter().find(|n| n.role == "Group").unwrap();
+                    // Layout snaps each edge to a device pixel. At 1.25×,
+                    // an 86 point link can span either 107 or 108 pixels.
+                    let tolerance = 0.01 / scale;
+                    let full_width = |actual: f32, wanted: f32| {
+                        let pixels = wanted * scale;
+                        let measured = actual * scale;
+                        (measured - pixels.floor()).abs() < 0.01 || (measured - pixels.ceil()).abs() < 0.01
+                    };
+                    let button = |key| {
+                        let label = olo_kit::words::tr(key);
+                        let b = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(label) && !n.offscreen).unwrap_or_else(|| panic!("{lang} {scale}×: missing {label}"));
+                        assert!(b.x >= card.x + m::CARD_INSET - tolerance && b.x + b.width <= card.x + card.width - m::CARD_INSET + tolerance, "{lang} {scale}×: {b:?}");
+                        b
+                    };
+                    for (link, action) in [("Ignore", "Install the Full Video Driver"), ("Stop Ignoring", "Keep Temporary Files on Disk")] {
+                        let (ignore, fix) = (button(link), button(action));
+                        // Agents get the full name even when the button shortens its label.
+                        let small = (fix.height - m::SMALL_BUTTON_HEIGHT).abs() < tolerance;
+                        assert!(full_width(ignore.width, link_button_width(olo_kit::words::tr(link))), "{lang} {scale}×: {ignore:?}");
+                        assert!(full_width(fix.width, button_width(action, small)), "{lang} {scale}×: {fix:?}");
+                        assert!(ignore.x + ignore.width <= fix.x || ignore.y + ignore.height <= fix.y, "{lang} {scale}×: {ignore:?} {fix:?}");
+                    }
+                }
+                window.close();
+            }
+        });
     }
 
     #[test]
