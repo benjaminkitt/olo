@@ -3547,6 +3547,31 @@ mod stop_lifecycle {
     }
 
     #[test]
+    fn a_kitty_release_from_the_input_field_does_not_claim_a_new_question() {
+        let hub = RexHub::test_offline(|_| {});
+        let (ctrl, _wire) = hub.rt.block_on(hub.test_requests());
+        let key = approval_pane(&hub, "stop-key-up", ctrl);
+        let pane = Pane { hub, key };
+        let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);
+        assert!(!pane.redraw(REST));
+        pane.block().lock().unwrap().terminal.vt_write(b"\x1b[>11u");
+        let press = || pane.hub.send_rex_key(&pane.key, crate::keymap::parse_send_key("ctrl+r").unwrap(), None).unwrap();
+        let held = press();
+        assert_eq!(writes()[0][2]["action"], "press");
+        assert!(pane.redraw(QUESTION));
+        held.finish(&pane.hub);
+        let up = writes();
+        assert_eq!(up.len(), 1);
+        assert_eq!(up[0][2]["action"], "release");
+        assert_eq!(up[0][2]["text"], "");
+        assert!(pane.redraw(QUESTION), "a key pressed earlier claimed the new question");
+        let fresh = press();
+        assert!(!pane.redraw(QUESTION), "a new press should leave the question to the person");
+        fresh.finish(&pane.hub);
+        assert!(!pane.redraw(QUESTION));
+    }
+
+    #[test]
     fn typing_as_the_choices_appear_leaves_the_question_to_the_person() {
         let pane = Pane::new("stop-before-choices");
         let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);

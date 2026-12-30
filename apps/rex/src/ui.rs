@@ -4665,6 +4665,10 @@ impl RexWindow {
     }
 
     fn handle_terminal_key(&mut self, e: &KeyDownEvent, cx: &mut olo_kit::Cx<Self>) {
+        if new_tab::canceled(e, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // Shortcut recorder inside Settings → Keybindings.
         if self.role != WinRole::Workspace {
             return;
@@ -4965,13 +4969,14 @@ impl RexWindow {
         let terminal = keymap::terminal_key(e, cx);
         let e = terminal.as_ref();
         let bytes = e.keystroke.key.len() + e.keystroke.key_char.as_ref().map_or(0, String::len);
-        if self.hold_tab_input(bytes, || new_tab::Input::Key(e.clone(), cmd), cx) {
+        let press = new_tab::Press::of(&e.keystroke, cx);
+        if self.hold_tab_input(bytes, || new_tab::Input::Key(e.clone(), cmd, press.clone()), cx) {
             cx.stop_propagation();
             return;
         }
         let Some(bk) = self.focused_block_key() else { return };
         for target in self.input_target_blocks(&bk) {
-            if new_tab::send_key(the_hub(), &target, e, cmd, None) {
+            if new_tab::send_key(the_hub(), &target, e, cmd, None, &press, cx) {
                 cx.stop_propagation();
             }
         }
@@ -8139,6 +8144,7 @@ impl View for RexWindow {
         if !active {
             files::cancel_press(cx);
             self.preedit = None;
+            self.leave_opening_tab(cx);
             self.cancel_keys(cx);
             self.copy_history = None;
             self.update_terminal_focus(None, cx);

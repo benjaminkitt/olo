@@ -1628,6 +1628,51 @@ impl FocusTarget {
     }
 }
 
+// Only a program asking for kitty event reports needs the other
+// half of a press. An ID can outlive both the pane and its writer.
+pub(crate) struct KeyRelease {
+    pub(crate) key: BlockKey,
+    owner: u64,
+    source: client::Source,
+    queue: tokio::sync::mpsc::WeakUnboundedSender<HostInputOp>,
+    event: RexKeyEvent,
+}
+
+impl KeyRelease {
+    fn current(&self, state: &HubState, pane: &BlockRuntime) -> bool {
+        self.owner == pane.frame.owner
+            && pane.input_ready
+            && pane.data_connected
+            && pane.terminal.kitty_keyboard_flags() & 2 != 0
+            && self.source.current(state)
+            && self.queue.upgrade().is_some_and(|old| state.hosts.get(&self.key.host_key).and_then(|h| h.input_tx.as_ref()).is_some_and(|tx| tx.same_channel(&old)))
+    }
+
+    fn valid(&self, state: &HubState) -> bool {
+        state.blocks.get(&self.key).is_some_and(|pane| self.current(state, &pane.lock().unwrap_or_else(|e| e.into_inner())))
+    }
+
+    pub(crate) fn repeat(&self, hub: &RexHub, event: RexKeyEvent) {
+        if !self.valid(&hub.state.lock().unwrap_or_else(|e| e.into_inner())) {
+            return;
+        }
+        let Some(tx) = self.queue.upgrade() else { return };
+        let seq = hub.input_typed(&self.key, &[0x1b]);
+        hub.queue_typed(&self.key, &tx, |state, pane| self.current(state, pane).then(|| HostInputOp::Key { session_id: self.key.session_id.clone(), block_id: self.key.block_id.clone(), event, seq }));
+    }
+
+    pub(crate) fn finish(self, hub: &RexHub) {
+        // Stay in order with the press. A release has no text to
+        // predict and must not claim a new approval question.
+        let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        if self.valid(&state)
+            && let Some(tx) = self.queue.upgrade()
+        {
+            let _ = tx.send(HostInputOp::Key { session_id: self.key.session_id, block_id: self.key.block_id, event: self.event, seq: 0 });
+        }
+    }
+}
+
 /// Ordered terminal input operation serialized strictly FIFO per host so fast typing never reorders.
 enum HostInputOp {
     /// A paste or an agent action runs after earlier input has reached the host.
@@ -8418,9 +8463,16 @@ impl RexHub {
         if !typed {
             return tx.send(op).is_ok();
         }
+        self.queue_typed(key, &tx, |_, _| Some(op))
+    }
+
+    fn queue_typed(&self, key: &BlockKey, tx: &tokio::sync::mpsc::UnboundedSender<HostInputOp>, build: impl FnOnce(&HubState, &BlockRuntime) -> Option<HostInputOp>) -> bool {
         let _in = self.rt.enter();
         let sent = self.inner.accept_input(key, |state, pane| {
-            pane.input_ready && pane.data_connected && state.hosts.get(&key.host_key).and_then(|h| h.input_tx.as_ref()).is_some_and(|queue| queue.same_channel(&tx)) && tx.send(op).is_ok()
+            pane.input_ready
+                && pane.data_connected
+                && state.hosts.get(&key.host_key).and_then(|h| h.input_tx.as_ref()).is_some_and(|queue| queue.same_channel(tx))
+                && build(state, pane).is_some_and(|op| tx.send(op).is_ok())
         });
         if sent {
             self.inner.tell_input(key);
@@ -8471,18 +8523,30 @@ impl RexHub {
         predict_wake(self.rt.handle(), &self.state, block, held, key, &self.notify, at);
     }
 
-    pub fn send_rex_key(&self, key: &BlockKey, event: RexKeyEvent, connection: Option<&ControlClient>) {
+    pub(crate) fn send_rex_key(&self, key: &BlockKey, event: RexKeyEvent, connection: Option<&ControlClient>) -> Option<KeyRelease> {
         // (A key is typed whichever way it goes: these, the keys the
         // server encodes (all of a program's that asked for the kitty
         // protocol's, Escape among them, and every key with Control or
         // Alt), left a question counting down under the person's own
         // key until 2026-11-27: Escape pressed at a question, and
         // Return was still pressed for it four seconds later.)
-        if let Some(tx) = self.writer_for_key(key, connection) {
-            // (A key the host's own bindings are asked about: not one to predict.)
-            let seq = self.input_typed(key, &[0x1b]);
-            self.queue_input(key, tx, HostInputOp::Key { session_id: key.session_id.clone(), block_id: key.block_id.clone(), event, seq }, true);
-        }
+        let tx = self.writer_for_key(key, connection)?;
+        let seq = self.input_typed(key, &[0x1b]);
+        let mut release = None;
+        let sent = self.queue_typed(key, &tx, |state, pane| {
+            if event.action == "press"
+                && pane.terminal.kitty_keyboard_flags() & 2 != 0
+                && let Some(source) = client::Source::capture(state, &key.host_key)
+            {
+                let mut up = event.clone();
+                up.action = "release".into();
+                up.text.clear();
+                up.consumed_mods.clear();
+                release = Some(KeyRelease { key: key.clone(), owner: pane.frame.owner, source, queue: tx.downgrade(), event: up });
+            }
+            Some(HostInputOp::Key { session_id: key.session_id.clone(), block_id: key.block_id.clone(), event, seq })
+        });
+        if sent { release } else { None }
     }
 
     pub fn prepare_images(&self, block: Arc<Mutex<BlockRuntime>>, bk: BlockKey, owner: u64, keys: Vec<(u32, u64)>) {
@@ -10748,6 +10812,9 @@ impl RexHubInner {
     /// now: its predictions are told (an echo can't be back sooner
     /// than a round trip from this).
     fn input_went(&self, host_key: &str, session_id: &str, block_id: &str, seq: u64) {
+        if seq == 0 {
+            return;
+        }
         let key = BlockKey { host_key: host_key.to_owned(), session_id: session_id.to_owned(), block_id: block_id.to_owned() };
         if let Some(block) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(&key).cloned() {
             let mut b = block.lock().unwrap_or_else(|e| e.into_inner());
@@ -10765,6 +10832,9 @@ impl RexHubInner {
     /// predictions are told, and what the host then doesn't echo in
     /// time is given up (looked at once, at that time).
     fn input_answered(&self, host_key: &str, session_id: &str, block_id: &str, seq: u64) {
+        if seq == 0 {
+            return;
+        }
         let key = BlockKey { host_key: host_key.to_owned(), session_id: session_id.to_owned(), block_id: block_id.to_owned() };
         let Some(block) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(&key).cloned() else { return };
         let mut b = block.lock().unwrap_or_else(|e| e.into_inner());

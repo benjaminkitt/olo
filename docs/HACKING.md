@@ -33364,6 +33364,16 @@ Shift+Enter `CSI 13;2u`, Alt+Enter `CSI 13;3u`, Shift+Tab `CSI 9;2u`,
 Escape `CSI 27u`. `olo agent send --key` presses the same keys through
 the server (`agents::pressed_key`, `block.event`).
 
+With kitty flag 2, a program asks for repeats and releases. Terminal
+saves the release with the tab that sent the press. A scroll or tab
+shortcut has no release to send. A tab losing focus releases its own
+keys. In Rex the client pairs a structured key with its original
+pane and input queue. Reconnecting or replacing the pane retires
+the key. A release carries no text and cannot claim a new approval
+question. `terminal_kitty_releases_follow_the_press_across_repeats_and_tab_changes`
+records Terminal's writes. The tests in `ui/client_tests/key_input.rs`
+check the events that Rex queues for the host.
+
 **Colors** (`src/colors.rs`, View ▸ Colors). Match Appearance,
 Always Light or Always Dark picks which of two schemes shows; Light
 Colors and Dark Colors each have "As in Themes" (the look's own: the
