@@ -910,9 +910,8 @@ impl IntoElement for FilterBar {
                 let mut menu = Menu::new(facet.label.clone()).item(facet.any.clone(), "any").checked(chosen.is_empty()).separator();
                 for v in &facet.values {
                     menu = menu.item(v.label.clone(), format!("v:{}", v.value)).checked(chosen.iter().any(|c| c.eq_ignore_ascii_case(&v.value)));
-                    // How many have it, where a shortcut would be.
                     if let Some(n) = v.count {
-                        menu = menu.keys(style::thousands(n));
+                        menu = menu.detail(style::thousands(n));
                     }
                 }
                 let (facet, text, keys, on_change) = (facet.clone(), text.clone(), keys.clone(), on_change.clone());
