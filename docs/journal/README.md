@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Find Gray heart in Emoji Picker
+
+*08:59*
+
+Typing “gray heart”, “grey heart” or the original shortcode brings up the same emoji. The picker also recognizes both spellings of Checkered flag.
+
+![Find Gray heart in Emoji Picker](2026-12-30/085909-find-gray-heart-in-emoji-picker.png)
+
 ### Emoji Picker leaves out empty groups
 
 *08:52*
