@@ -9899,6 +9899,7 @@ dependencies = [
  "olo-kit",
  "olo-kit-base",
  "olo-ocr",
+ "olo-protocol",
  "olo-richtext",
  "olo-sync",
  "olo-syntax",

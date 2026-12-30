@@ -338,16 +338,18 @@ impl Asker {
 }
 
 /// A socket timeout applies to one read. Keep the same deadline when
-/// an output reply comes in pieces or another query follows it.
+/// a setup reply comes in pieces or another output query follows it.
 struct OutputReply<'a> {
     reader: &'a mut BufReader<UnixStream>,
-    until: std::time::Instant,
+    until: Option<std::time::Instant>,
 }
 
 impl OutputReply<'_> {
     fn before_read(&self) -> std::io::Result<()> {
-        if self.reader.buffer().is_empty() {
-            let left = self.until.saturating_duration_since(std::time::Instant::now());
+        if let Some(until) = self.until
+            && self.reader.buffer().is_empty()
+        {
+            let left = until.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
                 return Err(std::io::ErrorKind::TimedOut.into());
             }
@@ -379,7 +381,7 @@ fn wait_for_output(sock: &mut UnixStream, reader: &mut BufReader<UnixStream>, ve
     // Restoring a lent volume asks once for the named output. No retries
     // still allows that first answer to arrive.
     let until = std::time::Instant::now() + if within.is_zero() { OUTPUT_WITHIN } else { within };
-    let mut reply = OutputReply { reader, until };
+    let mut reply = OutputReply { reader, until: Some(until) };
     let q = protocol::GetSinkInfo { index: None, name: Some(name.cloned().unwrap_or_else(|| protocol::DEFAULT_SINK.to_owned())) };
     let command = protocol::Command::GetSinkInfo(q);
     loop {
@@ -484,14 +486,32 @@ fn connect() -> Result<(UnixStream, u16), String> {
     connect_with_timeout(None)
 }
 
+// Set up the request and reply socket before the first output query.
+fn setup_replies(reader: &mut BufReader<UnixStream>, until: Option<std::time::Instant>) -> std::io::Result<impl std::io::BufRead + '_> {
+    if let Some(end) = until {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        reader.get_ref().set_write_timeout(Some(left))?;
+    }
+    Ok(OutputReply { reader, until })
+}
+
+fn open_sound_socket(path: &std::path::Path, until: Option<std::time::Instant>) -> std::io::Result<UnixStream> {
+    // The server's queue can fill before it accepts our connection.
+    match until {
+        Some(end) => olo_protocol::UnixDeadlineStream::connect_until(path, end).map(olo_protocol::UnixDeadlineStream::into_stream),
+        None => UnixStream::connect(path),
+    }
+}
+
 fn connect_with_timeout(timeout: Option<std::time::Duration>) -> Result<(UnixStream, u16), String> {
     let path = pulseaudio::socket_path_from_env().ok_or("No sound server is running.")?;
-    let sock = UnixStream::connect(path).map_err(|_| "The sound server can't be reached.".to_string())?;
-    if timeout.is_some() {
-        sock.set_read_timeout(timeout).map_err(|e| e.to_string())?;
-        sock.set_write_timeout(timeout).map_err(|e| e.to_string())?;
-    }
-    let mut r = BufReader::new(sock.try_clone().map_err(|e| e.to_string())?);
+    let until = timeout.map(|wait| std::time::Instant::now() + wait);
+    let sock = open_sound_socket(&path, until).map_err(|_| "The sound server can't be reached.".to_string())?;
+    let mut reader = BufReader::new(sock.try_clone().map_err(|e| e.to_string())?);
+    let mut r = setup_replies(&mut reader, until).map_err(|e| e.to_string())?;
     let mut w = sock;
     let err = |e: protocol::ProtocolError| e.to_string();
     write_auth(&mut w, pulseaudio::cookie_path_from_env().as_deref()).map_err(err)?;
@@ -518,6 +538,11 @@ fn connect_with_timeout(timeout: Option<std::time::Duration>) -> Result<(UnixStr
     }
     protocol::write_command_message(&mut w, 1, &protocol::Command::SetClientName(props), version).map_err(err)?;
     protocol::read_reply_message::<protocol::SetClientNameReply>(&mut r, version).map_err(err)?;
+    // Give the following stream setup its original socket timeout.
+    if timeout.is_some() {
+        w.set_read_timeout(timeout).map_err(|e| e.to_string())?;
+        w.set_write_timeout(timeout).map_err(|e| e.to_string())?;
+    }
     Ok((w, version))
 }
 
@@ -1002,6 +1027,10 @@ impl Drop for Recorder {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod sound_test_dir;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1012,6 +1041,84 @@ mod tests {
             assert!(LiveSink::start_pinned(48_000, 2, name, || panic!()).is_err());
         }
         assert!(LiveSink::start_pinned(48_000, 3, "headset", || panic!()).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_sound_socket_queue_cannot_hold_startup() {
+        use std::{
+            os::{fd::AsRawFd as _, unix::net::UnixListener},
+            time::{Duration, Instant},
+        };
+
+        let dir = sound_test_dir::with_limit("sound-", 107 - "/socket".len());
+        let path = dir.path().join("socket");
+        let server = UnixListener::bind(&path).unwrap();
+        // SAFETY: the listener is open. Linux queues one connection with
+        // a backlog of zero.
+        assert_eq!(unsafe { libc::listen(server.as_raw_fd(), 0) }, 0);
+        let connect = || open_sound_socket(&path, Some(Instant::now() + Duration::from_secs(2))).unwrap();
+        let ordinary = connect();
+        server.set_nonblocking(true).unwrap();
+        let (mut peer, _) = server.accept().unwrap();
+        peer.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+        ordinary.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let version = protocol::MAX_VERSION;
+        protocol::write_reply_message(&mut peer, 1, &protocol::SetClientNameReply { client_id: 7 }, version).unwrap();
+        let (_, reply) = protocol::read_reply_message::<protocol::SetClientNameReply>(&mut BufReader::new(ordinary), version).unwrap();
+        assert_eq!(reply.client_id, 7);
+
+        let _pending = connect();
+        let (tx, rx) = mpsc::channel();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                let until = Instant::now() + Duration::from_millis(100);
+                let _ = tx.send(open_sound_socket(&path, Some(until)));
+            });
+            let result = rx.recv_timeout(Duration::from_secs(2));
+            // Close the listener before joining even if connect blocked.
+            drop(server);
+            let error = result.expect("startup is still waiting for room on the socket").unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        });
+    }
+
+    #[test]
+    fn a_slow_sound_server_cannot_hold_the_client_name_reply() {
+        use std::{io::Write as _, time::Duration};
+
+        // Only the client name exchange on a private socket pair.
+        let (mut sock, peer) = UnixStream::pair().unwrap();
+        let version = protocol::MAX_VERSION;
+        for stream in [&sock, &peer] {
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            stream.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+        }
+        let mut reply = Vec::new();
+        protocol::write_reply_message(&mut reply, 1, &protocol::SetClientNameReply { client_id: 7 }, version).unwrap();
+        let result = std::thread::scope(|s| {
+            let client = s.spawn(move || {
+                let mut reader = BufReader::new(sock.try_clone().unwrap());
+                let mut r = setup_replies(&mut reader, Some(std::time::Instant::now() + Duration::from_millis(200))).unwrap();
+                protocol::write_command_message(&mut sock, 1, &protocol::Command::SetClientName(protocol::Props::new()), version).unwrap();
+                protocol::read_reply_message::<protocol::SetClientNameReply>(&mut r, version)
+            });
+            let mut peer = BufReader::new(peer);
+            let (_, command) = protocol::read_command_message(&mut peer, version).unwrap();
+            assert!(matches!(command, protocol::Command::SetClientName(_)));
+            // Every byte arrives well within one socket timeout. The
+            // complete reply would take longer than the setup budget.
+            for byte in &reply[..8] {
+                if peer.get_mut().write_all(std::slice::from_ref(byte)).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            let _ = peer.get_mut().write_all(&reply[8..]);
+            drop(peer);
+            client.join().unwrap()
+        });
+        assert!(result.is_err(), "accepted a client name reply past the setup deadline");
     }
 
     #[test]
