@@ -34,6 +34,9 @@ allowed_external_types = [
     "raw_window_handle::*",
 ]
 
+[features]
+test-support = []
+
 [lib]
 name = "blade_graphics"
 path = "src/lib.rs"

@@ -11,7 +11,7 @@ mod direct;
 mod init;
 mod pipeline;
 mod resource;
-#[cfg(debug_assertions)]
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use resource::ResourceRefusal;
 mod surface;
@@ -84,6 +84,7 @@ struct MemoryManager {
     slab: slab::Slab<gpu_alloc::MemoryBlock<vk::DeviceMemory>>,
     valid_ash_memory_types: u32,
     /// Olo: `Context::refuse_memory_after`.
+    #[cfg(feature = "test-support")]
     refuse_after: Option<u32>,
 }
 
@@ -392,10 +393,12 @@ pub struct SyncPoint {
 }
 
 /// Olo: the GPU's queue held (`Context::hold_queue`).
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 #[must_use]
 pub struct QueueHold(vk::Semaphore);
 
+#[cfg(feature = "test-support")]
 impl Context {
     /// Olo: for tests of what a frame may still read while the GPU is late.
     /// The GPU begins nothing submitted from now on until `release_queue`.

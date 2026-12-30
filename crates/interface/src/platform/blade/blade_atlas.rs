@@ -454,7 +454,7 @@ impl From<etagere::Rectangle> for Bounds<DevicePixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(gles)))]
     use crate::platform::blade::alone::{alone, count, destroyed, made, only_one};
     use crate::{ImageId, RenderImageParams};
 
@@ -589,7 +589,7 @@ mod tests {
     }
 
     /// Puts a square of `side` pixels in the atlas, as `key`.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(gles)))]
     fn put(atlas: &BladeAtlas, key: AtlasKey, side: i32) {
         let pixel = match key.texture_kind() {
             AtlasTextureKind::Monochrome => 1,
@@ -600,7 +600,7 @@ mod tests {
         atlas.get_or_insert_with(&key, &mut || Ok(Some((size, Cow::Owned(vec![255; (side * side * pixel) as usize]))))).unwrap();
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(gles)))]
     fn picture(n: usize) -> AtlasKey {
         AtlasKey::Image(RenderImageParams { image_id: ImageId(n), frame_index: 0, deep: false })
     }
@@ -657,7 +657,7 @@ mod tests {
     /// copied from, one of them not copied yet. What isn't is told on
     /// stderr by the GPU's allocator, which is where a person sees it.
     /// Needs a GPU (says so without one).
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(gles)))]
     #[test]
     fn a_program_that_ends_leaves_no_gpu_memory_taken() {
         use crate::{FontId, GlyphId, RenderGlyphParams, SubpixelLayout, TextRendering, px};
@@ -696,7 +696,7 @@ mod tests {
     /// (its last window gone, not waited for), while that frame is late.
     /// All of it is, once, when the frame is done. Needs a GPU (says so
     /// without one).
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(gles)))]
     #[test]
     fn what_a_late_frame_draws_is_kept_until_it_is_done() {
         alone("platform::blade::blade_atlas::tests::what_a_late_frame_draws_is_kept_until_it_is_done", |gpu| {
@@ -734,7 +734,7 @@ mod tests {
     /// enough) doesn't take a late frame for a finished one. It destroys
     /// nothing that frame draws, and doesn't write over what it copies from.
     /// Needs a GPU (says so without one).
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(gles)))]
     #[test]
     fn a_program_to_start_anew_keeps_what_a_late_frame_draws() {
         alone("platform::blade::blade_atlas::tests::a_program_to_start_anew_keeps_what_a_late_frame_draws", |gpu| {
