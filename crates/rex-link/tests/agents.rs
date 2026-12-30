@@ -8246,6 +8246,25 @@ fn a_forced_start_that_fails_fails_the_upgrade() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A successor that exits with an error before taking the handover
+/// must leave the old service and the workers it knows available.
+#[ignore = "live: rex-link, a real server and helper processes"]
+#[test]
+fn an_unsuccessful_successor_leaves_the_incumbent_serving() {
+    let Some(rig) = Rig::start("succfail") else { return };
+    rig.stand_in("claude");
+    let child = rig.start_child("claude", "reader", &[]);
+    let first = rig.service_pid().expect("the original service");
+    let other = rig.dir.join("bin/olo-rex-link-invalid");
+    std::fs::copy("/bin/false", &other).unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, out, err) = rig.olo(&["retire", "--to", other.to_str().unwrap()]);
+    assert_ne!(code, 0, "handed over to a failed helper: {out} {err}");
+    assert_eq!(rig.service_pid(), Some(first), "{}", rig.said());
+    assert_eq!(rig.status("reader")["id"], child["id"]);
+    rig.json(&["stop", "reader", "--force", "--json"]);
+}
+
 /// A successor named to a retire is the file checked as it was named,
 /// started through what was opened then, whatever is put at its name while
 /// the service drains (Astra, round 3: the file at the name was started by

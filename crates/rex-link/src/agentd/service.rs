@@ -8009,7 +8009,7 @@ const READY_FD: &str = "OLO_REX_AGENTS_READY_FD";
 pub struct ServeExit {
     pub code: i32,
     _lock: Option<std::fs::File>,
-    _successor_pipe: Option<std::process::ChildStdin>,
+    _successor_pipe: Option<tokio::process::ChildStdin>,
 }
 
 impl ServeExit {
@@ -8170,9 +8170,33 @@ fn successor_pinned(exe: &std::path::Path, at: &std::path::Path) -> Result<std::
 /// reads the final registry and serves; if final save fails or SIGTERM
 /// interrupts handover, `child` is killed before releasing the lock.
 struct SpawnedSuccessor {
-    stdin: std::process::ChildStdin,
+    stdin: tokio::process::ChildStdin,
     ready: std::os::fd::OwnedFd,
-    child: std::process::Child,
+    child: tokio::process::Child,
+}
+
+/// A predecessor can hand the service to an older helper which never
+/// signals readiness. An unsuccessful launcher might also have passed
+/// its input to a daemon. Refuse only a failed exit with no reader
+/// left to receive the handover.
+async fn successor_ready(ready: std::os::fd::OwnedFd, input: &tokio::process::ChildStdin, child: &mut tokio::process::Child, within: Duration) -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd as _;
+    let deadline = tokio::time::Instant::now() + within;
+    if wait_handover_ready(ready, within).await {
+        return Ok(true);
+    }
+    // Closing a descriptor can precede delivery of the exit status.
+    // Use only the time left in the original readiness wait.
+    if let Ok(Ok(status)) = tokio::time::timeout_at(deadline, child.wait()).await
+        && !status.success()
+    {
+        let mut pipe = libc::pollfd { fd: input.as_raw_fd(), events: 0, revents: 0 };
+        // SAFETY: one live pipe descriptor, no blocking or writes.
+        if unsafe { libc::poll(&raw mut pipe, 1, 0) } > 0 && pipe.revents & libc::POLLERR != 0 {
+            return Err(std::io::Error::other(format!("the successor exited before taking over ({status})")));
+        }
+    }
+    Ok(false)
 }
 
 /// Starts the service that takes over from this one, as this one ends:
@@ -8224,7 +8248,7 @@ fn start_successor(exe: &std::path::Path, server: &std::path::Path, paths: &Path
             Ok(())
         });
     }
-    let mut child = command.spawn()?;
+    let mut child = tokio::process::Command::from(command).spawn()?;
     drop(ready_write);
     let stdin = child.stdin.take().ok_or_else(|| std::io::Error::other("its input couldn't be held"))?;
     Ok(SpawnedSuccessor { stdin, ready: ready_read, child })
@@ -8636,6 +8660,8 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
     // admitted `start` spanning two 30 s Rex RPCs (`new_window` + `attach`)
     // drains to a safe point rather than being abandoned!
     let term_drain_limit = Duration::from_secs(65);
+    let mut spawned_child = None;
+    let mut fatal_before_spawn = None;
     let why = 'serve: loop {
         let why = loop {
             tokio::select! {
@@ -8759,6 +8785,33 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
                 service.notify_retire_waiters(Err(format!("handover aborted: {fatal}")));
                 break 'serve fatal;
             }
+            // Keep the incumbent recoverable until the named successor
+            // has had a chance to attach. The input pipe keeps it from
+            // reading the registry before the final save.
+            let preflight = async {
+                preflight.map_err(|e| format!("handover preflight save failed: {e}"))?;
+                let heir = service.successor.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some((exe, pinned)) = heir {
+                    use std::os::fd::AsRawFd as _;
+                    let through = PathBuf::from(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
+                    let SpawnedSuccessor { stdin, ready, mut child } = start_successor(&through, &server, &paths, &lock).map_err(|e| format!("couldn't start the successor: {e}"))?;
+                    let attached = tokio::select! {
+                        result = successor_ready(ready, &stdin, &mut child, Duration::from_millis(1500)) => result.map_err(|e| e.to_string())?,
+                        queued = ended.recv() => {
+                            if let Some(q @ ("told to end" | "the Rex server went away")) = queued {
+                                fatal_before_spawn = Some(q);
+                            }
+                            false
+                        }
+                    };
+                    if attached {
+                        logged!("olo agents: successor attached to Rex before freeze ({})", exe.display());
+                    }
+                    spawned_child = Some((exe, stdin, child));
+                }
+                Ok::<_, String>(())
+            }
+            .await;
             if let Err(e) = preflight {
                 let _ = std::fs::remove_file(&paths.socket);
                 if let Ok(rebound) = UnixListener::bind(&paths.socket) {
@@ -8773,59 +8826,20 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
                     }
                     let _ = service.retiring_tx.send(false);
                     service.rearm_empty_minders();
-                    let abort_msg = format!("handover preflight save failed ({e}); keeping incumbent service running with in-memory state intact");
+                    let abort_msg = format!("{e}. The current agents service is still running.");
                     logged!("olo agents: {abort_msg}");
                     service.notify_retire_waiters(Err(abort_msg));
                     listener = rebound;
                     continue 'serve;
                 }
-                logged!("olo agents: handover preflight save failed ({e}) and socket rebind failed; shutting down without spawning successor");
+                logged!("olo agents: {e}. The service could not reopen its socket.");
                 *service.successor.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                service.notify_retire_waiters(Err(format!("handover preflight save failed: {e}")));
-                break 'serve "final save failed";
+                service.notify_retire_waiters(Err(e));
+                break 'serve "handover failed";
             }
         }
         break 'serve why;
     };
-    // Handover overlap (`NEST-GAP`): once handover is committed (preflight
-    // save succeeded), spawn the successor BEFORE freezing `events_task` and
-    // wait briefly for it to attach to Rex and begin buffering session events
-    // (holding its handover stdin pipe open so it does not touch disk or the
-    // socket until our post-freeze `final_save` finishes and we exit).
-    let heir = service.successor.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|_| why == "handed over");
-    let mut spawned: Option<Result<(), String>> = None;
-    let mut spawned_child: Option<(PathBuf, std::process::ChildStdin, std::process::Child)> = None;
-    let mut fatal_before_spawn: Option<&'static str> = None;
-    if let Some((exe, pinned)) = heir {
-        use std::os::fd::AsRawFd as _;
-        let through = PathBuf::from(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
-        match start_successor(&through, &server, &paths, &lock) {
-            Ok(SpawnedSuccessor { stdin, ready, child }) => {
-                // Wait up to 1.5 s for successor to attach to Rex while our
-                // own `events_task` stays live; interrupt immediately on fatal
-                // signal or Rex server disconnect.
-                let attached = tokio::select! {
-                    ok = wait_handover_ready(ready, Duration::from_millis(1500)) => ok,
-                    queued = ended.recv() => {
-                        if let Some(q @ ("told to end" | "the Rex server went away")) = queued {
-                            fatal_before_spawn = Some(q);
-                        }
-                        false
-                    }
-                };
-                if attached {
-                    logged!("olo agents: successor attached to Rex before freeze ({})", exe.display());
-                }
-                spawned = Some(Ok(()));
-                spawned_child = Some((exe, stdin, child));
-            }
-            Err(e) => {
-                logged!("olo agents: its successor ({}) couldn't be started ({e}): whoever asks next starts a service", exe.display());
-                spawned = Some(Err(e.to_string()));
-            }
-        }
-    }
-
     // On shutdown or after a successful handover preflight, stop the
     // workers and drain the writer. Only final_save can change the
     // registry after this point. Keep the successor waiting on its
@@ -8864,6 +8878,7 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
     let effective_why = fatal_before_spawn.unwrap_or(why);
     let can_spawn = effective_why == "handed over" && final_save.is_ok();
     let clear_asked = service.clear_serving_build.swap(false, std::sync::atomic::Ordering::SeqCst);
+    let mut spawned = spawned_child.as_ref().map(|_| Ok(()));
     let successor_pipe = match spawned_child {
         Some((exe, stdin, _child)) if can_spawn => {
             logged!("olo agents: its successor is started ({}): it has this service's lock, and serves once this one has ended", exe.display());
@@ -8871,8 +8886,7 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
         }
         Some((exe, stdin, mut child)) => {
             logged!("olo agents: aborting pre-spawned successor ({}) because handover ended as `{effective_why}`", exe.display());
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = child.kill().await;
             drop(stdin);
             spawned = None;
             None
@@ -15558,6 +15572,28 @@ mod box_tests {
         let (r2, w2) = unsafe { (OwnedFd::from_raw_fd(fds2[0]), OwnedFd::from_raw_fd(fds2[1])) };
         drop(w2);
         assert!(!wait_handover_ready(r2, Duration::from_secs(2)).await, "EOF without ready byte must return false");
+    }
+
+    #[tokio::test]
+    async fn a_predecessor_keeps_the_pipe_for_an_older_or_forwarded_service() {
+        use std::process::Stdio;
+        use tokio::io::AsyncReadExt as _;
+        for command in ["read -r -t 5 || printf received", "exec 3<&0; (read -r -t 5 <&3 || printf received) & exit 1"] {
+            // Neither helper knows the optional readiness byte. In the
+            // second case its launcher exits while the reader survives.
+            let (ready, old) = std::os::unix::net::UnixStream::pair().unwrap();
+            ready.set_nonblocking(true).unwrap();
+            drop(old);
+            let mut child = tokio::process::Command::new("/bin/bash").args(["--norc", "-c", command]).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+            let input = child.stdin.take().unwrap();
+            assert!(!successor_ready(ready.into(), &input, &mut child, Duration::from_millis(300)).await.unwrap());
+            drop(input);
+            let mut bytes = [0; 8];
+            let mut out = child.stdout.take().unwrap();
+            tokio::time::timeout(Duration::from_secs(3), out.read_exact(&mut bytes)).await.expect("the recipient to see EOF").unwrap();
+            assert_eq!(&bytes, b"received");
+            tokio::time::timeout(Duration::from_secs(3), child.wait()).await.expect("the private helper to exit").unwrap();
+        }
     }
 
     /// `REX-POLL` (1a0567ag): steady-state `Working` children use the slower
