@@ -1192,6 +1192,24 @@ impl Db {
         Ok(db.query_row("SELECT EXISTS (SELECT 1 FROM agents WHERE tree_id = ?1 AND handle = ?2 AND pruned = 0)", params![tree, handle], |row| row.get(0))?)
     }
 
+    /// After two desktops propose the same name, try a gap in this
+    /// project's terminal numbers. The insert still checks the name.
+    pub(crate) fn free_terminal_handle(&self, tree_id: &str) -> Result<String, DbError> {
+        let taken = {
+            let c = self.read_conn();
+            let mut query = c.prepare_cached("SELECT handle FROM agents WHERE tree_id = ?1 AND handle GLOB 'term-[1-9]*' AND pruned = 0")?;
+            query.query_map([tree_id], |r| r.get(0))?.collect::<Result<HashSet<String>, _>>()?
+        };
+        // Among N + 1 names at least one is free.
+        for n in 1..=taken.len() {
+            let handle = format!("term-{n}");
+            if !taken.contains(&handle) {
+                return Ok(handle);
+            }
+        }
+        Ok(format!("term-{}", taken.len() + 1))
+    }
+
     /// Lightweight `(tree_count, live_agent_count)` for `DaemonStatus` without loading or
     /// deserializing every tree manifest and agent manifest.
     pub(crate) fn tree_and_live_agent_counts(&self) -> Result<(usize, usize), DbError> {

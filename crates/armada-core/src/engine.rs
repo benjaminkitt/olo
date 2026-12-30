@@ -6132,6 +6132,7 @@ impl ArmadaEngine {
     fn agent_upsert(&self, caller: &CallerContext, mut manifest: AgentManifest, start_now: bool) -> Result<ResponseData, (String, String)> {
         let dbe = |e: crate::db::DbError| e.refusal();
         check_handle(&manifest.handle)?;
+        let opening = start_now && matches!(caller.principal, olo_armada_proto::Principal::Operator) && new_terminal_request(&manifest);
         let mut held = self.hold_run_queued(&manifest.tree_id, &manifest.handle, RunWork::ChangeHarness);
         access::refuse_path_limits(&manifest.policy.path_acl, &format!("The manifest of `{}/{}`", manifest.tree_id, manifest.handle))?;
         // (As its asker sent it: a kind's template's is the project's, kept as one from
@@ -6154,7 +6155,7 @@ impl ArmadaEngine {
         codex_effort::validate(&manifest, manifest.effort)?;
         // (Who set Keep It Going's words is the daemon's to say, whatever the manifest
         // claims: kept where the words are those it had, else whoever sends these.)
-        let before = self.db.get_agent(&manifest.tree_id, &manifest.handle).ok().map(|a| a.manifest.policy);
+        let before = if opening { None } else { self.db.get_agent(&manifest.tree_id, &manifest.handle).ok().map(|a| a.manifest.policy) };
         manifest.policy.keep_going_by = keep_going_by(&manifest.policy, before.as_ref(), self.set_by(caller)?);
         // (An agent's, narrowed again to what it has: a kind's template gives a whole
         // policy to a manifest that names none, wider than its maker's.)
@@ -6189,12 +6190,12 @@ impl ArmadaEngine {
         let opened_by_person = person && manifest.cli == CliKind::Command && manifest.role.as_deref() == Some(olo_armada_proto::TERMINAL_ROLE);
         // (What its run is given, as it stood: changed, a run going on started with the
         // old, and its view says so, as `AgentSetEntry`'s does.)
-        let entry_before = self.db.get_agent(&manifest.tree_id, &manifest.handle).ok().map(|a| (a.manifest.env, a.manifest.policy.deny_tools, a.manifest.flags));
-        let mut stored = match maker.as_ref() {
+        let entry_before = if opening { None } else { self.db.get_agent(&manifest.tree_id, &manifest.handle).ok().map(|a| (a.manifest.env, a.manifest.policy.deny_tools, a.manifest.flags)) };
+        let mut stored = match (maker.as_ref(), opening) {
             // (An agent's, of a name that is there: one it may change, as `access`
             // found. Of one that isn't: made, and only made, so one made meanwhile by
             // another is refused, not written over.)
-            Some(me) => match self.db.get_agent(&manifest.tree_id, &manifest.handle) {
+            (Some(me), _) => match self.db.get_agent(&manifest.tree_id, &manifest.handle) {
                 Ok(existing) if (existing.manifest.handle == me.manifest.handle && !self.is_project_owner(me)) || !self.may_act_on(me, &existing.manifest.handle) => {
                     return Err(("forbidden".into(), format!("`{}` may not change `{}`", me.manifest.handle, existing.manifest.handle)));
                 }
@@ -6204,7 +6205,25 @@ impl ArmadaEngine {
                     e => dbe(e),
                 })?,
             },
-            None => self.db.upsert_agent_made(&manifest, opened_by_person).map_err(dbe)?,
+            (None, true) => {
+                let mut retries = 7;
+                loop {
+                    let lineage = SessionLineage { opened_by_person, ..Default::default() };
+                    match self.db.insert_agent_as(&manifest, lineage) {
+                        Ok(created) => break created,
+                        Err(crate::db::DbError::Exists(_)) if retries > 0 => {
+                            // The desktop's list can be stale. Never hold two run locks.
+                            drop(held);
+                            retries -= 1;
+                            manifest.handle = self.db.free_terminal_handle(&manifest.tree_id).map_err(dbe)?;
+                            held = self.hold_run_queued(&manifest.tree_id, &manifest.handle, RunWork::ChangeHarness);
+                        }
+                        Err(crate::db::DbError::Exists(_)) => return Err(("exists".into(), format!("`{}` was made meanwhile: nothing was changed", manifest.handle))),
+                        Err(e) => return Err(dbe(e)),
+                    }
+                }
+            }
+            (None, false) => self.db.upsert_agent_made(&manifest, opened_by_person).map_err(dbe)?,
         };
         if let Some((env, deny_tools, flags)) = entry_before
             && (env != manifest.env || deny_tools != manifest.policy.deny_tools || flags != manifest.flags)
@@ -13018,6 +13037,24 @@ fn list_dir(home: &std::path::Path, path: Option<&str>, show_hidden: bool, with_
     }
     entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())).then_with(|| a.name.cmp(&b.name)));
     Ok(olo_armada_proto::DirListing { parent: dir.parent().and_then(|p| p.to_str()).map(str::to_owned), path: path.to_owned(), home: home.to_owned(), entries, truncated })
+}
+
+/// New Terminal proposes a name from the desktop's last listing. Only
+/// the app's plain terminal request carries this owner label and tag.
+/// An explicit command, a saved edit and an agent's request keep their names.
+fn new_terminal_request(manifest: &AgentManifest) -> bool {
+    if manifest.cli != CliKind::Command || manifest.owner_label.is_none() {
+        return false;
+    }
+    let Some(number) = manifest.handle.strip_prefix("term-") else { return false };
+    if number.is_empty() || number.starts_with('0') || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    let mut terminal = AgentManifest::minimal(&manifest.tree_id, &manifest.handle, CliKind::Command, &manifest.cwd);
+    terminal.role = Some(olo_armada_proto::TERMINAL_ROLE.into());
+    terminal.tags = vec![olo_armada_proto::TERMINAL_ROLE.into()];
+    terminal.owner_label.clone_from(&manifest.owner_label);
+    manifest == &terminal
 }
 
 /// Whether `handle` can name an agent: one that reads as nothing else. "TREE/HANDLE" names an

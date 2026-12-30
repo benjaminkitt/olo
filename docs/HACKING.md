@@ -53834,6 +53834,16 @@ fits. Losing access ends that watch instead.
   and waited for as before, and `oa slot set SLOT 0 --tree NAME` takes
   it away, while any other size is refused. Its jobs are in no window:
   the app lists a project's.
+- **New Terminal in Armada.** The desktop suggests `term-N` from its
+  last project listing. The daemon reserves that name if it is free.
+  If another agent took it, the daemon tries a free number in the same
+  project. The desktop selects the handle returned by the daemon.
+  Every version of New Terminal sends an immediate `AgentUpsert` for
+  a plain command with the terminal role and tag and an `owner_label`.
+  That exact request opens a new terminal on an updated host, even
+  from an older desktop. `oa agent upsert` omits the owner label and
+  still edits the named agent. An older host can overwrite the saved
+  folder when two desktops suggest the same name.
 - **One lead a project** (`refuse_second_lead`, `projects.rs`): a new agent
   with no parent and the role `lead`, in a project with a lead, is
   refused, `one_lead`, saying how to put a new lead in the old one's
