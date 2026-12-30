@@ -31971,6 +31971,16 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Armada asked for a second Agent Screens installation
+  (PR #295).**~~ In `2fb5c30b7` and `0718879b0`, Armada and the
+  host helper use Olo Desktop’s screen tools when no separate
+  host bundle exists and the tools keep each agent’s screens
+  separate. The desktop handles their updates. A partial bundle
+  still takes priority for repair. A private Fedora guest kept
+  an account screen open across an upgrade. An agent started
+  and stopped its own same-named screen on both versions. The
+  two screens showed different documents. No host bundle appeared.
+
 - ~~**Agent Screens setup on an unsupported host (#126).**~~ Armada
   names the processor when the helper can’t fetch a desktop for it.
   It checks again before starting setup. Existing desktops keep
