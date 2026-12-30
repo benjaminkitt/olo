@@ -16374,6 +16374,9 @@ Equalizer
 Eraser
 Example
 Example data
+Example notebook
+Example SSD
+Integrated graphics
 Excel Workbook…
 Exclude files and folders
 Exclude names

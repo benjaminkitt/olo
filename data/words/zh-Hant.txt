@@ -49129,6 +49129,15 @@ Example
 Example data
 範例資料
 
+Example notebook
+範例筆記型電腦
+
+Example SSD
+範例固態硬碟
+
+Integrated graphics
+整合式顯示卡
+
 Excel Workbook…
 Excel 活頁簿…
 

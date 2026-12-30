@@ -164,7 +164,7 @@ pub fn example_detail(part: &str) -> Option<ExampleDetail> {
                 card.rows.push((format!("{} ({})", app.name, app.pid), format!("{}{busy}", format_size(app.memory))));
             }
             if !card.rows.is_empty() {
-                card.value = NOTEBOOK.gpus.first().map(|g| g.name.clone()).unwrap_or_else(|| "GPU".into());
+                card.value = tr("Integrated graphics").into();
             }
             card
         }
@@ -240,10 +240,10 @@ pub fn example_detail(part: &str) -> Option<ExampleDetail> {
         }
         "FanSpeeds" => ExampleDetail::new("Fans", missing),
         "ComputerInfo" => {
-            let mut card = ExampleDetail::new("This Computer", NOTEBOOK.model.clone());
+            let mut card = ExampleDetail::new("This Computer", tr("Example notebook"));
             card.row("Name", NOTEBOOK.host.clone());
             card.row("Kernel", NOTEBOOK.kernel.clone());
-            card.row("Processor", NOTEBOOK.cpu_model.clone());
+            card.row("Processor", olo_kit::words::grouped_count(NOTEBOOK.cores as u64, "1 core", "{n} cores"));
             card.row("Up for", duration(NOTEBOOK.uptime));
             if let Some(total) = memory("MemTotal") {
                 card.row("Memory", format_size(total));

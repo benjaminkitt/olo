@@ -245,12 +245,12 @@ impl Layout<'_> {
             "FolderLocation" | "UsagePath" => Mark::Text(tr("Home").into()),
             "FolderCount" => Mark::Text("4".into()),
             "FolderFreeSpace" => Mark::Text("48 GB".into()),
-            "ProcessSearch" => Mark::Text(tr("Search").into()),
-            "ProcessFilters" => Mark::Group(["Everyone", "Any State", "All Kinds"].map(|name| Mark::Field(tr(name).into())).into()),
+            "ProcessSearch" => Mark::Search(tr("Search: name, command, user:, state:, kind:"), tr("Search")),
+            "ProcessFilters" => Mark::Group([("User", "Everyone"), ("State", "Any State"), ("Kind", "All Kinds")].map(|(name, value)| Mark::Filter(tr(name), tr(value))).into()),
             "ProcessTree" => Mark::Toggle(tr("Tree"), false),
-            "InspectProcess" => Mark::Text(tr("Inspect").into()),
-            "QuitProcess" => Mark::Text(tr("Quit").into()),
-            "ForceQuitProcess" => Mark::Text(tr("Force Quit").into()),
+            "InspectProcess" => Mark::DisabledAction(tr("Inspect")),
+            "QuitProcess" => Mark::DisabledAction(tr("Quit")),
+            "ForceQuitProcess" => Mark::DisabledAction(tr("Force Quit…")),
             "ConnectedComputer" => Mark::Text("studio.example".into()),
             "DisconnectButton" => Mark::Text(tr("Disconnect").into()),
             "VectorFileStatus" | "BitmapTitle" => Mark::Text(tr("Untitled").into()),
@@ -503,7 +503,7 @@ impl Piece {
                 // a full gap below them, including when only the count fits.
                 let (top, height) =
                     if items.iter().all(|mark| matches!(mark, Mark::Text(_) | Mark::Space)) { (m::TOOLBAR_HEIGHT - m::SPACING - m::LABEL_ROW, m::LABEL_ROW) } else { (m::TIGHT, m::CONTROL_HEIGHT) };
-                strips::paint(g, slice(row, false, top, height), p, items);
+                strips::bar(g, slice(row, false, top, height), p, items, f32::from(b.size.height));
             }
             Self::Toolbar { labels, menu } => strips::toolbar(g, slice(b, false, m::TIGHT, m::CONTROL_HEIGHT), p, labels, *menu),
             Self::Options(items) => {
@@ -569,7 +569,8 @@ impl Piece {
                     Self::Rail(marks) if *across => strips::rail_width(marks, b),
                     Self::Strip(marks) if *across => strips::width(marks),
                     Self::Options(marks) if !*across => strips::control_height(b, marks),
-                    Self::Bar(_) | Self::Toolbar { .. } if !*across => m::TOOLBAR_HEIGHT,
+                    Self::Bar(marks) if !*across => strips::bar_height(b, marks),
+                    Self::Toolbar { .. } if !*across => m::TOOLBAR_HEIGHT,
                     // Leave room between a raised button or field and the next row.
                     Self::Strip(marks) if !*across => {
                         if marks.iter().any(|m| matches!(m, Mark::Action(_) | Mark::Field(_) | Mark::Entry(_) | Mark::Hint(..))) {
@@ -878,7 +879,12 @@ impl Scene {
         let ink = style::c(if reading { p.panel_text } else { p.document_text });
         let blue = style::c(p.hue(Hue::Blue));
         let row = m::LIST_ROW;
-        let b = if reading || matches!(self, Self::Login(_)) {
+        let b = if reading {
+            // Plain readings and the graph next to them start and end at
+            // the same snapped edges. Keep the whole row for the text.
+            let inner = well(g, b);
+            Rect::from_corners(point(inner.left(), b.top()), point(inner.right(), b.bottom()))
+        } else if matches!(self, Self::Login(_)) {
             b
         } else {
             // When translated actions wrap, a short tile may fit only the

@@ -49573,6 +49573,15 @@ Voorbeeld
 Example data
 Voorbeeldgegevens
 
+Example notebook
+Voorbeeldlaptop
+
+Example SSD
+Voorbeeld-SSD
+
+Integrated graphics
+Geïntegreerde grafische kaart
+
 Excel Workbook…
 Excel-werkmap…
 

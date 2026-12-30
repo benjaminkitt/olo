@@ -121,26 +121,42 @@ fn system() -> System {
     System {
         host: "example".into(),
         kernel: "Linux".into(),
-        model: "Example notebook".into(),
         uptime: 10_800.,
         boot: 1_798_111_200,
         load: [1.52, 1.28, 1.17],
         cores: 4,
-        cpu_model: "4 cores".into(),
         memory: [("MemTotal", 8192), ("MemAvailable", 3584), ("Cached", 1024), ("SwapTotal", 2048)].into_iter().map(|(k, n)| (k.to_owned(), n * MIB)).collect(),
         pressure: vec![Pressure { resource: "memory".into(), some: [0.4, 0.6, 0.5], full: Some([0., 0., 0.]) }],
-        disks: vec![Disk { name: "sda".into(), model: "Example SSD".into(), size: 512_000_000_000, iops: 481., latency_ms: 0.12, ..Default::default() }],
+        disks: vec![Disk { name: "sda".into(), size: 512_000_000_000, iops: 481., latency_ms: 0.12, ..Default::default() }],
         volumes: vec![Volume { mount: "/".into(), device: "/dev/sda1".into(), kind: "ext4".into(), size: Some(510_000_000_000), free: Some(221_000_000_000), read_only: false }],
         interfaces: vec![Interface { name: "wlan0".into(), up: true, addresses: vec!["192.0.2.12".into()], mtu: 1500, received: 736 * MIB, sent: 46 * MIB, ..Default::default() }],
-        gpus: vec![Gpu { prefix: "gpu".into(), name: "Integrated graphics".into(), driver: "Example".into(), memory_used: 240 * MIB, memory_limit: 1024 * MIB, ..Default::default() }],
+        gpus: vec![Gpu { prefix: "gpu".into(), memory_used: 240 * MIB, memory_limit: 1024 * MIB, ..Default::default() }],
         gpu_clients: Some(vec![GpuClient { pid: 101, name: "Map Studio".into(), memory: 240 * MIB, busy: Some(18.), ..Default::default() }]),
-        battery: Some(Battery { status: "Discharging".into(), capacity: 78., health: "Good".into(), cycles: 52, energy: 39., full: 50., design: 52., watts: 9.8, volts: 12., model: "Example".into() }),
+        battery: Some(Battery { status: "Discharging".into(), capacity: 78., health: "Good".into(), cycles: 52, energy: 39., full: 50., design: 52., watts: 9.8, volts: 12., ..Default::default() }),
         open_files: (624, 1_048_576),
         ..Default::default()
     }
 }
 
 static NOTEBOOK: std::sync::LazyLock<System> = std::sync::LazyLock::new(system);
+
+/// These names describe the sample. Real device names come from the
+/// computer and stay as supplied when the desktop changes language.
+pub(super) fn translate_devices(sample: &mut System) {
+    use olo_kit::words::tr;
+
+    sample.model = tr("Example notebook").into();
+    if let Some(disk) = sample.disks.first_mut() {
+        disk.model = tr("Example SSD").into();
+    }
+    if let Some(gpu) = sample.gpus.first_mut() {
+        gpu.name = tr("Integrated graphics").into();
+        gpu.driver = tr("Example").into();
+    }
+    if let Some(battery) = &mut sample.battery {
+        battery.model = tr("Example").into();
+    }
+}
 
 fn connections() -> Vec<Connection> {
     vec![Connection { proto: "TCP".into(), local: "192.0.2.12:57432".into(), remote: "198.51.100.40:443".into(), state: "ESTABLISHED".into(), pid: Some(103), process: "Atlas".into() }]
@@ -168,7 +184,7 @@ pub fn example_caption(section: crate::Section) -> String {
             let swap = example_series("swap").map(|s| s.format(s.values[60])).unwrap_or_default();
             olo_kit::tr!("of {} · {} swap used", format_size(total), swap)
         }
-        Section::Gpu => sys.gpus.first().map(|gpu| format!("{} · {}", gpu.name, gpu.driver)).unwrap_or_default(),
+        Section::Gpu => format!("{} · {}", olo_kit::words::tr("Integrated graphics"), olo_kit::words::tr("Example")),
         Section::Network => sys.interfaces.iter().filter(|i| i.up).map(|i| i.name.as_str()).collect::<Vec<_>>().join(", "),
         Section::Disks => sys.volumes.first().and_then(|v| Some(olo_kit::tr!("{} free on {}", format_size(v.free?), v.mount.as_str()))).unwrap_or_default(),
         Section::Sensors => sys.battery.as_ref().map(|b| format!("{} · {}", crate::sections::battery_status(&b.status), Unit::Watts.format(b.watts.abs()))).unwrap_or_default(),
@@ -297,7 +313,9 @@ pub(super) fn populate(app: &mut Activity, cx: &mut Cx<Activity>) {
     let sources = series.iter().map(|&(key, name, unit, color, group, _)| Source { key: key.into(), name: name.into(), unit, color, group, max: (unit == Unit::Percent).then_some(100.) });
     app.take_sources(sources.collect(), false);
     app.supervisor.running = true;
-    app.take_sample(Sample { at: 0., values: series.iter().map(|s| s.5).collect(), system: Box::new(system()), processes: Some(processes()), connections: Some(connections()) }, false, cx);
+    let mut notebook = Box::new(system());
+    translate_devices(&mut notebook);
+    app.take_sample(Sample { at: 0., values: series.iter().map(|s| s.5).collect(), system: notebook, processes: Some(processes()), connections: Some(connections()) }, false, cx);
     // Fix the clock at the latest reading. The example never ticks.
     app.settings.smooth = false;
     let now = app.t();

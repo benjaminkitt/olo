@@ -49129,6 +49129,15 @@ Example
 Example data
 サンプルデータ
 
+Example notebook
+サンプルのノート PC
+
+Example SSD
+サンプルの SSD
+
+Integrated graphics
+内蔵グラフィックス
+
 Excel Workbook…
 Excel ブック…
 

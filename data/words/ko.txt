@@ -49129,6 +49129,15 @@ Example
 Example data
 예시 데이터
 
+Example notebook
+예시 노트북
+
+Example SSD
+예시 SSD
+
+Integrated graphics
+내장 그래픽
+
 Excel Workbook…
 Excel 통합 문서…
 

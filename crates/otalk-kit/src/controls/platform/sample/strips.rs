@@ -3,7 +3,7 @@
 
 use super::*;
 
-#[derive(Hash)]
+#[derive(Hash, Clone)]
 pub(super) enum Mark {
     Icon(&'static str),
     Tool(&'static str, bool),
@@ -15,6 +15,9 @@ pub(super) enum Mark {
     Field(String),
     Entry(String),
     Hint(&'static str, &'static str),
+    Search(&'static str, &'static str),
+    Filter(&'static str, &'static str),
+    DisabledAction(&'static str),
     Action(&'static str),
     NavigationAction(olo_kit::SharedString),
     Toggle(&'static str, bool),
@@ -40,6 +43,9 @@ impl Mark {
             Self::Text(s) | Self::FieldLabel(s) => measure(s) + 2. * m::TIGHT,
             Self::Field(s) | Self::Entry(s) => (measure(s) + 2. * m::SPACING).max(48.),
             Self::Hint(..) => 48.,
+            Self::Search(_, short) => measure(short) + m::LIST_ROW + 2. * m::SPACING,
+            Self::Filter(_, s) => measure(s) + m::SPACING + olo_kit::widgets::MENU_MARK_ROOM,
+            Self::DisabledAction(s) => (measure(s) + 2. * m::SPACING).max(96.),
             Self::Action(s) => (measure(s) + 2. * m::SPACING).max(42.),
             Self::NavigationAction(s) => olo_kit::widgets::button_width_of(s.clone(), false),
             Self::Toggle(s, _) => m::LIST_ROW + measure(s) + 2. * m::TIGHT,
@@ -80,6 +86,39 @@ impl Mark {
                 let area = if matches!(self, Self::FieldLabel(_)) { style::snap(g, cell.inset(px(1.))) } else { cell };
                 text(g, area, s, style::Align::Left, false, ink);
                 describe(g, cell, "Label", s, None);
+            }
+            Self::Search(full, short) => {
+                let frame = style::snap(g, cell.inset(px(1.)));
+                style::fill_rect(g, frame, style::c(p.panel_background));
+                g.with_element_opacity(Some(olo_kit::widgets::DISABLED_OPACITY), |g| style::sunken(g, frame, p, false));
+                let ink = style::disabled_text(p);
+                let glass = point(frame.left() + px(m::TEXT_INSET + 5.), frame.center().y - px(1.));
+                g.paint_sector(glass, px(3.25), px(4.75), 0., std::f32::consts::TAU, ink);
+                g.paint_segment(glass + point(px(3.), px(3.)), glass + point(px(6.5), px(6.5)), px(1.75), true, ink);
+                let room = f32::from(frame.size.width) - m::LIST_ROW;
+                let hint = if room >= measure(full) + 8. { full } else { short };
+                text(g, slice(frame, true, m::LIST_ROW, room), hint, style::Align::Left, false, ink);
+                describe(g, frame, "TextInput", full, None);
+            }
+            Self::Filter(name, s) => {
+                let frame = style::snap(g, cell.inset(px(1.)));
+                g.with_element_opacity(Some(olo_kit::widgets::DISABLED_OPACITY), |g| style::raised(g, frame, p));
+                let ink = style::disabled_text(p);
+                let room = f32::from(frame.size.width) - olo_kit::widgets::MENU_MARK_ROOM;
+                text(g, slice(frame, true, 0., room), s, style::Align::Left, false, ink);
+                olo_kit::widgets::list::sort_arrow(g, frame.left() + px(room), frame.center().y, false, ink);
+                describe(g, frame, "ComboBox", name, Some(s));
+            }
+            Self::DisabledAction(s) => {
+                use olo_kit::widgets::{ControlState, DISABLED_OPACITY, button_face};
+                // Process actions require a selection. The sample list is read-only.
+                let frame = style::snap(g, cell.inset(px(1.)));
+                let fade = !p.is_dark();
+                g.with_element_opacity(fade.then_some(DISABLED_OPACITY), |g| {
+                    button_face(g, frame, ControlState { enabled: fade, ..Default::default() });
+                    text(g, frame, s, center, false, if fade { style::c(p.control_text) } else { style::disabled_text(p) });
+                });
+                describe(g, frame, "Button", s, None);
             }
             Self::Action(s) => action(g, cell, p, s),
             Self::NavigationAction(s) => {
@@ -233,6 +272,37 @@ pub(super) fn toolbar(g: &mut Painter, b: Rect, p: &Palette, labels: &[&'static 
     }
 }
 
+// Activity keeps Search and Tree on one line. Move the filter menus
+// together to a second row, or fold them first in a short comparison.
+fn split_filters(items: &[Mark], room: f32) -> bool {
+    items.iter().any(|m| matches!(m, Mark::Filter(..))) && items.iter().find(|m| matches!(m, Mark::Search(..))).is_some_and(|search| width(items) - search.width() + 220. > room)
+}
+
+pub(super) fn bar_height(b: Rect, items: &[Mark]) -> f32 {
+    let room = f32::from(b.size.width) - 2. * m::SPACING;
+    if items.iter().all(|m| matches!(m, Mark::DisabledAction(_))) && width(items) > room {
+        return control_height(slice(b, true, m::SPACING, room.max(0.)), items) + 2. * m::TIGHT;
+    }
+    if b.size.height >= px(6. * m::TOOLBAR_HEIGHT) && split_filters(items, room) { 2. * m::TOOLBAR_HEIGHT } else { m::TOOLBAR_HEIGHT }
+}
+
+pub(super) fn bar(g: &mut Painter, row: Rect, p: &Palette, items: &[Mark], height: f32) {
+    let room = f32::from(row.size.width);
+    if split_filters(items, room) {
+        let (filters, first): (Vec<_>, Vec<_>) = items.iter().cloned().partition(|m| matches!(m, Mark::Filter(..)));
+        paint(g, row, p, &first);
+        if height > m::TOOLBAR_HEIGHT {
+            paint(g, slice(row, false, m::TOOLBAR_HEIGHT, m::CONTROL_HEIGHT), p, &filters);
+        }
+    } else if items.iter().all(|m| matches!(m, Mark::DisabledAction(_))) {
+        let start = (room - width(items)).max(0.);
+        let buttons = slice(slice(row, true, start, room - start), false, 0., height - 2. * m::TIGHT);
+        controls(g, buttons, p, items);
+    } else {
+        paint(g, row, p, items);
+    }
+}
+
 pub(super) fn paint(g: &mut Painter, b: Rect, p: &Palette, items: &[Mark]) {
     if b.size.height < px(m::LABEL_ROW) {
         return;
@@ -245,13 +315,13 @@ pub(super) fn paint(g: &mut Painter, b: Rect, p: &Palette, items: &[Mark]) {
     }
     let extra = (f32::from(b.size.width) - width(items)).max(0.);
     let width = f32::from(b.size.width);
-    let gaps = items.iter().filter(|m| matches!(m, Mark::Entry(_) | Mark::Hint(..) | Mark::Space)).count().max(1);
+    let gaps = items.iter().filter(|m| matches!(m, Mark::Entry(_) | Mark::Hint(..) | Mark::Search(..) | Mark::Space)).count().max(1);
     let mut next = 0.;
     for (i, mark) in items.iter().enumerate() {
         if i > 0 {
             next += gap(&items[i - 1], mark);
         }
-        let w = mark.width() + if matches!(mark, Mark::Entry(_) | Mark::Hint(..) | Mark::Space) { extra / gaps as f32 } else { 0. };
+        let w = mark.width() + if matches!(mark, Mark::Entry(_) | Mark::Hint(..) | Mark::Search(..) | Mark::Space) { extra / gaps as f32 } else { 0. };
         if next + w > width + 0.01 {
             break;
         }

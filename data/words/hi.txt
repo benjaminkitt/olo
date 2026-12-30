@@ -49573,6 +49573,15 @@ Example
 Example data
 उदाहरण डेटा
 
+Example notebook
+उदाहरण का लैपटॉप
+
+Example SSD
+उदाहरण की SSD
+
+Integrated graphics
+एकीकृत ग्राफ़िक्स
+
 Excel Workbook…
 Excel कार्यपुस्तिका…
 

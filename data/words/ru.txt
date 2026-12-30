@@ -50461,6 +50461,15 @@ Example
 Example data
 Пример данных
 
+Example notebook
+Тестовый ноутбук
+
+Example SSD
+Тестовый SSD
+
+Integrated graphics
+Встроенная графика
+
 Excel Workbook…
 Книга Excel…
 

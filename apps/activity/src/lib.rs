@@ -1593,6 +1593,9 @@ impl View for Activity {
         let language = olo_kit::words::current().code;
         if self.language != language {
             self.language = language;
+            if self.example_data() {
+                example::translate_devices(&mut self.system);
+            }
             self.sidebar_width = 0.;
             self.search.update(cx, |s, cx| {
                 s.field().update(cx, |f, cx| {

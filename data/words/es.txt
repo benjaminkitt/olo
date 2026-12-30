@@ -49573,6 +49573,15 @@ Ejemplo
 Example data
 Datos de ejemplo
 
+Example notebook
+Portátil de ejemplo
+
+Example SSD
+SSD de ejemplo
+
+Integrated graphics
+Gráficos integrados
+
 Excel Workbook…
 Libro de Excel…
 
