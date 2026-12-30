@@ -453,7 +453,7 @@ struct OthersLink {
     sockets: [Arc<std::fs::File>; 2],
     state: Others,
     /// To the thread that writes its commands to the phone.
-    write: mpsc::Sender<Vec<u8>>,
+    write: mpsc::Sender<(Option<u64>, Vec<u8>)>,
     /// The notifications shown, by the phone's numbers.
     notes: HashMap<u32, NoteId>,
 }
@@ -469,6 +469,7 @@ enum CallJob {
 enum OthersSaid {
     Told(Vec<u8>),
     Data(Vec<u8>),
+    WriteFailed(Option<u64>, Box<zbus::Error>),
     /// A stream ended: the link went.
     Gone,
 }
@@ -1511,12 +1512,15 @@ impl Service {
                 let _ = to.send(Ev::Others(generation, OthersSaid::Gone));
             });
         }
-        let (write, commands) = mpsc::channel::<Vec<u8>>();
+        let (write, commands) = mpsc::channel::<(Option<u64>, Vec<u8>)>();
         let writer = link.writer();
+        let to = self.tx.clone();
         let _ = std::thread::Builder::new().name("phone-asks".into()).spawn(move || {
-            for command in commands {
-                if let Err(e) = writer(&command) {
-                    tracing::info!("phone: it didn't take a question of its notifications: {e}");
+            for (number, command) in commands {
+                if let Err(e) = writer(&command)
+                    && to.send(Ev::Others(generation, OthersSaid::WriteFailed(number, Box::new(e)))).is_err()
+                {
+                    break;
                 }
             }
         });
@@ -1600,6 +1604,7 @@ impl Service {
                 o.heard = true;
                 o.state.data(&packet, now)
             }
+            OthersSaid::WriteFailed(number, error) => o.state.write_failed(number, &error, now),
             OthersSaid::Gone => {
                 // A link that held and went (the phone out of its reach
                 // a moment) may come again: asked for anew, at once. One
@@ -1617,7 +1622,7 @@ impl Service {
             let Some(o) = &mut self.others else { return };
             match effect {
                 Effect::Write(command) => {
-                    let _ = o.write.send(command);
+                    let _ = o.write.send((o.state.lookup_number(&command), command));
                 }
                 Effect::Show(shown) => {
                     let mut note = Note::new(shown.title.clone()).subtitle(shown.app.clone()).body(shown.body.clone()).icon("phone");
