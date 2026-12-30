@@ -85,7 +85,9 @@ pub(crate) fn place(outline: &PathOutline, bounds: Bounds<Pixels>, scale: f32) -
     let x1 = (b.origin.x.0 + b.size.width.0 + 1.0).ceil();
     let y1 = (b.origin.y.0 + b.size.height.0 + 1.0).ceil();
     let (w, h) = ((x1 - x0).max(0.0) as u32, (y1 - y0).max(0.0) as u32);
-    if w == 0 || h == 0 || w * h > MAX_AREA || !(x0.is_finite() && y0.is_finite()) {
+    // A thin mask can fit the area budget but exceed the texture limit.
+    // Check both sides before multiplying, as the area can overflow u32.
+    if w == 0 || h == 0 || w.max(h) > crate::OFFSCREEN_MOST || w * h > MAX_AREA || !(x0.is_finite() && y0.is_finite()) {
         return None;
     }
     let q = |v: f32| (v * STEPS).round() as i32;
@@ -195,6 +197,9 @@ impl Outlines {
     pub fn tile(&mut self, atlas: &dyn PlatformAtlas, key: &OutlineKey) -> anyhow::Result<Option<AtlasTile>> {
         let tile = atlas
             .get_or_insert_with(&AtlasKey::Outline(key.clone()), &mut || Ok(rasterize(key).map(|(w, h, bytes)| (size(DevicePixels(i32::from(w)), DevicePixels(i32::from(h))), Cow::Owned(bytes)))))?;
+        if tile.is_none() {
+            return Ok(None);
+        }
         let frame = self.frame;
         let bytes = (key.0[0] * key.0[1]) as usize;
         let entry = self.used.entry(key.clone()).or_insert_with(|| {
