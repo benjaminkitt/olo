@@ -1419,38 +1419,6 @@ pub(crate) fn try_cleanup_stale_control(rt: &Path, name: &str) {
     unsafe { libc::flock(stable.as_raw_fd(), libc::LOCK_UN) };
 }
 
-/// Scan `file` ranges for every needle in `needles` without loading whole large binaries.
-fn file_contains_all_in_ranges(file: &std::fs::File, ranges: &[(u64, u64)], needles: &[&[u8]]) -> bool {
-    let overlap = needles.iter().map(|n| n.len()).max().unwrap_or(0);
-    let mut found = vec![false; needles.len()];
-    let mut buf = vec![0u8; 64 * 1024 + overlap];
-    for &(start, len) in ranges {
-        let mut pos = 0u64;
-        let mut carry = 0usize;
-        while pos < len {
-            let chunk = ((len - pos) as usize).min(64 * 1024);
-            let Ok(got) = file.read_at(&mut buf[carry..carry + chunk], start + pos) else { break };
-            if got == 0 {
-                break;
-            }
-            let hay = &buf[..carry + got];
-            for (i, needle) in needles.iter().enumerate() {
-                if !found[i] && hay.windows(needle.len()).any(|w| w == *needle) {
-                    found[i] = true;
-                }
-            }
-            if found.iter().all(|&f| f) {
-                return true;
-            }
-            let keep = (carry + got).min(overlap);
-            buf.copy_within(carry + got - keep..carry + got, 0);
-            carry = keep;
-            pos += got as u64;
-        }
-    }
-    found.iter().all(|&f| f)
-}
-
 /// True ONLY in unit tests (`cfg!(test)`) or when an integration test explicitly
 /// opts in via `OLO_ALLOW_TEST_SCREEN_CAPS=1`. Never enabled in production so
 /// non-ELF scripts cannot spoof capabilities and absent `bin/olo-screen` fails
@@ -1500,7 +1468,7 @@ fn program_contains_markers(program: &Path, elf_needles: &[&[u8]], script_cap: &
         if ranges.is_empty() {
             ranges.push((0, file_len.min(64 * 1024 * 1024)));
         }
-        return Ok(file_contains_all_in_ranges(&file, &ranges, elf_needles));
+        return olo_screen_runtime::program_markers(&file, &ranges, elf_needles).map(|found| found.into_iter().all(|seen| seen));
     }
     // Non-ELF script stand-ins are honored ONLY in tests (`allow_test_screen_caps()`).
     if !allow_test_screen_caps() {

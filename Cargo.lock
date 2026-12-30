@@ -10344,6 +10344,9 @@ dependencies = [
 [[package]]
 name = "olo-screen-runtime"
 version = "0.1.0"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "olo-screensaver"

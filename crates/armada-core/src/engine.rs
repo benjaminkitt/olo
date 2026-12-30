@@ -12670,8 +12670,8 @@ impl ArmadaEngine {
         let mut paths: Vec<_> = program.ancestors().take_while(|path| *path != self.home_dir.as_path() && !path.as_os_str().is_empty()).map(std::path::Path::to_owned).collect();
         // The shared version file is in the bundle's parent, already watched.
         // Any of the four desktop programs can be the last file installed.
-        if self.screens.prefix() == crate::screens::default_desktop_prefix(&self.home_dir) {
-            paths.push(self.home_dir.join(".local/bin"));
+        if let Some(local) = olo_screen_runtime::desktop_with_version(&self.home_dir, self.screens.prefix()) {
+            paths.push(local.join("bin"));
         }
         paths
     }
@@ -18498,6 +18498,10 @@ esac
     #[test]
     fn issue209_uninstalled_host_does_not_retry_its_inventory() {
         let (engine, _dir) = test_engine();
+        // An unrelated program directory must not wake the screen inventory.
+        let local = engine.home_dir.join(".local");
+        std::fs::create_dir_all(local.join("programs")).unwrap();
+        std::os::unix::fs::symlink("programs", local.join("bin")).unwrap();
         let ep = engine.endpoints.open(&engine, "t", "lead", "ordinary-agent", true).unwrap();
         let pushes = engine.subscribe_push();
         let reply = engine.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::ScreenInventory });

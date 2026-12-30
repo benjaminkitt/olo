@@ -20,6 +20,12 @@ fn desktop_screens_work_before_host_setup_and_stay_separate() {
     std::fs::write(local.join("bin/olo-screen"), "#!/bin/sh\nexit 1\n").unwrap();
     assert!(screens.require_agent_screens().is_err());
     assert!(screens.bin_dir().is_none());
+    // An older tool can carry only the isolation marker, across a read boundary.
+    let mut older = b"#!/bin/sh\n#".to_vec();
+    older.resize(64 * 1024 - 4, b' ');
+    older.extend_from_slice(b"OLO_SCREENS_STATE\nexit 0\n");
+    std::fs::write(local.join("bin/olo-screen"), older).unwrap();
+    assert_eq!(screens.bin_dir(), Some(local.join("bin")));
     stand_in_olo(&home);
     assert_eq!(screens.bin_dir(), Some(managed.join("bin")));
 }

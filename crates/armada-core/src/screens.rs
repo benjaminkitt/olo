@@ -260,9 +260,14 @@ struct ToolCaps {
 
 /// Inspect `program` (`desktop/bin/olo-screen`) once for the markers we depend on.
 fn inspect_program(program: &Path) -> Option<ToolCaps> {
-    let bytes = std::fs::read(program).ok()?;
-    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
-    Some(ToolCaps { guarded_fill: has(GUARDED_FILL), isolates_agent_screens: has(ISOLATES_AGENT_SCREENS) })
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(program).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let found = olo_screen_runtime::program_markers(&file, &[(0, meta.len())], &[GUARDED_FILL, ISOLATES_AGENT_SCREENS]).ok()?;
+    Some(ToolCaps { guarded_fill: found[0], isolates_agent_screens: found[1] })
 }
 
 /// Installed `(tag, version)` metadata under `prefix/share/olo` (`release.json` + `version`).
