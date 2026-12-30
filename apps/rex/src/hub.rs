@@ -3467,8 +3467,8 @@ pub struct HubState {
     agents_snapshot_pending: HashMap<String, Instant>,
     /// Keep the loss visible through retries until a full list arrives.
     agents_unavailable: HashSet<String>,
-    /// Latest live state reported by the host's agents follower per `(host_key, agent_id)`.
-    agent_states: HashMap<(String, String), olo_rex_link::agents::SubagentLiveState>,
+    /// Latest state and open Codex turn per `(host_key, agent_id)`.
+    agent_states: HashMap<(String, String), (olo_rex_link::agents::SubagentLiveState, bool)>,
     /// Controlling Rex pane for each desktop Agent Screen (from `NAME.owner.json`
     /// and bridged `olo.screen` calls), keyed by screen name.
     pub desktop_screen_owners: HashMap<String, olo_rex_link::screen_wire::ScreenOwner>,
@@ -3886,10 +3886,18 @@ impl HubState {
         self.subagents.ancestor_windows(&bk.host_key, &sub.session_id, &sub.window_id).iter().filter_map(|wid| self.subagents.by_window(&bk.host_key, &sub.session_id, wid)).any(|anc| {
             entry_is_tab_minder(anc)
                 && !matches!(
-                    self.agent_states.get(&(bk.host_key.clone(), anc.id.clone())).copied(),
+                    self.agent_states.get(&(bk.host_key.clone(), anc.id.clone())).map(|(state, _)| *state),
                     Some(olo_rex_link::agents::SubagentLiveState::Error | olo_rex_link::agents::SubagentLiveState::Exited)
                 )
         })
+    }
+
+    pub(crate) fn confirmed_codex_turn(&self, child: &crate::subagents::NativeSubagent) -> bool {
+        !child.tab
+            && child.exited_at.is_none()
+            && child.cli == crate::subagents::AgentCli::Codex
+            && self.agents_told.contains(&child.host_key)
+            && matches!(self.agent_states.get(&(child.host_key.clone(), child.id.clone())), Some((olo_rex_link::agents::SubagentLiveState::Working, true)))
     }
 
     fn has_subagent_record(&self, bk: &BlockKey) -> bool {
@@ -16242,7 +16250,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     st.subagents.entries.retain(|e| e.host_key != host_key);
                     st.agent_states.retain(|(hk, _), _| hk != host_key);
                     for a in agents {
-                        st.agent_states.insert((host_key.to_owned(), a.entry.id.clone()), a.state);
+                        st.agent_states.insert((host_key.to_owned(), a.entry.id.clone()), (a.state, a.codex_turn));
                         st.subagents.entries.push(crate::subagents::NativeSubagent { host_key: host_key.to_owned(), ..a.entry });
                     }
                     st.agents_snapshot_pending.remove(host_key);
@@ -16252,7 +16260,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     *next = next.wrapping_add(1);
                 }
                 Frame::Agent { agent } => {
-                    let state = agent.state;
+                    let state = (agent.state, agent.codex_turn);
                     let entry = crate::subagents::NativeSubagent { host_key: host_key.to_owned(), ..agent.entry };
                     st.agent_states.insert((host_key.to_owned(), entry.id.clone()), state);
                     match st.subagents.entries.iter_mut().find(|e| e.host_key == host_key && e.id == entry.id) {

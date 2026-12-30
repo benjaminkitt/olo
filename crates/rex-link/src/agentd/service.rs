@@ -373,8 +373,8 @@ pub struct Live {
     confirm_in_flight: Option<u64>,
     /// Background tasks for this child (stream consumer + transition runner).
     tasks: Vec<tokio::task::AbortHandle>,
-    /// What followers were last told of it.
-    told: Option<(SubagentLiveState, Option<String>)>,
+    /// Last state, summary and open Codex turn reported to the desktop.
+    told: Option<(SubagentLiveState, Option<String>, bool)>,
     /// Explicit feedback-survey dismissal state machine.
     survey: SurveyState,
     /// Monotonic owner token generator for `SurveyState::Claimed`.
@@ -3644,24 +3644,36 @@ impl Service {
     /// the frame under the state lock so a late screen read never puts a
     /// moved worker back under its old parent in Rex.
     fn tell(&self, id: &str, state: SubagentLiveState, summary: Option<String>) {
+        self.tell_locked(&mut self.lock(), id, state, summary, false);
+    }
+
+    fn tell_locked(&self, st: &mut State, id: &str, state: SubagentLiveState, summary: Option<String>, codex_turn: bool) {
         // (What a working child last printed changes with every line: not said.)
         let summary = if state == SubagentLiveState::Working { None } else { summary };
-        let mut st = self.lock();
         let Some(entry) = st.reg.entries.iter().rev().find(|e| e.id == id && e.exited_at.is_none()).cloned() else { return };
         let Some(live) = st.live.get_mut(id) else { return };
-        if live.told.as_ref().is_some_and(|(s, m)| *s == state && *m == summary) {
+        if live.told.as_ref().is_some_and(|(s, m, turn)| *s == state && *m == summary && *turn == codex_turn) {
             return;
         }
-        if live.told.as_ref().is_none_or(|(old, _)| *old != state) {
+        if live.told.as_ref().is_none_or(|(old, ..)| *old != state) {
             live.last_state_change_at = now_unix_ms();
         }
-        live.told = Some((state, summary.clone()));
+        live.told = Some((state, summary.clone(), codex_turn));
         // Suppress public follower frames while `begin_attached` is still
         // awaiting durable registry persistence so a rollback never leaks.
         if !live.committed {
             return;
         }
-        let _ = self.frames.send(Frame::Agent { agent: Box::new(AgentView { entry, state, summary }) });
+        let _ = self.frames.send(Frame::Agent { agent: Box::new(AgentView { entry, state, summary, codex_turn }) });
+    }
+
+    fn child_view(st: &State, entry: NativeSubagent) -> AgentView {
+        let (state, summary, codex_turn) = match (entry.exited_at, st.live.get(&entry.id).and_then(|l| l.told.clone())) {
+            (Some(_), _) => (SubagentLiveState::Exited, None, false),
+            (None, Some(told)) => told,
+            (None, None) => (SubagentLiveState::Working, None, false),
+        };
+        AgentView { entry, state, summary, codex_turn }
     }
 
     /// The registry has something to write.
@@ -3686,12 +3698,7 @@ impl Service {
         if entry.exited_at.is_none() && st.live.get(id).is_some_and(|l| !l.committed) {
             return;
         }
-        let (state, summary) = match (entry.exited_at, st.live.get(id).and_then(|l| l.told.clone())) {
-            (Some(_), _) => (SubagentLiveState::Exited, None),
-            (None, Some((state, summary))) => (state, summary),
-            (None, None) => (SubagentLiveState::Working, None),
-        };
-        let _ = self.frames.send(Frame::Agent { agent: Box::new(AgentView { entry, state, summary }) });
+        let _ = self.frames.send(Frame::Agent { agent: Box::new(Self::child_view(&st, entry)) });
     }
 
     /// Tells followers a tab an agent made as it stands now
@@ -3702,7 +3709,7 @@ impl Service {
     pub fn tell_tab(&self, id: &str) {
         let st = self.lock();
         let Some(entry) = st.reg.tabs.iter().find(|t| t.id == id).cloned() else { return };
-        let _ = self.frames.send(Frame::Agent { agent: Box::new(AgentView { entry, state: SubagentLiveState::Working, summary: None }) });
+        let _ = self.frames.send(Frame::Agent { agent: Box::new(AgentView { entry, state: SubagentLiveState::Working, summary: None, codex_turn: false }) });
     }
 
     /// Tabs agents made have closed (`SubagentRegistry::close_tab`: the
@@ -4445,7 +4452,7 @@ impl Service {
             watch_questions = matches!(cls.state, SubagentLiveState::Working | SubagentLiveState::Idle) && entry.cli.is_agent() && st.reg.minder_of(id).is_some();
             asked_still = cls.state == SubagentLiveState::Working
                 && cls.approval.is_none()
-                && (watch_questions || st.live.get(id).is_some_and(|l| l.told.as_ref().is_some_and(|(s, _)| *s == SubagentLiveState::WaitingQuestion)));
+                && (watch_questions || st.live.get(id).is_some_and(|l| l.told.as_ref().is_some_and(|(s, ..)| *s == SubagentLiveState::WaitingQuestion)));
             if !asked_still
                 && cls.state == SubagentLiveState::Working
                 && is_positively_elsewhere(&cls)
@@ -4696,7 +4703,7 @@ impl Service {
                         return;
                     }
                     let Some(live) = st.live.get_mut(&id) else { return };
-                    if live.check_gen != generation || live.event_gen != confirm_event_gen {
+                    if live.check_gen != generation || live.event_gen != confirm_event_gen || live.exit_code.is_some() {
                         return;
                     }
                     live.held_until = (!watched).then(|| now_unix_ms() + state::TURN_ON_LOOK_MS);
@@ -4706,8 +4713,9 @@ impl Service {
                         live.answers = Some(given.cursor);
                         live.expects = None;
                     }
+                    // Publish the evidence under the same generation check.
+                    service.tell_locked(&mut st, &id, SubagentLiveState::Working, None, true);
                 }
-                service.tell(&id, SubagentLiveState::Working, None);
                 if !watched {
                     // No known path yet or no inotify slot available.
                     tokio::time::sleep(Duration::from_millis(state::TURN_ON_LOOK_MS)).await;
@@ -7023,8 +7031,21 @@ impl Service {
     fn scoped_frame(&self, frame: Frame, scope: &FollowScope, tabs: bool, shown: &mut HashSet<String>) -> Option<Frame> {
         let tabs = tabs && *scope == FollowScope::Host;
         let frame = match frame {
-            Frame::Agent { agent } if agent.entry.tab && !tabs => return None,
-            Frame::Snapshot { proto, cursor, agents } if !tabs => Frame::Snapshot { proto, cursor, agents: agents.into_iter().filter(|a| !a.entry.tab).collect() },
+            // Only the desktop's Activity feed needs the open-turn flag.
+            Frame::Agent { mut agent } if !tabs => {
+                if agent.entry.tab {
+                    return None;
+                }
+                agent.codex_turn = false;
+                Frame::Agent { agent }
+            }
+            Frame::Snapshot { proto, cursor, mut agents } if !tabs => {
+                agents.retain_mut(|a| {
+                    a.codex_turn = false;
+                    !a.entry.tab
+                });
+                Frame::Snapshot { proto, cursor, agents }
+            }
             frame => frame,
         };
         if *scope == FollowScope::Host {
@@ -7075,16 +7096,9 @@ impl Service {
             .entries
             .iter()
             .filter(|entry| !st.provisional_ids.contains(&entry.id) && !(entry.exited_at.is_none() && st.live.get(&entry.id).is_some_and(|l| !l.committed)))
-            .map(|entry| {
-                let (state, summary) = match (entry.exited_at, st.live.get(&entry.id).and_then(|l| l.told.clone())) {
-                    (Some(_), _) => (SubagentLiveState::Exited, None),
-                    (None, Some((state, summary))) => (state, summary),
-                    (None, None) => (SubagentLiveState::Working, None),
-                };
-                AgentView { entry: entry.clone(), state, summary }
-            })
+            .map(|entry| Self::child_view(&st, entry.clone()))
             // (The tabs agents made, each under its parent: `tell_tab`.)
-            .chain(st.reg.tabs.iter().map(|tab| AgentView { entry: tab.clone(), state: SubagentLiveState::Working, summary: None }))
+            .chain(st.reg.tabs.iter().map(|tab| AgentView { entry: tab.clone(), state: SubagentLiveState::Working, summary: None, codex_turn: false }))
             .collect();
         (Frame::Snapshot { proto: PROTO, cursor, agents }, updates)
     }
@@ -10473,6 +10487,11 @@ mod box_tests {
             worker.started_at = 1_700_000_000_000;
             worker.clone()
         };
+        let snapshot = || {
+            let (Frame::Snapshot { agents, .. }, _) = service.snapshot() else { unreachable!() };
+            serde_json::to_value(agents.iter().find(|a| a.entry.id == entry.id).unwrap()).unwrap()
+        };
+        assert!(snapshot().get("codex_turn").is_none());
         service.watch_child(&entry);
         service.poke(&entry.id);
         let previous = target.ask("watch", &["worker", "--since", "0", "--on", "done", "--timeout", "3", "--json"]).await;
@@ -10489,15 +10508,33 @@ mod box_tests {
                     && agent.entry.id == entry.id
                     && agent.state == SubagentLiveState::Working
                 {
+                    let frame = serde_json::to_value(&agent).unwrap();
+                    assert_eq!(frame["codex_turn"], true);
+                    assert!(frame["summary"].is_null());
                     break;
                 }
             }
         })
         .await
         .expect("no Working report for the next turn in the newly discovered file");
+        assert_eq!(snapshot()["codex_turn"], true);
         std::fs::write(&path, format!("{active}{}\n", finished("two", "Final answer"))).unwrap();
         let next = target.ask("watch", &["worker", "--since", &previous.data["cursor"].to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
         assert!(next.ok && next.data["last_message"] == "Final answer", "{next:?}");
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Frame::Agent { agent } = frames.recv().await.unwrap()
+                    && agent.entry.id == entry.id
+                    && agent.state != SubagentLiveState::Working
+                {
+                    assert!(serde_json::to_value(&agent).unwrap().get("codex_turn").is_none());
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the follower never saw the turn end");
+        assert!(snapshot().get("codex_turn").is_none());
         service.exit(&entry.id, None);
     }
 
@@ -14027,7 +14064,8 @@ mod box_tests {
                     ..Sess::default()
                 },
             );
-            let ours = test_entry("sa-ours", "ours");
+            let mut ours = test_entry("sa-ours", "ours");
+            ours.cli = olo_rex_link::agents::AgentCli::Codex;
             let mut theirs = test_entry("sa-theirs", "theirs");
             theirs.parent_window_id = "win-sibling".into();
             theirs.parent_block_id = Some("blk-sibling".into());
@@ -14061,9 +14099,35 @@ mod box_tests {
         if refused["ok"] != false || refused["code"] != 75 {
             wrong.push(format!("a pane not found, told: {first}"));
         }
-        // A lead's pane: its own subtree, in the snapshot and the updates.
-        let (mut r, mut w) = open(Request { op: "follow".into(), block: "blk-lead".into(), session: "sess-1".into(), ..Default::default() }).await;
+        // A new desktop can distinguish a quiet turn in its host feed.
+        // An older desktop reads the same entry without the optional field.
+        #[derive(serde::Deserialize)]
+        struct OlderView {
+            #[serde(flatten)]
+            entry: NativeSubagent,
+            state: SubagentLiveState,
+            #[serde(default)]
+            summary: Option<String>,
+        }
+        let working = || mock.service.tell_locked(&mut mock.service.lock(), "sa-ours", SubagentLiveState::Working, None, true);
+        working();
+        let tabs = vec![olo_rex_link::agents::wire::CAP_TABS.to_owned()];
+        for caps in [vec![], tabs.clone()] {
+            let desktop = !caps.is_empty();
+            let (mut read, _write) = open(Request { op: "follow".into(), caps, ..Default::default() }).await;
+            let (_, snap) = line(&mut read).await;
+            let snapshot: Value = serde_json::from_str(&snap).unwrap();
+            let ours = snapshot["agents"].as_array().unwrap().iter().find(|a| a["id"] == "sa-ours").unwrap();
+            assert_eq!(ours.get("codex_turn"), desktop.then_some(&Value::Bool(true)));
+            let old: OlderView = serde_json::from_value(ours.clone()).unwrap();
+            assert_eq!(old.entry.id, "sa-ours");
+            assert_eq!(old.state, SubagentLiveState::Working);
+            assert!(old.summary.is_none());
+        }
+        // Even if it asks for tabs, a pane only sees the usual state.
+        let (mut r, mut w) = open(Request { op: "follow".into(), block: "blk-lead".into(), session: "sess-1".into(), caps: tabs, ..Default::default() }).await;
         let (_, snap) = line(&mut r).await;
+        assert!(!snap.contains("codex_turn"), "{snap}");
         if !snap.contains("\"sa-ours\"") || snap.contains("sa-theirs") {
             wrong.push(format!("the lead's snapshot: {snap}"));
         }
@@ -14073,6 +14137,9 @@ mod box_tests {
         if !update.contains("our question?") || update.contains("their secret question") {
             wrong.push(format!("the lead's first update after a sibling's: {update}"));
         }
+        working();
+        let (_, update) = line(&mut r).await;
+        assert!(update.contains("sa-ours") && !update.contains("codex_turn"), "{update}");
         // (What it sends, no part of the protocol: let go, the following goes on.)
         w.write_all(&vec![b'x'; 64 * 1024]).await.unwrap();
         mock.service.tell("sa-ours", SubagentLiveState::Idle, Some("at prompt".into()));
