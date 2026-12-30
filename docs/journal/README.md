@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### The gold tab stays with the keyboard
+
+*06:56*
+
+When you drag the document behind a question, the question keeps its gold tab. Cancel returns the keyboard to the document.
+
+![The gold tab stays with the keyboard](2026-12-30/065604-the-gold-tab-stays-with-the-keyboard.png)
+
 ### The save prompt follows its document
 
 *06:35*
