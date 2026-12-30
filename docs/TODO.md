@@ -8840,11 +8840,9 @@ spaces when another filter changes. Four tests, each failing on main
   - jato sets its Ctrl-C handler once a process, so in a run where it
     starts Cargo twice a SIGTERM goes to the first Cargo's pid (builder
     6's reading of `session.rs`; to be checked in `~/src/jato`).
-  - A table's column order and widths are kept by its columns' titles
-    as shown (`crates/kit/src/widgets/list.rs`), so they are lost when
-    the language changes; Set Up knows a wrong sudo password only by
-    sudo's English words (`apps/armada/src/host_setup.rs`); the tests'
-    output shows nothing of the watch's thread when a look ends early.
+  - Set Up recognizes a wrong sudo password by sudo's English words
+    (`apps/armada/src/host_setup.rs`). The tests' output shows nothing
+    of the watch's thread when a look ends early.
 
 ### 20:55 to 21:30 UTC, 2026-12-09: **`a102a7de0` on GitHub (21:11:40); main `68aad65f4` (21:25:33);** Activity's rows empty outside English, found in a picture and mended; run 18 started twice
 
@@ -8884,13 +8882,9 @@ spaces when another filter changes. Four tests, each failing on main
   stages after judged run 17's build. Seen 20:57; let finish (nothing
   killed mid-stage); started again 21:02 as run 18b. For later (mine):
   `stack-run2.sh` makes its TREE absolute itself.
-- **For later, found by builder 8 reading (not built):** a table's kept
-  arrangement is keyed by its columns' titles as shown
-  (`crates/kit/src/widgets/list.rs` arrange, order, widths), so a
-  person's moved or widened columns are lost when Olo's language
-  changes, and Activity's two untitled columns share one key;
-  `host_setup.rs:1483` knows "sudo rejected the password" by sudo's
-  English words (a host in another locale: unproven).
+- **For later, found by builder 8 reading the code.** Set Up checks
+  sudo's English reply to recognize a rejected password. The result
+  on a host in another language is unverified (`host_setup.rs`).
 - **The release notes are drafted**
   (`/var/tmp/olo-armada-lead/release/NOTES-next-draft.md`): builder 10's
   lines read into them line by line, its six open points settled against
@@ -16450,13 +16444,6 @@ spaces when another filter changes. Four tests, each failing on main
     kit's rule for a bar whose end isn't known is a timer "a few times a
     second" (`StatusBar::busy`): the wizard's `cx.every(33 ms)` to be
     brought in line, where it moves nothing else.
-  - [ ] **The kit: a field in a background window keeps its focus ring
-    and a caret** (that review's finding, confirmed in Armada's dialog
-    and in Passwords' own window). `TextField` stops its caret blinking
-    when its window isn't active (no timer runs), but the ring and a
-    steady caret stay, so two windows look as though they have the
-    keyboard. BeOS draws neither in a window that isn't active. The
-    kit's, for every app: its own item, with every app's pictures.
   - [ ] **The shared terminal: the letter under a block caret is hard
     to read**, and all but gone on a shell's grey suggestion (that
     review: about 1.4 to 1). The caret is a tint over the letter
@@ -16642,13 +16629,6 @@ spaces when another filter changes. Four tests, each failing on main
     two lines) or 113–125 pt (one line), the person's passage leaves the
     quay where the jib reaches over the water. Start it a jib-length out
     there, or under the crate.
-  - [ ] **Agent Armada: a request over QUIC has no deadline of its own**
-    (Opus 5.5, the eleventh review): a local call gives up after 30 s and
-    one over SSH after 35 (`transport.rs`, `call_reply`), but one over
-    QUIC waits as long as the connection's keep-alive holds it open. The
-    window's status asks go one at a time now, so one that never comes
-    back holds every later one until the next connection. Give
-    `call_reply` one deadline for every transport.
   - [x] The switcher (⌘Tab) and Deskbar drawing the generic icon (found
     2026-12-05: the drawing was gone from Ben's installed icons; after
     each release's install his session copied the data of the tree it
@@ -17140,16 +17120,6 @@ spaces when another filter changes. Four tests, each failing on main
     there, and a fourth where a daemon update waits: "“Daemon update
     ready” and “Update…” beside it are almost level, 1 px apart" (the
     sidebar's line, under every tab; 1× and 1.5×).
-  - [ ] **A view taken out of a window keeps the keyboard** (a
-    reviewer's, 2026-12-05, reading Olo Agent Armada's Edit menu): the
-    kit detaches a view no longer drawn but leaves the focus in it
-    (`tree.rs`'s `destroy`, `window.rs`'s `view_has_focus`), so what is
-    typed goes to a field nobody sees: Armada's Board field after Fleet
-    is chosen, a sheet's field once Return closes it; the text turns up
-    when it's shown again. As BeOS's `RemoveSelf`: the window takes the
-    keyboard back (to its fallback) when the view that has it goes, and
-    `is_focused` says so. Armada's Edit menu counts only the fields it
-    draws meanwhile (`ArmadaApp::edit_field`).
   - [ ] **The kit's `caution_mark` sits a little low** (a reviewer's,
     2026-12-05, Olo Agent Armada's Edit Host): "Its centre is 1.25–2 pt
     below the middle of the capital letters, and its bottom hangs about
@@ -19275,35 +19245,6 @@ spaces when another filter changes. Four tests, each failing on main
     ~~`Menu::app_items` grouping: separate `About <App>` onto its own
     top group above `Settings…` + `Keyboard Shortcuts`~~ Done 2026-11-26
     (a separator under About, in every app's first menu).
-- **A line under a check box's label, a pixel off it at 1.25× and
-  1.75×** (came with the layout rounding fix, 2026-11-26; the live lint
-  with `--review --scales 1.25,1.75`: "“sav, sv2” (x 214) and “Viewer”
-  under it (x 215) almost line up on the left" in Preferences ▸ Default
-  Apps; "“From the network” (x 196) and “Automatically” under it (x
-  197)" in Network ▸ Ethernet; "“Gateway” (x 44) and “Claude Code uses
-  the pool” under it (x 45)" and "“/workspace/olo · since …” (x 44) and
-  “Codex uses the pool” under it (x 45)" in Token Pool ▸ Machines). The
-  label is drawn in its control's canvas `MARK_SIZE + MARK_GAP` (18
-  points: 22.5 px at 1.25×, 31.5 at 1.75×) from the canvas's rounded
-  edge; the line beside or under it is put by layout the same 18 points
-  from an edge that isn't rounded until after (HACKING, "A node's place
-  is its cumulative place rounded"). The kit's own `described`
-  (buttons.rs) has the same `pl(width + MARK_GAP)`. Not the cure:
-  lengths snapped to device pixels where a style becomes layout (tried
-  and taken out, 2026-11-26; HACKING has the numbers: 7 errors and 23
-  more notes, since 6 + 6 points and 12 points stop being the same
-  pixels). Two ways left, neither small: (1) the control's drawing is
-  told how far its true place is from its rounded one (`place` in
-  crates/interface/src/window.rs sums rounded places; taffy keeps the
-  true ones, `unrounded_layout`), and puts its label where layout
-  would, `round(18 pt + that)`; a drawing kept and moved by whole
-  pixels must then be made again when that part of a pixel changes
-  (a centred form in a window being resized: every other step), for
-  the canvases that asked for it only, and `place` runs for every
-  node of every layout, so measure it; (2) a check box, radio button
-  and light with a label become a row laid out (mark, gap, label)
-  instead of one canvas: three nodes for one, its focus ring, press
-  and agent node on the row.
 - **Found beside the layout rounding fix, all there before it** (one
   round of both reviewers on its before and after, 2026-11-26; both
   reviews whole in `/var/tmp/olo-site-reviews/layout-rounding-*.md` on
@@ -31929,6 +31870,43 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Table layouts in another language.**~~ The kit remembers each
+  column's order and width when the language changes. Resizing one
+  untitled column in Armada's Activity list leaves the other alone.
+  The kit keeps older widths until it can match their headings.
+- ~~**A missing Armada reply over QUIC.**~~ The app now limits
+  the whole request when it opens a dedicated stream. It keeps the
+  caller's deadline or uses the bridge's time allowance, including
+  the extra time for a pin update. A timeout leaves the connection
+  available for other requests and never repeats the action.
+- ~~**Keyboard focus in hidden and inactive fields.**~~ Only the
+  active window shows its field’s focus ring and caret. Closing a
+  form or leaving a page releases the keyboard before the next
+  keystroke. Two quick presses of Escape close a submenu and its
+  parent without sending Escape to the document.
+- ~~**StyledEdit selections and saved changes.**~~ Undo and Redo know
+  which revision was saved, including when editing continues during
+  a save. Changing Wrap Lines keeps the active end of the selection
+  in view. The last letters of a long line are reachable.
+- ~~**Editing text across formats.**~~ Selecting or deleting a letter
+  keeps its accents and emoji together. Edits keep Windows line
+  endings intact and leave a UTF-8 signature at the start of the
+  file. Undo in Find restores a whole word replaced by typing.
+- ~~**Padded fields in Agent Screens.**~~ Text controls report spaces,
+  tabs and blank lines. Setting an indented field no longer repeats
+  the edit when checking its value.
+- ~~**Tracker selection and renaming.**~~ Narrowing a range in Columns
+  view updates the child folder. In each view, Edit Name scrolls the
+  field into sight and follows typing in a long name. Inserting a
+  sorted item or resizing the list keeps the active row visible.
+- ~~**Pictures dropped from the browser.**~~ A late transfer goes to
+  the original control if it is still there. It no longer ends a new
+  drag. An untitled Markdown document declines pictures it cannot
+  insert.
+- ~~**Labels at fractional scales.**~~ Check boxes and radio buttons
+  use the same rounded left edge as their descriptions. Checked
+  Power, Default Apps and Ethernet at five scales.
 
 - ~~**Token Manager sign-ins during an upgrade.**~~ If the new copy
   cannot claim a Terminal sign-in, it warns once. Cancel keeps the
