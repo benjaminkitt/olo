@@ -738,6 +738,8 @@ pub struct ScreensPane {
     open_live: Option<(ScreenTarget, bool)>,
     /// Show the chosen screen in place of the list when the tab fits only one.
     compact_screen_open: bool,
+    /// Back from a screen opened on this page first returns to its list.
+    from_list: bool,
     pub(crate) compact_back_in_section: bool,
     after_helper: Option<(ScreenAction, ScreenTargets)>,
     /// Shared search field over screen names and assigned agents (request 136).
@@ -812,6 +814,7 @@ impl ScreensPane {
             revealed: None,
             open_live: None,
             compact_screen_open: false,
+            from_list: false,
             compact_back_in_section: false,
             after_helper: None,
 
@@ -999,6 +1002,7 @@ impl ScreensPane {
         self.revealed = None;
         self.open_live = None;
         self.compact_screen_open = false;
+        self.from_list = false;
         self.after_helper = None;
     }
 
@@ -1694,7 +1698,12 @@ impl ArmadaApp {
         }
     }
 
+    pub(super) fn back_to_screen_list(&self, by: isize) -> bool {
+        by == -1 && !self.helm.active && self.tab == MainTab::Screens && self.screen_opened && self.screens_pane.from_list
+    }
+
     fn open_screen_live(&mut self, target: ScreenTarget, control: bool, cx: &mut Cx<Self>) {
+        let from_list = self.tab == MainTab::Screens && (!self.screen_opened || self.screens_pane.from_list);
         if self.tab != MainTab::Screens {
             self.handle(Msg::SelectTab(MainTab::Screens.index()), cx);
         }
@@ -1702,6 +1711,7 @@ impl ArmadaApp {
         self.screen_opened = true;
         self.side_pane.show_rest();
         self.screens_begin(cx);
+        self.screens_pane.from_list = from_list;
         self.screens_pane.revealed = Some(target.id.clone());
         self.screens_pane.want = Some(target.id.clone());
         self.screens_pane.open_live = Some((target, control));
@@ -2367,6 +2377,11 @@ impl ArmadaApp {
                 }
             }
             ScreensMsg::ShowList => {
+                if self.back_to_screen_list(-1) {
+                    self.screen_opened = false;
+                    self.screens_pane.clear_tree_open();
+                    self.screens_listed(cx);
+                }
                 self.screens_pane.compact_screen_open = false;
                 self.screens_pane.compact_list_hiding_pane = true;
                 self.screens_left(cx);

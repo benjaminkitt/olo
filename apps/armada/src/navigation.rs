@@ -446,7 +446,7 @@ impl ArmadaApp {
     }
 
     pub(super) fn can_go(&self, by: isize) -> bool {
-        !self.navigation_blocked() && self.navigation.visits.as_ref().is_some_and(|v| v.can_step(by, |p| self.available(p)))
+        !self.navigation_blocked() && self.navigation.visits.as_ref().is_some_and(|v| self.back_to_screen_list(by) || v.can_step(by, |p| self.available(p)))
     }
 
     pub(super) fn last_project_label(&self) -> Option<String> {
@@ -460,6 +460,9 @@ impl ArmadaApp {
     pub(super) fn arrows(&self, cx: &Cx<Self>) -> Element {
         let arrow = |by, label: &'static str| {
             let next = self.navigation.visits.as_ref().and_then(|h| {
+                if self.back_to_screen_list(by) {
+                    return Some(h.here());
+                }
                 let (places, at) = h.places();
                 if by < 0 { places[..at].iter().rev().find(|p| self.available(p)) } else { places[at + 1..].iter().find(|p| self.available(p)) }
             });
@@ -504,6 +507,14 @@ pub(super) struct Loaded {
 impl ArmadaApp {
     pub(super) fn go(&mut self, by: isize, cx: &mut Cx<Self>) {
         if self.navigation_blocked() {
+            return;
+        }
+        if self.back_to_screen_list(by) {
+            self.navigation.cancel_visit();
+            self.screens_message(crate::screens_tab::ScreensMsg::ShowList, cx);
+            if self.side_pages && self.side_pane.showing() {
+                olo_kit::widgets::sidebar::focus(cx, shell::PAGES);
+            }
             return;
         }
         self.record_place(cx, Visit::BackOrForward);

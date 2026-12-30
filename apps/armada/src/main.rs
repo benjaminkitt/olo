@@ -19390,6 +19390,14 @@ mod projects_shown {
         assert_eq!(here(), (MainTab::Screens, None, true, false), "↓ from Providers");
         press_key(&window, "down");
         assert_eq!(here(), (MainTab::Agent, Some(RowKey::Agent("shop-lead".into())), false, true), "↓ from Agent Screens");
+        press_key(&window, "up");
+        assert_eq!(here(), (MainTab::Screens, None, true, false));
+        press_row(&window, "web");
+        assert_eq!(here().1, Some(RowKey::Screen("web@r1".into())));
+        assert!(ask(&window, |app, cx| app.command("back", cx)));
+        olo_kit::lint::until_drawn(&window, "Back leaving the screen row", |app, _| !app.screen_opened);
+        assert_eq!(here(), (MainTab::Screens, None, true, false), "Back skipped the Agent Screens page");
+        back_to(&window, MainTab::Agent);
         window.close();
     }
 
