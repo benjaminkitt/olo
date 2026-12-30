@@ -53137,6 +53137,13 @@ start with 30 rows and read farther up the active grid if the answers
 or footer point to a question above them. The same check runs before
 answering. Neither client reads scrollback.
 
+Armada classifies the whole active screen. Its `PtySession::active_screen_text()`
+reads the grid once so the classifier can see a menu heading or status
+line even when many blank rows separate it from the prompt.
+`PtySession::active_bottom_text(rows)` reads only the requested physical
+rows, including blanks and wrapped lines. Zero returns no text.
+Neither method reads scrollback.
+
 Keep It Going reads the visible field again before its delayed Return.
 An unchanged prompt can mean the remote program has yet to echo the
 message. If the screen changed, the field must contain the whole

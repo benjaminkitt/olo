@@ -7493,12 +7493,12 @@ their host's"):
   agent. The live cases leave a hold running that way, out of the shell
   tool's own wait (Codex's `exec_command` hands a long command back
   while it runs; Claude Code's Bash ends one at its time limit).
-- **The monitor reads an agent's whole screen, not its foot.**
-  `PtySession::active_bottom_text(rows)` hands the terminal an `enough`
-  that never says yes, so it reads on up to the screen's top whatever
-  `rows` asks (main since 2026-12-05). What looks for a harness's line
-  "near the bottom" in it must count from the end itself (the
-  compaction's line: its last 20 lines with words, `harness.rs`).
+- **Armada reads the whole active screen for classification.**
+  `PtySession::active_screen_text()` reads it once. A compaction
+  notice near the top can sit many blank rows above the prompt.
+  `harness.rs` checks the last 20 nonempty lines for that notice.
+  `active_bottom_text(rows)` counts physical rows, including blanks
+  and wrapped lines. It returns no text for zero.
 - **Codex 0.174 under a daemon, against `tools/dev/mock-openai`**: the
   daemon reads it idle at its prompt while its footer still says
   "Waiting for startup · esc cancel"; a message typed then stays in its

@@ -2057,7 +2057,7 @@ fn persons_screen(sess: &olo_armada_pty::PtySession, cli: CliKind, state: &Agent
     if matches!(state, AgentState::QuotaExhausted { .. }) || PersonsDialog::in_record(state).is_some() {
         return true;
     }
-    let screen = sess.active_bottom_text(40);
+    let screen = sess.active_screen_text();
     PersonsDialog::on_screen(cli, &screen).is_some() || matches!(crate::harness::classify_screen(cli, &screen, state).0, AgentState::QuotaExhausted { .. })
 }
 
@@ -3668,7 +3668,7 @@ impl ArmadaEngine {
                                 // (A person's terminal's screen is theirs: its last lines went
                                 // into the tree's events, and to every agent watching it.)
                                 if !persons_terminal(&stored) && !sess.personal {
-                                    let screen_tail = sess.active_bottom_text(24);
+                                    let screen_tail = sess.active_screen_text();
                                     let named = stored.lineage.transcript_path.as_deref().map(std::path::Path::new);
                                     if stored.manifest.cli == CliKind::Codex {
                                         stored.last_message = None;
@@ -3708,7 +3708,7 @@ impl ArmadaEngine {
                                     && code != 0
                                     && stored.lineage.started_with.as_ref().is_some_and(|with| with.codex_hooks)
                                     && sess.lived().is_some_and(|ran| ran < Duration::from_secs(10))
-                                    && crate::codex_flag::refuses_flag(&sess.active_bottom_text(24))
+                                    && crate::codex_flag::refuses_flag(&sess.active_screen_text())
                                     && let Some((program, path)) = asked
                                 {
                                     stored.state = AgentState::Starting;
@@ -3860,24 +3860,17 @@ impl ArmadaEngine {
                             continue;
                         }
 
-                        // Live screen classification directly from in-process GhosttyTerminal.
-                        // (Further up where a question stands above the rows read: its answers
-                        // alone, without it, are no box. `olo_agent_screen::question_above`.)
+                        // Classify one whole screen. Blank rows can separate the
+                        // prompt from a status line or a menu from its question.
                         let mut agy_stamp = None;
-                        let (mut bottom, codex_input) = if stored.manifest.cli == CliKind::Codex && let Some(screen) = sess.input_screen() {
+                        let (bottom, codex_input) = if stored.manifest.cli == CliKind::Codex && let Some(screen) = sess.input_screen() {
                             (screen.text, Some((screen.cursor, screen.stamp)))
                         } else if stored.manifest.cli == CliKind::Antigravity && let Some(screen) = sess.input_screen() {
                             agy_stamp = Some(screen.stamp);
                             (screen.text, None)
                         } else {
-                            (sess.active_bottom_text(32), None)
+                            (sess.active_screen_text(), None)
                         };
-                        if codex_input.is_none() && agy_stamp.is_none()
-                            && let Some(agent) = crate::harness::screen_agent(stored.manifest.cli)
-                            && olo_agent_screen::question_above(agent, &bottom)
-                        {
-                            bottom = sess.active_bottom_text(80);
-                        }
                         #[cfg(test)]
                         eng.post_scrape_hold.here(&key);
                         if !same_pty() {
@@ -3893,10 +3886,6 @@ impl ArmadaEngine {
                         }
                         stored.usage = parse_context_usage(&bottom, &stored.usage);
                         let mut prev_state = stored.state.clone();
-                        // (`bottom` is the whole screen today: `active_bottom_text` reads on up to
-                        // its top, never told it has enough. A compaction's line is looked for
-                        // among its last lines with words, and Codex's stands high above its
-                        // prompt on a tall terminal: `a_compaction_gives_the_reminders_again_once`.)
                         if !same_pty() {
                             continue;
                         }
@@ -13378,7 +13367,7 @@ impl ArmadaEngine {
         }
         let key = (sess.tree_id.clone(), sess.handle.clone());
         let mark_now = || {
-            let screen = sess.active_bottom_text(40);
+            let screen = sess.active_screen_text();
             let shown = match crate::harness::screen_agent(cli) {
                 Some(agent) => crate::harness::choices_shown_in(box_, &olo_agent_screen::foreground_rows(agent, &screen)),
                 None => crate::harness::choices_shown(box_, &screen),
@@ -13695,7 +13684,7 @@ impl ArmadaEngine {
     /// now (the reader's own word: a look may not have read it yet), or in its record (a
     /// screen read mid-redraw shows nothing).
     fn persons_dialog(&self, ag: &StoredAgent) -> Option<PersonsDialog> {
-        let screen = self.ptys.get(&ag.manifest.tree_id, &ag.manifest.handle).filter(|sess| sess.is_alive()).map(|sess| sess.active_bottom_text(40));
+        let screen = self.ptys.get(&ag.manifest.tree_id, &ag.manifest.handle).filter(|sess| sess.is_alive()).map(|sess| sess.active_screen_text());
         screen.and_then(|screen| PersonsDialog::on_screen(ag.manifest.cli, &screen)).or_else(|| PersonsDialog::in_record(&ag.state))
     }
 
@@ -23605,7 +23594,7 @@ done"#;
     const WATCH_HANG_GUARD_SECS: u64 = 75;
 
     fn trust_screen(eng: &ArmadaEngine, mode: &str) -> String {
-        eng.ptys.get("site", mode).unwrap().active_bottom_text(40)
+        eng.ptys.get("site", mode).unwrap().active_screen_text()
     }
 
     // Wait until the monitor has seen the intermediate screen before
@@ -23949,7 +23938,7 @@ exec sleep 60
                     "{what}: keys {:?}, state {:?}, screen {:?}, {}",
                     keys(),
                     state(),
-                    eng.ptys.get("site", "again-blank").map(|sess| sess.active_bottom_text(12)),
+                    eng.ptys.get("site", "again-blank").map(|sess| sess.active_screen_text()),
                     typed_road_said(&eng, "site", "again-blank")
                 );
                 std::thread::sleep(Duration::from_millis(100));
@@ -24358,7 +24347,7 @@ exec cat"#;
             let before = Held(&eng.walk_hold);
             assert!(eng.walk_hold.reached(HANG_GUARD_SECS), "no look before the prompt");
             std::fs::write(work.join(idle), "").unwrap();
-            until("prompt drawn", HANG_GUARD_SECS, &|| terminal.active_bottom_text(32).contains("? for shortcuts"));
+            until("prompt drawn", HANG_GUARD_SECS, &|| terminal.active_screen_text().contains("? for shortcuts"));
             eng.look_hold.hold(agent);
             let after = Held(&eng.look_hold);
             drop(before);
@@ -24417,7 +24406,7 @@ exec cat"#;
         eng.db.update_agent("site", "b-1", |agent| agent.state = AgentState::Working).unwrap();
         given("Which card?", "hold");
         std::fs::write(work.join("again"), "").unwrap();
-        until("work resumed", HANG_GUARD_SECS, &|| terminal.active_bottom_text(32).contains("esc to interrupt"));
+        until("work resumed", HANG_GUARD_SECS, &|| terminal.active_screen_text().contains("esc to interrupt"));
         drop(second);
         assert_eq!(next_end().summary, "b-1 -> idle");
         let said: Vec<String> = events_of(&eng, EventKind::AgentIdle).into_iter().map(|e| e.summary).collect();
@@ -27384,7 +27373,7 @@ done"#;
         assert!(late.contains("draw; sleep 1; draw") && late.contains("*DROP*"));
         let (eng, _dir, work) = roads_agents_of(&late, &[("late", vec!["--bare".into()])]);
         let log = move || std::fs::read_to_string(work.join("late.log")).unwrap_or_default();
-        let screen = || eng.ptys.get("site", "late").map(|s| s.active_bottom_text(8)).unwrap_or_default();
+        let screen = || eng.ptys.get("site", "late").map(|s| s.active_screen_text()).unwrap_or_default();
         until("not at its prompt", 20, &|| matches!(eng.db.get_agent("site", "late").unwrap().state, AgentState::Idle));
         let left = |id: &str| {
             events_of(&eng, EventKind::DaemonNotice).into_iter().filter(|e| e.payload["not_taken"] == true && e.payload["msg_ids"].as_array().is_some_and(|ids| ids.iter().any(|i| i == id))).count()
@@ -27596,7 +27585,7 @@ done"#;
         let (eng, _dir, work) = roads_agents_of(SHOWS, &[("boxed", vec!["--bare".into()])]);
         eng.hold_clock();
         let state = || eng.db.get_agent("site", "boxed").unwrap().state;
-        let screen = || eng.ptys.get("site", "boxed").unwrap().active_bottom_text(40);
+        let screen = || eng.ptys.get("site", "boxed").unwrap().active_screen_text();
         show(&work, 0, CLAUDE_IDLE);
         until("the first prompt", WATCH_HANG_GUARD_SECS, &|| matches!(state(), AgentState::Idle));
         let dialog = bash_box("make deploy");
@@ -29597,8 +29586,12 @@ exec cat > "$PWD/keys""#;
         eng.hold_clock();
         assert!(ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "site".into(), handle: "b-1".into() }).ok);
         let state = || eng.db.get_agent("site", "b-1").unwrap().state;
+        // The whole warning fits near the top. The last 80 rows are blank.
+        let pty = eng.ptys.get("site", "b-1").unwrap();
+        pty.resize(120, 200, 8, 16).unwrap();
         show(&work, 0, dialog.trim_end());
         until("Claude's safety check", WATCH_HANG_GUARD_SECS, &|| matches!(state(), AgentState::WaitingQuestion(_)));
+        assert!(pty.active_bottom_text(80).trim().is_empty());
         let AgentState::WaitingQuestion(q) = state() else { panic!("question disappeared") };
         let lead = agent_caller(&eng, "site", "lead");
         for request in [
@@ -29612,6 +29605,8 @@ exec cat > "$PWD/keys""#;
         watch_starts(&eng, 2);
         assert_eq!(state(), AgentState::WaitingQuestion(q));
         assert_eq!(std::fs::read_to_string(work.join("keys")).unwrap(), "");
+        show(&work, 1, CLAUDE_IDLE);
+        until("idle prompt at the top of the terminal", WATCH_HANG_GUARD_SECS, &|| state() == AgentState::Idle);
         assert!(ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false }).ok);
     }
 
@@ -29886,7 +29881,7 @@ exec cat > "$PWD/keys""#;
         let stored = || eng.db.get_agent("site", "pi-1").unwrap();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
         show(&work, 0, &at_foot(&format!("● Codex stopped on this, and I left it for you:\n\n{}\n\nNothing else is waiting.\n❯ ", codex_box("make deploy-two"))));
-        until("Pi drew the prompt below the quoted dialog", WATCH_HANG_GUARD_SECS, &|| eng.ptys.get("site", "pi-1").unwrap().active_bottom_text(24).trim_end().ends_with('❯'));
+        until("Pi drew the prompt below the quoted dialog", WATCH_HANG_GUARD_SECS, &|| eng.ptys.get("site", "pi-1").unwrap().active_screen_text().trim_end().ends_with('❯'));
         three_looks(&eng);
         let given = sent_to_pi(&eng, "ana-asks-for-the-notes");
         assert_ne!(given.status, DeliveryStatus::HeldWaitingApproval, "{given:?}");
@@ -29917,7 +29912,7 @@ exec cat > "$PWD/keys""#;
         let stored = || eng.db.get_agent("site", "pi-1").unwrap();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
         show(&work, 0, &at_foot("● Which file shall I open?\n\n❯ 1. notes.md\n  2. plan.md\n  3. todo.md"));
-        until("Pi drew the file chooser", WATCH_HANG_GUARD_SECS, &|| eng.ptys.get("site", "pi-1").unwrap().active_bottom_text(24).contains("3. todo.md"));
+        until("Pi drew the file chooser", WATCH_HANG_GUARD_SECS, &|| eng.ptys.get("site", "pi-1").unwrap().active_screen_text().contains("3. todo.md"));
         three_looks(&eng);
         let kept = sent_to_pi(&eng, "dana-asks-for-the-plan");
         assert!(matches!(kept, SendReceipt { status: DeliveryStatus::StoredInInbox, kept_because: Some(olo_armada_proto::KeptBecause::NoPrompt), .. }), "{kept:?}");
@@ -29944,7 +29939,7 @@ exec cat > "$PWD/keys""#;
         let stored = || eng.db.get_agent("site", "pi-1").unwrap();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
         show(&work, 0, &at_foot("  Would you like to run the following command?\n\n  $ cat <<EOF > notes.txt\n  > Deploy notes for ana\n  EOF\n\n  1. Run it\n  2. Skip it"));
-        until("Pi drew the command approval", WATCH_HANG_GUARD_SECS, &|| eng.ptys.get("site", "pi-1").unwrap().active_bottom_text(24).contains("2. Skip it"));
+        until("Pi drew the command approval", WATCH_HANG_GUARD_SECS, &|| eng.ptys.get("site", "pi-1").unwrap().active_screen_text().contains("2. Skip it"));
         three_looks(&eng);
         let held = sent_to_pi(&eng, "kim-asks-for-the-notes");
         assert_eq!(held.status, DeliveryStatus::HeldWaitingApproval, "{held:?}");
@@ -30055,7 +30050,7 @@ exec cat > "$PWD/keys""#;
         }
 
         fn screen(&self) -> String {
-            self.terminal().active_bottom_text(80)
+            self.terminal().active_screen_text()
         }
 
         fn prompt(&self) -> Option<olo_agent_screen::ApprovalPrompt> {
@@ -30682,13 +30677,13 @@ exec cat > "$PWD/keys""#;
         let started = ask(&eng, &op, Request::AgentUpsert { manifest: other, start_now: true });
         assert!(started.ok, "{:?}", started.error);
         let second = eng.ptys.get("site", "other").unwrap();
-        until("other chat", 30, &|| olo_agent_screen::at_prompt(olo_agent_screen::Agent::Antigravity, &second.active_bottom_text(80)));
+        until("other chat", 30, &|| olo_agent_screen::at_prompt(olo_agent_screen::Agent::Antigravity, &second.active_screen_text()));
         ag.pass();
         ag.pass();
         assert!(matches!(eng.db.get_agent("site", "other").unwrap().state, AgentState::Idle));
         ag.policy(false, "cargo ");
         show(&work, 1, &AgyScreen::approval("cargo check"));
-        until("other box", 30, &|| second.active_bottom_text(80).contains("esc to cancel"));
+        until("other box", 30, &|| second.active_screen_text().contains("esc to cancel"));
         ag.pass();
         ag.pass();
         until("second answer", 30, &|| std::fs::read_to_string(work.join("keys")).unwrap_or_default() == "1\r");
@@ -31265,7 +31260,7 @@ exec cat > "$PWD/keys""#;
         let sent = std::thread::spawn(move || send_from_lead(&sender, "b-1", "Check the proof"));
         until("the fixed line and Return", HANG_GUARD_SECS, &|| keys().ends_with('\r'));
         show(&work, 1, &line.replace("❯ ", &format!("❯ {}", deliver::FIXED_LINE)));
-        until("the fixed line in the field", HANG_GUARD_SECS, &|| terminal.active_bottom_text(32).contains(deliver::FIXED_LINE));
+        until("the fixed line in the field", HANG_GUARD_SECS, &|| terminal.active_screen_text().contains(deliver::FIXED_LINE));
         eng.turn_clock(4_000);
         until("the terminal reads Ctrl-U", HANG_GUARD_SECS, &|| keys().ends_with('\x15'));
         assert_eq!(keys(), format!("{}\r\x15", deliver::FIXED_LINE));
@@ -31323,7 +31318,7 @@ exec cat > "$PWD/keys""#;
         until("the paste", HANG_GUARD_SECS, &|| keys().ends_with("TEXT`]"));
         let paste = keys();
         show(&dir, 1, &format!("{warning} > 1. Upgrade your plan\n   2. Wait for the reset\n\n↑/↓ Navigate · enter Select\n"));
-        until("the chooser on the PTY", HANG_GUARD_SECS, &|| terminal.active_bottom_text(32).contains("enter Select"));
+        until("the chooser on the PTY", HANG_GUARD_SECS, &|| terminal.active_screen_text().contains("enter Select"));
         drop(submit);
         until("the refused submit", HANG_GUARD_SECS, &|| sent.is_finished());
         let receipt = sent.join().unwrap();
@@ -33155,15 +33150,12 @@ while True:
                 .filter(|e| e.handle.as_deref() == Some(handle) && e.payload.get("unknown_screen_hold") == Some(&serde_json::Value::Bool(true)))
                 .collect()
         };
-        let lead_stall_msgs = |lead_h: &str| -> Vec<InboxItem> {
-            eng.db.list_inbox("site", lead_h, false).unwrap().into_iter().filter(|i| i.kind == olo_armada_proto::InboxKind::AgentScreenStalled).collect()
-        };
+        let lead_stall_msgs =
+            |lead_h: &str| -> Vec<InboxItem> { eng.db.list_inbox("site", lead_h, false).unwrap().into_iter().filter(|i| i.kind == olo_armada_proto::InboxKind::AgentScreenStalled).collect() };
 
         // 1. Stall ag-led behind an unknown screen containing an email, then send two messages.
         std::fs::write(work.join("ag-led-stall"), "1").unwrap();
-        until("ag-led drew unknown screen", STALL_HANG_GUARD_SECS, &|| {
-            eng.ptys.get("site", "ag-led").is_some_and(|s| s.active_bottom_text(40).contains("Antigravity update notice"))
-        });
+        until("ag-led drew unknown screen", STALL_HANG_GUARD_SECS, &|| eng.ptys.get("site", "ag-led").is_some_and(|s| s.active_screen_text().contains("Antigravity update notice")));
         assert_eq!(send_from_lead(&eng, "ag-led", "first held task").status, DeliveryStatus::StoredInInbox);
         assert_eq!(send_from_lead(&eng, "ag-led", "second held task").status, DeliveryStatus::StoredInInbox);
 
@@ -33245,9 +33237,7 @@ while True:
 
         // Stall ag-led a second time: raises a second event and second lead message once.
         std::fs::write(work.join("ag-led-stall"), "1").unwrap();
-        until("ag-led drew second unknown screen", STALL_HANG_GUARD_SECS, &|| {
-            eng.ptys.get("site", "ag-led").is_some_and(|s| s.active_bottom_text(40).contains("Antigravity update notice"))
-        });
+        until("ag-led drew second unknown screen", STALL_HANG_GUARD_SECS, &|| eng.ptys.get("site", "ag-led").is_some_and(|s| s.active_screen_text().contains("Antigravity update notice")));
         assert_eq!(send_from_lead(&eng, "ag-led", "held after move").status, DeliveryStatus::StoredInInbox);
         until("ag-led counted try on second stall", STALL_HANG_GUARD_SECS, &|| eng.with_run(&key_led, |m| m.unknown_screen_tries >= 1));
         eng.with_run(&key_led, |m| m.unknown_screen_tries = deliver::UNKNOWN_SCREEN_TRIES - 1);
@@ -33256,11 +33246,8 @@ while True:
         let msgs = lead_stall_msgs("lead");
         assert_eq!(msgs.len(), 2, "{msgs:?}");
         assert!(msgs[0].body.contains("held after move"), "{}", msgs[0].body);
-        let waited2 = ask(
-            &eng,
-            &lead_caller,
-            Request::Wait { tree_id: "site".into(), handles: vec!["ag-led".into()], waits_for: vec![olo_armada_proto::WaitFor::Asking], timeout_secs: 0, peek: false },
-        );
+        let waited2 =
+            ask(&eng, &lead_caller, Request::Wait { tree_id: "site".into(), handles: vec!["ag-led".into()], waits_for: vec![olo_armada_proto::WaitFor::Asking], timeout_secs: 0, peek: false });
         eng.request_answered(true);
         let Some(ResponseData::Waited(w2)) = waited2.data else { panic!("second wait failed: {waited2:?}") };
         assert_eq!(w2.happenings.len(), 1, "second stall didn't wake wait once: {w2:?}");
@@ -33268,9 +33255,7 @@ while True:
 
         // 2. Plain-command lead: event stays, no daemon message put into cmd-lead's inbox.
         std::fs::write(work.join("ag-under-cmd-stall"), "1").unwrap();
-        until("ag-under-cmd drew unknown screen", STALL_HANG_GUARD_SECS, &|| {
-            eng.ptys.get("site", "ag-under-cmd").is_some_and(|s| s.active_bottom_text(40).contains("Antigravity update notice"))
-        });
+        until("ag-under-cmd drew unknown screen", STALL_HANG_GUARD_SECS, &|| eng.ptys.get("site", "ag-under-cmd").is_some_and(|s| s.active_screen_text().contains("Antigravity update notice")));
         assert_eq!(send_from_lead(&eng, "ag-under-cmd", "for under cmd").status, DeliveryStatus::StoredInInbox);
         let key_cmd = ("site".to_owned(), "ag-under-cmd".to_owned());
         until("ag-under-cmd counted try", STALL_HANG_GUARD_SECS, &|| eng.with_run(&key_cmd, |m| m.unknown_screen_tries >= 1));
@@ -33281,9 +33266,7 @@ while True:
         // 3. Top-level agent with no lead: raises event with no_lead: true AND Activity item for person
         //    (Open while the stall stands, AsItStood once it moves or stops).
         std::fs::write(work.join("ag-solo-stall"), "1").unwrap();
-        until("ag-solo drew unknown screen", STALL_HANG_GUARD_SECS, &|| {
-            eng.ptys.get("site", "ag-solo").is_some_and(|s| s.active_bottom_text(40).contains("Antigravity update notice"))
-        });
+        until("ag-solo drew unknown screen", STALL_HANG_GUARD_SECS, &|| eng.ptys.get("site", "ag-solo").is_some_and(|s| s.active_screen_text().contains("Antigravity update notice")));
         assert_eq!(send_to(&eng, "ag-solo", "solo held task").status, DeliveryStatus::StoredInInbox);
         let key_solo = ("site".to_owned(), "ag-solo".to_owned());
         until("ag-solo counted try", STALL_HANG_GUARD_SECS, &|| eng.with_run(&key_solo, |m| m.unknown_screen_tries >= 1));
@@ -33310,24 +33293,16 @@ while True:
         // Stall ag-solo a second time: new item is Open, old item stays AsItStood; stopping the
         // run while the message is still kept flips the new item to AsItStood too.
         std::fs::write(work.join("ag-solo-stall"), "1").unwrap();
-        until("ag-solo drew second unknown screen", STALL_HANG_GUARD_SECS, &|| {
-            eng.ptys.get("site", "ag-solo").is_some_and(|s| s.active_bottom_text(40).contains("Antigravity update notice"))
-        });
+        until("ag-solo drew second unknown screen", STALL_HANG_GUARD_SECS, &|| eng.ptys.get("site", "ag-solo").is_some_and(|s| s.active_screen_text().contains("Antigravity update notice")));
         assert_eq!(send_to(&eng, "ag-solo", "solo held second").status, DeliveryStatus::StoredInInbox);
         until("ag-solo counted second stall try", STALL_HANG_GUARD_SECS, &|| eng.with_run(&key_solo, |m| m.unknown_screen_tries >= 1));
         eng.with_run(&key_solo, |m| m.unknown_screen_tries = deliver::UNKNOWN_SCREEN_TRIES - 1);
         until("ag-solo second stall event raised", STALL_HANG_GUARD_SECS, &|| stall_events("ag-solo").len() == 2);
-        assert_eq!(
-            solo_activity_states(),
-            vec![olo_armada_proto::activity::ActivityState::Open, olo_armada_proto::activity::ActivityState::AsItStood]
-        );
+        assert_eq!(solo_activity_states(), vec![olo_armada_proto::activity::ActivityState::Open, olo_armada_proto::activity::ActivityState::AsItStood]);
         assert!(ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "ag-solo".into(), tree_subtree: false }).ok);
         until("ag-solo stopped", STALL_HANG_GUARD_SECS, &|| eng.db.get_agent("site", "ag-solo").is_ok_and(|a| matches!(a.state, AgentState::Stopped)));
         assert!(!kept_ids(&eng, "ag-solo").is_empty());
-        assert_eq!(
-            solo_activity_states(),
-            vec![olo_armada_proto::activity::ActivityState::AsItStood, olo_armada_proto::activity::ActivityState::AsItStood]
-        );
+        assert_eq!(solo_activity_states(), vec![olo_armada_proto::activity::ActivityState::AsItStood, olo_armada_proto::activity::ActivityState::AsItStood]);
 
         drop(eng);
     }
@@ -33454,7 +33429,7 @@ while True:
 
         until("ag-task task box classified", PTY_TEST_HANG_GUARD_SECS, &|| {
             eng.db.get_agent("site", "ag-task").is_ok_and(|a| matches!(a.state, AgentState::Idle | AgentState::WaitingQuestion(_) | AgentState::WaitingApproval(_)))
-                && eng.ptys.get("site", "ag-task").is_some_and(|s| s.active_bottom_text(40).contains("1 task(s) · /tasks"))
+                && eng.ptys.get("site", "ag-task").is_some_and(|s| s.active_screen_text().contains("1 task(s) · /tasks"))
         });
         let state = eng.db.get_agent("site", "ag-task").unwrap().state;
         assert_eq!(state, AgentState::Idle, "chooser words in the task must leave the field idle");
@@ -33462,17 +33437,14 @@ while True:
         let receipt = send_from_lead(&eng, "ag-task", "deliver past task box");
         assert!(matches!(receipt.status, DeliveryStatus::Delivered | DeliveryStatus::StoredInInbox), "{receipt:?}");
         until("ag-task received message past task box", PTY_TEST_HANG_GUARD_SECS, &|| {
-            kept_ids(&eng, "ag-task").is_empty()
-                && std::fs::read_to_string(work.join("ag-task-typed")).unwrap_or_default().contains("deliver past task box")
+            kept_ids(&eng, "ag-task").is_empty() && std::fs::read_to_string(work.join("ag-task-typed")).unwrap_or_default().contains("deliver past task box")
         });
         assert!(events_of(&eng, EventKind::QuestionNeeded).is_empty());
 
         // With an actual draft typed over the same task box, a new message stays kept as PersonsDraft.
         std::fs::write(work.join("ag-task-draft"), "half typed note").unwrap();
         std::fs::write(work.join("ag-task-redraw"), "1").unwrap();
-        until("ag-task drew draft over task box", PTY_TEST_HANG_GUARD_SECS, &|| {
-            eng.ptys.get("site", "ag-task").is_some_and(|s| s.active_bottom_text(40).contains("half typed note"))
-        });
+        until("ag-task drew draft over task box", PTY_TEST_HANG_GUARD_SECS, &|| eng.ptys.get("site", "ag-task").is_some_and(|s| s.active_screen_text().contains("half typed note")));
         let held = send_from_lead(&eng, "ag-task", "must wait behind draft");
         assert_eq!(held.status, DeliveryStatus::StoredInInbox);
         assert_eq!(held.kept_because, Some(olo_armada_proto::KeptBecause::PersonsDraft), "{held:?}");
@@ -33512,7 +33484,7 @@ while True:
             assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest: m, start_now: true }).ok);
         }
         for handle in ["term-1", "noisy-1", "noisy-2", "noisy-3"] {
-            until(&format!("{handle} ready"), PTY_TEST_HANG_GUARD_SECS, &|| eng.ptys.get("site", handle).is_some_and(|s| s.active_bottom_text(20).contains("READY")));
+            until(&format!("{handle} ready"), PTY_TEST_HANG_GUARD_SECS, &|| eng.ptys.get("site", handle).is_some_and(|s| s.active_screen_text().contains("READY")));
         }
 
         let dana_caller = person("dana");
@@ -33689,7 +33661,7 @@ while True:
             assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest: m, start_now: true }).ok);
         }
         for handle in ["agent-a", "agent-b"] {
-            until(&format!("{handle} ready"), PTY_TEST_HANG_GUARD_SECS, &|| eng.ptys.get("site", handle).is_some_and(|s| s.active_bottom_text(20).contains("READY")));
+            until(&format!("{handle} ready"), PTY_TEST_HANG_GUARD_SECS, &|| eng.ptys.get("site", handle).is_some_and(|s| s.active_screen_text().contains("READY")));
         }
 
         let dana_caller = person("dana");
@@ -33750,8 +33722,8 @@ while True:
             )
             .ok
         );
-        until("agent-b echoed", PTY_TEST_HANG_GUARD_SECS, &|| eng.ptys.get("site", "agent-b").is_some_and(|s| s.active_bottom_text(20).contains("FROM-B-MUST-NOT-ARRIVE")));
-        until("agent-a echoed", PTY_TEST_HANG_GUARD_SECS, &|| eng.ptys.get("site", "agent-a").is_some_and(|s| s.active_bottom_text(20).contains("A-STILL-ATTACHED")));
+        until("agent-b echoed", PTY_TEST_HANG_GUARD_SECS, &|| eng.ptys.get("site", "agent-b").is_some_and(|s| s.active_screen_text().contains("FROM-B-MUST-NOT-ARRIVE")));
+        until("agent-a echoed", PTY_TEST_HANG_GUARD_SECS, &|| eng.ptys.get("site", "agent-a").is_some_and(|s| s.active_screen_text().contains("A-STILL-ATTACHED")));
 
         let mut seen_a = Vec::new();
         let mut seen_b = Vec::new();
@@ -33918,7 +33890,7 @@ for line in sys.stdin:
     }
 
     fn host_shows(eng: &Arc<ArmadaEngine>, words: &str) -> bool {
-        eng.ptys.get("site", "flood").is_some_and(|s| s.active_bottom_text(24).contains(words))
+        eng.ptys.get("site", "flood").is_some_and(|s| s.active_screen_text().contains(words))
     }
 
     fn type_to_flood(eng: &Arc<ArmadaEngine>, who: &CallerContext, words: &str) {

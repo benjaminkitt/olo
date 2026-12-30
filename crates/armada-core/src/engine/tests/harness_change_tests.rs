@@ -1204,7 +1204,7 @@ fn harness_fix3_retired_look_cannot_consume_a_resumed_replacements_first_turn() 
     eng.stage2_hold.hold(key.clone());
     let held = Release(&eng.stage2_hold);
     show(&work, 1, "\x1b[999;1H> ");
-    assert!(eng.stage2_hold.reached(30), "state {:?}, screen {:?}", eng.db.get_agent("site", "b-1").unwrap().state, eng.ptys.get("site", "b-1").unwrap().active_bottom_text(32));
+    assert!(eng.stage2_hold.reached(30), "state {:?}, screen {:?}", eng.db.get_agent("site", "b-1").unwrap().state, eng.ptys.get("site", "b-1").unwrap().active_screen_text());
     stop(&eng, "b-1");
     assert!(!pending());
     std::fs::remove_file(work.join("show0")).unwrap();
@@ -4090,7 +4090,7 @@ fn told_through_a_link(eng: &Arc<ArmadaEngine>, dir: &Path, name: Option<&str>, 
     until("its rollout's turn is seen under way", 30, &|| state_of(eng) == AgentState::Working);
     // (Its screen too: with no rollout to read, the watch goes by that.)
     show(&work, 1, CODEX_WORKING);
-    until("its screen shows it at work", 30, &|| eng.ptys.get("site", "b-1").unwrap().active_bottom_text(24).contains("esc to interrupt"));
+    until("its screen shows it at work", 30, &|| eng.ptys.get("site", "b-1").unwrap().active_screen_text().contains("esc to interrupt"));
     let other = dir.join("other.jsonl");
     std::fs::rename(&record, &other).unwrap();
     std::os::unix::fs::symlink(&other, &record).unwrap();
@@ -4695,7 +4695,7 @@ fn harness_fix12_a_turn_whose_rollout_is_not_there_ends_by_its_screen() {
         tell(&record, &a_turn("its-own", "")[..1]);
         until("its rollout's turn is seen under way", 30, &|| state_of(&eng) == AgentState::Working);
         show(&work, 1, CODEX_WORKING);
-        until("its screen shows it at work", 30, &|| eng.ptys.get("site", "b-1").unwrap().active_bottom_text(24).contains("esc to interrupt"));
+        until("its screen shows it at work", 30, &|| eng.ptys.get("site", "b-1").unwrap().active_screen_text().contains("esc to interrupt"));
         if case == "removed" {
             std::fs::remove_file(&record).unwrap();
         } else {

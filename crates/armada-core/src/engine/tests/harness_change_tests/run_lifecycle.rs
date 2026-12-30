@@ -302,13 +302,13 @@ fn an_effort_change_cannot_type_into_a_replacement_terminal() {
     let replacement = eng.ptys.get("site", BUILDER).unwrap();
     assert_ne!(original.pty_id, replacement.pty_id);
     replacement.write_input(b"new terminal\r".to_vec()).unwrap();
-    until("the replacement echoed input", 60, &|| replacement.active_bottom_text(20).contains("new terminal"));
-    assert!(!replacement.active_bottom_text(20).contains("/effort"), "the replacement got the earlier request");
+    until("the replacement echoed input", 60, &|| replacement.active_screen_text().contains("new terminal"));
+    assert!(!replacement.active_screen_text().contains("/effort"), "the replacement got the earlier request");
     assert_eq!(answer.error_code.as_deref(), Some("agent_changed"));
     assert_eq!(eng.db.get_agent("site", BUILDER).unwrap().manifest.effort, before);
     let fresh = operator(&eng, Request::VerbSetEffort { tree_id: "site".into(), handle: BUILDER.into(), effort: Effort::High });
     assert!(fresh.ok, "{fresh:?}");
-    until("the current terminal received the fresh effort request", 60, &|| replacement.active_bottom_text(20).contains("/effort high"));
+    until("the current terminal received the fresh effort request", 60, &|| replacement.active_screen_text().contains("/effort high"));
     assert_eq!(eng.db.get_agent("site", BUILDER).unwrap().manifest.effort, Some(Effort::High));
 }
 
@@ -752,7 +752,7 @@ fn a_claude_answer_survives_a_refused_save() {
 const THINKING: &str = "✶ Thinking… (1s · esc to interrupt)\r\n\r\n────────────────────────────────────────\r\n❯ \r\n────────────────────────────────────────\r\n";
 
 fn visible(eng: &ArmadaEngine, text: &str) -> bool {
-    eng.ptys.get("site", BUILDER).unwrap().active_bottom_text(32).contains(text)
+    eng.ptys.get("site", BUILDER).unwrap().active_screen_text().contains(text)
 }
 
 fn pi_with_a_record(eng: &Arc<ArmadaEngine>, dir: &Path) -> (PathBuf, PathBuf) {
@@ -932,7 +932,7 @@ fn codex_screen_answer(eng: &Arc<ArmadaEngine>, dir: &Path) -> (PathBuf, u64) {
     until("working", 60, &|| state_of(eng) == AgentState::Working);
     let before = events_of(eng, EventKind::AgentIdle).len();
     show(&work, 2, CODEX_AT_REST);
-    until("prompt drawn", 60, &|| eng.ptys.get("site", BUILDER).unwrap().active_bottom_text(32).contains("Ask Codex to do anything"));
+    until("prompt drawn", 60, &|| eng.ptys.get("site", BUILDER).unwrap().active_screen_text().contains("Ask Codex to do anything"));
     looked_at(eng);
     eng.turn_clock(3100);
     until("screen end", 60, &|| events_of(eng, EventKind::AgentIdle).len() > before);
@@ -1631,7 +1631,7 @@ mod queued_restore {
         append(&file, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"First answer."}}));
         show(&work, 1, "\x1b[999;1HFirst answer.\r\n> ");
         until("Pi's first answer", 60, &|| {
-            let screen = eng.ptys.get("site", BUILDER).unwrap().active_bottom_text(32);
+            let screen = eng.ptys.get("site", BUILDER).unwrap().active_screen_text();
             screen.contains("First answer.") && screen.trim_end().ends_with('>')
         });
         let _done = next_look(&eng, next_look(&eng, held));
