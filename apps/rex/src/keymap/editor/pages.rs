@@ -106,7 +106,8 @@ impl Matches {
         if query.is_empty() || self.links.is_empty() || live_count != 0 {
             return None;
         }
-        let named = |title: &str| super::super::exact_name(title.trim_end_matches('…'), query.trim_end_matches('…'));
+        let query = olo_kit::words::command_name(query);
+        let named = |title: &str| super::super::exact_name(olo_kit::words::command_name(title), query);
         if self.links.iter().any(|&i| named(&children[i].title)) {
             return None;
         }

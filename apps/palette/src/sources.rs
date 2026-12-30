@@ -682,11 +682,9 @@ pub fn menus(front: &WindowInfo) -> Vec<Item> {
         .map(|e| {
             let path = e.path.join(" ▸ ");
             let target = scoped.map(|surface| Arc::new(WindowCommand { window: front.id, surface, app: front.app_id.clone(), entry: e.clone() }));
-            let mut item = Item::new(Kind::Command, e.label.trim_end_matches('…').to_owned(), Action::Menu { pid, command: e.command, target }).subtitle(format!("{app} ▸ {path}")).keywords(format!(
-                "{} {}",
-                e.path.join(" "),
-                app
-            ));
+            let mut item = Item::new(Kind::Command, olo_kit::words::command_name(&e.label).to_owned(), Action::Menu { pid, command: e.command, target })
+                .subtitle(format!("{app} ▸ {path}"))
+                .keywords(format!("{} {}", e.path.join(" "), app));
             item.keys = e.keys;
             item.icon = icon.clone();
             item.enabled = e.enabled;

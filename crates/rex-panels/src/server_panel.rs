@@ -730,7 +730,7 @@ fn confirm_changes(action: &Action, server: &Server) -> Option<Vec<olo_rex_clien
 /// Repeat the Tweaks button without its ellipsis. The plain “Put Back”
 /// key refers to restoring an archived notification.
 pub(crate) fn button_label(label: &'static str) -> String {
-    if label == "Put Back" { olo_kit::words::tr("Put Back…").trim_end_matches('…').to_owned() } else { olo_kit::words::tr(label).to_owned() }
+    if label == "Put Back" { olo_kit::words::command_name(olo_kit::words::tr("Put Back…")).to_owned() } else { olo_kit::words::tr(label).to_owned() }
 }
 
 /// Who writes the settings on the host for `action`: the connected account

@@ -500,7 +500,7 @@ impl ToolBar {
                     debug_assert!(false, "tool bar {}: no menu has command {command}", self.id);
                     return div();
                 };
-                let label = a.label.trim_end_matches('…').to_owned();
+                let label = crate::words::command_name(&a.label).to_owned();
                 let tip = match &a.keys {
                     Some(keys) => format!("{label} ({keys})"),
                     None => label.clone(),

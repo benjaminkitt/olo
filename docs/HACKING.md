@@ -8051,6 +8051,11 @@ it.
   than pushing that word down a row, as typesetters and CSS wrap
   ("…with Ann at" fits when "at" does); leading spaces still count. The
   multi-line field keeps its caret at the edge among hanging spaces.
+- Use `words::command_name` when a shortcut, tooltip or confirmation
+  repeats a menu item without the ellipsis. It drops the space before
+  the ellipsis too. The German menu reads “Bearbeiten …” and the
+  shortcut reads “Bearbeiten”. Keep the menu label and command ID
+  intact when invoking the action.
 - **A path through menus stays whole**: no line breaks beside its
   arrow ("Preferences ▸ Keyboard" goes down a line together:
   `LineWrapper::breaks_between`, in both wrapping paths), so a line

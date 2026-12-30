@@ -601,7 +601,7 @@ mod tests {
             olo_interface::ask_windows_with(std::time::Duration::from_secs(5), |cx, reply| {
                 cx.flush_then(move |cx| {
                     let nodes = crate::agent::tree(cx).nodes;
-                    let message = nodes.iter().any(|node| node.name.as_deref() == Some("Über Olo Desktop…")).then(|| {
+                    let message = nodes.iter().any(|node| node.name.as_deref() == Some("Über Olo Desktop …")).then(|| {
                         cx.close_window();
                         nodes.iter().find(|node| node.role == "Label").and_then(|node| node.name.clone()).unwrap_or_default()
                     });

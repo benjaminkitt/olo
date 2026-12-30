@@ -409,7 +409,7 @@ fn german_rex_setup_and_host_guidance_follow_the_current_page() -> Result<()> {
     assert_eq!(sheets, ["host-remote-access", "host-grants", "host-access", "host-sound", "host-notifications"]);
     test_language::in_language("de", || {
         let labels = access.walk().filter_map(crate::controls::platform::rex_tools::sheet).map(|sheet| olo_kit::words::tr(sheet.title())).collect::<Vec<_>>();
-        assert_eq!(labels, ["Fernzugriff …", "Host-Berechtigungen …", "Gerätezugriff …", "Toneinstellungen …", "Benachrichtigungen…"]);
+        assert_eq!(labels, ["Fernzugriff …", "Host-Berechtigungen …", "Gerätezugriff …", "Toneinstellungen …", "Benachrichtigungen …"]);
     });
     Ok(())
 }

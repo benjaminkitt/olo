@@ -109,7 +109,7 @@ fn grant_label(key: &str, label: &str) -> String {
     if key.starts_with("model:") {
         tr!("Use {} controls", name)
     } else if key.starts_with("rex:open:") {
-        tr!("Open {} in Rex", name.trim_end_matches('…').trim_end_matches("...").trim_end())
+        tr!("Open {} in Rex", words::command_name(&name))
     } else if key.starts_with("agent:") {
         format!("{} · {name}", tr!("Agent"))
     } else {
