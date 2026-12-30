@@ -394,6 +394,7 @@ pub struct Reader {
     cpu: Vec<(u64, u64)>,
     counters: HashMap<String, (u64, u64)>,
     gpu: Option<Probe>,
+    gpu_readers: gpu_load::NvidiaReaders,
     /// An xe GPU's idle time when last read, each of its GTs'.
     gpu_idle: Option<Vec<u64>>,
 }
@@ -575,6 +576,7 @@ impl Reader {
                 Some(p) => found.into_iter().find(|g| pci_of(g) == p),
                 None => found.into_iter().next(),
             };
+            self.gpu_readers = gpu_load::NvidiaReaders::new(self.gpu.as_slice());
             self.gpu_idle = None;
         }
         let Some(g) = self.gpu.clone() else { return Some(Reading::missing(Unit::Percent, "not found")) };
