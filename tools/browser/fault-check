@@ -179,6 +179,8 @@ class Family:
 
 
 def exercise(desk, case, server, dest, stack):
+    if desk.ipc("get_settings")["settings"]["browser"].get("engine") == "chromium":
+        raise RuntimeError("fault-check needs Ladybird. For Chromium, run installed-check with --engine chromium --gpu --restart-chromium-gpu.")
     address = f"http://127.0.0.1:{server.server_port}/instrument"
     flags = {"OLO_BROWSER_SYNTHETIC_INPUTS": 1} if case in CAPTURE else {}
     process = desk.spawn_browser(address, env=flags)

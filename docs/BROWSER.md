@@ -1286,6 +1286,13 @@ use, reads the page's pixels at five scales, presses N and checks the
 new title and colour. At every step the visible Document in the agent
 tree must report `DMA-BUF`. About Browser must show **Compositor GPU**.
 
+To check Chromium's recovery, add `--restart-chromium-gpu` to the
+`--gpu --engine chromium` run. After the scale changes, the test
+interrupts only the GPU process of that private Browser. It verifies
+that the same worker starts a replacement. The next keystroke must
+change the page and produce another hardware frame without a resize.
+`fault-check` tests Ladybird's separate renderer, hub and GPU service.
+
 `--gpu` sets `TSESSION_GPU=1`. Without either setting the driver creates
 a private software desktop and expects **Software rendering** in About
 Browser. In a development build the frame trace records `dmabuf` or

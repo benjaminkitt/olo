@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import signal
 
 HERE = Path(__file__).resolve().parent
 backend = runpy.run_path(HERE / "backend-check")
@@ -51,7 +52,53 @@ def installed_package(prefix):
     return (store / "Versions" / digest.strip()).resolve(strict=True)
 
 
-def exercise(desk, root, package, pictures, https, gpu, engine):
+def restart_chromium_gpu(desk, root_pid, package, family):
+    helper = (package / "lib/chromium/olo-cef").resolve(strict=True)
+    worker = backend["check_worker"](desk, root_pid, "chromium", package=package)
+
+    def compositor():
+        if family.process.poll() is not None:
+            raise RuntimeError("The private browser exited")
+        matches = []
+        for pid, row in desk.sample(worker)["tree"].items():
+            if pid == worker:
+                continue
+            proc = Path("/proc", str(pid))
+            try:
+                if (proc / "exe").resolve(strict=True) != helper:
+                    continue
+                # Chromium sets the process title, so the role can be
+                # part of argv[0] instead of a separate argument.
+                if re.findall(br"(?:^|[ \x00])--type=([^ \x00]+)", (proc / "cmdline").read_bytes()) == [b"gpu-process"]:
+                    matches.append((pid, row["born"]))
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        if len(matches) == 1:
+            return matches[0]
+
+    # The pidfd belongs to a descendant of the private Browser window.
+    # Check the role and birth time again with the descriptor pinned.
+    original = desktop["until"](compositor, 8)
+    family.record()
+    fd, _ = family.handles[original]
+    if compositor() != original or backend["check_worker"](desk, root_pid, "chromium", package=package) != worker:
+        raise RuntimeError("Chromium changed its GPU helper before the interruption")
+    signal.pidfd_send_signal(fd, signal.SIGKILL)
+    print("Interrupted the installed Chromium GPU process", original[0], flush=True)
+
+    def replaced():
+        new = compositor()
+        if new and new != original:
+            return new
+
+    replacement = desktop["until"](replaced, 20)
+    family.record()
+    if replacement not in family.handles or backend["check_worker"](desk, root_pid, "chromium", package=package) != worker:
+        raise RuntimeError("Chromium did not recover the GPU under the original worker")
+    print("Chromium replaced the GPU process", replacement[0], "under the same worker", flush=True)
+
+
+def exercise(desk, root, package, pictures, https, gpu, engine, restart_gpu=False):
     home = Path(desk.ts["client_env"](desk.name)["HOME"])
     if not home.resolve().is_relative_to(desk.directory.resolve()):
         raise RuntimeError("The check needs a private desktop home")
@@ -92,6 +139,8 @@ def exercise(desk, root, package, pictures, https, gpu, engine):
             desk.wait_appearance("light", scale)
             desk.wait_page_colour(BACKGROUNDS[scale], gpu=gpu)
             print("West ridge visible at", scale, flush=True)
+        if restart_gpu:
+            restart_chromium_gpu(desk, pid, package, family)
         desk.key(49)
         desk.wait_title("North ridge")
         desk.wait_page_colour((37, 71, 96), gpu=gpu)
@@ -141,7 +190,11 @@ def main():
     parser.add_argument("--engine", choices=backend["ENGINES"], help="Select and verify the Browser engine")
     parser.add_argument("--https", action="store_true", help="Also open https://example.com/")
     parser.add_argument("--gpu", action="store_true", help="Use a real render node and require a visible DMA-BUF page")
+    parser.add_argument("--restart-chromium-gpu", action="store_true",
+                        help="Interrupt Chromium's GPU process before typing and require a new hardware frame")
     args = parser.parse_args()
+    if args.restart_chromium_gpu and (args.engine != "chromium" or not (args.gpu or os.environ.get("TSESSION_GPU") == "1")):
+        parser.error("--restart-chromium-gpu needs --engine chromium and a hardware desktop (--gpu)")
     if bool(args.current) == bool(args.prefix):
         parser.error("Give the Current link or --prefix")
     root = (args.current or args.prefix).resolve(strict=True)
@@ -157,7 +210,7 @@ def main():
         os.environ.pop("OLO_BROWSER_ENGINE_DEV_KEY", None)
     with desktop["private"]("2560x1600") as desk:
         try:
-            exercise(desk, root, package, args.pictures, args.https, os.environ.get("TSESSION_GPU") == "1", args.engine)
+            exercise(desk, root, package, args.pictures, args.https, os.environ.get("TSESSION_GPU") == "1", args.engine, args.restart_chromium_gpu)
         finally:
             log = desk.directory / "olo-browser.log"
             if log.is_file():
