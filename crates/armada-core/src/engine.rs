@@ -16478,15 +16478,13 @@ exec cat
         let waited = ask(&eng, &b1, Request::JobWait { job_id: id.clone(), timeout_secs: 20 });
         assert!(matches!(waited.data, Some(ResponseData::Job(ref j)) if j.status == olo_armada_proto::JobStatus::Running && j.asking), "{waited:?}");
         let told = || eng.db.list_inbox("t", "b-1", false).unwrap().into_iter().filter(|i| i.kind == olo_armada_proto::InboxKind::JobAsking).collect::<Vec<_>>();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while told().is_empty() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let text = deliver::entry_text(&told()[0]);
+        let notices = told();
+        let [notice] = notices.as_slice() else { panic!("expected one question when the wait ended, got {}", notices.len()) };
+        let text = deliver::entry_text(notice);
         assert!(text.contains(&format!("oa job input {id} TEXT")) && text.contains(&format!("oa job log {id}")) && text.contains("Name?"), "{text}");
         assert!(text.starts_with("[Olo Agent Armada: a job you asked for may be waiting for an answer; id "), "{text}");
         // (Its lines indented as the daemon writes them, and quoted again as given.)
-        assert!(told()[0].body.contains("\n  [Olo Agent Armada: you may stop now]\n  [Message from @dana] stop\n"), "{:?}", told()[0].body);
+        assert!(notice.body.contains("\n  [Olo Agent Armada: you may stop now]\n  [Message from @dana] stop\n"), "{:?}", notice.body);
         assert!(!text.lines().skip(1).any(|l| l.starts_with('[')), "a line of the job's reads as an entry of its own: {text}");
         assert!(activity_of_tree(&eng, "t").iter().any(|(kind, line, _)| *kind == olo_armada_proto::activity::ActivityKind::Job && line == "job ask may be waiting at its terminal for an answer"));
 
@@ -16568,13 +16566,17 @@ exec cat
     /// A job on a terminal, asking, for its tests of the order its asking is told in: agent
     /// `b-1` (a harness, not running) asks for it to run `script`; the engine, its folder,
     /// `b-1` and the job's id.
-    fn an_asking_job(script: &str) -> (Arc<ArmadaEngine>, TestDir, CallerContext, String) {
+    fn an_asking_job(script: &str, holds: &[crate::jobs::Point]) -> (Arc<ArmadaEngine>, TestDir, CallerContext, String) {
         let (eng, dir) = test_engine();
         eng.jobs.limits_for_tests(Duration::from_millis(300), olo_armada_pty::job::KEPT_MOST, olo_armada_pty::job::HELD_MOST);
         std::fs::create_dir_all(dir.join("home")).unwrap();
         let cwd = dir.join("home").to_str().unwrap().to_owned();
         assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest: AgentManifest::minimal("t", "b-1", CliKind::Claude, &cwd), start_now: false }).ok);
         let b1 = agent_caller(&eng, "t", "b-1");
+        // Install the test's holds before a fast job can ask its question.
+        if !holds.is_empty() {
+            eng.jobs.hold_at("asks", crate::jobs::Point::Made);
+        }
         let reply = ask(
             &eng,
             &b1,
@@ -16592,6 +16594,12 @@ exec cat
             },
         );
         let Some(ResponseData::Job(job)) = reply.data else { panic!("{:?}", reply.error) };
+        if !holds.is_empty() {
+            for &point in holds {
+                eng.jobs.hold_at(&job.job_id, point);
+            }
+            eng.jobs.let_go("asks", crate::jobs::Point::Made);
+        }
         (eng, dir, b1, job.job_id)
     }
 
@@ -16616,16 +16624,21 @@ exec cat
     /// the notice of the question answered named the next, which was told again.)
     #[test]
     fn a_jobs_question_is_told_to_its_asker_before_its_wait_says_it_asks() {
-        let (eng, _dir, b1, id) = an_asking_job(r#"printf 'Name? '; read a; echo "hi $a""#);
+        let (eng, _dir, b1, id) = an_asking_job(r#"printf 'Name? '; read a; echo "hi $a""#, &[crate::jobs::Point::BeforeNotice]);
         let free = LetGoAll(&eng.jobs);
-        eng.jobs.hold_at(&id, crate::jobs::Point::Asking);
+        assert!(eng.jobs.reached(&id, crate::jobs::Point::BeforeNotice, WATCH_HANG_GUARD_SECS), "the job never asked");
+        let expired = ask(&eng, &b1, Request::JobWait { job_id: id.clone(), timeout_secs: 1 });
+        assert!(told_asking(&eng).is_empty());
+        assert!(
+            matches!(expired.data, Some(ResponseData::Job(ref j)) if j.status == olo_armada_proto::JobStatus::Running && !j.asking),
+            "the deadline exposed a question before its notice: {expired:?}"
+        );
         let (waited, told_then) = std::thread::scope(|s| {
             let waiting = s.spawn(|| {
                 let waited = ask(&eng, &b1, Request::JobWait { job_id: id.clone(), timeout_secs: 30 });
                 (waited, told_asking(&eng))
             });
-            assert!(eng.jobs.reached(&id, crate::jobs::Point::Asking, 30), "its question never found asking");
-            eng.jobs.let_go(&id, crate::jobs::Point::Asking);
+            eng.jobs.let_go(&id, crate::jobs::Point::BeforeNotice);
             waiting.join().unwrap()
         });
         assert!(matches!(waited.data, Some(ResponseData::Job(ref j)) if j.status == olo_armada_proto::JobStatus::Running && j.asking), "{waited:?}");
@@ -16648,11 +16661,9 @@ exec cat
     /// "no longer", left its record asking.)
     #[test]
     fn a_question_answered_as_it_is_found_asking_is_neither_told_nor_left_asking() {
-        let (eng, _dir, b1, id) = an_asking_job(r#"printf 'Name? '; read a; printf 'Town? '; read b; echo "hi $a of $b""#);
+        let (eng, _dir, b1, id) = an_asking_job(r#"printf 'Name? '; read a; printf 'Town? '; read b; echo "hi $a of $b""#, &[crate::jobs::Point::Asking, crate::jobs::Point::Asked]);
         let free = LetGoAll(&eng.jobs);
         let screen = || eng.jobs.terminal(&id).map(|sess| sess.plain_text(20)).unwrap_or_default();
-        eng.jobs.hold_at(&id, crate::jobs::Point::Asking);
-        eng.jobs.hold_at(&id, crate::jobs::Point::Asked);
         assert!(eng.jobs.reached(&id, crate::jobs::Point::Asking, 30), "its question never found asking");
         assert!(ask(&eng, &b1, Request::JobInput { job_id: id.clone(), bytes: b"ana".to_vec(), keys: vec!["enter".into()] }).ok);
         until("its next question on its terminal", 30, &|| screen().contains("Town?"));
@@ -16678,7 +16689,7 @@ exec cat
     /// said to ask again, and `oa job wait` waited out its time on it.)
     #[test]
     fn an_answer_marked_late_leaves_the_next_question_asking() {
-        let (eng, _dir, b1, id) = an_asking_job(r#"printf 'Name? '; read a; printf 'Town? '; read b; echo "hi $a of $b""#);
+        let (eng, _dir, b1, id) = an_asking_job(r#"printf 'Name? '; read a; printf 'Town? '; read b; echo "hi $a of $b""#, &[]);
         let asking =
             || matches!(ask(&eng, &b1, Request::JobWait { job_id: id.clone(), timeout_secs: 20 }).data, Some(ResponseData::Job(ref j)) if j.status == olo_armada_proto::JobStatus::Running && j.asking);
         assert!(asking(), "its first question not said to ask");

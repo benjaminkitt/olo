@@ -749,21 +749,18 @@ impl JobRunner {
                 };
                 return Err(format!("job `{job_id}` ran under the daemon before this one, which was started again meanwhile: how it ended isn't known{log}"));
             }
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                return self.db.get_job(job_id).map_err(|e| e.to_string())?.ok_or_else(|| no_job(job_id));
-            };
             let st = mu.lock().unwrap_or_else(|e| e.into_inner());
             if !st.active.contains(job_id) {
                 continue;
             }
-            // (One that may be waiting at its terminal for an answer is said to be, at once:
-            // waited through, an agent's wait for it ended only with its time.)
-            // (Said as the runner's word says, which its record is saved before:
-            // `said_asking`.)
-            if st.asking.contains(job_id) {
+            // The runner publishes a question after it saves the record and
+            // notifies the agent. Use that same state when the wait expires.
+            let asking = st.asking.contains(job_id);
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if asking || rem.is_zero() {
                 drop(st);
                 let mut rec = self.db.get_job(job_id).map_err(|e| e.to_string())?.ok_or_else(|| no_job(job_id))?;
-                rec.asking = rec.status == JobStatus::Running;
+                rec.asking = asking && rec.status == JobStatus::Running;
                 return Ok(rec);
             }
             // (Woken as any job of this runner's ends, or may be asking.)
@@ -2477,6 +2474,8 @@ pub(crate) enum Point {
     /// On a terminal, a spell found asking, its last lines read, its telling not begun:
     /// outside [`Asking::order`]. (Keyed by the job's id: the watch knows no names.)
     Asking,
+    /// The job record says it asks. Its agent hasn't received the notice yet.
+    BeforeNotice,
     /// That spell's telling over, said to ask or not, the order let go (by its id too).
     Asked,
 }
@@ -2688,6 +2687,8 @@ fn said_asking(db: &Db, coord: &(StdMutex<CoordState>, Condvar), push_tx: &crate
         st.told_asking.clone()
     };
     let Ok(Some(job)) = db.set_job_asking(job_id, true) else { return None };
+    #[cfg(test)]
+    hold_here(coord, job_id, Point::BeforeNotice);
     let summary = format!("job `{}` may be waiting at its terminal for an answer", job.name);
     emit_event(db, coord, push_tx, &job.tree_id, job.requested_by.as_deref(), EventKind::JobAsking, summary, serde_json::to_value(&job).unwrap_or_default());
     let kept = told.and_then(|told| told(&job, last));
