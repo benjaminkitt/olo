@@ -2189,14 +2189,15 @@ fn carried_daemon_file(arch: &str) -> Option<PathBuf> {
     carried_daemon_file_in(&carried_daemon_folder()?, arch)
 }
 
-/// Where the daemon carried is kept to be sent from: the account's cache folder; a test's,
-/// beside its build, as its test hosts' daemon is (`tree_daemon`). (Tests that read a
-/// host's probe kept it in the account's, and took out the other builds' there, the app's
-/// own installed one's too, found-7.)
+/// Tests share one copy per process. Putting the copy beside the executable
+/// can fail on a read-only build or remove another run's daemon.
 fn carried_daemon_folder() -> Option<PathBuf> {
-    if cfg!(test) {
-        return std::env::current_exe().ok()?.ancestors().nth(2).map(|target| target.join("armada-test-daemon"));
-    }
+    #[cfg(test)]
+    let cache = {
+        static DIR: std::sync::LazyLock<crate::test_dir::WindowDir> = std::sync::LazyLock::new(crate::test_dir::WindowDir::new);
+        DIR.0.clone()
+    };
+    #[cfg(not(test))]
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
@@ -9883,13 +9884,7 @@ PROBE"#);
     /// daemon of hours before, whatever had changed in it since.) The tree's own build
     /// only where none is carried (no zig here).
     fn tree_daemon() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        // (Under the target folder, beside the build: `target/debug/deps/…` is the tests'.)
-        let kept = exe.ancestors().nth(2).map(|target| target.join("armada-test-daemon"));
-        if let Some(carried) = kept.and_then(|dir| super::carried_daemon_file_in(&dir, std::env::consts::ARCH)) {
-            return carried;
-        }
-        native_daemon()
+        super::carried_daemon_file(std::env::consts::ARCH).unwrap_or_else(native_daemon)
     }
 
     fn native_daemon() -> PathBuf {
