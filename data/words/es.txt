@@ -1199,6 +1199,9 @@ Pantallas de agentes
 Agent Screens Aren’t Set Up on This Computer
 Las pantallas de agentes no están configuradas en este ordenador
 
+This release has no Agent Screens installer for {}.
+Esta versión no incluye un instalador de pantallas de agentes para {}.
+
 Agent Screens Aren’t Set Up on {}
 Las pantallas de agentes no están configuradas en {}
 
@@ -34342,8 +34345,8 @@ Las Pantallas de agentes se actualizarán a {} cuando se detengan las pantallas 
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 No se han podido actualizar las Pantallas de agentes a {} ({}). Pulse «Actualizar» en Olo Agent Armada para volver a intentarlo.
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-Faltan las Pantallas de agentes tras actualizar a {}. Elija «Configurar pantallas de agentes» en Olo Agent Armada.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+Faltan las pantallas de agentes tras actualizar a {}. Consulte la pestaña «Pantallas de agentes» en Olo Agent Armada.
 
 Agent Screens is newer than {}. Keep the installed release.
 La versión de Pantallas de agentes es más reciente que {}. Conserve la versión instalada.

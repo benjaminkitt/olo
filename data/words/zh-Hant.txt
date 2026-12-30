@@ -1192,6 +1192,9 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 這部電腦尚未設定代理螢幕
 
+This release has no Agent Screens installer for {}.
+此版本沒有適用於 {} 的代理螢幕安裝程式。
+
 Agent Screens Aren’t Set Up on {}
 {} 上未設定代理螢幕
 
@@ -33958,8 +33961,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 無法將代理螢幕更新至 {}（{}）。請在 Olo Agent Armada 中按「更新」重試。
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-更新至 {} 後找不到代理螢幕。請在 Olo Agent Armada 中選擇「設定代理螢幕」。
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+更新至 {} 後找不到代理螢幕。請查看 Olo Agent Armada 中的「代理螢幕」分頁。
 
 Agent Screens is newer than {}. Keep the installed release.
 代理螢幕的版本比 {} 新。請保留已安裝的版本。

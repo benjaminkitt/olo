@@ -1199,6 +1199,9 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 इस कंप्यूटर पर एजेंट स्क्रीन सेट नहीं हैं
 
+This release has no Agent Screens installer for {}.
+इस रिलीज़ में {} के लिए एजेंट स्क्रीन का इंस्टॉलर नहीं है।
+
 Agent Screens Aren’t Set Up on {}
 {} पर एजेंट स्क्रीन सेट अप नहीं हैं
 
@@ -34342,8 +34345,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 एजेंट स्क्रीन को {} पर अपडेट नहीं किया जा सका ({})। फिर से कोशिश करने के लिए Olo Agent Armada में “अपडेट” दबाएँ।
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-{} पर अपडेट के बाद एजेंट स्क्रीन नहीं मिली। Olo Agent Armada में “एजेंट स्क्रीन सेट अप करें” चुनें।
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+{} पर अपडेट के बाद एजेंट स्क्रीन नहीं मिली। Olo Agent Armada में “एजेंट स्क्रीन” टैब देखें।
 
 Agent Screens is newer than {}. Keep the installed release.
 एजेंट स्क्रीन का संस्करण {} से नया है। इंस्टॉल किया गया संस्करण रखें।

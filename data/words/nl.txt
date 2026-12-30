@@ -1199,6 +1199,9 @@ Agentschermen
 Agent Screens Aren’t Set Up on This Computer
 Agentschermen zijn niet ingesteld op deze computer
 
+This release has no Agent Screens installer for {}.
+Deze versie bevat geen installatieprogramma voor agentschermen op {}.
+
 Agent Screens Aren’t Set Up on {}
 Agentschermen zijn niet ingesteld op {}
 
@@ -34342,8 +34345,8 @@ Agentschermen wordt bijgewerkt naar {} zodra de actieve schermen zijn gestopt.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 Agentschermen kon niet worden bijgewerkt naar {} ({}). Druk in Olo Agent Armada op ‘Bijwerken’ om het opnieuw te proberen.
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-Na de update naar {} ontbreekt Agentschermen. Kies ‘Agentschermen instellen’ in Olo Agent Armada.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+Na de update naar {} ontbreken de agentschermen. Controleer het tabblad ‘Agentschermen’ in Olo Agent Armada.
 
 Agent Screens is newer than {}. Keep the installed release.
 Agentschermen is nieuwer dan {}. Behoud de geïnstalleerde versie.

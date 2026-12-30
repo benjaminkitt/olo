@@ -395,6 +395,7 @@ Agent Screen “{}” is waiting for a code
 Agent Screens Control menu
 Agent Screens
 Agent Screens Aren’t Set Up on This Computer
+This release has no Agent Screens installer for {}.
 Agent Screens Aren’t Set Up on {}
 Agent Screens can use items shared with their project.
 Agent Screens waiting for running screens to stop: {}. Running screens were not interrupted.
@@ -11317,7 +11318,7 @@ Host updated to {} · {}
 Connect to the host once with Olo Agent Armada to update Agent Screens to {}.
 Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
 Agent Screens is newer than {}. Keep the installed release.
 Agent Screens is waiting for running screens to stop.
 this release

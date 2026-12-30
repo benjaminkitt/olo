@@ -2489,7 +2489,7 @@ impl ArmadaApp {
             ScreensMsg::SetUp | ScreensMsg::Update => {
                 let is_update = matches!(msg, ScreensMsg::Update);
                 let (Some(conn), Some(host_id)) = (self.conn.clone(), self.screens_pane.host.clone()) else { return };
-                if self.screens_pane.install.is_some() {
+                if self.screens_pane.install.is_some() || (!is_update && self.missing_screen_installer().is_some()) {
                     return;
                 }
                 if is_update {
@@ -2846,6 +2846,10 @@ impl ArmadaApp {
                 return page(false, well, cx).into_element();
             }
             let Some(version) = status.installed.clone() else {
+                if let Some(arch) = self.missing_screen_installer() {
+                    let why = olo_kit::tr!("This release has no Agent Screens installer for {}.", arch);
+                    return page(false, armada_empty_well_with("agent-screens", "Agent Screens", why, compact, 420.0, Vec::new()), cx).into_element();
+                }
                 let mut more: Vec<Element> = Vec::new();
                 if let Some(why) = &failed {
                     more.push(failed_line(why));
@@ -3397,6 +3401,19 @@ impl ArmadaApp {
             }
         }
         screens
+    }
+
+    /// A host can run an existing desktop from a local archive even if
+    /// the helper can’t fetch one. Older daemons can omit the processor.
+    fn missing_screen_installer(&self) -> Option<&str> {
+        if self.screens_pane.feed.status.as_ref()?.installed.is_some() {
+            return None;
+        }
+        let arch = self.status.as_ref()?.arch.as_deref()?.trim();
+        if arch.is_empty() || arch.eq_ignore_ascii_case("unknown") || !arch.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return None;
+        }
+        (!olo_rex_link::screen_wire::has_screen_installer(arch)).then_some(arch)
     }
 
     /// Use the same build for the tag and its publisher. Only daemons
@@ -4093,6 +4110,65 @@ mod tests {
         assert_eq!(install.errors, ["a font with emoji wasn't put here (timed out)"]);
         assert!(install.installed);
         assert_eq!(install.doing, "Olo 0.9.141 is on the host");
+    }
+
+    #[test]
+    fn first_setup_offers_only_installers_that_can_run_on_the_host() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _, _dir) = screens_window(None, |_| (true, String::new()));
+        let setup = olo_kit::tr!("Set Up Agent Screens");
+        for arch in [Some("aarch64"), Some("arm64"), Some("riscv64"), Some("x86_64"), Some("amd64"), None, Some(""), Some("unknown")] {
+            screen_tree_ask(&window, move |app, cx| {
+                app.status = Some(DaemonStatus { arch: arch.map(str::to_owned), ..crate::projects::test_host::status(true) });
+                app.screens_pane.feed.status = Some(HostScreenStatus::default());
+                cx.invalidate();
+            });
+            let nodes = olo_kit::lint::nodes(&window);
+            let offered = nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(setup) && n.enabled && !n.offscreen);
+            if let Some(cpu @ ("aarch64" | "arm64" | "riscv64")) = arch {
+                assert!(!offered, "Set Up offered a desktop the helper refuses on {cpu}");
+                let why = olo_kit::tr!("This release has no Agent Screens installer for {}.", cpu);
+                assert!(nodes.iter().any(|n| !n.offscreen && n.name.as_deref() == Some(why.as_str())), "{why}");
+            } else {
+                assert!(offered, "no setup for {arch:?}");
+            }
+        }
+        // A host can already have a working desktop from its own archive.
+        screen_tree_ask(&window, |app, cx| {
+            app.status.as_mut().unwrap().arch = Some("aarch64".into());
+            app.screens_pane.feed.status.as_mut().unwrap().installed = Some("0.1.0".into());
+            app.screens_listed(cx);
+        });
+        assert!(tree_says(&window, olo_kit::tr!("New Screen’s Name")));
+        assert!(!tree_says(&window, "aarch64"));
+        window.close();
+    }
+
+    #[test]
+    fn first_setup_rechecks_the_processor_before_asking_the_helper() {
+        let (send, installs) = std::sync::mpsc::channel::<String>();
+        let (window, _, dir) = screens_window(None, move |command| {
+            if command.contains(" screen 'install'") {
+                let _ = send.send(command.to_owned());
+            }
+            (true, "olo-ended:0\n".into())
+        });
+        let sock = dir.join("d.sock");
+        screen_tree_ask(&window, move |app, cx| {
+            let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.screens_pane.host = Some("local".into());
+            app.screens_pane.feed.status = Some(HostScreenStatus::default());
+            // A queued press for an old prompt must leave setup free for the next
+            // supported host. Both requests arrive before the helper can reply.
+            for (arch, tag) in [("aarch64", "v2026.12.14.2"), ("x86_64", "v2026.12.14.3")] {
+                app.status = Some(DaemonStatus { arch: Some(arch.into()), is_release: true, release_tag: Some(tag.into()), ..crate::projects::test_host::status(true) });
+                app.screens_message(ScreensMsg::SetUp, cx);
+            }
+        });
+        let command = installs.recv_timeout(SCREEN_TREE_HANG_GUARD).expect("the supported host can still install");
+        assert!(command.contains("'--tag' 'v2026.12.14.3'"), "{command}");
+        window.close();
     }
 
     #[test]

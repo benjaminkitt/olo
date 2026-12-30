@@ -988,7 +988,7 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
             if screens.is_empty() { line } else { tr!("{} · {}", line, screens.join(", ")) }
         }
         W::HostFailed { target, reason } if reason == olo_armada_proto::release::SCREENS_MISSING => {
-            tr!("Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.", release_name(target))
+            tr!("Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.", release_name(target))
         }
         W::HostFailed { target, reason } if reason == olo_armada_proto::release::SCREENS_NEWER => {
             tr!("Agent Screens is newer than {}. Keep the installed release.", release_name(target))
@@ -1207,7 +1207,14 @@ fn display_line(item: &mut ActivityItem, translate: bool) -> Option<String> {
     // Markdown and a job from an older host has the current spelling.
     let ours = matches!(item.wording.as_deref(), Some(W::Account { .. } | W::Message { .. } | W::Replied { .. } | W::ChangedAccent { .. } | W::RemovedAccent { .. }))
         || (item.kind == ActivityKind::Job && item.line.ends_with(" was cancelled"));
-    let line = if translate || ours { translated_activity(item) } else { None };
+    let line = if translate || ours {
+        translated_activity(item)
+    } else if matches!(item.target, ActivityTarget::HostUpdate) && matches!(item.wording.as_deref(), Some(W::HostFailed { reason, .. }) if reason == olo_armada_proto::release::SCREENS_MISSING) {
+        // Older hosts named a button some hosts lack. Keep the original failure details.
+        item.line.strip_suffix(". Choose Set Up Agent Screens in Olo Agent Armada.").map(|failure| format!("{failure}. Check the Agent Screens tab in Olo Agent Armada."))
+    } else {
+        None
+    };
     let line = line.or_else(|| if translate && item.kind == ActivityKind::Agent { codex_menu(None, &item.line).map(str::to_owned) } else { None })?;
     (line != item.line).then(|| std::mem::replace(&mut item.line, line))
 }
@@ -3709,7 +3716,7 @@ pub(crate) mod tests {
         let settings = |keys: &[&str]| W::ChangedSettings { handle: agent(), settings: keys.iter().map(|k| k.to_string()).collect() };
         let mut cases = vec![
             (
-                "Agent Screens is missing after the update to v2026.12.10. Choose Set Up Agent Screens in Olo Agent Armada.",
+                "Agent Screens is missing after the update to v2026.12.10. Check the Agent Screens tab in Olo Agent Armada.",
                 W::HostFailed { target: "v2026.12.10".into(), reason: "the helper ended without leaving Agent Screens in place (no bin/olo-screen)".into() },
             ),
             ("dana pressed “Send” on the pin “Notes”", W::Pressed { action: "Send".into(), title: "Notes".into() }),
@@ -5326,7 +5333,16 @@ pub(crate) mod tests {
                 host.activity_search = true;
                 app.status = Some(host);
                 let job = |n, line: &str| ActivityItem { kind: ActivityKind::Job, line: line.into(), seen: true, ..item(n) };
-                app.activity_took(ActivityPage { items: vec![job(2, "job Green passed")], more: true, ..Default::default() }, false, cx);
+                let missing = ActivityItem {
+                    kind: ActivityKind::WantsYou,
+                    target: ActivityTarget::HostUpdate,
+                    wording: Some(Box::new(olo_armada_proto::activity::ActivityWording::HostFailed { target: "Green".into(), reason: olo_armada_proto::release::SCREENS_MISSING.into() })),
+                    line: "Agent Screens update to Green failed: EIO. Choose Set Up Agent Screens in Olo Agent Armada.".into(),
+                    seen: true,
+                    ..item(4)
+                };
+                let literal = ActivityItem { line: "Green. Choose Set Up Agent Screens in Olo Agent Armada.".into(), seen: true, ..item(3) };
+                app.activity_took(ActivityPage { items: vec![missing, literal, job(2, "job Green passed")], more: true, ..Default::default() }, false, cx);
                 app.activity_took(ActivityPage { items: vec![job(1, "job Green-2 passed")], ..Default::default() }, true, cx);
                 app.activity.query = "Green".into();
                 app.activity.search.update(cx, |s, cx| s.set_text("Green", cx));
@@ -5341,7 +5357,12 @@ pub(crate) mod tests {
                 ask(&window, |_, cx| cx.invalidate());
                 olo_kit::lint::settle(&window);
                 let nodes = olo_kit::lint::nodes(&window);
-                for line in rows {
+                let guidance = if language == "de" {
+                    "Nach dem Update auf Green fehlen die Agenten-Bildschirme. Prüfen Sie in Olo Agent Armada den Tab „Agenten-Bildschirme“."
+                } else {
+                    "Agent Screens update to Green failed: EIO. Check the Agent Screens tab in Olo Agent Armada."
+                };
+                for line in rows.into_iter().chain([guidance, "Green. Choose Set Up Agent Screens in Olo Agent Armada."]) {
                     assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with(line))), "missing {line}");
                 }
                 for hint in ["Filter…", "Search: words, kind:, by:"] {

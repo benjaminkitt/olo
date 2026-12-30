@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Agent Screens setup in a narrow window
+
+*11:25*
+
+The Italian explanation also fits at 2× in a 346 × 230 point window. The host supplies the processor name.
+
+![Agent Screens setup in a narrow window](2026-12-30/112504-agent-screens-setup-in-a-narrow-window.png)
+
+### Armada checks for an Agent Screens installer
+
+*11:25*
+
+The test host reports aarch64. This release has no installer for that processor, so Armada explains why it can’t start setup.
+
+![Armada checks for an Agent Screens installer](2026-12-30/112504-armada-checks-for-an-agent-screens-installer.png)
+
 ### The full Next start heading at 1.25×
 
 *11:20*

@@ -1192,6 +1192,9 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 このコンピューターではエージェント画面が未設定です
 
+This release has no Agent Screens installer for {}.
+このリリースには {} 用のエージェント画面のインストーラーがありません。
+
 Agent Screens Aren’t Set Up on {}
 {} にエージェント画面が設定されていません
 
@@ -33958,8 +33961,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 エージェント画面を {} にアップデートできませんでした（{}）。Olo Agent Armada で「アップデート」を押して再試行してください。
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-{} への更新後、エージェント画面が見つかりません。Olo Agent Armada で「エージェント画面を設定」を選んでください。
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+{} への更新後、エージェント画面が見つかりません。Olo Agent Armada の「エージェント画面」タブを確認してください。
 
 Agent Screens is newer than {}. Keep the installed release.
 エージェント画面は {} より新しいバージョンです。インストール済みのバージョンをそのままお使いください。

@@ -219,6 +219,12 @@ impl ScreenOwner {
 // `olo-rex-link screen follow` NDJSON events
 // ---------------------------------------------------------------------------
 
+/// Whether the host helper can fetch a desktop for this processor.
+/// An archive supplied directly with `screen install --from` is separate.
+pub fn has_screen_installer(arch: &str) -> bool {
+    arch.eq_ignore_ascii_case("x86_64") || arch.eq_ignore_ascii_case("amd64")
+}
+
 /// Host-wide Agent Screens installation and default status.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostScreenStatus {

@@ -1199,6 +1199,9 @@ Agenten-Bildschirme
 Agent Screens Aren’t Set Up on This Computer
 Agenten-Bildschirme sind auf diesem Computer nicht eingerichtet
 
+This release has no Agent Screens installer for {}.
+Diese Version enthält kein Installationsprogramm für Agenten-Bildschirme auf {}.
+
 Agent Screens Aren’t Set Up on {}
 Agenten-Bildschirme sind auf {} nicht eingerichtet
 
@@ -34342,8 +34345,8 @@ Die Agenten-Bildschirme werden auf {} aktualisiert, sobald die laufenden Bildsch
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 Die Agenten-Bildschirme konnten nicht auf {} aktualisiert werden ({}). Klicken Sie in Olo Agent Armada auf „Aktualisieren“, um es erneut zu versuchen.
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-Nach dem Update auf {} fehlen die Agenten-Bildschirme. Wählen Sie in Olo Agent Armada „Agenten-Bildschirme einrichten“.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+Nach dem Update auf {} fehlen die Agenten-Bildschirme. Prüfen Sie in Olo Agent Armada den Tab „Agenten-Bildschirme“.
 
 Agent Screens is newer than {}. Keep the installed release.
 Die Agenten-Bildschirme sind neuer als {}. Behalten Sie die installierte Version.
