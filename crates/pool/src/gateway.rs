@@ -2684,7 +2684,7 @@ impl Shared {
             }
         }
         a.model_cooldowns.retain(|k, _| stands(model_at.get(k).copied()) || !scope.covers_model(k));
-        a.model_paid.retain(|k, paid| (recovered && paid.at_ms() >= sent) || !scope.covers_model(k));
+        a.model_paid.retain(|k, paid| (recovered && paid.at_ms() >= sent) || !scope.covers_model_paid(provider, credit, k, &paid.meter));
         let ClearedScope { cleared_models, cleared_windows, .. } = scope;
         a.buckets_given_back(cleared_shared, &cleared_windows, sent);
         if cleared_shared && agy {
@@ -5712,7 +5712,7 @@ impl Shared {
                     let newer = if *model_only { a.model_paid.get(family) } else { a.paid.as_ref() };
                     newer.is_none_or(|p| p.at_ms() < at)
                         && !advanced(meter, Some(*until))
-                        && !resets().any(|r| if *model_only { r.scope.covers_model(family) } else { r.scope.covers_paid(&r.credit, meter) })
+                        && !resets().any(|r| if *model_only { r.scope.covers_model_paid(a.provider, &r.credit, family, meter) } else { r.scope.covers_paid(&r.credit, meter) })
                 });
                 let after_reset = resets().next().is_some();
                 let t = now();
@@ -7116,6 +7116,87 @@ mod tests {
             assert_eq!(schedule::blocked_until(a, "other", now()), Some(until), "lost the original account limit");
             assert_eq!(a.cooldown_at, stamp);
         }
+    }
+
+    #[test]
+    fn reset_scope_handover_routes_by_the_meter_that_used_credits() {
+        let t = now();
+        let week = t + 4 * 86400;
+        let mut headers = HeaderMap::new();
+        headers.insert("anthropic-ratelimit-unified-status", "rejected".parse().unwrap());
+        headers.insert("anthropic-ratelimit-unified-overage-status", "allowed".parse().unwrap());
+        headers.insert("anthropic-ratelimit-unified-representative-claim", "seven_day_opus".parse().unwrap());
+        headers.insert("anthropic-ratelimit-unified-reset", week.to_string().parse().unwrap());
+        let provider = Provider::Claude;
+        let route = |usage: Value, clears: &[&str]| {
+            let mut a = Account::new("a".into(), "Work".into(), provider);
+            a.windows = upstream::parse_usage(provider, &usage).0;
+            let grants = json!({"cedar_ember":{"eligible":true,"grants":[{"id":"grant","usable_now":true,"resets_left":1,"clears":clears}]}});
+            let grant = upstream::parse_credits(provider, &grants).remove(0);
+            let reset = now_ms();
+            let scope = a.grant_scope(&grant);
+            Shared::apply_grant(&mut a, &grant, reset, false);
+            let mut pool = Pool { loaded: true, ..Pool::default() };
+            pool.saved.accounts.push(a);
+            pool.record_reset("a", reset, Some(&grant), scope);
+
+            // A response dispatched before the handover arrives after the grant.
+            let (mut windows, _) = upstream::header_windows(&headers, provider, "opus", 200, t);
+            let paid = upstream::paid_by_credits(&headers, provider, "opus", 200, t, &mut windows).unwrap();
+            Shared::apply_late(
+                &mut pool,
+                Late::Seen { id: "a".into(), at: reset - 1000, windows, cooldown: None, model_cooldown: None, paid: Some(("opus".into(), paid.model_only, paid.until, paid.meter)), bucket: None },
+            );
+            let a = pool.account("a").unwrap();
+            (schedule::eligible(a, provider, "opus", t, true), schedule::paid_for(a, provider, "opus", t, true))
+        };
+        // One grant names a meter missing from the new copy's report.
+        // Another restores only the same model's shorter allowance.
+        let week_back = route(json!({"seven_day":{"utilization":100,"resets_at":week}}), &["seven_day", "seven_day_opus"]);
+        let short_back = route(json!({"five_hour_opus":{"utilization":100,"resets_at":t+3600}}), &["five_hour_opus"]);
+        assert_eq!([week_back, short_back], [(true, false), (false, true)]);
+    }
+
+    #[test]
+    fn reset_scope_checks_the_paid_meter_before_and_after_a_local_grant() {
+        let (t, provider) = (now(), Provider::Claude);
+        let (short, week) = (t + 3600, t + 4 * 86400);
+        let check = |family: &str, meter: &str, until: i64, usage: Value, clears: &[&str]| {
+            let mut headers = HeaderMap::new();
+            headers.insert("anthropic-ratelimit-unified-status", "rejected".parse().unwrap());
+            headers.insert("anthropic-ratelimit-unified-overage-status", "allowed".parse().unwrap());
+            headers.insert("anthropic-ratelimit-unified-representative-claim", meter.parse().unwrap());
+            headers.insert("anthropic-ratelimit-unified-reset", until.to_string().parse().unwrap());
+            let paid = upstream::paid_by_credits(&headers, provider, family, 200, t, &mut Vec::new()).unwrap();
+            let mut a = Account::new("a".into(), "Work".into(), provider);
+            a.now_paid(family, paid.model_only, paid.until, &paid.meter);
+            // An omitted meter leaves its paid mark in effect.
+            a.windows = upstream::parse_usage(provider, &usage).0;
+            let grants = json!({"cedar_ember":{"eligible":true,"grants":[{"id":"grant","usable_now":true,"resets_left":1,"clears":clears}]}});
+            a.credits = upstream::parse_credits(provider, &grants);
+            let grant = a.manual_credit(t).unwrap().clone();
+            let routes = |a: &Account| (schedule::eligible(a, provider, family, t, true), schedule::paid_for(a, provider, family, t, true));
+            assert_eq!(routes(&a), (false, true));
+            let claimable = a.claim_for(family, t).is_some();
+            let promised = crate::told::more(std::slice::from_ref(&a), provider, family, Some("a"), t, |_| true);
+
+            // Confirmation of an earlier request must not erase a paid
+            // response received after that request went out.
+            let charged = a.model_paid[family].at_ms();
+            let mut recovered = a.clone();
+            Shared::apply_grant(&mut recovered, &grant, charged - 1, true);
+            assert_eq!(recovered.paid_until(family, t), Some(until));
+            Shared::apply_grant(&mut a, &grant, charged + 1, false);
+            (claimable, promised, routes(&a))
+        };
+        let restored = (true, true, (true, false));
+        let still_paid = (false, false, (false, true));
+        let week_missing = check("opus", "seven_day_opus", week, json!({"seven_day":{"utilization":100,"resets_at":week}}), &["seven_day", "seven_day_opus"]);
+        let short_missing = check("opus", "five_hour_opus", short, json!({"five_hour":{"utilization":100,"resets_at":short}}), &["five_hour", "five_hour_opus"]);
+        let week_only = check("opus", "five_hour_opus", short, json!({"seven_day_opus":{"utilization":100,"resets_at":week}}), &["seven_day_opus"]);
+        let short_only = check("opus", "seven_day_opus", week, json!({"five_hour_opus":{"utilization":100,"resets_at":short}}), &["five_hour_opus"]);
+        let fable = check("fable", "seven_day_overage_included", week, json!({"seven_day":{"utilization":100,"resets_at":week}}), &["seven_day", "seven_day_overage_included"]);
+        assert_eq!([week_missing, short_missing, week_only, short_only, fable], [restored, restored, still_paid, still_paid, restored]);
     }
 
     #[test]
