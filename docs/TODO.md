@@ -19683,8 +19683,6 @@ spaces when another filter changes. Four tests, each failing on main
 
 #### P3
 
-- **Armada’s Agent Screens list (P3).** Check the height of the list
-  on a host with no screens.
 - **Armada host and project boundaries (P3).** Check which projects
   the cut-off strip describes, what Queued means on an offline
   start and how File Manager receives `go-to:PATH`. Decide whether
@@ -19696,8 +19694,6 @@ spaces when another filter changes. Four tests, each failing on main
   change of mode even when no agent uses that program. Decide
   where to record it in Activity when there is no project to
   receive the notice. Keep other projects’ account details private.
-- **Agent Screens software recording at 2880 × 1800.** Measure its
-  processor cost on a release build and check where the time goes.
 - **Application error text and catalog terminology (P3).** Check
   remaining uses of `p.failure` for text in apps against the color
   behind the words. Keep status marks and icons separate.
@@ -19710,14 +19706,6 @@ spaces when another filter changes. Four tests, each failing on main
   support dragging an archive member directly to Rex.
 - **P3 · Voice, Audio, Chrome, Deskbar, Logs, Bus, Watch, and Keyboard polish (`apps/voice`, `apps/airpods`, `apps/calendar`, `apps/chrome/src/{install.rs,main.rs}`, `apps/deskbar`, `apps/logs/src/main.rs`, `crates/bus/src/bus/mod.rs:62`, `crates/watch/src/lib.rs:630,698`, `crates/images/src/bin/wallpaper-hdr.rs`, `crates/protocol/src/lib.rs:5109-5118`):** Fix `apps/voice` idle `latency_ms` sync, failed-model filter reset, shortened-tag speech credit, `Names::late` FIFO read, and `args_os()`; add `apps/airpods` default-device retry; fix `apps/calendar`/`looper.rs` `CLOCK_MONOTONIC` and dead heap timers; add multi-layout keyboard switcher follow-up to `#222`; fix Deskbar off-roster windowless app `"isn't answering"` label; fix `logs/src/main.rs` `"Agent Screen Logs"` 1 px placement lint and one-pass `screen_log_labels` tie-breaker; fix `crates/bus` `unix:abstract=` panic, `zbus 5.19` `%`-escaped Unix socket path parsing, `crates/watch` >16,384 `IN_IGNORED` burst, `wallpaper-hdr.rs` non-exclusive output writes.
 - **P3 · Docs, dev tooling, and Clippy/rustfmt cleanup (`website/assets/manual.{md,html}`, `docs/HACKING.md`, `docs/TODO.md:37578-37609`, `apps/armadad/src/quic_server.rs`, `tools/dev/`, workspace warnings):** Fix page 9 TIP box clipping in `website/assets/manual.{md,html}`, document `went[].not_placed` in `docs/HACKING.md`, fix stale `quic_server.rs:13-14` module doc, and update stale lock-screen share-blackout note in `docs/TODO.md`; fix `tools/dev/gpu-holds` `bpftrace` UTF-8 handling, `tools/dev/armada-live` strict `read_text()` on `user-dirs.dirs`, `tools/dev/armada-lint` `Agent Cut Off` seed timeout, `tools/dev/test-changed` missing sibling live tests, and `tools/dev/ui-lint` missing Helm entry / real host journal read; clean up pre-existing Clippy warnings in `crates/rex-link/src/quic.rs:399`, `apps/passwords/src/{cli_write,main,store,vault}.rs`, `crates/armada-core/src/{account_mode,engine}.rs`, `apps/chrome/src/{codes.rs:74,main.rs:385}`, `crates/interface/build.rs:6`, `apps/notifications/src/main.rs:3015`, duplicate `#[ignore]` in `crates/rex-link/tests/screens.rs:839-841`, and `rustfmt` drift in `apps/armadad/src/quic_server.rs` and `apps/armadad/tests/quic_bridge.rs`.
-- **Tests that still need a run under load (P3).** Keep the operation's
-  deadline separate from the test's guard. Check these remaining cases.
-  - **Claude Code.** Check whether a real quota hold can race
-    a handover. The private prompt hook passed under load.
-  - **Armada windows.** Check the Retry button race in `private_login`,
-    `a_colour_waiting_on_a_host_reaches_it_while_the_window_is_on_another`
-    and `ui_lint_pins_with_too_much_in_them_fit_in_one_two_and_three_columns`.
-
 - **P3 · Recent review follow-ups across `wlproxy`, Interface, and `app_server` (`crates/wlproxy`, `crates/interface/src/platform/linux/platform.rs:288-291,391-392`, `crates/app_server/src/desktop.rs:524-530`):** Handle surfaces destroyed while `wlproxy` `shared.at` shares a window between two `app_server` instances. Fix `guess_ascii` swapping shifted `<` and `>` on XKB 59/60. Keep the stem of `commands_path` as an `OsString`.
 - **Armada conversation choices (P3).** Consider showing the first
   typed words for each Handover choice in Change Harness or Model.
@@ -20046,6 +20034,15 @@ spaces when another filter changes. Four tests, each failing on main
     - *The test server with the link made worse* (delay, loss, jitter:
       `tc netem` there), for numbers over a real link.
 
+- **Agent Screens and covered controls.** Decide how the native tree
+  should show that another window or Deskbar covers a control before
+  a press. The layer list currently supplies a process ID and
+  namespace for each layer, with no bounds.
+
+- **Filter menus in Agent Screens History.** Decide whether wrapped
+  menus should keep their natural widths. The Kit currently widens
+  the last menu so the rows end together.
+
 - **Remote text input for Agent Screens.** Add a message for
   inserting text to the live input protocol on both ends.
 
@@ -20165,11 +20162,6 @@ spaces when another filter changes. Four tests, each failing on main
   can still leave Add Account disabled for up to ten minutes.
   Keep the sign-in available to its owner after a dropped
   connection. Require the in-memory key to reconnect.
-- **Agent Screens coverage in native trees.** Decide how a tree
-  snapshot should identify controls covered by Deskbar or another
-  window before a press. The layer list gives a namespace and PID
-  without geometry. A named click, Set or Select already refuses
-  a press that would reach the covering window or layer.
 - **Reviewing a release before publication.** A single publisher
   run checks the same files through upload. A separate dry run still
   builds its own copies. The proposed workflow would let the lead
@@ -22741,10 +22733,6 @@ spaces when another filter changes. Four tests, each failing on main
   - *Tracker's List View (`tsession review`, every look and scale, before this change too):* "error window-edge: Button "Scroll Up" is 2.0 pt from the window's right edge: inset it" (and "Scroll Down"); and to look at: "“View” (x 89) and “/var/tmp/…” under it (x 90) almost line up on the left".
 - **Rex and Agent Screens in small tiles** (November 29 review,
   `rr3-tiles`, 2560 × 1600 and 2208 × 1600 at 2×).
-  - **History in a 2208-pixel vertical third.** Check the long second
-    detail line (“→ started, pid 3…”). Decide whether the filter
-    menus should keep their natural widths when they wrap. The Kit
-    currently aligns the right edges of the rows.
   - **Host list in a horizontal third.** Check the last visible
     icon and label when the list stops partway through the api-prod
     row. Scrolling already reaches the hosts below it.
@@ -32827,6 +32815,50 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**A host with no Agent Screens.**~~ Armada keeps the name field
+  and New Screen below the instructions, even at 346 × 230. The empty
+  page uses the space a list and preview would otherwise share.
+  A shorter heading leaves room for a long project name. Its tip
+  and the agent tree give the full name. The page heading lines up
+  with the project picker in short windows too. When the host
+  update notice moves below the menu, its words and the Update
+  button share a baseline at all five scales.
+- ~~**Agent Screens in software at 2880 × 1800.**~~ The December 28
+  release kept no new frames during a five-second idle check. The
+  recorder had no wakeups. Paging through a document in StyledEdit
+  kept 23 changed frames in five seconds. The recorder used 2.6% of
+  one core and the compositor used 27.4%, including drawing the page.
+  The recorder now asks for paint notifications again after a lost
+  connection, including a compositor restart. It stops when the
+  original screen ends. Older servers that refuse notifications
+  still supply pictures on a timer.
+- ~~**Native controls under another window or Deskbar.**~~ The agent
+  tree clips scrolled rows and marks hidden controls offscreen. A
+  named click, Set or Select checks the window again at the press.
+  If the target is covered, the command refuses the press.
+- ~~**History in a vertical third.**~~ A 350-point pane shows the
+  full detail line for a program with a seven-digit process ID.
+  Play and Follow Live stay inside the tab.
+- ~~**Armada windows under load.**~~ The sign-in retry and
+  keyboard checks, a queued color change on another host and
+  the long pin layout each passed 120 times. Each run used its
+  own process and private folders.
+- ~~**A delayed Claude Code prompt at a quota limit.**~~ Armada
+  keeps track of which messages the line in the terminal can deliver.
+  A hook arriving after the timeout leaves a peer’s held message alone
+  (`31418fd83`). The prompt test passed 42 private runs under load.
+- ~~**Pi’s sign-in method.**~~ The disabled menu in Providers now
+  agrees with Pi’s row. The full method fit in a 346-point window
+  in English, German, French and Brazilian Portuguese (`f9fc52efa`).
+- ~~**SSH Authentication and port links in Rex.**~~ Opening a session
+  at startup no longer raises the workspace over the host key prompt.
+  In 14 private SSH starts the prompt stayed in front. A port link
+  stays readable when another pane has the keyboard (`b3d68c1df`).
+- ~~**Clear in a filter bar.**~~ Clear and its hover color now meet
+  4.5 to 1 against the panel in the AmigaOS and Ayu looks. Half the
+  60 samples already passed and kept their original pixels
+  (`3a9327cb9`).
 
 - ~~**Desktop requests, shortcuts and Log Out.**~~ The next program
   gets its turn when a waiting program quits during Log Out. The
