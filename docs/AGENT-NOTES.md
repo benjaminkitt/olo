@@ -9298,17 +9298,20 @@ a retained drawing without repainting it.
   and B's handed-over test use it. A test of the service behind the door
   (a socket pair into `serve_rpc` or `agent_keys::serve`, or
   `eng.handle` with an agent's principal) needs none.
-- **A host "on a release" is set up as that release set it up, not with
-  this build's plan on its daemon (2026-12-08, ARMADA-HOST-15 B).** The
-  update test once ran this build's whole plan carrying a release's
-  daemon: its `~/tmp` step asked that release's `oa` for `temp`, and the
-  test stopped in its first half, from every release, before anything it
-  tests (seen only in a machine: it is `#[ignore]`d and needs
-  `OLO_ARMADA_RELEASED_DAEMON`). Before adding a step that runs `oa` or
-  asks the daemon something new, see `set_up_as_released` in
-  `host_setup.rs`'s tests: what no release had is left out there by
-  name, and what releases had that this build hasn't is done there as
-  they did it.
+- **Armada upgrade tests need the installed CLI's commands
+  (2026-12-29, ARMADA-HOST-15 B).** Later releases refuse to start
+  an agent without a project. Earlier releases created a tree with
+  their first agent and had no `oa temp clean`. Both reported version
+  0.1.0. When Set Up adds a step that uses a new command, check
+  `set_up_as_released` in `apps/armada/src/host_setup.rs`. It reads
+  `oa --help` on the guest before choosing the remaining steps.
+  The CLI commands and the run format changed at different times.
+  Keep the check of `sandbox_version` independent of the CLI.
+  Before v2026.12.07 a QUIC bridge could keep the guest's only
+  forwarded UDP port after its SSH session ended. In a v2026.12.05.5
+  guest, Set Up's bridge held it for another 28 seconds. The
+  command-line check waits for that process to exit before checking
+  a second QUIC connection and the SSH fallback.
 - **Machines from an agent's session (2026-12-08, ARMADA-HOST-9).** An
   agent's sandbox can't run podman (`no_new_privs` takes `newuidmap`'s
   capability; its user namespace maps the account alone) and has no

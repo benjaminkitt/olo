@@ -35,6 +35,8 @@ pub use olo_rex_panels::records::{Managed, Page, Stage};
 
 struct Live {
     managed: Managed,
+    /// The host and SSH connection inspected for the Tweaks tab.
+    tweak_source: Option<(u64, u64)>,
     /// The piece of work it is at: one overtaken says nothing more.
     /// (Counted for the program, not for the host: work begun for a
     /// host whose window has closed isn't taken for the next one's.)
@@ -84,6 +86,42 @@ pub fn for_tweaks<R>(f: impl FnOnce() -> R) -> R {
         of.set(was);
         done
     })
+}
+
+/// The host id survives a reconnect. The connection number changes even
+/// if the new connection reaches the same saved name and SSH address.
+pub(crate) fn tweak_connection(hub: &RexHub, shown: &crate::host::Shown) -> Option<u64> {
+    let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+    let host = state.hosts.get(&shown.key)?;
+    (host.host_instance_id == shown.host_instance_id && !host.is_local && host.conn_state == crate::hub::HostConnState::Connected && (host.screens_conn_id != 0 || demo_mode()))
+        .then_some(host.screens_conn_id)
+}
+
+pub(crate) fn bind_tweaks(instance: u64, connection: u64) {
+    if let Some(entry) = live_of(Of::Tweaks).as_mut() {
+        entry.tweak_source = Some((instance, connection));
+    }
+    told(Of::Tweaks);
+}
+
+/// Retire an old inspection before drawing the page or accepting an
+/// answer. A change already running can finish over its own SSH channel.
+/// Keep its failure visible on this host until the user dismisses it.
+pub(crate) fn tweaks_for(hub: &Arc<RexHub>, shown: &crate::host::Shown) -> Option<Managed> {
+    let old = {
+        let mut slot = live_of(Of::Tweaks);
+        let entry = slot.as_ref()?;
+        let (instance, connection) = entry.tweak_source?;
+        if instance != shown.host_instance_id {
+            return None;
+        }
+        if tweak_connection(hub, shown) == Some(connection) || entry.managed.shows_tweak_result() {
+            return Some(entry.managed.clone());
+        }
+        slot.take()
+    };
+    release(hub, old);
+    None
 }
 
 /// The windows that show `of`'s record are told it changed.
@@ -220,7 +258,7 @@ pub fn open(hub: &Arc<RexHub>, name: String, target: SshTarget) {
         log_reading: false,
         confirm_id: 0,
     };
-    *live() = Some(Live { managed, turn: next_turn(), task: None, pending_update: false, cancel_update: Arc::default() });
+    *live() = Some(Live { managed, tweak_source: None, turn: next_turn(), task: None, pending_update: false, cancel_update: Arc::default() });
     look(hub);
 }
 
@@ -641,6 +679,10 @@ pub fn read_log(hub: &Arc<RexHub>, service: Option<Service>, range: Option<LogRa
 /// it, and root's connection goes when it has ([`go`]).
 pub fn close(hub: &Arc<RexHub>) {
     let gone = live().take();
+    release(hub, gone);
+}
+
+fn release(hub: &Arc<RexHub>, gone: Option<Live>) {
     if let Some(mut gone) = gone {
         if matches!(gone.managed.stage, Stage::Working { .. }) {
             gone.cancel_update.store(true, Ordering::Release);
@@ -1018,7 +1060,7 @@ fn limits(applied: usize) -> olo_rex_client::tune::Tuning {
 /// Shows the demo's stage `named` in the window (Rex's demo only).
 pub fn show_demo(named: &str) -> bool {
     let Some(managed) = demo(named) else { return false };
-    *live() = Some(Live { managed, turn: next_turn(), task: None, pending_update: false, cancel_update: Arc::default() });
+    *live() = Some(Live { managed, tweak_source: None, turn: next_turn(), task: None, pending_update: false, cancel_update: Arc::default() });
     true
 }
 
@@ -1027,7 +1069,7 @@ pub fn show_demo(named: &str) -> bool {
 pub fn show_demo_tweaks(named: &str, host: &str, target: SshTarget) -> bool {
     let Some(mut managed) = demo(named) else { return false };
     as_host(&mut managed, host, target);
-    *live_of(Of::Tweaks) = Some(Live { managed, turn: next_turn(), task: None, pending_update: false, cancel_update: Arc::default() });
+    *live_of(Of::Tweaks) = Some(Live { managed, tweak_source: None, turn: next_turn(), task: None, pending_update: false, cancel_update: Arc::default() });
     true
 }
 
@@ -1107,6 +1149,148 @@ mod tests {
 
     /// (The window's state is one for the program: these go one at a time.)
     static ONE: Mutex<()> = Mutex::new(());
+
+    // The Host page and its root inspection are both process-wide. Each
+    // case runs the real page and buttons against one offline demo host.
+    fn host_tweaks(stage: &str) -> Option<Arc<RexHub>> {
+        use crate::hub::HostRuntime;
+        let dir = crate::test_dir::new("rex-host-tweaks-");
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            cmd.env_clear()
+                .env("HOME", dir.path())
+                .env("XDG_STATE_HOME", dir.path())
+                .env("XDG_RUNTIME_DIR", dir.path())
+                .env("OLO_POOL_PORT", "0")
+                .env("OLO_POOL_PROXY_PORT", "0")
+                .env("OLO_REX_DEMO", "1")
+                .env("OLO_REX_DEMO_TWEAKS", stage);
+        })
+        .is_some()
+        {
+            return None;
+        }
+        let hub = RexHub::test_offline(|_| {});
+        let mut host = HostRuntime::test_connected("build", Default::default());
+        host.endpoint_raw = "ssh://dev@127.0.0.1:1".into();
+        crate::host::open("build", "build", host.host_instance_id);
+        hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.insert("build".into(), host);
+        crate::ui::host_do(&hub, crate::host_panel::HostDo::Tab(crate::host::TWEAKS));
+        Some(hub)
+    }
+
+    #[test]
+    fn a_disconnected_ssh_host_cannot_keep_or_approve_a_limits_question() {
+        use crate::{host_panel::HostDo, hub::HostConnState, server_panel::ServerDo, ui};
+        use olo_rex_client::tune::Tune;
+        let Some(hub) = host_tweaks("limits") else { return };
+        let button = |what| ui::host_do(&hub, HostDo::Tweak(what));
+        let page = || ui::host_page(&hub).unwrap().tweaks;
+        for draw_disconnected in [true, false] {
+            assert_eq!(page().unwrap().stage, Stage::Shown);
+            button(ServerDo::Ask(Action::Tune(vec![Tune::RexLimits])));
+            assert!(matches!(page().unwrap().stage, Stage::Confirm { .. }));
+            if draw_disconnected {
+                {
+                    let mut state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+                    let host = state.hosts.get_mut("build").unwrap();
+                    host.conn_state = HostConnState::Disconnected;
+                    host.screens_conn_id = 0;
+                }
+                assert!(page().is_none(), "a disconnected host still shows Apply");
+                button(ServerDo::Again);
+                assert!(page().is_none());
+            }
+            // The control connection can be replaced between two frames.
+            {
+                let mut state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+                let host = state.hosts.get_mut("build").unwrap();
+                host.conn_state = HostConnState::Connected;
+                host.screens_conn_id = crate::screens_sock::next_conn_id();
+            }
+            button(ServerDo::Go);
+            assert!(page().is_none(), "a new connection reused a stale inspection");
+            button(ServerDo::Again);
+        }
+        assert_eq!(page().unwrap().stage, Stage::Shown);
+    }
+
+    #[test]
+    fn a_tweak_already_running_keeps_its_result_on_the_original_host_only() {
+        use crate::{hub::HostConnState, ui};
+        let Some(hub) = host_tweaks("working-limits") else { return };
+        let page = || ui::host_page(&hub).and_then(|p| p.tweaks);
+        assert!(matches!(page().unwrap().stage, Stage::Working { .. }));
+        let turn = live_of(Of::Tweaks).as_ref().unwrap().turn;
+        {
+            let mut state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+            let host = state.hosts.get_mut("build").unwrap();
+            host.conn_state = HostConnState::Disconnected;
+            host.screens_conn_id = 0;
+        }
+        assert!(matches!(page().unwrap().stage, Stage::Working { .. }));
+        let failure = demo("failed-limits").unwrap().stage;
+        set(turn, |m| m.stage = failure.clone());
+        assert_eq!(page().unwrap().stage, failure);
+        // The same saved name can be reused for a different host.
+        {
+            let mut state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+            let host = state.hosts.get_mut("build").unwrap();
+            host.host_instance_id = crate::screens_sock::next_host_instance_id();
+            host.conn_state = HostConnState::Connected;
+            host.screens_conn_id = crate::screens_sock::next_conn_id();
+        }
+        assert!(page().is_none(), "the replacement inherited an old host's result");
+    }
+
+    #[test]
+    fn a_queued_limits_answer_cannot_approve_a_new_question_on_reconnect() {
+        use crate::{host_panel::HostDo, server_panel::ServerDo, ui};
+        use olo_rex_client::tune::Tune;
+        let Some(hub) = host_tweaks("limits") else { return };
+        let page = || ui::host_page(&hub).unwrap();
+        let ask = || ui::host_do(&hub, HostDo::Tweak(ServerDo::Ask(Action::Tune(vec![Tune::RexLimits]))));
+        let send = |button: HostDo| {
+            let wire = serde_json::to_value(button).unwrap();
+            ui::host_do(&hub, serde_json::from_value(wire).unwrap());
+        };
+        ask();
+        let old = page();
+        let queued = old.tweak_answer();
+        assert!(matches!(queued, HostDo::ConfirmTweak(_)));
+        {
+            let mut state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.hosts.get_mut("build").unwrap().screens_conn_id = crate::screens_sock::next_conn_id();
+        }
+        send(HostDo::Tweak(ServerDo::Again));
+        ask();
+        let new = page();
+        let confirmation = new.tweaks.as_ref().unwrap();
+        assert!(matches!(confirmation.stage, Stage::Confirm { .. }));
+        assert_ne!(old.tweaks.unwrap().confirm_id, confirmation.confirm_id);
+        send(queued);
+        assert_eq!(page().tweaks.as_ref().unwrap().stage, confirmation.stage, "a delayed Apply answered the new question");
+        send(new.tweak_answer());
+        assert_eq!(page().tweaks.unwrap().stage, Stage::Shown);
+    }
+
+    #[test]
+    fn older_limits_pages_and_answers_still_work_on_a_live_connection() {
+        use crate::{host_panel::HostDo, server_panel::ServerDo, ui};
+        use olo_rex_client::tune::Tune;
+        use olo_rex_panels::records::HostPage;
+        let Some(hub) = host_tweaks("limits") else { return };
+        ui::host_do(&hub, HostDo::Tweak(ServerDo::Ask(Action::Tune(vec![Tune::RexLimits]))));
+        let mut legacy = serde_json::to_value(ui::host_page(&hub).unwrap()).unwrap();
+        legacy.as_object_mut().unwrap().remove("tweak_confirmation");
+        let mut old_page: HostPage = serde_json::from_value(legacy).unwrap();
+        let old_button = serde_json::json!({"tweak":"go"});
+        assert_eq!(serde_json::to_value(old_page.tweak_answer()).unwrap(), old_button);
+        assert!(old_page.visible_tweaks().is_some());
+        old_page.stands.conn = crate::hub::HostConnState::Disconnected;
+        assert!(old_page.visible_tweaks().is_none());
+        ui::host_do(&hub, serde_json::from_value(old_button).unwrap());
+        assert_eq!(ui::host_page(&hub).unwrap().tweaks.unwrap().stage, Stage::Shown);
+    }
 
     /// The Server window and the Host window's Tweaks tab each have a
     /// record of a host of their own: what is asked of one isn't asked

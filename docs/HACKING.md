@@ -4914,9 +4914,12 @@ a shortcut would be; choosing one rewrites the query's text
 always agree. A filter with two names is one facet:
 `Facet::new("by", …).also("who")` is typed as either, its menu has
 checked what either says (a value typed twice is one choice), and a
-choice there is written as `by:` in place of both. Facets are built from
-the data (values and counts) and kept until it changes, not made every
-frame.
+choice there is written as `by:` in place of both.
+`Facet::selection(&query)` matches the typed choices against the menu
+in one pass. `checked` marks each spelling the query matches. `labels`
+keeps the typed order, and `toggled` preserves unlisted choices when
+another choice changes. The kit reuses the values and counts until
+the data changes.
 
 In the kit: `search_field(cx, hint)` makes a `Child<SearchField>`
 (colored filters through `TextField::set_colors`, suggestions drawn
@@ -52765,7 +52768,15 @@ so the app says how things stand and Preferences draws it:
   passed on as it is (`{"do":{"id":4,"what":{"host":"check"}}}`: a
   `HostDo`; `{"server":{"do":"again"}}`: a `ServerAsk`) and done by
   `ui::host_do` and `ui::server_ask`, which the app's windows' buttons
-  called. The app lets go of a host's page, and of root's connection,
+  called. A Tweaks question can also carry `tweak_confirmation`.
+  Preferences keeps that number with the button it drew and replies
+  with `{"host":{"confirm_tweak":N}}`. Rex ignores an answer for a
+  different question. Keep `{"host":{"tweak":"go"}}` for pages from
+  older releases without the number. A disconnect invalidates the
+  inspection even if a new connection uses the same host name.
+  An ongoing change may finish over its own SSH connection.
+
+  The app lets go of a host's page, and of root's connection,
   when the last connection that showed it stops (`manage::let_go`: a
   pane closed, another section chosen, the socket gone). An app of
   protocol 1 doesn't know the two pages' names and would drop a `show`
@@ -54568,12 +54579,13 @@ first, and from its screen where it says nothing:
   a message was typed into the box. The daemon types nothing into a chooser at Pi's
   foot: a marked numbered row among its last 8 rows with words and no
   Pi prompt row under it (`harness::pi_chooser_at_foot`, checked in
-  `daemon_may_type`), and Pi's state there is working, not idle. A known
-  risk, not run with a real Pi: these prompt shapes come from the
-  tree, not from a capture of a real Pi's screen. If a real Pi draws a
-  dialog above a prompt row that is still shown, the daemon reads Pi
-  as idle and types the next message into that dialog, and the
-  message's Return picks the dialog's marked choice. A choice the reader can't name
+  `daemon_may_type`). The numbered examples use a stand-in. Pi
+  1.10.0 draws its own empty editor between horizontal rules above
+  the folder and context count. Its project trust menu uses an arrow
+  and starts on Trust. Return would accept that choice. Armada holds
+  messages and leaves the menu for a person to answer in Pi's
+  terminal. A quote above the editor leaves the prompt usable.
+  A choice the reader can't name
   (`ChoiceKind::Other`) is pressed only with `--allow-mode-change`.
 - **Auto Approve's countdown** (ARMADA-HOST-4 B3; `auto_answer.rs`).
   Each box Auto Approve may answer is answered after the agent's own
@@ -55011,8 +55023,11 @@ first, and from its screen where it says nothing:
   JSONL file in the configured session folder or a working folder's
   subdirectory. It checks the session ID and working folder in the
   open file's header. It can count and deliver a reply even if the
-  turn finishes between two looks at the screen. The tests use a
-  stand-in Pi.
+  turn finishes between two looks at the screen. The regression
+  tests use a stand-in. In a disposable Fedora guest, Pi 1.10.0
+  used the same ID before and after a restart. A loopback Responses
+  server saw Armada's rules with the first message of each run.
+  `oa wait` delivered both replies from the transcript.
 - **Nothing read of a harness is changed by the reading.** Antigravity's
   databases are read from copies, with their `-wal`, in the daemon's
   own `reads` folder (read where they were, a database got a `-wal` and
@@ -60407,19 +60422,20 @@ in it is a fixture, a demo or a painted stand-in):
   started in another session (or, before ARMADA-HOST-15, an agent's
   sandbox's PID namespace) is seen by the lock its QEMU holds on its disk: `list` says
   "running in another session", and `down` leaves it to that session.
-  `OLO_ARMADA_RELEASED_DAEMON` names a release's static daemon (any:
-  run it against each a host can be on), for the test of a host updated
-  from it, which reads on the host what that release left (its runs'
-  mark, the keys link) and checks what this build does with that; it
-  says on standard error which it ran against (the file's SHA-256: every
-  release says its version is 0.1.0). The host is first set up as that
-  release's own Set Up left it: this build's steps, carrying the
-  release's daemon (each release to v2026.12.08 wrote this build's unit,
-  word for word), less `temp-clean`, which no release had (no release's
-  `oa` has `temp`), and with the releases' `install-sandbox` done as
-  they did it (bubblewrap, without which a release's daemon starts no
-  agent); it says both, and each plan's steps, on standard error. Then
-  this build's Set Up runs whole on it. The confined container's test
+  Set `OLO_ARMADA_RELEASED_DAEMON` to a release's static daemon
+  for the guest upgrade test. The test checks the running daemon's
+  SHA-256 before and after the update. Several releases report
+  version 0.1.0. The installed `oa --help` identifies the commands
+  available to that release. Set Up installs bubblewrap for older
+  releases and configures temporary file cleanup where `oa temp clean`
+  is available. A release with `oa project create` gets an explicit
+  project. Closing its terminal must leave the project intact. An
+  older release creates a separate tree for terminals. Its last
+  terminal takes the tree with it when it closes.
+  The run format in the host database determines whether the new
+  daemon can keep an existing shell. Both upgrade tests wait for
+  output from the attached terminal and check the reply with
+  `oa read`. The confined container's test
   makes its container on this computer, a machine named or not: where
   podman can make none there (an agent's session, whose account has no
   ids to map), it says `not tried:` with podman's words. Two people at one terminal

@@ -15045,6 +15045,9 @@ Passwords से संपर्क नहीं हो सका ({})। क्
 Passwords couldn’t give its logins: {}
 Passwords लॉगिन जानकारी नहीं दे सका: {}
 
+Passwords didn’t allow this request.
+Passwords ने इस अनुरोध की अनुमति नहीं दी।
+
 Passwords didn’t keep it.
 Passwords ने इसे नहीं रखा।
 
@@ -31359,6 +31362,12 @@ Whole hour {} PM
 The pin “{}” was changed {} times, last by {}
 पिन “{}” को {} बार बदला गया। आखिरी बदलाव {} ने किया
 
+{} resolved “{}”
+{} ने “{}” हल किया
+
+{} reopened “{}”
+{} ने “{}” फिर से खोला
+
 {} removed the pin “{}”
 {} ने पिन “{}” हटाया
 
@@ -35275,6 +35284,12 @@ Installed Files
 
 Reload in Running Agents
 चल रहे एजेंट में फिर लोड करें
+
+Armada couldn’t read the tool list. Check the server URL and sign-in settings.
+Armada टूल की सूची नहीं पढ़ सका। सर्वर का URL और लॉगिन सेटिंग जाँचें।
+
+Armada couldn’t read the tool list. Check the command and arguments on the host.
+Armada टूल की सूची नहीं पढ़ सका। होस्ट पर कमांड और उसके आर्ग्युमेंट जाँचें।
 
 Armada will ask for the tool list without running any tools.
 Armada कोई टूल चलाए बिना उनकी सूची माँगेगा।
@@ -44583,14 +44598,14 @@ Put Back…
 Reading {}’s settings…
 {} की सेटिंग पढ़ी जा रही हैं…
 
-Rex sets this as {}:
-Rex, {} के रूप में यह मान सेट करेगा:
+Olo Rex Client sets this as {}:
+Olo Rex Client, {} के रूप में यह मान सेट करेगा:
 
 Olo Rex Client sets these {} settings as {}:
 Olo Rex Client, {1} के रूप में ये {0} सेटिंग बदलेगा:
 
-Rex sets this back as {}:
-Rex, {} के रूप में यह मान बहाल करेगा:
+Olo Rex Client sets this back as {}:
+Olo Rex Client, {} के रूप में यह मान बहाल करेगा:
 
 Olo Rex Client sets these {} settings back as {}:
 Olo Rex Client, {1} के रूप में ये {0} सेटिंग बहाल करेगा:

@@ -19688,19 +19688,11 @@ spaces when another filter changes. Four tests, each failing on main
   durable before moving its file. Decide whether Tracker should
   support dragging an archive member directly to Rex.
 - **P3 · Docs, dev tooling, and Clippy/rustfmt cleanup (`docs/HACKING.md`, `docs/TODO.md:37578-37609`, `apps/armadad/src/quic_server.rs`, `tools/dev/`, workspace warnings):** Document `went[].not_placed` in `docs/HACKING.md`, fix stale `quic_server.rs:13-14` module doc, and update stale lock-screen share-blackout note in `docs/TODO.md`; fix `tools/dev/gpu-holds` `bpftrace` UTF-8 handling, `tools/dev/armada-live` strict `read_text()` on `user-dirs.dirs`, `tools/dev/armada-lint` `Agent Cut Off` seed timeout, `tools/dev/test-changed` missing sibling live tests, and `tools/dev/ui-lint` missing Helm entry / real host journal read; clean up pre-existing Clippy warnings in `crates/rex-link/src/quic.rs:399`, `apps/passwords/src/{cli_write,main,store,vault}.rs`, `crates/armada-core/src/{account_mode,engine}.rs`, `apps/chrome/src/{codes.rs:74,main.rs:385}`, `crates/interface/build.rs:6`, `apps/notifications/src/main.rs:3015`, duplicate `#[ignore]` in `crates/rex-link/tests/screens.rs:839-841`, and `rustfmt` drift in `apps/armadad/src/quic_server.rs` and `apps/armadad/tests/quic_bridge.rs`.
-- **Armada conversation choices (P3).** Consider showing the first
-  typed words for each Handover choice in Change Harness or Model.
-  Check Claude Code’s three choices for “Resume from summary”,
-  long relative `CODEX_HOME` paths in `check_codex_keys` and the
-  settings lookup with an empty `manifest.cwd` and a home path
-  outside UTF-8. Check `oa session use` with a missing
-  `conversation_cli` and an ID shared by different programs.
-- **Armada branches and large lists (P3).** The two-second
-  `BRANCH_WITHIN` in `follow.rs` missed one pair of 36 under load
-  near 165. Its hooks arrived 2.53 seconds apart. Reproduce this
-  with controlled timestamps in `conversation_follows.rs`.
-  Check repeated scans for sidebar tags and the cost of marking
-  an Activity prefix unseen with `ActivityMark` and `seen=false`.
+- **Claude Code resume question (P3).** Check the three choices in
+  “Resume from summary” after a restart. Verify which choice, if
+  any, can safely resume the conversation without asking the user.
+- **Handover preview request.** Consider showing the first typed
+  words of each conversation in Change Harness or Model.
 - **Desktop, Remote Desktop and session follow-ups (P3).**
   - Decide whether DeskCalc should accept Cmd+Q. Add the missing
     wording for Doctor’s polkit prompt.
@@ -19712,11 +19704,11 @@ spaces when another filter changes. Four tests, each failing on main
   an idle host. Consider a balloon device with free page reporting
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
-- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (b) Localize German Doctor findings, fix multi-language Preferences layout lint items (`fr`/`ja`/`nl`/`ru`). (c) Check `backup::collect` for missed files when an application saves by atomic replacement. (d) Browser `#221`/`#241`: review the remaining `打開` and `開啟` entries in `data/words/zh-Hant.txt`, avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops, move `sigaction(SIGCHLD, SIG_DFL)` to start of `Adapter.cpp::drive()`, and close `sockets[0]` before `waitpid` on `PresentationGpu.inc` error path; (e) PR `#237`/`#238`: unify `signalfd` stop-handoff across `remote-desktop` upgrades; (f) Armada/Pins/Activity/Host Files/Tracker/Watch: avoid double thread push on instant hook delivery, fix `forget_agent` leaving waiting comment receipts, handle long >64-char handles in `deliver.rs` and atomic daemon allocation for `term-N`, fix `presence_queue.rs` idle-reselect latency sample and tie alignment, ignore `UNREAD` on already-archived pending rows via CLI, fix clock-rollback+downgrade/retention edge cases in Activity `db.rs` and linear `seqs` scans, share `HashSet` in automatic Look/flush, and localize operating system errors in `home_trash::not_removed`.
+- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (b) Localize German Doctor findings, fix multi-language Preferences layout lint items (`fr`/`ja`/`nl`/`ru`). (d) Browser `#221`/`#241`: review the remaining `打開` and `開啟` entries in `data/words/zh-Hant.txt`, and avoid opening `/dev/nvidia0` during Vulkan GPU enumeration on Intel desktops. (e) PR `#237`/`#238`: unify `signalfd` stop-handoff across `remote-desktop` upgrades; (f) Armada/Pins/Activity/Host Files/Tracker/Watch: avoid double thread push on instant hook delivery, fix `forget_agent` leaving waiting comment receipts, handle long >64-char handles in `deliver.rs` and atomic daemon allocation for `term-N`, fix `presence_queue.rs` idle-reselect latency sample and tie alignment, ignore `UNREAD` on already-archived pending rows via CLI, fix clock-rollback+downgrade/retention edge cases in Activity `db.rs` and linear `seqs` scans, share `HashSet` in automatic Look/flush, and localize operating system errors in `home_trash::not_removed`.
 - **Jato release checks (P3).** Check the reports of a truncated
   14 MB failure and stale `.rmeta` timestamps when switching
   `JATO_DISABLE=1` on and off.
-- **P3 · Release QA polish across Armada, Agent Screens, Deskbar, Passwords, Preferences, Viewer, and catalogs (`apps/{armada,screen,deskbar,notifications,passwords,preferences,viewer,browser,supervisor,activity,styled-edit,tracker}`, `crates/{kit,kit-base,armada-core,armada-proto}`, `data/words`):** (a) Give Tracker a clear error for unpromised `armada://` paths instead of `"Rex isn't running"`; (b) format Manage Hosts' accessible row name in `apps/armada/src/transport.rs:2496` without internal `HOST_KEY_MARK` tab markers; (c) add `Shift+Command+N` for New Folder and Escape-to-Cancel to Armada's host folder picker (`remote_folder_dialog.rs:430`) and New Project dialog; (d) fix `olo-screen review` 4 pt DisclosureTriangle crowding on Agent Pins with bands, 2 px sidebar ComboBox / right-pane header `near-level` (Activity/Pins/Vault), and 5 px German File Manager footer alignment; (e) translate remaining English labels in German (Vault `"Password"`/`"Notes"`, Activity `"resolved"`) and refresh live-switched languages in Activity rows/search hints, sidebar Filter and StyledEdit status bar; (h) move `sweep_orphan_records`'s doc comment down from `sweep_stage_entries` (`apps/tracker/src/ops.rs:2947,2962`; duplicate `"{n} new"` catalog key disambiguated in `5058b0249`); (i) UX polish: 17 MiB single-line text file brief black resize flash in Viewer, Agent Pins plain-text click focusing first link / local-file link reading `"Broken Link"`, unsure-agent Start truncated status line and ellipsis in `"Change Harness or Model..."` title, Vault push `"Updated"` timestamp refresh / raw `` `op` failed `` output after Deny / Escape closing `Add MCP Server` and `Add to the Vault` / MCP `Test Connection` failure reason.
+- **P3 · Release QA polish across Armada, Agent Screens, Deskbar, Passwords, Preferences, Viewer, and catalogs (`apps/{armada,screen,deskbar,notifications,passwords,preferences,viewer,browser,supervisor,activity,styled-edit,tracker}`, `crates/{kit,kit-base,armada-core,armada-proto}`, `data/words`):** (a) Give Tracker a clear error for unpromised `armada://` paths instead of `"Rex isn't running"`; (c) consider `Shift+Command+N` for New Folder in Armada's host folder picker; (e) refresh the StyledEdit status bar when the language changes.
 - **P3 · Pre-release P1 review follow-ups across Backup, Passwords, Armada core, and Agent Pins (`apps/preferences/src/backup.rs`, `apps/passwords/src/{view.rs,edit.rs}`, `apps/armada/src/{vault_details.rs,activity_tab.rs,message_row.rs,navigation.rs,pin_attach.rs,pins.rs,pins/comments.rs,pins/blocks.rs,pins/folds.rs,pins/forms.rs,pins/press.rs}`, `crates/armada-core/src/{follow.rs,account_pool.rs,account_holds.rs,home_changes_tests.rs,managed_tests.rs,engine.rs}`, `crates/armada-proto/src/pin_view/controls.rs`, `crates/app_server/src/keyboard_layout_tests.rs`, `crates/kit/src/{file_panel.rs,widgets/text_field.rs}`):** (b) Passwords: reuse `style::label_secret_fit` in `vault_details.rs:409` (SSH key Show/Hide, scrollbar overlap, and public-key wrap landed in `2c82560d5`, `db9f2ccd0`); (c) Armada core & tests: validate derived-only Claude files against actual managed scope when Account Pool is offline/held (`follow.rs:1487`), fix 2 s `/clear` parent-rechoose slack (`follow.rs:93,375`), restore `manifest.conversation_id` in `harness_change_tests.rs:5143`, restore writable permissions in `home_changes_tests.rs` teardown so read-only test dirs clean up, add a test at `engine.rs:15688` invalidating all three `list_checked` attempts and asserting `None` after 3 calls with saved rows intact, and investigate `a_refused_update_returns_the_same_writer_to_the_running_daemon` under heavy load (shared inotify overflow).
 - **Window server, Kit and sign-in follow-ups (P3).**
   - Support `xdg_toplevel.show_window_menu` for apps that draw their
@@ -20097,10 +20089,6 @@ spaces when another filter changes. Four tests, each failing on main
 
 
 - P3 (enhancement, `crates/kit-base/src/files.rs`): Tracker and the file panel label `.md` files as “Text”; now that Markdown is StyledEdit’s default document, consider a dedicated “Markdown Document” Kind name (checked against Tracker’s Kind column width).
-- **Line numbers in text previews (P3, FINDING 077).** In Viewer
-  or Quick Look, press Right on a line wider than the window. The
-  line numbers and their background scroll with the text. Decide
-  whether they should stay at the left edge.
 - **Clock format on a new profile (P3).** File panels follow the
   24-hour clock setting. Decide whether a new German profile should
   start with that setting on. It currently starts with a 12-hour clock.
@@ -20110,9 +20098,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **Stage 2 design note (not a bug) · `FolderMenu` `"Choose a Folder…"` as `MenuField::actions`:** design review recommends moving `"Choose a Folder…"` into `MenuField::actions` (after a separator line under choices) when Screenshot adopts `FolderMenu` in Stage 2 so both menus match (put on Decisions for Ben at Stage 2 since it adds a separator line to the menu Ben approved).
 - **P3 (feature) · Quick Look & Viewer omit all pictures from office documents (`.docx`, `.odt`, `.rtf`) without indication:** `crates/preview/src/doc.rs:544` skips picture paragraphs and inline pictures without showing them or noting figures are omitted.
 - **P3 · `crates/preview/src/kit/mod.rs:19,2743` pre-existing rustfmt formatting drift (introduced in `3a4182b52`):** Clean up the 2 formatting hunks separately.
-- **Armada upgrade tests in a guest (P3).** The two ignored VM
-  tests in `host_setup.rs` still sample the old shell's output every
-  250 ms. Check how to observe each reply across an upgrade.
 - **P3 (pre-existing, review) · Pre-existing rustfmt drift in `crates/kit/src/lint.rs:431` (`click_tab` closure):** Clean up formatting separately.
 - **P3 (pre-existing, review) · 53 pre-existing clippy warnings in `crates/kit` lib tests and Armada `tsession review` near-level findings:** Clean up old kit test clippy warnings and audit Armada near-level findings (`"With open requests"` / `"Projects (3)"`, `"Cedar Market"` / `"lead"` at 1.25×/1.75×, `"Manage Hosts…"` / `"Billing on This Computer"`, tile head `"Starting"` / `"Open"`, `"Agent (1)"` / `"lead"` in folded window).
 - **P3 (feature follow-up, design review) · Tracker confirmation before one request opens many folder windows:** Rather than capping at 256 in `RaiseGroup`, ask before a single reveal/open request opens more than a reasonable threshold of folder windows.
@@ -20223,13 +20208,7 @@ spaces when another filter changes. Four tests, each failing on main
   starts, in words the lead designs, in all 13 catalogs. It stays
   worth doing with ARM64 published: an older release and any other
   processor still have no archive.
-- **Found in the reviews of 2026-12-17, outside their items (P2 to P3).**
-  Each still needs its cause checked on `main`.
-  - app_server places a submenu from each parent's committed
-    position, else the one it sent, else the one it is about to
-    send. A parent that was sent one position and then given another
-    before it drew is read at the one sent. The kit never does this
-    (P3).
+- **Menu placement and terminology from the reviews of 2026-12-17 (P3).**
   - Check which Japanese word to use for a document. The catalogs
     use ドキュメント, 書類 and 文書.
   - Whether Japanese wants a space between a figure and its counter
@@ -21778,14 +21757,10 @@ spaces when another filter changes. Four tests, each failing on main
   - [ ] Verify short turns on programs that have neither a usable
     turn record nor a hook. Codex's recorded first and later turns
     now reach `oa wait` even when the screen misses all of the turn.
-  - [ ] **Test Armada with a real Pi.** Run Pi from a private
-    installation with its own `PI_CODING_AGENT_DIR` and the mock
-    OpenAI server. Check that Pi gets the agent's rules with the
-    first message. Verify `--session-id` on a fresh start and a
-    resume, where Pi saves its transcript and how the terminal
-    shows its prompt and permission questions. Add these cases
-    to `armada-live`. Until then, avoid describing Pi as tested
-    in the README or the app.
+  - [ ] **Pi coverage in `armada-live`.** Add the private
+    startup, resume, first message and project trust checks.
+    Verify other permission questions on a real Pi. Until
+    then, avoid describing Pi as tested in the README or app.
   - [ ] **An alert stays where it opened when its window moves under
     it** (builder-2, picturing ARMADA-HOST-4 B's Unlock alert): it
     opens centred over its parent, and isn't set over it again when
@@ -22469,9 +22444,7 @@ spaces when another filter changes. Four tests, each failing on main
     `stop-menus.patch`. Review `agent-kept.patch`, `auto-keys.patch`
     and `agent-unlock.patch` against the current controls.
   - Review `host-actions.patch`, `host-link.patch`, `host-passwords.patch`
-    and `host-tweaks.patch` (5). For 3, check a host that disconnects
-    while Tweaks is showing settings read earlier over SSH. The
-    disconnected demo host had no covered control on Rex or Tweaks.
+    and `host-tweaks.patch` (5).
   - Check `account-data.patch`, `account-copy.patch`, `tracker.patch`,
     `chrome-window.patch` and `screens-process.patch`. Check which
     process changes are still needed. The layout check for Agent
@@ -22713,11 +22686,6 @@ spaces when another filter changes. Four tests, each failing on main
   The review file is missing. Recover the descriptions before
   marking them resolved. Check the remaining table and menu issues
   below separately from the proposed design changes.
-  - Check the Apply confirmation for the Rex limits file. Put Back
-    shows its path. Apply shows the changed settings without the path.
-    A single change says "Rex sets this" and multiple changes name
-    Olo Rex Client. Use the same name for the program that writes
-    the file and reserve Rex for the server.
   - Check the first and last visible rows of a batch confirmation
     after scrolling. The old review reported a row cut in half.
   - Compare the amber dot in light mode and the Server window link in
@@ -32636,6 +32604,110 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Browser worker shutdown.**~~ Ladybird can wait for Hub even if the
+  program that started Browser ignored child exits. If a thread cannot
+  start to reap the GPU lookup, the worker closes the lookup’s socket
+  before it waits. That lets the child exit even if the system refuses
+  the signal. The rebuilt Browser passed all
+  26 simulated GPU checks and used software when no card
+  matched (`4ea776f5f`).
+- ~~**Backup during a save.**~~ Replacing a file while Backup listed
+  its folder could leave that name out of the archive. Backup checks
+  the same folder once more. If it keeps changing, the export reports
+  the folder in the list of items it may have missed (`5e49c9222`).
+- ~~**Line numbers and Find in Viewer and Quick Look.**~~ Line numbers
+  stay on the left as the text scrolls sideways. Find keeps the start
+  of a match clear of the numbers. In text, formatted documents and
+  PDFs, Find selects the original letters even when their lowercase
+  forms take up more or fewer bytes.
+  An index or search result from a previous preview can no longer
+  replace the current one. Across 42 comparisons the line numbers
+  stayed in place (`52f161ff0`).
+- ~~**Remote Desktop at sign-in and on Lock (#326).**~~ Greeter
+  and Lock both stay open if the last local display goes away
+  before the remote display appears. The test desktop kept the
+  same Lock process through ten changes. Greeter took the typed
+  answer on the new display. The Greeter fix and its test came
+  from #327 (`f0b5645f9`). Lock and the checks for window counts
+  followed in `cfa49b0d5`.
+
+- ~~**Armada conversation choices.**~~ When a Codex picker opens,
+  Armada checks the same settings as the running agent. A long
+  relative `CODEX_HOME` works, and the project keymap still counts
+  when the agent's home can't be saved as UTF-8. A bare session ID
+  shared by two programs remains ambiguous. Choosing the row for
+  the agent's own program keeps the other program's record.
+- ~~**Armada branches and filters.**~~ The branch test runs adjacent
+  hooks without a round trip through the test driver. Armada follows
+  a verified pair at two seconds and asks the person at 2.53 seconds.
+  An Activity mark already reads each requested pin run once. The
+  Filter menu checks every matching tag in one pass and keeps the
+  original names, counts and order. Manage Hosts gives screen readers
+  the same trust question shown for the selected host. Escape closes
+  New Project and the folder picker.
+- ~~**Armada pages and languages.**~~ The project picker lines up with
+  Agent Pins, Activity search and the Vault heading. Activity rows,
+  search hints and the sidebar filter follow a language change without
+  losing the query. The German text includes actions on resolved and
+  reopened pins. Vault translates the standard labels for Password
+  and Notes and keeps custom names as written.
+- ~~**Armada dialogs and updates.**~~ Escape cancels Add MCP Server and
+  Add to the Vault. Test Connection points to the settings to check for
+  that type of server. The Vault updates its time when a change arrives
+  for the current project. Import explains a Passwords refusal and
+  keeps the list of items that couldn't be imported.
+- ~~**Agent Pins, files and Start.**~~ Each band leaves room for its
+  first pin. Clicking the text around a link leaves keyboard focus
+  where it was. Clicking the link opens it. Tab and Return still work,
+  and file addresses stay plain text. File Manager distinguishes a
+  working link from one with a missing target. The folder count lines
+  up with the sidebar filter when they appear beside each other.
+  When the host needs a conversation choice before Start, Armada
+  opens the choices and shows a short message.
+- ~~**Submenu position while a menu moves.**~~ A submenu that names
+  the parent’s new position stays on screen even before the parent
+  draws there. If the new position is missing or obsolete, Olo uses
+  the position the parent last displayed.
+- ~~**Rex settings after a disconnect.**~~ Tweaks lets an existing
+  change finish and reports its failure only for the same host.
+  Reconnecting invalidates the previous inspection. Preferences
+  sends the number of the question it showed, so a delayed Apply
+  cannot answer another question. Older clients and servers keep
+  their existing button format (`1c63fd817`).
+- ~~**Rex limits in Host settings.**~~ Apply, Apply Suggested and
+  Put Back show the Rex limits file for the selected account or
+  shared server. The confirmation names Olo Rex Client for one
+  change as well as for several. The connection status and the
+  confirmation heading now line up (`1c63fd817`).
+- ~~**Shell replies during an Armada daemon update.**~~ The two
+  guest checks wait for output from the attached terminal before
+  reading its reply. A Fedora guest ran the native update and
+  direct updates from the published v2026.12.23 daemon and builds
+  of the v2026.12.05.5 and v2026.12.08.2 source tags. The update
+  kept marked shells running and ended the old unmarked run.
+  Every agent could start a new shell and run a command. Closing
+  the last terminal removed the old temporary tree and preserved
+  the named project on the newer release.
+- ~~**Pi sessions in a private guest.**~~ Pi 1.10.0 received
+  Armada's rules with the first message of each run. It resumed
+  with the same session ID, transcript and working folder. The
+  loopback server received both messages and `oa wait` reported
+  both replies from the record. Pi's project trust menu starts
+  on Trust. Armada now keeps messages until a person leaves
+  the menu and the editor returns.
+- ~~**Resizing a very long line in Viewer.**~~ The text loader
+  indexes wide fixed-width lines and the view shapes the visible
+  columns. Find and selection reach the last word. In 128 resize
+  pictures, a 17 MiB file left no black strip. The agent tree still
+  offered all 4 MiB of text in the preview (`507d23b10`).
+- ~~**Trash records.**~~ Tracker documents orphan recovery beside
+  the sweep that preserves records after a failed lookup
+  (`9376dbe1c`).
+- ~~**A late Agent Screen start.**~~ A reply has to name the screen
+  that started, on the same connection. Requests to pinned agents
+  use a single deadline for sending and reading. Rex rejects an
+  oversized reply without repeating the request (`ef614a9a0`).
 
 - ~~**Activity Monitor sections and clock.**~~ In French, Japanese and
   Russian, all 14 sections fit the sidebar. A narrow window offers

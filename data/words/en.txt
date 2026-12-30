@@ -4981,6 +4981,7 @@ Passwords answered {}
 Passwords can’t be reached ({}).
 Passwords can’t be reached ({}). Is it running?
 Passwords couldn’t give its logins: {}
+Passwords didn’t allow this request.
 Passwords didn’t keep it.
 Passwords didn’t keep the key.
 Passwords for Every Screen…
@@ -10339,6 +10340,8 @@ Snoozed until {}
 Whole hour {} AM
 Whole hour {} PM
 The pin “{}” was changed {} times, last by {}
+{} resolved “{}”
+{} reopened “{}”
 {} removed the pin “{}”
 {} gave the pin “{}” to {} and removed the command set by {}
 {} removed the source of the pin “{}”
@@ -11637,6 +11640,8 @@ Update Skill
 Revision
 Installed Files
 Reload in Running Agents
+Armada couldn’t read the tool list. Check the server URL and sign-in settings.
+Armada couldn’t read the tool list. Check the command and arguments on the host.
 Armada will ask for the tool list without running any tools.
 Changes apply when agents next start.
 Choose a shared Vault field.
@@ -14721,9 +14726,9 @@ To restart:
 What went wrong:
 Put Back…
 Reading {}’s settings…
-Rex sets this as {}:
+Olo Rex Client sets this as {}:
 Olo Rex Client sets these {} settings as {}:
-Rex sets this back as {}:
+Olo Rex Client sets this back as {}:
 Olo Rex Client sets these {} settings back as {}:
 Olo Rex Client sets these back as {}:
 Olo Rex Client removes this as {}:

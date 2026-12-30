@@ -1295,7 +1295,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     pub(crate) fn unconstrain_popup(&self, popup: &PopupSurface) {
-        let Some(PopupParent { root, offset: popup_offset, previous }) = popup_parent_origin(popup) else {
+        let positioner = popup.with_pending_state(|state| state.positioner);
+        let Some(PopupParent { root, offset: popup_offset, previous }) = popup_parent_origin(popup, positioner.parent_configure) else {
             return;
         };
         let place = |target: Rectangle<i32, Logical>| {
@@ -1357,7 +1358,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // crossed from one display onto the next (Chrome's menu, from a
         // window across two, by 52 points; Codex, 2026-11-19).
         let parent = window_geo.loc + window.content_offset() + popup_offset;
-        let anchor = popup.with_pending_state(|state| state.positioner.anchor_rect);
+        let anchor = positioner.anchor_rect;
         let at = (parent + anchor.loc + anchor.size.downscale(2).to_point()).to_f64();
         let output = self.space.output_under(at).next().cloned().or_else(|| self.window_output(&window));
         let Some(mut target) = output.and_then(|o| self.space.output_geometry(&o)) else {
@@ -1400,7 +1401,7 @@ struct PopupParent {
 /// A shortcut can open a whole menu chain before any menu draws. Smithay
 /// records the committed position only once a popup has a buffer. Until
 /// then use the position we sent it, or the one we're about to send.
-fn popup_parent_origin(popup: &PopupSurface) -> Option<PopupParent> {
+fn popup_parent_origin(popup: &PopupSurface, mut parent_configure: Option<Serial>) -> Option<PopupParent> {
     let mut parent = popup.get_parent_surface()?;
     let mut offset = Point::<i32, Logical>::default();
     let mut previous = None;
@@ -1411,7 +1412,13 @@ fn popup_parent_origin(popup: &PopupSurface) -> Option<PopupParent> {
         }
         let (next, geometry) = with_states(&parent, |states| {
             let role = states.data_map.get::<XdgPopupSurfaceData>()?.lock().ok()?;
-            let geometry = if let Some(committed) = states.cached_state.get::<PopupCachedState>().current().last_acked {
+            // A child can follow a move before its parent draws there.
+            // The serial refers only to the immediate parent. Without a
+            // match, keep the position the client has committed.
+            let named = parent_configure.take().and_then(|serial| role.last_acked.iter().chain(role.pending_configures().iter().rev()).find(|c| c.serial == serial));
+            let geometry = if let Some(configure) = named {
+                configure.state.geometry
+            } else if let Some(committed) = states.cached_state.get::<PopupCachedState>().current().last_acked {
                 committed.state.geometry
             } else if role.initial_configure_sent {
                 role.current_server_state().geometry

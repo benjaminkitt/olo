@@ -7248,6 +7248,11 @@ mod tests {
         assert!(y("Group", "Plan") < y("DisclosureTriangle", "This Week"), "a pin in no band below the first band");
         assert!(y("DisclosureTriangle", "This Week") < y("Group", "Standup") && y("Group", "Standup") < y("DisclosureTriangle", "Reports"), "Standup outside its band");
         assert!(y("DisclosureTriangle", "Reports") < y("Group", "Burn-down") && y("Group", "Burn-down") < y("DisclosureTriangle", "Resolved"), "Resolved not last");
+        for (band, first) in [("This Week", "Standup"), ("Reports", "Burn-down")] {
+            let heading = named(&nodes, "DisclosureTriangle", band)[0];
+            let gap = y("Group", first) - (heading.y + heading.height);
+            assert!(gap >= m::TIGHT, "only {gap} points between {band} and its first pin, {first}");
+        }
         assert_eq!(named(&nodes, "DisclosureTriangle", "Resolved")[0].checked, Some(false), "Resolved starts open");
         assert!(!says(&nodes, "Done long ago"), "a resolved pin drawn open");
         assert!(!named(&nodes, "Button", "2 comments, 1 new").is_empty(), "the thread said at Plan's foot");

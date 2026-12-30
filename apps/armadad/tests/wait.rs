@@ -178,6 +178,28 @@ fn said(waited: &Waited) -> Vec<(String, String)> {
 }
 
 #[test]
+fn oa_only_offers_answer_for_an_ordinary_question() {
+    let daemon = Daemon::start();
+    std::fs::write(daemon.dir.join("bin/claude"), "#!/bin/sh\ncat \"$PWD/question\"\nexec cat >/dev/null\n").unwrap();
+    let menu = "● Done.\n\n❯ /model\n\n────────────────────────────────────────\n  Select model\n\n  ❯ 1. Default (recommended)\n    2. Haiku 5.5\n\n  Enter to confirm · Esc to cancel\n";
+    let warning = "WARNING: Claude Code running in Bypass Permissions mode\n\n  ❯ No, exit\n    Yes, I accept\n\n  Enter to confirm · Esc to cancel\n";
+    for (handle, screen, personal) in [("a", menu, false), ("b", warning, true)] {
+        let folder = daemon.dir.join(handle);
+        std::fs::write(folder.join("question"), screen).unwrap();
+        let manifest = AgentManifest::minimal("t", handle, CliKind::Claude, folder.to_str().unwrap());
+        assert!(daemon.ask(Request::AgentUpsert { manifest, start_now: true }).unwrap().ok);
+        let (code, waited) = daemon.wait(&[handle, "--for", "asking", "--timeout", "30"]);
+        assert_eq!(code, 0, "{waited:?}");
+        let question = waited.happenings[0].question.as_ref().expect("a question in oa wait --json");
+        assert_eq!(question.dialog.is_some(), personal);
+        let last = daemon.oa(&["last", "t", handle]).output().unwrap();
+        let text = String::from_utf8(last.stdout).unwrap();
+        assert!(last.status.success() && text.contains(&question.prompt), "{text}");
+        assert_eq!(text.contains(&format!("oa answer t {handle} {}", question.question_id)), !personal, "{text}");
+    }
+}
+
+#[test]
 fn oa_wait_gives_each_turns_end_once_with_its_words_whole() {
     let mut daemon = Daemon::start();
     for handle in ["a", "b"] {

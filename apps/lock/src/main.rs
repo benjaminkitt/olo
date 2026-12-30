@@ -1159,6 +1159,9 @@ fn main() {
     // A session or install from before the rename (Tabula) carries on.
     olo_xdg::legacy::adopt();
     olo_kit::run(APP_ID, |app: &mut AppCx| {
+        // Remote Desktop can briefly leave Lock without a display.
+        // Keep the same prompt until unlock or the session lock ends.
+        olo_kit::stay_resident();
         let user = auth::current_user().unwrap_or_else(|| "user".into());
         let name = auth::full_name(&user).unwrap_or_else(|| user.clone());
         let desktop = olo_kit::settings::current().unwrap_or_default().workspace_color(0);

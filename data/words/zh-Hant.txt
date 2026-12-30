@@ -14950,6 +14950,9 @@ Passwords can’t be reached ({}). Is it running?
 Passwords couldn’t give its logins: {}
 Passwords 無法提供登入資料：{}
 
+Passwords didn’t allow this request.
+Passwords 未允許這項要求。
+
 Passwords didn’t keep it.
 Passwords 未儲存此項。
 
@@ -31024,6 +31027,12 @@ Whole hour {} PM
 The pin “{}” was changed {} times, last by {}
 釘選項目「{}」已變更 {} 次，最後由 {} 變更
 
+{} resolved “{}”
+{} 解決了「{}」
+
+{} reopened “{}”
+{} 重新打開了「{}」
+
 {} removed the pin “{}”
 {} 移除了釘選項目「{}」
 
@@ -34917,6 +34926,12 @@ Installed Files
 
 Reload in Running Agents
 在執行中的代理程式中重新載入
+
+Armada couldn’t read the tool list. Check the server URL and sign-in settings.
+Armada 無法讀取工具清單。請檢查伺服器網址及登入設定。
+
+Armada couldn’t read the tool list. Check the command and arguments on the host.
+Armada 無法讀取工具清單。請檢查主機上的命令及引數。
 
 Armada will ask for the tool list without running any tools.
 Armada 只會要求工具清單，不會執行工具。
@@ -44170,14 +44185,14 @@ Put Back…
 Reading {}’s settings…
 正在讀取 {} 的設定…
 
-Rex sets this as {}:
-Rex 會以 {} 的身分設定下列值：
+Olo Rex Client sets this as {}:
+Olo Rex Client 會以 {} 的身分設定下列值：
 
 Olo Rex Client sets these {} settings as {}:
 Olo Rex Client 會以 {1} 的身分更改下列 {0} 項設定：
 
-Rex sets this back as {}:
-Rex 會以 {} 的身分還原下列值：
+Olo Rex Client sets this back as {}:
+Olo Rex Client 會以 {} 的身分還原下列值：
 
 Olo Rex Client sets these {} settings back as {}:
 Olo Rex Client 會以 {1} 的身分還原下列 {0} 項設定：

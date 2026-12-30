@@ -15045,6 +15045,9 @@ Impossibile raggiungere Passwords ({}). È in esecuzione?
 Passwords couldn’t give its logins: {}
 Passwords non è riuscito a fornire i login: {}
 
+Passwords didn’t allow this request.
+Passwords non ha autorizzato questa richiesta.
+
 Passwords didn’t keep it.
 Passwords non ha salvato l’elemento.
 
@@ -31359,6 +31362,12 @@ Whole hour {} PM
 The pin “{}” was changed {} times, last by {}
 La nota “{}” è stata modificata {} volte, l’ultima da {}
 
+{} resolved “{}”
+{} ha risolto “{}”
+
+{} reopened “{}”
+{} ha riaperto “{}”
+
 {} removed the pin “{}”
 {} ha rimosso la nota “{}”
 
@@ -35275,6 +35284,12 @@ File installati
 
 Reload in Running Agents
 Ricarica negli agenti attivi
+
+Armada couldn’t read the tool list. Check the server URL and sign-in settings.
+Armada non ha potuto leggere l’elenco degli strumenti. Controlla l’URL del server e le impostazioni di accesso.
+
+Armada couldn’t read the tool list. Check the command and arguments on the host.
+Armada non ha potuto leggere l’elenco degli strumenti. Controlla il comando e gli argomenti sull’host.
 
 Armada will ask for the tool list without running any tools.
 Armada chiederà l’elenco degli strumenti senza eseguirli.
@@ -44583,14 +44598,14 @@ Ripristina…
 Reading {}’s settings…
 Lettura delle impostazioni di {}…
 
-Rex sets this as {}:
-Rex imposta questo valore come {}:
+Olo Rex Client sets this as {}:
+Olo Rex Client imposta questo valore come {}:
 
 Olo Rex Client sets these {} settings as {}:
 Olo Rex Client modifica queste {} impostazioni come {}:
 
-Rex sets this back as {}:
-Rex ripristina questo valore come {}:
+Olo Rex Client sets this back as {}:
+Olo Rex Client ripristina questo valore come {}:
 
 Olo Rex Client sets these {} settings back as {}:
 Olo Rex Client ripristina queste {} impostazioni come {}:

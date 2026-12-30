@@ -1008,14 +1008,7 @@ impl RichView {
             for (di, d) in laid.draws.iter().enumerate() {
                 let Draw::Text { lines, .. } = d else { continue };
                 for (li, line) in lines.iter().enumerate() {
-                    let low = line.text.to_lowercase();
-                    // (Where lower case keeps every byte where it was.)
-                    if low.len() != line.text.len() {
-                        continue;
-                    }
-                    for (i, m) in low.match_indices(&self.query) {
-                        self.matches.push(((bi, di, li, i), (bi, di, li, i + m.len())));
-                    }
+                    super::find_ranges(&line.text, &self.query, |m| self.matches.push(((bi, di, li, m.start), (bi, di, li, m.end))));
                 }
             }
         }

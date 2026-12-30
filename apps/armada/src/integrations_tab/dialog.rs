@@ -562,7 +562,16 @@ impl View for Editor {
                             && let ResponseData::McpServers(data) = reply.as_ref()
                             && let Some(s) = data.managed.first()
                         {
-                            self.result = Some(format!("{} · {}", tr(status_label(&s.status)), test_result(s)));
+                            let mut result = format!("{} · {}", tr(status_label(&s.status)), test_result(s));
+                            if matches!(s.status, Status::Failed) {
+                                let hint = match &s.transport {
+                                    Transport::Http { .. } => tr("Armada couldn’t read the tool list. Check the server URL and sign-in settings."),
+                                    Transport::Stdio { .. } => tr("Armada couldn’t read the tool list. Check the command and arguments on the host."),
+                                };
+                                result.push('\n');
+                                result.push_str(hint);
+                            }
+                            self.result = Some(result);
                         } else {
                             cx.close_window();
                         }
@@ -681,6 +690,14 @@ impl View for Editor {
         let target = &self.target;
         let scope = scope_name(target.scope, &target.project);
         let mut page = div().flex().flex_col().w_full().gap(px(m::SPACING)).p(px(m::WINDOW_INSET));
+        if self.task == Task::Add && !target.skills {
+            page = page.on_window_key_down(cx.listener(|_: &mut Self, e: &olo_kit::KeyDownEvent, cx| {
+                if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() && !e.is_held {
+                    cx.stop_propagation();
+                    cx.send(Event::Close);
+                }
+            }));
+        }
         let divider = divider_for(&["Name", "Scope", "Command", "URL", "Sign in with", "Header", "Variable", "Arguments", "Vault item", "Field", "Folder"]);
         if matches!(self.task, Task::Add | Task::Edit) && self.preview.is_none() && !self.busy {
             if self.task == Task::Add {
@@ -943,6 +960,68 @@ mod tests {
             entry: None,
             items: vec![],
             on_done: Box::new(|_| {}),
+        }
+    }
+
+    #[test]
+    fn escape_cancels_add_mcp_server_without_applying_the_draft() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("mcp-cancel");
+        let (sent, done) = std::sync::mpsc::channel();
+        let mut add = target(dir.join("none.sock"), false);
+        add.on_done = Box::new(move |_| {
+            let _ = sent.send(());
+        });
+        let window = open_window(editor_options(Task::Add, false), move |cx| Editor::new(add, Task::Add, cx));
+        ask(&window, |d, cx| {
+            d.name.update(cx, |f, cx| f.set_text("Draft", cx));
+            d.name.focus(cx);
+            cx.invalidate();
+        });
+        olo_kit::lint::settle(&window);
+        ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).unwrap();
+        assert_eq!(done.recv_timeout(std::time::Duration::from_secs(5)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected), "Escape should close the draft");
+    }
+
+    #[test]
+    fn test_connection_explains_which_settings_to_check_for_a_failed_list() {
+        use olo_armada_proto::integrations::Servers;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("mcp-result");
+        let http = tr("Armada couldn’t read the tool list. Check the server URL and sign-in settings.");
+        let stdio = tr("Armada couldn’t read the tool list. Check the command and arguments on the host.");
+        for (web, status, hint) in
+            [(true, Status::Failed, Some(http)), (false, Status::Failed, Some(stdio)), (true, Status::TimedOut, None), (false, Status::Unavailable, None), (true, Status::Ready { tools: 3 }, None)]
+        {
+            let server = Server {
+                name: "issues".into(),
+                id: "issues".into(),
+                scope: Scope::Project,
+                projects: vec![],
+                revision: "1".into(),
+                transport: if web {
+                    Transport::Http { url: "https://example.invalid/private".into(), auth: Auth::None }
+                } else {
+                    Transport::Stdio { command: "private-command".into(), args: vec![], env_bindings: Default::default() }
+                },
+                harnesses: vec![CliKind::Codex],
+                status,
+                tested_at: Some(1_734_567_890_000),
+                tested_project: None,
+            };
+            let mut check = target(dir.join("none.sock"), false);
+            check.entry = Some(Entry::Managed(server.clone()));
+            let window = open_window(editor_options(Task::Test, false), move |cx| Editor::new(check, Task::Test, cx));
+            let label = tr(status_label(&server.status));
+            let time = when::date_and_time(1_734_567_890, when::now(), when::twenty_four_hour());
+            let result = Servers { managed: vec![server], support: Default::default(), antigravity_read_only: vec![], affected_projects: vec![] };
+            ask(&window, move |d, cx| d.message(Event::Done(Ok(Arc::new(ResponseData::McpServers(result)))), cx));
+            olo_kit::lint::settle(&window);
+            let nodes = olo_kit::lint::nodes(&window);
+            let shown = nodes.iter().filter_map(|n| n.name.as_deref()).find(|s| s.contains(label) && s.contains(&time)).expect("status and last test time");
+            assert_eq!([http, stdio].into_iter().find(|h| shown.contains(*h)), hint, "{label}");
+            assert!(!shown.contains("private"));
+            window.close();
         }
     }
 

@@ -542,8 +542,16 @@ impl VaultImportDialog {
 
 /// Translate Olo's reason for refusing the item. Keep the store's own errors intact.
 fn store_error(error: olo_armada_proto::op_cli::OpError) -> String {
+    // The CLI reports a Passwords denial on stderr, with the timestamp
+    // from op's say_error. Other stores supply their own diagnostics.
+    const STAMP: &str = "[ERROR] %Y/%m/%d %H:%M:%S";
     match error {
         olo_armada_proto::op_cli::OpError::Refused(why) => olo_kit::words::of_said(&why),
+        olo_armada_proto::op_cli::OpError::CommandFailed(ref why)
+            if why.strip_suffix(" Passwords: not allowed").is_some_and(|prefix| chrono::NaiveDateTime::parse_from_str(prefix, STAMP).is_ok_and(|when| when.format(STAMP).to_string() == prefix)) =>
+        {
+            olo_kit::words::tr("Passwords didn’t allow this request.").to_owned()
+        }
         other => other.to_string(),
     }
 }
@@ -1142,6 +1150,32 @@ mod tests {
             assert_eq!(unsafe { libc::poll(&mut fd, 1, 10_000) }, 1, "the store kept reading after the dialog closed (tab {tab})");
             assert_ne!(fd.revents & libc::POLLERR, 0);
         }
+    }
+
+    #[test]
+    fn a_denied_passwords_import_explains_the_refusal_and_preserves_other_failures() {
+        let Some(home) = in_a_home_of_its_own("vault_import_dialog::tests::a_denied_passwords_import_explains_the_refusal_and_preserves_other_failures") else { return };
+        let _store = Store::new(&home);
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open_dialog(Target { conn: conn_to(home.join("unused.sock")), host: None, reach: VaultReach::Keys, keeps: Keeps::Whole }, Vec::new());
+        for (line, denied) in [
+            ("[ERROR] 2026/12/12 14:25:31 Passwords: not allowed for this account", false),
+            ("[ERROR] 2026/12/99 14:25:31 Passwords: not allowed", false),
+            ("[ERROR] 2026/12/12 14:25:31 Passwords: not allowed", true),
+        ] {
+            std::fs::write(home.join("op"), format!("#!/bin/sh\nprintf '%s\\n' '{line}' >&2\nexit 1\n")).unwrap();
+            message(&window, VaultImportMsg::Reload);
+            olo_kit::lint::until_drawn(&window, "the store to refuse the listing", |dialog, _| !dialog.loading);
+            let (error, empty) = ask(&window, |dialog, _| (dialog.error.clone().unwrap(), dialog.shown.is_empty()));
+            assert!(empty);
+            if denied {
+                assert!(error.contains(olo_kit::words::tr("Passwords didn’t allow this request.")));
+                assert!(!error.contains("[ERROR]") && !error.contains("`op` failed"));
+            } else {
+                assert!(error.contains(line));
+            }
+        }
+        window.close();
     }
 
     #[test]

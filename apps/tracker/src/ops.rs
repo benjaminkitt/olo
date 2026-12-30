@@ -3026,13 +3026,6 @@ fn record_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
     record
 }
 
-/// Records in a stage's `info` whose item isn't in its `files`: the item
-/// went, its record couldn't, so the record goes now (and the stage can
-/// close). A record that names something still there is left alone, and so is
-/// one whose item can't be looked for. One that can be another program's,
-/// taken out of the Trash by its name just as that was put there by a host's
-/// daemon, goes back to the Trash's `info`: what it is of can be in the
-/// Trash's `files`, as an item of that name there may be, or on its way there.
 fn sweep_stage_entries(dir: &Path) -> io::Result<sfs::ReadDir> {
     #[cfg(test)]
     if tests::SWEEP_READ_ERROR.with_borrow_mut(|failure| {
@@ -3048,6 +3041,11 @@ fn sweep_stage_entries(dir: &Path) -> io::Result<sfs::ReadDir> {
     sfs::read_dir(dir)
 }
 
+/// Remove records left in the stage's `info` after their items left
+/// `files`. Keep the record if the item is still there or the lookup
+/// failed. A host daemon may have put a record in the Trash while we
+/// were staging it. Try to return that record to the live `info` folder
+/// without replacing a newer record of the same name.
 fn sweep_orphan_records(stage: &Path, live_files: &Path, live_info: &Path, contents: &StageContents, restored: &BTreeSet<OsString>, kept: &mut Unrecovered) {
     use std::os::unix::ffi::OsStrExt as _;
     let (old_files, old_info) = (stage.join("files"), stage.join("info"));

@@ -759,10 +759,6 @@ pub(crate) fn fold_summary_line(summary: &FoldSummary) -> String {
 
 // ---- Shared Filter Control (used by Sidebar and Agent Screens) -------------
 
-fn chosen_facet_values(f: &Facet, q: &Query) -> Vec<String> {
-    f.chosen(q).iter().map(|n| f.values.iter().find(|v| n.is(&v.value)).map_or_else(|| n.as_str().to_owned(), |v| v.value.clone())).collect()
-}
-
 /// Build the Filter popup menu for both Sidebar (with facets) and Agent Screens (no facets).
 pub(crate) fn build_filter_menu(query_text: &str, facets: &[Facet], show_stopped: bool, stopped_count: usize) -> Menu {
     let mut popup = Menu::new("Filter").item("Show Stopped", "toggle:stopped").checked(show_stopped);
@@ -776,10 +772,10 @@ pub(crate) fn build_filter_menu(query_text: &str, facets: &[Facet], show_stopped
 
         // Put State items directly in the menu for one-click access.
         if let Some(state_facet) = facets.iter().find(|f| f.key == "state") {
-            let chosen = chosen_facet_values(state_facet, &q);
+            let chosen = state_facet.selection(&q);
             popup = popup.separator();
             for v in &state_facet.values {
-                popup = popup.item(v.label.clone(), format!("facet:state:{}", v.value)).checked(chosen.iter().any(|c| c.eq_ignore_ascii_case(&v.value)));
+                popup = popup.item(v.label.clone(), format!("facet:state:{}", v.value)).checked(chosen.checked(&v.value));
                 if let Some(n) = v.count
                     && n > 0
                 {
@@ -793,10 +789,10 @@ pub(crate) fn build_filter_menu(query_text: &str, facets: &[Facet], show_stopped
         if !rest.is_empty() {
             popup = popup.separator();
             for f in rest {
-                let chosen = chosen_facet_values(f, &q);
+                let chosen = f.selection(&q);
                 let mut sub = Menu::new(f.label.clone()).item(f.any.clone(), format!("any:{}", f.key)).checked(chosen.is_empty()).separator();
                 for v in &f.values {
-                    sub = sub.item(v.label.clone(), format!("facet:{}:{}", f.key, v.value)).checked(chosen.iter().any(|c| c.eq_ignore_ascii_case(&v.value)));
+                    sub = sub.item(v.label.clone(), format!("facet:{}:{}", f.key, v.value)).checked(chosen.checked(&v.value));
                     if let Some(n) = v.count
                         && n > 0
                     {
@@ -839,16 +835,7 @@ pub(crate) fn apply_filter_menu_command(cmd: &str, query_text: &str, facets: &[F
         && let Some(facet) = facets.iter().find(|f| f.key == key)
     {
         let q = Query::parse(query_text, &keys);
-        let mut chosen = chosen_facet_values(facet, &q);
-        match chosen.iter().position(|c| c.eq_ignore_ascii_case(val)) {
-            Some(i) if facet.multiple => {
-                chosen.remove(i);
-            }
-            Some(_) => {}
-            None if facet.multiple => chosen.push(val.to_owned()),
-            None => chosen = vec![val.to_owned()],
-        }
-        let refs: Vec<&str> = chosen.iter().map(String::as_str).collect();
+        let refs = facet.selection(&q).toggled(val);
         let mut next = query_text.to_owned();
         set_filter(&mut next, &keys, key, &refs);
         return Some(FilterChoice::SetQuery(next));
@@ -886,9 +873,9 @@ pub(crate) fn filter_row(
         summary_parts.push(olo_kit::words::tr("Show Stopped").to_owned());
     }
     for f in facets.iter() {
-        let vals = chosen_facet_values(f, &q);
+        let vals = f.selection(&q).labels();
         if !vals.is_empty() {
-            let joined = vals.iter().map(|v| f.label_of(v)).collect::<Vec<_>>().join(", ");
+            let joined = vals.join(", ");
             summary_parts.push(format!("{}: {}", f.label, joined));
         }
     }
@@ -2119,6 +2106,41 @@ mod tests {
         ask(&window, |_, cx| cx.headless_key("down")).recv_timeout(WAIT).unwrap();
         assert!(ask(&window, |app, cx| app.agent_list.is_focused(cx)), "Down from sidebar search moves focus into tree");
         window.close();
+    }
+
+    #[test]
+    fn the_tag_menu_checks_and_clears_every_spelling_the_filter_matches() {
+        let mut a = make_agent("builder", None, CliKind::Codex, AgentState::Working);
+        a.tags = vec!["Liberté".into(), "LibertÉ".into(), "Liberte".into()];
+        let mut other = make_agent("editor", None, CliKind::Claude, AgentState::Idle);
+        other.tags = vec!["Liberté".into()];
+        let text = "tag:liberté";
+        let query = Query::parse(text, SIDEBAR_KEYS);
+        let facets = sidebar_facets(&[a.clone(), other], &[]);
+        let popup = build_filter_menu(text, &facets, false, 0);
+        let rows = popup
+            .items
+            .iter()
+            .flat_map(|item| match item {
+                olo_kit::MenuItem::Submenu(sub) => sub.items.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|item| match item {
+                olo_kit::MenuItem::Action(action) if action.command.starts_with("facet:tag:") => Some(action),
+                _ => None,
+            });
+        let mut seen = Vec::new();
+        for action in rows {
+            let value = action.command.strip_prefix("facet:tag:").unwrap();
+            a.tags = vec![value.to_owned()];
+            assert_eq!(action.checked, agent_matches_query(&a, &query), "{value}");
+            if action.checked {
+                let changed = apply_filter_menu_command(&action.command, text, &facets);
+                assert!(matches!(changed, Some(FilterChoice::SetQuery(next)) if next.is_empty()), "{value}");
+            }
+            seen.push((value, action.detail.as_ref().unwrap().prefix.as_str()));
+        }
+        assert_eq!(seen, [("Liberte", "1"), ("LibertÉ", "1"), ("Liberté", "2")]);
     }
 
     #[test]

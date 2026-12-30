@@ -14950,6 +14950,9 @@ Passwordsに接続できません（{}）。起動していますか？
 Passwords couldn’t give its logins: {}
 Passwordsからログイン情報を取得できません：{}
 
+Passwords didn’t allow this request.
+Passwordsはこの要求を許可しませんでした。
+
 Passwords didn’t keep it.
 Passwordsが項目を保存しませんでした。
 
@@ -31024,6 +31027,12 @@ Whole hour {} PM
 The pin “{}” was changed {} times, last by {}
 ピン「{}」は{}回変更されました。最後に変更したのは{}です
 
+{} resolved “{}”
+{}が「{}」を解決しました
+
+{} reopened “{}”
+{}が「{}」を再開しました
+
 {} removed the pin “{}”
 {}がピン「{}」を削除しました
 
@@ -34917,6 +34926,12 @@ Installed Files
 
 Reload in Running Agents
 実行中のエージェントで再読み込み
+
+Armada couldn’t read the tool list. Check the server URL and sign-in settings.
+Armadaはツールの一覧を読み取れませんでした。サーバーのURLとサインイン設定を確認してください。
+
+Armada couldn’t read the tool list. Check the command and arguments on the host.
+Armadaはツールの一覧を読み取れませんでした。ホスト上のコマンドと引数を確認してください。
 
 Armada will ask for the tool list without running any tools.
 Armadaはツールを実行せず、一覧だけを取得します。
@@ -44170,14 +44185,14 @@ Put Back…
 Reading {}’s settings…
 {} の設定を読み込み中…
 
-Rex sets this as {}:
-Rex は {} として次の値を設定します:
+Olo Rex Client sets this as {}:
+Olo Rex Client は {} として次の値を設定します:
 
 Olo Rex Client sets these {} settings as {}:
 Olo Rex Client は {1} として次の {0} 件の設定を変更します:
 
-Rex sets this back as {}:
-Rex は {} として次の値を元に戻します:
+Olo Rex Client sets this back as {}:
+Olo Rex Client は {} として次の値を元に戻します:
 
 Olo Rex Client sets these {} settings back as {}:
 Olo Rex Client は {1} として次の {0} 件の設定を元に戻します:

@@ -630,14 +630,11 @@ impl FilterBar {
         let q = Query::parse(text, &keys(facets));
         let mut w = 0.0;
         for f in facets.iter().filter(|f| f.bar) {
-            w += pill_width(&pill_text(f, &q), !f.chosen(&q).is_empty()) + m::SPACING;
+            let (label, filters) = pill_text(f, &q);
+            w += pill_width(&label, filters) + m::SPACING;
         }
         w - m::SPACING
     }
-}
-
-fn chosen_values(f: &Facet, q: &Query) -> Vec<String> {
-    f.chosen(q).iter().map(|n| f.values.iter().find(|v| n.is(&v.value)).map_or_else(|| n.as_str().to_owned(), |v| v.value.clone())).collect()
 }
 
 fn clear_width() -> f32 {
@@ -645,14 +642,14 @@ fn clear_width() -> f32 {
     (f32::from(style::text_width(label, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::TEXT_INSET).ceil()
 }
 
-fn pill_text(f: &Facet, q: &Query) -> String {
-    let chosen = chosen_values(f, q);
+fn pill_text(f: &Facet, q: &Query) -> (String, bool) {
+    let chosen = f.selection(q).labels();
     let summary = match chosen.as_slice() {
         [] => f.any.clone(),
-        [one] => f.label_of(one),
-        [first, rest @ ..] => format!("{} +{}", f.label_of(first), rest.len()),
+        [one] => (*one).to_owned(),
+        [first, rest @ ..] => format!("{first} +{}", rest.len()),
     };
-    if f.label.is_empty() { summary } else { format!("{}: {summary}", f.label) }
+    (if f.label.is_empty() { summary } else { format!("{}: {summary}", f.label) }, !chosen.is_empty())
 }
 
 /// How wide a menu is for `text` (in bold when it filters), about.
@@ -853,8 +850,8 @@ impl IntoElement for FilterBar {
         let labels: Vec<(SharedString, bool)> = bar
             .iter()
             .map(|f| {
-                let filters = !chosen_values(f, &q).is_empty();
-                (SharedString::from(pill_text(f, &q)), filters)
+                let (label, filters) = pill_text(f, &q);
+                (SharedString::from(label), filters)
             })
             .collect();
         let clear_w = (self.clear && !self.text.trim().is_empty()).then(clear_width);
@@ -906,10 +903,10 @@ impl IntoElement for FilterBar {
             .on_click(move |_, cx| {
                 let pill = cx.listener_bounds();
                 let q = Query::parse(&text, &keys.iter().map(String::as_str).collect::<Vec<_>>());
-                let chosen = chosen_values(&facet, &q);
+                let chosen = facet.selection(&q);
                 let mut menu = Menu::new(facet.label.clone()).item(facet.any.clone(), "any").checked(chosen.is_empty()).separator();
                 for v in &facet.values {
-                    menu = menu.item(v.label.clone(), format!("v:{}", v.value)).checked(chosen.iter().any(|c| c.eq_ignore_ascii_case(&v.value)));
+                    menu = menu.item(v.label.clone(), format!("v:{}", v.value)).checked(chosen.checked(&v.value));
                     if let Some(n) = v.count {
                         menu = menu.detail(style::thousands(n));
                     }
@@ -917,20 +914,14 @@ impl IntoElement for FilterBar {
                 let (facet, text, keys, on_change) = (facet.clone(), text.clone(), keys.clone(), on_change.clone());
                 menu::popup(cx, menu, pill, Corner::BottomLeft, move |cmd, cx| {
                     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-                    let mut chosen = chosen_values(&facet, &Query::parse(&text, &keys));
-                    if cmd == "any" {
-                        chosen.clear();
+                    let query = Query::parse(&text, &keys);
+                    let refs = if cmd == "any" {
+                        Vec::new()
                     } else if let Some(v) = cmd.strip_prefix("v:") {
-                        match chosen.iter().position(|c| c.eq_ignore_ascii_case(v)) {
-                            Some(i) if facet.multiple => {
-                                chosen.remove(i);
-                            }
-                            Some(_) => {}
-                            None if facet.multiple => chosen.push(v.to_owned()),
-                            None => chosen = vec![v.to_owned()],
-                        }
-                    }
-                    let refs: Vec<&str> = chosen.iter().map(String::as_str).collect();
+                        facet.selection(&query).toggled(v)
+                    } else {
+                        return;
+                    };
                     let mut new = text.clone();
                     facet.set(&mut new, &keys, &refs);
                     if let Some(f) = &on_change

@@ -1692,9 +1692,11 @@ enum PersonsDialog {
 }
 
 impl PersonsDialog {
-    /// The dialog on `screen` (the reader's own word), where `cli` is a harness the shared
-    /// reader reads.
+    /// Check the current screen even before the watcher has saved the question.
     fn on_screen(cli: CliKind, screen: &str) -> Option<PersonsDialog> {
+        if cli == CliKind::Pi {
+            return crate::harness::pi_project_trust(screen).then_some(PersonsDialog::Trust { folder: None });
+        }
         let agent = crate::harness::screen_agent(cli)?;
         if let Some(trust) = olo_agent_screen::parse_folder_trust_for(agent, screen) {
             return Some(PersonsDialog::Trust { folder: trust.folder });
@@ -1729,6 +1731,7 @@ impl PersonsDialog {
     fn in_record(state: &AgentState) -> Option<PersonsDialog> {
         match state {
             AgentState::WaitingApproval(b) if b.tool.as_deref() == Some(crate::harness::TRUST_TOOL) => Some(PersonsDialog::Trust { folder: b.command.clone() }),
+            AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(crate::harness::TRUST_TOOL) => Some(PersonsDialog::Trust { folder: None }),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::FULL_PERMISSIONS_DIALOG) => Some(PersonsDialog::FullPermissions),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CODEX_OPEN_ELSEWHERE_DIALOG) => Some(PersonsDialog::CodexOpenElsewhere),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CODEX_HOOKS_REVIEW_DIALOG) => Some(PersonsDialog::CodexHooksReview),
@@ -1783,7 +1786,10 @@ fn agy_limit_id(screen: &str) -> Option<&str> {
 /// no prompt of Pi's under it (`harness::pi_chooser_at_foot`), where a message's Return
 /// would pick a choice (pi-quoted-box: such a row was read as Pi's prompt).
 fn daemon_may_type(cli: CliKind, screen: &str, unfaint: &str, record: &AgentState) -> bool {
-    let Some(agent) = crate::harness::screen_agent(cli) else { return !(cli == CliKind::Pi && crate::harness::pi_chooser_at_foot(screen)) };
+    let Some(agent) = crate::harness::screen_agent(cli) else {
+        return cli != CliKind::Pi
+            || (!screen.trim().is_empty() && !crate::harness::pi_chooser_at_foot(screen) && !crate::harness::pi_project_trust(screen) && PersonsDialog::in_record(record).is_none());
+    };
     olo_agent_screen::field_empty_drawn(agent, screen, unfaint) && PersonsDialog::on_screen(cli, screen).is_none() && PersonsDialog::in_record(record).is_none()
 }
 
@@ -7918,16 +7924,17 @@ impl ArmadaEngine {
                 // agent leads the project. Ordinary pickers still need the lead.
                 let parent = ag.manifest.cli == CliKind::Codex
                     && matches!(&ag.state, AgentState::QueuedQuestion(q) if q.queued && q.dialog.is_none())
-                    && self.resolve_caller_agent(caller)?.is_some_and(|p| {
-                        p.manifest.tree_id == tree_id && !p.lineage.read_only_fork && self.takes_own_words(&p)
-                            && ag.manifest.parent_handle.as_ref() == Some(&p.manifest.handle)
-                    });
+                    && self
+                        .resolve_caller_agent(caller)?
+                        .is_some_and(|p| p.manifest.tree_id == tree_id && !p.lineage.read_only_fork && self.takes_own_words(&p) && ag.manifest.parent_handle.as_ref() == Some(&p.manifest.handle));
                 if !parent {
                     self.require_lead_or_operator(Some(&tree_id), caller, "answer_question")?;
                 }
                 // A person can send Escape, but a pasted answer followed
                 // by Return would accept the highlighted choice.
-                if ag.manifest.cli == CliKind::Codex && let Some(dialog) = self.persons_dialog(&ag) {
+                if matches!(ag.manifest.cli, CliKind::Codex | CliKind::Pi)
+                    && let Some(dialog) = self.persons_dialog(&ag)
+                {
                     if dialog == PersonsDialog::CodexUpdateOffer {
                         return Err(("persons_dialog".into(), "Codex ignores the answer that `oa answer` pastes. Return then accepts the highlighted choice, initially “Update now”. Press Escape in the agent’s terminal to skip the update.".into()));
                     }
@@ -13573,7 +13580,7 @@ impl ArmadaEngine {
             }
             return self.refuse_agent_out_of_quota(&ag);
         };
-        let no = if matches!(dialog, PersonsDialog::Trust { .. }) { ", or answer no to it (`oa approve` with its No)" } else { "" };
+        let no = if ag.manifest.cli != CliKind::Pi && matches!(dialog, PersonsDialog::Trust { .. }) { ", or answer no to it (`oa approve` with its No)" } else { "" };
         Err((
             "persons_dialog".into(),
             format!("the terminal of `{handle}` shows {}: a person’s to answer, in its terminal. Nothing was sent. An agent may stop it (`oa stop {tree_id} {handle}`){no}.", dialog.said()),

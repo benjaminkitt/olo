@@ -355,17 +355,10 @@ impl PageText {
     /// Where `needle` (already lower case) is in the text, case left
     /// aside, as carets.
     pub fn find(&self, needle: &str) -> Vec<(usize, usize)> {
-        if needle.is_empty() {
-            return Vec::new();
-        }
-        let hay = self.string.to_lowercase();
-        // (Lower case keeps every byte offset for the text pages have,
-        // ASCII and most else; where it doesn't, matches are skipped.)
-        if hay.len() != self.string.len() {
-            return Vec::new();
-        }
         let caret = |byte: usize| self.offsets.partition_point(|o| *o <= byte).saturating_sub(1);
-        hay.match_indices(needle).map(|(at, m)| (caret(at), caret(at + m.len() - 1) + 1)).collect()
+        let mut found = Vec::new();
+        olo_preview::kit::find_ranges(&self.string, needle, |m| found.push((caret(m.start), caret(m.end - 1) + 1)));
+        found
     }
 }
 
@@ -416,6 +409,19 @@ mod tests {
         let (a, b) = found[0];
         assert_eq!(t.between(a, b), "hyphenated");
         assert_eq!(t.find("WORLD".to_lowercase().as_str()).len(), 1);
+    }
+
+    #[test]
+    fn find_selects_the_original_letters_on_the_page() {
+        let page = arrange(line("İÄäẞ", 72.0, 100.0));
+        let found = page.find("ä");
+        assert_eq!(found, [(1, 2), (2, 3)]);
+        for ((start, end), letter) in found.into_iter().zip(["Ä", "ä"]) {
+            assert_eq!(page.between(start, end), letter);
+            assert_eq!(page.boxes(start, end), [page.chars[start].rect]);
+        }
+        assert_eq!(page.find("ß"), [(3, 4)]);
+        assert_eq!(page.find("i"), [(0, 1)]);
     }
 
     #[test]

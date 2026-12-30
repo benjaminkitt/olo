@@ -3675,23 +3675,37 @@ impl ScreenSource for StreamScreenSource {
     }
 
     fn start(&self) -> Result<ScreenInfo, String> {
+        #[derive(Deserialize)]
+        struct Started {
+            name: String,
+            width: Option<i32>,
+            height: Option<i32>,
+            scale: Option<f64>,
+            sound: Option<bool>,
+            started: Option<u64>,
+        }
         let out = self.run_checked(&["start".to_owned(), self.id.name.clone(), "--keep".to_owned()])?;
+        // The relay strips Armada's run suffix before starting the screen
+        // in its sandbox. The host may print a notice before its JSON.
+        let expected = self.id.name.split_once('@').map_or(self.id.name.as_str(), |(name, _)| name);
+        let reply = out.stdout.find('{').and_then(|at| serde_json::from_str::<Started>(&out.stdout[at..]).ok());
+        let Some(reply) = reply.filter(|screen| screen.name == expected) else {
+            return Err(format!("the host didn't confirm starting screen {expected:?}"));
+        };
         let mut info = self.info.lock().unwrap_or_else(|e| e.into_inner());
         info.state = ScreenState::Running;
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(out.stdout.trim()) {
-            if let (Some(w), Some(h)) = (v["width"].as_i64(), v["height"].as_i64()) {
-                info.size = Some((w as i32, h as i32));
-            }
-            if let Some(scale) = v["scale"].as_f64() {
-                info.scale = scale;
-            }
-            if let Some(sound) = v["sound"].as_bool() {
-                info.sound = sound;
-            }
-            if let Some(started) = v["started"].as_u64() {
-                info.started_ms = Some(started.saturating_mul(1000));
-                *self.expected_started.lock().unwrap_or_else(|e| e.into_inner()) = Some(started);
-            }
+        if let (Some(w), Some(h)) = (reply.width, reply.height) {
+            info.size = Some((w, h));
+        }
+        if let Some(scale) = reply.scale {
+            info.scale = scale;
+        }
+        if let Some(sound) = reply.sound {
+            info.sound = sound;
+        }
+        if let Some(started) = reply.started {
+            info.started_ms = Some(started.saturating_mul(1000));
+            *self.expected_started.lock().unwrap_or_else(|e| e.into_inner()) = Some(started);
         }
         Ok(info.clone())
     }
@@ -4950,6 +4964,27 @@ mod tests {
         assert!(!out.exists(), "cancelled export must leave no final file");
         let parts: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".part")).collect();
         assert!(parts.is_empty(), "cancelled export must leave no .part file: {parts:?}");
+    }
+
+    #[test]
+    fn a_host_must_confirm_the_screen_that_started() {
+        for requested in ["qa", "qa@run3"] {
+            let mut info = remote_info(requested);
+            info.state = ScreenState::Stopped;
+            info.started_ms = None;
+            let replies = [r#"{"name":"other","started":4}"#, r#"{"started":5}"#, "not JSON", r#"{"name":"qa"}"#];
+            let opener = MockOpener::with_commands(replies.map(|stdout| Ok(CommandOutput { status: 0, stdout: stdout.into(), stderr: String::new() })).into());
+            let source = StreamScreenSource::new(info.clone(), opener);
+            for _ in 0..3 {
+                assert!(source.start().is_err(), "the host never confirmed {requested}");
+                assert_eq!(source.info(), info);
+            }
+            // An older helper may leave out the start time. An Armada relay
+            // names the screen inside the sandbox, without its run suffix.
+            let started = source.start().unwrap();
+            assert_eq!(started.id, info.id);
+            assert_eq!(started.state, ScreenState::Running);
+        }
     }
 
     #[test]

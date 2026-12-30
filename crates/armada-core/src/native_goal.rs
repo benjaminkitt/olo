@@ -121,7 +121,7 @@ impl ArmadaEngine {
                     && !self.codex_wait_holds(stored, &draw)
                     && sent.elapsed() < Duration::from_secs(5)
                     && default_keys != Some(false)
-                    && crate::harness::codex_has_default_picker_keys(&stored.manifest, &self.store_of(&stored.manifest).codex, None)
+                    && self.current_codex_keys(stored).is_ok()
                     && let Some(current) = sess.input_screen()
                     && current.stamp.human_input == before
                     && current.text == draw

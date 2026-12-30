@@ -51,6 +51,7 @@ Gpu gpus[] = {
 
 // Whether this is Browser's lookup, and `wrong` is what goes wrong in it.
 bool lookup = false;
+pid_t unstarted_lookup = -1;
 
 bool named(char const* wrong)
 {
@@ -353,6 +354,8 @@ __attribute__((visibility("default"))) pid_t fork()
     }
     auto parent = getpid();
     auto child = reinterpret_cast<pid_t (*)()>(dlsym(RTLD_NEXT, "fork"))();
+    if (child > 0 && in_worker() && named("no thread") && unstarted_lookup == -1)
+        unstarted_lookup = child;
     if (child == 0 && in_worker() && named("an ended worker")) {
         kill(parent, SIGKILL);
         while (getppid() == parent)
@@ -365,8 +368,10 @@ __attribute__((visibility("default"))) pid_t fork()
 __attribute__((visibility("default"))) int pthread_create(pthread_t* thread, pthread_attr_t const* attributes, void* (*start)(void*), void* argument) noexcept
 {
     static bool first = true;
-    if (in_worker() && named("no thread") && std::exchange(first, false))
+    if (in_worker() && named("no thread") && std::exchange(first, false)) {
+        fprintf(stderr, "Browser's lookup %d has no reaper\n", unstarted_lookup);
         return EAGAIN;
+    }
     return reinterpret_cast<decltype(&pthread_create)>(dlsym(RTLD_NEXT, "pthread_create"))(thread, attributes, start, argument);
 }
 
@@ -399,6 +404,11 @@ __attribute__((visibility("default"))) int __poll_chk(pollfd* files, nfds_t coun
 // it has ended by itself. Wait for that end, and leave the child as it is.
 __attribute__((visibility("default"))) int kill(pid_t process, int signal) noexcept
 {
+    // This child can leave only when the worker closes its start socket.
+    if (signal == SIGKILL && process > 0 && process == unstarted_lookup && in_worker()) {
+        errno = EPERM;
+        return -1;
+    }
     siginfo_t ended;
     if (in_worker() && named("ignored children") && signal == SIGKILL && waitid(P_PID, process, &ended, WEXITED | WNOWAIT) < 0) {
         fputs("Browser's worker killed a process that is no longer its child\n", stderr);

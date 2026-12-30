@@ -58,6 +58,7 @@ struct ImportWindow {
 
 /// Keep the labels and their measured widths between draws.
 pub struct VaultPane {
+    pub(super) updated: Option<chrono::NaiveTime>,
     pub(crate) items: ListModel,
     pub(crate) search: Child<SearchField>,
     share_button: Option<Bounds<Pixels>>,
@@ -147,6 +148,7 @@ impl VaultPane {
             }
         });
         VaultPane {
+            updated: None,
             search,
             share_button: None,
             query: String::new(),
@@ -996,7 +998,7 @@ impl ArmadaApp {
             room -= refresh.natural_width() + 2. * m::TIGHT;
             if room >= 0. {
                 footer = footer.child(div().flex_1().min_w_0());
-                if let Some(at) = self.last_updated {
+                if let Some(at) = self.vault_pane.updated {
                     let text = olo_kit::tr!("Updated {}", crate::hhmm(at));
                     let width = f32::from(style::text_width(text.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
                     if width + m::TIGHT <= room {
@@ -1199,6 +1201,40 @@ mod tests {
     }
 
     #[test]
+    fn the_vault_footer_dates_only_its_own_projects_updates() {
+        let _lint = olo_kit::lint::Lint::new();
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Olo Agent Armada", 1240., 680.), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, |app, cx| {
+            app.connecting = true;
+            app.active_tree = Some("t".into());
+            app.tab = MainTab::Vault;
+            app.side_pane.set_collapsed(true);
+            app.vault = VaultSnapshot { tree_id: "t".into(), storage: VaultStorage::Service, ..Default::default() };
+            app.vault_changed();
+            cx.invalidate();
+        });
+        let pushed = |tree: &'static str| {
+            ask(&window, move |app, cx| {
+                let snapshot = VaultSnapshot { tree_id: tree.into(), storage: VaultStorage::Service, ..Default::default() };
+                app.message(Msg::Push(Box::new(olo_armada_proto::ServerPush::VaultUpdated(snapshot))), cx);
+            });
+            olo_kit::lint::settle(&window);
+            olo_kit::lint::nodes(&window).into_iter().filter_map(|node| node.name).collect::<Vec<_>>()
+        };
+        let now = || chrono::Local::now().time();
+        let stamp = |at| olo_kit::tr!("Updated {}", crate::hhmm(at));
+        let before = now();
+        let other = pushed("other");
+        let here = pushed("t");
+        let times = [stamp(before), stamp(now())];
+        assert!(!times.iter().any(|time| other.contains(time)), "another project stamped this Vault");
+        assert!(times.iter().any(|time| here.contains(time)), "the Vault omitted the time of its last push");
+        assert!(ask(&window, |app, _| app.last_updated.is_none()), "the Vault changed the Providers timestamp");
+        window.close();
+    }
+
+    #[test]
     fn vault_footer_actions_stay_on_one_line_as_the_window_narrows() {
         use crate::projects::test_host::{alone_in_each, drawn_sized};
         if alone_in_each(&["en", "de", "ru"], "vault_tab::tests::vault_footer_actions_stay_on_one_line_as_the_window_narrows").is_none() {
@@ -1213,7 +1249,7 @@ mod tests {
             app.vault = VaultSnapshot { tree_id: "t".into(), shared_with_project: true, storage: VaultStorage::Service, supports_key_use: true, ..Default::default() };
             app.vault_changed();
             app.tab = MainTab::Vault;
-            app.last_updated = chrono::NaiveTime::from_hms_opt(13, 48, 0);
+            app.vault_pane.updated = chrono::NaiveTime::from_hms_opt(13, 48, 0);
             app.side_pane.set_collapsed(true);
             cx.invalidate();
         });

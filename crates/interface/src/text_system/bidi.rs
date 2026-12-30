@@ -164,6 +164,18 @@ impl BidiLayout {
         self.clusters.get(self.at(byte)).map(|c| c.x.clone())
     }
 
+    /// Clusters in a horizontal strip of an unwrapped line, from left to
+    /// right. Their source byte ranges need not be in reading order.
+    pub fn visible_clusters(&self, strip: Range<Pixels>) -> impl Iterator<Item = (Range<usize>, Range<Pixels>)> + '_ {
+        let first = if strip.is_empty() { self.visual.len() } else { self.visual.partition_point(|&i| self.clusters[i].x.end <= strip.start) };
+        self.visual[first..]
+            .iter()
+            .map(move |&i| &self.clusters[i])
+            .take_while(move |c| c.x.start < strip.end)
+            .filter(|c| !c.bytes.is_empty() && !c.x.is_empty())
+            .map(|c| (c.bytes.clone(), c.x.clone()))
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.clusters.len()
     }

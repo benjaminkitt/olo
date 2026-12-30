@@ -160,7 +160,7 @@ impl ArmadaEngine {
             let complete = faster == Some(CodexFasterModelPicker::Complete) || rate_limit == Some(CodexRateLimitMenu::KeepCurrentModel);
             if complete {
                 // Codex applies /keymap edits in the running TUI after writing them.
-                let default_keys = default_keys != Some(false) && crate::harness::codex_has_default_picker_keys(&stored.manifest, &self.store_of(&stored.manifest).codex, None);
+                let default_keys = default_keys != Some(false) && self.current_codex_keys(stored).is_ok();
                 self.with_run(&id, |run| run.codex_wait.default_keys = Some(default_keys));
                 if !default_keys {
                     if is_rate_limit {

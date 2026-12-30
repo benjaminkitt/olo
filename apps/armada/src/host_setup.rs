@@ -9680,8 +9680,53 @@ PROBE"#);
             self.sh(&format!("cd /home/olo-agent-armada && runuser -u olo-agent-armada -- /usr/local/bin/oa {args}"))
         }
 
-        /// Project `name` made (its id the name itself), in the account's home: every agent
-        /// and terminal is in a project.
+        /// Keep the shell's grid. The daemon publishes its output after applying it
+        /// to the screen, so each change can wake a fresh read through oa.
+        fn check_shell_reply(&self, setup: &SetupSuccess, expression: &str, reply: &str, read: &str, within: Duration) {
+            use olo_armada_proto::{Request, ResponseData, wire::ServerPush};
+            use std::sync::mpsc::sync_channel;
+
+            let (app, _) = crate::transport::ArmadaConn::connect(&setup.host_entry, &self.request().user).expect("connect to the test host");
+            let (opened, channel) = sync_channel(1);
+            let (changed, output) = sync_channel(1);
+            let _presence = app
+                .spawn_presence(
+                    None,
+                    move |push| match push {
+                        ServerPush::Present { conn } => {
+                            let _ = opened.try_send(conn);
+                        }
+                        ServerPush::PtyOutput { tree_id, handle, pty_id: Some(id), .. } if tree_id == "scratch" && handle == "shell" => {
+                            let _ = changed.try_send(id);
+                        }
+                        _ => {}
+                    },
+                    || {},
+                )
+                .expect("open the test host's presence channel");
+            let present = channel.recv_timeout(HANG_GUARD).expect("register the shell's viewer");
+            let attach = Request::PtyAttach { tree_id: "scratch".into(), handle: "shell".into(), cols: 0, rows: 0, present: Some(present), view_seq: Some(1) };
+            let ResponseData::PtyAttached { pty_id, ended: false, .. } = app.call_within(attach, HANG_GUARD).expect("attach to the shell") else {
+                panic!("the shell has no live terminal");
+            };
+            let (sent, why) = self.oa(&format!("send scratch shell 'echo {expression}'"));
+            assert!(sent, "could not send the command to the shell: {why}");
+            let deadline = std::time::Instant::now() + within;
+            let mut screen = String::new();
+            while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+                let Ok(id) = output.recv_timeout(left) else { break };
+                assert_eq!(id, pty_id, "another terminal replaced the shell");
+                let (ok, text) = self.oa(read);
+                assert!(ok, "could not read the shell: {text}");
+                if text.contains(reply) {
+                    return;
+                }
+                screen = text;
+            }
+            panic!("the shell did not show {reply} within {within:?}:\n{screen}");
+        }
+
+        /// Create a project in the account's home.
         fn project(&self, name: &str) {
             let (ok, out) = self.oa(&format!("project create {name} --folder /home/olo-agent-armada"));
             assert!(ok, "project {name} wasn't made:\n{out}");
@@ -9713,23 +9758,30 @@ PROBE"#);
             }
         }
 
-        /// The host as a release's own Set Up left it, carrying `released`, that release's
-        /// daemon: this build's steps, which are each release's but for two. (Every release
-        /// to v2026.12.08 wrote the same unit as this build, word for word; v2026.12.07's and
-        /// v2026.12.08's wait for the daemon also tried a sandbox, which changes nothing on
-        /// the host.) The two, said on standard error:
-        /// - what every release had that this build doesn't, `install-sandbox`: bubblewrap,
-        ///   without which a release's daemon starts no agent, installed as that step did;
-        /// - this build's step that no release had, `temp-clean`: left out (it runs `oa temp`,
-        ///   which no release's `oa` has).
-        fn set_up_as_released(&self, released: &Path) -> Result<SetupSuccess, SetupFailure> {
-            let (ok, out) = self.sh(
-                "command -v bwrap >/dev/null 2>&1 || if command -v dnf >/dev/null 2>&1; then dnf -y install bubblewrap; \
-                 else export DEBIAN_FRONTEND=noninteractive; apt-get install -y bubblewrap || { apt-get update && apt-get install -y bubblewrap; }; fi; command -v bwrap",
-            );
+        /// Releases through v2026.12.08.2 needed bubblewrap to start an agent.
+        /// Later releases configure temporary files and require named projects.
+        /// Ask the installed CLI which commands it has. Both report version 0.1.0.
+        fn set_up_as_released(&self, released: &Path) -> Result<(SetupSuccess, bool), SetupFailure> {
+            let done = self.set_up_leaving(released, &["temp-clean"])?;
+            let (ok, help) = self.oa("--help");
+            let offers = |command: &str| help.lines().any(|line| line.trim_start().starts_with(command));
+            assert!(ok && offers("oa agent add "), "the release did not list its commands: {help}");
+            let projects = offers("oa project create ");
+            if offers("oa temp clean ") {
+                // The first releases with cleanup took --days alone. This test
+                // owns the new account and checks that it has no choice yet.
+                assert!(self.daemon_answer().unwrap()["temp_clean_days"].is_null());
+                let (ok, out) = self.oa(&format!("temp clean --days {TEMP_DAYS}"));
+                assert!(ok, "the release couldn't set its cleanup period: {out}");
+                assert_eq!(self.daemon_answer().unwrap()["temp_clean_days"], TEMP_DAYS);
+                return Ok((done, projects));
+            }
+
+            let (ok, out) = self.sh("command -v bwrap >/dev/null 2>&1 || if command -v dnf >/dev/null 2>&1; then dnf -y install bubblewrap; \
+                 else export DEBIAN_FRONTEND=noninteractive; apt-get install -y bubblewrap || { apt-get update && apt-get install -y bubblewrap; }; fi; command -v bwrap");
             assert!(ok, "the releases' own `install-sandbox` (bubblewrap) failed:\n{out}");
-            eprintln!("as the release set it up: `install-sandbox`, which this build no longer has, as it did it (bwrap: {}); `temp-clean`, which no release had, left out", out.lines().last().unwrap_or("").trim());
-            self.set_up_leaving(released, &["temp-clean"])
+            eprintln!("bubblewrap is available and this release has no oa temp clean");
+            Ok((done, projects))
         }
 
         fn request(&self) -> SetupRequest {
@@ -9997,7 +10049,7 @@ PROBE"#);
         // Keep the account's Bash on both passes. The fresh host tests cover the
         // downloads of brush and the Agent Screens packages.
         let downloads = &["install-shell", "install-screen-libraries"];
-        host.set_up_leaving(&native, downloads).unwrap_or_else(|f| panic!("setting the host up failed:\n{}", said(&f)));
+        let first = host.set_up_leaving(&native, downloads).unwrap_or_else(|f| panic!("setting the host up failed:\n{}", said(&f)));
         let old_build = host.daemon_status().and_then(|s| s["build_sha256"].as_str().map(str::to_owned)).expect("the daemon says its build");
         assert_eq!(old_build, file_sha256_hex(&native).unwrap(), "the host did not start the native daemon");
         let (_, shell) = host.sh("getent passwd olo-agent-armada | cut -d: -f7");
@@ -10011,21 +10063,11 @@ PROBE"#);
             reply["data"]["data"].as_array()?.iter().find(|a| a["handle"] == "shell" && a["has_pty"] == true)?["pid"].as_u64()
         };
         let before = shell_pid(&host).expect("the shell runs under the older daemon");
-        // (Something on its screen, and a way to wait for what it shows.)
-        let shows = |host: &TestHost, text: &str| {
-            let deadline = std::time::Instant::now() + HANG_GUARD;
-            loop {
-                let (_, screen) = host.oa("read scratch shell --lines 60");
-                if screen.contains(text) || std::time::Instant::now() > deadline {
-                    return screen.contains(text);
-                }
-                std::thread::sleep(Duration::from_millis(250));
-            }
-        };
-        host.oa("send scratch shell 'echo before-$((40+2))'");
-        assert!(shows(&host, "before-42"), "the shell did not run what was typed");
+        // Only the shell's answer contains the sum. The terminal echoes the expression too.
+        let read = "read scratch shell --lines 60";
+        host.check_shell_reply(&first, "before-$((40+2))", "before-42", read, HANG_GUARD);
 
-        host.set_up_leaving(&carried, downloads).unwrap_or_else(|f| panic!("updating the host failed:\n{}", said(&f)));
+        let updated = host.set_up_leaving(&carried, downloads).unwrap_or_else(|f| panic!("updating the host failed:\n{}", said(&f)));
         let new_build = host.daemon_status().and_then(|s| s["build_sha256"].as_str().map(str::to_owned)).expect("the daemon says its build");
         assert_ne!(new_build, old_build, "the host is still running the same daemon build");
         assert_eq!(new_build, file_sha256_hex(&carried).unwrap(), "the running daemon is not the build the app carries (it was {old_build})");
@@ -10034,10 +10076,9 @@ PROBE"#);
         assert!(alive, "the shell's process is gone: {out}");
         // Its terminal is as it was, and goes on: what was on its screen is there under the
         // new build, and what is typed now is run and read.
-        let (_, screen) = host.oa("read scratch shell --lines 60");
+        let (_, screen) = host.oa(read);
         assert!(screen.contains("before-42"), "the shell's screen was not kept across the update:\n{screen}");
-        host.oa("send scratch shell 'echo after-$((40+3))'");
-        assert!(shows(&host, "after-43"), "the shell's terminal is not read after the update");
+        host.check_shell_reply(&updated, "after-$((40+3))", "after-43", read, HANG_GUARD);
     }
 
     /// An SSH agent of a person's desktop that isn't Olo's (`ssh-agent`), holding one key
@@ -10654,20 +10695,25 @@ esac
         true
     }
 
-    /// `var` as agent `handle`'s processes have it (read as root), once one runs; empty
-    /// where none does within 30 s.
-    fn agent_var(host: &TestHost, handle: &str, var: &str) -> String {
+    /// Find the agent's socket. Processes can exit while the guest
+    /// reads /proc, so discard those errors before opening each file.
+    fn agent_socket(host: &TestHost, handle: &str) -> String {
         let find = format!(
-            "for p in /proc/[0-9]*; do e=$(tr '\\0' '\\n' < $p/environ 2>/dev/null); if printf '%s\\n' \"$e\" | grep -qx 'OLO_ARMADA_AGENT={handle}'; then printf '%s\\n' \"$e\" | sed -n 's/^{var}=//p'; break; fi; done"
+            r#"for p in /proc/[0-9]*; do
+                e=$(tr '\0' '\n' 2>/dev/null < "$p/environ") || continue
+                printf '%s\n' "$e" | grep -Fxq 'OLO_ARMADA_AGENT={handle}' || continue
+                printf '%s\n' "$e" | grep '^OLO_ARMADA_SOCK=/' && break
+            done"#
         );
-        for _ in 0..60 {
-            let found = host.sh(&find).1.trim().to_owned();
-            if !found.is_empty() {
-                return found;
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let (ok, out) = host.sh(&find);
+            if ok && let Some(path) = out.lines().find_map(|s| s.strip_prefix("OLO_ARMADA_SOCK=")).filter(|s| s.starts_with('/')) {
+                return path.to_owned();
             }
+            assert!(std::time::Instant::now() < deadline, "no agent socket for {handle} in 30 s: {out}");
             std::thread::sleep(Duration::from_millis(500));
         }
-        String::new()
     }
 
     /// Agent `handle` (a shell, of tree `work`) asks the daemon by its own `oa`: `daemon=0`
@@ -10694,10 +10740,10 @@ esac
     /// the SSH fallback with each mode of its bridges open (rpc, push, present, keys, files,
     /// folders), show neither the person's handle, email or name, their key's fingerprint,
     /// nor their keys channel's writer, while the bridges are there, told them in their
-    /// first lines. And to a host set up from a release before `bridge` (the daemon
-    /// `OLO_ARMADA_RELEASED_DAEMON` names), by either road, the app starts its bridges with
-    /// the flags, says so (`person_on_command_line`, the sidebar's notice), and the other
-    /// account reads them there, as the notice says. Where OLO_ARMADA_TEST_LOGIN_SHELL names a
+    /// first lines. Check the installed release the same way if it accepts a
+    /// bridge hello. Only an older daemon needs the flags. Its command lines
+    /// and the sidebar's warning must agree on both transports.
+    /// Where OLO_ARMADA_TEST_LOGIN_SHELL names a
     /// shell (fish, tcsh), the account the app signs in as signs in to it, in a machine alone:
     /// every line is carried to it by `/bin/sh` (ARMADA-HOST-9 S-3), the hello and an older
     /// daemon's refusal with it.
@@ -10750,49 +10796,82 @@ esac
             conn
         };
 
-        // A host of this build's.
+        let private_bridges = |host: &TestHost, done: &SetupSuccess| {
+            // (The key the app signs in with, as its host entry names it: what the bridges are
+            // told is its fingerprint.)
+            let crate::config::SshAuth::KeyFile { path: key } = &done.host_entry.ssh_auth else { panic!("the host entry signs in with no key file: {:?}", done.host_entry.ssh_auth) };
+            let fingerprint = russh::keys::load_secret_key(key, None).expect("the host entry's key").public_key().fingerprint(russh::keys::HashAlg::Sha256).to_string();
+            let theirs = ["zoe-quill", "zoe.quill", "Zoe Quill", "Quill", fingerprint.as_str(), "zq-writer"];
+            let by_quic = connect(host, &done.host_entry, false);
+            let _quic_keys = by_quic.open_keys("zq-writer-quic").expect("a keys channel by QUIC");
+            let by_ssh = connect(host, &done.host_entry, true);
+            assert!(!by_quic.person_on_command_line() && !by_ssh.person_on_command_line(), "the app used identity flags with a daemon that accepts a bridge hello");
+            let made = by_ssh.call(Request::ProjectCreate { name: "work".into(), root_cwd: "/home/olo-agent-armada".into(), make_folder: false, accent: None });
+            assert!(made.is_ok(), "no project: {made:?}");
+            let term = olo_armada_proto::AgentManifest::minimal("work", "term-1", olo_armada_proto::CliKind::Command, "/home/olo-agent-armada");
+            let added = by_ssh.call(Request::AgentUpsert { manifest: term, start_now: false });
+            assert!(added.is_ok(), "no agent: {added:?}");
+            // (Each mode's bridge, held open as the app holds it.)
+            let mut line = by_ssh.ordered();
+            assert!(matches!(line.call_reply(Request::TreeList, Duration::from_secs(30)), Ok(reply) if reply.ok), "no answer on the line over SSH");
+            let _push = by_ssh.spawn_push_listener(|_| {}, || {});
+            let _present = by_ssh.spawn_presence(None, |_| {}, || {});
+            let _keys = by_ssh.open_keys("zq-writer-ssh").expect("a keys channel over SSH");
+            let _folders = by_ssh.open_folders().expect("a folders stream over SSH");
+            let put = olo_armada_proto::files::FileAsk::Put { tree_id: "work".into(), handle: "term-1".into(), agent_id: None, name: "f.txt".into(), size: 1 << 20, confirms: false };
+            let _file = by_ssh.open_files(put).expect("a file's stream over SSH");
+            let bridges = ["bridge quic", "bridge rpc", "bridge push", "bridge present", "bridge keys", "bridge files", "bridge folders"];
+            let seen = until_seen(host, &bridges);
+            for bridge in bridges {
+                assert!(seen.contains(bridge), "no `{bridge}` while connected: the proof saw nothing of it:\n{seen}");
+            }
+            for word in theirs {
+                assert!(!seen.contains(word), "another account of the host reads “{word}” on a command line:\n{seen}");
+            }
+            eprintln!("as another account, every bridge seen, nothing of the person ({} lines read)", seen.lines().count());
+        };
         let host = TestHost::start("argv");
         let done = host.set_up().unwrap_or_else(|f| panic!("setting the host up failed:\n{}", said(&f)));
         signs_in_to_it(&host);
-        // (The key the app signs in with, as its host entry names it: what the bridges are
-        // told is its fingerprint.)
-        let crate::config::SshAuth::KeyFile { path: key } = &done.host_entry.ssh_auth else { panic!("the host entry signs in with no key file: {:?}", done.host_entry.ssh_auth) };
-        let fingerprint = russh::keys::load_secret_key(key, None).expect("the host entry's key").public_key().fingerprint(russh::keys::HashAlg::Sha256).to_string();
-        let theirs = ["zoe-quill", "zoe.quill", "Zoe Quill", "Quill", fingerprint.as_str(), "zq-writer"];
-        let by_quic = connect(&host, &done.host_entry, false);
-        let _quic_keys = by_quic.open_keys("zq-writer-quic").expect("a keys channel by QUIC");
-        let by_ssh = connect(&host, &done.host_entry, true);
-        assert!(!by_quic.person_on_command_line() && !by_ssh.person_on_command_line(), "a daemon of this build was taken for an older one");
-        let made = by_ssh.call(Request::ProjectCreate { name: "work".into(), root_cwd: "/home/olo-agent-armada".into(), make_folder: false, accent: None });
-        assert!(made.is_ok(), "no project: {made:?}");
-        let term = olo_armada_proto::AgentManifest::minimal("work", "term-1", olo_armada_proto::CliKind::Command, "/home/olo-agent-armada");
-        let added = by_ssh.call(Request::AgentUpsert { manifest: term, start_now: false });
-        assert!(added.is_ok(), "no agent: {added:?}");
-        // (Each mode's bridge, held open as the app holds it.)
-        let mut line = by_ssh.ordered();
-        assert!(matches!(line.call_reply(Request::TreeList, Duration::from_secs(30)), Ok(reply) if reply.ok), "no answer on the line over SSH");
-        let _push = by_ssh.spawn_push_listener(|_| {}, || {});
-        let _present = by_ssh.spawn_presence(None, |_| {}, || {});
-        let _keys = by_ssh.open_keys("zq-writer-ssh").expect("a keys channel over SSH");
-        let _folders = by_ssh.open_folders().expect("a folders stream over SSH");
-        let put = olo_armada_proto::files::FileAsk::Put { tree_id: "work".into(), handle: "term-1".into(), agent_id: None, name: "f.txt".into(), size: 1 << 20, confirms: false };
-        let _file = by_ssh.open_files(put).expect("a file's stream over SSH");
-        let bridges = ["bridge quic", "bridge rpc", "bridge push", "bridge present", "bridge keys", "bridge files", "bridge folders"];
-        let seen = until_seen(&host, &bridges);
-        for bridge in bridges {
-            assert!(seen.contains(bridge), "no `{bridge}` while connected: the proof saw nothing of it:\n{seen}");
-        }
-        for word in theirs {
-            assert!(!seen.contains(word), "another account of the host reads “{word}” on a command line:\n{seen}");
-        }
-        eprintln!("this build's daemon: as another account, every bridge seen, nothing of the person ({} lines read)", seen.lines().count());
-        drop((line, by_quic, by_ssh));
+        private_bridges(&host, &done);
         drop(host);
 
-        // A host set up from a release before `bridge`: the flags, said.
-        let old = TestHost::start("argv-old");
-        let done = old.set_up_as_released(&released).unwrap_or_else(|f| panic!("setting the host up as the release did failed:\n{}", said(&f)));
+        let old = TestHost::start("argv-release");
+        let (done, _) = old.set_up_as_released(&released).unwrap_or_else(|f| panic!("setting the host up as the release did failed:\n{}", said(&f)));
         signs_in_to_it(&old);
+        // Test the installed program independently of the app's fallback.
+        // A working RPC proves the release accepts a first-line hello.
+        let hello = olo_armada_proto::bridge::BridgeHello { handle: person.handle.clone(), email: person.email.clone(), name: person.display_name.clone(), ..Default::default() }.line();
+        let ask = serde_json::json!({ "id": 11, "caller": {}, "request": Request::TreeList });
+        let (modern, result) = old.sh_in("cd /home/olo-agent-armada && runuser -u olo-agent-armada -- /usr/local/bin/olo-armadad bridge rpc", Some(format!("{hello}{ask}\n").as_bytes()));
+        if modern {
+            let reply: serde_json::Value = serde_json::from_str(&result).expect("the release's bridge RPC reply");
+            assert!(reply["id"] == 11 && reply["ok"] == true, "bridge did not list projects: {reply}");
+            private_bridges(&old, &done);
+            return;
+        }
+        assert!(result.contains("unknown command `bridge`"), "the release failed to answer the bridge probe: {result}");
+        // Set Up already connected to this VM through its one forwarded
+        // UDP port. Before v2026.12.07 the bridge ignored SSH closing.
+        // Give that specific process its bounded QUIC idle timeout.
+        if old.vm && done.transport_label == "CNSA 2.0 QUIC" {
+            let started = std::time::Instant::now();
+            let (ended, said) = old.sh(&format!(
+                r#"for cmd in /proc/[0-9]*/cmdline; do
+    grep -Fxzq quic-bridge "$cmd" 2>/dev/null || continue
+    grep -Fxzq '{}' "$cmd" 2>/dev/null || continue
+    proc=${{cmd%/cmdline}}
+    pid=${{proc##*/}}
+    echo "Waiting for Set Up's QUIC bridge (PID $pid)"
+    timeout 75 tail --pid="$pid" -f /dev/null || exit 1
+done"#,
+                sh_escape(&old.request().user.email)
+            ));
+            assert!(ended, "Set Up's QUIC bridge did not release its port: {said}");
+            if !said.is_empty() {
+                eprintln!("{} ended after {:?}", said.trim(), started.elapsed());
+            }
+        }
         let by_quic = connect(&old, &done.host_entry, false);
         let by_ssh = connect(&old, &done.host_entry, true);
         assert!(by_quic.person_on_command_line() && by_ssh.person_on_command_line(), "the app didn't say the person is on the older daemon's command lines");
@@ -10836,14 +10915,15 @@ esac
         let Some(released) = released_daemon() else { return };
         let host = TestHost::start("gone");
         let carried = carried_daemon_file_in(&host.dir.join("daemon"), "x86_64").expect("the app carries a daemon for x86_64 hosts");
-        host.set_up_as_released(&released).unwrap_or_else(|f| panic!("setting the host up as the release did failed:\n{}", said(&f)));
-        // (The release makes `work` for its first agent, no project made first: under this
-        // build, `work` is a project for being there.)
+        let (_, projects) = host.set_up_as_released(&released).unwrap_or_else(|f| panic!("setting the host up as the release did failed:\n{}", said(&f)));
+        if projects {
+            host.project("work");
+        }
         for handle in ["one", "two"] {
             let (ok, out) = host.oa(&format!("agent add work {handle} --cli command --cwd /home/olo-agent-armada --start"));
             assert!(ok, "{out}");
         }
-        let sock = agent_var(&host, "one", "OLO_ARMADA_SOCK");
+        let sock = agent_socket(&host, "one");
         if !sock.starts_with("/run/user/") {
             eprintln!("not tried: this release put its agents' sockets at {sock:?}, in no login's folder");
             return;
@@ -10871,7 +10951,7 @@ esac
 
         let (ok, out) = host.oa("agent add work three --cli command --cwd /home/olo-agent-armada --start");
         assert!(ok, "the daemon starts no agent after cutting two off:\n{out}");
-        let sock = agent_var(&host, "three", "OLO_ARMADA_SOCK");
+        let sock = agent_socket(&host, "three");
         assert!(sock.starts_with("/home/olo-agent-armada/.local/state/olo-armada/run/"), "a new run's sockets aren't in the daemon's own folder: {sock}");
         assert_eq!(asks_daemon(&host, "three", 1), "daemon=0");
     }
@@ -10888,11 +10968,13 @@ esac
         let Some(released) = released_daemon() else { return };
         let host = TestHost::start("unlinger");
         let carried = carried_daemon_file_in(&host.dir.join("daemon"), "x86_64").expect("the app carries a daemon for x86_64 hosts");
-        host.set_up_as_released(&released).unwrap_or_else(|f| panic!("setting the host up as the release did failed:\n{}", said(&f)));
-        // (The release makes `work` for its first agent, as above.)
+        let (_, projects) = host.set_up_as_released(&released).unwrap_or_else(|f| panic!("setting the host up as the release did failed:\n{}", said(&f)));
+        if projects {
+            host.project("work");
+        }
         let (ok, out) = host.oa("agent add work old --cli command --cwd /home/olo-agent-armada --start");
         assert!(ok, "{out}");
-        if !agent_var(&host, "old", "OLO_ARMADA_SOCK").starts_with("/run/user/") {
+        if !agent_socket(&host, "old").starts_with("/run/user/") {
             eprintln!("not tried: this release put its agents' sockets in no login's folder");
             return;
         }
@@ -10910,7 +10992,7 @@ esac
         assert!(!status.contains("login's runtime folder"), "said while the account lingers:\n{status}");
         let (ok, out) = host.oa("agent add work new --cli command --cwd /home/olo-agent-armada --start");
         assert!(ok, "{out}");
-        assert!(agent_var(&host, "new", "OLO_ARMADA_SOCK").starts_with("/home/olo-agent-armada/.local/state/olo-armada/run/"));
+        assert!(agent_socket(&host, "new").starts_with("/home/olo-agent-armada/.local/state/olo-armada/run/"));
         let pid = host.daemon_pid();
 
         let (ok, out) = host.sh("loginctl disable-linger olo-agent-armada");
@@ -11121,10 +11203,8 @@ esac
     /// - the keys link an older app made (`~/.local/state/olo-armada-keys`, and the ssh
     ///   configuration that named it): one from v2026.12.07 on removes it as it starts, one
     ///   from before leaves it; this build removes it, the person's own ssh configuration kept.
-    /// - the tree its app made for terminals opened with no tree (`terminals`): holding a
-    ///   terminal whose run this build takes up, the project "Terminals", the terminal in
-    ///   it, gone once that terminal is closed; one whose run it can't take up (a release
-    ///   before v2026.12.07), gone with the terminal the update ended (ARMADA-HOST-12).
+    /// - a terminal in its project. Older apps made a separate tree named
+    ///   `terminals`. Only that tree disappears with the last terminal.
     ///
     /// What it ran against is said on standard error: the file's SHA-256 read on the host,
     /// every release saying its version is 0.1.0, and what that release left. Where no
@@ -11139,9 +11219,12 @@ esac
         };
         let host = TestHost::start("release");
         let carried = carried_daemon_file_in(&host.dir.join("daemon"), "x86_64").expect("the app carries a daemon for x86_64 hosts");
-        host.set_up_as_released(&released).unwrap_or_else(|f| panic!("setting the host up as the release did failed:\n{}", said(&f)));
-        let (_, which) = host.sh("/usr/local/bin/olo-armadad --version; sha256sum /usr/local/bin/olo-armadad | cut -d' ' -f1");
-        eprintln!("tried against {}: {}", released.display(), which.split_whitespace().collect::<Vec<_>>().join(" "));
+        let (_, projects) = host.set_up_as_released(&released).unwrap_or_else(|f| panic!("setting the host up as the release did failed:\n{}", said(&f)));
+        let old_build = file_sha256_hex(&released).unwrap();
+        let new_build = file_sha256_hex(&carried).unwrap();
+        assert_ne!(old_build, new_build, "the release and the app carry the same daemon");
+        assert_eq!(host.daemon_answer().unwrap()["build_sha256"], old_build);
+        eprintln!("tried against {}: {old_build}, explicit projects: {projects}", released.display());
         let waited = |test: &str| {
             let deadline = std::time::Instant::now() + Duration::from_secs(30);
             while !host.sh(test).0 {
@@ -11163,6 +11246,7 @@ esac
         assert!(ok, "{out}");
         assert!(waited("cd /home/olo-agent-armada && runuser -u olo-agent-armada -- /usr/local/bin/oa list"), "the release's daemon didn't answer once started again");
         let leaves_link = host.sh("cd /home/olo-agent-armada && test -e .ssh/olo-armada-keys.conf -o -e .local/state/olo-armada-keys").0;
+        // The project commands and the run handover format changed at different times.
         // Its runs' mark, as it keeps it in its state. (The host has no sqlite3: the row's
         // record holds its two texts side by side, key then value, in the file or its WAL.)
         let (_, marks) = host.sh("cat /home/olo-agent-armada/.local/state/olo-armada/armada.db* | grep -ao 'sandbox_version[0-9]*' | sort -u");
@@ -11175,70 +11259,59 @@ esac
             if leaves_link { "the keys link" } else { "no keys link (removed as it started)" }
         );
 
-        // (The release makes a tree for its first agent: no project is made first.)
+        if projects {
+            host.project("Scratch");
+        }
         let (started, out) = host.oa("agent add scratch shell --cli command --cwd /home/olo-agent-armada --start");
         assert!(started, "{out}");
-        // A terminal opened as the release's app opened one with no tree chosen: in the tree
-        // it made for it, `terminals`.
-        let (opened, out) = host.oa("agent add terminals term-1 --cli command --cwd /home/olo-agent-armada --role terminal --tag terminal --start");
+        let tree = if projects { "scratch" } else { "terminals" };
+        let (opened, out) = host.oa(&format!("agent add {tree} term-1 --cli command --cwd /home/olo-agent-armada --role terminal --tag terminal --start"));
         assert!(opened, "{out}");
-        let shell_pid = |host: &TestHost| -> Option<u64> {
-            let (ok, out) = host.oa("list --tree scratch --json");
-            let reply: serde_json::Value = serde_json::from_str(&out).ok().filter(|_| ok)?;
-            reply["data"]["data"].as_array()?.iter().find(|a| a["handle"] == "shell" && a["has_pty"] == true)?["pid"].as_u64()
+        let rows = |command: &str| {
+            let (ok, out) = host.oa(command);
+            assert!(ok, "oa {command}: {out}");
+            let reply: serde_json::Value = serde_json::from_str(&out).unwrap();
+            reply["data"]["data"].as_array().expect("a list from oa").clone()
         };
-        let answers = |host: &TestHost, word: u32| -> String {
-            // (Its sum, not its word, typed: what is typed is on the screen too.)
-            host.oa(&format!("send scratch shell 'echo again-$(({}+1))'", word - 1));
-            let deadline = std::time::Instant::now() + Duration::from_secs(20);
-            loop {
-                let (_, screen) = host.oa("read scratch shell --lines 40 --raw");
-                if screen.contains(&format!("again-{word}")) || std::time::Instant::now() > deadline {
-                    return screen;
-                }
-                std::thread::sleep(Duration::from_millis(250));
-            }
+        let live_pid = |project: &str, handle: &str| {
+            rows(&format!("list --tree {project} --json")).into_iter().find(|a| a["handle"] == handle && a["tree_id"] == project && a["has_pty"] == true).and_then(|a| a["pid"].as_u64())
         };
-        let old = shell_pid(&host).expect("the shell runs under the released daemon");
+        let old = live_pid("scratch", "shell").expect("the shell runs under the released daemon");
+        let terminal = live_pid(tree, "term-1").expect("the terminal runs under the released daemon");
 
-        host.set_up_with(&carried).unwrap_or_else(|f| panic!("updating the host from the release failed:\n{}", said(&f)));
-        // (Its `~/tmp` step, which no release had, asked this build's daemon through this
-        // build's `oa`: the days are the daemon's now.)
-        let (_, status) = host.oa("status --json");
-        assert!(status.replace(' ', "").contains(&format!("\"temp_clean_days\":{TEMP_DAYS}")), "the update didn't give ~/tmp its days:\n{status}");
-        // That tree of terminals. Its terminal's run taken up, it is the project "Terminals",
-        // the terminal in it, gone once that is closed. Not taken up, the update ended the
-        // terminal's shell, and the terminal went as a closed one does, the tree with it.
-        // Either way nothing of it is left: in the projects, or in the agents of every
-        // project, where a person or `oa` finds what there is (no row in a tree that no list
-        // shows: `a_terminal_an_update_ends_takes_the_old_tree_of_terminals_with_it`).
+        let updated = host.set_up_with(&carried).unwrap_or_else(|f| panic!("updating the host from the release failed:\n{}", said(&f)));
+        let answers = |word: u32| {
+            host.check_shell_reply(&updated, &format!("again-$(({}+1))", word - 1), &format!("again-{word}"), "read scratch shell --lines 40 --raw", Duration::from_secs(20));
+        };
+        let status = host.daemon_answer().unwrap();
+        assert_eq!(status["build_sha256"], new_build);
+        assert_eq!(status["temp_clean_days"], TEMP_DAYS);
+        let project_list = || rows("project list --json");
         if taken_up {
-            let (ok, projects) = host.oa("project list");
-            assert!(ok && projects.lines().any(|l| l.starts_with("Terminals ") && l.contains(" terminals ")), "the release's terminals aren't the project Terminals:\n{projects}");
-            let (ok, out) = host.oa("stop terminals term-1");
+            assert_eq!(live_pid(tree, "term-1"), Some(terminal), "the terminal changed during the update");
+            let name = if projects { "Scratch" } else { "Terminals" };
+            assert!(project_list().iter().any(|p| p["tree_id"] == tree && p["name"] == name), "the updated host lost {name}");
+            let (ok, out) = host.oa(&format!("stop {tree} term-1"));
             assert!(ok, "the release's terminal couldn't be closed:\n{out}");
         }
-        let left = |host: &TestHost| -> Option<String> {
-            let (ok, projects) = host.oa("project list");
-            let (listed, agents) = host.oa("list --json");
-            let every: Option<serde_json::Value> = serde_json::from_str(&agents).ok().filter(|_| listed);
-            let none = every.as_ref().and_then(|r| r["data"]["data"].as_array()).is_some_and(|all| all.iter().all(|a| a["tree_id"] != "terminals"));
-            (!ok || projects.contains("Terminals") || !none).then(|| format!("projects:\n{projects}\nagents:\n{agents}"))
-        };
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
-        while let Some(said) = left(&host) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the release's terminal ({}) is left in 30 s:\n{said}",
-                if taken_up { "closed" } else { "ended by the update" }
-            );
+        loop {
+            let agents = rows("list --json");
+            let listed = project_list();
+            let terminal_left = agents.iter().any(|a| a["handle"] == "term-1" || (!projects && a["tree_id"] == "terminals"));
+            if !terminal_left && (projects || listed.iter().all(|p| p["tree_id"] != "terminals")) {
+                if projects {
+                    assert!(listed.iter().any(|p| p["tree_id"] == "scratch" && p["name"] == "Scratch"), "closing the terminal removed its project");
+                }
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "terminal cleanup in {tree} is still pending: {listed:?}, {agents:?}");
             std::thread::sleep(Duration::from_millis(300));
         }
         if taken_up {
             assert!(host.sh(&format!("kill -0 {old}")).0, "a run the release marked and handed over was ended");
-            assert_eq!(shell_pid(&host), Some(old), "the run the release handed over isn't the agent's");
-            let screen = answers(&host, 41);
-            assert!(screen.contains("again-41"), "the shell taken up doesn't answer:\n{screen}");
+            assert_eq!(live_pid("scratch", "shell"), Some(old), "the run the release handed over isn't the agent's");
+            answers(41);
             let (ok, out) = host.oa("stop scratch shell");
             assert!(ok, "the shell taken up couldn't be stopped:\n{out}");
         } else {
@@ -11246,10 +11319,9 @@ esac
         }
         let (ok, out) = host.oa("start scratch shell");
         assert!(ok || out.contains("already"), "the agent wasn't kept to start again:\n{out}");
-        let new = shell_pid(&host).expect("the shell runs again");
+        let new = live_pid("scratch", "shell").expect("the shell runs again");
         assert_ne!(new, old);
-        let screen = answers(&host, 42);
-        assert!(screen.contains("again-42"), "the shell started again doesn't answer:\n{screen}");
+        answers(42);
         let (_, under) = host.sh(&format!("tr '\\0' _ < /proc/{new}/cmdline"));
         assert!(under.contains("_agent-init_"), "the shell started again isn't under this build's init: {under:?}");
         let (_, left) = host.sh("cd /home/olo-agent-armada && ls -d .local/state/olo-armada-keys .ssh/olo-armada-keys.conf 2>/dev/null; cat .ssh/config");

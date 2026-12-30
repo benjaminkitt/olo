@@ -269,17 +269,21 @@ oa last <TREE_ID> <HANDLE>                           # its latest turn's last wo
 ```
 - **No HANDLE**: every agent below you (a person: every agent of the tree).
 - **What it gives** (`--for`, all three unless said):
-  - `turn`: a turn ended (`agent_idle`, `agent_done`), with its last words whole, as its
-    harness's record gives them, up to 262,144 characters (`words_from: "record"`). Words
-    read off its screen instead say `words_from: "screen"`: its last lines, 2,048
-    characters at most, maybe not its whole answer (Pi's and a command's always; Claude
-    Code's, Codex's or Antigravity's where its record had none of the turn).
-  - `asking`: a box it stands on, with the tool, its input whole and its choices, and the
-    `oa approve …` / `oa answer …` line that answers it (`approval_needed`,
-    `question_needed`); or a call auto mode's check refused (`auto_mode_refused`, the
-    first of its turn: the tool, the call and why, then a line: how many this turn, the
-    latest, and that you can't approve it). A refusal has no box: see "What an agent's
-    auto mode does" below.
+  - `turn` reports `agent_idle` or `agent_done`. The initial prompt can
+    report idle before the agent answers. After a restart, it can still
+    show the previous answer. If your message is still waiting, wait again.
+    `words_from: "record"` gives up to 262,144 characters from the
+    transcript, including Pi's. `words_from: "screen"` gives up to 2,048
+    characters from the terminal and can omit part of the reply.
+  - `asking` reports an approval request (`approval_needed`) or a question
+    (`question_needed`). Use the choices shown with `oa approve` or
+    `oa answer`. When a question has a `dialog` field, a person must
+    choose in the terminal. This includes Pi's question about trusting
+    a project folder. Messages wait until the menu closes.
+    `auto_mode_refused` reports the first call auto mode refused in
+    a turn, why it was refused, and the latest count and call.
+    You can't approve a refusal. See "What an agent's auto mode
+    does" below.
   - `exit`: its run ended (`agent_exited`, its code), or it can't go on: signed out, out
     of quota, its words filtered (`state_changed` into one of those), or not the
     conversation it resumed (`resume_mismatch`).
