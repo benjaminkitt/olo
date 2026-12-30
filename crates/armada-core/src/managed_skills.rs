@@ -103,8 +103,16 @@ fn hex(bytes: impl IntoIterator<Item = u8>) -> String {
     hex
 }
 
+fn valid_revision(row: &Installed) -> bool {
+    valid_name(&row.name) && row.revision.len() == 64 && row.revision.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn revision_folder(state: &Path, row: &Installed) -> PathBuf {
+    state.join("skills/objects").join(&row.revision)
+}
+
 fn object(state: &Path, row: &Installed) -> PathBuf {
-    state.join("skills/objects").join(&row.revision).join(&row.name)
+    revision_folder(state, row).join(&row.name)
 }
 
 fn check(row: &Installed, path: &Path) -> Result<Files> {
@@ -152,8 +160,15 @@ fn readers(row: &Installed) -> Vec<CliKind> {
     result
 }
 
+// The registry holds text. Keep ordinary paths as they were and preserve
+// every byte of other names in a file URI. Only object() supplies a path to open.
+fn saved_folder(state: &Path, row: &Installed) -> String {
+    let path = revision_folder(state, row);
+    path.into_os_string().into_string().unwrap_or_else(|path| url::Url::from_file_path(path).expect("the daemon's state folder is absolute").to_string())
+}
+
 fn location(state: &Path, row: &Installed, harnesses: Vec<CliKind>) -> CopyAt {
-    CopyAt { folder: object(state, row).parent().unwrap().to_string_lossy().into_owned(), harnesses, conflict: false }
+    CopyAt { folder: saved_folder(state, row), harnesses, conflict: false }
 }
 
 // Check both the index and HEAD. A user may have staged a formerly
@@ -196,7 +211,7 @@ impl ArmadaEngine {
     fn migrate_skill(&self, old: &Installed) -> Result<()> {
         let mut row = old.clone();
         let Origin::Imported { source } = &row.origin else { return Ok(()) };
-        if !valid_name(&row.name) || row.revision.len() != 64 || !row.revision.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !valid_revision(&row) {
             return Ok(());
         }
         let tree = row.projects.first().map_or("", String::as_str);
@@ -204,10 +219,15 @@ impl ArmadaEngine {
         if !row.copies.is_empty() && row.copies.iter().all(|c| c.folder == location.folder) {
             return Ok(());
         }
-        // A daemon started with a relative --state-dir already saved this
-        // revision. Its source may have changed or disappeared since then.
+        // An unmatched file URI names another state folder.
+        if row.copies.iter().any(|c| c.folder.starts_with("file:///")) {
+            return Ok(());
+        }
+        // Older daemons saved a relative path or the displayed name of a
+        // non-UTF-8 path. Verify the local object before updating that entry.
+        // The displayed name may lead to a different folder. Never open it.
         if let [copy] = row.copies.as_slice()
-            && Path::new(&copy.folder).is_relative()
+            && (Path::new(&copy.folder).is_relative() || (self.state_dir.to_str().is_none() && revision_folder(&self.state_dir, &row).to_string_lossy() == copy.folder))
             && check(&row, &object(&self.state_dir, &row)).is_ok()
         {
             row.copies = vec![location];
