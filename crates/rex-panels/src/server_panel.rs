@@ -696,7 +696,12 @@ pub fn render_stage(
             if log.is_some() {
                 foot = foot.child(button("Show Log", ServerDo::ShowLog));
             }
-            wrap(icon, failed(managed, what, why, said, width), foot.child(button("OK", ServerDo::Back).default(true)))
+            let actions = foot.child(button("OK", ServerDo::Back).default(true));
+            if in_tab && icon == "warning" && said.is_empty() && log.is_none() {
+                olo_kit::widgets::alert_card(olo_kit::widgets::Tone::Warning, what.clone(), why.clone(), actions)
+            } else {
+                wrap(icon, failed(managed, what, why, said, width), actions)
+            }
         }
         _ => return None,
     })
