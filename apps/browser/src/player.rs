@@ -38,13 +38,13 @@ impl Browser {
     pub fn pop_out(&mut self, index: usize, view: u64, width: i32, height: i32, cx: &mut Cx<Self>) {
         let owner = self.tabs[index].id;
         let run = self.tabs[index].run;
-        if self.selected != index || !self.showing_page() || !cx.is_window_active() || self.profile.agent {
+        let id = Identity { window: next_id(), ..owner };
+        if self.selected != index || !self.showing_page() || !cx.is_window_active() || self.profile.agent || self.profile.gpu_stop.lock().unwrap().affects(&self.tabs[index]) {
             let _ = self.profile.send(run, Some(owner), view, next_id(), Action::PipEnd { keep_playing: true });
             return;
         }
         let owner_view = self.tab().view;
         let profile = self.profile.clone();
-        let id = Identity { window: next_id(), ..owner };
         let (width, height) = player_size(width, height);
         let title = if profile.private { tr("Video (Private)") } else { tr("Picture in Picture") };
         let options = WindowOptions::new(title, width, height).min_size(300., 166.).floating();
@@ -116,6 +116,11 @@ struct Player {
 }
 
 impl Player {
+    fn lost_gpu(&self) -> bool {
+        let stop = *self.profile.gpu_stop.lock().unwrap();
+        stop.run == self.run && self.id.window < stop.before
+    }
+
     fn gpu_failed(&mut self, cx: &mut Cx<Self>) {
         self.end = End::GpuFailure;
         cx.close_window();
@@ -146,6 +151,10 @@ impl Player {
     }
 
     fn resize(&mut self, viewport: Viewport, cx: &mut Cx<Self>) {
+        // A player opening in another window can miss the broadcast.
+        if !self.bound && self.lost_gpu() {
+            return self.gpu_failed(cx);
+        }
         if self.viewport != Some(viewport) {
             if self.profile.watch.reserve(self.id, viewport, false).is_err() {
                 self.end = End::Return;
@@ -168,7 +177,7 @@ impl View for Player {
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
             Msg::Geometry(_, viewport) => self.resize(viewport, cx),
-            Msg::Event(_, event) if event.id == Some(self.id) && event.view == self.view => match event.change {
+            Msg::Event(run, event) if run == self.run && event.id == Some(self.id) && event.view == self.view => match event.change {
                 Change::PipSize { width, height } => {
                     let (w, h) = player_size(width, height);
                     cx.resize_window(size(px(w), px(h)));
@@ -197,7 +206,7 @@ impl View for Player {
                     cx.close_window();
                 }
             }
-            Msg::GpuStopped(run) if run == self.run => self.gpu_failed(cx),
+            Msg::GpuStopped(run) if run == self.run && self.lost_gpu() => self.gpu_failed(cx),
             // The profile tells every player when any engine run ends. Ignore other runs.
             Msg::Lost(run, _) if run == self.run => {
                 self.ended = true;

@@ -1043,6 +1043,7 @@ Use the same staged set for the compositor restart checks.
 
 ```sh
 TSESSION_GPU=1 tools/browser/fault-check "$TMPDIR/restart" gpu-start gpu gpu-limit
+TSESSION_GPU=1 tools/browser/navigation-check "$TMPDIR/child" --related-gpu-loss
 tools/browser/frame-check
 ```
 
@@ -1050,7 +1051,11 @@ The first check interrupts Browser’s own compositor during launch and
 after a visible paint. The original page must draw at a new scale and
 receive both ends of a keystroke without reloading. After three restarts,
 the next failure must give the person a GPU warning. Reload must display
-a fresh GPU frame. The second check uses a private software display so
+a fresh GPU frame. The navigation check stops the compositor while a new
+page waits for its tab. The warning must show that page’s address. Reload
+must fetch the same address once and display it from a DMA-BUF.
+
+The frame check uses a private software display so
 it can read the frame back. It withholds a release until a replacement
 compositor has reused the old bitmap number. The released buffer must
 stay separate from the visible one and the next paint must arrive.

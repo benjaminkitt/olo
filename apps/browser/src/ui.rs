@@ -790,6 +790,8 @@ impl Browser {
             (tab.failure_heading(), detail)
         } else if matches!(tab.error, Some(crate::tabs::PageError::MemoryLimit)) {
             (tr("Browser could not open the page.").to_owned(), Some(tr("This page ran out of memory.").to_owned()))
+        } else if matches!(tab.error, Some(crate::tabs::PageError::Gpu)) {
+            (tr("Browser could not open the page.").to_owned(), Some(tr("Browser couldn’t display this page on the GPU. Reload the page to try again.").to_owned()))
         } else if let Some(crate::tabs::PageError::Failed(detail)) = &tab.error {
             (tr("Browser could not open the page.").to_owned(), Some(detail.clone()))
         } else {

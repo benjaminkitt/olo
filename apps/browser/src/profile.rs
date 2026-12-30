@@ -92,6 +92,21 @@ struct Routes {
     active: Option<u64>,
 }
 
+/// GPU recovery can keep the same engine run. Remember which views
+/// were already open and which child views Hub had offered by then.
+#[derive(Clone, Copy, Default)]
+pub struct GpuStop {
+    pub run: u64,
+    pub before: u64,
+    pub last_child: u64,
+}
+
+impl GpuStop {
+    pub fn affects(self, tab: &crate::Tab) -> bool {
+        tab.on(self.run) && (tab.open_request < self.before || tab.adopting_view.is_some_and(|token| token <= self.last_child))
+    }
+}
+
 pub struct Profile {
     pub folder: Arc<Folder>,
     directory: PathBuf,
@@ -102,7 +117,7 @@ pub struct Profile {
     pub store: Option<Store>,
     pub recent: crate::passwords::Recent,
     pub hub: AtomicU32,
-    pub gpu: AtomicBool,
+    pub gpu_stop: Mutex<GpuStop>,
     pub high_resolution: AtomicBool,
     pub agent: bool,
     #[cfg(any(debug_assertions, feature = "development"))]
@@ -226,7 +241,7 @@ impl Profile {
             recent: Default::default(),
             transfers: Transfers::new(number, reports),
             hub: AtomicU32::new(0),
-            gpu: AtomicBool::new(false),
+            gpu_stop: Mutex::default(),
             high_resolution: AtomicBool::new(false),
             engine: Mutex::default(),
             routes,
@@ -277,12 +292,22 @@ impl Profile {
 
     /// Opens a view for `id` with the action `open` makes for the engine
     /// run it will be on, starting the engine when none runs. Returns
-    /// that run's number, which the view's later commands name.
-    pub fn open(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>, id: Identity, request: u64, open: impl FnOnce(u64) -> Action) -> io::Result<u64> {
+    /// the run and request numbers. Allocate the request under the engine
+    /// lock to order Open and the GPU stop together.
+    pub fn open(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>, id: Identity, open: impl FnOnce(u64) -> Action) -> io::Result<(u64, u64)> {
         if id.profile != self.number {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        seat(&self.engine, || self.start(check), |run| Command { id: Some(id), view: 0, request, action: open(run) })
+        let mut request = 0;
+        let run = seat(
+            &self.engine,
+            || self.start(check),
+            |run| {
+                request = next_id();
+                Command { id: Some(id), view: 0, request, action: open(run) }
+            },
+        )?;
+        Ok((run, request))
     }
 
     fn launch(&self, root: PathBuf, dark: bool) -> io::Result<Launch> {
@@ -329,6 +354,8 @@ impl Profile {
             buffers: HashMap::new(),
             members: Vec::new(),
             modifiers: options.modifiers.clone(),
+            gpu: false,
+            last_child: 0,
         };
         let watch = self.watch.clone();
         let engine = Engine::start(options, check, move |pid| watch.attach(pid), move |event| receiver.receive(event))?;
@@ -387,6 +414,8 @@ struct Receiver {
     generation: u64,
     members: Vec<olo_browser_engine::Member>,
     modifiers: Vec<u64>,
+    gpu: bool,
+    last_child: u64,
     buffers: HashMap<(u64, i32), u64>,
 }
 
@@ -455,11 +484,24 @@ impl Receiver {
                     event.change = Change::Lost(gpu_start_error().into());
                 }
                 Change::AppGpuPaintingChanged { gpu_painting_enabled } => {
-                    if !self.modifiers.is_empty() && owner.gpu.swap(gpu_painting_enabled, Ordering::AcqRel) && !gpu_painting_enabled {
-                        drop(running);
-                        owner.broadcast(|| Msg::GpuStopped(self.generation));
+                    if !self.modifiers.is_empty() && self.gpu != gpu_painting_enabled {
+                        self.gpu = gpu_painting_enabled;
+                        if !self.gpu {
+                            // Keep the failure after another tab restarts painting.
+                            *owner.gpu_stop.lock().unwrap() = GpuStop { run: self.generation, before: next_id(), last_child: self.last_child };
+                            drop(running);
+                            owner.broadcast(|| Msg::GpuStopped(self.generation));
+                        }
                     }
                     return true;
+                }
+                Change::Related { token, url: None, .. } => {
+                    // Related.inc numbers the offers in order. A child
+                    // can wait for a window while its compositor dies.
+                    self.last_child = token;
+                    if !self.gpu && !self.modifiers.is_empty() {
+                        owner.gpu_stop.lock().unwrap().last_child = token;
+                    }
                 }
                 _ => {}
             }
@@ -484,7 +526,7 @@ impl Receiver {
                 // Kept under the lock, so an ended run's late word cannot follow the next
                 // run's.
                 owner.hub.store(hub, Ordering::Release);
-                owner.gpu.store(gpu, Ordering::Release);
+                self.gpu = gpu;
                 drop(running);
                 owner.broadcast(|| Msg::Ready);
                 return true;
@@ -576,7 +618,7 @@ impl Receiver {
         if let (Some(id), Change::Frame(frame)) = (id, &change) {
             // Ladybird can switch a single view to bitmaps without a
             // compositor restart or a separate fallback event.
-            if !self.modifiers.is_empty() && (frame.fourcc.is_none() || !owner.gpu.load(Ordering::Acquire)) {
+            if !self.modifiers.is_empty() && (frame.fourcc.is_none() || !self.gpu) {
                 route.send(Msg::Event(self.generation, Box::new(Event { id: Some(id), view, change: Change::Fallback })));
                 return true;
             }

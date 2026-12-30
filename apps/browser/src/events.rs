@@ -5,7 +5,7 @@ use super::{
     AppEvent, Browser, Msg, Open, app, next_id,
     prompt::Question,
     session::{self, Edit, Record, SavedUrl},
-    tabs::{Blocker, Life},
+    tabs::{Blocker, Life, PageError},
 };
 use olo_browser_engine::{Action, Change, Decision, Event, PageState};
 use olo_kit::{
@@ -32,7 +32,7 @@ impl Browser {
             Change::Related { token, active, window, url } => {
                 let mut tab = crate::tabs::Tab::blank(self.profile.number, self.id);
                 tab.related = Some(crate::tabs::Related { run, token });
-                tab.adopting_view = url.is_none();
+                tab.adopting_view = url.is_none().then_some(token);
                 // The Hub keeps the navigation behind the token and refuses a
                 // local file to a web page. If its run ends first, Browser opens
                 // this address itself, so it may only be a web address.
@@ -121,16 +121,26 @@ impl Browser {
         }
     }
 
-    fn state(&mut self, index: usize, state: PageState, cx: &mut Cx<Self>) {
+    fn state(&mut self, index: usize, mut state: PageState, cx: &mut Cx<Self>) {
         let selected = index == self.selected;
+        // A child can join this window after the GPU stopped. Adopting
+        // its existing view does not ask Hub to start a new compositor.
+        if self.tabs[index].adopting_view.is_some() && self.profile.gpu_stop.lock().unwrap().affects(&self.tabs[index]) {
+            self.gpu_failed(index, cx);
+        }
         let tab = &mut self.tabs[index];
+        let gpu_failed = matches!(tab.error, Some(PageError::Gpu));
         // A child can finish before the adapter binds it and sends its first state.
-        let adopting_view = std::mem::take(&mut tab.adopting_view);
-        let finished_adoption = adopting_view && tab.committed.is_empty() && tab.error.is_none() && !state.crashed && !state.loading && !matches!(state.url.as_str(), "" | "about:blank");
+        let adopting_view = tab.adopting_view.take().is_some();
+        let finished_adoption =
+            adopting_view && tab.committed.is_empty() && (tab.error.is_none() || gpu_failed) && !state.crashed && !state.loading && !matches!(state.url.as_str(), "" | "about:blank");
+        if gpu_failed {
+            state.loading = false;
+        }
         if tab.state == state && !finished_adoption {
             return;
         }
-        let title_changed = !state.error_document && !state.title.is_empty() && state.title != tab.record.title;
+        let title_changed = (!gpu_failed || adopting_view) && !state.error_document && !state.title.is_empty() && state.title != tab.record.title;
         if title_changed {
             tab.record.title = session::clean_title(&state.title);
         }
@@ -138,7 +148,7 @@ impl Browser {
         if zoom_changed {
             tab.record.zoom = state.zoom;
         }
-        if state.crashed {
+        if state.crashed && !gpu_failed {
             tab.hung = false;
             tab.error = Some(if state.memory_limit { crate::tabs::PageError::MemoryLimit } else { crate::tabs::PageError::Failed(tr("The process showing this page stopped.").into()) });
             tab.sync_inspector_reload();
@@ -149,7 +159,8 @@ impl Browser {
         }
         // History changes and fragment navigation keep the document.
         // Update the address without resetting its focus or pending edits.
-        let address_changed = state.url != tab.state.url
+        let address_changed = !gpu_failed
+            && state.url != tab.state.url
             && state.document_serial != 0
             && state.document_serial == tab.state.document_serial
             && state.document_space == tab.state.document_space
@@ -251,6 +262,25 @@ impl Browser {
     }
 
     fn commit(&mut self, index: usize, cx: &mut Cx<Self>) {
+        let tab = &mut self.tabs[index];
+        if matches!(tab.error, Some(PageError::Gpu)) {
+            // A child may commit after we showed the error. Only fill
+            // its placeholder with a web address that Reload can open.
+            if tab.committed.is_empty()
+                && tab.pending_url.as_deref() == Some("about:blank")
+                && !tab.state.crashed
+                && let Some(url) = session::address(&tab.state.url)
+            {
+                tab.pending_url = Some(url.into());
+                if index == self.selected && !self.editing {
+                    self.sync_address(cx);
+                }
+                cx.invalidate();
+            }
+            self.update_title(cx);
+            self.reschedule(cx);
+            return;
+        }
         if index == self.selected {
             if self.preview.is_some() {
                 self.show_panel(None, cx);
@@ -270,7 +300,7 @@ impl Browser {
         if current.state.error_document || current.committed.starts_with("file:") && current.state.title.is_empty() {
             current.record.title.clear();
         }
-        current.adopting_view = false;
+        current.adopting_view = None;
         current.sync_inspector_reload();
         current.login.navigate(&current.origin(), current.generation, cx);
         current.pending_url = None;
@@ -311,7 +341,9 @@ impl Browser {
         tab.visibility(&self.profile, false);
         tab.hung = false;
         tab.awaiting.clear();
-        tab.error = Some(crate::tabs::PageError::Failed(tr("Browser couldn’t display this page on the GPU. Reload the page to try again.").into()));
+        tab.state.loading = false;
+        tab.transition = None;
+        tab.error = Some(PageError::Gpu);
         tab.sync_inspector_reload();
         if self.selected == i {
             self.cancel_upload(cx);
@@ -325,7 +357,7 @@ impl Browser {
     pub fn event(&mut self, run: u64, event: Event, cx: &mut Cx<Self>) {
         let Event { id, view, change } = event;
         let Some(id) = id else { return self.global(run, change, cx) };
-        let Some(i) = self.tabs.iter().position(|tab| tab.id == id && tab.requested) else {
+        let Some(i) = self.tabs.iter().position(|tab| tab.id == id && tab.on(run)) else {
             if let Change::PipOpen { player, .. } = change {
                 let _ = self.profile.send(run, Some(id), player, next_id(), Action::PipEnd { keep_playing: true });
             }
@@ -401,7 +433,7 @@ impl Browser {
                 self.exit_fullscreen(Some(id), cx);
                 return;
             }
-            Change::ViewLoadStart => {
+            Change::ViewLoadStart if !matches!(self.tabs[i].error, Some(PageError::Gpu)) => {
                 if active {
                     self.close_suggestions(cx);
                     self.cancel_conditional(cx);
@@ -606,7 +638,7 @@ impl Browser {
             }
             Change::Fallback => return self.gpu_failed(i, cx),
             Change::Clear if active => self.clear_surface(cx),
-            Change::Error { message } => {
+            Change::Error { message } if !matches!(self.tabs[i].error, Some(PageError::Gpu)) => {
                 let tab = &mut self.tabs[i];
                 tab.error = Some(crate::tabs::PageError::Failed(message));
                 tab.sync_inspector_reload();
@@ -665,6 +697,84 @@ mod tests {
         let nodes = olo_kit::lint::drawn(&opened.window, |cx| olo_kit::agent::tree(cx).nodes);
         assert!(nodes.iter().any(|node| node.name.as_deref().is_some_and(|name| name.contains("GPU"))));
         assert!(nodes.iter().any(|node| node.name.as_deref() == Some("Reload") && node.enabled));
+        opened.close();
+    }
+
+    #[test]
+    fn a_child_can_reload_its_own_address_after_the_gpu_stops_during_adoption() {
+        let Some(opened) = window_test::open("events::tests::a_child_can_reload_its_own_address_after_the_gpu_stops_during_adoption") else { return };
+        const CHILD: &str = "https://example.org/north-fork";
+        opened.commit("https://example.org/guide", "Guide");
+        for loading in [false, true] {
+            opened.with(move |browser, cx| {
+                let run = 3;
+                browser.event(run, Event { id: None, view: 0, change: Change::Related { token: next_id(), active: true, window: false, url: None } }, cx);
+                // The adapter has accepted Open but has yet to send the child's state.
+                let tab = browser.tab_mut();
+                (tab.requested, tab.run, tab.related) = (true, run, None);
+                let id = Some(tab.id);
+                let view = next_id();
+                browser.event(run, Event { id, view, change: Change::Fallback }, cx);
+                let state = PageState { url: CHILD.into(), title: "North fork".into(), loading, document_space: 1, document_serial: 2, ..PageState::default() };
+                browser.event(run, Event { id, view, change: Change::State(state) }, cx);
+                if loading {
+                    browser.event(run, Event { id, view, change: Change::ViewTopLevelNavigationCommit }, cx);
+                }
+            });
+            let (caption, nodes) = olo_kit::lint::drawn(&opened.window, |cx| (cx.window_title().to_string(), olo_kit::agent::tree(cx).nodes));
+            assert_eq!(caption, "North fork · Browser");
+            assert!(nodes.iter().any(|n| n.name.as_deref() == Some("Address") && n.value.as_deref() == Some(CHILD)));
+            opened.with(|browser, cx| {
+                let (id, view) = (Some(browser.tab().id), browser.tab().view);
+                let stale = PageState { url: "https://example.org/old".into(), loading: true, crashed: true, ..PageState::default() };
+                for change in [Change::Error { message: "Late failure".into() }, Change::State(stale), Change::ViewTopLevelNavigationCommit] {
+                    browser.event(3, Event { id, view, change }, cx);
+                }
+            });
+            let nodes = olo_kit::lint::drawn(&opened.window, |cx| olo_kit::agent::tree(cx).nodes);
+            assert!(nodes.iter().any(|node| node.name.as_deref().is_some_and(|name| name.contains("GPU"))));
+            assert!(nodes.iter().any(|node| node.name.as_deref() == Some("Reload") && node.enabled));
+            assert!(!nodes.iter().any(|node| node.name.as_deref() == Some("Stop") && node.enabled));
+            opened.with(|browser, cx| {
+                let id = browser.tab().id;
+                browser.perform("reload", cx);
+                assert_ne!(id, browser.tab().id);
+                assert_eq!(browser.tab().url(), CHILD);
+            });
+        }
+        opened.close();
+    }
+
+    #[test]
+    fn a_restart_keeps_the_failed_child_and_the_fresh_view_apart() {
+        let Some(opened) = window_test::open("events::tests::a_restart_keeps_the_failed_child_and_the_fresh_view_apart") else { return };
+        opened.commit("https://example.org/guide", "Guide");
+        opened.with(|browser, cx| {
+            let run = 3;
+            // The first view's compositor stopped. The window handles the
+            // broadcast after another Open on the same run restarted it.
+            *browser.profile.gpu_stop.lock().unwrap() = crate::profile::GpuStop { run, before: next_id(), last_child: 5 };
+            for (token, address) in [(5, "https://example.org/trail"), (6, "https://example.org/lake")] {
+                browser.event(run, Event { id: None, view: 0, change: Change::Related { token, active: true, window: false, url: None } }, cx);
+                let tab = browser.tab_mut();
+                (tab.requested, tab.run, tab.related, tab.open_request) = (true, run, None, next_id());
+                let id = Some(tab.id);
+                let view = next_id();
+                let previous = PageState { url: "https://example.org/old".into(), ..PageState::default() };
+                browser.event(run - 1, Event { id, view, change: Change::State(previous) }, cx);
+                let state = PageState { url: address.into(), document_space: 1, document_serial: token, ..PageState::default() };
+                browser.event(run, Event { id, view, change: Change::State(state) }, cx);
+            }
+            olo_kit::View::message(browser, Msg::GpuStopped(run), cx);
+            assert!(browser.showing_page());
+            assert_eq!(browser.tab().url(), "https://example.org/lake");
+            assert!(matches!(browser.tab().reload_command(false), Some(Action::Reload { .. })));
+            for (index, url) in [(0, "https://example.org/guide"), (1, "https://example.org/trail")] {
+                browser.select(index, cx);
+                assert!(!browser.showing_page());
+                assert!(matches!(browser.tab().reload_command(false), Some(Action::Navigate { url: address }) if address == url));
+            }
+        });
         opened.close();
     }
 

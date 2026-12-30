@@ -458,7 +458,7 @@ impl Browser {
         } else {
             page.focus.focus(cx);
         }
-        let browser = Self {
+        let mut browser = Self {
             language: olo_kit::words::current().code,
             id,
             profile,
@@ -497,6 +497,11 @@ impl Browser {
             timer: None,
             check_due: None,
         };
+        // The old window may have received the GPU stop while the tab
+        // was moving and the new window was not registered yet.
+        if browser.tab().requested && browser.profile.gpu_stop.lock().unwrap().affects(browser.tab()) {
+            browser.gpu_failed(selected, cx);
+        }
         browser.profile.watch.publish(id, &browser.tabs);
         browser.update_title(cx);
         browser
@@ -938,8 +943,9 @@ impl View for Browser {
                 cx.invalidate();
             }
             Msg::GpuStopped(run) => {
+                let stop = *self.profile.gpu_stop.lock().unwrap();
                 for i in 0..self.tabs.len() {
-                    if self.tabs[i].on(run) {
+                    if stop.run == run && stop.affects(&self.tabs[i]) {
                         self.gpu_failed(i, cx);
                     }
                 }

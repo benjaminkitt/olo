@@ -36,6 +36,8 @@ class Article(BaseHTTPRequestHandler):
         name = self.path.removeprefix("/")
         if name == "opener":
             return self.send_page(b"""<!doctype html><title>Trail guide</title>
+<style>button { appearance:none; color:white; background:#244d87 }
+@media (min-resolution:1.2dppx) { button { background:#174b34 } }</style>
 <button style="position:fixed;inset:0" onclick="openTrail()">Open the trail</button>
 <script>
 function openTrail() {
@@ -52,12 +54,17 @@ function openTrail() {
             return self.send_page(b"")
         if name == "trail-map":
             return self.send_page(b"""<!doctype html><title>Trail map</title>
-<body><h1>North fork</h1><script>
+<body style="background:#244d87;color:white"><h1>North fork</h1><script>
 history.pushState({}, "", "/north-fork");
+addEventListener("popstate", () => { document.body.style.background = "#174b34"; });
 const photo = document.createElement("img");
 photo.src = "/photo";
 document.body.appendChild(photo);
 </script>""")
+        if name == "north-fork":
+            self.server.visits[name] = self.server.visits.get(name, 0) + 1
+            return self.send_page(b"""<!doctype html><title>North fork</title>
+<body style="background:#174b34;color:white"><h1>North fork trailhead</h1>""")
         if name == "photo":
             self.server.requested.set()
             if not self.server.release.wait(60):
@@ -353,13 +360,34 @@ def cancel_navigation(desk, base, second, delayed, folder):
     print("Stop and Cancel kept the current address. Reload requested that page and the draft stayed editable after Cancel.")
 
 
-def related_child(desk, base, site, folder):
+def related_child(desk, base, site, folder, stack, lose_gpu=False):
     """Open a tab after its document has committed but before the image finishes."""
     site.clicked, site.open_child = threading.Event(), threading.Event()
-    window = desk.launch(base + "/opener")
+    process = desk.spawn_browser(base + "/opener")
+    window = until(lambda: desk.mapped(desk.window()), 45)
     desk.wait_title("Trail guide")
     until(lambda: desk.control("Reload"))
     pid = window["pid"]
+    faults = runpy.run_path(Path(__file__).with_name("fault-check"))
+    family = faults["Family"](desk, pid, stack, process)
+
+    def interrupt():
+        family.record()
+        victim = faults["interrupt"](desk, pid, "ladybird-gpu")
+        until(lambda: victim not in desk.sample(pid)["tree"])
+
+    if lose_gpu:
+        # Exhaust the three automatic restarts. Require a new hardware
+        # frame after each one before opening the related page.
+        desk.wait_page_colour(COLOURS["North"], gpu=True)
+        for scale in (1.25, 1, 1.25):
+            interrupt()
+            desk.command("scale", scale)
+            desk.wait_appearance("light", scale)
+            desk.wait_page_colour(COLOURS["North" if scale == 1 else "Lake"], gpu=True)
+        desk.command("scale", 1)
+        desk.wait_appearance("light", 1)
+        desk.wait_page_colour(COLOURS["North"], gpu=True)
     handle = os.pidfd_open(pid)
     try:
         # Hold only this desktop's Browser window process. The engine
@@ -376,9 +404,24 @@ def related_child(desk, base, site, folder):
             site.open_child.set()
             if not site.requested.wait(15):
                 raise TimeoutError("The child didn't ask for its image before adoption")
+            if lose_gpu:
+                interrupt()
         finally:
             signal.pidfd_send_signal(handle, signal.SIGCONT)
+        hardware = os.environ.get("TSESSION_GPU") == "1"
         desk.wait_title("Trail map")
+        if lose_gpu:
+            until(lambda: any("GPU" in (n.get("name") or "") for n in desk.nodes()))
+            until(lambda: any(n.get("name") == "Address" and n.get("value") == base + "/north-fork" for n in desk.nodes()))
+            desk.shot(folder / "child-interrupted.png")
+            site.release.set()
+            desk.button("Reload")
+            desk.wait_title("North fork")
+            desk.wait_page_colour(COLOURS["Lake"], gpu=True)
+            assert site.visits.get("north-fork") == 1, site.visits
+            desk.shot(folder / "child-reloaded.png")
+            return family.close()
+        desk.wait_page_colour(COLOURS["North"], gpu=hardware)
         until(lambda: desk.control("Stop"))
         address = next(n.get("value") for n in desk.nodes() if n.get("name") == "Address")
         enabled = {e["command"]: e["enabled"] for e in desk.ask(menus=True)["entries"] if e["command"] in ("back", "reload", "stop")}
@@ -387,6 +430,9 @@ def related_child(desk, base, site, folder):
         assert address == base + "/north-fork" and all(enabled.get(k) for k in ("back", "reload", "stop")), (address, enabled)
         desk.button("Back")
         until(lambda: any(n.get("name") == "Address" and n.get("value") == base + "/trail-map" for n in desk.nodes()))
+        desk.wait_page_colour(COLOURS["Lake"], gpu=hardware)
+        site.release.set()
+        family.close()
     finally:
         site.open_child.set()
         site.release.set()
@@ -399,7 +445,10 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--wake", choices=["click", "keyboard"], help="measure 100 switches to sleeping tabs")
     mode.add_argument("--related", action="store_true", help="check Back and Reload when a child commits before it gets a tab")
+    mode.add_argument("--related-gpu-loss", action="store_true", help="interrupt GPU rendering before a child gets its tab and reload its own address")
     args = parser.parse_args()
+    if args.related_gpu_loss and os.environ.get("TSESSION_GPU") != "1":
+        parser.error("--related-gpu-loss needs a private hardware desktop. Set TSESSION_GPU=1")
     if args.wake and os.environ.get("TSESSION_PROFILE") != "release":
         parser.error("Use TSESSION_PROFILE=release for wake times")
     args.destination.mkdir(parents=True)
@@ -416,8 +465,8 @@ def main():
             sites.append(site)
         first, second = (f"http://{s.server_address[0]}:{s.server_port}" for s in sites)
         try:
-            if args.related:
-                return related_child(desk, first, sites[0], args.destination)
+            if args.related or args.related_gpu_loss:
+                return related_child(desk, first, sites[0], args.destination, stack, args.related_gpu_loss)
             if args.wake:
                 return wake(desk, first, sites[0], args.destination, args.wake)
             exercise(desk, first, second, args.destination)
