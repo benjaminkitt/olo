@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Moving a fixed panel
+
+*17:43*
+
+Rex’s host panel keeps its own size when Place asks for a larger frame. The move finishes without another repaint.
+
+![Moving a fixed panel](2026-12-29/174319-moving-a-fixed-panel.png)
+
+### Counts in a filter menu
+
+*17:43*
+
+At 1.75×, the counts line up on the right. The menu has room for its last item.
+
+![Counts in a filter menu](2026-12-29/174319-counts-in-a-filter-menu.png)
+
 ### Armada in a horizontal third
 
 *17:26*
