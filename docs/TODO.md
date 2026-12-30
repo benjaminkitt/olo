@@ -19654,10 +19654,12 @@ spaces when another filter changes. Four tests, each failing on main
 - **Window server, Kit and sign-in follow-ups (P3).**
   - Support `xdg_toplevel.show_window_menu` for apps that draw their
     own frames.
-  - Update the Mac window and clipboard implementations to match the
-    Interface Kit. Test frame requests, input, drag completion and
-    clipboard ownership on macOS. Verify staged video uploads and
-    buffer release on Metal.
+  - The Mac window code still has the old signatures for
+    `on_request_frame`, `on_input` and `start_drag`. It discards
+    the frame and input callbacks. Bring the window and clipboard
+    implementations up to date with the Interface Kit. On macOS,
+    check drawing, input, drag completion and clipboard ownership.
+    Verify staged video uploads and buffer release on Metal.
   - Consider a Kit helper for inline shortcut keycaps.
   - Decide how Lock should start when PAM asks for a code first,
     and how Greeter should count security-key touches with several
@@ -19668,12 +19670,12 @@ spaces when another filter changes. Four tests, each failing on main
     whole minutes. The lock delay already accepts seconds.
   - **Tracker.** Decide how to place a group of desktop icons when
     the whole group cannot move by the same offset.
-  - **AirPods.** Check which events arrive with two players and
-    Bluetooth AVRCP Pause enabled. In a private test, the Bluetooth
-    button paused Radio. The ear sensor then paused Music. On
-    return, both commands went to Music and Radio stayed paused.
-    Record the order of events with the real AirPods before
-    changing which player the Bluetooth button controls.
+  - **AirPods.** With two players and Bluetooth AVRCP Pause
+    enabled, record the order of the button and ear events on
+    real AirPods. Check which player gets each command. In a
+    private test that sent Pause to Radio before the ear event
+    paused Music, both resume requests went to Music. Check the
+    actual sequence before changing the Bluetooth button’s target.
   - **AirPlay.** Decide whether the desktop should warn when an
     older receiver plays video without AAC sound.
   - **Video.** Decide whether Trim and Export should write a leading
@@ -20168,15 +20170,18 @@ spaces when another filter changes. Four tests, each failing on main
   automatic setup supports ARM64, check an older release that
   has no ARM64 desktop archive. Armada should explain this
   before offering Set Up.
-- **Menu placement and terminology from the reviews of 2026-12-17 (P3).**
-  - A native Japanese reader should check the remaining wording.
-    Doctor, StyledEdit and other windows now keep a number and
-    its counter together. The check covered 344 messages with
-    numeric values. It left file names and formatted ranges alone.
-  - Consider a menu named for each Armada page in place of
-    View ▸ Actions. Decide where to put Add Item…, Import from
-    Passwords… and Dismiss Item. The first two are available in the
-    Vault footer and the Armada menu. Dismiss Item is in Project.
+- **Japanese wording and Armada menus (P3, 2026-12-17).**
+  - Ask a native Japanese reader about ranges, ordinals and
+    counters after names or formatted totals. The first check
+    covered 344 messages with numeric values. Armada’s disconnect
+    count, three otalk durations and its line number now follow
+    the same spacing.
+  - Decide whether each Armada page needs its own menu in place
+    of View ▸ Actions. Review where Add Item…, Import from Passwords…
+    and Dismiss Item belong. The Vault footer offers Add Item… and,
+    when space permits, Import from Passwords…. The Armada menu has
+    Add to the Vault… and Import from Passwords…. Project has
+    Dismiss Item.
 - **An ARM64 Linux desktop in every release (Ben's decision ARM1,
   issue #126).** Ben, 2026-12-17 at 18:35 UTC, chose "Publish every
   release" over a private trial and over source builds only: every
@@ -22173,12 +22178,14 @@ spaces when another filter changes. Four tests, each failing on main
   - **Other details.** Review Deskbar’s 16-point tray icons, shortcut spacing
     and separator before Lock Screen, StyledEdit’s bold, italic and
     underline marks and a web-page icon for HTML files.
-- **Screenshot files opened by another program (P3).** An external
-  Open handler or an app receiving a URI through paste or drag can
-  read a replacement at the same path. Decide how a recipient can
-  keep the saved file's identity while preserving the filename and
-  the destination for edits. Viewer checks the file sent by
-  Recordings for both Play and Edit.
+- **Opening a saved screenshot or recording by name (P3).**
+  Screenshot checks the saved file before Open passes its path
+  to the chosen app. If another file takes that name before the
+  app reads it, the app can open the replacement. File URIs sent
+  by paste or drag have the same limitation. Decide how to keep
+  the original file’s identity, name and destination for edits.
+  Recordings already sends a receipt to Viewer for Play and Edit.
+  The notification’s Edit action sends one too.
 - **Screenshot notifications: follow-ups from the Round 1 reviews (2026-11-28; reviewers' words, outside this change's scope or deferred):**
   - Opus visual #15: "History rows repeat one app icon and show no picture. In screenshot and recording rows, put a 32×20pt thumbnail in the icon column (a 16:10 slot with the picture fitted inside and a 1pt frame), and move the text column right to clear it. Keep app icons for other apps' rows."
   - Opus visual #17 (before this change): "Text used as buttons, in two colours: 'Mark All Read' (grey text in the Unread band) and 'Cleared (0)' (blue text in the status bar). Olo's controls are bevelled buttons and menus; these are web links, and they don't even share a colour role. Move them to Edit ▸ Mark All Read and View ▸ Show Cleared, or make them small bevelled buttons." (With nothing cleared the link is gone now; the kit's `LinkButton` drawn disabled is still a link's blue.)
@@ -31983,6 +31990,20 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Quick Look and Viewer gave the wrong picture details.**~~
+  Quick Look translates Open and Rotating…. Both apps keep the
+  file’s name and show picture descriptions in the window’s
+  language. The accessible image name follows the edited dimensions.
+  In private checks, Quick Look wrote the turn to disk and Viewer
+  kept its unsaved change in the window.
+- ~~**Rex disconnect notices and notification actions stayed in
+  English.**~~ The notice keeps the host’s name intact. Notifications
+  translates Close and Pinned. Pinning a notice leaves its label
+  legible in all three appearances. The Hindi, Japanese and both
+  Chinese group actions now say they close notifications. In the
+  private check the pinned notice and another app’s notice stayed
+  open when the two ordinary notices closed (`d056ccb83`).
 
 - ~~**The startup chime could stall while contacting the sound
   server.**~~ The connection and setup replies share a deadline
