@@ -767,6 +767,37 @@ fn output_within(mut command: Command, guard: Duration) -> Output {
     Output { status: child.wait().unwrap(), stdout, stderr }
 }
 
+#[test]
+fn the_host_installer_leaves_the_desktop_and_other_account_files_alone() {
+    let host = Host::with_desktop("local-desktop", "home/.local".as_ref());
+    host.with_olo("[]");
+    let tool = host.prefix().join("bin/olo-screen");
+    let before = std::fs::read(&tool).unwrap();
+    let keep = host.prefix().join("share/document");
+    std::fs::write(&keep, "keep me").unwrap();
+
+    let alias = host.dir.join("desktop");
+    std::os::unix::fs::symlink(host.prefix(), &alias).unwrap();
+    let version = "2026.12.14-cccccccc";
+    let dl = host.dir.join("dl");
+    fork_archive(&dl, version);
+    let archive = dl.join(format!("olo-{version}-{}.tar.zst", olo_release::arch()));
+    for target in [&host.prefix(), &alias] {
+        for action in ["install", "remove"] {
+            let mut command = host.command(Path::new(HELPER));
+            command.env("OLO_HOST_DESKTOP", target).args(["screen", action]);
+            if action == "install" {
+                command.args(["--no-chrome", "--no-emoji-font", "--from"]).arg(&archive);
+            }
+            let output = output_within(command, INSTALL_HANG_GUARD);
+            assert_eq!(output.status.code(), Some(1), "{action} in {target:?}: {}", err(&output));
+            assert!(target.exists());
+            assert_eq!(std::fs::read(&tool).unwrap(), before);
+            assert_eq!(std::fs::read_to_string(&keep).unwrap(), "keep me");
+        }
+    }
+}
+
 /// A release archive of Olo's form (`olo/` with `VERSION`, an
 /// `olo-session`, and an `olo-screen` that lists no screens) and its
 /// checksum file, in `dl`.

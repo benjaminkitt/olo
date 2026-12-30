@@ -22225,6 +22225,11 @@ spaces when another filter changes. Four tests, each failing on main
   default by host (`olo screen default host`), what the host lacks said
   (`olo screen status`), the desktop's screens as before; at rest a
   screen costs no processor time, about 250 MB each. Left:
+  - **A desktop with no separate host bundle (PR #295).** Armada
+    can ask for setup while the desktop's own viewer already
+    runs a screen. Decide whether to use the desktop's tools
+    across releases when they support a separate folder for each
+    agent. Test first use with an account screen already open.
   - **Screens in the Host window.** Show each screen's memory and
     processor use. Check which commands for stopped screens still need
     to be available here, including Start, Rename, Archive and Delete.
@@ -31780,14 +31785,14 @@ people.
   build on it day and night, and their load sets the tail the probe
   sees), and on Ben for the delegation drop-in's root step.
 
-- **DRM screenshots across GPUs.** Check capture on two GPUs
-  and measure time in the compositor with an exported fence and
-  with the synchronous fallback. Verify buffer reuse and the
-  fence wakeup. On a private Fedora seat with one virtual card,
-  the 4K mirror showed the expected 192 pixels of padding on
-  each side. All 45 pixel samples matched with and without
-  deferred readback. Each run took 21 screenshots. The live
-  desktop wasn't involved.
+- **4K screenshots on a private hardware seat.** Check capture
+  across two rendering GPUs, a delayed fence waking an idle
+  compositor and time spent waiting with and without exported
+  fences. The private Fedora guest reused the 4K pixel buffer
+  and texture. The mirrored image had 192 pixels of padding on
+  each side. All 45 samples matched across deferred, synchronous
+  and second-adapter captures. Both adapters shared a renderer.
+  Every exported fence was already readable when registered.
 
 - **The ignored tests that need Ben** (2026-11-08: every other one has
   run to a verdict, each listed with how and its result in
@@ -32001,6 +32006,12 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Where the host installer can put Agent Screens.**~~
+  Host setup and removal leave Olo Desktop and the account’s other
+  files alone, including when a second path names the desktop
+  folder. A private install checked a complete archive, the screen
+  tool and an unrelated file (`7396e0a27`, `aee133c33`, PR #295).
 
 - ~~**Token Manager windows in horizontal thirds.**~~ Three
   windows fit at 1280 × 800 with both eight-point gaps, whether
