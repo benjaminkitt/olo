@@ -38,9 +38,20 @@ pub struct Emoji {
     common: i32,
 }
 
+// The picker uses American spelling. Keep the CLDR names searchable
+// and the shortcodes exactly as supplied.
+fn american_name(name: &str) -> Option<&'static str> {
+    match name {
+        "chequered flag" => Some("checkered flag"),
+        "grey heart" => Some("gray heart"),
+        _ => None,
+    }
+}
+
 impl Emoji {
     pub fn name(&self) -> &'static str {
-        self.e.name()
+        let name = self.e.name();
+        american_name(name).unwrap_or(name)
     }
 
     /// As shown, in `tone` if it comes in tones.
@@ -138,6 +149,11 @@ pub fn load(draws: impl Fn(&str) -> bool) -> Vec<Emoji> {
             }
             for w in name.split([' ', ':', ',', '-']) {
                 add(&mut words, w);
+            }
+            if let Some(label) = american_name(e.name()) {
+                for w in label.split_whitespace() {
+                    add(&mut words, w);
+                }
             }
             let own = words.len();
             let cldr = emoji::lookup_by_glyph::lookup(e.as_str()).or_else(|| emoji::lookup_by_glyph::lookup(e.as_str().trim_end_matches('\u{fe0f}')));
@@ -427,6 +443,14 @@ mod tests {
         let r = Recents::default();
         let first = |q: &str| search(&all, q, &r).first().map(|&i| all[i].e.as_str());
         assert_eq!(first("thumbs up"), Some("👍"));
+        for (shown, original, glyph, code) in [("checkered flag", "chequered flag", "🏁", "checkered_flag"), ("gray heart", "grey heart", "🩶", "grey_heart")] {
+            let shortcode = format!(":{code}:");
+            for query in [shown, original, shortcode.as_str()] {
+                let i = *search(&all, query, &r).first().unwrap_or_else(|| panic!("no match for {query}"));
+                let result = &all[i];
+                assert_eq!((result.name(), result.glyph(Tone::default()), result.shortcode()), (shown, glyph, Some(code)), "{query}");
+            }
+        }
         assert_eq!(first("tada"), Some("🎉"));
         assert_eq!(first(":joy:"), Some("😂"));
         assert_eq!(first("thmbs up"), Some("👍"));
