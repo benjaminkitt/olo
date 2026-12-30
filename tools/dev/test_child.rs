@@ -3,7 +3,7 @@
 use std::{
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     process::{Child, ExitStatus},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 pub fn wait(child: &mut Child, deadline: Instant) -> ExitStatus {
@@ -36,10 +36,21 @@ pub fn wait_until(child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
             if n > 0 && poll.revents & libc::POLLIN != 0 {
                 return Some(child.wait().unwrap());
             }
-            if n >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            if n >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted || left.is_zero() {
                 break;
             }
         }
     }
-    None
+    // A restricted runner or an older kernel can refuse a pidfd.
+    // Keep the original deadline and leave a running child with its caller.
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return None;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(5)));
+    }
 }

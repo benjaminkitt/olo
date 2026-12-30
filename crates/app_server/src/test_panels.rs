@@ -1,10 +1,11 @@
 //! Two DSI outputs in an isolated app_server. No session hardware.
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
 #[path = "../../../tools/dev/test_dir.rs"]
 pub(crate) mod test_dir;
 
 use std::{
     ffi::OsStr,
-    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::Path,
     process::Command,
     sync::{Mutex, mpsc},
@@ -342,14 +343,6 @@ pub(crate) fn isolated_with_env<V: AsRef<OsStr>>(case: &str, env: &[(&str, V)], 
         cmd.env(var, path);
     }
     let mut child = cmd.spawn().unwrap();
-    // Only wait on the process started above. A pidfd becomes readable on exit.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id(), 0) };
-    assert!(fd >= 0, "open the fixture's pidfd: {}", std::io::Error::last_os_error());
-    let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-    if !ready(fd.as_raw_fd(), PROCESS_GUARD.as_millis() as i32) {
-        let _ = child.kill();
-        let _ = child.wait();
-        panic!("hit the fixture hang guard in {case}");
-    }
-    assert!(child.wait().unwrap().success(), "the isolated fixture failed in {case}");
+    let status = test_child::wait(&mut child, std::time::Instant::now() + PROCESS_GUARD);
+    assert!(status.success(), "the isolated fixture failed in {case}");
 }
