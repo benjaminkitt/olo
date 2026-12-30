@@ -154,8 +154,8 @@ impl ElementInstanceState {
 
 #[derive(Debug, Clone, PartialEq)]
 struct ElementState {
-    last_commit: CommitCounter,
-    last_instances: SmallVec<[ElementInstanceState; 1]>,
+    // Two copies of the same element can show different commits.
+    last_instances: SmallVec<[(ElementInstanceState, CommitCounter); 1]>,
 }
 
 #[derive(Debug, Default)]
@@ -311,10 +311,11 @@ impl OutputDamageTracker {
             && shown.transform == wanted.transform
             && shown.opaque_regions == wanted.opaque_regions
             && shown.elements == wanted.elements
-            && shown
-                .elements
-                .values()
-                .all(|e| e.last_instances.iter().all(|i| !i.last_is_framebuffer_effect))
+            && shown.elements.values().all(|e| {
+                e.last_instances
+                    .iter()
+                    .all(|(i, _)| !i.last_is_framebuffer_effect)
+            })
     }
 
     /// Get the [`OutputModeSource`] of the [`OutputDamageTracker`]
@@ -546,11 +547,17 @@ impl OutputDamageTracker {
             let instance = ElementInstanceState::new(element, output_scale, render_element_z_index);
             let element_geometry = instance.last_geometry;
             let element_last_state = self.last_state.elements.get(element.id());
+            let last_commit = element_last_state.and_then(|state| {
+                state
+                    .last_instances
+                    .iter()
+                    .find_map(|(old, commit)| (*old == instance).then_some(*commit))
+            });
             let element_is_framebuffer_effect = instance.last_is_framebuffer_effect;
 
             has_effect |= element_is_framebuffer_effect;
             self.element_damage_index.push(self.damage.len());
-            if element_last_state.is_none_or(|s| !s.last_instances.contains(&instance)) {
+            if last_commit.is_none() {
                 if let Some(intersection) = element_geometry.intersection(output_geo) {
                     self.damage.push(intersection);
                 }
@@ -559,7 +566,7 @@ impl OutputDamageTracker {
                         state
                             .last_instances
                             .iter()
-                            .filter_map(|i| i.last_geometry.intersection(output_geo)),
+                            .filter_map(|(i, _)| i.last_geometry.intersection(output_geo)),
                     );
                 }
             } else {
@@ -576,8 +583,7 @@ impl OutputDamageTracker {
                 // still be visible next time, even if this frame gets skipped.
                 let sampled = check_visibility.then(|| element.current_commit());
                 let mut covered = false;
-                for mut rect in element.damage_since(output_scale, element_last_state.map(|s| s.last_commit))
-                {
+                for mut rect in element.damage_since(output_scale, last_commit) {
                     rect.loc += element_loc;
                     if let Some(rect) = rect.intersection(output_geo) {
                         if check_visibility
@@ -650,7 +656,7 @@ impl OutputDamageTracker {
             if visible && state.last_instances.len() == 1 {
                 continue;
             }
-            for instance in &state.last_instances {
+            for (instance, _) in &state.last_instances {
                 if visible
                     && render_elements
                         .get(instance.last_z_index)
@@ -790,8 +796,10 @@ impl OutputDamageTracker {
             // hidden updates outlive the surface's damage history and force a repaint.
             // No buffer changed hands, so keep the output's age history intact.
             for (id, commit) in covered_updates {
-                if let Some(state) = self.last_state.elements.get_mut(id) {
-                    state.last_commit = commit;
+                if let Some(state) = self.last_state.elements.get_mut(id)
+                    && let [(_, last)] = state.last_instances.as_mut_slice()
+                {
+                    *last = commit;
                 }
             }
             trace!("nothing damaged, exiting early");
@@ -808,14 +816,14 @@ impl OutputDamageTracker {
                 .fold(new_elements_state, |mut map, (z_index, elem)| {
                     let id = elem.id();
                     let instance = ElementInstanceState::new(*elem, output_scale, z_index);
+                    let picture = (instance, elem.current_commit());
                     if let Some(state) = map.get_mut(id) {
-                        state.last_instances.push(instance);
+                        state.last_instances.push(picture);
                     } else {
                         map.insert(
                             id.clone(),
                             ElementState {
-                                last_commit: elem.current_commit(),
-                                last_instances: smallvec![instance],
+                                last_instances: smallvec![picture],
                             },
                         );
                     }

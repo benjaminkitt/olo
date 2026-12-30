@@ -27,6 +27,10 @@ use wayland_protocols::wp::color_management::v1::client::{
     wp_image_description_creator_params_v1::WpImageDescriptionCreatorParamsV1,
     wp_image_description_v1::WpImageDescriptionV1,
 };
+use wayland_protocols::wp::{
+    single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
+    viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
+};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1, xdg_toplevel_icon_v1::XdgToplevelIconV1};
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -121,6 +125,8 @@ struct Client {
     layers: Option<ZwlrLayerShellV1>,
     layer_configured: bool,
     colors: Option<WpColorManagerV1>,
+    pixels: Option<WpSinglePixelBufferManagerV1>,
+    viewporter: Option<WpViewporter>,
     subsurfaces: Option<wl_subcompositor::WlSubcompositor>,
     wm: Option<xdg_wm_base::XdgWmBase>,
     /// Each window's states as its last configure said them: whether it
@@ -151,6 +157,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "wl_shm" => c.shm = Some(registry.bind(name, 1, qh, ())),
                 "wl_subcompositor" => c.subsurfaces = Some(registry.bind(name, 1, qh, ())),
                 "wp_color_manager_v1" => c.colors = Some(registry.bind(name, 1, qh, ())),
+                "wp_single_pixel_buffer_manager_v1" => c.pixels = Some(registry.bind(name, 1, qh, ())),
+                "wp_viewporter" => c.viewporter = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => {
                     assert!(version >= 6, "app_server offers xdg_wm_base version {version}, without `suspended`");
                     c.wm = Some(registry.bind(name, c.version, qh, ()));
@@ -265,6 +273,9 @@ impl Dispatch<wl_callback::WlCallback, ()> for Client {
 }
 
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
+delegate_noop!(Client: ignore WpSinglePixelBufferManagerV1);
+delegate_noop!(Client: ignore WpViewporter);
+delegate_noop!(Client: ignore WpViewport);
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore ZwlrLayerShellV1);
 delegate_noop!(Client: ignore XdgToplevelIconManagerV1);
@@ -736,6 +747,42 @@ fn a_screen_share_leaves_out_a_recordings_controls_as_they_come_and_go() {
             layer.destroy();
             surface.destroy();
         }
+    }
+}
+
+#[test]
+#[ignore = "live: compare the same Wayland color in a solid buffer and a texture"]
+fn a_single_pixel_buffer_uses_the_windows_pq_colors() {
+    let server = Server::start_with(&[("OLO_SCREEN", "test")]);
+    let mut app = App::connect(&server, 6);
+    let window = app.open("olo.test.output");
+    server.centre_window(server.id("olo.test.output"));
+    let qh = app.queue.handle();
+    let surface = app.windows[window].surface.clone();
+    surface.set_buffer_scale(1);
+    let viewport = app.client.viewporter.as_ref().unwrap().get_viewport(&surface, &qh, ());
+    viewport.set_destination(SIZE.0, SIZE.1);
+    let red = app.red(&server);
+    let [b, g, r] = RED.map(|channel| u32::from(channel) * 0x01010101);
+    let pixel = app.client.pixels.as_ref().unwrap().create_u32_rgba_buffer(r, g, b, u32::MAX, &qh, ());
+    let color = app.client.colors.as_ref().unwrap().get_surface(&surface, &qh, ());
+    let pq = app.describe(TransferFunction::St2084Pq, Primaries::Bt2020);
+    let mut viewer = App::connect(&server, 6);
+    for tagged in [false, true] {
+        if tagged {
+            color.set_image_description(&pq, RenderIntent::Perceptual);
+        }
+        let [texture, solid] = [&red, &pixel].map(|buffer| {
+            app.show(&surface, buffer);
+            app.sync();
+            server.display_picture("HEADLESS-1");
+            let share = viewer.share_display();
+            let shown = viewer.centre_pixel(&server, &share);
+            share.destroy();
+            shown
+        });
+        assert_eq!(texture != RED, tagged, "the reference texture should change only with PQ");
+        assert_eq!(solid, texture, "the same red with PQ set to {tagged}");
     }
 }
 

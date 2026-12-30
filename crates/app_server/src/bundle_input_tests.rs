@@ -1410,7 +1410,8 @@ fn command_drag_reorders_exposed_slots_without_reordering_the_bundle() {
 fn a_shortened_bundle_name_shows_above_the_open_document() {
     isolated("input_handler::bundle_input_tests::a_shortened_bundle_name_shows_above_the_open_document", || {
         use crate::shell::{WindowRenderElement, groups};
-        use smithay::backend::renderer::{element::Element, pixman::PixmanRenderer};
+        use smithay::backend::renderer::{ColorSource, SurfaceColor, element::Element, pixman::PixmanRenderer};
+        use smithay::wayland::compositor::{get_children, with_states};
         let mut rig = Rig::start();
         let (mut clients, [amber, _]) = bundle(&mut rig);
         panel_choice(&mut rig, None, olo_protocol::TabChoice::Rename);
@@ -1429,18 +1430,32 @@ fn a_shortened_bundle_name_shows_above_the_open_document() {
         groups::mark_behind(&rig.state.space);
         rig.state.deco_motion(&amber, (28., 10.).into());
         let origin = (0, 0).into();
+        let deadline = std::time::Instant::now() + crate::test_panels::HANG_GUARD;
         let tip = loop {
             if let Some((at, (_, size))) = amber.decoration().bundle.as_ref().unwrap().face.tip(origin, false) {
                 break smithay::utils::Rectangle::new(at, size);
             }
+            assert!(std::time::Instant::now() < deadline, "waiting for the bundle tip");
             rig.step();
         };
         let mut renderer = PixmanRenderer::new().unwrap();
         let scale = 1.0.into();
-        let drawn: Vec<WindowRenderElement<_>> = amber.render_parts(&mut renderer, origin, scale, 1., false);
-        let label = drawn.iter().position(|e| matches!(e, WindowRenderElement::Tab(_)) && e.geometry(scale) == tip).unwrap();
-        let document = drawn.iter().position(|e| matches!(e, WindowRenderElement::Window(_)) && e.geometry(scale).overlaps(tip)).unwrap();
-        assert!(label < document, "the document covers the bundle tip");
+        let mut check = |layers| {
+            let drawn: Vec<WindowRenderElement<_>> = amber.render_parts(&mut renderer, origin, scale, 1., false);
+            let label = drawn.iter().position(|e| matches!(e, WindowRenderElement::Tab(_)) && e.geometry(scale) == tip).unwrap();
+            let document: Vec<_> = drawn.iter().enumerate().filter(|(_, e)| matches!(e, WindowRenderElement::Window(_)) && e.geometry(scale).overlaps(tip)).map(|(i, _)| i).collect();
+            assert_eq!(document.len(), layers, "the document should extend under the tip");
+            assert!(label < document[0], "the document covers the bundle tip with {layers} layers");
+        };
+        check(1);
+        // A page that needs PQ conversion is still part of the document.
+        let client = &mut clients[usize::from(amber.app_id() == "olo.test.touch-1")];
+        let page = client.add_page_at(&mut rig, (0, 0));
+        let child = get_children(&amber.wl_surface().unwrap()).pop().unwrap();
+        let pq = ColorSource { primaries: olo_color::Primaries::BT2020, transfer: olo_color::Transfer::Pq };
+        with_states(&child, |s| s.cached_state.get::<SurfaceColor>().pending().0 = Some(pq));
+        client.update_page(&mut rig, &page, true, true);
+        check(2);
     });
 }
 

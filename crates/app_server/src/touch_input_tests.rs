@@ -133,6 +133,7 @@ struct SeenOutput {
     name: String,
     geometry: Option<(i32, i32)>,
     logical: Option<(i32, i32)>,
+    size: Option<(i32, i32)>,
     // The kit reads both positions at wl_output.done.
     published: Option<((i32, i32), (i32, i32))>,
 }
@@ -230,7 +231,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "ext_session_lock_manager_v1" => c.locker = Some(registry.bind(name, 1, qh, ())),
                 "wl_output" => {
                     let wl = registry.bind(name, version.min(4), qh, name);
-                    c.outputs.insert(name, SeenOutput { wl, name: String::new(), geometry: None, logical: None, published: None });
+                    c.outputs.insert(name, SeenOutput { wl, name: String::new(), geometry: None, logical: None, size: None, published: None });
                 }
                 "zxdg_output_manager_v1" => c.xdg_outputs = Some(registry.bind(name, 3, qh, ())),
                 "wl_compositor" => c.compositor = Some(registry.bind(name, version.min(4), qh, ())),
@@ -271,10 +272,11 @@ delegate_noop!(Client: ignore ZwpVirtualKeyboardV1);
 
 impl Dispatch<zxdg_output_v1::ZxdgOutputV1, u32> for Client {
     fn event(c: &mut Self, _: &zxdg_output_v1::ZxdgOutputV1, event: zxdg_output_v1::Event, global: &u32, _: &Connection, _: &QueueHandle<Self>) {
-        if let zxdg_output_v1::Event::LogicalPosition { x, y } = event
-            && let Some(seen) = c.outputs.get_mut(global)
-        {
-            seen.logical = Some((x, y));
+        let Some(seen) = c.outputs.get_mut(global) else { return };
+        match event {
+            zxdg_output_v1::Event::LogicalPosition { x, y } => seen.logical = Some((x, y)),
+            zxdg_output_v1::Event::LogicalSize { width, height } => seen.size = Some((width, height)),
+            _ => {}
         }
     }
 }
@@ -800,10 +802,14 @@ impl Window {
     /// An opaque black page over the window's black background, like Browser's
     /// page surface. Odd edges exercise rounding at fractional scales.
     pub(super) fn add_page(&mut self, rig: &mut Rig) -> wl_surface::WlSurface {
+        self.add_page_at(rig, (61, 53))
+    }
+
+    pub(super) fn add_page_at(&mut self, rig: &mut Rig, (x, y): (i32, i32)) -> wl_surface::WlSurface {
         let qh = self.queue.handle();
         let surface = self.client.compositor.as_ref().unwrap().create_surface(&qh, ());
         let sub = self.client.subcompositor.as_ref().unwrap().get_subsurface(&surface, &self._surface, &qh, ());
-        sub.set_position(61, 53);
+        sub.set_position(x, y);
         let (w, h) = (121, 107);
         let file = tempfile::tempfile().unwrap();
         file.set_len((w * h * 4) as u64).unwrap();
@@ -819,23 +825,31 @@ impl Window {
     /// An ARGB page can change one corner pixel and its opaque region
     /// together, or update the region alone while keeping the same buffer.
     pub(super) fn update_page(&mut self, rig: &mut Rig, page: &wl_surface::WlSurface, opaque: bool, attach: bool) {
+        self.argb_page(rig, page, if opaque { &[(0, 0, 121, 107)] } else { &[] }, attach, (!opaque).then_some((0, 0)));
+    }
+
+    pub(super) fn argb_page(&mut self, rig: &mut Rig, page: &wl_surface::WlSurface, regions: &[(i32, i32, i32, i32)], attach: bool, transparent: Option<(i32, i32)>) {
         let qh = self.queue.handle();
         let (w, h) = (121, 107);
         if attach {
             let mut file = tempfile::tempfile().unwrap();
             let mut pixels = 0xff000000u32.to_ne_bytes().repeat((w * h) as usize);
-            if !opaque {
-                pixels[..4].fill(0);
+            if let Some((x, y)) = transparent {
+                let i = ((y * w + x) * 4) as usize;
+                pixels[i..i + 4].fill(0);
             }
             file.write_all(&pixels).unwrap();
             let pool = self.client.shm.as_ref().unwrap().create_pool(file.as_fd(), w * h * 4, &qh, ());
             let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
             page.attach(Some(&buffer), 0, 0);
-            page.damage(0, 0, 1, 1);
+            let (x, y) = transparent.unwrap_or_default();
+            page.damage(x, y, 1, 1);
         }
-        if opaque {
+        if !regions.is_empty() {
             let region = self.client.compositor.as_ref().unwrap().create_region(&qh, ());
-            region.add(0, 0, w, h);
+            for &(x, y, w, h) in regions {
+                region.add(x, y, w, h);
+            }
             page.set_opaque_region(Some(&region));
             region.destroy();
         } else {
@@ -2326,6 +2340,38 @@ fn a_late_bar_for_a_disconnected_output_closes_and_can_reopen() {
             rig.detach("DP-1");
         }
         assert_eq!(results, [(1, false), (1, false)], "close once without placing a second bar on the main display");
+    });
+}
+
+#[test]
+fn clients_see_the_last_point_of_a_scaled_display() {
+    isolated("input_handler::touch_input_tests::clients_see_the_last_point_of_a_scaled_display", || {
+        let mut rig = Rig::start();
+        let panel = rig.attach_sized("DP-1", 1372, 900);
+        let set = |rig: &mut Rig, scale, rotation| {
+            rig.state.configure_output("DP-1", olo_protocol::OutputConfig { scale: Some(scale), rotation: Some(rotation), ..Default::default() }).unwrap();
+        };
+        set(&mut rig, 3., 0);
+        let mut window = Window::framed(&mut rig, 0);
+        let (&global, seen) = window.client.outputs.iter().find(|(_, o)| o.name == "DP-1").unwrap();
+        window.client.xdg_outputs.as_ref().unwrap().get_xdg_output(&seen.wl, &window.queue.handle(), global);
+        let mut sizes = Vec::new();
+        // An initial bind, an exact division, more than half a point
+        // left over, then a single pixel left over after rotation.
+        for (scale, rotation, expected) in [(3., 0, (458, 300)), (2., 0, (686, 450)), (1.5, 0, (915, 600)), (3., 90, (300, 458))] {
+            if !sizes.is_empty() {
+                set(&mut rig, scale, rotation);
+            }
+            window.sync(&mut rig);
+            let bounds = rig.state.space.output_geometry(&panel).unwrap();
+            assert_eq!((bounds.size.w, bounds.size.h), expected);
+            let x = f64::from(bounds.loc.x + bounds.size.w - 1) + 0.1;
+            let y = f64::from(bounds.loc.y + bounds.size.h - 1) + 0.1;
+            rig.request_ok(Request::Synthetic { events: vec![olo_protocol::SyntheticEvent::Move { x, y }] });
+            assert_eq!(rig.ask(&Request::PointerDisplay).0, Reply::Display { name: Some("DP-1".into()) });
+            sizes.push((expected, window.client.outputs[&global].size));
+        }
+        assert!(sizes.iter().all(|(layout, reported)| Some(*layout) == *reported), "layout and xdg-output sizes: {sizes:?}");
     });
 }
 

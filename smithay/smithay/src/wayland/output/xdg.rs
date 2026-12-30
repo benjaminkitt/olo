@@ -27,6 +27,22 @@ pub(crate) struct Inner {
     pub instances: Vec<Weak<ZxdgOutputV1>>,
 }
 
+impl Inner {
+    fn send_size(&self, instance: &ZxdgOutputV1, client_scale: f64) {
+        let Some(size) = self.physical_size else { return };
+        // Space includes the last partial point in layout and hit testing.
+        // Convert that whole extent to the client's coordinate system.
+        let logical: Size<i32, Logical> = self
+            .transform
+            .transform_size(size)
+            .to_f64()
+            .to_logical(self.scale.fractional_scale())
+            .to_i32_ceil();
+        let size = logical.to_f64().to_client(client_scale).to_i32_round();
+        instance.logical_size(size.w, size.h);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct XdgOutput {
     pub(crate) inner: Arc<Mutex<Inner>>,
@@ -64,15 +80,7 @@ impl XdgOutput {
         let logical_position = inner.logical_position.to_client_precise_round(client_scale);
         xdg_output.logical_position(logical_position.x, logical_position.y);
 
-        if let Some(size) = inner.physical_size {
-            let logical_size = size
-                .to_f64()
-                .to_logical(inner.scale.fractional_scale())
-                .to_client(client_scale)
-                .to_i32_round();
-            let transformed_size = inner.transform.transform_size(logical_size);
-            xdg_output.logical_size(transformed_size.w, transformed_size.h);
-        }
+        inner.send_size(xdg_output, client_scale);
 
         if xdg_output.version() >= 2 {
             xdg_output.name(inner.name.clone());
@@ -123,15 +131,7 @@ impl XdgOutput {
             let scale_changed = client_scale != data.last_client_scale.swap(client_scale, Ordering::AcqRel);
 
             if new_mode.is_some() || new_scale.is_some() || new_transform.is_some() || scale_changed {
-                if let Some(size) = output.physical_size {
-                    let logical_size = size
-                        .to_f64()
-                        .to_logical(output.scale.fractional_scale())
-                        .to_client(client_scale)
-                        .to_i32_round();
-                    let transformed_size = output.transform.transform_size(logical_size);
-                    instance.logical_size(transformed_size.w, transformed_size.h);
-                }
+                output.send_size(&instance, client_scale);
             }
 
             if new_location.is_some() || scale_changed {

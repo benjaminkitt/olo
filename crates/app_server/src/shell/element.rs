@@ -6,7 +6,7 @@ use smithay::{
         input::InputTime,
         renderer::{
             ImportAll, ImportMem, Renderer, Texture,
-            element::{AsRenderElements, Element, Kind, memory::MemoryRenderBufferRenderElement, solid::SolidColorRenderElement, surface::WaylandSurfaceRenderElement},
+            element::{AsRenderElements, Kind, memory::MemoryRenderBufferRenderElement, solid::SolidColorRenderElement, surface::WaylandSurfaceRenderElement},
         },
     },
     desktop::{Window, WindowSurface, WindowSurfaceType, space::SpaceElement, utils::OutputPresentationFeedback},
@@ -643,9 +643,9 @@ impl WindowElement {
             let client_location = location + self.client_render_offset().to_physical_precise_round(scale);
             let mut window_elements = if panel { Vec::new() } else { self.client_elements(renderer, client_location, scale, alpha, menus) };
             if let Some(tip) = tip {
-                // Smithay puts popups first. Only the document's surfaces
-                // are scanout candidates. The tip belongs between them.
-                let at = window_elements.partition_point(|e| e.kind() != Kind::ScanoutCandidate);
+                // The tip sits below popups and above the document, even
+                // when color conversion keeps a page off the scanout plane.
+                let at = window_elements.partition_point(|e| !matches!(e, WindowRenderElement::Window(s) if s.surface_kind() == Kind::ScanoutCandidate));
                 window_elements.insert(at, WindowRenderElement::Tab(tip));
             }
             let client = start.elapsed() - decorated;

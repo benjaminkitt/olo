@@ -2950,10 +2950,14 @@ impl GlesFrame<'_, '_> {
         if damage.is_empty() {
             return Ok(());
         }
-        // (Into the target's colours, as textures are.)
-        let color = match &self.renderer.color_target {
-            Some(t) => Color32F::from(color::convert(color.components(), &color::ColorSource::SRGB, t)),
-            None => color,
+        // Single-pixel buffers carry the same color description as textures.
+        let color = match (self.texture_color, self.renderer.color_target.as_ref()) {
+            (None, None) => color,
+            (source, target) => Color32F::from(color::convert(
+                color.components(),
+                &source.unwrap_or(color::ColorSource::SRGB),
+                target.unwrap_or(&color::ColorTarget::SRGB),
+            )),
         };
 
         let mut mat = Mat3::IDENTITY;
