@@ -6009,6 +6009,10 @@ fn the_offline_bridge_keeps_arguments_and_refusals_separate_from_ui_actions() {
         let folder = host_here(label).unwrap();
         assert!(folder.file_name().is_some() && folder.parent().unwrap().ends_with("Downloads/Rex"), "{folder:?}");
     }
+    // Both agent requests require an authenticated client. Valid
+    // arguments alone cannot use the offline bridge to reach a pane.
+    assert_eq!(call("olo.targets", json!({"json":true})), None);
+    assert_eq!(call("olo.tell", json!({"target":"rex-agent://Studio/block:fixture","text":"Hello","wait":0,"json":true})), None);
     assert_eq!(call("olo.clipboard.get", json!({})), None);
     assert_eq!(call("olo.clipboard.set", json!({"text":"fixture"})), None);
     for entry in keymap::bridge_catalog().into_iter().filter(|e| e.id.starts_with("olo.agent.")) {

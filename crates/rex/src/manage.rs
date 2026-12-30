@@ -1492,8 +1492,13 @@ mod tests {
         assert_eq!((server.sessions_on(Service::Login), server.sessions_on(Service::Shared)), (Some(2), None));
         // (No accounts file yet: as the package ships it, nobody listed.)
         assert_eq!(server.not_listed().len(), 2);
-        // Nothing was changed by looking.
-        assert!(h.ran.iter().all(|c| !c.contains("systemctl enable") && !c.contains("usermod") && !c.contains(" > ")), "{:?}", h.ran);
+        // The limits probe compares numbers with > in awk. Check for
+        // changes to services, groups and files on the host.
+        let changes = ["systemctl enable", "systemctl disable", "systemctl restart", "systemctl reload", "usermod", "gpasswd", "accounts.jsonc.new"];
+        for line in h.ran.iter().flat_map(|command| command.lines()) {
+            let writes = line.split(" > ").skip(1).any(|target| !line.trim_start().starts_with("if (") || !target.starts_with(|c: char| c.is_ascii_digit()));
+            assert!(!writes && !changes.iter().any(|&change| line.contains(change)), "unexpected change while reading the server: {line}");
+        }
     }
 
     #[tokio::test]
