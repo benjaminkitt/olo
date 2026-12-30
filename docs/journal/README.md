@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Armada in a horizontal third
+
+*17:26*
+
+New Project and Hosts line up with Open Project. The project menu has room below the header.
+
+![Armada in a horizontal third](2026-12-29/172607-armada-in-a-horizontal-third.png)
+
+### A folder named ~ inside a home folder
+
+*17:26*
+
+Tracker shows the actual folder name in the tab and its path in the window. The file named note�.txt keeps its own address.
+
+![A folder named ~ inside a home folder](2026-12-29/172607-a-folder-named-inside-a-home-folder.png)
+
+### Adding an SSH key in German
+
+*17:26*
+
+The key lines up with the title. Passwords keeps the required field name and leaves the previous item unselected.
+
+![Adding an SSH key in German](2026-12-29/172607-adding-an-ssh-key-in-german.png)
+
+### A field with keyboard focus in Passwords
+
+*17:26*
+
+Tab reaches the username. Space copies it. Available attachments have their own keyboard stops.
+
+![A field with keyboard focus in Passwords](2026-12-29/172607-a-field-with-keyboard-focus-in-passwords.png)
+
 ### Control on a German Agent Screen
 
 *16:50*

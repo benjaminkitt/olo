@@ -1785,4 +1785,8 @@
 ,{"time": "2026-12-29T16:35:58", "title": "A voice message at 1.5×", "caption": "Telegram keeps the waveform inside the message, even in a narrow chat.", "image": "2026-12-29/163558-a-voice-message-at-1-5.png"}
 ,{"time": "2026-12-29T16:50:26", "title": "A new tab waiting for an image", "caption": "Browser already shows the page address and lets you go back while the image loads.", "image": "2026-12-29/165026-a-new-tab-waiting-for-an-image.png"}
 ,{"time": "2026-12-29T16:50:26", "title": "Control on a German Agent Screen", "caption": "The menu says “Steuerung”. The keyboard shortcut label for the Control key remains “Strg”.", "image": "2026-12-29/165026-control-on-a-german-agent-screen.png"}
+,{"time": "2026-12-29T17:26:07", "title": "A field with keyboard focus in Passwords", "caption": "Tab reaches the username. Space copies it. Available attachments have their own keyboard stops.", "image": "2026-12-29/172607-a-field-with-keyboard-focus-in-passwords.png"}
+,{"time": "2026-12-29T17:26:07", "title": "Adding an SSH key in German", "caption": "The key lines up with the title. Passwords keeps the required field name and leaves the previous item unselected.", "image": "2026-12-29/172607-adding-an-ssh-key-in-german.png"}
+,{"time": "2026-12-29T17:26:07", "title": "A folder named ~ inside a home folder", "caption": "Tracker shows the actual folder name in the tab and its path in the window. The file named note�.txt keeps its own address.", "image": "2026-12-29/172607-a-folder-named-inside-a-home-folder.png"}
+,{"time": "2026-12-29T17:26:07", "title": "Armada in a horizontal third", "caption": "New Project and Hosts line up with Open Project. The project menu has room below the header.", "image": "2026-12-29/172607-armada-in-a-horizontal-third.png"}
 ]
