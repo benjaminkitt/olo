@@ -35,6 +35,7 @@ DESKS, RUNTIME = PATHS["paths"](os.getuid(), DESKTOP)
 BUILD = runpy.run_path(os.path.join(R3, "tools/dev/dev-build"))
 DEV = BUILD["bin_dir"]()
 ENV = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "OLO_SOCKET", "REX_SESSION", "REX_BLOCK", "SSH_AUTH_SOCK")}
+ENV.update(REX_SERVER=f"unix://{D}/rex/rex.sock", REX_SERVER_SOCKET=f"{D}/rex/rex.sock", OLO_REX_AGENTS_DIR=f"{D}/agents")
 ENV.update(XDG_STATE_HOME=f"{D}/state", TSESSION_DIR=DESKTOP, XDG_RUNTIME_DIR=RUNTIME)
 CODES = dict(zip("1234567890", range(2, 12))) | dict(zip("qwertyuiop", range(16, 26))) | dict(zip("asdfghjkl", range(30, 39))) | dict(zip("zxcvbnm", range(44, 51))) | {" ": 57, "\n": 28, "\b": 14, "/": 53, "-": 12, ".": 52, "<": 105, ">": 106, "\t": 15}
 PROGRAMS = {
@@ -84,6 +85,7 @@ class Rig:
         shutil.rmtree(f"{D}/state/olo/windows", ignore_errors=True)
         os.chmod(f"{D}/runtime", 0o700)
         sock = f"unix://{D}/rex/rex.sock"
+        env.update(REX_SERVER=sock, OLO_REX_AGENTS_DIR=f"{D}/agents")
         if a[0] == "server":
             return ["rex", "-S", sock, "server", "run", "--listen", sock, "--state-dir", f"{D}/rex/state", "--restore=false"], env
         return ["rex", "-S", sock, "--autostart=false", *a[1:]], env

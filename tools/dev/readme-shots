@@ -125,7 +125,8 @@ def env_for_screens(run_dir=None):
     # finds no server and keeps its agents in the shots' own folder (as
     # every tsession: a build of the tree served the live socket once,
     # 2026-11-26).
-    env.update(REX_SERVER_SOCKET="unix://" + os.path.join(WORK, "no-rex-server.sock"), OLO_REX_AGENTS_DIR=os.path.join(WORK, "rex-agents"))
+    address = "unix://" + os.path.join(WORK, "no-rex-server.sock")
+    env.update(REX_SERVER=address, REX_SERVER_SOCKET=address, OLO_REX_AGENTS_DIR=os.path.join(WORK, "rex-agents"))
     # Nor the computer's Token Manager (as every tsession: port 0 is no pool
     # to who asks, and any free port to a pool started on the screen).
     env.update(OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0")

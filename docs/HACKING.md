@@ -29535,8 +29535,10 @@ rex-agents/KEY`), never where `XDG_STATE_HOME` points, so everyone who
 finds the socket finds the same registry; a home that isn't the
 account's own (by /etc/passwd) has a socket of its own beside it
 (`KEY-HOME.sock`); `OLO_REX_AGENTS_DIR` puts all of it in one folder
-(tests, and every `tsession`, which also has `REX_SERVER_SOCKET` at a
-socket nothing listens on). A running service hands over only to a
+for tests. Every `tsession` also points `REX_SERVER_SOCKET` and
+`REX_SERVER` at the same unused socket. Pass the test server's socket
+as `REX_SERVER_SOCKET` to `tsession run` to override both settings.
+A running service hands over only to a
 helper put beside its own file, written later; never to a build
 elsewhere, nor to a program that isn't the helper. A registry that is
 there and can't be read ends the service's start with its file named

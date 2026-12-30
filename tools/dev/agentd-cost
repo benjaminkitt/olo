@@ -43,7 +43,7 @@ SERVER=
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 mkdir -p "$D"/{run,st,agents,home,quiet,spin,burst,work} || exit 2
-export HOME="$D/home" XDG_RUNTIME_DIR="$D/run" XDG_STATE_HOME="$D/st" REX_SERVER_SOCKET="$D/rex.sock" OLO_REX_AGENTS_DIR="$D/agents"
+export HOME="$D/home" XDG_RUNTIME_DIR="$D/run" XDG_STATE_HOME="$D/st" REX_SERVER_SOCKET="$D/rex.sock" REX_SERVER="unix://$D/rex.sock" OLO_REX_AGENTS_DIR="$D/agents"
 for v in $(env | grep -o '^CLAUDE[A-Z_]*\|^AI_AGENT\|^REX_SESSION\|^REX_BLOCK'); do unset "$v"; done
 RULE=$(printf '─%.0s' $(seq 60))
 # At its prompt: drawn once, then nothing.

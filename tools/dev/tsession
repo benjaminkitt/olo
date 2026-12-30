@@ -156,7 +156,7 @@ GRAPHICS_ENV = ("OLO_HEADLESS_RENDERER", "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVE
 def as_owner(cmd, *, child_env=None):
     if os.getuid() == 0 and OWNER.pw_uid != 0:
         if child_env is not None:
-            cmd = ["/usr/bin/env", *(f"{k}={child_env[k]}" for k in GRAPHICS_ENV + HOME_ENV + SCREEN_ENV if k in child_env), *cmd]
+            cmd = ["/usr/bin/env", *(f"{k}={child_env[k]}" for k in GRAPHICS_ENV + HOME_ENV + SCREEN_ENV + REX_ENV if k in child_env), *cmd]
         cmd = ["sudo", "-u", OWNER.pw_name, "--preserve-env=OLO_TEST_DESKTOP,OLO_TEST_DESKTOP_ID,WAYLAND_DISPLAY,OLO_SOCKET,XDG_RUNTIME_DIR,XDG_CONFIG_HOME,XDG_STATE_HOME,XDG_CACHE_HOME,RUST_LOG,OLO_THEME,OLO_DATA,OLO_SESSION,OLO_SESSION_PID,HOME,PATH,PULSE_SERVER,OLO_PAM_CONFDIR,OLO_PAM_SERVICE,OLO_PASSWORDS_KEYFILE,OLO_WLPROXY_DEBUG,OLO_UDISKS_BUS,DBUS_SESSION_BUS_ADDRESS,OLO_REX_MANAGE_SOCK"] + cmd
     return cmd
 
@@ -304,8 +304,17 @@ def refuse_anothers(name, done="started"):
 
 HOME_ENV = ("HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "OLO_ARMADA_STATE_DIR",
             "OLO_ARMADA_SOCK", "OLO_ARMADA_POOL_SOCK", "OLO_POOL_PORT", "OLO_POOL_PROXY_PORT")
+REX_ENV = ("REX_SERVER_SOCKET", "REX_SERVER", "OLO_REX_AGENTS_DIR")
 SCREEN_ENV = ("OLO_TEST_SCREENS_RUNTIME", "OLO_TEST_SCREENS_RUNTIME_FOR")
 SCREEN_REDIRECTS = ("OLO_SCREENS_STATE", "OLO_SCREENS_STATE_FOR", "OLO_REX_SCREENS_DIR", "OLO_REX_SCREENS_SOCKET")
+
+
+def rex_env(d, socket_path=None):
+    # Olo reads REX_SERVER_SOCKET. The installed rex command reads REX_SERVER.
+    target = socket_path or "unix://" + os.path.join(d, "no-rex-server.sock")
+    return {"REX_SERVER_SOCKET": target,
+            "REX_SERVER": target if target.startswith("unix://") else "unix://" + target,
+            "OLO_REX_AGENTS_DIR": os.path.join(d, "rex-agents")}
 
 
 def screen_env(d, runtime):
@@ -413,7 +422,7 @@ def start_desktop(name, args, owner, theirs, handles):
            "XDG_DATA_HOME": os.path.join(home, ".local/share"),
            "OLO_ARMADA_STATE_DIR": state, "OLO_ARMADA_SOCK": os.path.join(state, "armadad.sock"),
            "OLO_ARMADA_POOL_SOCK": "", "OLO_POOL_PORT": "0", "OLO_POOL_PROXY_PORT": "0",
-           **screen_env(d, RUNTIME)}
+           **rex_env(d), **screen_env(d, RUNTIME)}
     folders = [home] if given else [home, own["XDG_STATE_HOME"], own["XDG_CACHE_HOME"]]
     for folder in folders:
         os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -527,8 +536,6 @@ def start_desktop(name, args, owner, theirs, handles):
                  # kept its state by XDG_STATE_HOME, the session's, and a
                  # service came up on the live socket with nothing in it,
                  # under four agents hours into their work (2026-11-26).
-                 "REX_SERVER_SOCKET": "unix://" + os.path.join(d, "no-rex-server.sock"),
-                 "OLO_REX_AGENTS_DIR": os.path.join(d, "rex-agents"),
                  "OLO_REX_MANAGE_SOCK": env["OLO_REX_MANAGE_SOCK"],
                  **own}
             # (What the session's programs are started with, `run`.)
@@ -1096,6 +1103,13 @@ def client_env(name):
     e = load_env(name)
     if not all(key in e for key in HOME_ENV):
         sys.exit(f"{name}: restart this older desktop before using it so its apps have a private home")
+    # Older records can have just the socket, or neither spelling.
+    socket_path = e.get("REX_SERVER_SOCKET")
+    if not socket_path and e.get("REX_SERVER", "").startswith("unix://"):
+        socket_path = e["REX_SERVER"]
+    for key, value in rex_env(sdir(name), socket_path).items():
+        if not e.get(key):
+            e[key] = value
     if not all(key in e for key in SCREEN_ENV):
         # Apps launched in a desktop started by an older tsession need
         # the same private registry as those on a new desktop.
@@ -1110,6 +1124,12 @@ def run(name, cmd):
     assigns = []
     while cmd and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", cmd[0]):
         assigns.append(cmd.pop(0))
+    # Pass local overrides through both clients, including after sudo.
+    given = dict(a.split("=", 1) for a in assigns)
+    if "REX_SERVER_SOCKET" in given and "REX_SERVER" not in given:
+        assigns.append("REX_SERVER=" + rex_env(sdir(name), given["REX_SERVER_SOCKET"])["REX_SERVER"])
+    if "REX_SERVER_SOCKET" not in given and given.get("REX_SERVER", "").startswith("unix://"):
+        assigns.append("REX_SERVER_SOCKET=" + given["REX_SERVER"])
     for assignment in assigns:
         if assignment.startswith("HOME="):
             scratch_home(assignment[5:])

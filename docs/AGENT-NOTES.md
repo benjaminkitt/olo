@@ -6470,10 +6470,12 @@ their host's"):
      socket by the one and its registry by the other: it came up on the
      live socket over an empty folder. **State is found from the home**
      now, and another home has another socket (`wire::Paths`).
-  5. Nothing in a test session kept Rex from the account's own Rex
-     server and service. **Every `tsession` now has `REX_SERVER_SOCKET`
-     at a socket nothing listens on and `OLO_REX_AGENTS_DIR` in its own
-     folder**; a test that needs a server gives its own to `run`.
+  5. A test could inherit the account's Rex server. The `rex`
+     command reads `REX_SERVER` and Olo reads `REX_SERVER_SOCKET`.
+     `tsession` sets both to a private address and keeps
+     `OLO_REX_AGENTS_DIR` in its own folder. To use a test server,
+     pass its socket path to `tsession run` as `REX_SERVER_SOCKET`.
+     `tools/dev/test-tsession-home` checks both clients’ settings.
   Put right by retiring the wrong service and asking once through the
   installed helper from the real environment (`~/.local/share/olo/
   rex-link/olo-rex-link-ID-ARCH agent retire`, then `… agent list`):

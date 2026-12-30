@@ -529,6 +529,9 @@ class Run:
             HOME=str(HOME),
             OLO_ARMADA_STATE_DIR=str(self.state),
             OLO_ARMADA_SOCK=str(self.sock),
+            REX_SERVER=f"unix://{self.runtime}/no-rex-server.sock",
+            REX_SERVER_SOCKET=str(self.runtime / "no-rex-server.sock"),
+            OLO_REX_AGENTS_DIR=str(self.runtime / "rex-agents"),
             OLO_ARMADA_TEMP_ROOT=str(self.temp),
             XDG_RUNTIME_DIR=str(self.runtime),
         )
