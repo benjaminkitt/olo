@@ -7393,6 +7393,18 @@ Export Video
 Export Video…
 Экспортировать видео…
 
+Olo can’t edit this video.\n\n{}
+Olo не может изменить это видео.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+Не удалось обрезать видео.\n\n{}
+
+Exported “{}”.
+Файл «{}» экспортирован.
+
+Done Cropping
+Применить обрезку
+
 Export canceled.
 Экспорт отменён.
 
@@ -24336,6 +24348,24 @@ Tree
 
 Tried with this kernel
 Проверено с этим ядром
+
+{} kept
+Останется {}
+
+1× (Normal)
+1× (Обычная)
+
+Trim Start
+Начало фрагмента
+
+Trim End
+Конец фрагмента
+
+Timeline
+Шкала времени
+
+Mark: {}
+Метка: {}
 
 Trim
 Обрезать

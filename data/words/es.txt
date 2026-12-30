@@ -7265,6 +7265,18 @@ Exportar vídeo
 Export Video…
 Exportar vídeo…
 
+Olo can’t edit this video.\n\n{}
+Olo no puede editar este vídeo.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+No se pudo recortar el vídeo.\n\n{}
+
+Exported “{}”.
+Se ha exportado «{}».
+
+Done Cropping
+Aplicar recorte
+
 Export canceled.
 Exportación cancelada.
 
@@ -24008,6 +24020,24 @@ Tree
 
 Tried with this kernel
 Probado con este núcleo
+
+{} kept
+Se conserva {}
+
+1× (Normal)
+1× (Normal)
+
+Trim Start
+Inicio del recorte
+
+Trim End
+Fin del recorte
+
+Timeline
+Línea de tiempo
+
+Mark: {}
+Marca: {}
 
 Trim
 Recortar

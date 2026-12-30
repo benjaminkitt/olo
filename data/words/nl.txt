@@ -7265,6 +7265,18 @@ Video exporteren
 Export Video…
 Video exporteren…
 
+Olo can’t edit this video.\n\n{}
+Olo kan deze video niet bewerken.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+De video kon niet worden bijgesneden.\n\n{}
+
+Exported “{}”.
+‘{}’ is geëxporteerd.
+
+Done Cropping
+Bijsnijden voltooien
+
 Export canceled.
 Export geannuleerd.
 
@@ -24008,6 +24020,24 @@ Boom
 
 Tried with this kernel
 Geprobeerd met deze kernel
+
+{} kept
+{} bewaard
+
+1× (Normal)
+1× (Normaal)
+
+Trim Start
+Begin van de uitsnede
+
+Trim End
+Einde van de uitsnede
+
+Timeline
+Tijdlijn
+
+Mark: {}
+Markering: {}
 
 Trim
 Bijsnijden

@@ -7201,6 +7201,18 @@ Export Video
 Export Video…
 動画を書き出す…
 
+Olo can’t edit this video.\n\n{}
+Olo でこの動画を編集できません。\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+動画をトリムできませんでした。\n\n{}
+
+Exported “{}”.
+「{}」を書き出しました。
+
+Done Cropping
+切り抜きを完了
+
 Export canceled.
 書き出しをキャンセルしました。
 
@@ -23844,6 +23856,24 @@ Tree
 
 Tried with this kernel
 このカーネルでの検証
+
+{} kept
+{}を保持
+
+1× (Normal)
+1×（標準）
+
+Trim Start
+トリム開始位置
+
+Trim End
+トリム終了位置
+
+Timeline
+タイムライン
+
+Mark: {}
+マーク：{}
 
 Trim
 トリム

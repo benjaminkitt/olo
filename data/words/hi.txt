@@ -7265,6 +7265,18 @@ Export Video
 Export Video…
 वीडियो निर्यात करें…
 
+Olo can’t edit this video.\n\n{}
+Olo इस वीडियो को संपादित नहीं कर सकता।\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+वीडियो की काट-छाँट नहीं हो सकी।\n\n{}
+
+Exported “{}”.
+“{}” निर्यात हो गया।
+
+Done Cropping
+क्रॉप लागू करें
+
 Export canceled.
 निर्यात रद्द हुआ।
 
@@ -24008,6 +24020,24 @@ Tree
 
 Tried with this kernel
 इस कर्नेल के साथ आज़माया गया
+
+{} kept
+{} रखा गया
+
+1× (Normal)
+1× (सामान्य)
+
+Trim Start
+कट की शुरुआत
+
+Trim End
+कट का अंत
+
+Timeline
+टाइमलाइन
+
+Mark: {}
+निशान: {}
 
 Trim
 काट-छाँट

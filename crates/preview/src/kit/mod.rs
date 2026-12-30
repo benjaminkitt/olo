@@ -2670,7 +2670,7 @@ pub fn speed_label(rate: f64) -> String {
 /// Speed.
 pub fn speed_items(mut menu: olo_kit::Menu, current: f64) -> olo_kit::Menu {
     for r in PreviewView::SPEEDS {
-        let label = if r == 1.0 { "1× (Normal)".to_owned() } else { speed_label(r) };
+        let label = if r == 1.0 { olo_kit::words::tr("1× (Normal)").to_owned() } else { speed_label(r) };
         menu = menu.item(label, format!("speed-{r}")).checked((current - r).abs() < 1e-6);
     }
     menu
@@ -2765,7 +2765,7 @@ fn paint_transport(g: &mut Painter, x: Pixels, right: Pixels, y: Pixels, t: &dyn
             g.paint_path(path, ink);
         }
     }
-    agent::record(g, agent::Node::button(if playing { "Pause" } else { "Play" }, br));
+    agent::record(g, agent::Node::button(olo_kit::words::tr(if playing { "Pause" } else { "Play" }), br));
     // Its speed, at the right end: a button showing it, its menu the
     // speeds.
     let rate = t.rate();
@@ -2773,7 +2773,10 @@ fn paint_transport(g: &mut Painter, x: Pixels, right: Pixels, y: Pixels, t: &dyn
     style::raised(g, sr, &p);
     let said = speed_label(rate);
     style::label(g, sr.center().x, y, Align::Center, said.clone(), 11.0, style::ui_font(FontWeight::NORMAL), ink);
-    agent::record(g, agent::Node { role: "Button", name: Some("Playback Speed".into()), value: Some(said.into()), bounds: sr, enabled: true, clickable: true, ..Default::default() });
+    agent::record(
+        g,
+        agent::Node { role: "Button", name: Some(olo_kit::words::tr("Playback Speed").into()), value: Some(said.into()), bounds: sr, enabled: true, clickable: true, ..Default::default() },
+    );
     let right = sr.left() - px(8.0);
     let pos = t.position();
     let dur = duration.unwrap_or_else(|| t.duration()).max(0.001);
@@ -2808,7 +2811,18 @@ fn paint_transport(g: &mut Painter, x: Pixels, right: Pixels, y: Pixels, t: &dyn
             let h = style::snap_centred(g, point(x, bar.center().y), 6.0, 18.0);
             g.paint_quad(olo_kit::fill(h, style::c(p.frame_focused[0])));
             g.paint_quad(olo_kit::fill(h.dilate(px(-1.0)), style::c(p.tab_focused)));
-            agent::record(g, agent::Node { role: "Slider", name: Some(name.into()), value: Some(media::format_duration(s).into()), bounds: h, enabled: true, clickable: true, ..Default::default() });
+            agent::record(
+                g,
+                agent::Node {
+                    role: "Slider",
+                    name: Some(olo_kit::words::tr(name).into()),
+                    value: Some(media::format_duration(s).into()),
+                    bounds: h,
+                    enabled: true,
+                    clickable: true,
+                    ..Default::default()
+                },
+            );
         }
     }
     // (While trimming, the bar is the trim's: its two handles say it.)
@@ -2817,7 +2831,7 @@ fn paint_transport(g: &mut Painter, x: Pixels, right: Pixels, y: Pixels, t: &dyn
             g,
             agent::Node {
                 role: "Slider",
-                name: Some("Position".into()),
+                name: Some(olo_kit::words::tr("Position").into()),
                 value: Some(match chapters.iter().rev().find(|(at, _)| *at <= pos + 0.05) {
                     Some((_, title)) => format!("{} — {title}", media::format_duration(pos)).into(),
                     None => media::format_duration(pos).into(),

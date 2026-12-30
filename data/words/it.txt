@@ -7265,6 +7265,18 @@ Esporta video
 Export Video…
 Esporta video…
 
+Olo can’t edit this video.\n\n{}
+Olo non può modificare questo video.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+Non è stato possibile tagliare il video.\n\n{}
+
+Exported “{}”.
+Esportazione di “{}” completata.
+
+Done Cropping
+Applica ritaglio
+
 Export canceled.
 Esportazione annullata.
 
@@ -24008,6 +24020,24 @@ Albero
 
 Tried with this kernel
 Provato con questo kernel
+
+{} kept
+{} conservati
+
+1× (Normal)
+1× (Normale)
+
+Trim Start
+Inizio del taglio
+
+Trim End
+Fine del taglio
+
+Timeline
+Sequenza temporale
+
+Mark: {}
+Segno: {}
 
 Trim
 Taglia

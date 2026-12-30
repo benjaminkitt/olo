@@ -7265,6 +7265,18 @@ Exporter la vidéo
 Export Video…
 Exporter la vidéo…
 
+Olo can’t edit this video.\n\n{}
+Olo ne peut pas modifier cette vidéo.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+Impossible de découper la vidéo.\n\n{}
+
+Exported “{}”.
+« {} » a été exporté.
+
+Done Cropping
+Appliquer le recadrage
+
 Export canceled.
 Export annulé.
 
@@ -24008,6 +24020,24 @@ Arbre
 
 Tried with this kernel
 Essayé avec ce noyau
+
+{} kept
+Durée retenue : {}
+
+1× (Normal)
+1× (Normale)
+
+Trim Start
+Début du découpage
+
+Trim End
+Fin du découpage
+
+Timeline
+Chronologie
+
+Mark: {}
+Repère : {}
 
 Trim
 Découper

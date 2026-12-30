@@ -7201,6 +7201,18 @@ Export Video
 Export Video…
 동영상 내보내기…
 
+Olo can’t edit this video.\n\n{}
+Olo에서 이 동영상을 편집할 수 없습니다.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+동영상을 다듬을 수 없습니다.\n\n{}
+
+Exported “{}”.
+“{}” 파일을 내보냈습니다.
+
+Done Cropping
+자르기 완료
+
 Export canceled.
 내보내기를 취소했습니다.
 
@@ -23844,6 +23856,24 @@ Tree
 
 Tried with this kernel
 이 커널에서 확인
+
+{} kept
+{} 유지
+
+1× (Normal)
+1× (보통)
+
+Trim Start
+다듬기 시작점
+
+Trim End
+다듬기 끝점
+
+Timeline
+타임라인
+
+Mark: {}
+표시: {}
 
 Trim
 다듬기

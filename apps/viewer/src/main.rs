@@ -183,7 +183,7 @@ pub(crate) enum DocMsg {
     EditPicturesFailed(u64, f32, String),
     EditPeaks(u64, f32, Result<Option<Vec<f32>>, String>),
     ExportProgress(u64, f32),
-    Exported(u64, Result<PathBuf, String>, video_edit::Edits),
+    Exported(u64, Result<(PathBuf, files::Identity), String>, video_edit::Edits),
     /// A file panel of this window's answered.
     Chosen(u64, Purpose, PathBuf, After),
     /// What Save All's act asks.
@@ -2983,7 +2983,7 @@ impl Doc {
     fn trim_bar(&self, prev: &Child<PreviewView>, cx: &Cx<Self>) -> Option<Element> {
         let (from, to) = prev.read(cx).trimming()?;
         let bw = m::BUTTON_MIN_WIDTH;
-        let kept = format!("{} kept", olo_preview::media::format_duration(to - from));
+        let kept = olo_kit::tr!("{} kept", olo_preview::media::format_duration(to - from));
         let p = theme::palette();
         Some(
             div()
@@ -3170,7 +3170,7 @@ impl View for Doc {
                     // The trimmed copy shown in this window.
                     Ok(path) => self.leave(After::Open(path), cx),
                     Err(e) if e == "cancelled" => {}
-                    Err(e) => self.error(format!("The video couldn’t be trimmed.\n\n{e}"), cx),
+                    Err(e) => self.error(olo_kit::tr!("The video couldn’t be trimmed.\n\n{}", e), cx),
                 }
                 self.settled(cx);
                 cx.invalidate();
@@ -3328,14 +3328,21 @@ impl View for Doc {
             }
             Content::Other(prev) => {
                 let mut area = div().relative().size_full();
-                // Editing a video: the editor's timeline and bar under it.
                 area = match editing {
                     Some((timeline, bar, crop)) => {
-                        let mut video = div().relative().flex_1().min_h_0().child(prev);
+                        let mut video = div().relative().flex_1().min_w_0().min_h_0().child(prev);
                         if let Some(crop) = crop {
                             video = video.child(crop);
                         }
-                        area.flex().flex_col().child(video).child(timeline).child(bar)
+                        // In a short tile the timeline and two rows of controls
+                        // would take the picture's place. Put them beside it.
+                        let fixed = olo_kit::menu::BAR_HEIGHT + olo_preview::kit::UNDER_VIDEO + video_edit::TIMELINE_H + 2.0 * video_edit::BAR_H;
+                        if !show && cx.viewport_size().height < px(fixed) {
+                            let panel = div().flex_1().min_w_0().flex().flex_col().bg(style::c(p.panel_background)).child(timeline).child(bar);
+                            area.flex().child(video).child(panel)
+                        } else {
+                            area.flex().flex_col().child(video).child(timeline).child(bar)
+                        }
                     }
                     // Quick Look has its own footer. Viewer needs the same
                     // search limit next to the rows it can actually show.
@@ -5067,6 +5074,85 @@ mod key_tests {
     }
 
     #[test]
+    fn a_video_exposes_the_playback_and_edit_controls_in_the_window_language() {
+        use olo_kit::lint;
+        if !lint::own_program_in_own_state("key_tests::a_video_exposes_the_playback_and_edit_controls_in_the_window_language", |child| {
+            child.env("OLO_LANGUAGE", "it");
+        }) {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        olo_kit::words::set("it");
+        let dir = crate::test_dir::new("viewer-transport-");
+        let src = dir.path().join("Save.mp4");
+        video_fixture(&src);
+        let window = open(src, false);
+        loaded(&window, "Save.mp4");
+        window.update(|d, cx| {
+            d.run("speed-1.5", cx);
+            d.run("trim", cx);
+        });
+        let controls = || lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        let handles = || {
+            let nodes = controls();
+            for (name, value) in [("Inizio del taglio", "0:00"), ("Fine del taglio", "0:02")] {
+                assert!(nodes.iter().any(|n| n.role == "Slider" && n.name.as_deref() == Some(name) && n.value.as_deref() == Some(value)), "Missing {name} at {value} in {nodes:?}");
+            }
+        };
+        handles();
+        let normal = lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doc, cx| d.menus(cx).iter().find_map(|m| m.find_action("speed-1")).unwrap().label.to_string()).unwrap());
+        let lines = lint::drawn(&window, olo_kit::review::drawn_lines);
+        assert!(normal == "1× (Normale)" && lines.iter().any(|(t, _, _)| t == "0:02 conservati"), "{normal:?} {lines:?}");
+        window.update(|d, cx| d.run("trim-cancel", cx));
+        edit_video(&window);
+        window.update(|d, cx| d.run("edit-add-mark", cx));
+        lint::settle(&window);
+        handles();
+        let nodes = controls();
+        for (role, name) in [("Slider", "Posizione"), ("Slider", "Sequenza temporale"), ("Button", "Segno: Mark 1"), ("Image", "Save")] {
+            assert!(nodes.iter().any(|n| n.role == role && n.name.as_deref() == Some(name)), "Missing {name} in {nodes:?}");
+        }
+        assert!(nodes.iter().any(|n| n.role == "Button" && matches!(n.name.as_deref(), Some("Riproduci" | "Pausa"))));
+        assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Velocità di riproduzione") && n.value.as_deref() == Some("1.5×")));
+        window.update(|_, cx| {
+            olo_kit::words::set("de");
+            cx.resize_window(size(px(630.), px(369.)));
+            cx.refresh();
+        });
+        lint::settle(&window);
+        let nodes = controls();
+        let button = |name: &str| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name) && n.enabled && !n.offscreen).unwrap();
+        let export = button("Exportieren …");
+        let done = button("Fertig");
+        let status = nodes.iter().find(|n| n.name.as_deref() == Some("0:02 von 0:02 behalten") && !n.offscreen).unwrap();
+        assert!(status.x + status.width <= export.x && export.x + export.width <= done.x && done.x + done.width <= 630.);
+        let lines = lint::drawn(&window, olo_kit::review::drawn_lines);
+        assert!(lines.iter().any(|(t, _, _)| t.starts_with("0:02") && t.ends_with('…')), "The kept duration should fit in a quarter tile. {lines:?}");
+        let mut missing = Vec::new();
+        for (width, height) in [(417., 769.), (1270., 236.)] {
+            window.update(move |_, cx| cx.resize_window(size(px(width), px(height))));
+            lint::settle(&window);
+            let nodes = controls();
+            for (role, name, min_width) in [
+                ("Image", "Save", 1.),
+                ("Slider", "Zeitleiste", 1.),
+                ("Button", "Ausschneiden", button("Ausschneiden").width),
+                ("CheckBox", "Stumm", 1.),
+                ("Button", "Exportieren …", export.width),
+                ("Button", "Fertig", done.width),
+            ] {
+                if !nodes.iter().any(|n| {
+                    n.role == role && n.name.as_deref() == Some(name) && n.enabled && !n.offscreen && n.width >= min_width && n.height > 0. && n.x + n.width <= width && n.y + n.height <= height
+                }) {
+                    missing.push((width, height, name));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "Missing from a third of the screen: {missing:?}");
+        window.close();
+    }
+
+    #[test]
     fn trim_regression_dragging_to_the_shortest_selection_keeps_trim_available() {
         use olo_kit::lint::{drawn, until_drawn};
         let _lint = olo_kit::lint::Lint::new();
@@ -5082,7 +5168,7 @@ mod key_tests {
         let [from, to] = drawn(&window, |cx| {
             let tree = olo_kit::agent::tree(cx);
             ["Trim Start", "Trim End"].map(|name| {
-                let handle = tree.nodes.iter().find(|n| n.role == "Slider" && n.name.as_deref() == Some(name)).unwrap();
+                let handle = tree.nodes.iter().find(|n| n.role == "Slider" && n.name.as_deref() == Some(olo_kit::words::tr(name))).unwrap();
                 point(px(handle.x + handle.width / 2.), px(handle.y + handle.height / 2.))
             })
         });

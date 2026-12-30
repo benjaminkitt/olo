@@ -2398,6 +2398,10 @@ Export Flattened PDF
 Export Flattened PDF…
 Export Video
 Export Video…
+Olo can’t edit this video.\n\n{}
+The video couldn’t be trimmed.\n\n{}
+Exported “{}”.
+Done Cropping
 Export canceled.
 Exporting… {}%
 Export…
@@ -7946,6 +7950,12 @@ Transport:
 Trash
 Tree
 Tried with this kernel
+{} kept
+1× (Normal)
+Trim Start
+Trim End
+Timeline
+Mark: {}
 Trim
 Trim to Selection
 Trim…

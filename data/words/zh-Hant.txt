@@ -7201,6 +7201,18 @@ Export Video
 Export Video…
 匯出影片…
 
+Olo can’t edit this video.\n\n{}
+Olo 無法編輯這部影片。\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+無法修剪這部影片。\n\n{}
+
+Exported “{}”.
+已匯出「{}」。
+
+Done Cropping
+完成裁切
+
 Export canceled.
 已取消匯出。
 
@@ -23844,6 +23856,24 @@ Tree
 
 Tried with this kernel
 已在此核心上試過
+
+{} kept
+保留 {}
+
+1× (Normal)
+1×（正常）
+
+Trim Start
+修剪起點
+
+Trim End
+修剪終點
+
+Timeline
+時間軸
+
+Mark: {}
+標記：{}
 
 Trim
 修剪

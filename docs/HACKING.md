@@ -23452,9 +23452,10 @@ Screens' Export Video uses too).
   Tracker on a worker, so a slow disk or a Tracker slow to answer never
   stops the window. Done with edits
   not exported asks first. Nothing changes the video itself. Agents read
-  the timeline (`Slider` Timeline, Trim Start, Trim End; each mark a
-  `Button`; the cuts, the stretch picked and the crop as labels) and
-  drive the same through `olo-screenshot --export`. Checked headless at
+  the timeline controls in the window language. In English, the sliders
+  are Timeline, Trim Start and Trim End. Each mark is a button with the
+  original chapter title. Labels show the cuts, selection and crop.
+  Agents can export with `olo-screenshot --export`. Checked headless at
   1×, 1.5× and 2×, light and dark (`tsession review`: nothing found); a
   12 s video with sound and two marks cut, marked, cropped, muted and
   exported at half size: 200 × 130 (half the 400 × 260 crop), no sound,
@@ -24552,7 +24553,8 @@ offer).
 - Playback speed (Ben, 2026-11-09: "in quick look and viewer add the
   ability to watch videos at custom speeds from 0.25x up to 2x"): a
   button at the transport's right end says the speed ("1×", "1.5×";
-  agents: Button "Playback Speed", its value the speed) and opens the
+  agents read a button called "Playback Speed" in English or its name in
+  the window language, with the speed as its value) and opens the
   speeds over itself as a menu field does (`menu::popup_over`): 0.25×,
   0.5×, 0.75×, 1× (Normal), 1.25×, 1.5×, 1.75×, 2×
   (`PreviewView::SPEEDS`, `speed_items`, commands `speed-1.5`). `>` is a
