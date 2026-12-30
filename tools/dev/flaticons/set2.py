@@ -45,7 +45,10 @@ def _(): return page(11, 5, 42, 54, 0) + marks(lambda c, i: sum(([R(17 + i, y - 
 @icon("wrap-lines", "Wrap lines")
 def _(): return page(11, 5, 42, 54, 0) + marks(lambda c, i: [L(17 + i, 15, 47 - i, 15, G500, 3.6, c), S("M%s 27H%sQ%s 27 %s 32.5Q%s 38 %s 38H30" % (17 + i, 42 - i, 47 - i, 47 - i, 47 - i, 42 - i), BLUE, 3.6, c), S("M34 33.5L29.5 38L34 42.5", BLUE, 3.6, c), L(17 + i, 38, 22, 38, G500, 3.6, c), L(17 + i, 49, 38, 49, G500, 3.6, c)])
 @icon("header-footer", "Header and footer")
-def _(): return page(11, 5, 42, 54, 0) + [R(11, 5, 42, 11, 3, BLUE_L), R(11, 48, 42, 11, 3, BLUE_L), L(17, 10.5, 34, 10.5, BLUE_D, 3), L(17, 53.5, 28, 53.5, BLUE_D, 3)] + lines(17, 24, 30, 3, 7.5, G400, 3)
+def _():
+    # The 16 px drawing's paper starts at 12 and ends at 52.
+    bands = [R(x, y, 64 - 2*x, 11, 3, BLUE_L, c) for c, x in (("upto16", 12), ("from24", 11)) for y in (5, 48)]
+    return page(11, 5, 42, 54, 0) + bands + [L(17, 10.5, 34, 10.5, BLUE_D, 3), L(17, 53.5, 28, 53.5, BLUE_D, 3)] + lines(17, 24, 30, 3, 7.5, G400, 3)
 @icon("page-view", "Page view")
 def _():
     small = edged(4, 12, 60, 52, 4, "upto16", spread=True) + edged(2.667, 10.667, 61.333, 53.333, 2.667, "from24 upto24", spread=True) + edged(4, 10, 60, 54, 2, "from32 upto32", spread=True)
@@ -62,7 +65,9 @@ def _():
 @icon("word-document", "Word document")
 def _(): return page() + [R(13, 5, 9, 54, 3, BLUE), R(18, 5, 4, 54, 0, BLUE)] + lines(27, 24, 19, 4, 7, G400, 3)
 @icon("presentation", "Presentation")
-def _(): return page(6, 11, 52, 42, 0) + [R(6, 11, 52, 9, 3, ORANGE), R(6, 16, 52, 4, 0, ORANGE), C(22, 36, 9, ORANGE), P("M22 36V27A9 9 0 0 1 31 36Z", YELLOW)] + lines(36, 30, 16, 3, 6.5, G400, 3)
+def _():
+    top = [R(6, 12, 52, 8, 3, ORANGE, "upto16"), R(6, 11, 52, 9, 3, ORANGE, "from24")]
+    return page(6, 11, 52, 42, 0) + top + [R(6, 16, 52, 4, 0, ORANGE), C(22, 36, 9, ORANGE), P("M22 36V27A9 9 0 0 1 31 36Z", YELLOW)] + lines(36, 30, 16, 3, 6.5, G400, 3)
 @icon("pdf", "PDF")
 def _(): return page() + [R(8, 30, 40, 18, 3, RED), S("M14 44V35H17.5Q21 35 21 38Q21 41 17.5 41H14", WHITE, 2.6), S("M25.5 44V35H28Q33 35 33 39.5Q33 44 28 44Z", WHITE, 2.6), S("M37.5 44V35H43.5M37.5 39.7H42", WHITE, 2.6)] + lines(20, 15, 14, 2, 6.5, G400, 3)
 @icon("secure-note", "Secure note")
