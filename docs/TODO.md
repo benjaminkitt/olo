@@ -22115,12 +22115,6 @@ spaces when another filter changes. Four tests, each failing on main
   - *Screenshot recaptures outside `website/` (`tools/dev/readme-shots`):* (1) Recapture Figure 2-2 (`Viewer`) showing `Poster.jpg` framed whole and centred. (2) Spread the synthetic Home folder sizes in Figure 2-3 (`DiskUsage`, currently `.local` = 408 of 417 MB) so five or six colour wedges show. (3) Recapture the `DiskUsage` and `Tracker` lightbox plates with their yellow window tabs included, and size `Tracker`'s plate window to its contents (~240 pt height). (4) Give Figure 3-3's live view a larger crop so StyledEdit's text is legible.
 - **Core app review from November 28** (`astra-715c0e8140`,
   `agyrev-0d0ce92e6c`, `opus-shots-qacore-r2`, `astra-9f8d15708b`).
-  - **Token Manager windows overlap in horizontal thirds at
-    1280 × 800.** With grouping off, three demo windows placed
-    individually were each 261 points tall. The bottom one
-    overlapped the middle one by three points in both orders.
-    A joint arrangement refused to fit all three. Check the
-    default eight-point gaps and both placement orders.
   - **Smaller screens.** The old tile failures were at 1440 × 900
     pixels at 2×, or 720 × 450 points. Supporting that size would
     go below Olo’s 1280 × 800-point minimum. That run also found
@@ -23000,17 +22994,23 @@ spaces when another filter changes. Four tests, each failing on main
   refused (`memory.events`: max 0, oom 0); 6 GB was in swap. The
   release build took over half an hour, which is the setting doing
   what it is for.
-  **Remaining checks.** Verify that external apps keep their own
-  scopes and that logout leaves no processes behind. Compare matched
-  builds with the option off and on, including key-to-frame latency
-  in app_server's `Request::Timings`. Log the proposed allowance beside
-  memory use for a day without applying changes.
-  Supervisor responds to exec events and falls back to scans. It
-  retries a move after a temporary cgroup read error. Memory allocated
-  before a move stays charged to the original group. The earlier run
-  measured 15 GB resident in rustc and Clippy, with 7 GB charged to
-  `bg`. Measure allocations on either side of the move in a private
-  cgroup v2 guest before deciding whether to launch directly in `bg`.
+  **Checked in a private Fedora 44 guest.** With cgroup v2, the
+  24 MiB a job allocated before Supervisor moved it stayed charged
+  to `desk`. The next 24 MiB went to `bg`. After the job moved back,
+  the next 8 MiB went to `desk`. Freeing the blocks reduced
+  the same groups’ charges by those amounts. A child started
+  in `bg`. Jobs in their own scopes stayed there. When Supervisor
+  exited, it returned the job and its child to `desk`, lifted the
+  allowance and stopped its guard. Supervisor responds to exec
+  events, falls back to scans and retries temporary read failures.
+  **Remaining checks.** On Ben’s computer, verify that external
+  apps start in their own scopes and that logout leaves no processes
+  behind. Compare matched builds with the option off and on,
+  including key-to-frame latency in app_server's `Request::Timings`.
+  Log the proposed allowance beside memory use for a day without
+  applying changes. The earlier run measured 15 GB resident in rustc
+  and Clippy, with 7 GB charged to `bg`. Decide whether to launch
+  builds directly in `bg`.
 
 - **The NVIDIA card can never again be left stuck and unrecoverable**
   (Ben, 2026-11-20: "can you also put an astra 6.2 max agent on
@@ -32001,6 +32001,21 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Token Manager windows in horizontal thirds.**~~ Three
+  windows fit at 1280 × 800 with both eight-point gaps, whether
+  arranged together or placed one at a time. The first account
+  keeps its name and address above the two rows of buttons at
+  the smallest size. The private checks covered 24 arrangements
+  and 72 changes of focus. `tools/dev/ui-lint` now subtracts
+  the same gaps as the window server when checking tile sizes.
+- ~~**Agent Screens and Move Account in the desktop language.**~~
+  Changing languages updates the host list, empty status and
+  Screen menu, including actions on several screens. Host names
+  stay as given. A long name in the Move Account warning wraps
+  above the original error and both buttons. The checks covered
+  the German and French menus, the Japanese sidebar and a
+  German warning with a long host name.
 
 - ~~**Project settings for older Armada agents.**~~ When an older
   agent has a relative working folder, Armada now finds the enclosing
