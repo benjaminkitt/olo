@@ -1313,10 +1313,12 @@ impl View for Composer {
         let sending = self.busy == Some(Busy::Sending);
         let menus = vec![
             olo_kit::Menu::new("Message")
+                .app_items(Some("mail"))
                 .item("Send", "send")
                 .shift_key("d")
                 .enabled(self.busy.is_none())
                 .item("Save Draft", "save-draft")
+                .keyed_as("save")
                 .key("s")
                 .enabled(self.busy.is_none())
                 .separator()
@@ -1442,7 +1444,7 @@ impl View for Composer {
             col = col.child(files);
         }
         if let Some(wrong) = &self.wrong {
-            col = col.child(StringView::new(wrong.clone()).wrap(true).color(style::c(p.failure)));
+            col = col.child(StringView::new(wrong.clone()).wrap(true).color(style::failure_ink(&p, p.panel_background)));
         } else if let Some(note) = &self.note {
             col = col.child(StringView::new(note.clone()).wrap(true).dim(true));
         }

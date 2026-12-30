@@ -90,6 +90,45 @@ fn the_composer_names_the_sender_and_recipient_in_japanese() {
 }
 
 #[test]
+fn the_composer_offers_mails_commands_and_profile_shortcuts() {
+    use olo_kit::{Keystroke, app_menu, menu};
+
+    if !in_languages(&["en"]) {
+        return;
+    }
+    // The headless program hosts Mail's windows. Resolve their keys as Mail does.
+    olo_kit::keys::use_command_profile(APP_ID);
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-composer-keys-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), move |cx| Mail::with_store(cx, store, Settings::default(), true));
+    let editor = ask(&window, |v, cx| {
+        let draft = composer::Opening::new(&olo_mail::demo::accounts(), 0, "crew@example.org");
+        composer::Composer::open(draft, 1, v.store.clone(), cx.messenger())
+    });
+    olo_kit::lint::settle(&editor);
+    // Resolve the keys without sending a message, saving a draft or opening a file panel.
+    let (commands, bindings) = olo_kit::lint::drawn(&editor, |cx| {
+        let keys = ["ctrl-shift-d", "ctrl-s", "ctrl-shift-a"].map(|key| menu::shortcut_command(cx, &Keystroke::parse(key).unwrap()));
+        assert!(menu::open_bar_menu_titled(cx, "Message"));
+        let mut menus = menu::open_menus(cx);
+        menu::put_away(cx);
+        let message = menus.remove(0);
+        let bindings = keys.map(|command| {
+            let listed =
+                message.items.iter().any(|item| matches!(item, menu::MenuItem::Action(a) if Some(a.command.as_ref()) == command.as_deref() && app_menu::in_profile(a.keyed_as.unwrap_or(&a.command))));
+            (command, listed)
+        });
+        (message.entries(APP_ID).entries, bindings)
+    });
+    let commands = commands.iter().map(|item| item.command.as_str()).collect::<Vec<_>>();
+    assert!(commands.starts_with(&["about-app", "app-settings:mail", "keyboard-shortcuts"]), "{commands:?} {bindings:?}");
+    assert_eq!(bindings, ["send", "save-draft", "attach"].map(|command| (Some(command.to_owned()), true)));
+    editor.close();
+    window.close();
+}
+
+#[test]
 fn the_assistant_cards_name_the_sender_and_keep_the_subject() {
     if !in_languages(&["de"]) {
         return;
