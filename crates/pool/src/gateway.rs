@@ -313,6 +313,8 @@ struct Writes {
     active: usize,
     finishing: bool,
     closed: bool,
+    // The pipe can close before the reader finishes its last record.
+    predecessor: Option<std::thread::JoinHandle<()>>,
 }
 
 struct Writer<'a>(&'a Shared);
@@ -945,6 +947,15 @@ impl Shared {
     /// Wait for a successful save with no newer work. Hold the returned
     /// guard until this copy retires or the new one fails to start.
     pub fn last_save(&self, within: Duration) -> Result<LastSave, String> {
+        // A third copy can only receive records from this one. Wait
+        // for the previous copy and its reader before handing over.
+        if self.drain.overlapping() || self.writes.lock().unwrap().predecessor.as_ref().is_some_and(|reader| !reader.is_finished()) {
+            return Err(/* words */ "Wait for the last change to finish, then try again.".into());
+        }
+        self.finish_saving(within)
+    }
+
+    fn finish_saving(&self, within: Duration) -> Result<LastSave, String> {
         let end = std::time::Instant::now() + within;
         let left = || end.saturating_duration_since(std::time::Instant::now());
         let late = || "Token Manager couldn’t finish saving its accounts in time.".to_owned();
@@ -985,7 +996,7 @@ impl Shared {
 
     /// Stop only after the last vault write has succeeded.
     pub fn stop(&self, within: Duration) -> Result<(), String> {
-        let mut saved = self.last_save(within)?;
+        let mut saved = self.finish_saving(within)?;
         self.drain.retire();
         saved.stopped = true;
         Ok(())
@@ -5541,7 +5552,7 @@ impl Shared {
                 wait
             })
         };
-        let _ = std::thread::Builder::new().name("pool-late".into()).spawn(move || {
+        let reader = std::thread::Builder::new().name("pool-late".into()).spawn(move || {
             use std::io::{BufRead as _, Read as _};
             let mut reader = std::io::BufReader::new(std::fs::File::from(pipe));
             let mut line = String::new();
@@ -5591,6 +5602,7 @@ impl Shared {
                 }
             }
         });
+        self.writes.lock().unwrap().predecessor = reader.ok();
     }
 }
 
@@ -6248,16 +6260,18 @@ fn adopts(theirs_login: i64, theirs: &Credential, ours_login: i64, ours: &Creden
 /// one's gone with it (`new_identity`).
 fn adopt_login(p: &mut Pool, id: &str, row: Option<&Account>) {
     let Some(row) = row else { return };
-    let Some(a) = p.account_mut(id) else { return };
+    let Some(a) = p.account(id) else { return };
     if row.login <= a.login {
         return;
     }
     let another = !(a.email.is_some() && a.email.as_deref().map(str::to_ascii_lowercase) == row.email.as_deref().map(str::to_ascii_lowercase));
-    // (Its whole row, as the file has it: what this copy's next save writes
-    // is that sign-in's, never the old one's meters or plan beside it.)
-    *a = row.clone();
     if another {
         new_identity(p, id);
+    }
+    // Clear the previous identity first. The incoming account may
+    // already have its own meters and an unanswered reset claim.
+    if let Some(a) = p.account_mut(id) {
+        *a = row.clone();
     }
 }
 
@@ -6976,6 +6990,70 @@ mod tests {
     }
 
     #[test]
+    fn a_second_handover_keeps_a_turn_from_the_first_copy() {
+        const WAIT: Duration = Duration::from_secs(5);
+        for closed in [false, true] {
+            let dir = crate::test_dir::new("pool-");
+            let store = || Store::with_key(dir.path().join("pool.vault"), [7; 32]);
+            let mut saved = Saved::default();
+            let mut a = Account::new("a".into(), "A".into(), Provider::Codex);
+            a.login = now_ms() - 60_000;
+            saved.accounts.push(a);
+            store().save(&saved).unwrap();
+            let first = crate::drain::Drain::default();
+            let (read, observed) = std::sync::mpsc::channel();
+            let (resume, wait) = std::sync::mpsc::channel();
+            let hold = Mutex::new(Some(wait));
+            let fake = || Upstreams::fake("http://127.0.0.1:0");
+            let middle = Shared::new(saved, Some(store()), fake(), move || {
+                let wait = hold.lock().unwrap().take();
+                let _ = read.send(());
+                if let Some(wait) = wait {
+                    wait.recv_timeout(WAIT).expect("the second upgrade never started");
+                }
+            });
+            middle.drain.took_over_from(first.finishing().unwrap());
+            middle.follow_predecessor();
+            first.retire();
+            let marker = serde_json::json!({"late":"seen","id":"a","at":now_ms(),"windows":[],"cooldown":now()+600});
+            assert!(first.tell(&marker.to_string()));
+            observed.recv_timeout(WAIT).expect("the middle copy never saw the first observation");
+            // The reader is still handling the first observation. Closing
+            // the pipe can leave the final turn unread behind it.
+            assert!(first.tell(&previous_turn().to_string()));
+            if closed {
+                first.finished();
+            }
+            let hand_over = || {
+                let saved = middle.last_save(WAIT)?;
+                let pipe = middle.drain.finishing().unwrap();
+                let third = Shared::new(store().read().unwrap(), Some(store()), fake(), || {});
+                third.drain.took_over_from(pipe);
+                third.follow_predecessor();
+                middle.drain.retire();
+                drop(saved);
+                middle.drain.finished();
+                Ok::<_, String>(third)
+            };
+            let mut next = hand_over();
+            if !closed {
+                first.finished();
+            }
+            resume.send(()).unwrap();
+            let end = std::time::Instant::now() + WAIT;
+            while middle.snapshot().served.is_empty() {
+                observed.recv_timeout(end.saturating_duration_since(std::time::Instant::now())).expect("the middle copy never read the final turn");
+            }
+            while let Err(why) = &next {
+                assert!(std::time::Instant::now() < end, "couldn't retry after the first copy finished: {why}");
+                std::thread::sleep(Duration::from_millis(5));
+                next = hand_over();
+            }
+            assert_eq!(next.unwrap().snapshot().account("a").unwrap().total.input_tokens, 11, "the third copy missed the turn (pipe closed: {closed})");
+        }
+    }
+
+    #[test]
     fn the_first_vault_open_keeps_what_the_previous_copy_finished() {
         let dir = crate::test_dir::new("pool-");
         let path = dir.path().join("pool.vault");
@@ -7525,9 +7603,13 @@ mod tests {
             access: name.into(), refresh: Some(format!("r-{name}")), expires_at: Some(expires + seconds), account_id: None,
         };
         let mut saved = Saved::default();
-        for id in ["a", "b", "c"] {
+        for id in ["a", "b", "c", "d"] {
             let mut row = Account::new(id.into(), id.into(), Provider::Claude);
             row.login = 1;
+            if id == "d" {
+                row.email = Some("old@example.invalid".into());
+                row.cooldown_until = Some(expires);
+            }
             saved.accounts.push(row);
             saved.credentials.insert(id.into(), credential(id, 0));
         }
@@ -7546,6 +7628,19 @@ mod tests {
         for (id, extra) in [("a", 3600), ("b", 0), ("c", 7200)] {
             assert!(disk.put_credential(id, &saved.credentials[id], &credential(&format!("{id}-renewed"), extra), 1).unwrap());
         }
+        // A previous version also wrote a new sign-in for D before it
+        // exited. Its new account already had a claim awaiting a reply.
+        let mut newer = disk.read().unwrap();
+        let mut row = Account::new("d".into(), "d".into(), Provider::Claude);
+        row.login = 2;
+        row.email = Some("new@example.invalid".into());
+        row.org = Some("org-d".into());
+        let grant = crate::model::ResetCredit { id: "grant-d".into(), remaining: 1, usable: true, clears: vec!["five_hour".into()], ..Default::default() };
+        row.start_claim(&grant, "request-d");
+        row.credits.push(grant);
+        *newer.accounts.iter_mut().find(|a| a.id == "d").unwrap() = row.clone();
+        newer.credentials.insert("d".into(), credential("d-new", 0));
+        disk.save(&newer).unwrap();
         old.finished();
         // A status request can notice the end before the next save.
         assert!(!next.drain.overlapping());
@@ -7554,7 +7649,13 @@ mod tests {
             assert_eq!(first.access, "a-renewed");
         }
         next.keep(HANG_GUARD).unwrap();
-        for snapshot in [disk.read().unwrap(), next.snapshot().saved] {
+        // The first save merges the two copies. The next uses the
+        // successor's account alone.
+        next.keep(HANG_GUARD).unwrap();
+        let reopened = disk.read().unwrap();
+        assert!(reopened.accounts.iter().find(|a| a.id == "d") == Some(&row), "a save discarded the new sign-in's own request or kept the prior account's hold");
+        for snapshot in [reopened, next.snapshot().saved] {
+            assert_eq!(snapshot.credentials["d"].access, "d-new");
             assert_eq!(snapshot.credentials["a"].access, "a-renewed");
             assert_eq!(snapshot.credentials["b"].refresh.as_deref(), Some("r-b-renewed"));
             assert_eq!(snapshot.credentials["c"].access, "c-new");
