@@ -6926,6 +6926,27 @@ Environment variables to remove · {}
 Erase All Backups…
 सभी बैकअप मिटाएँ…
 
+Validate Fully
+पूरी जाँच करें
+
+Delete Backups
+बैकअप मिटाएँ
+
+Erase All Backups
+सभी बैकअप मिटाएँ
+
+Erase All
+सब मिटाएँ
+
+(up to {})
+({} तक)
+
+A fresh backup starts right after, copying everything again.
+इसके तुरंत बाद नया बैकअप शुरू होगा और सब कुछ दोबारा कॉपी होगा।
+
+The next backup (when you click {}) copies everything again.
+“{}” पर क्लिक करने पर अगले बैकअप में सब कुछ दोबारा कॉपी होगा।
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 {} के सभी बैकअप मिटाएँ? वहाँ रखी हर फ़ाइल का हर संस्करण और दूसरे कंप्यूटरों के बैकअप भी मिट जाएँगे। जगह खाली हो जाएगी। {} इसे पलटा नहीं जा सकता।
 
@@ -19316,6 +19337,18 @@ Show Folder
 Show Hidden Files
 छिपी फ़ाइलें दिखाएँ
 
+Show Navigator
+नेविगेशन बार दिखाएँ
+
+Show Host in Olo Rex Client
+Olo Rex Client में होस्ट दिखाएँ
+
+Open Rex
+Rex खोलें
+
+A path: /…, ~/…, rex://host/… or a name here
+पथ: /…, ~/…, rex://host/… या यहाँ का कोई नाम
+
 Show Idle Panes in Activity
 गतिविधि में निष्क्रिय पैनल दिखाएँ
 
@@ -27097,6 +27130,15 @@ op ने “{}” मिटाया।
 
 op moved “{}” to the Archive.
 op ने “{}” को संग्रह में भेजा।
+
+With no account chosen, Passwords keeps its items only on this computer.
+कोई खाता नहीं चुनने पर Passwords आपके आइटम सिर्फ़ इस कंप्यूटर पर रखता है।
+
+op’s Restore of “{}”
+op से “{}” की बहाली
+
+op restored “{}” from the Archive.
+op ने “{}” को संग्रह से वापस लाया।
 
 op moved “{}” to {}.
 op ने “{}” को {} में भेजा।
@@ -43283,6 +43325,22 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 {} पर कुछ नहीं है।
+
+There’s nothing at {} on {}.
+होस्ट {1} पर {0} पथ में कुछ नहीं है।
+
+Couldn’t open {}: {}
+{} नहीं खोला जा सका। {}
+
+Couldn’t open “{}”: {}
+“{}” नहीं खोला जा सका। {}
+
+Permanently delete “{}” on {}? This cannot be undone.
+“{}” को {} से हमेशा के लिए मिटाएँ? इसे पूर्ववत नहीं कर सकते।
+
+Permanently delete {n} items on {}? This cannot be undone.
+one: {n} आइटम को {} से हमेशा के लिए मिटाएँ? इसे पूर्ववत नहीं कर सकते।
+other: {n} आइटम को {} से हमेशा के लिए मिटाएँ? इसे पूर्ववत नहीं कर सकते।
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 ये ऐप Secret Service का 1024-बिट Diffie-Hellman कुंजी विनिमय चुनते हैं या कोई एन्क्रिप्शन नहीं। Olo Secrets दोनों स्वीकार करता है ताकि ये काम करते रहें।

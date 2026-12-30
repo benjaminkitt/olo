@@ -6868,6 +6868,27 @@ Environment variables to remove · {}
 Erase All Backups…
 すべて消去…
 
+Validate Fully
+完全に検証
+
+Delete Backups
+バックアップを削除
+
+Erase All Backups
+すべてのバックアップを消去
+
+Erase All
+すべて消去
+
+(up to {})
+（最大 {}）
+
+A fresh backup starts right after, copying everything again.
+直後に新しいバックアップが始まり、すべてが再びコピーされます。
+
+The next backup (when you click {}) copies everything again.
+「{}」をクリックすると、次のバックアップですべてが再びコピーされます。
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 {}にあるバックアップをすべて消去しますか？ 別のコンピューターのバックアップも含め、全ファイルのすべての版を削除し、容量を解放します。{} この操作は取り消せません。
 
@@ -19186,6 +19207,18 @@ Show Folder
 Show Hidden Files
 隠しファイルを表示する
 
+Show Navigator
+ナビゲーションバーを表示
+
+Show Host in Olo Rex Client
+Olo Rex Client でホストを表示
+
+Open Rex
+Rex を開く
+
+A path: /…, ~/…, rex://host/… or a name here
+パス（/…、~/…、rex://host/…）またはこの場所の名前
+
 Show Idle Panes in Activity
 待機中のペインをアクティビティに表示
 
@@ -26925,6 +26958,15 @@ opが「{}」を削除しました。
 
 op moved “{}” to the Archive.
 opが「{}」をアーカイブに移動しました。
+
+With no account chosen, Passwords keeps its items only on this computer.
+アカウントを選択しない場合、Passwords はこのコンピューターにのみ項目を保存します。
+
+op’s Restore of “{}”
+op による「{}」の復元
+
+op restored “{}” from the Archive.
+op が「{}」をアーカイブから復元しました。
 
 op moved “{}” to {}.
 opが「{}」を{}に移動しました。
@@ -42834,6 +42876,21 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 {} には何もありません。
+
+There’s nothing at {} on {}.
+ホスト {1} に {0} はありません。
+
+Couldn’t open {}: {}
+{} を開けませんでした。{}
+
+Couldn’t open “{}”: {}
+「{}」を開けませんでした。{}
+
+Permanently delete “{}” on {}? This cannot be undone.
+{1} から「{0}」を完全に削除しますか？この操作は取り消せません。
+
+Permanently delete {n} items on {}? This cannot be undone.
+other: {n}件の項目を {} から完全に削除しますか？この操作は取り消せません。
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 これらのアプリは、Secret Service の 1024 ビット Diffie-Hellman 鍵交換か、暗号化なしを選びます。Olo Secrets は、アプリが引き続き動作するように両方を受け入れます。

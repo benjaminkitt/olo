@@ -2287,6 +2287,13 @@ Entries
 Entry
 Environment variables to remove · {}
 Erase All Backups…
+Validate Fully
+Delete Backups
+Erase All Backups
+Erase All
+(up to {})
+A fresh backup starts right after, copying everything again.
+The next backup (when you click {}) copies everything again.
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 Erasing every backup
 Erasing every backup, to start fresh
@@ -6393,6 +6400,10 @@ Show Downloads
 Show File in Tracker
 Show Folder
 Show Hidden Files
+Show Navigator
+Show Host in Olo Rex Client
+Open Rex
+A path: /…, ~/…, rex://host/… or a name here
 Show Idle Panes in Activity
 Show Lead
 Show Log
@@ -8973,6 +8984,9 @@ op changed Passwords without asking
 op changed “{}”.
 op deleted “{}”.
 op moved “{}” to the Archive.
+With no account chosen, Passwords keeps its items only on this computer.
+op’s Restore of “{}”
+op restored “{}” from the Archive.
 op moved “{}” to {}.
 op on {}
 op:// key lookup failed: {}
@@ -14276,6 +14290,11 @@ There’s no Trash on this host yet.
 There’s no free name left for “{}” in this folder.
 There’s no record of where “{}” came from, so it can’t be put back: {}.
 There’s nothing at {}.
+There’s nothing at {} on {}.
+Couldn’t open {}: {}
+Couldn’t open “{}”: {}
+Permanently delete “{}” on {}? This cannot be undone.
+Permanently delete {n} items on {}? This cannot be undone.
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 This download has more than 100,000 items. Download fewer at a time.
 This download has more than 128 folder levels. Download a folder farther down.

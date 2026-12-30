@@ -6868,6 +6868,27 @@ Environment variables to remove · {}
 Erase All Backups…
 抹掉所有备份…
 
+Validate Fully
+完整验证
+
+Delete Backups
+删除备份
+
+Erase All Backups
+抹掉所有备份
+
+Erase All
+全部抹掉
+
+(up to {})
+（最多 {}）
+
+A fresh backup starts right after, copying everything again.
+随后会立即开始新的备份，重新复制所有内容。
+
+The next backup (when you click {}) copies everything again.
+点按“{}”后，下次备份会重新复制所有内容。
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 抹掉 {} 中的所有备份吗？所有文件的所有版本（包括其他电脑的备份）都将删除，占用的空间会释放。{} 此操作无法撤销。
 
@@ -19186,6 +19207,18 @@ Show Folder
 Show Hidden Files
 显示隐藏文件
 
+Show Navigator
+显示导航栏
+
+Show Host in Olo Rex Client
+在 Olo Rex Client 中显示主机
+
+Open Rex
+打开 Rex
+
+A path: /…, ~/…, rex://host/… or a name here
+输入路径（/…、~/…、rex://host/…）或此处的名称
+
 Show Idle Panes in Activity
 在活动中显示空闲窗格
 
@@ -26925,6 +26958,15 @@ op 已删除“{}”。
 
 op moved “{}” to the Archive.
 op 已将“{}”移至归档。
+
+With no account chosen, Passwords keeps its items only on this computer.
+如果不选择账号，Passwords 只会将项目保存在这台电脑上。
+
+op’s Restore of “{}”
+op 对“{}”的恢复操作
+
+op restored “{}” from the Archive.
+op 已从归档中恢复“{}”。
 
 op moved “{}” to {}.
 op 已将“{}”移至{}。
@@ -42834,6 +42876,21 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 {} 处没有任何内容。
+
+There’s nothing at {} on {}.
+主机 {1} 上没有路径 {0}。
+
+Couldn’t open {}: {}
+无法打开 {}：{}
+
+Couldn’t open “{}”: {}
+无法打开“{}”：{}
+
+Permanently delete “{}” on {}? This cannot be undone.
+要从主机 {1} 上永久删除“{0}”吗？此操作无法撤销。
+
+Permanently delete {n} items on {}? This cannot be undone.
+other: 要从主机 {} 上永久删除 {n} 个项目吗？此操作无法撤销。
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 这些应用会选择 Secret Service 的 1024 位 Diffie-Hellman 密钥交换或不加密。Olo Secrets 两者都接受，以便它们继续工作。

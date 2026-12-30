@@ -6926,6 +6926,27 @@ Variables d’environnement à supprimer · {}
 Erase All Backups…
 Tout effacer…
 
+Validate Fully
+Valider entièrement
+
+Delete Backups
+Supprimer des sauvegardes
+
+Erase All Backups
+Effacer toutes les sauvegardes
+
+Erase All
+Tout effacer
+
+(up to {})
+(jusqu’à {})
+
+A fresh backup starts right after, copying everything again.
+Une nouvelle sauvegarde démarre aussitôt et recopie tout.
+
+The next backup (when you click {}) copies everything again.
+Lorsque vous cliquerez sur « {} », la prochaine sauvegarde recopiera tout.
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 Effacer toutes les sauvegardes dans {} ? Chaque version de chaque fichier gardé là disparaît (les sauvegardes d’autres ordinateurs aussi), et l’espace est libéré. {} Action irréversible.
 
@@ -19316,6 +19337,18 @@ Afficher le dossier
 Show Hidden Files
 Afficher les fichiers masqués
 
+Show Navigator
+Afficher la barre de navigation
+
+Show Host in Olo Rex Client
+Afficher l’hôte dans Olo Rex Client
+
+Open Rex
+Ouvrir Rex
+
+A path: /…, ~/…, rex://host/… or a name here
+Un chemin : /…, ~/…, rex://host/… ou un nom d’ici
+
 Show Idle Panes in Activity
 Afficher les volets inactifs dans Activité
 
@@ -27097,6 +27130,15 @@ op a supprimé « {} ».
 
 op moved “{}” to the Archive.
 op a déplacé « {} » dans l’Archive.
+
+With no account chosen, Passwords keeps its items only on this computer.
+Si vous ne choisissez pas de compte, Passwords conserve vos éléments uniquement sur cet ordinateur.
+
+op’s Restore of “{}”
+Restauration de « {} » par op
+
+op restored “{}” from the Archive.
+op a restauré « {} » depuis les Archives.
 
 op moved “{}” to {}.
 op a déplacé « {} » vers {}.
@@ -43283,6 +43325,22 @@ L’emplacement d’origine de « {} » n’est pas enregistré, donc il ne pe
 
 There’s nothing at {}.
 Il n’y a rien à {}.
+
+There’s nothing at {} on {}.
+Il n’y a rien à l’emplacement {} sur {}.
+
+Couldn’t open {}: {}
+Impossible d’ouvrir {} : {}
+
+Couldn’t open “{}”: {}
+Impossible d’ouvrir « {} » : {}
+
+Permanently delete “{}” on {}? This cannot be undone.
+Supprimer définitivement « {} » sur {} ? Cette action est irréversible.
+
+Permanently delete {n} items on {}? This cannot be undone.
+one: Supprimer définitivement {n} élément sur {} ? Cette action est irréversible.
+other: Supprimer définitivement {n} éléments sur {} ? Cette action est irréversible.
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 Ces apps choisissent l’échange de clés Diffie-Hellman 1024 bits de Secret Service ou aucun chiffrement. Olo Secrets accepte les deux pour qu’elles continuent de fonctionner.

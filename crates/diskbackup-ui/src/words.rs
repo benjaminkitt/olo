@@ -433,7 +433,7 @@ pub fn delete_confirm_message(ids_len: usize, unfinished: bool, sent: u64) -> St
 
 pub fn validate_full_confirm_message(ids_len: usize, size_bytes: Option<u64>, target: &Target) -> String {
     let what = olo_kit::words::count(ids_len as u64, "this backup needs", "these {n} backups need");
-    let most = size_bytes.map(|b| format!(" (up to {})", size(b))).unwrap_or_default();
+    let most = size_bytes.map(|b| format!(" {}", olo_kit::tr!("(up to {})", size(b)))).unwrap_or_default();
     olo_kit::tr!(
         "Validate fully? Every byte {}{} is read back from {} and checked, as a restore would: it can take a while, at the download limit. The usual Validate compares checksums and reads only a sample back.",
         what,
@@ -444,7 +444,11 @@ pub fn validate_full_confirm_message(ids_len: usize, size_bytes: Option<u64>, ta
 
 pub fn erase_all_confirm_message(target: &Target, automatic: bool) -> String {
     let at = target.describe();
-    let then = if automatic { "A fresh backup starts right after, copying everything again." } else { "The next backup (when you click Back Up Now) copies everything again." };
+    let then = if automatic {
+        olo_kit::words::tr("A fresh backup starts right after, copying everything again.").to_owned()
+    } else {
+        olo_kit::tr!("The next backup (when you click {}) copies everything again.", olo_kit::words::tr("Back Up Now"))
+    };
     olo_kit::tr!("Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.", at, then)
 }
 
@@ -471,6 +475,19 @@ fn local_dates_snapshot_age_changes_at_twelve_hours() {
         assert_eq!(ago_at(at, at + 43_200), "昨日の午後3:21");
         olo_kit::clock::set_twenty_four_hour(true);
         assert_eq!(ago_at(at, at + 43_200), "昨日の15:21");
+    });
+}
+
+#[test]
+fn backup_confirmations_translate_the_limit_and_next_step_without_changing_the_path() {
+    crate::test_language::in_language("de", || {
+        let target = Target::Folder { path: "/Save/Open".into() };
+        let validation = validate_full_confirm_message(2, Some(42_000), &target);
+        assert!(validation.contains("/Save/Open") && validation.contains("(bis zu 42 KB)"), "{validation}");
+        for (automatic, outcome) in [(true, "Sofort danach beginnt eine neue Sicherung."), (false, "Wenn Sie auf „Jetzt sichern“ klicken")] {
+            let erase = erase_all_confirm_message(&target, automatic);
+            assert!(erase.contains("/Save/Open") && erase.contains(outcome), "{erase}");
+        }
     });
 }
 

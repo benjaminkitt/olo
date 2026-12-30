@@ -6926,6 +6926,27 @@ Te verwijderen omgevingsvariabelen · {}
 Erase All Backups…
 Alles wissen…
 
+Validate Fully
+Volledig controleren
+
+Delete Backups
+Back-ups verwijderen
+
+Erase All Backups
+Alle back-ups wissen
+
+Erase All
+Alles wissen
+
+(up to {})
+(tot {})
+
+A fresh backup starts right after, copying everything again.
+Meteen daarna start een nieuwe back-up die alles opnieuw kopieert.
+
+The next backup (when you click {}) copies everything again.
+Als je op ‘{}’ klikt, wordt bij de volgende back-up alles opnieuw gekopieerd.
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 Alle back-ups in {} wissen? Alle versies van alle bestanden worden verwijderd, ook back-ups van andere computers op die plek. De ruimte komt vrij. {} Dit kan niet ongedaan worden gemaakt.
 
@@ -19316,6 +19337,18 @@ Map tonen
 Show Hidden Files
 Verborgen bestanden tonen
 
+Show Navigator
+Navigatiebalk tonen
+
+Show Host in Olo Rex Client
+Host tonen in Olo Rex Client
+
+Open Rex
+Rex openen
+
+A path: /…, ~/…, rex://host/… or a name here
+Een pad: /…, ~/…, rex://host/… of een naam in deze map
+
 Show Idle Panes in Activity
 Inactieve panelen in Activiteit tonen
 
@@ -27097,6 +27130,15 @@ op heeft ‘{}’ verwijderd.
 
 op moved “{}” to the Archive.
 op heeft ‘{}’ naar het archief verplaatst.
+
+With no account chosen, Passwords keeps its items only on this computer.
+Als je geen account kiest, bewaart Passwords je onderdelen alleen op deze computer.
+
+op’s Restore of “{}”
+Herstel van ‘{}’ door op
+
+op restored “{}” from the Archive.
+op heeft ‘{}’ teruggezet uit het archief.
 
 op moved “{}” to {}.
 op heeft ‘{}’ naar {} verplaatst.
@@ -43283,6 +43325,22 @@ Er is niet geregistreerd waar ‘{}’ vandaan kwam, dus het kan niet worden ter
 
 There’s nothing at {}.
 Er is niets op {}.
+
+There’s nothing at {} on {}.
+Op het pad {} op {} staat niets.
+
+Couldn’t open {}: {}
+Kan {} niet openen: {}
+
+Couldn’t open “{}”: {}
+Kan ‘{}’ niet openen: {}
+
+Permanently delete “{}” on {}? This cannot be undone.
+‘{}’ op {} definitief verwijderen? Dit kan niet ongedaan worden gemaakt.
+
+Permanently delete {n} items on {}? This cannot be undone.
+one: {n} onderdeel op {} definitief verwijderen? Dit kan niet ongedaan worden gemaakt.
+other: {n} onderdelen op {} definitief verwijderen? Dit kan niet ongedaan worden gemaakt.
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 Deze apps kiezen de Diffie-Hellman-sleuteluitwisseling van 1024 bits van Secret Service of geen versleuteling. Olo Secrets accepteert beide, zodat ze blijven werken.

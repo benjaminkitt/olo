@@ -7042,6 +7042,27 @@ Environment variables to remove · {}
 Erase All Backups…
 Стереть всё…
 
+Validate Fully
+Полная проверка
+
+Delete Backups
+Удалить резервные копии
+
+Erase All Backups
+Стереть все резервные копии
+
+Erase All
+Стереть всё
+
+(up to {})
+(до {})
+
+A fresh backup starts right after, copying everything again.
+Сразу после этого начнётся новое резервное копирование. Все данные будут скопированы заново.
+
+The next backup (when you click {}) copies everything again.
+Когда вы нажмёте «{}», при следующем резервном копировании все данные будут скопированы заново.
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 Стереть все резервные копии в {}? Будут удалены все версии всех файлов, в том числе копии с других компьютеров. Занятое ими место освободится. {} Это действие необратимо.
 
@@ -19576,6 +19597,18 @@ Show Folder
 Show Hidden Files
 Показывать скрытые файлы
 
+Show Navigator
+Показывать панель навигации
+
+Show Host in Olo Rex Client
+Показать узел в Olo Rex Client
+
+Open Rex
+Открыть Rex
+
+A path: /…, ~/…, rex://host/… or a name here
+Путь: /…, ~/…, rex://host/… или имя в этой папке
+
 Show Idle Panes in Activity
 Показывать неактивные панели в «Активности»
 
@@ -27441,6 +27474,15 @@ op удалил «{}».
 
 op moved “{}” to the Archive.
 op перенёс «{}» в архив.
+
+With no account chosen, Passwords keeps its items only on this computer.
+Если не выбрать учётную запись, Passwords будет хранить записи только на этом компьютере.
+
+op’s Restore of “{}”
+Восстановление «{}» через op
+
+op restored “{}” from the Archive.
+Команда op восстановила «{}» из архива.
 
 op moved “{}” to {}.
 op перенёс «{}» в {}.
@@ -44181,6 +44223,24 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 По адресу {} ничего нет.
+
+There’s nothing at {} on {}.
+По адресу {} на хосте {} ничего нет.
+
+Couldn’t open {}: {}
+Не удалось открыть {}: {}
+
+Couldn’t open “{}”: {}
+Не удалось открыть «{}»: {}
+
+Permanently delete “{}” on {}? This cannot be undone.
+Удалить «{}» на хосте {} навсегда? Это действие нельзя отменить.
+
+Permanently delete {n} items on {}? This cannot be undone.
+one: Удалить {n} объект на хосте {} навсегда? Это действие нельзя отменить.
+few: Удалить {n} объекта на хосте {} навсегда? Это действие нельзя отменить.
+many: Удалить {n} объектов на хосте {} навсегда? Это действие нельзя отменить.
+other: Удалить {n} объекта на хосте {} навсегда? Это действие нельзя отменить.
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 Эти приложения выбирают 1024-битный обмен ключами Диффи-Хеллмана из Secret Service или работу без шифрования. Olo Secrets принимает и то и другое, чтобы они продолжали работать.
