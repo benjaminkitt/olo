@@ -58830,10 +58830,10 @@ Pins tab in front of them, and the pin's data is what it printed
   worker; Update Now's answer waits for the run and is said on the
   status line. The daemon holds that answer till the run ends, as long
   as its deadline and its grace thrice (36 s at most:
-  `SOURCE_RUN_HELD_MOST_SECS`), and every road waits that much past
-  its own wait for any answer (`Request::held_before_answer`): the
-  app's 30 s on this computer and 35 s over SSH, a bridge's 130 s on
-  the host (over QUIC the app sets no bound of its own). Before, a run
+  `SOURCE_RUN_HELD_MOST_SECS`). The app adds that time
+  (`Request::held_before_answer`) to its usual 30 s on this computer
+  and 35 s over SSH. Over QUIC it uses the bridge's 130 s plus the
+  same allowance unless the caller sets a deadline. Before, a run
   that took its deadline outlasted the app's 30 s and was told as the
   host's trouble. The picture of a pin drawn for its
   agent has the foot, a person's pause by their name (never "you"), and
