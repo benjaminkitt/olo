@@ -15,6 +15,9 @@
 // glibc's, so time nothing under it.
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <unistd.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stddef.h>
@@ -97,8 +100,19 @@ static void toggle(int sig) { (void)sig; atomic_fetch_xor(&on, 1); }
 static void dump(int sig) {
     (void)sig;
     const char *path = getenv("MEMHIST_OUT");
-    FILE *f = fopen(path ? path : "/var/tmp/memhist.txt", "w");
-    if (!f) return;
+    if (!path || !*path) return;
+    // A reader can arrive while we are still looking up addresses.
+    char pending[PATH_MAX];
+    int len = snprintf(pending, sizeof pending, "%s.XXXXXX", path);
+    if (len < 0 || (size_t)len >= sizeof pending) return;
+    int fd = mkostemp(pending, O_CLOEXEC);
+    if (fd < 0) return;
+    FILE *f = fdopen(fd, "w");
+    if (!f) {
+        close(fd);
+        unlink(pending);
+        return;
+    }
     for (size_t i = 0; i < N; i++) {
         uintptr_t a = tab[i].addr;
         if (!a) continue;
@@ -115,7 +129,8 @@ static void dump(int sig) {
         if (dladdr((void *)a, &info) && info.dli_fname)
             fprintf(f, "A %llu %llu %s 0x%lx\n", (unsigned long long)atab[i].bytes, (unsigned long long)atab[i].calls, info.dli_fname, (unsigned long)(a - (uintptr_t)info.dli_fbase));
     }
-    fclose(f);
+    int failed = ferror(f);
+    if (fclose(f) || failed || rename(pending, path)) unlink(pending);
 }
 
 __attribute__((constructor)) static void init(void) {
