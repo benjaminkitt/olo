@@ -19698,9 +19698,10 @@ spaces when another filter changes. Four tests, each failing on main
   receive the notice. Keep other projects’ account details private.
 - **Agent Screens software recording at 2880 × 1800.** Measure its
   processor cost on a release build and check where the time goes.
-- **Kit error text and catalog terminology (P3).** Check the other
-  uses of `p.failure` for text against their actual backgrounds.
-  Keep status marks and icons separate. Review pin and file names
+- **Application error text and catalog terminology (P3).** Check
+  remaining uses of `p.failure` for text in apps against the color
+  behind the words. Keep status marks and icons separate.
+  Review the terms for pins and files
   in Russian, Simplified Chinese, Traditional Chinese and Italian.
 - **Kit and Files follow-ups (P3).** Consider exposing `resizing`
   in `WindowTree` as well as `WindowReview`. Check whether Trash
@@ -19716,12 +19717,10 @@ spaces when another filter changes. Four tests, each failing on main
   - **Armada windows.** Check the Retry button race in `private_login`,
     `a_colour_waiting_on_a_host_reaches_it_while_the_window_is_on_another`
     and `ui_lint_pins_with_too_much_in_them_fit_in_one_two_and_three_columns`.
-  - **File watches, installer locks and sound.** Repeat
-    `grown_shrunk_and_shared` and `files_and_folders_as_they_change`
-    (11 and 1 failures respectively in 1,600 runs). Check the inherited
-    `flock` in `skipped_cleanup_keeps_new_and_legacy_installers_out`
-    after `0bc32a3a4`. Check the 5 s wait for `make_default_output_for_now`
-    (about 1 failure in 5 runs).
+  - **Sound.** The default output changed in two private PipeWire
+    sessions but `make_default_output_for_now` still reported a
+    timeout. Check the case where a change becomes visible after
+    the last server notification.
 
 - **P3 · Recent review follow-ups across Armada, `russh`, `wlproxy`, Interface, and `app_server` (`apps/armada/src/{pins.rs:1170,1639-1645,2071,pins/rows.rs:99-106,activity_tab.rs:1064-1068,1173-1174,1213-1225,vault_import_dialog.rs:302-304}`, `vendor/russh/src/client/session.rs:228-242`, `crates/wlproxy`, `crates/interface/src/platform/linux/platform.rs:288-291,391-392`, `crates/app_server/src/desktop.rs:524-530`):** Scope `sections_here` to host and project on hosts without list folds; carry the ask sequence in `activity_tab::Asked` so another project's late reply cannot clear `asking`; break lowercase ties with original spelling before `dedup()` in `vault_import_dialog` (`Work, work, Work`); handle surfaces destroyed while `wlproxy` `shared.at` shares a window between two `app_server` instances; fix `guess_ascii` swapping shifted `<` and `>` on XKB 59/60; and keep `commands_path`'s stem as `OsString` instead of `to_string_lossy()`.
 - **Armada conversation choices (P3).** Consider showing the first
@@ -20506,9 +20505,8 @@ spaces when another filter changes. Four tests, each failing on main
       `/var/tmp/olo-bench/home` when `TSESSION_DIR` is unset.
 - **Host and installation checks from December 11 and 12.** Update
   the Vault service with its host so the Vault tab doesn't offer a
-  second update. Check why an agent's status note still says idle
-  after an update. Decide how the face unlock installer should
-  verify where its files came from.
+  second update. Decide how the face unlock installer should verify
+  where its files came from.
 - **Tab Bundles: put a group's tabs away in a list** (Ben, 2026-12-12,
   request 185, after three design rounds on the pin "Condense Tabs":
   "ohh i love bundle. let's do it: go with bundle and the latest design
@@ -22151,19 +22149,9 @@ spaces when another filter changes. Four tests, each failing on main
     message arrives beside a tool result. Check that the agent can
     confirm who sent it and compare the whole text. An ID alone
     could have come from a different message.
-  - [ ] **A long message's file read by a shell command asks a
-    person** (seen 2026-12-08, `long-by-wake`): the daemon's rule
-    answers the one Read of that one file; an agent in manual mode
-    that reads it with `cat` stands at Bash's box until a person
-    answers, the message unread meanwhile. A Bash command stays a
-    person's (or auto mode's) to allow, and the line names no tool
-    (all three harnesses get it). Not yet seen: what an agent in auto
-    mode does there.
-  - [ ] **Claude Code's bullet can't be seen in light mode** (seen in
-    D's pictures, 2026-12-08): the mark before its answer ("● PLUM"
-    in dark) is drawn white on the Agent tab's white terminal. The
-    terminal pane's colours for a harness that draws in white, in
-    light mode (Rex Terminal's too, if it shares them).
+  - [ ] Check how Claude Code reads the file for a long message in
+    auto mode. In manual mode the daemon allows Read for that file.
+    A shell command such as `cat` still needs separate permission.
     **`PLAN ARMADA-HOST-1 C2` read and answered ahead (11:10,
     `ANSWER-PLAN-ARMADA-HOST-1-C2.md`); GO when D is committed.** The
     plan, from the programs' own documentation (each claim a "prove"
@@ -22339,27 +22327,10 @@ spaces when another filter changes. Four tests, each failing on main
     Antigravity started there would trust it. Recommended: the lead
     takes those 48 out once, on his word, keeping a copy. Nothing of
     ours writes that file until he says.
-  - [ ] **Codex leaves sockets and locks in `/tmp/codex-daemon-UID`**
-    (56 empty ones from the first builder's proofs on the shared
-    server's road, one a home; other builders' runs share the folder,
-    so none was removed). `--no-daemon` and any `-c` leave none.
-  - [ ] **What a person sees of a message given at a tool's end or by
-    a wake** (nothing is written in the agent's terminal, by design;
-    at a turn's end Claude Code draws "Stop hook says: …"): the pane
-    a person is looking at says it in one quiet line (who, when, the
-    first words, the road), from the daemon's `message_given` event,
-    and the bar's "Message delivered." becomes what the receipt says
-    (`via`, or kept and why: `KeptBecause::said()`). builder-2's,
-    with ARMADA-HOST-4, once D is on `main`.
-  - [ ] `dispatch` in `crates/armada-core/src/engine.rs` has a stack
-    frame of 514 KB (clippy's `large_stack_frames`, older than D):
-    every request's locals in one function. Split by request, as
-    `hook_answer` already is, when that file is next opened for its
-    own sake.
-  - [ ] Every verb that takes a message takes it from a file or
-    standard input and the skill says so (`oa tell --file` exists and
-    the lead never found it); an agent held in `oa wait` shows as
-    waiting, and for whom, in `oa list` and the app's row.
+  - [ ] Show a short notice in the selected agent's pane when the
+    daemon delivers a message after a tool call or wakes the agent.
+    Use `message_given` for the sender, time, first words and how
+    the message arrived. Keep the notice out of the terminal.
 - **ARMADA-HOST-2: files both ways, and an Activity tab, first planned
   as an Inbox (Ben, 2026-12-07:
   "also, copy/pasting files from the user's desktop into an agent /
@@ -22553,11 +22524,22 @@ spaces when another filter changes. Four tests, each failing on main
   - `viewer.patch`, `weather.patch` (the forecast off screen in a half and a third, the now marker, hourly icons off their hours), `deskcalc.patch`, `emoji-picker.patch` (with the leaf icon and Flags greyed: Astra R2 31, 32), `styled-edit.patch`, `diskbackup.patch`, `passwords.patch`, `phone.patch`, `disk-usage.patch`.
   - *One wording, "Auto-Approve", everywhere* (**Ben's to say**: the feature's name is his, "Auto Approve" in every menu, in Preferences and in the catalogs today; two looks asked for the hyphen. Not landed in halves, and not at all without his word. If yes: Terminal, Rex, the kit's countdown and marks (`crates/kit/src/agent.rs`, `widgets/banner.rs`, `widgets/agent_marks.rs`), Preferences, and the seven phrases of every catalog in `data/words` renamed with them, in one change; Terminal's half is in `land.patch` as the builder gave it.)
   - *Left out of what landed, by the lead's look:* an overdue date in red on a chosen row measures 3.40:1 light and 3.29:1 dark ("the fix is a theme value, not its file": a red for text on the selection's fill); Underline's new slate mark beside Bold, Italic and Strikeout in the older embossed style (the four redrawn as one family, or none).
-- **An approval box's identity, and a Stop that is the pane's (found 2026-11-29; builder `box-identity`: three rounds, a rethink, the lead's cut and one confirming review; reviews `astra-bda993da11`, `agyrev-cb4187e87a`, `astra-1d7bf0a9db`, `agyrev-f0e4bf8a47`, `astra-dc8ac7ca08`, `agyrev-b1359e4d5d`, and of the landing `astra-b3ec7c84db`, `agyrev-619a65f89a`):** since `ff91be384` a box that shows no command of its own had nothing of what it asks about in its key; Auto Approve's side of that is fixed on main (`f917723c7`: the key takes what the box asks about; a Stop holds by the key it had before). **The larger change did not land** (the lead, 2026-11-29): "a box's identity is every row it shows, nothing counts down on one not seen whole, a Stop holds while any box stands", with 33 real captures of Claude Code 2.1.332. Asked whether it would answer a box main would not, or let go a Stop main keeps, the confirming review said yes to both, fourteen certain: "A saved Stop depends on the width at the first reading after restart" (the same MCP read at 60 and at 61 columns); "Typing while a box is cut no longer claims it"; "Terminal can discard a valid saved Stop by comparing two different screens"; "The changed leave-list check can turn a refusal into permission" (a fetch's reading now begins `WebFetch:`, so an exception anchored at `^url:` stops matching); "An empty fenced Bash body can still produce a whole command"; "An indented dashed payload row counts as a structural fence"; "Rex can overwrite a newer saved Stop with an older reading"; "The saved Stop can outlive an observed end of the question". Everything is kept in `/var/tmp/olo-hs/wave2-patches/box-identity/` (`land-set-held.patch`: the whole of it against main, the landing lines and the lead's one line in; `service-doors.patch`; `capture-tool/`; the reports; every review whole). What follows from it, each a change of its own:
-  - *A Stop is the pane's, not a box's key* (brief `/var/tmp/olo-hs/pane-stop/brief.md`; Rex and Terminal only, the parser untouched): typing or Stop while the pane asks stops the pane, whatever box stands or is read; it ends only when the pane is seen not asking; saved and restored as that state, so no build's key is ever compared again. This is what the lost Stops of all four reviews have in common.
-  - *Nothing counts down on a box not seen whole* (the parser's wholeness, from `land-set-held.patch`, with its real captures as test data): after the pane's Stop, and with the confirming review's parser findings answered first (4, 6, 7, 8, 9, 12, 14 of `confirming-astra.md`) and Astra's Round 3 ones ("Argument text can name the wrong tool", "A filename alone cannot bind an edit or write to the change being approved", "Finding a Yes and a No does not establish the last answer", "Folder trust bypasses the timer's new identity and completeness rules"). Rex and Terminal read a box's bottom 30 rows: one taller is then never counted down ("read up to the visible top when needed, both when arming and confirming").
-  - *The agents service's doors* (`service-doors.patch`, crates/rex-link): on main the service tells boxes apart its own way. "A stale `--box` can still answer a replacement call" (Astra R1 1, Opus R1 1); "the list judges an MCP call by its arguments alone, blind to read against delete" (Opus R2 3, Astra R2 2); "A resize can report a successful dismissal while the box still stands"; "A transcript match can change the meaning of the command reported beside a valid token". It begins from the lead's decision: the person is whoever types in the pane, and no flag (`--force`) stands in for them. The allow list's reading of a wrapped call goes with it, keeping main's matching text (the confirming review's 5).
-  - *Tests held to the clock* (the builder's): the rig's `a_mark_moved_by_someone_else_is_followed_or_left` (approve waits half a second for a redraw the test's script can deliver later under load; order it, don't time it), and three of main's own in rex-link under a load average of 15 to 25 (`watch_standing_round3_regressions`, `an_asking_behind_another_answers_nothing_it_never_saw`, `a_named_successor_is_the_file_checked`), each passing alone.
+- **Approval countdowns and Stop in Rex and Terminal.** The November
+  29 reviews and Claude Code captures are in
+  `/var/tmp/olo-hs/wave2-patches/box-identity/`.
+  - Keep Stop in effect while the pane is asking. Check typing during
+    a partial redraw, a resize and a restart after the question
+    changes. Confirm that an old save cannot overwrite a newer Stop
+    and that seeing the prompt end clears the saved Stop.
+  - Check incomplete command and edit prompts before starting a
+    countdown. A filename alone cannot identify an edit. Test empty
+    command bodies, dashed arguments, missing final answers and
+    folder trust. Tall questions now get a second read (`899a71207`).
+  - Check MCP read and delete calls with identical arguments, including
+    wrapped calls. Existing exception patterns must still match the
+    original request text, including an anchored `^url:` pattern.
+    Only typing in the pane counts as a person taking over. A
+    `--force` flag does not stand in for that action.
 - ~~**Redo the README in the style of the Olo User's Guide, with an install section at the top (Ben, 2026-11-29)**~~ — **Done (2026-11-29)** as far as the text and five figures: the prose by an Antigravity `agy` (Gemini 4 Neon, through the Token Pool), the building by a Claude Opus 5.5 builder (`readme-build`), as he asked; two rounds of all four reviews (`astra-39827ab8d9`, `agyrev-9886b64bd6`, `astra-740774e238`, `agyrev-424ee4a8ea`; looks under the minder's `readme-r1/`, `readme-r2/`), then the lead's cut. Left, with everything kept in `/var/tmp/olo-hs/readme-build/kept/` (the builder's report, `figures-out/`, `readme-shots.patch`):
   - *Twenty-eight figures are out* (the hero, Deskbar, the Installer, Tracker, Speed Test, tabs, Integrations, both Token Pool figures among them): only a figure all four figure looks of Round 2 called ready, light and dark, stayed (the palette, a Terminal tab group, To-Do, Preferences ▸ Themes, Backgrounds). Chapter 2 has none. The report's table says what each one out needs (staging, framing, a demo's data agreeing with another's: "dev-box's Token Pool “Up to date” in one figure and “Not installed” in another; the person is ada, alex, you or sam by figure"; Tracker's status line shows the disk's own free space: it needs a demo switch). They wait on the driver.
   - *The hero's desktop (`docs/img/olo-desktop*.png`) was taken again 2026-12-02* (c6e7646ec, `readme-shots desktop` from the release's build: it still said "Rex" and had a Settings menu), with this computer's live readings in Deskbar as before (CPU 54% and 60%, 3:34 AM, "611 GB free": the computer was busy with other work): the readings made the pictures' own (a demo mode for Deskbar's widgets and Tracker's free space) is still to do, with the rest of this entry. The README's own figures of Terminal and the palette (`olo-terminal-agents*`, `olo-palette-term*`) still show Terminal's Settings menu and the palette's old paths: main's tool doesn't make them (the unlanded rewrite did).
@@ -22825,24 +22807,16 @@ spaces when another filter changes. Four tests, each failing on main
 - **Agent work that can escape a status check.** The review of the
   missed shell and the working Codex (Astra 6.2, 2026-11-27,
   `astra-acd8dc5c6d`) left these cases to check.
-  - **4.** A shell can escape both reads of the kernel's list of
-    children if a different sibling exits during each read. When an
-    empty result decides that a turn has ended, check it against fresh
-    parent PIDs or the CLI's own task list.
-  - **8.** Decide whether `olo agent run` should close the tab when a
-    model turn ends with `waiting_on: own_run`. A build that Claude
-    promised to check later can still be running. Document the rule
-    in the bridge skill.
-  - **16.** Without a program status report, Rex Activity reads the
-    last 16 rows and Terminal reads 30. Check a Codex status line
-    above those rows, one split across rows and an answer that is
-    still streaming with a prompt on screen. An older Codex can also
-    look busy after a killed turn if its file still says `working`
-    and the goal clock keeps redrawing.
-- **Minder recovery and compatibility.** Follow up on
-  `astra-f26f167d2d` and `astra-1e7b7e0aeb`.
-  - Check the minder Stop labels and the listed workers in the
-    Activity demo at each scale.
+  - **8.** Decide when `watch` should report a finished turn and
+    `olo agent run` should close its tab if the agent still has work
+    running. Status reports `waiting_on: own_run` for a Claude Code
+    build or an Antigravity task listed in the footer. Document the
+    decision in the bridge skill.
+  - **16.** Find a reliable signal for a Codex answer still streaming
+    when there is neither a working clock nor a program report.
+    A prompt can be visible during a turn. A goal timer can also keep
+    redrawing after an interrupted turn whose transcript still says
+    `working`. Neither proves that a turn started or ended.
 
 
 - **Auto Approve on another desktop and pointer input in a chooser.**
@@ -24163,11 +24137,6 @@ spaces when another filter changes. Four tests, each failing on main
   HACKING's `op` section saying what's supported.
 
 
-- **Antigravity background tasks after a turn.** Status reports
-  `waiting_on: own_run` when the footer lists running tasks. Decide
-  whether `watch` and `run` should wait for those tasks before telling
-  a minder the turn has ended. Include this case in the existing
-  decision about background work that outlives an agent's turn.
 - **SSH sessions that don't stall under load; Terminal and Rex first in
   line** (Ben, 2026-11-22: "look into whether there's a way to prioritize
   ssh sessions and traffic on olo desktop, like maybe under prefs ->
@@ -32829,6 +32798,61 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Armada status after an update.**~~ The new daemon resumes an
+  open turn from the terminal's saved position. Seeing a prompt
+  during a tool call no longer makes Codex or Antigravity idle.
+  See `f12e5c80b` and `fb83b4e13`.
+- ~~**A missing answer marker in a light terminal.**~~ The white
+  circle beside a Claude Code answer now stays visible when the
+  terminal theme has white paper. Rex and Armada share the fix.
+  Explicitly hidden text and block graphics stay as drawn.
+  See `4dca4ba48`.
+- ~~**Messages and waits in Armada.**~~ `oa` accepts `--file PATH`
+  and `--file -` for messages. `oa list` and the app show whom an
+  agent is waiting for (`e9f243dd2`). The send bar says when a
+  message is held or queued (`c3023afcf`, `44e315c30`). Armada
+  starts Codex with `--no-daemon` (`c3023afcf`). The old sockets
+  in a shared folder may belong to another run and remain untouched.
+  `6f004bc2a` moved the large project requests out of the common
+  dispatch stack frame.
+- ~~**Stop Minder in Activity.**~~ In a private Rex session, Activity
+  listed both workers under the minder. Stop Minder and Stop Minder
+  & Its Subagents opened different confirmations. The second counted
+  both workers. Cancel left every tab alone in light, dark and night
+  at 1×, 1.5× and 2×. The service checks for a worker starting during
+  a minder's exit and a lead watching during detachment are in
+  `4dadb74fa`.
+- ~~**Approval identity and test timing.**~~ The agents service rejects
+  an approval token for a different file, keeps a rewrapped question
+  open and preserves the case and spacing of the command it reports
+  (`bfcf03034`). The private tests now order cursor movement, watch
+  cancellation and handover by the events they depend on
+  (`1469de60e`).
+- ~~**A shell still running after a reply.**~~ Before `olo agent status`
+  says an agent is waiting for someone, the service checks a negative
+  child list against fresh parent IDs. It discards the result if
+  the original process ended or its ID was reused (`db6791bb9`).
+- ~~**Codex activity above a long queue.**~~ Rex and Terminal look
+  above a clipped message queue for the working clock. A clock
+  split over two rows still counts. A queued message by itself
+  does not establish that a turn is running (`5bbacfa86`).
+- ~~**Preview errors and search filters.**~~ An error in a file
+  preview uses a red that reads on the panel behind it. A search key
+  such as “modified:” uses the blue for text on the field's background.
+  A file with no date shows its size alone.
+  See `1681bf2b9` and `cebf300fa`.
+- ~~**File watches and installer locks under load.**~~ Both watcher
+  tests passed all 1,600 runs with the same inotify service. Three
+  private installer cases passed all 160 runs, including cleanup
+  while an older installer still holds its lock.
+- ~~**Upgrade wait markers.**~~ The session accepts the empty marker
+  from earlier releases. A link or a pipe no longer counts as a wait
+  or redirects a write. A service finishing an upgrade removes its
+  own marker even after the folder moves (`cc7a26b11`).
+- ~~**Application controls in a stable order.**~~ A menu comes
+  first, followed by the active window. The order stays the same
+  if embedded documents reply in reverse order (`f769e3680`).
 
 - ~~**Armada’s Providers heading.**~~ Agent Programs lines up
   with the project picker in English and German. On a 2× display
