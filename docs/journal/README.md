@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Emoji Picker headings with Night Light
+
+*06:06*
+
+Animals & Nature, Food & Drink and Travel & Places stay readable with the warmest Night Light setting. This screen uses a monochrome emoji font.
+
+![Emoji Picker headings with Night Light](2026-12-30/060621-emoji-picker-headings-with-night-light.png)
+
 ### Armada keeps job output visible during a disconnect
 
 *05:58*
