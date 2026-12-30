@@ -1,4 +1,8 @@
 use super::*;
+use std::{
+    sync::{Mutex, mpsc},
+    time::Duration,
+};
 
 #[path = "../../../../../../tools/dev/test_dir.rs"]
 mod test_dir;
@@ -16,32 +20,27 @@ fn font_catalog(fonts: Vec<Vec<u8>>) -> OloTextSystem {
     system
 }
 
+const FONT_HANG_GUARD: Duration = Duration::from_secs(75);
+
+// fontdb inspects the bytes at registration too. Hold only the
+// next read, when the other window asks for this face.
+struct HeldFont {
+    bytes: Vec<u8>,
+    gate: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+}
+impl AsRef<[u8]> for HeldFont {
+    fn as_ref(&self) -> &[u8] {
+        let gate = self.gate.lock().unwrap().take();
+        if let Some((started, release)) = gate {
+            started.send(()).unwrap();
+            release.recv_timeout(FONT_HANG_GUARD).expect("hang guard waiting for the first window to draw");
+        }
+        &self.bytes
+    }
+}
+
 #[test]
 fn an_open_window_can_draw_while_another_face_is_loading() {
-    use std::{
-        sync::{Mutex, mpsc},
-        time::Duration,
-    };
-
-    const FONT_HANG_GUARD: Duration = Duration::from_secs(75);
-
-    // fontdb inspects the bytes at registration too. Hold only the
-    // next read, when the other window asks for this face.
-    struct HeldFont {
-        bytes: Vec<u8>,
-        gate: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
-    }
-    impl AsRef<[u8]> for HeldFont {
-        fn as_ref(&self) -> &[u8] {
-            let gate = self.gate.lock().unwrap().take();
-            if let Some((started, release)) = gate {
-                started.send(()).unwrap();
-                release.recv_timeout(FONT_HANG_GUARD).expect("hang guard waiting for the first window to draw");
-            }
-            &self.bytes
-        }
-    }
-
     let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fonts/NotoSans[wght].ttf")).unwrap();
     let system = font_catalog(vec![bytes]);
     let ui = system.font_id(&crate::font("Noto Sans")).unwrap();
@@ -118,11 +117,7 @@ fn monospaced_catalog_excludes_proportional_faces() {
     assert!(system.monospaced_font_styles("Gone").unwrap().styles.is_empty());
 }
 
-/// Terminal asks for the family chosen in Preferences each time the choice
-/// changes. The program that asks has fontconfig's folder to itself.
-#[test]
-fn a_font_installed_while_the_program_runs_is_found() {
-    let test = "platform::linux::text_system::tests::a_font_installed_while_the_program_runs_is_found";
+fn private_font_folder(test: &str) -> Option<std::path::PathBuf> {
     let invocation = test_invocation::Invocation { marker: "OLO_TEST_FONTS_INSTALLED", test, args: &["--exact", test, "--test-threads=1"] };
     let fonts = |home: &std::path::Path| home.join("fonts");
     if !invocation.is_child() {
@@ -133,9 +128,45 @@ fn a_font_installed_while_the_program_runs_is_found() {
         let ran = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env("FONTCONFIG_FILE", config).env("HOME", home.path()).output().unwrap();
         let said = String::from_utf8_lossy(&ran.stdout);
         assert!(ran.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&ran.stderr));
-        return;
+        return None;
     }
 
+    Some(fonts(&std::path::PathBuf::from(std::env::var_os("HOME").unwrap())))
+}
+
+#[test]
+fn a_late_miss_cannot_hide_a_newly_installed_glyph() {
+    let Some(fonts) = private_font_folder("platform::linux::text_system::tests::a_late_miss_cannot_hide_a_newly_installed_glyph") else { return };
+    let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fonts/Sora[wght].ttf")).unwrap();
+    let system = font_catalog(vec![bytes.clone()]);
+    let held = Arc::new(HeldFont { bytes, gate: Mutex::new(None) });
+    let mut db = fontdb::Database::new();
+    db.load_font_source(fontdb::Source::Binary(held.clone()));
+    system.0.write().system = Some(Arc::new(db));
+    let ui = system.font_id(&crate::font("Sora")).unwrap();
+    let beta = || system.layout_line("β", px(13.0), &[FontRun { len: "β".len(), font_id: ui, size: None }]).runs[0].font_id;
+    let (started, reading) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    *held.gate.lock().unwrap() = Some((started, resume));
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(beta);
+        reading.recv_timeout(FONT_HANG_GUARD).expect("hang guard waiting for the fallback search");
+        // Terminal asks for a newly installed family while another
+        // window is still searching the old catalog for beta.
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fonts/NotoSansMono[wght].ttf"), fonts.join("new.ttf")).unwrap();
+        let family = system.monospaced_font_styles("Noto Sans Mono").unwrap();
+        release.send(()).unwrap();
+        worker.join().unwrap();
+        assert!(!family.styles.is_empty());
+    });
+    assert_eq!(beta(), system.font_id(&crate::font("Noto Sans Mono")).unwrap());
+}
+
+/// Terminal asks for the family chosen in Preferences each time the choice
+/// changes. The program that asks has fontconfig's folder to itself.
+#[test]
+fn a_font_installed_while_the_program_runs_is_found() {
+    let Some(fonts) = private_font_folder("platform::linux::text_system::tests::a_font_installed_while_the_program_runs_is_found") else { return };
     // Olo's own fixed-width face, under a name no computer has.
     let install = |name: &str| {
         let renamed = |from: &str, to: &str, data: &mut [u8]| {
@@ -151,8 +182,7 @@ fn a_font_installed_while_the_program_runs_is_found() {
         let mut data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fonts/NotoSansMono[wght].ttf")).unwrap();
         assert_eq!(name.len(), "Noto Sans Mono".len(), "renamed in place");
         renamed("Noto Sans Mono", name, &mut data);
-        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
-        std::fs::write(fonts(&home).join(format!("{name}.ttf")), data).unwrap();
+        std::fs::write(fonts.join(format!("{name}.ttf")), data).unwrap();
     };
     let system = OloTextSystem::new();
     let face = |family: &str| {

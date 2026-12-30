@@ -910,9 +910,8 @@ impl FontAccess<'_> {
             Some(found) => *found,
             None => {
                 self.ensure_system();
-                let db = self.system.clone();
+                let Some(db) = self.system.clone() else { return primary };
                 let found = RwLockWriteGuard::unlocked(&mut self.0, || {
-                    let db = db?;
                     db.faces()
                         .find(|f| {
                             db.with_face_data(f.id, |data, index| FontRef::from_index(data, index).ok().and_then(|font| font.charmap().map(ch)).is_some_and(|g| g.to_u32() != 0)).unwrap_or(false)
@@ -920,7 +919,10 @@ impl FontAccess<'_> {
                         .map(|f| f.id)
                 });
                 let source = found.and_then(|id| self.source(true, id));
-                self.last_resort.insert(ch, source);
+                // A refresh during the search cleared misses from this catalog.
+                if source.is_some() || self.system.as_ref().is_some_and(|now| Arc::ptr_eq(now, &db)) {
+                    self.last_resort.insert(ch, source);
+                }
                 source
             }
         };
