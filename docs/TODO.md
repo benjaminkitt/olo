@@ -19678,8 +19678,6 @@ spaces when another filter changes. Four tests, each failing on main
   QUIC stream. The app now recovers from more than 8 MiB of output
   during a snapshot. Separating the data stream would need a way
   for older hosts and apps to keep the current protocol.
-- **Armada test writes under load (P2).** Check the remaining guest
-  fixtures that still choose `/var/tmp` directly.
 
 #### P3
 
@@ -19766,10 +19764,7 @@ spaces when another filter changes. Four tests, each failing on main
     input, drag and frame callbacks on macOS. In Blade, delete the
     GLES fence when `SyncPoint` drops. Limit `hold_queue` to tests.
     Check staged video uploads and buffer release on GLES and Metal.
-  - Consider a Kit helper for inline shortcut keycaps. Handle a
-    worker failing to start in `clipboard.rs::give_late` after the
-    display has closed. Avoid calling back while secret copy holds
-    its expiry lock.
+  - Consider a Kit helper for inline shortcut keycaps.
   - Decide how Lock should start when PAM asks for a code first,
     and how Greeter should count security-key touches with several
     users. Check redundant wakeups in `system/src/unanswered.rs`.
@@ -20117,9 +20112,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **Armada upgrade tests in a guest (P3).** The two ignored VM
   tests in `host_setup.rs` still sample the old shell's output every
   250 ms. Check how to observe each reply across an upgrade.
-- **Pin age tests (P3).** `follows_the_clock` now observes the
-  redraw in a private process. Check whether a controlled clock can
-  replace the ten-second wait and still exercise the actual timer.
 - **P3 (pre-existing, review) · Pre-existing rustfmt drift in `crates/kit/src/lint.rs:431` (`click_tab` closure):** Clean up formatting separately.
 - **P3 (pre-existing, review) · 53 pre-existing clippy warnings in `crates/kit` lib tests and Armada `tsession review` near-level findings:** Clean up old kit test clippy warnings and audit Armada near-level findings (`"With open requests"` / `"Projects (3)"`, `"Cedar Market"` / `"lead"` at 1.25×/1.75×, `"Manage Hosts…"` / `"Billing on This Computer"`, tile head `"Starting"` / `"Open"`, `"Agent (1)"` / `"lead"` in folded window).
 - **P3 (feature follow-up, design review) · Tracker confirmation before one request opens many folder windows:** Rather than capping at 256 in `RaiseGroup`, ask before a single reveal/open request opens more than a reasonable threshold of folder windows.
@@ -21816,20 +21808,14 @@ spaces when another filter changes. Four tests, each failing on main
   - [ ] Verify short turns on programs that have neither a usable
     turn record nor a hook. Codex's recorded first and later turns
     now reach `oa wait` even when the screen misses all of the turn.
-    Keep the Pi startup rules check with the item below.
-  - [ ] **Pi has never met Armada on this host** (the lead, reading
-    ARMADA-HOST-17, 2026-12-08): no `pi` is installed here and no
-    `~/.pi` exists, so nothing of Armada's Pi support (its start and
-    resume flags, `--session-id`; where its sessions are; its screen's
-    reading) is proved against a real Pi, and from ARMADA-HOST-17 on a
-    Pi agent's conversation isn't recorded at all, so it starts afresh
-    at every start (said by the daemon; before, it was recorded by the
-    same guess that was wrong for Antigravity). An item of its own: a
-    Pi installed under a scratch prefix, talking to the mock OpenAI
-    server with an agent folder of its own (`PI_CODING_AGENT_DIR`);
-    told its session at a fresh start if it takes one (`--session`),
-    else found as Codex's is; `armada-live`'s cases for it. Until
-    then the README and the app don't call Pi tested.
+  - [ ] **Test Armada with a real Pi.** Run Pi from a private
+    installation with its own `PI_CODING_AGENT_DIR` and the mock
+    OpenAI server. Check that Pi gets the agent's rules with the
+    first message. Verify `--session-id` on a fresh start and a
+    resume, where Pi saves its transcript and how the terminal
+    shows its prompt and permission questions. Add these cases
+    to `armada-live`. Until then, avoid describing Pi as tested
+    in the README or the app.
   - [ ] **An alert stays where it opened when its window moves under
     it** (builder-2, picturing ARMADA-HOST-4 B's Unlock alert): it
     opens centred over its parent, and isn't set over it again when
@@ -22752,11 +22738,8 @@ spaces when another filter changes. Four tests, each failing on main
     Rex that this start opened that tab. A label alone is not proof.
   - Decide how to handle a person moving the selection back between
     approval arrows on a CLI that combines redraws.
-  - Check a new forwarded channel or QUIC disconnect arriving during
-    a network change.
-  - Recheck the SSH test that assumes the first poll of a PTY open is
-    pending under load (`final_f9_f10_f11_f15_public_pty_and_bounded_stderr`).
-    Keep the Jato stale test binary report with the Jato maintainer.
+  - Follow up with the Jato maintainer about reusing a stale test
+    binary after restoring a source file.
 - **Preferences controls and text in small windows** (November 28
   Rex review, `opus-look` and `agy-look`).
   - Review the 1× light-mode contrast of disabled checkboxes,
@@ -23962,8 +23945,6 @@ spaces when another filter changes. Four tests, each failing on main
     installer goes on after one binary fails), must not send ⌘C to the
     shell as an interrupt while Copy is on: the two sides have to agree
     (the app announces it, the server answers), not assume;
-  - a held key's repeats after ⌘ is let go read as Control with the key
-    (true today in Terminal: ⌘D then D held);
   - ⌘ with Page Up/Down, Ctrl+Shift+Home with Windows' keys and what
     an unbound ⇧⌘R sends a program that asked for kitty's key reports
     all change once Shift is real: decide each;
@@ -32787,6 +32768,47 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**SSH and QUIC after a route change.**~~ Rex closes a forwarded
+  agent channel if the connection carrying it belonged to the old
+  network. When a new route refuses QUIC, Rex keeps its retry delay
+  even if the previous route is still closing. A later route change
+  can retry at once.
+- ~~**An unclaimed SSH channel.**~~ The private SSH test waits for
+  confirmation to reach the client before dropping the request.
+  The client closes the unclaimed channel, and the server accepts
+  the next request in its single slot.
+- ~~**Armada’s guest scratch folders.**~~ The setup checks that
+  name `/var/tmp` directly keep daemon diagnostics, login session
+  markers and a private request folder inside a separate guest for
+  each test. The test program’s own scratch folder follows `TMPDIR`
+  when it can hold the socket names. The upload checks in the guest
+  kept their disk writes inside their private folders.
+- ~~**Pi sessions in Armada.**~~ The daemon can name a fresh
+  session, find its record and count the first reply. Tests with a
+  stand-in Pi also checked a resumed session and a transcript from
+  a different working folder.
+- ~~**Pin ages in Armada.**~~ The timestamp and the pin footer
+  each change from “just now” to “1 min ago” without another
+  action in the window. The tests wait for the real timer to
+  redraw the label. Each has its own process and a time limit.
+- ~~**Select All in Terminal.**~~ Releasing Command first no longer
+  sends repeated Ctrl+A characters to the shell. A new A and a real
+  Ctrl+A still reach it, and Bigger Text still repeats while held
+  (`0bd2d73cb`).
+- ~~**Clipboard replies after Quit.**~~ On Linux, if the last worker
+  can’t start and no looper can retry, the timer thread delivers
+  the remaining replies in order. The private checks covered a
+  nested copy and a recipient that panicked (`1df6b4646`).
+- ~~**Preferences errors and App Rules.**~~ Light panels use a darker
+  red for error text. The contrast ratio is 4.84 to 1. App Rules
+  checks now wait for the panel to finish resizing before looking
+  for both headings. All 80 runs passed (`fa31d5906`, `de97e08d3`).
+- ~~**Home in Disk Usage, palm training and kache.**~~ The chart
+  uses a short name when the full translation of Home won’t fit.
+  The palm trainer translates the model names and formats percentages
+  in the window’s language. Kache translates its progress and tells
+  you where to find the log if startup fails (`bc43d5cdb`).
 
 - ~~**Rex Activity menus and pane headers.**~~ The zsh and node
   labels share a 38-point inset. At all five scales in light,
