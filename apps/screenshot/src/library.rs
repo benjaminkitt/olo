@@ -601,7 +601,7 @@ impl View for Rename {
             }))
             .child(TextControl::new(cx, &self.field))
             .child(StringView::new(self.error.clone().unwrap_or_else(|| "Its file’s name, in its folder.".into())).color(if self.error.is_some() {
-                style::c(p.failure)
+                style::failure_ink(&p, p.panel_background)
             } else {
                 style::disabled_text(&p)
             }))

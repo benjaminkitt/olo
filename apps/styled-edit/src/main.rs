@@ -6438,7 +6438,10 @@ impl View for FindView {
                     .pb(px(olo_kit::widgets::DEFAULT_RING))
                     // What the last search came to, where the row starts
                     // (the buttons keep to the right).
-                    .child(div().flex_1().min_w_0().children(self.not_found.then(|| StringView::new(olo_kit::words::tr("Not found")).cut(true).color(style::c(theme::palette().failure)))))
+                    .child(div().flex_1().min_w_0().children(self.not_found.then(|| {
+                        let p = theme::palette();
+                        StringView::new(olo_kit::words::tr("Not found")).cut(true).color(style::failure_ink(&p, p.panel_background))
+                    })))
                     .child(Button::new("Cancel").on_click(cx.listener(|v: &mut FindView, _: &ClickEvent, cx| v.done(false, cx))))
                     .child(Button::new(label).default(true).enabled(ready).on_click(cx.listener(|v: &mut FindView, _: &ClickEvent, cx| v.done(true, cx)))),
             )

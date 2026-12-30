@@ -418,7 +418,7 @@ impl View for CompressAs {
             col = col.child(StringView::new("Only Zip and 7-Zip archives can have a password.").dim(true).small(true));
         }
         if let Some(n) = &self.note {
-            col = col.child(StringView::new(n.clone()).color(olo_kit::style::c(p.failure)).wrap(true));
+            col = col.child(StringView::new(n.clone()).color(olo_kit::style::failure_ink(&p, p.panel_background)).wrap(true));
         }
         col.child(button_row().child(Button::new("Cancel").on_click(cx.msg(AsMsg::Cancel))).child(Button::new("Compress").id("compress").default(true).on_click(cx.msg(AsMsg::Go)))).into_element()
     }

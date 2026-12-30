@@ -514,7 +514,7 @@ impl View for ArchiveWin {
                 .into_element(),
             (None, Some((t, failed))) => {
                 let s = StringView::new(t.clone()).cut(true);
-                (if *failed { s.color(olo_kit::style::c(p.failure)) } else { s.dim(true) }).into_element()
+                (if *failed { s.color(olo_kit::style::failure_ink(&p, p.panel_background)) } else { s.dim(true) }).into_element()
             }
             (None, None) => StringView::new(
                 self.entries
