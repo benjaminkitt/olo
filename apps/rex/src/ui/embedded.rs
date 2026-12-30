@@ -30,6 +30,7 @@ pub(super) struct Presentation {
     pub waiting_for_tab: bool,
     pub presented_on: Option<olo_rex_client::ControlClient>,
     pub last_navigation: Option<&'static str>,
+    pub navigation_turn: u64,
     pub(super) colors: session_colors::Colors,
     pub(super) guide: onboarding::Guide,
     pub waiting: Option<(&'static str, tokio::sync::oneshot::Sender<()>)>,
@@ -216,7 +217,12 @@ impl TerminalSurface {
         self.0.update(cx, |p, _| p.build_menu_bar())
     }
 
-    pub fn configure(&self, navigation: &str, setup: &str, layout: TerminalLayout, cx: &mut WindowCx) {
+    /// Remember the last sidebar change queued for the current app revision.
+    pub fn set_navigation_turn(&self, serial: u64, cx: &mut WindowCx) {
+        self.0.update(cx, |p, _| p.presentation.navigation_turn = serial);
+    }
+
+    pub fn configure(&self, navigation: &str, setup: &str, layout: TerminalLayout, serial: u64, cx: &mut WindowCx) {
         self.0.update(cx, |p, cx| {
             if crate::alternate::profile().is_some() {
                 p.presentation.guide.remember(&layout.resume);
@@ -243,7 +249,9 @@ impl TerminalSurface {
                 p.presentation.menus = menus.into();
                 cx.invalidate();
             }
-            if p.presentation.pinned.is_some() || p.presentation.last_navigation == Some(navigation) {
+            // An older reply can still say "focus" after the user reopened
+            // the sidebar. Hiding it again would send typing to the terminal.
+            if serial < p.presentation.navigation_turn || p.presentation.pinned.is_some() || p.presentation.last_navigation == Some(navigation) {
                 return;
             }
             // A click can change the sidebar between a worker request and
@@ -543,12 +551,15 @@ mod navigation_tests {
 
     #[test]
     fn delayed_sidebar_replies_do_not_restart_the_navigation_cycle() {
-        let Some(desk) = client_tests::Desk::open("ui::embedded::navigation_tests::delayed_sidebar_replies_do_not_restart_the_navigation_cycle") else { return };
+        let Some(desk) = client_tests::Desk::open_otalk("ui::embedded::navigation_tests::delayed_sidebar_replies_do_not_restart_the_navigation_cycle") else { return };
         desk.hub.state.lock().unwrap().settings.sidebar_mode = SidebarMode::Sessions;
         let host = olo_kit::open_window(WindowOptions::new("Sidebar", 900., 600.), |cx| {
             let surface = TerminalSurface::new(cx, None, None);
-            surface.subscribe(cx, |host: &mut Host, event, _| {
+            let turn = std::cell::Cell::new(0);
+            surface.subscribe(cx, move |host: &mut Host, event, cx| {
                 if matches!(event.as_str(), "sessions" | "activity" | "focus") {
+                    turn.set(turn.get() + 1);
+                    host.surface.set_navigation_turn(turn.get(), cx);
                     host.requests.push(event.clone());
                 }
             });
@@ -556,48 +567,64 @@ mod navigation_tests {
         });
         let drain = || drawn(&host, |cx| cx.update_main_view(|view: &mut Host, _| std::mem::take(&mut view.requests)).unwrap());
         host.update(|app, cx| {
-            app.surface.configure("sessions", "", layout("sessions"), cx);
+            app.surface.configure("sessions", "", layout("sessions"), 0, cx);
             app.surface.0.update(cx, |v, cx| v.report_navigation(cx));
         });
         assert_eq!(drain(), ["sessions"]);
 
-        // Two user changes can reach the worker before the first reply.
-        host.update(|app, cx| {
-            app.surface.0.update(cx, |v, cx| {
-                v.side_pane.set_collapsed(true);
-                v.report_navigation(cx);
-                v.side_pane.set_collapsed(false);
-                v.report_navigation(cx);
-            });
-        });
+        // Hold both VM replies until the filter has reopened. Typing after
+        // the replies must still edit the query, never the terminal.
+        let command = |id: &'static str| host.update(move |app, cx| assert!(app.surface.command(id, cx)));
+        let insert = |text: &'static str| drawn(&host, move |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(text.into())));
+        let filter = || {
+            drawn(&host, |cx| {
+                cx.agent_nodes()
+                    .into_iter()
+                    .find(|n| n.role == "TextInput" && n.name.as_ref().is_some_and(|name| name.as_str() == olo_kit::words::tr("Filter Sidebar")))
+                    .map(|n| (n.focused, n.value.as_ref().map_or("", |v| v.as_str()).to_owned()))
+            })
+        };
+        command("client.sidebar.filter.focus");
+        insert("build");
+        assert_eq!(filter(), Some((true, "build".into())));
+        command("client.sidebar.toggle");
+        assert_eq!(filter(), None);
+        command("client.sidebar.filter.focus");
+        assert_eq!(filter(), Some((true, "build".into())));
         let pending = drain();
         assert_eq!(pending, ["focus", "sessions"]);
-        for mode in pending {
-            host.update(move |app, cx| {
-                app.surface.configure(&mode, "", layout(&mode), cx);
-                app.surface.0.update(cx, |v, cx| {
-                    assert_eq!(v.side_pane.collapsed(), mode == "focus");
-                    if mode == "sessions" {
-                        // After both replies, narrowing the workspace keeps the terminal.
-                        assert!(matches!(v.side_pane.panes(900., 460.), SidePanes::Both(_)));
-                        assert!(v.shows_terminals(346.));
-                        v.side_pane.toggle();
-                        assert!(!v.shows_terminals(346.));
-                        v.side_pane.toggle();
-                        assert!(v.shows_terminals(346.));
-                        assert!(matches!(v.side_pane.panes(900., 460.), SidePanes::Both(_)));
-                    }
-                    v.report_navigation(cx);
-                });
-            });
+        for (serial, mode) in (2..).zip(pending) {
+            host.update(move |app, cx| app.surface.configure(&mode, "", layout(&mode), serial, cx));
+            drawn(&host, |_| ());
         }
-        assert_eq!(drain(), Vec::<String>::new());
+        insert(" logs");
+        assert_eq!(filter(), Some((true, "build logs".into())));
+        assert!(drain().is_empty());
+
+        // A later change from the app still hides and shows the sidebar.
+        host.update(|app, cx| app.surface.configure("focus", "", layout("focus"), 4, cx));
+        assert_eq!(filter(), None);
+        host.update(|app, cx| {
+            app.surface.configure("sessions", "", layout("sessions"), 5, cx);
+            app.surface.0.update(cx, |v, _| {
+                // Narrowing the workspace keeps the terminal in front.
+                assert!(matches!(v.side_pane.panes(900., 460.), SidePanes::Both(_)));
+                assert!(v.shows_terminals(346.));
+                v.side_pane.toggle();
+                assert!(!v.shows_terminals(346.));
+                v.side_pane.toggle();
+                assert!(v.shows_terminals(346.));
+                assert!(matches!(v.side_pane.panes(900., 460.), SidePanes::Both(_)));
+            });
+        });
+        assert_eq!(filter(), Some((false, "build logs".into())));
+        assert!(drain().is_empty());
 
         // A third choice reached the window before the worker's older
         // reply and has yet to be reported. Keep that choice intact.
         host.update(|app, cx| {
             app.surface.0.update(cx, |v, cx| v.local_action("app.view_activity", cx));
-            app.surface.configure("focus", "", layout("focus"), cx);
+            app.surface.configure("focus", "", layout("focus"), 6, cx);
             app.surface.0.update(cx, |v, cx| {
                 assert_eq!(v.navigation_mode(), "activity");
                 v.report_navigation(cx);

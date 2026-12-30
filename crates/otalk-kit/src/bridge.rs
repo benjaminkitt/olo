@@ -1439,9 +1439,12 @@ impl Window {
             } else {
                 None
             };
+            let previous = self.serial;
             self.enqueue(Task::Native { host, owner: p.owner.clone(), binding, target, event: event.into() }, None, cx);
             if let Some(tabs) = self.controls.platform.tabs_mut() {
                 tabs.sent_choice(self.serial);
+            } else if self.serial != previous && host == Foundation::Rex {
+                self.controls.platform.navigation_sent(event, self.serial, cx);
             }
         }
     }

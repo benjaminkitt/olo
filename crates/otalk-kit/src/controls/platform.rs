@@ -262,6 +262,14 @@ impl Platform {
         Some(tabs)
     }
 
+    pub(crate) fn navigation_sent(&self, event: &str, serial: u64, cx: &mut WindowCx) {
+        if matches!(event, "sessions" | "activity" | "focus")
+            && let Some(Session::Terminal(c)) = &self.session
+        {
+            c.set_navigation_turn(serial, cx);
+        }
+    }
+
     pub(crate) fn open_files(&self, files: Vec<std::path::PathBuf>, cx: &mut WindowCx) {
         if let Some(p) = self.tabs() {
             p.active().open_files(files, cx);
@@ -445,7 +453,11 @@ impl Platform {
                 } else if self.pane_scroll.as_ref().is_none_or(|(shown, _)| shown != page) {
                     self.pane_scroll = Some((page.to_owned(), ScrollHandle::new()));
                 }
-                c.configure(n.string("navigation"), page, layout.expect("checked terminal layout"), cx);
+                if changed {
+                    // The previous VM's queued events cannot change this revision.
+                    c.set_navigation_turn(0, cx);
+                }
+                c.configure(n.string("navigation"), page, layout.expect("checked terminal layout"), serial, cx);
                 c.session_color(&workspace::session_color(n), cx);
                 // Changing the pane invalidates its native view. Do it when
                 // the VM presents a new view, never during a repaint.
