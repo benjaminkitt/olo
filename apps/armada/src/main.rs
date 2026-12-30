@@ -12457,20 +12457,39 @@ mod tree_rows {
         });
         assert_eq!(listed(&window).1, None, "a job gone is still chosen");
         assert!(says(&window, "No Job Chosen"));
-        // (Cancel Job…'s confirmation: Return is "Don’t Cancel"'s, nothing asked of the host;
-        // its "Cancel Job" asks, here "Not connected" as no host is. Before, Return cancelled.)
+        // The last listing can still show a running job after a disconnect.
+        press(&window, "Row", "build");
+        let cancel = nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Cancel Job…")).unwrap();
+        assert!(!cancel.enabled, "Cancel Job offered with no host");
+        window.close();
+
+        // Only an explicit confirmation may ask the connected host to stop the job.
+        let (window, asked, _dir) = app_on_a_host_with_jobs(1060.0, 680.0, vec![job("build", "running", 2)]);
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            cx.invalidate();
+        });
         press(&window, "Row", "build");
         press(&window, "Button", "Cancel Job…");
         assert!(says(&window, "Cancel the job build?"), "Cancel Job… asks nothing");
         ask(&window, |_, cx| cx.headless_key("enter")).recv_timeout(WAIT).expect("the display thread takes Return");
-        assert_eq!(ask(&window, |app, _| (app.pending_confirm.is_some(), app.toast.clone())), (false, None), "Return cancelled the job");
+        assert_eq!(ask(&window, |app, _| (app.pending_confirm.is_some(), app.toast.clone())), (false, None), "Return canceled the job");
+        assert!(!asked.try_iter().any(|r| matches!(r, Request::JobCancel { .. })), "Return sent a cancel request");
         press(&window, "Button", "Cancel Job…");
         let confirm = nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Cancel Job")).expect("the confirmation's Cancel Job");
         let at = point(px(confirm.x + 12.0), px(confirm.y + confirm.height / 2.0));
         ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
         ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).expect("the display thread takes the press");
         ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).expect("the display thread takes the release");
-        assert_eq!(ask(&window, |app, _| app.toast.clone()), Some(("Not connected to olo-armadad.".to_owned(), true)));
+        let until = std::time::Instant::now() + WAIT;
+        loop {
+            let request = asked.recv_timeout(until.saturating_duration_since(std::time::Instant::now())).expect("Cancel Job reaches the host");
+            if let Request::JobCancel { job_id } = request {
+                assert_eq!(job_id, "build");
+                break;
+            }
+        }
         window.close();
 
         // (One at a time, in a narrow window: a job chosen is shown in the list's place; back

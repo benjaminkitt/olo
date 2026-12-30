@@ -1249,11 +1249,10 @@ impl ArmadaApp {
         self.jobs_changed(cx);
     }
 
-    /// Whether `job` can be cancelled: it runs or waits, and the listing holds it. The
-    /// host's listing has every job that runs or waits, so a held copy alone that says the
-    /// job runs is older or newer than the listing, and is no ground to stop anything.
+    /// Only a connected host can stop a job. Its listing includes all
+    /// running and queued jobs. A held copy alone can be out of date.
     fn can_cancel(&self, job: &JobRecord) -> bool {
-        active(job) && (self.jobs_pane.held.as_ref().is_none_or(|h| h.job_id != job.job_id) || self.jobs.iter().any(|j| j.job_id == job.job_id))
+        self.conn.is_some() && active(job) && (self.jobs_pane.held.as_ref().is_none_or(|h| h.job_id != job.job_id) || self.jobs.iter().any(|j| j.job_id == job.job_id))
     }
 
     pub(super) fn chosen_job(&self) -> Option<&JobRecord> {
