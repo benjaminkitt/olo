@@ -113,6 +113,8 @@ fn only_the_person_can_return_to_the_terminal_and_replacement_waits() {
     // (Roster reads the test holds back, every one, until it says.)
     let roster_gate = Arc::new((Mutex::new(false), olo_sync::Condvar::new()));
     let holding = roster_gate.clone();
+    let on_login = Arc::new(Mutex::new(None::<mpsc::Sender<bool>>));
+    let entered = on_login.clone();
     // (A sign-in the pool holds once the daemon has ended it, until the test
     // says; then whether the daemon was still there when the pool let go.)
     type Held = (mpsc::Receiver<()>, mpsc::Sender<bool>);
@@ -144,6 +146,9 @@ fn only_the_person_can_return_to_the_terminal_and_replacement_waits() {
                 assert!(!path.exists());
                 std::fs::create_dir_all(path.join("tmp")).unwrap();
                 stream.write_all(b"O").unwrap();
+                if let Some(notify) = entered.lock().unwrap().take() {
+                    notify.send(true).unwrap();
+                }
                 let (capture, staging, held, commit) = (capture.clone(), staging.clone(), stage_holding.clone(), commit.clone());
                 std::thread::spawn(move || {
                     let mut cmd = [0];
@@ -223,7 +228,9 @@ printf 'finished\n'
     };
     // The same person's app on another computer: its ticket never opens a local sign-in.
     let (far_tx, far_rx) = mpsc::sync_channel(128);
-    let far = eng.people.join(user.clone(), PresenceVia::Ssh, None, false, false, far_tx, None);
+    let mut remote = user.clone();
+    remote.auth_level = AuthLevel::VerifiedKey { fingerprint: "fictional ana".into() };
+    let far = eng.people.join(remote.clone(), PresenceVia::Ssh, None, false, false, far_tx, None);
     eng.ports_join(far, user.handle.clone(), olo_armada_proto::ports::Support { version: 1, ..Default::default() }, PresenceVia::Ssh);
     let far_ticket = loop {
         if let ServerPush::Ports { ticket, .. } = far_rx.recv_timeout(pool_wait()).unwrap() {
@@ -330,6 +337,50 @@ printf 'finished\n'
         until("deferred replacement went ahead", HANG_GUARD.as_secs(), &|| eng.replace_after_login(false).is_some());
         refused(connect(&eng, &open, Principal::Operator, true, Some(&key)));
     }
+    // A bridge can forward a complete request but close before the
+    // daemon can write its first reply. Only a new sign-in has no key
+    // to return with. A failed reattachment must leave the key usable.
+    let request = Open { program: CliKind::Codex, version: VERSION, user: user.clone(), ticket: far_ticket };
+    let open = Open::forwarded(&serde_json::to_vec(&request).unwrap(), &remote).unwrap();
+    let gone = |kind: Kind, bytes: &[u8]| {
+        let (mut app, daemon) = UnixStream::pair().unwrap();
+        writeln!(app, "{HEADER} {}", serde_json::to_string(&open).unwrap()).unwrap();
+        kind.send(&mut app, bytes).unwrap();
+        // Keep the request side open. A fully closed socket before
+        // dispatch makes the daemon ignore even a complete request.
+        app.shutdown(std::net::Shutdown::Read).unwrap();
+        let engine = eng.clone();
+        let (end, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            crate::endpoints::serve_rpc(&engine, daemon, Principal::Operator, true);
+            let _ = end.send(());
+        });
+        ended.recv_timeout(pool_wait().min(Duration::from_secs(5))).expect("the failed reply left the connection open");
+    };
+    let (tell, action) = mpsc::channel();
+    *on_login.lock().unwrap() = Some(tell.clone());
+    eng.sign_ins.between_release_and_reply(move || tell.send(false).unwrap());
+    gone(Kind::Start, &[]);
+    let within = pool_wait().min(Duration::from_secs(5));
+    if action.recv_timeout(within).expect("the daemon neither staged nor released the sign-in") {
+        eng.stop_private_login(open.program);
+        assert!(!action.recv_timeout(within).unwrap());
+        panic!("the pool staged a sign-in whose first key could not be sent");
+    }
+    on_login.lock().unwrap().take();
+    assert!(captured.try_recv().is_err());
+    let mut app = connect(&eng, &open, Principal::Operator, true, None);
+    let key = expect(&mut app, Kind::Key);
+    expect(&mut app, Kind::Output);
+    drop(app);
+    until("the remote app detached", HANG_GUARD.as_secs(), &|| eng.sign_ins.detached(open.program));
+    gone(Kind::Attach, &key);
+    let mut next = connect(&eng, &open, Principal::Operator, true, Some(&key));
+    assert!(expect(&mut next, Kind::Key) == key);
+    assert!(expect(&mut next, Kind::Output).starts_with(b"fictional-display"));
+    Kind::Cancel.send(&mut next, &[]).unwrap();
+    expect(&mut next, Kind::NoAccount);
+    assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0);
     let listener = UnixListener::bind(root.join("login.sock")).unwrap();
     listener.set_nonblocking(true).unwrap();
     for handoff in [true, false] {
