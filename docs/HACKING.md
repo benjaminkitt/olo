@@ -43046,7 +43046,11 @@ client has an ignored test for a private keyring:
 busd --root /var/tmp/olo-dev/busd`, else dbus-daemon, plus its own
 gnome-keyring), then
 `DBUS_SESSION_BUS_ADDRESS=unix:path=/var/tmp/olo-dev/keyring/bus jato dev test
--p olo-system secrets -- --ignored`; it refuses any other bus.
+-p olo-system secrets -- --ignored`. The test refuses any other bus.
+Run `tools/dev/private-keyring stop` when the group finishes. Start a
+fresh keyring for each group. Startup refuses an occupied folder.
+Stop only the group you started. The helper leaves an older folder
+without a matching instance record alone.
 
 ```sh
 "$CARGO_TARGET_DIR/debug/onepassword-fake" --socket olo-fake --accounts $acc &
