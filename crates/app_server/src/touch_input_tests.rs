@@ -157,6 +157,7 @@ struct Client {
     decoration: Option<ZxdgToplevelDecorationV1>,
     touch: Option<wl_touch::WlTouch>,
     pointer: Option<wl_pointer::WlPointer>,
+    pointer_path: Vec<(&'static str, f64, f64)>,
     constraints: Option<ZwpPointerConstraintsV1>,
     gestures: Option<ZwpPointerGesturesV1>,
     swipe: Option<swipe::ZwpPointerGestureSwipeV1>,
@@ -331,11 +332,16 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
 
 impl Dispatch<wl_pointer::WlPointer, ()> for Client {
     fn event(c: &mut Self, _: &wl_pointer::WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let wl_pointer::Event::Button { serial, state: wayland_client::WEnum::Value(state), .. } = event {
-            if state == wl_pointer::ButtonState::Pressed {
-                c.pointer_serial = Some(serial);
+        match event {
+            wl_pointer::Event::Enter { surface_x, surface_y, .. } => c.pointer_path.push(("enter", surface_x, surface_y)),
+            wl_pointer::Event::Motion { surface_x, surface_y, .. } => c.pointer_path.push(("move", surface_x, surface_y)),
+            wl_pointer::Event::Button { serial, state: wayland_client::WEnum::Value(state), .. } => {
+                if state == wl_pointer::ButtonState::Pressed {
+                    c.pointer_serial = Some(serial);
+                }
+                c.buttons.push(state);
             }
-            c.buttons.push(state);
+            _ => {}
         }
     }
 }
@@ -522,6 +528,42 @@ pub(crate) struct Window {
     _surface: wl_surface::WlSurface,
     _xdg: xdg_surface::XdgSurface,
     _toplevel: xdg_toplevel::XdgToplevel,
+}
+
+/// A client that predates Olo's pointer entry event recognises a real
+/// move by the motion after enter. Ending a grab at rest sends only enter.
+#[test]
+fn restoring_pointer_focus_after_a_drag_does_not_signal_another_move() {
+    use olo_protocol::SyntheticEvent::{Button, Move};
+    isolated("input_handler::touch_input_tests::restoring_pointer_focus_after_a_drag_does_not_signal_another_move", || {
+        let mut rig = Rig::start();
+        let mut first = Window::on_panel(&mut rig, 0, false);
+        let mut second = Window::on_panel(&mut rig, 1, false);
+        let left = || Move { x: 100., y: 120. };
+        assert!(rig.state.synthetic_input(left()));
+        first.sync(&mut rig);
+        second.sync(&mut rig);
+        first.client.pointer_path.clear();
+        second.client.pointer_path.clear();
+        let button = |pressed| Button { button: 0x110, pressed };
+        for event in [button(true), Move { x: f64::from(WIDTH + 100), y: 120. }] {
+            assert!(rig.state.synthetic_input(event));
+        }
+        // Cancel the grab as app_server does when it puts a menu away.
+        // A normal click release leaves focus unchanged until repoint.
+        let pointer = rig.state.pointer.clone();
+        assert!(pointer.is_grabbed());
+        pointer.unset_grab(&mut rig.state, smithay::utils::SERIAL_COUNTER.next_serial(), smithay::backend::input::InputTime::now());
+        pointer.frame(&mut rig.state);
+        assert!(rig.state.synthetic_input(button(false)));
+        first.sync(&mut rig);
+        first.client.pointer_path.clear();
+        assert!(rig.state.synthetic_input(left()));
+        first.sync(&mut rig);
+        second.sync(&mut rig);
+        assert_eq!(first.client.pointer_path, [("enter", 100., 120.), ("move", 100., 120.)]);
+        assert_eq!(second.client.pointer_path, [("enter", 100., 120.)]);
+    });
 }
 
 #[test]

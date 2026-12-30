@@ -19,7 +19,7 @@ use smithay::{
     desktop::{WindowSurfaceType, layer_map_for_output, utils::under_from_surface_tree},
     input::{
         keyboard::{FilterResult, KeyboardSource, Keysym, ModifiersState, keysyms as xkb},
-        pointer::{AxisFrame, ButtonEvent, MotionEvent},
+        pointer::{AxisFrame, ButtonEvent, MotionEvent, PointerHandle},
         pointer::{GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent},
         tablet::{TabletDescriptor, TabletSeatTrait},
         touch::{DownEvent, UpEvent},
@@ -1277,11 +1277,20 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.felt.pressed(what, client.id(), || app, to_here, now);
     }
 
+    /// Only an input moving the pointer can tell a newly focused window
+    /// it was entered deliberately. Smithay can also enter a surface at
+    /// rest when a button release ends a grab.
+    fn input_motion(&mut self, pointer: &PointerHandle<Self>, under: Option<(PointerFocusTarget, Point<f64, Logical>)>, event: MotionEvent) {
+        let before = self.moving_pointer.replace(event.serial);
+        pointer.motion(self, under, &event);
+        self.moving_pointer = before;
+    }
+
     pub(crate) fn absolute_mouse_motion(&mut self, location: Point<f64, Logical>, time: InputTime) {
         let action = self.entering_hot_corner(location);
         let pointer = self.pointer.clone();
         let under = self.surface_under(location);
-        pointer.motion(self, under, &MotionEvent { location, serial: SCOUNTER.next_serial(), time });
+        self.input_motion(&pointer, under, MotionEvent { location, serial: SCOUNTER.next_serial(), time });
         pointer.frame(self);
         self.overview_pointer();
         self.twitch_pointer();
@@ -2045,7 +2054,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // (On the touch screen's display: no clamping needed.)
         let under = self.surface_under(at);
         let pointer = self.pointer.clone();
-        pointer.motion(self, under, &MotionEvent { location: at, serial: SCOUNTER.next_serial(), time });
+        self.input_motion(&pointer, under, MotionEvent { location: at, serial: SCOUNTER.next_serial(), time });
         pointer.frame(self);
         self.overview_pointer();
         self.twitch_pointer();
@@ -2665,9 +2674,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let location = pointer.current_location();
         let under = self.surface_under(location);
         if under != pointer.current_focus_at() {
-            self.repointing = true;
             pointer.motion(self, under, &MotionEvent { location, serial: SCOUNTER.next_serial(), time: InputTime::now() });
-            self.repointing = false;
             pointer.frame(self);
         }
         self.timings.phase("repoint", t);
@@ -2705,9 +2712,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let under = self.surface_under(pos);
         let pointer = self.pointer.clone();
         // (Not brought anywhere: its display went.)
-        self.repointing = true;
         pointer.motion(self, under, &MotionEvent { location: pos, serial: SCOUNTER.next_serial(), time: InputTime::now() });
-        self.repointing = false;
         pointer.frame(self);
     }
 
@@ -2849,7 +2854,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 let pos: Point<f64, Logical> = (x, y).into();
                 self.pointer_moved();
                 let under = self.surface_under(pos);
-                pointer.motion(self, under, &MotionEvent { location: pos, serial, time });
+                self.input_motion(&pointer, under, MotionEvent { location: pos, serial, time });
                 pointer.frame(self);
                 self.overview_pointer();
                 self.twitch_pointer();
@@ -3069,7 +3074,7 @@ impl AnvilState<UdevData> {
                         let location = (x, y).into();
                         let pointer = self.pointer.clone();
                         let under = self.surface_under(location);
-                        pointer.motion(self, under, &MotionEvent { location, serial: SCOUNTER.next_serial(), time: InputTime::now() });
+                        self.input_motion(&pointer, under, MotionEvent { location, serial: SCOUNTER.next_serial(), time: InputTime::now() });
                         pointer.frame(self);
                     }
                 }
@@ -3093,9 +3098,7 @@ impl AnvilState<UdevData> {
                         let pointer = self.pointer.clone();
                         let under = self.surface_under(pointer_location);
                         // (The windows put back under a still pointer.)
-                        self.repointing = true;
                         pointer.motion(self, under, &MotionEvent { location: pointer_location, serial: SCOUNTER.next_serial(), time: InputTime::now() });
-                        self.repointing = false;
                         pointer.frame(self);
                         self.backend_data.reset_buffers(&output);
                     }
@@ -3120,9 +3123,7 @@ impl AnvilState<UdevData> {
                         let pointer = self.pointer.clone();
                         let under = self.surface_under(pointer_location);
                         // (The windows put back under a still pointer.)
-                        self.repointing = true;
                         pointer.motion(self, under, &MotionEvent { location: pointer_location, serial: SCOUNTER.next_serial(), time: InputTime::now() });
-                        self.repointing = false;
                         pointer.frame(self);
                         self.backend_data.reset_buffers(&output);
                     }
@@ -3289,7 +3290,7 @@ impl AnvilState<UdevData> {
         // motion, not the next).
         self.pointer_track.note(std::time::Duration::from_micros(evt.time().micros()), pointer_location);
         let action = self.entering_hot_corner(pointer_location);
-        pointer.motion(self, new_under.clone(), &MotionEvent { location: pointer_location, serial, time: evt.time() });
+        self.input_motion(&pointer, new_under.clone(), MotionEvent { location: pointer_location, serial, time: evt.time() });
         pointer.frame(self);
         self.overview_pointer();
         self.twitch_pointer();
@@ -3339,7 +3340,7 @@ impl AnvilState<UdevData> {
             let tool = tablet_seat.get_tool(&evt.tool());
             let time = InputTime::now();
 
-            pointer.motion(self, under.clone(), &MotionEvent { location: pointer_location, serial: SCOUNTER.next_serial(), time });
+            self.input_motion(&pointer, under.clone(), MotionEvent { location: pointer_location, serial: SCOUNTER.next_serial(), time });
 
             if let Some(tool) = tool {
                 let frame = tablet::tool::AxisFrame {
@@ -3373,7 +3374,7 @@ impl AnvilState<UdevData> {
             let tablet = tablet_seat.get_tablet(&TabletDescriptor::from(&evt.device()));
             let tool = tablet_seat.get_tool(&tool).unwrap_or_else(|| tablet_seat.add_wp_tool(self, dh, &tool));
 
-            pointer.motion(self, under.clone(), &MotionEvent { location: pointer_location, serial: SCOUNTER.next_serial(), time: evt.time() });
+            self.input_motion(&pointer, under.clone(), MotionEvent { location: pointer_location, serial: SCOUNTER.next_serial(), time: evt.time() });
             pointer.frame(self);
 
             if let Some(tablet) = tablet {

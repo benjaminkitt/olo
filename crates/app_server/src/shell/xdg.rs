@@ -579,10 +579,7 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             let pointer = state.pointer.clone();
             let location = pointer.current_location();
             let under = state.surface_under(location);
-            // (Where it is: not brought there.)
-            state.repointing = true;
             pointer.motion(state, under, &MotionEvent { location, serial: smithay::utils::SERIAL_COUNTER.next_serial(), time: InputTime::now() });
-            state.repointing = false;
             pointer.frame(state);
         });
     }
