@@ -18188,9 +18188,11 @@ spaces when another filter changes. Four tests, each failing on main
   1a05915. [x] **BUG-44** (done 2026-12-01, bundle 2): a stopped screen isn't listed in Activity, under its agent or alone; it is in Agent Screens.
   1a059155. [x] **BUG-46: sharing a window from Chrome doesn't work** (Ben, 2026-12-01: "screen sharing from chrome is all broken. i tried to share a window and it wouldn't work. i could share a chrome tab but that's it. i need screen sharing to be rock solid"; "it gave me the option to share the window but it didn't share"). **Done 2026-12-01.** His desktop's log had the answer: `portal: can't share: PipeWire gave the stream no node`, ten seconds after each `sources selected … cursor=4`, five times. Chrome asks for the pointer apart from the picture (cursor mode 4, metadata); app_server follows the pointer on screens only and ends a window's cursor session as it is made; `olo_capture::Capture::follow_cursor` never read that end and waited for good for the cursor's size, so the stream's thread never reached PipeWire and Start failed after its ten seconds, every time, since the cursor as metadata went in (2026-11-06). Reproduced headless (`olo-portal stream-test window:1 5 --cursor metadata`). Fixed: the capture reads the end (an error, never a wait; a cursor session that ends later isn't asked again), and the portal has the pointer drawn into the picture where it can't go apart, so the window is shared with its pointer. Found on the way and fixed: a second reader of a share of something still had no picture (a session's frames after its first wait for a change: `Capture::anew` begins the capture again whenever the stream starts streaming anew); the portal's "the one chosen moments ago" answered a request for a screen with the window just shared (it is of the kind asked for now, and still there, or the picker asks). `olo-portal share-test` asks as Chrome does now (it asked for the pointer drawn in, which is why it never saw this), and **`tools/dev/share-check`** shares a window and a screen with each pointer mode, to two readers, and through xdg-desktop-portal with the picker: 26 cases, each with a deadline. **Not tried here:** Chrome itself and the dmabuf path (no Chrome and no GPU on this host): to confirm on the desktop once it has the release. **Left:** a window's pointer as metadata (app_server serving cursor sessions for windows), which nothing needs while it is drawn in.
   1a05919. [x] **BUG-49: an `olo agent run` that spans the service's replacement ends "unanswered"** (ShiftUp's lead, 2026-12-01: a reading started at 10:34 UTC, the service replaced at 10:41, the agent's answer written at 10:49; `run` returned exit 1, `ended_as: unanswered`, and their launcher reported a failed reading). **Done 2026-12-01 (bundle 5).** The run's own watch survived the replacement; but which turn a child is in (`Live::answers`: the cursor its turn answers) was kept only in the service's memory, so the new service told that turn's end as answering nothing, and `run` (and `send --wait`) read a rest that didn't answer its start as the prompt never taken up. The service that takes over restores it from the child's last event, which carries it. Test: `a_turn_that_spans_a_handover_still_answers_what_it_was_given`. **And again, the same day (ShiftUp's lead: a run across the 11:42 replacement still ended `unanswered`):** a child at work logs no event until it rests, so a run's child had no event to restore from. Each live child's turn is written with the registry now (`SubagentRegistry::turns`) and read back first; for the children of a service that wrote none, the cursor as it stood when the child was started (`SubagentEventLog::cursor_at`), which is what its `start` was answered with. **Left:** a prompt given moments before a replacement and not yet seen at work (`Live::expects`) is still forgotten: its turn's end answers nothing.
-  1a05918. [~] **BUG-48: Model changes in agent tabs.** Find a
-     reliable source for Claude Code's current model when its footer
-     omits it.
+  1a05918. [~] **BUG-48: Model changes in agent tabs.** Claude
+     Code 2.1.358 sent the new model ID to its optional `statusLine`
+     command before the next request. The last answer still named
+     the previous model. Rex needs a way to read the current model
+     without replacing a user’s status line.
   1a05917. [x] **BUG-47: a message's Return chooses from Codex's menu over a slow response** (ShiftUp's lead, 2026-12-01: builder 6 showed "Giving this request a little extra thought. If you'd rather not wait, retry with a faster model." with `› 1. Retry with a faster model`, `2. Dismiss and keep waiting`, `3. Learn more`; Olo said `working`, and `olo agent send ID --text … --paste --enter` would have chosen answer 1 and changed the agent's model). **Done 2026-12-01 (bundle 4).** The menu has none of a chooser's footers and asks no question, so it wasn't one to Olo. `olo_agent_screen::codex_wait_menu` knows it (numbered answers, the mark on one, one that keeps waiting): the child is `waiting_question`, its summary the menu's own words and what Return would choose, so `send` with text refuses as into any chooser (a bare `--key` with `--force` answers it), and it is in `status` and events. Tests: `codexs_wait_menu_is_a_chooser_not_work` (the screen reader; a reply's numbered list over the prompt is not one), `a_message_is_not_typed_into_codexs_wait_menu` (through the service: nothing reaches the terminal). Left open: whether Olo should dismiss it itself (answer 2) before a message; for now it says so and refuses.
   1a05916. [x] **BUG-45: a Codex approval box Olo doesn't recognise, and what an unrecognised box says** (ShiftUp's lead, 2026-12-01, at Ben's word: four reviewers stood on one for up to seven minutes before anyone was told). The box is Codex's for a command that must leave its sandbox ("Would you like to run the following command?", "Environment: local", "Reason: … May it open the requested live dashboard pane?", "$ python3 -I …", three answers). **(1) done 2026-12-01:** root cause in `olo-agent-screen`: the reason is prose ending in a question, and in a pane narrower than it the row it ends on doesn't begin "Reason:", so it was read as a second question in the box and the box as no approval (`parse_approval` and `approvable` both; reproduced at 120, 100 and 80 columns, right at 200). `reason_rows` marks a reason's wrapped rows; `status` then has the approval with its command and choices, `approve --once` works and `--approve-all-but` applies. **(2) to (4) done 2026-12-01, for any box Olo still can't read (`waiting_question`, `approval: null`):** its summary says what it asks ("a box Olo can't read: Would you like to run the following command?"; it was "dialog redrawing" for as long as it stood); `status`'s and an event's `tail` hold the whole box where a chooser stands at the bottom (from 14 rows over its first answer, 40 at most: the last 8 and 10 cut the command off); its event carries no `last_message` (the agent's words from before the box read as progress). `quiet_secs` is unchanged and said plainly in the skill: it is the time since the terminal last wrote, and a screen draws on under a box, so `state_age_secs` is how long a box has stood. Test: `a_box_is_told_whole_and_an_unread_one_says_what_it_asks` (through the service's `status`).
   1a0592. [x] **NAME-1** (done 2026-12-01, bundle 2; Ben: "rename the user visible name of \"Rex\" app everywhere to be \"Olo Rex Client\""): the app's name wherever a person reads it — window, menu, Deskbar, alerts, notifications, Preferences, Passwords, the palette, 34 catalog entries in 13 languages, README, website, manual — with the rule in HACKING ("Olo Rex Client (apps/rex…)"). Rex's own things keep their name; so do `olo-rex`, `olo.rex`, Downloads ▸ Rex and the marker in a host's shell files.
@@ -20153,8 +20155,6 @@ spaces when another filter changes. Four tests, each failing on main
     View ▸ Actions. Decide where to put Add Item…, Import from
     Passwords… and Dismiss Item. The first two are available in the
     Vault footer and the Armada menu. Dismiss Item is in Project.
-  - Standardize the space before the ellipsis in German menus.
-    “Bearbeiten…” and “Prüfen …” still appear together.
 - **An ARM64 Linux desktop in every release (Ben's decision ARM1,
   issue #126).** Ben, 2026-12-17 at 18:35 UTC, chose "Publish every
   release" over a private trial and over source builds only: every
@@ -20401,8 +20401,8 @@ spaces when another filter changes. Four tests, each failing on main
       work folders and desktop names. Keep the original opt-in paths
       and test each script's cleanup. The private path checks cover
       `armada-live`, `bench`, `resize-cost`, `rex-slow/scrolled_menu.py`
-      and `armada-vm-loopback-check`. The benchmark still shares
-      `/var/tmp/olo-bench/home` when `TSESSION_DIR` is unset.
+      and `armada-vm-loopback-check`. The benchmark now gives each
+      run its own home unless the caller sets `TSESSION_DIR`.
 - **Vault and face unlock installation decisions from December 11
   and 12.** Include the Vault service in the host update so the
   Vault tab doesn’t offer a second update. Decide how the face unlock installer
@@ -21779,13 +21779,16 @@ spaces when another filter changes. Four tests, each failing on main
     - [x] Codex’s command approval names no tool. Armada
       leaves the tool blank.
 - **ARMADA-HOST-5 follow-ups to `oa wait` and `oa inbox`, 2026-12-07.**
-  - [ ] Try `oa inbox TREE ME --id ID` on Haiku and Opus after a
-    message arrives beside a tool result. Check that the agent can
-    confirm who sent it and compare the whole text. An ID alone
-    could have come from a different message.
-  - [ ] Check how Claude Code reads the file for a long message in
-    auto mode. In manual mode the daemon allows Read for that file.
-    A shell command such as `cat` still needs separate permission.
+  - [ ] Check whether Haiku and Opus use `oa inbox TREE ME --id ID`
+    to verify the sender and the whole message after a tool result.
+    With the local mock, Claude Code 2.1.358 received both in full.
+    Its server could not check the shell command. A separate test
+    agent retrieved its own two messages and could not retrieve
+    another agent’s message.
+  - [ ] Check which tool Haiku and Opus choose to read a long
+    inbox file in auto mode. With each model selected, a scripted
+    Read returned all 40,140 characters. A scripted `cat` required
+    the server’s safety check, which the mock cannot provide.
     **`PLAN ARMADA-HOST-1 C2` read and answered ahead (11:10,
     `ANSWER-PLAN-ARMADA-HOST-1-C2.md`); GO when D is committed.** The
     plan, from the programs' own documentation (each claim a "prove"
@@ -32058,6 +32061,24 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Claude Code’s warning when auto mode cannot check actions.**~~
+  Armada waits for a person and keeps the warning out of the reply.
+  Neither the lead nor Auto Approve can answer it. Claude Code
+  2.1.358 on a private mock showed the warning with Haiku 5.5
+  and Opus 5.6 selected, including on a 46-column terminal.
+- ~~**German menu ellipses.**~~ Armada now shows “Bearbeiten …”
+  and “Prüfen …” with the same spacing. The fix covers 26 menu
+  labels and the folder warning that quotes “Bearbeiten …”.
+  The command names stay the same.
+- ~~**Fonts installed during a search.**~~ A late result from
+  the previous font list cannot hide a new glyph. The test
+  installs a font with Greek letters while another window is
+  searching for beta.
+- ~~**A selection across a wrapped line in Rex.**~~ The test
+  waits for the host to accept the final grid before filling
+  the row. The same drag now covers the same characters when
+  two resizes finish close together.
 
 - ~~**Installing Olo on a fresh Fedora Workstation.**~~ On Fedora
   44, the published installer closed before the license screen
