@@ -893,11 +893,22 @@ fn launch_viewer(id: &ScreenId, program: impl FnOnce() -> std::path::PathBuf + S
         ScreenLocation::Local => id.name.clone(),
         ScreenLocation::Host { host_id, .. } => format!("{host_id}:{}", id.name),
     };
-    let launch = move || match Command::new(program()).args(["watch", &target]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-        Ok(mut child) => {
-            let _ = child.wait();
+    let launch = move || {
+        let mut command = Command::new(program());
+        command.args(["watch", &target]);
+        // Use the same base as screens_sock::default_paths. Even a local
+        // selection opens a viewer with this client's remote hosts alongside.
+        // Older viewers reject the extra argument before forwarding the launch.
+        let base = olo_screen_pane::paths::rex_screens_socket();
+        if let olo_rex_manage::Profile::Otalk(id) = olo_rex_manage::Profile::for_endpoint(crate::alternate::profile(), &base) {
+            command.arg(format!("--otalk-rex={id:016x}"));
         }
-        Err(error) => failed(error),
+        match command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            Ok(mut child) => {
+                let _ = child.wait();
+            }
+            Err(error) => failed(error),
+        }
     };
     std::thread::Builder::new().name("rex-open-screen".into()).spawn(launch).map(drop)
 }

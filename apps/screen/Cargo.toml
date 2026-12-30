@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 olo-screen-pane.workspace = true
+olo-rex-manage.workspace = true
 olo-crash.workspace = true
 olo-sync.workspace = true
 olo-kit.workspace = true
@@ -30,5 +31,6 @@ olo-preview.workspace = true
 
 [dev-dependencies]
 olo-armada-core.workspace = true
+olo-rex-link.workspace = true
 olo-kit = { workspace = true, features = ["lint"] }
 tempfile = "3"

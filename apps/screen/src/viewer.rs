@@ -30,6 +30,7 @@ use olo_kit::{
     Styled as _, TextRun, View, WindowCx, WindowHandle, agent, canvas, control_canvas, div, icons, metrics as m, point, px, size, style, theme,
     widgets::{Button, DISABLED_OPACITY, Front, Panes, ScrollView, SidePane, open_alert, sidebar},
 };
+use olo_rex_manage::Profile;
 use olo_screen_pane::{
     HostCapabilities, HostProtocolCache, LocalScreenSource, OpenHostError, Padded, PaneCapabilities, PasswordsMode, RexSockClient, RexSockOpener, ScreenId, ScreenInfo, ScreenLocation, ScreenPane,
     ScreenPaneEvent, ScreenSource, ScreenState, StreamScreenSource, Tab, capture_stop_expectations, history, local,
@@ -1090,13 +1091,11 @@ fn run_rex_follow_loop(sock_path: PathBuf, wake_bg: Arc<OwnedFd>, stop_bg: Arc<A
     }
 }
 
-/// Watch Rex's configured socket (`paths::rex_screens_socket()` — NEVER an
-/// untrusted path from a disk file) with peer-UID authentication before the
+/// Watch the same socket used for actions, with peer-UID authentication before the
 /// first byte, mandatory initial snapshot deadline, endpoint-identity change
 /// detection, bounded worker-side coalescing, and 0 wakeups/s while Rex is down.
 /// Never creates or chmods Rex's socket directory (Final pass B.4 / #8).
-fn watch_rex(proxy: Proxy, mailbox: Arc<RexMailbox>) -> RexWatcher {
-    let sock_path = paths::rex_screens_socket();
+fn watch_rex(proxy: Proxy, mailbox: Arc<RexMailbox>, sock_path: PathBuf) -> RexWatcher {
     let stop = Arc::new(AtomicBool::new(false));
     let Some(wake_fd) = open_eventfd().map(Arc::new) else {
         // Ensure `rex_ready` still settles promptly if eventfd allocation fails (Agy-review R1 #8).
@@ -1420,17 +1419,12 @@ fn find_host_by_spec<'a>(hosts: &'a [RexHost], spec: &str) -> Result<&'a RexHost
     }
 }
 
-/// Open/focus `host_key` in Rex: report explicit service refusals directly via
-/// alert and only fall back to launching `olo-rex --focus-host <key>` (detached
-/// and reaped via `olo_xdg::open::spawn` — zero zombies) when Rex's socket is
-/// unavailable (Finding 36).
-fn open_host_in_rex(client: RexSockClient, host_key: String, host_label: String, proxy: Proxy) {
+/// Only the desktop viewer can start desktop Rex. An OTalk profile can
+/// have a different machine under the same host key.
+fn open_host_in_rex(profile: Profile, client: RexSockClient, host_key: String, host_label: String, proxy: Proxy) {
     std::thread::spawn(move || match client.open_host(&host_key) {
         Ok(()) => {}
-        Err(OpenHostError::Refused(msg)) => {
-            proxy.send(Msg::Alert(format!("Couldn’t show {host_label} in Olo Rex Client: {msg}")));
-        }
-        Err(OpenHostError::Unavailable(_)) => {
+        Err(OpenHostError::Unavailable(_)) if profile == Profile::Desktop => {
             if let Some(bin) = olo_xdg::find_program("olo-rex") {
                 let argv = [bin.into_os_string(), OsString::from("--focus-host"), OsString::from(&host_key)];
                 if let Err(e) = olo_xdg::open::spawn(&argv) {
@@ -1440,6 +1434,7 @@ fn open_host_in_rex(client: RexSockClient, host_key: String, host_label: String,
                 proxy.send(Msg::Alert(format!("Rex isn’t installed, so {host_label} couldn’t be opened.")));
             }
         }
+        Err(error) => proxy.send(Msg::Alert(format!("Couldn’t show {host_label} in Olo Rex Client: {error}"))),
     });
 }
 
@@ -1661,6 +1656,8 @@ fn update_replay_sidebar_activity(rows: &[Row], hosts: &[RexHost], display: &mut
 }
 
 pub struct Viewer {
+    profile: Profile,
+    client: RexSockClient,
     screens: Vec<Screen>,
     rows: Vec<Row>,
     /// Remote hosts published by Rex (in Rex's canonical `host_order`), always
@@ -1734,7 +1731,12 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    pub fn new(show: Option<String>, cx: &mut Cx<Viewer>) -> Viewer {
+    #[cfg(test)]
+    fn new(show: Option<String>, cx: &mut Cx<Viewer>) -> Viewer {
+        Self::for_profile(Profile::Desktop, show, cx)
+    }
+
+    pub fn for_profile(profile: Profile, show: Option<String>, cx: &mut Cx<Viewer>) -> Viewer {
         let restored_raw = olo_kit::restored_state();
         let is_restored = restored_raw.is_some();
         let saved: Saved = restored_raw.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -1742,7 +1744,8 @@ impl Viewer {
         let list_seq = Arc::new(AtomicU64::new(0));
         let list_watch = watch_list(proxy.clone(), list_seq.clone());
         let rex_mailbox = Arc::new(RexMailbox::new());
-        let rex_watch = watch_rex(proxy.clone(), rex_mailbox.clone());
+        let client = RexSockClient::with_socket(profile.endpoint(&paths::rex_screens_socket()));
+        let rex_watch = watch_rex(proxy.clone(), rex_mailbox.clone(), client.socket_path());
 
         // Finding 17: never read/parse the up-to-8 MiB Rex state file on the UI
         // thread; start empty and populate asynchronously from the peer-authenticated
@@ -1831,13 +1834,15 @@ impl Viewer {
             }
             ScreenPaneEvent::OpenHost(host_key) => {
                 let label = v.host_label_for(host_key);
-                open_host_in_rex(v.rex_client(), host_key.clone(), label, v.proxy.clone());
+                open_host_in_rex(v.profile, v.rex_client(), host_key.clone(), label, v.proxy.clone());
             }
             ScreenPaneEvent::Controlling(_, _) | ScreenPaneEvent::TabChanged(_) => {
                 cx.invalidate();
             }
         });
         let mut v = Viewer {
+            profile,
+            client,
             screens,
             rows: Vec::new(),
             rex_hosts: Vec::new(),
@@ -1886,10 +1891,8 @@ impl Viewer {
         !self.rex_hosts.is_empty()
     }
 
-    /// Always bind RPCs to the configured display socket (`paths::rex_screens_socket()`),
-    /// authenticated via `SO_PEERCRED` before writing (Findings 1 & 9).
     fn rex_client(&self) -> RexSockClient {
-        RexSockClient::new()
+        self.client.clone()
     }
 
     fn host_label_for(&self, host_key: &str) -> String {
@@ -2748,7 +2751,11 @@ impl Viewer {
     fn told(&mut self, message: Box<dyn std::any::Any + Send>, cx: &mut Cx<Self>) {
         // Another start: `olo-screen [watch [HOST:]NAME]`.
         if let Some(launch) = message.downcast_ref::<olo_kit::instance::Launch>() {
-            self.show(launch.args.get(1).cloned(), cx);
+            if let Ok((profile, target)) = crate::viewer_request(&launch.args)
+                && self.profile == profile
+            {
+                self.show(target.map(str::to_owned), cx);
+            }
             return;
         }
         let Ok(msg) = message.downcast::<Msg>() else { return };
@@ -3010,7 +3017,7 @@ impl Viewer {
         }
         if let Some(host_key) = command.strip_prefix("open-host:") {
             let label = self.host_label_for(host_key);
-            open_host_in_rex(self.rex_client(), host_key.to_owned(), label, self.proxy.clone());
+            open_host_in_rex(self.profile, self.rex_client(), host_key.to_owned(), label, self.proxy.clone());
             return;
         }
         match command {
@@ -4545,6 +4552,116 @@ mod tests {
         let window = window.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap();
         olo_kit::lint::until_drawn(&window, "the first list", |v, _| v.local_ready);
         (window, ended)
+    }
+
+    #[test]
+    fn identical_screens_in_two_rex_profiles_keep_their_viewers_and_actions_separate() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        use std::os::unix::{fs::PermissionsExt as _, net::UnixListener};
+
+        fn request(listener: &UnixListener, expected: RexSockRequest) -> UnixStream {
+            let mut fd = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: fd describes this listener for the duration of poll.
+            assert_eq!(unsafe { libc::poll(&mut fd, 1, 5000) }, 1, "waiting for {expected:?}");
+            let (peer, _) = listener.accept().unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            peer.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut line = String::new();
+            BufReader::new(&peer).read_line(&mut line).unwrap();
+            assert_eq!(serde_json::from_str::<RexSockRequest>(&line).unwrap(), expected);
+            peer
+        }
+
+        // A stopped screen opens History. Send a complete empty snapshot
+        // and keep the stream alive until the viewer changes screens.
+        fn history(listener: &UnixListener, name: &str) -> UnixStream {
+            use olo_rex_link::screen_wire::{HistoryMsg, write_history_msg};
+            let mut peer = request(listener, RexSockRequest::History { host: "work".into(), name: name.into() });
+            rex_sock::write_response(&mut peer, &rex_sock::RexSockResponse::Ready { width: None, height: None, scale: None }).unwrap();
+            write_history_msg(&mut peer, &HistoryMsg::Actions { reset: true, lines: Vec::new() }).unwrap();
+            write_history_msg(&mut peer, &HistoryMsg::Index { reset: true, last_size: None, frames: Vec::new() }).unwrap();
+            write_history_msg(&mut peer, &HistoryMsg::SnapshotDone { actions_gen: 1, index_gen: 1 }).unwrap();
+            peer
+        }
+
+        let own = crate::test_dir::with_limit("screen-watch-", 107 - "/olo-menus-4294967295.sock".len());
+        if !in_own_program("viewer::tests::identical_screens_in_two_rex_profiles_keep_their_viewers_and_actions_separate", own.path()) {
+            return;
+        }
+        let base = paths::rex_screens_socket();
+        let scoped = Profile::for_endpoint(Some(Path::new("/fixture/otalk")), &base);
+        let Profile::Otalk(id) = scoped else { unreachable!() };
+        let remote = format!("--otalk-rex={id:016x}");
+        let requests = [vec!["watch".to_owned(), "work:qa".into()], vec!["watch".to_owned(), "work:qa".into(), remote.clone()]];
+        let listeners = [Profile::Desktop, scoped].map(|profile| {
+            let path = profile.endpoint(&base);
+            let socket = UnixListener::bind(&path).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            socket.set_nonblocking(true).unwrap();
+            socket
+        });
+        assert_eq!(crate::viewer_id(Profile::Desktop), "olo.screen");
+        assert_ne!(crate::viewer_id(scoped), crate::viewer_id(Profile::Desktop));
+        let (opened, ready) = mpsc::channel();
+        let ended = olo_kit::lint::program_that_ends(move |app| {
+            let windows = requests.map(|args| {
+                let (profile, target) = crate::viewer_request(&args).unwrap();
+                let show = target.map(str::to_owned);
+                olo_kit::open_window(olo_kit::WindowOptions::new("Screens", 800.0, 600.0), move |cx| Viewer::for_profile(profile, show, cx))
+            });
+            opened.send(windows.clone()).unwrap();
+            olo_kit::message_handler(app, move |message, _| {
+                if matches!(message.downcast_ref::<Msg>(), Some(Msg::RexUpdated)) {
+                    for window in &windows {
+                        window.messenger().send(Box::new(Msg::RexUpdated));
+                    }
+                }
+            });
+        });
+        let windows = ready.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap();
+        let mut feeds = Vec::new();
+        for (i, listener) in listeners.iter().enumerate() {
+            let mut peer = request(listener, RexSockRequest::Follow);
+            let mut host = sample_host("work", "Work", RexHostConn::Connected, true);
+            for name in ["qa", "second"] {
+                host.screens.push(serde_json::from_value(serde_json::json!({"name": name, "state": "stopped", "actions": 0, "title": format!("screen {i}")})).unwrap());
+            }
+            // Even the scoped snapshot names the desktop socket. Only the
+            // configured endpoint may receive a later action.
+            let state = RexScreensState { version: rex_sock::STATE_VERSION, rev: 1, pid: 1, socket: base.display().to_string(), hosts: vec![host] };
+            writeln!(peer, "{}", serde_json::to_string(&RexFollowLine::Snapshot { state }).unwrap()).unwrap();
+            feeds.push(peer);
+        }
+        for (i, window) in windows.iter().enumerate() {
+            olo_kit::lint::until_drawn(window, "the requested screen", |v, _| v.selected_screen().is_some_and(|id| id.name == "qa"));
+            let mut probe = request(&listeners[i], RexSockRequest::Protocol { host: "work".into() });
+            let response =
+                rex_sock::RexSockResponse::Protocol { proto: 1, commands: vec!["follow".into(), "history-stream".into()], capabilities: vec!["history-snapshot-done".into()], stop_pid: false };
+            rex_sock::write_response(&mut probe, &response).unwrap();
+            feeds.push(history(&listeners[i], "qa"));
+            let token = remote.clone();
+            window.update(move |v, cx| {
+                let chosen = |v: &Viewer| v.selected_screen().unwrap().name.clone();
+                assert_eq!(v.find_remote("work", "qa").unwrap().1.title, Some(format!("screen {i}")));
+                for destination in [1 - i, i] {
+                    let mut args = vec!["watch".to_owned(), "work:second".into()];
+                    if destination == 1 {
+                        args.push(token.clone());
+                    }
+                    v.told(Box::new(olo_kit::instance::Launch::new(args, None)), cx);
+                    assert_eq!(chosen(v), if destination == i { "second" } else { "qa" });
+                }
+            });
+            feeds.push(history(&listeners[i], "second"));
+        }
+        windows[1].update(|v, cx| v.run("open-host:work", cx));
+        let mut action = request(&listeners[1], RexSockRequest::OpenHost { host: "work".into() });
+        rex_sock::write_response(&mut action, &rex_sock::RexSockResponse::Ok).unwrap();
+        assert_eq!(listeners[0].accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        for window in windows {
+            window.close();
+        }
+        ended.recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the viewers did not close");
     }
 
     #[test]

@@ -10532,6 +10532,8 @@ dependencies = [
  "olo-kit",
  "olo-preview",
  "olo-protocol",
+ "olo-rex-link",
+ "olo-rex-manage",
  "olo-screen-fill-wire",
  "olo-screen-pane",
  "olo-sync",

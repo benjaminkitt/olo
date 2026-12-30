@@ -23,6 +23,7 @@ use std::{path::PathBuf, time::Duration};
 
 use olo_kit::{commands, instance};
 use olo_protocol::{Frame, ImageFormat, Reply, Request, SyntheticEvent, WindowInfo};
+use olo_rex_manage::Profile;
 use serde::Serialize;
 use serde_json::json;
 
@@ -1390,18 +1391,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             Ok(())
         }
         "watch" => {
-            if rest.len() > 1 {
-                return Some(Err("watch takes at most one [HOST:]NAME target".into()));
-            }
-            if let Some(target) = rest.first() {
-                if target.starts_with('-') {
-                    return Some(Err(format!("unknown watch option {target:?} (expected [HOST:]NAME)")));
-                }
-                if let Err(e) = validate_watch_target(target) {
-                    return Some(Err(e));
-                }
-            }
-            return None;
+            return viewer_request(args).err().map(Err);
         }
         "start" => (|| {
             let given = rest.first().filter(|a| !a.starts_with("--")).cloned();
@@ -3461,6 +3451,40 @@ fn local_list_json() -> Result<Vec<serde_json::Value>, String> {
         .collect())
 }
 
+/// Both the first launch and each forwarded launch carry the same opaque
+/// profile ID. A viewer never gets a socket path from the sender or its state.
+fn viewer_request(args: &[String]) -> Result<(Profile, Option<&str>), String> {
+    let Some((command, rest)) = args.split_first() else { return Ok((Profile::Desktop, None)) };
+    if command != "watch" {
+        return Err("expected watch".into());
+    }
+    let (target, profile) = match rest {
+        [] => return Ok((Profile::Desktop, None)),
+        [target] => (target, Profile::Desktop),
+        [target, flag] if flag.starts_with("--otalk-rex=") => {
+            let value = &flag["--otalk-rex=".len()..];
+            let id = u64::from_str_radix(value, 16).map_err(|_| "Invalid OTalk Rex profile.")?;
+            if value != format!("{id:016x}") {
+                return Err("Invalid OTalk Rex profile.".into());
+            }
+            (target, Profile::Otalk(id))
+        }
+        _ => return Err("watch takes at most one [HOST:]NAME target".into()),
+    };
+    if target.starts_with('-') {
+        return Err(format!("unknown watch option {target:?} (expected [HOST:]NAME)"));
+    }
+    validate_watch_target(target)?;
+    Ok((profile, Some(target)))
+}
+
+fn viewer_id(profile: Profile) -> String {
+    match profile {
+        Profile::Desktop => APP_ID.to_owned(),
+        Profile::Otalk(id) => format!("{APP_ID}.rex.{id:016x}"),
+    }
+}
+
 /// Validate a `watch` target (`NAME` or `HOST:NAME`, splitting on the LAST colon
 /// so host labels containing colons like `lab:west:qa` work cleanly — Finding 32).
 fn validate_watch_target(target: &str) -> Result<(), String> {
@@ -3669,17 +3693,24 @@ fn main() {
             Err(e) => fail(e),
         });
     }
-    let show = args.get(1).cloned();
-    if instance::forward(APP_ID, &args) {
+    // The kit preserves the original arguments on re-exec, including the
+    // profile. The saved selection belongs to that viewer alone.
+    let (profile, target) = viewer_request(&args).unwrap_or_else(|e| std::process::exit(fail(e)));
+    let show = target.map(str::to_owned);
+    let instance_id = viewer_id(profile);
+    if instance::forward(&instance_id, &args) {
         return;
     }
+    // Each profile takes its own launches, but all viewers use the
+    // Agent Screens keyboard shortcuts and Deskbar identity.
     olo_kit::run(APP_ID, move |app| {
-        instance::listen(APP_ID, olo_kit::proxy());
+        instance::listen(&instance_id, olo_kit::proxy());
         // (Re-executed by an upgrade, the same pid: what it said it
         // controlled before isn't so now.)
         screens::clear_controlled_by_me();
         // Leave room for the frame and tab in both kinds of third.
-        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 640.0).min_size(350.0, 224.0).keep_size("main"), move |cx| viewer::Viewer::new(show, cx));
+        let window =
+            olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 640.0).min_size(350.0, 224.0).keep_size("main"), move |cx| viewer::Viewer::for_profile(profile, show, cx));
         // What the workers and other starts say goes to the window.
         olo_kit::message_handler(app, move |message, _| {
             window.messenger().send(message);
@@ -4348,6 +4379,9 @@ mod tests {
         assert!(cli(&args(&["watch", "a", "b"])).expect("extra operand fails").is_err());
         assert!(cli(&args(&["watch", ":qa"])).expect("missing host fails").is_err());
         assert!(cli(&args(&["watch", "dev-box:../bad"])).expect("invalid screen fails").is_err());
+        for bad in ["", "1", "+0123456789abcde", "0123456789ABCDE0", "../../other.sock"] {
+            assert!(cli(&args(&["watch", "work:qa", &format!("--otalk-rex={bad}")])).expect("invalid profile must not open a viewer").is_err());
+        }
     }
 
     #[test]

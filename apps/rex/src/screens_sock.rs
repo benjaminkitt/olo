@@ -2780,6 +2780,7 @@ struct OwnedServiceFiles {
     sock_inode: (u64, u64),
     state_dir_fd: OwnedFd,
     state_name: String,
+    written_rev: u64,
     _lock_fd: OwnedFd,
 }
 
@@ -3459,8 +3460,16 @@ impl ScreensService {
             return Ok(());
         }
         let snap = self.snapshot();
-        let owned = self.owned_files.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(files) = owned.as_ref() { write_state_atomic_at(&files.state_dir_fd, &files.state_name, &snap) } else { Ok(()) }
+        let mut owned = self.owned_files.lock().unwrap_or_else(|e| e.into_inner());
+        // A queued wake can refer to a change already included in the last
+        // snapshot. LastUsed advances the event sequence alone.
+        if let Some(files) = owned.as_mut()
+            && files.written_rev != snap.rev
+        {
+            write_state_atomic_at(&files.state_dir_fd, &files.state_name, &snap)?;
+            files.written_rev = snap.rev;
+        }
+        Ok(())
     }
 
     /// Add a newly configured SSH remote host to canonical `host_order`.
@@ -4498,7 +4507,7 @@ impl ScreensService {
             return Err(e);
         }
 
-        let files = OwnedServiceFiles { sock_dir_fd, sock_name, sock_inode, state_dir_fd, state_name, _lock_fd: lock_fd };
+        let files = OwnedServiceFiles { sock_dir_fd, sock_name, sock_inode, state_dir_fd, state_name, written_rev: init_snap.rev, _lock_fd: lock_fd };
         {
             // Serialize file ownership installation against `shutdown()` (Agy Finding 1):
             // if shutdown raced ahead while we were binding/writing, tear down our
@@ -6867,17 +6876,16 @@ mod tests {
                 && a.screens.len() == 1
                 && b.state == RexHostConn::Connected
                 && b.installed.is_some()
+                && b.can_control == Some(true)
                 && g.state == RexHostConn::Connected
-                && g.installed.is_none())
+                && g.installed.is_none()
+                && !g.capabilities.is_empty())
             .then_some(())
         })
         .await;
 
-        // (The file as it is once every change so far has been written: its
-        // revision the service's own. Read at alpha's being there alone, a
-        // write for beta's or gamma's change could land after, and the
-        // revision "before LastUsed" was one behind: 2 failures in 35 runs,
-        // BUG-19.)
+        // All three helpers have answered their protocol probes. Wait for
+        // that structural revision on disk before sending activity alone.
         let disk1 = wait_state_file_until(&state_path, |st| {
             let a = st.hosts.iter().find(|h| h.key == "alpha")?;
             (st.rev == svc.snapshot().rev && a.state == RexHostConn::Connected && a.can_control == Some(true) && a.screens.len() == 1).then(|| st.clone())
@@ -6890,7 +6898,8 @@ mod tests {
         // 2. LastUsed debounce: broadcasts ScreenLastUsed and invokes on_last_used,
         //    updates actions count, and does NOT rewrite state-<display>.json!
         let rev_before_lu = disk1.rev;
-        let ino_before_lu = std::fs::metadata(&state_path).unwrap().ino();
+        let baseline = std::fs::File::open(&state_path).unwrap();
+        let ino_before_lu = baseline.metadata().unwrap().ino();
         send_follow_event(&mut alpha_h, &FollowEvent::LastUsed { name: "qa".into(), last_used: 9_999, actions: Some(4) }).await;
         let (lu_ts, lu_name, lu_actions) = wait_follow_until(&mut freader, |line| match line {
             RexFollowLine::ScreenLastUsed { host, name, last_used, actions } if host == "alpha" => Some((*last_used, name.clone(), *actions)),
@@ -6905,8 +6914,13 @@ mod tests {
                 .await;
         assert_eq!(svc.snapshot().hosts[0].screens[0].actions, Some(5));
         assert_eq!(last_used_seen.lock().unwrap_or_else(|e| e.into_inner()).last().and_then(|u| u.actions), Some(5));
+        // Reproduce an earlier host notification reaching the writer after
+        // the latest revision and both activity updates have arrived.
+        svc.flush_state_file_sync().unwrap();
         assert_eq!(std::fs::metadata(&state_path).unwrap().ino(), ino_before_lu, "LastUsed alone must not rewrite state file");
-        assert_eq!(rex_sock::read_state_file(&state_path).unwrap().rev, rev_before_lu);
+        let unchanged = rex_sock::read_state_file(&state_path).unwrap();
+        assert_eq!(unchanged.rev, rev_before_lu);
+        assert_eq!(unchanged.hosts[0].screens[0].actions, Some(3));
 
         // 3. Gamma installs Olo mid-connection -> Status flips installed, clears & re-probes protocol.
         send_follow_event(&mut gamma_h, &FollowEvent::Status { status: sample_status(Some("2026.11.27"), true, None) }).await;
@@ -6915,6 +6929,14 @@ mod tests {
             _ => None,
         })
         .await;
+
+        let disk2 = wait_state_file_until(&state_path, |st| {
+            let gamma = st.hosts.iter().find(|h| h.key == "gamma")?;
+            (gamma.installed.as_deref() == Some("2026.11.27") && gamma.can_control == Some(true)).then(|| st.clone())
+        })
+        .await;
+        assert!(disk2.rev > rev_before_lu);
+        assert_eq!(disk2.hosts[0].screens[0].actions, Some(5));
 
         // 4. Alpha disconnects -> keeps last-known screens + sets disconnected_at.
         svc.host_state_changed("alpha", id_a, Some(ca1), 0, RexHostConn::Disconnected, None, Some(555_000));

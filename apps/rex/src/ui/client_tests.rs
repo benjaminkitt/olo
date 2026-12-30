@@ -901,9 +901,9 @@ fn clicking_the_key_hint_opens_all_continuations_without_sending_a_key() {
 fn a_missing_ready_target_cannot_run_on_the_previous_account() {
     let Some(desk) = Desk::open("a_missing_ready_target_cannot_run_on_the_previous_account") else { return };
     crate::account::tests::busy_alpha(&desk.hub);
-    // Neither command can open Preferences. The named host is already
-    // gone, and the account left on screen has no worker.
-    for (key, action) in [("beta", "host.ready:beta:repos"), ("alpha", "host.ready:alpha:all")] {
+    // A missing host whose key starts with the command prefix must
+    // not resolve to the shorter key of an existing host.
+    for (key, action) in [("host.ready:alpha", "host.ready:host.ready:alpha:repos"), ("beta", "host.ready:beta:repos"), ("alpha", "host.ready:alpha:all")] {
         desk.hub.state.lock().unwrap().hosts.remove(key);
         let warned = drawn(&desk.window, move |cx| {
             cx.update_main_view(|v: &mut RexWindow, cx| {

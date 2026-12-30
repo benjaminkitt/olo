@@ -4078,7 +4078,7 @@ impl RexWindow {
             // skill|all`, `host.ready.stop`. In the Account window,
             // where it shows.)
             "host.account" => open_account(&hub, &self.active_host),
-            c if c.starts_with("host.account:") => open_account(&hub, c.trim_start_matches("host.account:")),
+            c if c.starts_with("host.account:") => open_account(&hub, &c["host.account:".len()..]),
             // (Agent settings batch conflict review & per-item agent API:
             // `host.carry:KEY` opens & inspects differences, exposing them as JSON
             // on the window's `carry-diff` node; `host.carry.choose:KEY:{JSON}` sets
@@ -4137,8 +4137,8 @@ impl RexWindow {
                 }
             }
             c if c.starts_with("host.ready:") => {
-                let mut parts = c.trim_start_matches("host.ready:").rsplitn(2, ':');
-                if let (Some(what), Some(key)) = (parts.next(), parts.next()) {
+                // A saved host key can itself begin with the command prefix.
+                if let Some((key, what)) = c["host.ready:".len()..].rsplit_once(':') {
                     let changed = || WinMsg::Said(olo_kit::words::tr("The host or its connection changed. Choose the host again.").into());
                     if !crate::asks::open_account(&hub, key) {
                         self.message(changed(), cx);
@@ -11704,7 +11704,6 @@ fn render_activity_screen_row_with_menu(
     let tip_text = tip_parts.join(" — ");
     olo_kit::tip::retext(cx, tip_key.clone(), tip_text.clone());
 
-    let id_click = item.id.clone();
     let id_dbl = item.id.clone();
     let item_menu = item.clone();
     let menu_row_key = format!("scr:{}", item.id.key());
@@ -11740,11 +11739,7 @@ fn render_activity_screen_row_with_menu(
         clickable: true,
         ..Default::default()
     };
-    let open_cb = cx.msg(if keyboard.is_some() {
-        WinMsg::open_activity_screen(&item, false)
-    } else {
-        WinMsg::OpenScreen { id: id_click, tab: None, take_control: false, expected: ScreenOpenExpectation::default() }
-    });
+    let open_cb = cx.msg(WinMsg::open_activity_screen(&item, false));
     let on_click = Rc::new(move |click: &ClickInfo, cx: &mut WindowCx| {
         if click.count >= 2 {
             crate::activity_screens::open_in_agent_screens(&id_dbl, win_id);
@@ -12695,6 +12690,63 @@ mod activity_tests {
         }
         click_breadcrumb(&desk.window, "Studio West");
         until_drawn(&desk.window, "the host behind the screen", |v: &mut RexWindow, _| v.active_screen.is_none() && v.active_host == "local");
+    }
+
+    #[test]
+    fn a_docked_activity_click_keeps_the_screen_that_was_drawn() {
+        use olo_kit::lint::drawn;
+        use olo_screen_pane::rex_sock::RexHostConn;
+        let Some(desk) = client_tests::Desk::open_otalk("ui::activity_tests::a_docked_activity_click_keeps_the_screen_that_was_drawn") else { return };
+        assert!(crate::server::demo_mode());
+        {
+            let mut state = desk.hub.state.lock().unwrap();
+            let mut host = crate::hub::HostRuntime::test_connected("studio", HashMap::new());
+            host.screens_conn_id = 1;
+            state.settings.sidebar_mode = SidebarMode::Activity;
+            state.host_order.push("studio".into());
+            state.host_screens.insert(
+                "studio".into(),
+                crate::screens_sock::LiveHostScreens {
+                    host_instance_id: host.host_instance_id,
+                    conn_id: 1,
+                    rev: 1,
+                    conn_state: RexHostConn::Connected,
+                    has_follow_snapshot: true,
+                    screens: vec![serde_json::from_value(json!({"name":"qa", "state":"running", "pid":701, "started":42, "width":128, "height":64})).unwrap()],
+                    ..Default::default()
+                },
+            );
+            state.hosts.insert("studio".into(), host);
+            state.screens_rev += 1;
+        }
+        let click = |replace: bool| {
+            drawn(&desk.window, |cx| {
+                cx.update_main_view(|v: &mut RexWindow, cx| {
+                    v.side_pane.set_collapsed(false);
+                    v.message(WinMsg::Redraw, cx);
+                })
+                .unwrap()
+            });
+            let hub = desk.hub.clone();
+            let (at, press) = drawn(&desk.window, move |cx| {
+                let at = cx.agent_nodes().into_iter().find(|n| n.role == "ListItem" && n.name.as_ref().map(|name| name.as_str()) == Some("qa")).expect("the docked screen").bounds.center();
+                if replace {
+                    // The hub has seen a new process. The row under the pointer
+                    // still shows the old one with the same name and start time.
+                    let mut state = hub.state.lock().unwrap();
+                    let live = state.host_screens.get_mut("studio").unwrap();
+                    live.screens[0].pid = Some(702);
+                    live.rev += 1;
+                    state.screens_rev += 1;
+                }
+                (at, cx.headless_button(at, MouseButton::Left, true))
+            });
+            press.recv_timeout(Duration::from_secs(3)).unwrap();
+            drawn(&desk.window, move |cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(Duration::from_secs(3)).unwrap();
+            drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.active_screen.as_ref().map(|s| s.bound_pid)).unwrap())
+        };
+        assert_eq!(click(true), None, "the old click opened a replacement screen");
+        assert_eq!(click(false), Some(Some(702)), "the repainted row should open the new screen");
     }
 
     #[test]
