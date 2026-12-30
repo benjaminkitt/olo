@@ -2338,8 +2338,8 @@ Ask about the weather…
 Ask about your calendars
 询问日历
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-在这里询问日历。助手可查看已显示日历中过去一个月到未来四个月的日程，也可以起草日程，由您保存后才会添加。
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+在这里询问有关日历的问题。助手会收到当前显示的日历中过去一个月和未来四个月的日程。它可以建议新日程和更改。只有按下建议卡片上的按钮，才会保存相应的内容。
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 让代理做一份站会、燃尽图或其他它能保持更新的内容，它就会置顶在这里（oa pin set）。您在置顶上按下的内容会告诉制作它的代理。
@@ -5236,6 +5236,9 @@ Cover
 Crate
 Crate
 
+Create
+创建
+
 Create Link
 新建链接
 
@@ -6877,6 +6880,27 @@ Environment variables to remove · {}
 Erase All Backups…
 抹掉所有备份…
 
+Validate Fully
+完整验证
+
+Delete Backups
+删除备份
+
+Erase All Backups
+抹掉所有备份
+
+Erase All
+全部抹掉
+
+(up to {})
+（最多 {}）
+
+A fresh backup starts right after, copying everything again.
+随后会立即开始新的备份，重新复制所有内容。
+
+The next backup (when you click {}) copies everything again.
+点按“{}”后，下次备份会重新复制所有内容。
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 抹掉 {} 中的所有备份吗？所有文件的所有版本（包括其他电脑的备份）都将删除，占用的空间会释放。{} 此操作无法撤销。
 
@@ -7503,6 +7527,18 @@ Find your phone
 
 Find:
 查找：
+
+Case-sensitive
+区分大小写
+
+Whole words only
+仅匹配整个单词
+
+Wrap-around search
+循环搜索
+
+Search backward
+反向搜索
 
 Finding the server…
 正在查找服务器…
@@ -10057,6 +10093,33 @@ Show Pins
 Show in Activity
 在活动中显示
 
+{} · transcript
+{} · 会话记录
+
+Filter Activity
+筛选活动
+
+Group Activity
+活动分组
+
+Dismiss Error
+关闭错误提示
+
+Minimize Floating Terminal
+最小化浮动终端
+
+Close Floating Terminal
+关闭浮动终端
+
+No command waiting for approval.
+没有等待批准的命令。
+
+Couldn’t open {}
+无法打开 {}
+
+Close:
+关闭：
+
 Show in {}
 在 {} 中显示
 
@@ -10725,6 +10788,15 @@ Keep It Going enabled.
 
 Keep It Going in “{}”
 在“{}”中继续工作
+
+the coding agent
+编程智能体
+
+Terminal sends this message to {} in “{}” after a pause.
+“{1}”中的操作暂停一段时间后，Terminal 会将这条消息发送给{0}。
+
+Leave this blank to use “{}” from {}.
+留空则使用{1}中设置的“{0}”。
 
 Keep It Going says
 继续工作提示语
@@ -13128,6 +13200,9 @@ Olo 可以将 Worktrunk 的文件夹设置为{}中的文件夹（{}）。其他 
 
 Use Terminal's Place
 使用终端的文件夹
+
+New Worktree
+新建工作树
 
 New Worktree…
 新建工作树…
@@ -17344,6 +17419,9 @@ Rename Tab
 Rename Tab…
 重命名标签页…
 
+Rename Worktree
+重命名工作树
+
 Rename Worktree…
 重命名工作树…
 
@@ -19009,6 +19087,84 @@ Show
 Show Agent
 显示智能体
 
+Show Transcript
+显示会话记录
+
+Show Terminal
+显示终端
+
+Show Screen
+显示屏幕
+
+Open in Agent Screens
+在“智能体屏幕”中打开
+
+Show Controlling Agent
+显示控制屏幕的智能体
+
+All states
+所有状态
+
+All types
+所有类型
+
+Standalone
+独立运行
+
+Cancel Invitation
+取消邀请
+
+Filter agents & screens…
+筛选智能体和屏幕…
+
+Group by Session
+按会话分组
+
+Group by Priority
+按优先级分组
+
+Show in Sidebar
+在侧边栏中显示
+
+{} of {} shown
+共 {1} 项，显示 {0} 项
+
+No agents or screens match “{}”.
+没有与“{}”匹配的智能体或屏幕。
+
+No matching agents or screens.
+没有匹配的智能体或屏幕。
+
+No screens running
+没有运行中的屏幕
+
+Screens appear here when an agent opens one.
+智能体打开的屏幕会显示在这里。
+
+Loading transcript…
+正在加载会话记录…
+
+Transcript unavailable
+会话记录不可用
+
+Waiting for the agent’s first turn…
+正在等待智能体首次回复…
+
+Showing the latest 1 MB of a long transcript.
+会话记录较长，仅显示最后 1 MB。
+
+Thinking
+思考中
+
+Jump to Live
+跳到最新
+
+Jump to End
+跳到末尾
+
+Paused · {n} new
+other: 已暂停 · {n} 条新内容
+
 Show Agent Tree
 显示智能体树
 
@@ -19068,6 +19224,18 @@ Show Folder
 
 Show Hidden Files
 显示隐藏文件
+
+Show Navigator
+显示导航栏
+
+Show Host in Olo Rex Client
+在 Olo Rex Client 中显示主机
+
+Open Rex
+打开 Rex
+
+A path: /…, ~/…, rex://host/… or a name here
+输入路径（/…、~/…、rex://host/…）或此处的名称
 
 Show Idle Panes in Activity
 在活动中显示空闲窗格
@@ -20010,6 +20178,45 @@ Stop Screen…
 
 Stop Sharing
 停止共享
+
+Stop Subagents…
+停止子代理…
+
+Stop {}…
+停止{}…
+
+Stop {}?
+停止{}吗？
+
+{n} subagents
+other: {n} 个子代理
+
+{n} commands
+other: {n} 条命令
+
+{}, and {}
+{}和{}
+
+This interrupts {}. Its tab will close.
+Rex 将中断{}并关闭对应的标签页。
+
+This interrupts {}.
+Rex 将中断{}。
+
+Their tabs will close.
+对应的标签页将关闭。
+
+Stop Command
+停止命令
+
+Stop Commands
+停止命令
+
+Stop Subagents
+停止子代理
+
+Stop Subagents and Commands
+停止子代理和命令
 
 Stop Subagent
 停止子代理
@@ -26769,6 +26976,15 @@ op 已删除“{}”。
 
 op moved “{}” to the Archive.
 op 已将“{}”移至归档。
+
+With no account chosen, Passwords keeps its items only on this computer.
+如果不选择账号，Passwords 只会将项目保存在这台电脑上。
+
+op’s Restore of “{}”
+op 对“{}”的恢复操作
+
+op restored “{}” from the Archive.
+op 已从归档中恢复“{}”。
 
 op moved “{}” to {}.
 op 已将“{}”移至{}。
@@ -35215,6 +35431,99 @@ DSA（1024 位）
 SSH Key Rotation
 轮换 SSH 密钥
 
+Optional passphrase
+密码短语（可选）
+
+Filename
+文件名
+
+Generating…
+正在生成…
+
+Generate Ed25519 Key
+生成 Ed25519 密钥
+
+Copied Public Key
+已复制公钥
+
+Copy Public Key
+复制公钥
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+WireGuard 抗量子预共享密钥
+
+No WireGuard tunnels missing PresharedKey were detected.
+未检测到缺少 PresharedKey 的 WireGuard 隧道。
+
+Generate 256-Bit Pre-Shared Key
+生成 256 位预共享密钥
+
+Copied (Clears in 45 s)
+已复制（45 秒后清除）
+
+Copy Secret PSK
+复制秘密 PSK
+
+Disk Encryption (LUKS → AES-256-XTS)
+磁盘加密（LUKS → AES-256-XTS）
+
+Open DiskBackup
+打开 DiskBackup
+
+New SSH key filename
+新 SSH 密钥的文件名
+
+SSH key comment
+SSH 密钥备注
+
+Passphrase (optional)
+密码短语（可选）
+
+No manual key or tunnel migrations are required.
+无需手动迁移密钥或隧道。
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+在 ~/.ssh 中未找到弱 DSA 密钥或不足 3072 位的 RSA 密钥。
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+将此公钥添加到 GitHub 和远程服务器。确认可以登录后，再停用原来的弱密钥。
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+请在本机和远程 WireGuard 对等节点的 [Peer] 部分原样粘贴这一行。
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+未在 ~/.ssh 中找到弱 RSA/DSA SSH 密钥，也未找到没有预共享密钥的 WireGuard 隧道或 128 位 LUKS 卷。如有需要，仍可在下方生成新的 Ed25519 SSH 密钥或 256 位 WireGuard 预共享密钥。
+
+{n} weak local SSH keys
+other: {n} 个本地弱 SSH 密钥
+
+{n} WireGuard tunnels without a pre-shared key
+other: {n} 条没有预共享密钥的 WireGuard 隧道
+
+{n} 128-bit LUKS volumes
+other: {n} 个 128 位 LUKS 卷
+
+~/.ssh/config classical-only KexAlgorithms override
+~/.ssh/config 中的 KexAlgorithms 仅允许传统算法
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• ~/.ssh/config 中设置了 `{}`。请移除此行或在开头添加 `{}`。
+
+Saved to {} ({})
+已保存到 {}（{}）
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+将加密磁盘从 128 位升级为 256 位 AES-XTS（512 位 XTS 密钥 + Argon2id）前，请验证备份并谨慎操作。
+
+Back up with Olo DiskBackup first.
+先用 Olo DiskBackup 备份。
+
+Boot from a Fedora live USB and run:
+从 Fedora Live USB 启动并运行以下命令。
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+other: {n} 个对等节点没有 256 位 PresharedKey。请在两端的 [Peer] 部分添加相同的 PresharedKey 行。
+
 Recommended OS-Level Upgrades
 建议的系统升级
 
@@ -42630,6 +42939,21 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 {} 处没有任何内容。
+
+There’s nothing at {} on {}.
+主机 {1} 上没有路径 {0}。
+
+Couldn’t open {}: {}
+无法打开 {}：{}
+
+Couldn’t open “{}”: {}
+无法打开“{}”：{}
+
+Permanently delete “{}” on {}? This cannot be undone.
+要从主机 {1} 上永久删除“{0}”吗？此操作无法撤销。
+
+Permanently delete {n} items on {}? This cannot be undone.
+other: 要从主机 {} 上永久删除 {n} 个项目吗？此操作无法撤销。
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 这些应用会选择 Secret Service 的 1024 位 Diffie-Hellman 密钥交换或不加密。Olo Secrets 两者都接受，以便它们继续工作。
@@ -51322,9 +51646,6 @@ Map each destination column only once.
 Move the contents of {} before expanding the pivot table.
 请先移走 {} 中的内容，再扩展数据透视表。
 
-Open Rex
-打开 Rex
-
 Open a database.
 请打开数据库。
 
@@ -52758,9 +53079,6 @@ Share with
 
 Share with All Hosts
 与所有主机共享
-
-Show Terminal
-显示终端
 
 Some hosts still need to sync. Check Host Sync.
 部分主机尚未同步。请查看“主机同步”。

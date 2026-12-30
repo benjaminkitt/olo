@@ -703,7 +703,7 @@ impl ArmadaEngine {
             if !same_box(cli, sess, &ag.state, &box_.screen_key) {
                 return None;
             }
-            let asked = olo_agent_screen::parse_approval(agent, &screen_of(cli, sess))?;
+            let asked = olo_agent_screen::parse_approval(agent, &sess.active_screen_text())?;
             asked.choices.iter().find(|c| c.selected).map(|c| c.number.map_or(c.index + 1, |n| n as usize))
         };
         let at = marked().ok_or("its box, or the mark in it, couldn’t be read again before its No")?;
@@ -759,7 +759,7 @@ impl ArmadaEngine {
             return true;
         }
         let key = (ag.manifest.tree_id.clone(), ag.manifest.handle.clone());
-        let (again, _) = super::classify_screen(ag.manifest.cli, &screen_of(ag.manifest.cli, sess), &ag.state);
+        let (again, _) = super::classify_screen(ag.manifest.cli, &sess.active_screen_text(), &ag.state);
         let olo_armada_proto::AgentState::WaitingApproval(again) = again else { return false };
         let now = self.clock_at();
         matches!(self.run_hooks(&key, |run| run.match_box(again.command.as_deref(), &again.summary, now)), Some(super::hooks::BoxMatch::Hook { ask: a, .. }) if Some(a) == ask)
@@ -780,22 +780,13 @@ impl ArmadaEngine {
     }
 }
 
-/// Its screen's lines as the watch reads them: further up where a question stands above.
-fn screen_of(cli: olo_armada_proto::CliKind, sess: &olo_armada_pty::PtySession) -> String {
-    let bottom = sess.active_bottom_text(32);
-    match crate::harness::screen_agent(cli) {
-        Some(agent) if olo_agent_screen::question_above(agent, &bottom) => sess.active_bottom_text(80),
-        _ => bottom,
-    }
-}
-
 /// Whether `sess` shows `asked`, a tool call's box of an agent of harness `cli` whose record
 /// is `state`, still, read again now: by its key, where it was read with one; else any tool
 /// call's box. (`approve`'s, before its keys: one answered, or another raised in its place,
 /// since its record was read is never typed into.)
 pub(super) fn box_on_screen(cli: olo_armada_proto::CliKind, sess: &olo_armada_pty::PtySession, state: &olo_armada_proto::AgentState, asked: &olo_armada_proto::ApprovalBox) -> bool {
     if asked.screen_key.is_empty() {
-        let (again, _) = super::classify_screen(cli, &screen_of(cli, sess), state);
+        let (again, _) = super::classify_screen(cli, &sess.active_screen_text(), state);
         return matches!(&again, olo_armada_proto::AgentState::WaitingApproval(b) if b.tool.as_deref() != Some(crate::harness::TRUST_TOOL));
     }
     same_box(cli, sess, state, &asked.screen_key)
@@ -804,7 +795,7 @@ pub(super) fn box_on_screen(cli: olo_armada_proto::CliKind, sess: &olo_armada_pt
 /// Whether `sess` shows the box `screen_key` still: a tool call's, never a folder's trust
 /// nor a dialog of another kind.
 fn same_box(cli: olo_armada_proto::CliKind, sess: &olo_armada_pty::PtySession, state: &olo_armada_proto::AgentState, screen_key: &str) -> bool {
-    let (again, _) = super::classify_screen(cli, &screen_of(cli, sess), state);
+    let (again, _) = super::classify_screen(cli, &sess.active_screen_text(), state);
     matches!(&again, olo_armada_proto::AgentState::WaitingApproval(b)
         if b.tool.as_deref() != Some(crate::harness::TRUST_TOOL) && !screen_key.is_empty() && b.screen_key == screen_key)
 }

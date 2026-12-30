@@ -1207,15 +1207,20 @@ impl PtySession {
         t.plain_text_tail(max_lines).unwrap_or_default()
     }
 
-    /// The whole active screen, for the state and approval-box readers, whatever `rows`
-    /// asks: the terminal reads at least `rows` from the foot and then on up until its
-    /// `enough` says yes, and this one never does (since 48528d393). Nothing leans on
-    /// `rows` today: each reader finds its harness's lines in the whole screen (a
-    /// compaction's among its last lines with words, `harness.rs`), 40 rows by default and
-    /// cheap to read whole. Reading only the foot is on the TODO.
+    /// Read every row of the active screen once, including blank rows.
+    /// A prompt or dialog can start at the top of a tall terminal.
+    pub fn active_screen_text(&self) -> String {
+        self.active_bottom_text(u16::MAX)
+    }
+
+    /// Read up to the last `rows` rows of the active screen, one line per
+    /// physical row. Zero returns no text. Scrollback is always excluded.
     pub fn active_bottom_text(&self, rows: u16) -> String {
+        if rows == 0 {
+            return String::new();
+        }
         let Ok(t) = self.term.lock() else { return String::new() };
-        t.active_bottom_text(rows, |_| false)
+        t.active_bottom_text(rows, |_| true)
     }
 
     /// The active screen's last `rows` rows, `(plain, unfaint)`: as read, and with what is
@@ -2817,6 +2822,30 @@ mod tests {
         assert_eq!(row.cells[7].codepoint, 'Z' as u32);
         assert!(row.cells[1..7].iter().all(|cell| cell.codepoint == 0 && cell.grapheme.is_empty()), "concealed text in preview");
         assert!(row.raw.cells.is_empty());
+    }
+
+    #[test]
+    fn active_rows_keep_wrapping_blanks_and_faint_text_on_a_tall_screen() {
+        let cfg = PtySpawnConfig {
+            cols: 20,
+            rows: 200,
+            cwd: std::env::temp_dir(),
+            ..run_of(r"printf 'Context compacted\033[197;1H01234567890123456789continued\033[200;1H> \033[2mhint\033[22m'; read hold")
+        };
+        let (tx, events) = mpsc::channel();
+        let session = Live(PtyManager::new().spawn("site".into(), "reader".into(), &cfg, Some(tx)).unwrap());
+        through(&events, b"\x1b[22m");
+        let pty = &session.0;
+        let whole = pty.active_bottom_text(201);
+        assert_eq!(whole, pty.input_screen().unwrap().text);
+        assert_eq!(whole.split('\n').count(), 200);
+        assert!(whole.starts_with("Context compacted\n"));
+        let tail = "01234567890123456789\ncontinued\n\n> hint";
+        assert_eq!(pty.active_bottom_text(4), tail);
+        assert_eq!(pty.active_bottom_text(3), "continued\n\n> hint");
+        assert_eq!(pty.active_bottom_text_unfaint(4), (tail.to_owned(), "01234567890123456789\ncontinued\n\n>".to_owned()));
+        assert_eq!(pty.active_bottom_text(1), "> hint");
+        assert_eq!(pty.active_bottom_text(0), "");
     }
 
     #[test]

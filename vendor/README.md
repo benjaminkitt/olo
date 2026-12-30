@@ -366,11 +366,16 @@ in the workspace `Cargo.toml`. Drop each one once upstream has the fix.
   source the server's reply says it opened. Camera keeps a video's
   microphone fixed with them (`olo_system::recording::Capture::
   start_fixed`), tested in `crates/fakesound/tests/fixed_source.rs`.
-  All changes in `src/client/reactor.rs`, `record_sink.rs` and
-  `record_stream.rs` are marked “Olo:”. We left out the examples, their
-  audio sample, the dev-dependencies, the crate's lockfile and original
-  manifest, `.cargo_vcs_info.json`, `.gitignore`, the workflow and
-  editor settings. Drop this copy once a release includes these
+  The source decoder in `src/protocol/command/source_info.rs` keeps
+  a missing or unrecognized active port distinct from port zero.
+  Otherwise Voice could take an empty jack for the current route
+  (#330). The private socket tests in `crates/system/src/audio.rs`
+  cover both cases. Changes here and in `src/client/reactor.rs`,
+  `record_sink.rs` and `record_stream.rs` are marked “Olo:”.
+  We left out the examples, their audio sample, the dev-dependencies,
+  the crate's lockfile and original manifest, `.cargo_vcs_info.json`,
+  `.gitignore`, the workflow and editor settings.
+  Drop this copy once a release includes these
   changes.
 - **nvenc-sys/** (MIT): NVIDIA's NVENC API (nvEncodeAPI.h, Video Codec
   SDK 12) as declarations only: nvidia-video-codec-sdk 0.4.0's bindgen

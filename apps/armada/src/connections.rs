@@ -1430,6 +1430,7 @@ impl ArmadaApp {
         self.abandon_pending_terminal(cx);
         if self.conn.take().is_some() {
             self.connect_generation += 1;
+            self.jobs_pane.disconnected(cx);
             // (A question in the page can't be answered without the host, and its card
             // stood with a button that did nothing. What is selected stays.)
             self.pending_confirm = None;

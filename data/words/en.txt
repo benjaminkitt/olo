@@ -777,7 +777,7 @@ Ask It
 Ask Me First
 Ask about the weather…
 Ask about your calendars
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
@@ -1743,6 +1743,7 @@ Counting what there is to back up: {}, {} so far.
 Counting what to back up
 Cover
 Crate
+Create
 Create Link
 Create Link Here
 Create Partition…
@@ -2290,6 +2291,13 @@ Entries
 Entry
 Environment variables to remove · {}
 Erase All Backups…
+Validate Fully
+Delete Backups
+Erase All Backups
+Erase All
+(up to {})
+A fresh backup starts right after, copying everything again.
+The next backup (when you click {}) copies everything again.
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 Erasing every backup
 Erasing every backup, to start fresh
@@ -2499,6 +2507,10 @@ Find in terminal…
 Find the selection
 Find your phone
 Find:
+Case-sensitive
+Whole words only
+Wrap-around search
+Search backward
 Finding the server…
 Finding what its agent may type…
 Find…
@@ -3350,6 +3362,15 @@ Show Fewer
 Show Messages
 Show Pins
 Show in Activity
+{} · transcript
+Filter Activity
+Group Activity
+Dismiss Error
+Minimize Floating Terminal
+Close Floating Terminal
+No command waiting for approval.
+Couldn’t open {}
+Close:
 Show in {}
 Show the pin
 Show {n} More
@@ -3573,6 +3594,9 @@ Keep It Going
 Keep It Going disabled.
 Keep It Going enabled.
 Keep It Going in “{}”
+the coding agent
+Terminal sends this message to {} in “{}” after a pause.
+Leave this blank to use “{}” from {}.
 Keep It Going says
 Keep It Going says:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
@@ -4374,6 +4398,7 @@ Worktrunk currently creates worktrees in {}.
 Worktrunk currently creates worktrees beside each repository.
 Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
 Use Terminal's Place
+New Worktree
 New Worktree…
 New connections
 New description
@@ -5779,6 +5804,7 @@ Rename Section
 Rename Session…
 Rename Tab
 Rename Tab…
+Rename Worktree
 Rename Worktree…
 Renamed the project “{}”.
 Renames it “{}”.
@@ -6334,6 +6360,32 @@ Shorter
 Shortest
 Show
 Show Agent
+Show Transcript
+Show Terminal
+Show Screen
+Open in Agent Screens
+Show Controlling Agent
+All states
+All types
+Standalone
+Cancel Invitation
+Filter agents & screens…
+Group by Session
+Group by Priority
+Show in Sidebar
+{} of {} shown
+No agents or screens match “{}”.
+No matching agents or screens.
+No screens running
+Screens appear here when an agent opens one.
+Loading transcript…
+Transcript unavailable
+Waiting for the agent’s first turn…
+Showing the latest 1 MB of a long transcript.
+Thinking
+Jump to Live
+Jump to End
+Paused · {n} new
 Show Agent Tree
 Show Agents
 Show All
@@ -6354,6 +6406,10 @@ Show Downloads
 Show File in Tracker
 Show Folder
 Show Hidden Files
+Show Navigator
+Show Host in Olo Rex Client
+Open Rex
+A path: /…, ~/…, rex://host/… or a name here
 Show Idle Panes in Activity
 Show Lead
 Show Log
@@ -6668,6 +6724,19 @@ Stop Server and Set Up
 Stop Screen
 Stop Screen…
 Stop Sharing
+Stop Subagents…
+Stop {}…
+Stop {}?
+{n} subagents
+{n} commands
+{}, and {}
+This interrupts {}. Its tab will close.
+This interrupts {}.
+Their tabs will close.
+Stop Command
+Stop Commands
+Stop Subagents
+Stop Subagents and Commands
 Stop Subagent
 Stop Subagent & Children
 Stop Tidying
@@ -8921,6 +8990,9 @@ op changed Passwords without asking
 op changed “{}”.
 op deleted “{}”.
 op moved “{}” to the Archive.
+With no account chosen, Passwords keeps its items only on this computer.
+op’s Restore of “{}”
+op restored “{}” from the Archive.
 op moved “{}” to {}.
 op on {}
 op:// key lookup failed: {}
@@ -11736,6 +11808,37 @@ DSA (1024-bit)
 • LUKS {} ({}). Back up the volume before encrypting it again offline.
 • {} ({}). {}
 SSH Key Rotation
+Optional passphrase
+Filename
+Generating…
+Generate Ed25519 Key
+Copied Public Key
+Copy Public Key
+WireGuard Quantum-Resistant Pre-Shared Keys
+No WireGuard tunnels missing PresharedKey were detected.
+Generate 256-Bit Pre-Shared Key
+Copied (Clears in 45 s)
+Copy Secret PSK
+Disk Encryption (LUKS → AES-256-XTS)
+Open DiskBackup
+New SSH key filename
+SSH key comment
+Passphrase (optional)
+No manual key or tunnel migrations are required.
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+{n} weak local SSH keys
+{n} WireGuard tunnels without a pre-shared key
+{n} 128-bit LUKS volumes
+~/.ssh/config classical-only KexAlgorithms override
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+Saved to {} ({})
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+Back up with Olo DiskBackup first.
+Boot from a Fedora live USB and run:
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
 Recommended OS-Level Upgrades
 Apply Selected Upgrades
 Auditing system cryptography…
@@ -14208,6 +14311,11 @@ There’s no Trash on this host yet.
 There’s no free name left for “{}” in this folder.
 There’s no record of where “{}” came from, so it can’t be put back: {}.
 There’s nothing at {}.
+There’s nothing at {} on {}.
+Couldn’t open {}: {}
+Couldn’t open “{}”: {}
+Permanently delete “{}” on {}? This cannot be undone.
+Permanently delete {n} items on {}? This cannot be undone.
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 This download has more than 100,000 items. Download fewer at a time.
 This download has more than 128 folder levels. Download a folder farther down.
@@ -17105,7 +17213,6 @@ Make the window larger to see the computer and account.
 Map at least one column.
 Map each destination column only once.
 Move the contents of {} before expanding the pivot table.
-Open Rex
 Open a database.
 Open the original SQLite table to inspect a large value.
 Open this Rex tool?
@@ -17584,7 +17691,6 @@ Share Secrets?
 Share the selection with this destination?
 Share with
 Share with All Hosts
-Show Terminal
 Some hosts still need to sync. Check Host Sync.
 Storage unknown
 Sync status

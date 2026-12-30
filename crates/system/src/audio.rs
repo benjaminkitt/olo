@@ -136,6 +136,7 @@ impl Conn {
                 bluetooth: bluetooth(props),
                 description: description.as_ref().map(|d| tidy_description(&d.to_string_lossy())).filter(|d| !d.is_empty()).unwrap_or_else(|| name.clone()),
                 is_default: name == default,
+                input_unavailable: false,
                 volume: Volume { level: level(cvolume), muted },
                 channels: cvolume.channels().len().max(1),
                 name,
@@ -155,7 +156,15 @@ impl Conn {
             })
             .collect();
         // A sink's monitor isn't a microphone.
-        let inputs = sources.iter().filter(|s| s.monitor_of_sink_index.is_none()).map(|s| device(&s.name, &s.description, &s.cvolume, s.muted, &default_in, &s.props)).collect();
+        let inputs = sources
+            .iter()
+            .filter(|s| s.monitor_of_sink_index.is_none())
+            .map(|s| {
+                let mut d = device(&s.name, &s.description, &s.cvolume, s.muted, &default_in, &s.props);
+                d.input_unavailable = s.ports.get(s.active_port).is_some_and(|p| p.available == protocol::port_info::PortAvailable::No);
+                d
+            })
+            .collect();
         // Bluetooth devices connected with nothing playing through them.
         let cards: protocol::CardInfoList = self.request(&Command::GetCardInfoList)?;
         let silent = unplayable(
@@ -354,6 +363,9 @@ pub struct Device {
     pub volume: Volume,
     pub channels: usize,
     pub is_default: bool,
+    /// Only true when the sound server says the active input port is
+    /// unavailable. Some microphones have no ports or no jack detection.
+    pub input_unavailable: bool,
     /// A Bluetooth device's address and how its sound is carried.
     pub bluetooth: Option<Bluetooth>,
     /// Heard (or hearing) only by the person: headphones, a headset, an
@@ -742,6 +754,87 @@ fn watch_once(report: &mut impl FnMut(Option<Volume>)) -> Result<()> {
 #[cfg(test)]
 mod tests {
 
+    // Feed a private connection a complete device listing. Version 33
+    // carries the availability of a port without the newer grouping data.
+    fn microphone_list(version: u16, sources: protocol::SourceInfoList, stale_port: bool) -> Devices {
+        use std::io::Write as _;
+        let server = protocol::ServerInfo { default_source_name: Some(c"jack".to_owned()), ..Default::default() };
+        let mut bytes = Vec::new();
+        protocol::write_reply_message(&mut bytes, 1, &server, version).unwrap();
+        protocol::write_reply_message(&mut bytes, 2, &protocol::SinkInfoList::new(), version).unwrap();
+        protocol::write_reply_message(&mut bytes, 3, &sources, version).unwrap();
+        if stale_port {
+            // Only the active name, after the list of port names.
+            let pos = bytes.windows(6).rposition(|s| s == b"plug-0").unwrap();
+            bytes[pos..pos + 6].copy_from_slice(b"absent");
+        }
+        protocol::write_reply_message(&mut bytes, 4, &protocol::CardInfoList::new(), version).unwrap();
+        let (query, mut peer) = UnixStream::pair().unwrap();
+        for socket in [&query, &peer] {
+            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+        }
+        peer.write_all(&bytes).unwrap();
+        Conn { sock: BufReader::new(query), version, seq: 0 }.devices().unwrap()
+    }
+
+    fn microphone(name: &str, active_port: usize, ports: &[protocol::port_info::PortAvailable]) -> protocol::SourceInfo {
+        use protocol::port_info::{PortDirection, PortInfo, PortType};
+        let ports = ports
+            .iter()
+            .enumerate()
+            .map(|(i, &available)| PortInfo {
+                name: CString::new(format!("plug-{i}")).unwrap(),
+                description: None,
+                port_type: PortType::Mic,
+                dir: PortDirection::Output,
+                priority: 1,
+                available,
+                availability_group: None,
+            })
+            .collect();
+        protocol::SourceInfo { name: CString::new(name).unwrap(), cvolume: ChannelVolume::norm(1), active_port, ports, ..Default::default() }
+    }
+
+    #[test]
+    fn microphone_ports_report_an_unplugged_jack_and_notice_it_returning() {
+        use protocol::port_info::PortAvailable::{No, Unknown, Yes};
+        let list = |port| {
+            microphone_list(
+                33,
+                vec![
+                    microphone("jack", 0, &[port, Yes]),
+                    microphone("unknown", 0, &[Unknown]),
+                    microphone("built-in", 0, &[]),
+                    microphone("other", 1, &[No, Yes]),
+                    protocol::SourceInfo { monitor_of_sink_index: Some(1), ..microphone("monitor", 0, &[]) },
+                ],
+                false,
+            )
+        };
+        let out = list(No);
+        assert_eq!(out.inputs.iter().map(|i| (i.name.as_str(), i.input_unavailable)).collect::<Vec<_>>(), [("jack", true), ("unknown", false), ("built-in", false), ("other", false)]);
+        assert_eq!(out.default_device(Kind::Input).unwrap().name, "jack");
+        let plugged = list(Yes);
+        assert!(!plugged.inputs[0].input_unavailable);
+        assert_ne!(out, plugged, "the watcher would miss a port change");
+        assert!(!microphone_list(23, vec![microphone("jack", 0, &[No])], false).inputs[0].input_unavailable);
+    }
+
+    #[test]
+    fn microphone_ports_do_not_guess_the_first_port_when_none_is_active() {
+        use protocol::port_info::PortAvailable::No;
+        let listing = microphone_list(33, vec![microphone("jack", 1, &[No])], false);
+        assert!(!listing.inputs[0].input_unavailable);
+    }
+
+    #[test]
+    fn microphone_ports_do_not_guess_the_first_port_when_the_active_name_is_unknown() {
+        use protocol::port_info::PortAvailable::No;
+        let listing = microphone_list(33, vec![microphone("jack", 0, &[No])], true);
+        assert!(!listing.inputs[0].input_unavailable);
+    }
+
     // Private socket pairs start at the end of authentication. The event
     // peer accepts Subscribe or stays silent until the client gives up.
     fn subscription(answer: bool) -> (Result<Streams>, std::thread::JoinHandle<()>, UnixStream) {
@@ -828,6 +921,7 @@ mod tests {
             volume: Volume { level: 0.5, muted: false },
             channels: 2,
             is_default: true,
+            input_unavailable: false,
             bluetooth: Some(Bluetooth { address: "AA:AA".into(), ..Bluetooth::default() }),
             private: true,
         };

@@ -2338,8 +2338,8 @@ Ask about the weather…
 Ask about your calendars
 カレンダーについて質問
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-表示中のカレンダーについて質問できます。アシスタントには過去1か月から今後4か月までの予定を渡します。予定の下書きも作れます。保存するまでは追加されません。
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+カレンダーについてここで質問できます。アシスタントには、表示中のカレンダーにある 1 か月前から 4 か月先までの予定が渡されます。新しい予定や変更を提案できますが、提案カードのボタンを押すまで何も保存されません。
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 スタンドアップ、バーンダウン、そのほか最新に保てるものをエージェントに頼むと、ここにピン留めされます（oa pin set）。ピン上で押したものは、それを作ったエージェントに伝えられます。
@@ -5236,6 +5236,9 @@ Cover
 Crate
 Crate
 
+Create
+作成
+
 Create Link
 リンクを作成
 
@@ -6877,6 +6880,27 @@ Environment variables to remove · {}
 Erase All Backups…
 すべて消去…
 
+Validate Fully
+完全に検証
+
+Delete Backups
+バックアップを削除
+
+Erase All Backups
+すべてのバックアップを消去
+
+Erase All
+すべて消去
+
+(up to {})
+（最大 {}）
+
+A fresh backup starts right after, copying everything again.
+直後に新しいバックアップが始まり、すべてが再びコピーされます。
+
+The next backup (when you click {}) copies everything again.
+「{}」をクリックすると、次のバックアップですべてが再びコピーされます。
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 {}にあるバックアップをすべて消去しますか？ 別のコンピューターのバックアップも含め、全ファイルのすべての版を削除し、容量を解放します。{} この操作は取り消せません。
 
@@ -7503,6 +7527,18 @@ Find your phone
 
 Find:
 検索:
+
+Case-sensitive
+大文字と小文字を区別
+
+Whole words only
+単語全体に一致
+
+Wrap-around search
+端まで来たら折り返して検索
+
+Search backward
+逆方向に検索
 
 Finding the server…
 サーバーを検索中…
@@ -10057,6 +10093,33 @@ Show Pins
 Show in Activity
 アクティビティで表示
 
+{} · transcript
+{} · 会話記録
+
+Filter Activity
+アクティビティを絞り込む
+
+Group Activity
+アクティビティをグループ化
+
+Dismiss Error
+エラーを閉じる
+
+Minimize Floating Terminal
+フローティングターミナルを最小化
+
+Close Floating Terminal
+フローティングターミナルを閉じる
+
+No command waiting for approval.
+承認待ちのコマンドはありません。
+
+Couldn’t open {}
+{} を開けませんでした
+
+Close:
+閉じるタイミング：
+
 Show in {}
 {}で表示
 
@@ -10725,6 +10788,15 @@ Keep It Going enabled.
 
 Keep It Going in “{}”
 「{}」で作業を続けさせる
+
+the coding agent
+コーディングエージェント
+
+Terminal sends this message to {} in “{}” after a pause.
+「{1}」での操作がしばらく途切れると、Terminal は{0}にこのメッセージを送ります。
+
+Leave this blank to use “{}” from {}.
+空欄にすると、{1} の「{0}」を使います。
 
 Keep It Going says
 作業を続けるときの指示
@@ -13128,6 +13200,9 @@ Olo は {} のフォルダー（{}）を使うよう Worktrunk を設定でき�
 
 Use Terminal's Place
 ターミナルの場所を使う
+
+New Worktree
+新しいワークツリー
 
 New Worktree…
 新しいワークツリー…
@@ -17344,6 +17419,9 @@ Rename Tab
 Rename Tab…
 タブ名を変更…
 
+Rename Worktree
+ワークツリー名を変更
+
 Rename Worktree…
 ワークツリー名を変更…
 
@@ -19009,6 +19087,84 @@ Show
 Show Agent
 エージェントを表示
 
+Show Transcript
+会話記録を表示
+
+Show Terminal
+ターミナルを表示
+
+Show Screen
+画面を表示
+
+Open in Agent Screens
+エージェント画面で開く
+
+Show Controlling Agent
+操作中のエージェントを表示
+
+All states
+すべての状態
+
+All types
+すべての種類
+
+Standalone
+単独
+
+Cancel Invitation
+招待を取り消す
+
+Filter agents & screens…
+エージェントと画面を絞り込む…
+
+Group by Session
+セッション別
+
+Group by Priority
+優先度別
+
+Show in Sidebar
+サイドバーに表示
+
+{} of {} shown
+全{1}件中{0}件を表示
+
+No agents or screens match “{}”.
+「{}」に一致するエージェントや画面はありません。
+
+No matching agents or screens.
+一致するエージェントや画面はありません。
+
+No screens running
+実行中の画面はありません
+
+Screens appear here when an agent opens one.
+エージェントが画面を開くと、ここに表示されます。
+
+Loading transcript…
+会話記録を読み込み中…
+
+Transcript unavailable
+会話記録を表示できません
+
+Waiting for the agent’s first turn…
+エージェントの最初の応答を待っています…
+
+Showing the latest 1 MB of a long transcript.
+長い会話記録のうち、末尾の 1 MB を表示しています。
+
+Thinking
+思考中
+
+Jump to Live
+最新へ
+
+Jump to End
+末尾へ
+
+Paused · {n} new
+other: 一時停止中 · 新着{n}件
+
 Show Agent Tree
 エージェントツリーを表示
 
@@ -19068,6 +19224,18 @@ Show Folder
 
 Show Hidden Files
 隠しファイルを表示する
+
+Show Navigator
+ナビゲーションバーを表示
+
+Show Host in Olo Rex Client
+Olo Rex Client でホストを表示
+
+Open Rex
+Rex を開く
+
+A path: /…, ~/…, rex://host/… or a name here
+パス（/…、~/…、rex://host/…）またはこの場所の名前
 
 Show Idle Panes in Activity
 待機中のペインをアクティビティに表示
@@ -20010,6 +20178,45 @@ Stop Screen…
 
 Stop Sharing
 共有を停止
+
+Stop Subagents…
+サブエージェントを停止…
+
+Stop {}…
+{}を停止…
+
+Stop {}?
+{}を停止しますか？
+
+{n} subagents
+other: {n} サブエージェント
+
+{n} commands
+other: {n} コマンド
+
+{}, and {}
+{}、{}
+
+This interrupts {}. Its tab will close.
+{}を中断し、対応するタブを閉じます。
+
+This interrupts {}.
+{}を中断します。
+
+Their tabs will close.
+対応するタブを閉じます。
+
+Stop Command
+コマンドを停止
+
+Stop Commands
+コマンドを停止
+
+Stop Subagents
+サブエージェントを停止
+
+Stop Subagents and Commands
+サブエージェントとコマンドを停止
 
 Stop Subagent
 サブエージェントを停止
@@ -26769,6 +26976,15 @@ opが「{}」を削除しました。
 
 op moved “{}” to the Archive.
 opが「{}」をアーカイブに移動しました。
+
+With no account chosen, Passwords keeps its items only on this computer.
+アカウントを選択しない場合、Passwords はこのコンピューターにのみ項目を保存します。
+
+op’s Restore of “{}”
+op による「{}」の復元
+
+op restored “{}” from the Archive.
+op が「{}」をアーカイブから復元しました。
 
 op moved “{}” to {}.
 opが「{}」を{}に移動しました。
@@ -35215,6 +35431,99 @@ DSA（1024 ビット）
 SSH Key Rotation
 SSH 鍵の更新
 
+Optional passphrase
+パスフレーズ（任意）
+
+Filename
+ファイル名
+
+Generating…
+生成中…
+
+Generate Ed25519 Key
+Ed25519 鍵を生成
+
+Copied Public Key
+公開鍵をコピーしました
+
+Copy Public Key
+公開鍵をコピー
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+WireGuard の耐量子事前共有鍵
+
+No WireGuard tunnels missing PresharedKey were detected.
+PresharedKey がない WireGuard トンネルは見つかりませんでした。
+
+Generate 256-Bit Pre-Shared Key
+256 ビットの事前共有鍵を生成
+
+Copied (Clears in 45 s)
+コピー済み（45 秒後に消去）
+
+Copy Secret PSK
+秘密の PSK をコピー
+
+Disk Encryption (LUKS → AES-256-XTS)
+ディスクの暗号化（LUKS → AES-256-XTS）
+
+Open DiskBackup
+DiskBackup を開く
+
+New SSH key filename
+新しい SSH 鍵のファイル名
+
+SSH key comment
+SSH 鍵のコメント
+
+Passphrase (optional)
+パスフレーズ（任意）
+
+No manual key or tunnel migrations are required.
+鍵やトンネルを手動で移行する必要はありません。
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+~/.ssh に弱い DSA 鍵や 3072 ビット未満の RSA 鍵は見つかりませんでした。
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+この公開鍵を GitHub とリモートサーバーに追加してください。ログインできることを確認してから、古い弱い鍵を廃止してください。
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+このコンピューターと接続先の WireGuard ピアの両方で、[Peer] セクションにこの行をそのまま貼り付けてください。
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+~/.ssh にある弱い RSA/DSA SSH 鍵、事前共有鍵のない WireGuard トンネル、128 ビットの LUKS ボリュームは見つかりませんでした。必要なら、以下で新しい Ed25519 SSH 鍵または WireGuard 用の 256 ビットの事前共有鍵を生成できます。
+
+{n} weak local SSH keys
+other: 弱いローカル SSH 鍵{n}件
+
+{n} WireGuard tunnels without a pre-shared key
+other: 事前共有鍵のない WireGuard トンネル{n}件
+
+{n} 128-bit LUKS volumes
+other: 128 ビットの LUKS ボリューム{n}件
+
+~/.ssh/config classical-only KexAlgorithms override
+~/.ssh/config の KexAlgorithms が従来の方式のみを許可
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• ~/.ssh/config に `{}` が設定されています。この行を削除するか、先頭に `{}` を追加してください。
+
+Saved to {} ({})
+{} に保存しました（{}）
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+暗号化ディスクを 128 ビットから 256 ビットの AES-XTS（512 ビットの XTS 鍵 + Argon2id）に移行する前に、バックアップを検証し、慎重に作業してください。
+
+Back up with Olo DiskBackup first.
+まず Olo DiskBackup でバックアップを作成してください。
+
+Boot from a Fedora live USB and run:
+Fedora のライブ USB から起動し、次のコマンドを実行してください。
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+other: {n} 件のピアに 256 ビットの PresharedKey がありません。両端の [Peer] セクションに同じ PresharedKey の行を追加してください。
+
 Recommended OS-Level Upgrades
 推奨する OS の更新
 
@@ -42630,6 +42939,21 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 {} には何もありません。
+
+There’s nothing at {} on {}.
+ホスト {1} に {0} はありません。
+
+Couldn’t open {}: {}
+{} を開けませんでした。{}
+
+Couldn’t open “{}”: {}
+「{}」を開けませんでした。{}
+
+Permanently delete “{}” on {}? This cannot be undone.
+{1} から「{0}」を完全に削除しますか？この操作は取り消せません。
+
+Permanently delete {n} items on {}? This cannot be undone.
+other: {n}件の項目を {} から完全に削除しますか？この操作は取り消せません。
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 これらのアプリは、Secret Service の 1024 ビット Diffie-Hellman 鍵交換か、暗号化なしを選びます。Olo Secrets は、アプリが引き続き動作するように両方を受け入れます。
@@ -51322,9 +51646,6 @@ Map each destination column only once.
 Move the contents of {} before expanding the pivot table.
 ピボットテーブルを拡張する前に、{} の内容を移動してください。
 
-Open Rex
-Rex を開く
-
 Open a database.
 データベースを開いてください。
 
@@ -52758,9 +53079,6 @@ Share with
 
 Share with All Hosts
 すべてのホストと共有
-
-Show Terminal
-ターミナルを表示
 
 Some hosts still need to sync. Check Host Sync.
 未同期のホストがあります。「ホストの同期」を確認してください。

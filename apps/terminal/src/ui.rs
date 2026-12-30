@@ -1973,29 +1973,30 @@ impl Terminal {
         }))
     }
 
+    fn find_options(id: WindowId, s: &crate::find::Search) -> [CheckBox; 4] {
+        let check = |label: &'static str, on_now: bool, f: fn(&mut crate::find::Search, bool)| {
+            CheckBox::new(label, on_now).on_toggle(on(move |t, v: &bool, _| {
+                f(&mut t.search, *v);
+                Cx.redraw(id);
+            }))
+        };
+        let (case, words, wrap, back) = (s.case, s.words, s.wrap, s.backwards);
+        [
+            check("Case-sensitive", case, |s, v| s.case = v),
+            check("Whole words only", words, |s, v| s.words = v),
+            check("Wrap-around search", wrap, |s, v| s.wrap = v),
+            check("Search backward", back, |s, v| s.backwards = v),
+        ]
+    }
+
     /// The Find window for a terminal window.
     fn render_find(&mut self, sh: &mut Shell, cx: &mut ShellCx) -> Element {
         let id = sh.id;
         let Some(field) = &sh.field else { return div() };
         let s = &self.search;
         let ready = !field.read(cx).text().is_empty();
-        let check = |label: &str, on_now: bool, f: fn(&mut crate::find::Search, bool)| {
-            CheckBox::new(label.to_owned(), on_now).on_toggle(on(move |t, v: &bool, _| {
-                f(&mut t.search, *v);
-                Cx.redraw(id);
-            }))
-        };
-        let (case, words, wrap, back) = (s.case, s.words, s.wrap, s.backwards);
-        let col = div()
-            .flex()
-            .flex_col()
-            .gap(px(m::TIGHT))
-            .child(TextControl::new(cx, field).label("Find:").divider(40.0))
-            .child(div().h(px(m::SPACING - m::TIGHT)))
-            .child(check("Case-sensitive", case, |s, v| s.case = v))
-            .child(check("Whole words only", words, |s, v| s.words = v))
-            .child(check("Wrap-around search", wrap, |s, v| s.wrap = v))
-            .child(check("Search backward", back, |s, v| s.backwards = v));
+        let col =
+            div().flex().flex_col().gap(px(m::TIGHT)).child(TextControl::new(cx, field).label("Find:").divider(40.0)).child(div().h(px(m::SPACING - m::TIGHT))).children(Self::find_options(id, s));
         let row = widgets::button_row()
             .child(Button::new("Cancel").on_click(on(move |t, _: &olo_kit::ClickEvent, _| t.find_done(&mut Cx, id, false))))
             .child(Button::new("Find").default(true).enabled(ready).on_click(on(move |t, _: &olo_kit::ClickEvent, _| t.find_done(&mut Cx, id, true))));
@@ -2028,10 +2029,11 @@ impl Terminal {
         let ready = !name.read(cx).text().trim().is_empty();
         let look = self.look.clone();
         // The colours, as swatches; the chosen one on the selection.
-        let swatch = |b: Bounds<Pixels>, i: usize| Bounds { origin: point(b.left() + px(50.0 + i as f32 * (SWATCH + m::SPACING)), b.top()), size: size(px(SWATCH), px(SWATCH)) };
+        let divider = crate::group_divider();
+        let swatch = move |b: Bounds<Pixels>, i: usize| Bounds { origin: point(b.left() + px(divider + i as f32 * (SWATCH + m::SPACING)), b.top()), size: size(px(SWATCH), px(SWATCH)) };
         let swatches = canvas(move |g, b| {
             let p = theme::palette();
-            style::label(g, b.left(), b.center().y, style::Align::Left, "Color:", style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::c(p.panel_text));
+            style::label(g, b.left(), b.center().y, style::Align::Left, olo_kit::words::tr("Color:"), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::c(p.panel_text));
             for i in 0..groups::COLORS {
                 let r = swatch(b, i);
                 if color == i {
@@ -2043,7 +2045,7 @@ impl Terminal {
                 g.paint_quad(fill(dot, groups::color(i, &look)).corner_radii(px(SWATCH / 2.0 - 3.0)));
                 g.agent(olo_kit::agent::Node {
                     role: "RadioButton",
-                    name: Some(groups::name(i, &look).into()),
+                    name: Some(olo_kit::words::tr(groups::name(i, &look)).into()),
                     bounds: r,
                     enabled: true,
                     clickable: true,
@@ -2052,7 +2054,7 @@ impl Terminal {
                 });
             }
         })
-        .paint_key(style::key(color))
+        .paint_key(style::key((color, olo_kit::words::current().code)))
         .h(px(SWATCH))
         .w_full()
         .on_mouse_down(
@@ -2073,7 +2075,7 @@ impl Terminal {
             .p(px(m::WINDOW_INSET))
             .flex()
             .flex_col()
-            .child(TextControl::new(cx, name).label("Name:").divider(50.0))
+            .child(TextControl::new(cx, name).label("Name:").divider(divider))
             .child(div().h(px(2.0 * m::SPACING)))
             .child(swatches)
             .child(div().flex_1())
@@ -2135,6 +2137,28 @@ impl Terminal {
 
 /// A group colour's swatch.
 pub const SWATCH: f32 = 22.0;
+
+#[cfg(test)]
+#[test]
+fn the_find_dialog_shows_the_selected_search_options_in_german() {
+    struct Options;
+    impl View for Options {
+        type Message = ();
+        fn body(&mut self, _: &mut olo_kit::Cx<Self>) -> Element {
+            div().flex().flex_col().children(Terminal::find_options(WindowId(1), &crate::find::Search::default()))
+        }
+    }
+    crate::test_language::in_language("de", || {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(Terminal::find_dialog("Open".into()).kit_options(), |_| Options);
+        olo_kit::lint::settle(&window);
+        let nodes = olo_kit::lint::nodes(&window);
+        window.close();
+        assert!(nodes.iter().any(|n| n.role == "Window" && n.name.as_deref() == Some("Suchen")), "{nodes:?}");
+        let choices = nodes.iter().filter(|n| n.role == "CheckBox").map(|n| (n.name.as_deref().unwrap(), n.checked.unwrap())).collect::<Vec<_>>();
+        assert_eq!(choices, [("Groß- und Kleinschreibung beachten", false), ("Nur ganze Wörter", false), ("Suche am anderen Ende fortsetzen", true), ("Rückwärts suchen", true)]);
+    });
+}
 
 #[cfg(test)]
 mod tile_tests {

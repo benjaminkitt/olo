@@ -2347,8 +2347,8 @@ Vraag iets over het weer…
 Ask about your calendars
 Vraag iets over uw agenda’s
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-Stel hier een vraag over uw agenda’s. De assistent krijgt de afspraken uit de zichtbare agenda’s van één maand terug tot vier maanden vooruit. Voorgestelde afspraken worden pas toegevoegd als u ze opslaat.
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+Stel hier vragen over je agenda’s. De assistent krijgt de afspraken uit de zichtbare agenda’s van een maand geleden tot vier maanden vooruit. De assistent kan nieuwe afspraken en wijzigingen voorstellen. Er wordt pas iets opgeslagen als je op de knop op de kaart van het voorstel drukt.
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Vraag een agent om een standup, een burn-down of iets anders dat hij bij kan houden, en hij zet het hier vast (oa pin set). Wat u op een pin indrukt, wordt gezegd tegen de agent die hem maakte.
@@ -5278,6 +5278,9 @@ Bewolkingsgraad
 Crate
 Crate
 
+Create
+Maken
+
 Create Link
 Koppeling maken
 
@@ -6935,6 +6938,27 @@ Te verwijderen omgevingsvariabelen · {}
 Erase All Backups…
 Alles wissen…
 
+Validate Fully
+Volledig controleren
+
+Delete Backups
+Back-ups verwijderen
+
+Erase All Backups
+Alle back-ups wissen
+
+Erase All
+Alles wissen
+
+(up to {})
+(tot {})
+
+A fresh backup starts right after, copying everything again.
+Meteen daarna start een nieuwe back-up die alles opnieuw kopieert.
+
+The next backup (when you click {}) copies everything again.
+Als je op ‘{}’ klikt, wordt bij de volgende back-up alles opnieuw gekopieerd.
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 Alle back-ups in {} wissen? Alle versies van alle bestanden worden verwijderd, ook back-ups van andere computers op die plek. De ruimte komt vrij. {} Dit kan niet ongedaan worden gemaakt.
 
@@ -7570,6 +7594,18 @@ Zoek uw telefoon
 
 Find:
 Zoeken:
+
+Case-sensitive
+Hoofdlettergevoelig
+
+Whole words only
+Alleen hele woorden
+
+Wrap-around search
+Doorgaan aan het andere uiteinde
+
+Search backward
+Achteruit zoeken
 
 Finding the server…
 Server zoeken…
@@ -10132,6 +10168,33 @@ Pins tonen
 Show in Activity
 In Activiteit tonen
 
+{} · transcript
+{} · Transcript
+
+Filter Activity
+Activiteit filteren
+
+Group Activity
+Activiteit groeperen
+
+Dismiss Error
+Foutmelding sluiten
+
+Minimize Floating Terminal
+Zwevende terminal minimaliseren
+
+Close Floating Terminal
+Zwevende terminal sluiten
+
+No command waiting for approval.
+Er wacht geen opdracht op goedkeuring.
+
+Couldn’t open {}
+Kan {} niet openen
+
+Close:
+Sluiten:
+
 Show in {}
 In {} tonen
 
@@ -10818,6 +10881,15 @@ Door laten gaan ingeschakeld.
 
 Keep It Going in “{}”
 Door laten gaan in ‘{}’
+
+the coding agent
+de programmeeragent
+
+Terminal sends this message to {} in “{}” after a pause.
+Na een pauze stuurt Terminal dit bericht naar {} in ‘{}’.
+
+Leave this blank to use “{}” from {}.
+Laat dit veld leeg om ‘{}’ uit {} te gebruiken.
 
 Keep It Going says
 Bericht bij Door laten gaan
@@ -13236,6 +13308,9 @@ Olo kan Worktrunk instellen op de map uit {} ({}). De overige instellingen blijv
 
 Use Terminal's Place
 Terminal-map gebruiken
+
+New Worktree
+Nieuwe werkboom
 
 New Worktree…
 Nieuwe werkboom…
@@ -17468,6 +17543,9 @@ Tabblad hernoemen
 Rename Tab…
 Tabblad hernoemen…
 
+Rename Worktree
+Werkboom hernoemen
+
 Rename Worktree…
 Werkboom hernoemen…
 
@@ -19138,6 +19216,85 @@ Tonen
 Show Agent
 Agent tonen
 
+Show Transcript
+Transcript tonen
+
+Show Terminal
+Terminal tonen
+
+Show Screen
+Scherm tonen
+
+Open in Agent Screens
+Openen in Agentschermen
+
+Show Controlling Agent
+Besturende agent tonen
+
+All states
+Elke status
+
+All types
+Alle typen
+
+Standalone
+Zelfstandig
+
+Cancel Invitation
+Uitnodiging intrekken
+
+Filter agents & screens…
+Agenten en schermen filteren…
+
+Group by Session
+Per sessie
+
+Group by Priority
+Op prioriteit
+
+Show in Sidebar
+In zijbalk tonen
+
+{} of {} shown
+{} van {} getoond
+
+No agents or screens match “{}”.
+Geen agenten of schermen gevonden voor ‘{}’.
+
+No matching agents or screens.
+Geen overeenkomende agenten of schermen.
+
+No screens running
+Geen actieve schermen
+
+Screens appear here when an agent opens one.
+Schermen die een agent opent, verschijnen hier.
+
+Loading transcript…
+Transcript laden…
+
+Transcript unavailable
+Transcript niet beschikbaar
+
+Waiting for the agent’s first turn…
+Wachten op de eerste beurt van de agent…
+
+Showing the latest 1 MB of a long transcript.
+Alleen de laatste MB van het lange transcript is zichtbaar.
+
+Thinking
+Denkt na
+
+Jump to Live
+Naar live
+
+Jump to End
+Naar einde
+
+Paused · {n} new
+one: Gepauzeerd · {n} nieuw
+other: Gepauzeerd · {n} nieuw
+
 Show Agent Tree
 Agentboom tonen
 
@@ -19197,6 +19354,18 @@ Map tonen
 
 Show Hidden Files
 Verborgen bestanden tonen
+
+Show Navigator
+Navigatiebalk tonen
+
+Show Host in Olo Rex Client
+Host tonen in Olo Rex Client
+
+Open Rex
+Rex openen
+
+A path: /…, ~/…, rex://host/… or a name here
+Een pad: /…, ~/…, rex://host/… of een naam in deze map
 
 Show Idle Panes in Activity
 Inactieve panelen in Activiteit tonen
@@ -20141,6 +20310,47 @@ Scherm stoppen…
 
 Stop Sharing
 Delen stoppen
+
+Stop Subagents…
+Subagenten stoppen…
+
+Stop {}…
+{} stoppen…
+
+Stop {}?
+{} stoppen?
+
+{n} subagents
+one: {n} subagent
+other: {n} subagenten
+
+{n} commands
+one: {n} opdracht
+other: {n} opdrachten
+
+{}, and {}
+{} en {}
+
+This interrupts {}. Its tab will close.
+Rex onderbreekt {} en sluit het bijbehorende tabblad.
+
+This interrupts {}.
+Rex onderbreekt {}.
+
+Their tabs will close.
+De bijbehorende tabbladen worden gesloten.
+
+Stop Command
+Opdracht stoppen
+
+Stop Commands
+Opdrachten stoppen
+
+Stop Subagents
+Subagenten stoppen
+
+Stop Subagents and Commands
+Subagenten en opdrachten stoppen
 
 Stop Subagent
 Subagent stoppen
@@ -26938,6 +27148,15 @@ op heeft ‘{}’ verwijderd.
 
 op moved “{}” to the Archive.
 op heeft ‘{}’ naar het archief verplaatst.
+
+With no account chosen, Passwords keeps its items only on this computer.
+Als je geen account kiest, bewaart Passwords je onderdelen alleen op deze computer.
+
+op’s Restore of “{}”
+Herstel van ‘{}’ door op
+
+op restored “{}” from the Archive.
+op heeft ‘{}’ teruggezet uit het archief.
 
 op moved “{}” to {}.
 op heeft ‘{}’ naar {} verplaatst.
@@ -35599,6 +35818,103 @@ DSA (1024 bits)
 SSH Key Rotation
 SSH-sleutels vervangen
 
+Optional passphrase
+Optionele wachtzin
+
+Filename
+Bestandsnaam
+
+Generating…
+Genereren…
+
+Generate Ed25519 Key
+Ed25519-sleutel genereren
+
+Copied Public Key
+Openbare sleutel gekopieerd
+
+Copy Public Key
+Openbare sleutel kopiëren
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+Kwantumbestendige vooraf gedeelde WireGuard-sleutels
+
+No WireGuard tunnels missing PresharedKey were detected.
+Geen WireGuard-tunnels zonder PresharedKey gevonden.
+
+Generate 256-Bit Pre-Shared Key
+Vooraf gedeelde 256-bitsleutel genereren
+
+Copied (Clears in 45 s)
+Gekopieerd (na 45 s gewist)
+
+Copy Secret PSK
+Geheime PSK kopiëren
+
+Disk Encryption (LUKS → AES-256-XTS)
+Schijfversleuteling (LUKS → AES-256-XTS)
+
+Open DiskBackup
+DiskBackup openen
+
+New SSH key filename
+Bestandsnaam van de nieuwe SSH-sleutel
+
+SSH key comment
+Opmerking bij de SSH-sleutel
+
+Passphrase (optional)
+Wachtzin (optioneel)
+
+No manual key or tunnel migrations are required.
+Er zijn geen sleutels of tunnels die je handmatig moet migreren.
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+In ~/.ssh zijn geen zwakke DSA-sleutels of RSA-sleutels van minder dan 3072 bits gevonden.
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+Voeg deze openbare sleutel toe aan GitHub en je externe servers. Controleer of je kunt inloggen en neem daarna de oude zwakke sleutel uit gebruik.
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+Plak deze regel ongewijzigd in de sectie [Peer] op deze computer en op de externe WireGuard-peer.
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+Er zijn geen zwakke RSA/DSA-sleutels voor SSH in ~/.ssh, WireGuard-tunnels zonder vooraf gedeelde sleutel of LUKS-volumes van 128 bits gevonden. Je kunt hieronder wel een nieuwe Ed25519-sleutel voor SSH of een vooraf gedeelde 256-bitsleutel voor WireGuard genereren.
+
+{n} weak local SSH keys
+one: {n} zwakke lokale SSH-sleutel
+other: {n} zwakke lokale SSH-sleutels
+
+{n} WireGuard tunnels without a pre-shared key
+one: {n} WireGuard-tunnel zonder vooraf gedeelde sleutel
+other: {n} WireGuard-tunnels zonder vooraf gedeelde sleutel
+
+{n} 128-bit LUKS volumes
+one: {n} LUKS-volume van 128 bits
+other: {n} LUKS-volumes van 128 bits
+
+~/.ssh/config classical-only KexAlgorithms override
+KexAlgorithms in ~/.ssh/config staat alleen klassieke algoritmen toe
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• In ~/.ssh/config staat `{}`. Verwijder deze regel of zet `{}` ervoor.
+
+Saved to {} ({})
+Opgeslagen in {} ({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+De overstap van 128 naar 256 bits AES-XTS op een versleutelde schijf (512-bits XTS-sleutel + Argon2id) vereist een gecontroleerde back-up. Ga voorzichtig te werk.
+
+Back up with Olo DiskBackup first.
+Maak eerst een back-up met Olo DiskBackup.
+
+Boot from a Fedora live USB and run:
+Start op vanaf een Fedora Live-USB-stick en voer deze opdracht uit:
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+one: {n} peer heeft geen PresharedKey van 256 bits. Voeg aan beide kanten dezelfde PresharedKey-regel toe onder [Peer].
+other: {n} peers hebben geen PresharedKey van 256 bits. Voeg aan beide kanten dezelfde PresharedKey-regel toe onder [Peer].
+
 Recommended OS-Level Upgrades
 Aanbevolen systeemupdates
 
@@ -43072,6 +43388,22 @@ Er is niet geregistreerd waar ‘{}’ vandaan kwam, dus het kan niet worden ter
 
 There’s nothing at {}.
 Er is niets op {}.
+
+There’s nothing at {} on {}.
+Op het pad {} op {} staat niets.
+
+Couldn’t open {}: {}
+Kan {} niet openen: {}
+
+Couldn’t open “{}”: {}
+Kan ‘{}’ niet openen: {}
+
+Permanently delete “{}” on {}? This cannot be undone.
+‘{}’ op {} definitief verwijderen? Dit kan niet ongedaan worden gemaakt.
+
+Permanently delete {n} items on {}? This cannot be undone.
+one: {n} onderdeel op {} definitief verwijderen? Dit kan niet ongedaan worden gemaakt.
+other: {n} onderdelen op {} definitief verwijderen? Dit kan niet ongedaan worden gemaakt.
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 Deze apps kiezen de Diffie-Hellman-sleuteluitwisseling van 1024 bits van Secret Service of geen versleuteling. Olo Secrets accepteert beide, zodat ze blijven werken.
@@ -51768,9 +52100,6 @@ Koppel elke doelkolom maar één keer.
 Move the contents of {} before expanding the pivot table.
 Verplaats de inhoud van {} voordat u de draaitabel uitbreidt.
 
-Open Rex
-Rex openen
-
 Open a database.
 Open een database.
 
@@ -53209,9 +53538,6 @@ Delen met
 
 Share with All Hosts
 Delen met alle hosts
-
-Show Terminal
-Terminal tonen
 
 Some hosts still need to sync. Check Host Sync.
 Sommige hosts moeten nog synchroniseren. Bekijk Hostsynchronisatie.

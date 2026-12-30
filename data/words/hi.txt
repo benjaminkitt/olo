@@ -2347,8 +2347,8 @@ Ask about the weather…
 Ask about your calendars
 अपने कैलेंडर के बारे में पूछें
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-यहाँ अपने कैलेंडर के बारे में पूछें। सहायक दिखाए जा रहे कैलेंडर में पिछले एक महीने से अगले चार महीनों तक के कार्यक्रम देख सकता है। वह नया कार्यक्रम तैयार कर सकता है, लेकिन उसे आपके सहेजने पर ही जोड़ा जाएगा।
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+यहाँ अपने कैलेंडर के बारे में पूछें। सहायक को आपके दिखाए गए कैलेंडर के पिछले एक महीने और अगले चार महीनों के इवेंट मिलते हैं। वह नए इवेंट और बदलाव सुझा सकता है। जब तक आप सुझाव के कार्ड पर बटन नहीं दबाते, कुछ भी सहेजा नहीं जाता।
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 किसी एजेंट से स्टैंडअप, बर्न-डाउन या कुछ भी ऐसा माँगें जिसे वह अद्यतन रख सके, और वह उसे यहाँ पिन कर देगा (oa pin set)। पिन पर आप जो दबाते हैं, वह उसे बनाने वाले एजेंट को बताया जाता है।
@@ -5278,6 +5278,9 @@ Cover
 Crate
 Crate
 
+Create
+बनाएँ
+
 Create Link
 लिंक बनाएँ
 
@@ -6935,6 +6938,27 @@ Environment variables to remove · {}
 Erase All Backups…
 सभी बैकअप मिटाएँ…
 
+Validate Fully
+पूरी जाँच करें
+
+Delete Backups
+बैकअप मिटाएँ
+
+Erase All Backups
+सभी बैकअप मिटाएँ
+
+Erase All
+सब मिटाएँ
+
+(up to {})
+({} तक)
+
+A fresh backup starts right after, copying everything again.
+इसके तुरंत बाद नया बैकअप शुरू होगा और सब कुछ दोबारा कॉपी होगा।
+
+The next backup (when you click {}) copies everything again.
+“{}” पर क्लिक करने पर अगले बैकअप में सब कुछ दोबारा कॉपी होगा।
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 {} के सभी बैकअप मिटाएँ? वहाँ रखी हर फ़ाइल का हर संस्करण और दूसरे कंप्यूटरों के बैकअप भी मिट जाएँगे। जगह खाली हो जाएगी। {} इसे पलटा नहीं जा सकता।
 
@@ -7570,6 +7594,18 @@ Find your phone
 
 Find:
 खोजें:
+
+Case-sensitive
+बड़े और छोटे अक्षरों में अंतर करें
+
+Whole words only
+सिर्फ़ पूरे शब्द
+
+Wrap-around search
+दूसरे छोर से खोज जारी रखें
+
+Search backward
+पीछे की ओर खोजें
 
 Finding the server…
 सर्वर खोज रहे हैं…
@@ -10132,6 +10168,33 @@ Show Pins
 Show in Activity
 गतिविधि में दिखाएँ
 
+{} · transcript
+{} · बातचीत का रिकॉर्ड
+
+Filter Activity
+गतिविधि फ़िल्टर करें
+
+Group Activity
+गतिविधि का समूह बनाएँ
+
+Dismiss Error
+त्रुटि हटाएँ
+
+Minimize Floating Terminal
+फ़्लोटिंग टर्मिनल छोटा करें
+
+Close Floating Terminal
+फ़्लोटिंग टर्मिनल बंद करें
+
+No command waiting for approval.
+कोई कमांड मंज़ूरी के इंतज़ार में नहीं है।
+
+Couldn’t open {}
+{} नहीं खोला जा सका
+
+Close:
+बंद करें:
+
 Show in {}
 {} में दिखाएँ
 
@@ -10818,6 +10881,15 @@ Keep It Going enabled.
 
 Keep It Going in “{}”
 “{}” में काम जारी रखें
+
+the coding agent
+कोडिंग एजेंट
+
+Terminal sends this message to {} in “{}” after a pause.
+कुछ समय तक कोई गतिविधि न होने पर Terminal “{1}” में {0} को यह संदेश भेजता है।
+
+Leave this blank to use “{}” from {}.
+{1} में तय किए गए “{0}” का इस्तेमाल करने के लिए यह फ़ील्ड खाली छोड़ें।
 
 Keep It Going says
 काम जारी रखने का संदेश
@@ -13236,6 +13308,9 @@ Olo, Worktrunk को {} का फ़ोल्डर इस्तेमाल �
 
 Use Terminal's Place
 Terminal का फ़ोल्डर इस्तेमाल करें
+
+New Worktree
+नई वर्कट्री
 
 New Worktree…
 नई वर्कट्री…
@@ -17468,6 +17543,9 @@ Rename Tab
 Rename Tab…
 टैब का नाम बदलें…
 
+Rename Worktree
+वर्कट्री का नाम बदलें
+
 Rename Worktree…
 वर्कट्री का नाम बदलें…
 
@@ -19138,6 +19216,85 @@ Show
 Show Agent
 एजेंट दिखाएँ
 
+Show Transcript
+बातचीत का रिकॉर्ड दिखाएँ
+
+Show Terminal
+टर्मिनल दिखाएँ
+
+Show Screen
+स्क्रीन दिखाएँ
+
+Open in Agent Screens
+एजेंट स्क्रीन में खोलें
+
+Show Controlling Agent
+नियंत्रण करने वाला एजेंट दिखाएँ
+
+All states
+सभी स्थितियाँ
+
+All types
+सभी प्रकार
+
+Standalone
+स्वतंत्र
+
+Cancel Invitation
+निमंत्रण रद्द करें
+
+Filter agents & screens…
+एजेंट और स्क्रीन फ़िल्टर करें…
+
+Group by Session
+सत्र के अनुसार
+
+Group by Priority
+प्राथमिकता के अनुसार
+
+Show in Sidebar
+साइडबार में दिखाएँ
+
+{} of {} shown
+{1} में से {0} दिख रहे हैं
+
+No agents or screens match “{}”.
+“{}” से मेल खाने वाला कोई एजेंट या स्क्रीन नहीं है।
+
+No matching agents or screens.
+कोई एजेंट या स्क्रीन मेल नहीं खाती।
+
+No screens running
+कोई स्क्रीन नहीं चल रही है
+
+Screens appear here when an agent opens one.
+जब कोई एजेंट स्क्रीन खोलेगा, तो वह यहाँ दिखेगी।
+
+Loading transcript…
+बातचीत का रिकॉर्ड लोड हो रहा है…
+
+Transcript unavailable
+बातचीत का रिकॉर्ड उपलब्ध नहीं है
+
+Waiting for the agent’s first turn…
+एजेंट की पहली बारी का इंतज़ार है…
+
+Showing the latest 1 MB of a long transcript.
+लंबे रिकॉर्ड का सिर्फ़ आखिरी 1 MB दिख रहा है।
+
+Thinking
+विचार जारी है
+
+Jump to Live
+लाइव पर जाएँ
+
+Jump to End
+अंत पर जाएँ
+
+Paused · {n} new
+one: रुका हुआ · {n} नई प्रविष्टि
+other: रुका हुआ · {n} नई प्रविष्टियाँ
+
 Show Agent Tree
 एजेंट ट्री दिखाएँ
 
@@ -19197,6 +19354,18 @@ Show Folder
 
 Show Hidden Files
 छिपी फ़ाइलें दिखाएँ
+
+Show Navigator
+नेविगेशन बार दिखाएँ
+
+Show Host in Olo Rex Client
+Olo Rex Client में होस्ट दिखाएँ
+
+Open Rex
+Rex खोलें
+
+A path: /…, ~/…, rex://host/… or a name here
+पथ: /…, ~/…, rex://host/… या यहाँ का कोई नाम
 
 Show Idle Panes in Activity
 गतिविधि में निष्क्रिय पैनल दिखाएँ
@@ -20141,6 +20310,47 @@ Stop Screen…
 
 Stop Sharing
 साझा करना बंद करें
+
+Stop Subagents…
+सब-एजेंट रोकें…
+
+Stop {}…
+{} रोकें…
+
+Stop {}?
+{} रोकें?
+
+{n} subagents
+one: {n} सब-एजेंट
+other: {n} सब-एजेंट
+
+{n} commands
+one: {n} कमांड
+other: {n} कमांड
+
+{}, and {}
+{} और {}
+
+This interrupts {}. Its tab will close.
+Rex {} को रोक देगा और उसका टैब बंद कर देगा।
+
+This interrupts {}.
+Rex {} को रोक देगा।
+
+Their tabs will close.
+उनके टैब बंद हो जाएँगे।
+
+Stop Command
+कमांड रोकें
+
+Stop Commands
+कमांड रोकें
+
+Stop Subagents
+सब-एजेंट रोकें
+
+Stop Subagents and Commands
+सब-एजेंट और कमांड रोकें
 
 Stop Subagent
 सब-एजेंट रोकें
@@ -26938,6 +27148,15 @@ op ने “{}” मिटाया।
 
 op moved “{}” to the Archive.
 op ने “{}” को संग्रह में भेजा।
+
+With no account chosen, Passwords keeps its items only on this computer.
+कोई खाता नहीं चुनने पर Passwords आपके आइटम सिर्फ़ इस कंप्यूटर पर रखता है।
+
+op’s Restore of “{}”
+op से “{}” की बहाली
+
+op restored “{}” from the Archive.
+op ने “{}” को संग्रह से वापस लाया।
 
 op moved “{}” to {}.
 op ने “{}” को {} में भेजा।
@@ -35599,6 +35818,103 @@ DSA (1024 बिट)
 SSH Key Rotation
 SSH कुंजियाँ बदलें
 
+Optional passphrase
+वैकल्पिक पासफ़्रेज़
+
+Filename
+फ़ाइल का नाम
+
+Generating…
+बन रही है…
+
+Generate Ed25519 Key
+Ed25519 कुंजी बनाएँ
+
+Copied Public Key
+सार्वजनिक कुंजी कॉपी हुई
+
+Copy Public Key
+सार्वजनिक कुंजी कॉपी करें
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+WireGuard की क्वांटम-रोधी पूर्व-साझा कुंजियाँ
+
+No WireGuard tunnels missing PresharedKey were detected.
+PresharedKey के बिना कोई WireGuard टनल नहीं मिली।
+
+Generate 256-Bit Pre-Shared Key
+256-बिट की पूर्व-साझा कुंजी बनाएँ
+
+Copied (Clears in 45 s)
+कॉपी हुई (45 सेकंड में मिटेगी)
+
+Copy Secret PSK
+गुप्त PSK कॉपी करें
+
+Disk Encryption (LUKS → AES-256-XTS)
+डिस्क एन्क्रिप्शन (LUKS → AES-256-XTS)
+
+Open DiskBackup
+DiskBackup खोलें
+
+New SSH key filename
+नई SSH कुंजी की फ़ाइल का नाम
+
+SSH key comment
+SSH कुंजी की टिप्पणी
+
+Passphrase (optional)
+पासफ़्रेज़ (वैकल्पिक)
+
+No manual key or tunnel migrations are required.
+आपको कोई कुंजी या टनल हाथ से माइग्रेट नहीं करनी है।
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+~/.ssh में कोई कमज़ोर DSA कुंजी या 3072 बिट से छोटी RSA कुंजी नहीं मिली।
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+यह सार्वजनिक कुंजी GitHub और अपने रिमोट सर्वर पर जोड़ें। जाँचें कि आप लॉगिन कर सकते हैं, फिर पुरानी कमज़ोर कुंजी का इस्तेमाल बंद करें।
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+इस कंप्यूटर और रिमोट WireGuard पीयर, दोनों के [Peer] सेक्शन में यह पंक्ति बिना बदलाव के चिपकाएँ।
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+~/.ssh में कोई कमज़ोर RSA/DSA SSH कुंजी, बिना पूर्व-साझा कुंजी वाली WireGuard टनल या 128-बिट LUKS वॉल्यूम नहीं मिला। आप चाहें तो नीचे नई Ed25519 SSH कुंजी या WireGuard के लिए 256-बिट की पूर्व-साझा कुंजी बना सकते हैं।
+
+{n} weak local SSH keys
+one: {n} कमज़ोर स्थानीय SSH कुंजी
+other: {n} कमज़ोर स्थानीय SSH कुंजियाँ
+
+{n} WireGuard tunnels without a pre-shared key
+one: बिना पूर्व-साझा कुंजी वाली {n} WireGuard टनल
+other: बिना पूर्व-साझा कुंजी वाली {n} WireGuard टनल
+
+{n} 128-bit LUKS volumes
+one: {n} 128-बिट LUKS वॉल्यूम
+other: {n} 128-बिट LUKS वॉल्यूम
+
+~/.ssh/config classical-only KexAlgorithms override
+~/.ssh/config में KexAlgorithms सिर्फ़ पारंपरिक एल्गोरिदम की अनुमति देता है
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• ~/.ssh/config में `{}` सेट है। यह पंक्ति हटाएँ या शुरुआत में `{}` जोड़ें।
+
+Saved to {} ({})
+{} में सहेजा गया ({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+एन्क्रिप्ट की गई डिस्क को 128-बिट से 256-बिट AES-XTS (512-बिट XTS कुंजी + Argon2id) में बदलने से पहले बैकअप की जाँच करें और सावधानी से आगे बढ़ें।
+
+Back up with Olo DiskBackup first.
+पहले Olo DiskBackup से बैकअप लें।
+
+Boot from a Fedora live USB and run:
+Fedora लाइव USB से बूट करके यह कमांड चलाएँ:
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+one: {n} पीयर के पास 256-बिट PresharedKey नहीं है। दोनों सिरों पर [Peer] के तहत एक ही PresharedKey पंक्ति जोड़ें।
+other: {n} पीयर के पास 256-बिट PresharedKey नहीं है। दोनों सिरों पर [Peer] के तहत एक ही PresharedKey पंक्ति जोड़ें।
+
 Recommended OS-Level Upgrades
 सिस्टम के सुझाए गए अपडेट
 
@@ -43072,6 +43388,22 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 {} पर कुछ नहीं है।
+
+There’s nothing at {} on {}.
+होस्ट {1} पर {0} पथ में कुछ नहीं है।
+
+Couldn’t open {}: {}
+{} नहीं खोला जा सका। {}
+
+Couldn’t open “{}”: {}
+“{}” नहीं खोला जा सका। {}
+
+Permanently delete “{}” on {}? This cannot be undone.
+“{}” को {} से हमेशा के लिए मिटाएँ? इसे पूर्ववत नहीं कर सकते।
+
+Permanently delete {n} items on {}? This cannot be undone.
+one: {n} आइटम को {} से हमेशा के लिए मिटाएँ? इसे पूर्ववत नहीं कर सकते।
+other: {n} आइटम को {} से हमेशा के लिए मिटाएँ? इसे पूर्ववत नहीं कर सकते।
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 ये ऐप Secret Service का 1024-बिट Diffie-Hellman कुंजी विनिमय चुनते हैं या कोई एन्क्रिप्शन नहीं। Olo Secrets दोनों स्वीकार करता है ताकि ये काम करते रहें।
@@ -51768,9 +52100,6 @@ Map each destination column only once.
 Move the contents of {} before expanding the pivot table.
 पिवट टेबल बढ़ाने से पहले {} की सामग्री दूसरी जगह ले जाएँ।
 
-Open Rex
-Rex खोलें
-
 Open a database.
 डेटाबेस खोलें।
 
@@ -53209,9 +53538,6 @@ Share with
 
 Share with All Hosts
 सभी होस्ट के साथ साझा करें
-
-Show Terminal
-टर्मिनल दिखाएँ
 
 Some hosts still need to sync. Check Host Sync.
 कुछ होस्ट अभी सिंक नहीं हुए हैं। होस्ट सिंक जाँचें।

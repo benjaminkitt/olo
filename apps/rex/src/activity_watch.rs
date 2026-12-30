@@ -48,7 +48,7 @@ impl ViewTarget {
 
     pub fn status_bar_text(&self, _updated: Option<&str>) -> String {
         match self {
-            Self::PaneTranscript { title, .. } => format!("{title} · transcript"),
+            Self::PaneTranscript { title, .. } => olo_kit::tr!("{} · transcript", title),
         }
     }
 }

@@ -77,6 +77,7 @@ fn test_devices() -> Devices {
         volume: audio::Volume { level, muted: false },
         channels: 2,
         is_default,
+        input_unavailable: false,
         bluetooth: None,
         private: false,
     };

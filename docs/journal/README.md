@@ -6,6 +6,78 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Passwords explains local storage in French
+
+*06:09*
+
+The account picker explains where items stay if you choose no sync account.
+
+![Passwords explains local storage in French](2026-12-30/060936-passwords-explains-local-storage-in-french.png)
+
+### DiskBackup explains the next manual backup
+
+*06:09*
+
+The German warning names the folder and explains that Back Up Now will copy every file again.
+
+![DiskBackup explains the next manual backup](2026-12-30/060936-diskbackup-explains-the-next-manual-backup.png)
+
+### Terminal translates the Find window
+
+*06:09*
+
+The title and all four search options appear in German. The two selected options still match the search settings.
+
+![Terminal translates the Find window](2026-12-30/060936-terminal-translates-the-find-window.png)
+
+### Calendar explains which events the assistant receives
+
+*06:09*
+
+Before the first question, the Japanese text explains the date range and how to confirm a proposed edit.
+
+![Calendar explains which events the assistant receives](2026-12-30/060936-calendar-explains-which-events-the-assistant-rec.png)
+
+### Tracker keeps remote addresses intact
+
+*06:09*
+
+The French notice shows which folder was missing on dev-box. The path in the address bar stays unchanged.
+
+![Tracker keeps remote addresses intact](2026-12-30/060935-tracker-keeps-remote-addresses-intact.png)
+
+### Olo Doctor aligns the SSH fields in Russian
+
+*06:09*
+
+Filename, Comment and Passphrase now use the same starting position, even in a narrow tile.
+
+![Olo Doctor aligns the SSH fields in Russian](2026-12-30/060935-olo-doctor-aligns-the-ssh-fields-in-russian.png)
+
+### Rex keeps the Activity search visible in a short window
+
+*06:09*
+
+Switching to German keeps the query “Open” and updates the search field and filters. The full result message fits in the bottom third of the screen.
+
+![Rex keeps the Activity search visible in a short window](2026-12-30/060935-rex-keeps-the-activity-search-visible-in-a-short.png)
+
+### Emoji Picker headings with Night Light
+
+*06:06*
+
+Animals & Nature, Food & Drink and Travel & Places stay readable with the warmest Night Light setting. This screen uses a monochrome emoji font.
+
+![Emoji Picker headings with Night Light](2026-12-30/060621-emoji-picker-headings-with-night-light.png)
+
+### Armada keeps job output visible during a disconnect
+
+*05:58*
+
+Unlock Terminal stays disabled while Armada reconnects. The last terminal screen remains available to read.
+
+![Armada keeps job output visible during a disconnect](2026-12-30/055856-armada-keeps-job-output-visible-during-a-disconn.png)
+
 ### Emoji Picker keeps Search ready after a category click
 
 *05:51*

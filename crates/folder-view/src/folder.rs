@@ -3644,11 +3644,17 @@ impl FolderWin {
                 if !selected.is_empty()
                     && let Some(rp) = fs::rex_path(&dir)
                 {
-                    let what = match selected.as_slice() {
-                        [one] => format!("“{}”", fs::leaf_name(one)),
-                        many => format!("{} items", many.len()),
+                    let msg = match selected.as_slice() {
+                        [one] => olo_kit::tr!("Permanently delete “{}” on {}? This cannot be undone.", fs::leaf_name(one), rp.host),
+                        many => {
+                            let warning = olo_kit::words::grouped_count(
+                                many.len() as u64,
+                                "Permanently delete 1 item on {}? This cannot be undone.",
+                                "Permanently delete {n} items on {}? This cannot be undone.",
+                            );
+                            olo_kit::words::fill(&warning, &[&rp.host])
+                        }
                     };
-                    let msg = olo_kit::tr!("Permanently delete {} on {}? This cannot be undone.", what, rp.host);
                     let id = self.id;
                     let _ = open_alert(cx, "Delete", "trash-full", &msg, &["Cancel", "Delete"], move |choice, _| {
                         if *choice == Some(1) {
@@ -5034,6 +5040,32 @@ mod tests {
                 assert!(words.contains(&"1 von 1 ausgewählt"), "{width} pt: {words:?}");
                 assert_eq!(words.iter().any(|text| text.ends_with(" frei")), show_free, "{width} pt: {words:?}");
             }
+        });
+    }
+
+    #[test]
+    fn a_missing_remote_address_translates_the_notice_and_keeps_the_path_and_host() {
+        use super::{AddressOutcome, FolderMsg, FolderWin};
+        use olo_kit::View as _;
+
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let dir = crate::test_dir::new("missing-address-");
+            let root = dir.path().to_owned();
+            let tree = lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 620.0, 320.0),
+                move |cx| FolderWin::new(1, root.clone(), crate::ViewMode::List, false, cx),
+                |view, cx| {
+                    view.begin_path_edit(cx);
+                    let menus = view.menus(cx, false, &crate::places(), &crate::undo_names());
+                    let navigator = menus.iter().find_map(|m| m.find_action("navigator")).unwrap();
+                    assert_eq!((navigator.label.as_str(), navigator.checked), ("Navigationsleiste anzeigen", view.navigator_visible()));
+                    let outcome = AddressOutcome::MissingRemote { host: "Open".into(), resolved: "/Save".into() };
+                    view.message(FolderMsg::AddressResolved { edit_gen: view.path_edit_gen, hidden: view.hidden, outcome }, cx);
+                },
+            );
+            let words: Vec<_> = tree.iter().filter_map(|n| n.name.as_deref()).collect();
+            assert!(words.contains(&"Unter /Save auf Open ist nichts."), "{words:?}");
         });
     }
 

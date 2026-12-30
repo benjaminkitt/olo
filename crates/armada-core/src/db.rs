@@ -2351,7 +2351,7 @@ impl Db {
             return Ok(HashMap::new());
         }
         let c = self.read_conn();
-        let mut stmt = c.prepare_cached(&format!("SELECT e.seq, {ACTIVITY_WRITER} FROM json_each(?2) j JOIN events e ON e.seq = j.value WHERE e.tree_id = ?1"))?;
+        let mut stmt = c.prepare_cached(&format!("SELECT e.seq, {ACTIVITY_WRITER} FROM json_each(?2) j CROSS JOIN events e ON e.seq = j.value WHERE e.tree_id = ?1"))?;
         let rows = stmt.query_map(params![tree, serde_json::to_string(seqs)?], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, Option<String>>(1)?)))?;
         let mut writers = HashMap::new();
         for row in rows {
@@ -2809,7 +2809,7 @@ impl Db {
         }
         let c = self.read_conn();
         let mut given: HashMap<String, Vec<i64>> = HashMap::new();
-        let mut of_pins = c.prepare_cached("SELECT e.act_key, e.seq FROM json_each(?1) j JOIN events e ON e.seq = j.value WHERE e.tree_id = ?2 AND e.act IN ('pin', 'pin_changed')")?;
+        let mut of_pins = c.prepare_cached("SELECT e.act_key, e.seq FROM json_each(?1) j CROSS JOIN events e ON e.seq = j.value WHERE e.tree_id = ?2 AND e.act IN ('pin', 'pin_changed')")?;
         for of in of_pins.query_map(params![serde_json::to_string(seqs)?, tree_id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))? {
             let (name, seq) = of?;
             given.entry(name).or_default().push(seq);
@@ -2823,7 +2823,7 @@ impl Db {
         };
         let mut back = c.prepare_cached(&format!("{OF} AND seq <= ?3 ORDER BY seq DESC"))?;
         let mut on = c.prepare_cached(&format!("{OF} AND seq > ?3 ORDER BY seq"))?;
-        let mut taken: Vec<u64> = seqs.to_vec();
+        let mut taken: BTreeSet<u64> = seqs.iter().copied().collect();
         let mut past = HashMap::new();
         for counted in counted_to {
             let Some(given) = given.get(&counted.name) else { continue };
@@ -2844,7 +2844,7 @@ impl Db {
                 if shown {
                     (seen, last) = (seen.max(e.to.unwrap_or(0)), e.seq);
                     if e.change {
-                        taken.push(e.seq as u64);
+                        taken.insert(e.seq as u64);
                     }
                 } else if e.change {
                     next = Some(e.seq as u64);
@@ -2859,12 +2859,15 @@ impl Db {
                     }
                 }
             }
-            taken.retain(|&seq| seq as i64 <= last || !given.contains(&(seq as i64)));
+            // Reconsider only this pin's rows. A mark can name thousands of pins.
+            for &seq in given {
+                if seq > last {
+                    taken.remove(&(seq as u64));
+                }
+            }
             past.extend(next.map(|next| (counted.name.clone(), next)));
         }
-        taken.sort_unstable();
-        taken.dedup();
-        Ok((taken, past))
+        Ok((taken.into_iter().collect(), past))
     }
 
     /// What was done of pin `name` of `tree_id` written, in its order, each with the marks people
@@ -6091,6 +6094,60 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Looking at a pin or identifying the writer of its change should cost
+    /// the same with a long unrelated history in the same project.
+    #[test]
+    fn a_pin_mark_and_its_writer_skip_unrelated_events() {
+        use olo_armada_proto::activity::PinCounted;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering::Relaxed},
+        };
+
+        let dir = crate::engine::tests::short_test_dir("pin-lookup");
+        let db = Db::open(dir.join("marks.db")).unwrap();
+        let append = |name: &str, n: u64| {
+            let events = (1..=n)
+                .map(|to| PinEvent {
+                    kind: EventKind::PinChanged,
+                    agent_id: Some("writer".into()),
+                    handle: Some("builder".into()),
+                    summary: name.into(),
+                    payload: serde_json::json!({"name": name, "title": name, "count": 1}),
+                    to,
+                    marks: Vec::new(),
+                })
+                .collect();
+            db.append_pin_events("site", name, events).unwrap()
+        };
+        let seq = append("build", 1)[0].seq;
+        let steps = Arc::new(AtomicU64::new(0));
+        let counter = steps.clone();
+        db.with_conn(|c| {
+            c.progress_handler(
+                1,
+                Some(move || {
+                    counter.fetch_add(1, Relaxed);
+                    false
+                }),
+            )
+            .unwrap()
+        });
+        let cost = || {
+            steps.store(0, Relaxed);
+            let (seen, next) = db.pin_events_shown("site", "reader", &[seq], &[PinCounted { name: "build".into(), to: 1 }]).unwrap();
+            assert_eq!(seen, [seq]);
+            assert!(next.is_empty());
+            let mark = steps.swap(0, Relaxed);
+            assert_eq!(db.activity_writers("site", &[seq]).unwrap()[&seq], "writer");
+            (mark, steps.load(Relaxed))
+        };
+        let before = cost();
+        append("other", 500);
+        let after = cost();
+        assert!(after.0 <= 2 * before.0 + 100 && after.1 <= 2 * before.1 + 100, "SQLite steps for the mark and its writer grew from {before:?} to {after:?}");
+    }
 
     /// Every transaction of the crate begins through [`write_tx`], IMMEDIATE: one begun any
     /// other way (DEFERRED, as rusqlite's `transaction()` begins one) is refused at its first

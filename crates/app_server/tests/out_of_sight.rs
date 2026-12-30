@@ -707,14 +707,25 @@ fn a_screen_share_follows_the_latest_commit() {
     buffer.destroy();
 }
 
-/// A regular desktop changes a transparent pixel after a second at rest
-/// to keep the graphics driver's memory warm. The viewer should wait
-/// even when a client draws a real pixel at the same position.
+#[test]
+#[ignore = "live: drawing and sharing a single pixel on a private display"]
+fn a_software_display_at_rest_draws_only_the_real_pixel_change() {
+    check_still_display(Server::start(), false);
+}
+
 #[test]
 #[ignore = "live: a waiting share of an ordinary private display"]
 fn a_screen_share_waits_for_a_visible_change_on_a_still_desktop() {
+    // Exercise the GPU's periodic pixel on the private software renderer.
+    let parent = std::process::id().to_string();
+    let server = Server::start_with(&[("OLO_TEST_DESKTOP_ID", "warm-pixel"), ("OLO_HEADLESS_TEST_WARMUP", &parent)]);
+    check_still_display(server, true);
+}
+
+/// A change to the transparent pixel should never reach the viewer.
+/// A real pixel painted at the same position must always reach it.
+fn check_still_display(server: Server, warm: bool) {
     use zwlr_layer_surface_v1::Anchor;
-    let server = Server::start();
     server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.), ..Default::default() } });
     let mut app = App::connect(&server, 6);
     let qh = app.queue.handle();
@@ -749,8 +760,12 @@ fn a_screen_share_waits_for_a_visible_change_on_a_still_desktop() {
     let waiting = share.create_frame(&app.queue.handle(), ());
     app.capture(&waiting, &buffer);
     app.sync();
+    // Cross a full one-second warm-up interval. Reading the actual display
+    // also gives a late compositor a chance to process the due frame.
+    server.draws();
     std::thread::sleep(std::time::Duration::from_millis(1100));
     assert!(server.display_picture("HEADLESS-1") == original, "the desktop changed");
+    assert_eq!(server.draws() > 0, warm, "the compositor drew an unexpected number of pictures while idle");
     app.sync();
     assert!(!app.client.ready, "the still share reported damage at {:?}", app.client.damage);
 

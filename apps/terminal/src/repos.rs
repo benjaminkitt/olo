@@ -361,7 +361,7 @@ impl Terminal {
         }
         let name = rename.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let from = self.worktrees.get(&main).and_then(|l| l.iter().find(|w| w.main)).and_then(|w| w.branch.clone());
-        let title = if rename.is_some() { "Rename Worktree" } else { "New Worktree" };
+        let title = if rename.is_some() { olo_kit::words::tr("Rename Worktree") } else { olo_kit::words::tr("New Worktree") };
         let (w, h) = (DIALOG_W as u32, DIALOG_H as u32);
         // (Its name's field is its view's: Return in it creates, and what
         // was wrong with the last name goes as another is typed.)
@@ -446,10 +446,10 @@ impl Terminal {
         } else {
             div()
         };
-        let label = if d.rename.is_some() { "Rename" } else { "Create" };
+        let action = if d.rename.is_some() { Button::new("Rename") } else { Button::new("Create") };
         let row = widgets::button_row()
             .child(Button::new(if busy { "Stop" } else { "Cancel" }).on_click(on(move |t, _: &ClickEvent, _| t.worktree_cancel(&mut Cx, id))))
-            .child(Button::new(label).default(true).enabled(ready).on_click(on(move |t, _: &ClickEvent, _| t.worktree_submit(&mut Cx, id))));
+            .child(action.default(true).enabled(ready).on_click(on(move |t, _: &ClickEvent, _| t.worktree_submit(&mut Cx, id))));
         div()
             .size_full()
             .track_focus(&sh.focus)

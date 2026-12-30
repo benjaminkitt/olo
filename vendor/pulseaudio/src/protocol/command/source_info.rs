@@ -111,7 +111,7 @@ pub struct SourceInfo {
     /// at any given time.
     pub ports: Vec<PortInfo>,
 
-    /// The index of the currently active port.
+    /// The active port's index, or the length of the list if none matched.
     pub active_port: usize,
 
     /// The list of supported sample formats.
@@ -183,14 +183,9 @@ impl TagStructRead for SourceInfo {
                 });
             }
 
-            let active_port_name = ts.read_string()?;
-            if let Some(port) = active_port_name {
-                source.active_port = source
-                    .ports
-                    .iter()
-                    .position(|p| port.to_bytes() == p.name.as_bytes())
-                    .unwrap_or(0);
-            }
+            // Olo: a missing or stale name says nothing about port zero.
+            // The writer already sends no name for an out-of-range index.
+            source.active_port = ts.read_string()?.and_then(|port| source.ports.iter().position(|p| port == p.name)).unwrap_or(source.ports.len());
         }
 
         if protocol_version >= 21 {

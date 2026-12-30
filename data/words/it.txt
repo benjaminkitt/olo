@@ -2347,8 +2347,8 @@ Chiedi del meteo…
 Ask about your calendars
 Chiedi dei tuoi calendari
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-Fai una domanda sui calendari. L’assistente vede gli eventi dei calendari visualizzati, dal mese scorso ai prossimi quattro mesi. Può preparare eventi che verranno aggiunti solo quando li salvi.
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+Chiedi qui informazioni sui tuoi calendari. L’assistente riceve gli eventi dei calendari visibili, da un mese fa fino ai prossimi quattro mesi. Può proporre nuovi eventi e modifiche. Non viene salvato nulla finché non premi il pulsante sulla scheda della proposta.
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Chiedi a un agente uno standup, un burn-down o qualsiasi altra cosa possa tenere aggiornata, e la fissa qui (oa pin set). Ciò che premi su un pin viene detto all’agente che l’ha creato.
@@ -5278,6 +5278,9 @@ Copertura
 Crate
 Crate
 
+Create
+Crea
+
 Create Link
 Crea collegamento
 
@@ -6935,6 +6938,27 @@ Variabili di ambiente da rimuovere · {}
 Erase All Backups…
 Elimina tutti…
 
+Validate Fully
+Verifica integrale
+
+Delete Backups
+Elimina backup
+
+Erase All Backups
+Cancella tutti i backup
+
+Erase All
+Cancella tutto
+
+(up to {})
+(fino a {})
+
+A fresh backup starts right after, copying everything again.
+Subito dopo parte un nuovo backup che copia di nuovo tutto.
+
+The next backup (when you click {}) copies everything again.
+Quando fai clic su “{}”, il prossimo backup copia di nuovo tutto.
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 Eliminare tutti i backup in {}? Verrà liberato lo spazio occupato da ogni versione dei file, inclusi i backup di altri computer nella stessa posizione. {} L’eliminazione è definitiva.
 
@@ -7570,6 +7594,18 @@ Trova il telefono
 
 Find:
 Trova:
+
+Case-sensitive
+Distingui maiuscole e minuscole
+
+Whole words only
+Solo parole intere
+
+Wrap-around search
+Continua dall’estremità opposta
+
+Search backward
+Cerca all’indietro
 
 Finding the server…
 Ricerca del server…
@@ -10132,6 +10168,33 @@ Mostra pin
 Show in Activity
 Mostra in Attività
 
+{} · transcript
+{} · Trascrizione
+
+Filter Activity
+Filtra attività
+
+Group Activity
+Raggruppa attività
+
+Dismiss Error
+Nascondi errore
+
+Minimize Floating Terminal
+Riduci a icona il terminale mobile
+
+Close Floating Terminal
+Chiudi terminale mobile
+
+No command waiting for approval.
+Nessun comando in attesa di approvazione.
+
+Couldn’t open {}
+Impossibile aprire {}
+
+Close:
+Chiudi:
+
 Show in {}
 Mostra in {}
 
@@ -10818,6 +10881,15 @@ Continua il lavoro attivato.
 
 Keep It Going in “{}”
 Continua il lavoro in «{}»
+
+the coding agent
+un agente di programmazione
+
+Terminal sends this message to {} in “{}” after a pause.
+Dopo una pausa, Terminal invia questo messaggio a {} in “{}”.
+
+Leave this blank to use “{}” from {}.
+Lascia vuoto il campo per usare “{}” da {}.
 
 Keep It Going says
 Messaggio di Continua il lavoro
@@ -13236,6 +13308,9 @@ Olo può impostare Worktrunk per usare la cartella di {} ({}). Le altre impostaz
 
 Use Terminal's Place
 Usa cartella di Terminale
+
+New Worktree
+Nuovo albero di lavoro
 
 New Worktree…
 Nuovo albero di lavoro…
@@ -17468,6 +17543,9 @@ Rinomina scheda
 Rename Tab…
 Rinomina scheda…
 
+Rename Worktree
+Rinomina albero di lavoro
+
 Rename Worktree…
 Rinomina albero di lavoro…
 
@@ -19138,6 +19216,85 @@ Mostra
 Show Agent
 Mostra agente
 
+Show Transcript
+Mostra trascrizione
+
+Show Terminal
+Mostra terminale
+
+Show Screen
+Mostra schermo
+
+Open in Agent Screens
+Apri in Schermi agente
+
+Show Controlling Agent
+Mostra l’agente che controlla lo schermo
+
+All states
+Tutti gli stati
+
+All types
+Tutti i tipi
+
+Standalone
+Indipendente
+
+Cancel Invitation
+Annulla invito
+
+Filter agents & screens…
+Filtra agenti e schermi…
+
+Group by Session
+Per sessione
+
+Group by Priority
+Per priorità
+
+Show in Sidebar
+Mostra nella barra laterale
+
+{} of {} shown
+{} su {} visibili
+
+No agents or screens match “{}”.
+Nessun agente o schermo corrisponde a “{}”.
+
+No matching agents or screens.
+Nessun agente o schermo corrisponde.
+
+No screens running
+Nessuno schermo attivo
+
+Screens appear here when an agent opens one.
+Gli schermi aperti dagli agenti appaiono qui.
+
+Loading transcript…
+Caricamento trascrizione…
+
+Transcript unavailable
+Trascrizione non disponibile
+
+Waiting for the agent’s first turn…
+In attesa del primo turno dell’agente…
+
+Showing the latest 1 MB of a long transcript.
+Viene mostrato solo l’ultimo MB della lunga trascrizione.
+
+Thinking
+Ragionamento
+
+Jump to Live
+Vai alla diretta
+
+Jump to End
+Vai alla fine
+
+Paused · {n} new
+one: In pausa · {n} novità
+other: In pausa · {n} novità
+
 Show Agent Tree
 Mostra l’albero degli agenti
 
@@ -19197,6 +19354,18 @@ Mostra cartella
 
 Show Hidden Files
 Mostra file nascosti
+
+Show Navigator
+Mostra barra di navigazione
+
+Show Host in Olo Rex Client
+Mostra host in Olo Rex Client
+
+Open Rex
+Apri Rex
+
+A path: /…, ~/…, rex://host/… or a name here
+Un percorso: /…, ~/…, rex://host/… o un nome qui
 
 Show Idle Panes in Activity
 Mostra riquadri inattivi in Attività
@@ -20141,6 +20310,47 @@ Arresta schermo…
 
 Stop Sharing
 Interrompi condivisione
+
+Stop Subagents…
+Ferma sotto-agenti…
+
+Stop {}…
+Ferma {}…
+
+Stop {}?
+Fermare {}?
+
+{n} subagents
+one: {n} sotto-agente
+other: {n} sotto-agenti
+
+{n} commands
+one: {n} comando
+other: {n} comandi
+
+{}, and {}
+{} e {}
+
+This interrupts {}. Its tab will close.
+Rex interromperà {} e chiuderà la scheda corrispondente.
+
+This interrupts {}.
+Rex interromperà {}.
+
+Their tabs will close.
+Le schede corrispondenti verranno chiuse.
+
+Stop Command
+Ferma comando
+
+Stop Commands
+Ferma comandi
+
+Stop Subagents
+Ferma sotto-agenti
+
+Stop Subagents and Commands
+Ferma sotto-agenti e comandi
 
 Stop Subagent
 Ferma sotto-agente
@@ -26938,6 +27148,15 @@ op ha eliminato “{}”.
 
 op moved “{}” to the Archive.
 op ha spostato “{}” nell’archivio.
+
+With no account chosen, Passwords keeps its items only on this computer.
+Se non scegli un account, Passwords conserva gli elementi solo su questo computer.
+
+op’s Restore of “{}”
+Ripristino di “{}” da parte di op
+
+op restored “{}” from the Archive.
+op ha ripristinato “{}” dall’archivio.
 
 op moved “{}” to {}.
 op ha spostato “{}” in {}.
@@ -35599,6 +35818,103 @@ DSA (1024 bit)
 SSH Key Rotation
 Rotazione delle chiavi SSH
 
+Optional passphrase
+Frase segreta facoltativa
+
+Filename
+Nome file
+
+Generating…
+Generazione…
+
+Generate Ed25519 Key
+Genera chiave Ed25519
+
+Copied Public Key
+Chiave pubblica copiata
+
+Copy Public Key
+Copia chiave pubblica
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+Chiavi precondivise post-quantistiche di WireGuard
+
+No WireGuard tunnels missing PresharedKey were detected.
+Nessun tunnel WireGuard senza PresharedKey rilevato.
+
+Generate 256-Bit Pre-Shared Key
+Genera chiave precondivisa a 256 bit
+
+Copied (Clears in 45 s)
+Copiata (si cancella tra 45 s)
+
+Copy Secret PSK
+Copia PSK segreta
+
+Disk Encryption (LUKS → AES-256-XTS)
+Cifratura del disco (LUKS → AES-256-XTS)
+
+Open DiskBackup
+Apri DiskBackup
+
+New SSH key filename
+Nome del file della nuova chiave SSH
+
+SSH key comment
+Commento della chiave SSH
+
+Passphrase (optional)
+Frase segreta (facoltativa)
+
+No manual key or tunnel migrations are required.
+Non devi migrare manualmente chiavi o tunnel.
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+In ~/.ssh non sono state trovate chiavi DSA deboli né chiavi RSA inferiori a 3072 bit.
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+Aggiungi questa chiave pubblica a GitHub e ai tuoi server remoti. Verifica di poter accedere, poi ritira la vecchia chiave debole.
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+Incolla questa riga senza modificarla nella sezione [Peer] sia su questo computer sia sul peer WireGuard remoto.
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+Non sono state trovate chiavi SSH RSA/DSA deboli in ~/.ssh, tunnel WireGuard senza chiavi precondivise o volumi LUKS a 128 bit. Se vuoi, qui sotto puoi comunque generare una nuova chiave SSH Ed25519 o una chiave precondivisa a 256 bit per WireGuard.
+
+{n} weak local SSH keys
+one: {n} chiave SSH locale debole
+other: {n} chiavi SSH locali deboli
+
+{n} WireGuard tunnels without a pre-shared key
+one: {n} tunnel WireGuard senza chiave precondivisa
+other: {n} tunnel WireGuard senza chiave precondivisa
+
+{n} 128-bit LUKS volumes
+one: {n} volume LUKS a 128 bit
+other: {n} volumi LUKS a 128 bit
+
+~/.ssh/config classical-only KexAlgorithms override
+KexAlgorithms in ~/.ssh/config consente solo algoritmi classici
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• In ~/.ssh/config è impostato `{}`. Rimuovi questa riga o anteponi `{}`.
+
+Saved to {} ({})
+Salvato in {} ({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+Per passare da AES-XTS a 128 bit a 256 bit su un disco cifrato (chiave XTS a 512 bit + Argon2id), procedi con cautela dopo aver verificato il backup.
+
+Back up with Olo DiskBackup first.
+Esegui prima un backup con Olo DiskBackup.
+
+Boot from a Fedora live USB and run:
+Avvia da una chiavetta USB live di Fedora ed esegui:
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+one: {n} peer non ha una PresharedKey a 256 bit. Aggiungi la stessa riga PresharedKey sotto [Peer] a entrambe le estremità.
+other: {n} peer non hanno una PresharedKey a 256 bit. Aggiungi la stessa riga PresharedKey sotto [Peer] a entrambe le estremità.
+
 Recommended OS-Level Upgrades
 Aggiornamenti di sistema consigliati
 
@@ -43072,6 +43388,22 @@ La posizione originale di “{}” non è registrata, quindi non si può rimette
 
 There’s nothing at {}.
 Non c’è nulla in {}.
+
+There’s nothing at {} on {}.
+Nessun elemento nel percorso {} su {}.
+
+Couldn’t open {}: {}
+Impossibile aprire {}: {}
+
+Couldn’t open “{}”: {}
+Impossibile aprire “{}”: {}
+
+Permanently delete “{}” on {}? This cannot be undone.
+Eliminare definitivamente “{}” su {}? Non puoi annullare questa operazione.
+
+Permanently delete {n} items on {}? This cannot be undone.
+one: Eliminare definitivamente {n} elemento su {}? Non puoi annullare questa operazione.
+other: Eliminare definitivamente {n} elementi su {}? Non puoi annullare questa operazione.
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 Queste app scelgono lo scambio di chiavi Diffie-Hellman a 1024 bit di Secret Service o nessuna crittografia. Olo Secrets accetta entrambi perché continuino a funzionare.
@@ -51768,9 +52100,6 @@ Associa ogni colonna di destinazione una volta sola.
 Move the contents of {} before expanding the pivot table.
 Sposta il contenuto di {} prima di espandere la tabella pivot.
 
-Open Rex
-Apri Rex
-
 Open a database.
 Apri un database.
 
@@ -53209,9 +53538,6 @@ Condividi con
 
 Share with All Hosts
 Condividi con tutti gli host
-
-Show Terminal
-Mostra terminale
 
 Some hosts still need to sync. Check Host Sync.
 Alcuni host devono ancora sincronizzarsi. Verifica Sincronizzazione host.

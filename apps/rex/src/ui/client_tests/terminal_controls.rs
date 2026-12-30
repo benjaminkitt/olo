@@ -443,6 +443,31 @@ fn find_and_page_commands_act_on_the_visible_transcript_and_leave_the_terminal_a
     assert!(position().0 < page);
     desk.key("escape");
     assert!(transcript.lock().unwrap().matches.is_empty());
+
+    // Two entries arrived while the reader was looking at the first page.
+    desk.run("client.scroll.top");
+    olo_kit::words::set("de");
+    {
+        let mut log = transcript.lock().unwrap();
+        log.streaming = true;
+        log.paused_unseen = 2;
+    }
+    drawn(&desk.window, |cx| {
+        cx.update_main_view(|v: &mut RexWindow, cx| {
+            v.presentation.status_parts = Some(status_parts::StatusParts::new([("transcript".into(), String::new(), true)]).unwrap());
+            cx.invalidate();
+        })
+        .unwrap();
+    });
+    let labels = drawn(&desk.window, |cx| cx.agent_nodes().into_iter().filter_map(|n| n.name.map(|s| s.to_string())).collect::<Vec<_>>());
+    assert!(labels.iter().any(|s| s == "Pausiert · 2 neu"), "{labels:?}");
+    assert!(labels.iter().any(|s| s == "Build log · Protokoll"), "{labels:?}");
+    desk.click("Live folgen");
+    olo_kit::lint::until_drawn(&desk.window, "the transcript at the live end", |v, _| {
+        let scroll = &v.transcript_scroll;
+        (f32::from(scroll.max_offset().height) + f32::from(scroll.offset().y)).abs() < 1.
+    });
+    assert!(transcript.lock().unwrap().follow);
     let b = block.lock().unwrap();
     assert_eq!(b.search.total_matches(), 0);
     assert_eq!(b.terminal.scrollbar().offset, 5);

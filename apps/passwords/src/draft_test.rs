@@ -1526,6 +1526,19 @@ fn deleting_several_items_explains_which_selection_can_be_undone_in_german() {
 }
 
 #[test]
+fn the_account_picker_explains_local_storage_in_the_windows_language() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
+    olo_kit::words::set("de");
+    {
+        let mut a = app();
+        a.change_account();
+        a.accounts = Accounts::Found(Vec::new());
+    }
+    let labels: Vec<_> = nodes(&main, |_| true).into_iter().filter_map(|n| n.name).collect();
+    assert!(labels.iter().any(|s| s == "Ohne ausgewähltes Konto speichert Passwords die Objekte nur auf diesem Computer."), "{labels:?}");
+}
+
+#[test]
 fn the_reset_warning_explains_what_stays_in_the_account_in_german() {
     let Some(_main) = start_own(std::thread::current().name().unwrap(), [1000, 700]) else { return };
     olo_kit::words::set("de");

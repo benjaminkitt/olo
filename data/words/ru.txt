@@ -2365,8 +2365,8 @@ Ask about the weather…
 Ask about your calendars
 Спросить о календарях
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-Задайте вопрос о календарях. Помощник видит события открытых календарей за прошлый месяц и на четыре месяца вперёд. Он может подготовить событие, а в календарь оно попадёт после сохранения.
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+Задавайте здесь вопросы о календарях. Помощник получает события видимых календарей за прошедший месяц и на четыре месяца вперёд. Он может предложить новые события и изменения. Пока вы не нажмёте кнопку на карточке предложения, ничего не сохранится.
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Попросите агента о стендапе, диаграмме сгорания или о чём-то ещё, что он может держать в актуальном виде, и он закрепит это здесь (oa pin set). То, что вы нажимаете на закрепе, передаётся агенту, который его сделал.
@@ -5362,6 +5362,9 @@ Cover
 Crate
 Крейт
 
+Create
+Создать
+
 Create Link
 Создать ссылку
 
@@ -7051,6 +7054,27 @@ Environment variables to remove · {}
 Erase All Backups…
 Стереть всё…
 
+Validate Fully
+Полная проверка
+
+Delete Backups
+Удалить резервные копии
+
+Erase All Backups
+Стереть все резервные копии
+
+Erase All
+Стереть всё
+
+(up to {})
+(до {})
+
+A fresh backup starts right after, copying everything again.
+Сразу после этого начнётся новое резервное копирование. Все данные будут скопированы заново.
+
+The next backup (when you click {}) copies everything again.
+Когда вы нажмёте «{}», при следующем резервном копировании все данные будут скопированы заново.
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 Стереть все резервные копии в {}? Будут удалены все версии всех файлов, в том числе копии с других компьютеров. Занятое ими место освободится. {} Это действие необратимо.
 
@@ -7704,6 +7728,18 @@ Find your phone
 
 Find:
 Найти:
+
+Case-sensitive
+Учитывать регистр
+
+Whole words only
+Только слова целиком
+
+Wrap-around search
+Искать по кругу
+
+Search backward
+Искать в обратном направлении
 
 Finding the server…
 Поиск сервера…
@@ -10282,6 +10318,33 @@ Show Pins
 Show in Activity
 Показать в активности
 
+{} · transcript
+{} · История диалога
+
+Filter Activity
+Фильтр активности
+
+Group Activity
+Группировать активность
+
+Dismiss Error
+Скрыть ошибку
+
+Minimize Floating Terminal
+Свернуть плавающий терминал
+
+Close Floating Terminal
+Закрыть плавающий терминал
+
+No command waiting for approval.
+Нет команд, ожидающих одобрения.
+
+Couldn’t open {}
+Не удалось открыть {}
+
+Close:
+Закрыть:
+
 Show in {}
 Показать в {}
 
@@ -11004,6 +11067,15 @@ Keep It Going enabled.
 
 Keep It Going in “{}”
 Продолжать работу в «{}»
+
+the coding agent
+агенту программирования
+
+Terminal sends this message to {} in “{}” after a pause.
+После паузы Terminal отправит это сообщение {} во вкладке «{}».
+
+Leave this blank to use “{}” from {}.
+Оставьте поле пустым, чтобы использовать «{}» из {}.
 
 Keep It Going says
 Сообщение для продолжения
@@ -13452,6 +13524,9 @@ Olo может задать для Worktrunk папку из раздела {} (
 
 Use Terminal's Place
 Использовать папку Терминала
+
+New Worktree
+Новое рабочее дерево
 
 New Worktree…
 Новое рабочее дерево…
@@ -17716,6 +17791,9 @@ Rename Tab
 Rename Tab…
 Переименовать вкладку…
 
+Rename Worktree
+Переименовать рабочее дерево
+
 Rename Worktree…
 Переименовать рабочее дерево…
 
@@ -19396,6 +19474,87 @@ Show
 Show Agent
 Показать агента
 
+Show Transcript
+Показать историю диалога
+
+Show Terminal
+Показать терминал
+
+Show Screen
+Показать экран
+
+Open in Agent Screens
+Открыть в «Экранах агентов»
+
+Show Controlling Agent
+Показать управляющего агента
+
+All states
+Все статусы
+
+All types
+Все типы
+
+Standalone
+Отдельный
+
+Cancel Invitation
+Отменить приглашение
+
+Filter agents & screens…
+Фильтр агентов и экранов…
+
+Group by Session
+По сеансам
+
+Group by Priority
+По приоритету
+
+Show in Sidebar
+На боковую панель
+
+{} of {} shown
+Показано {} из {}
+
+No agents or screens match “{}”.
+По запросу «{}» нет ни агентов, ни экранов.
+
+No matching agents or screens.
+Нет подходящих агентов или экранов.
+
+No screens running
+Нет активных экранов
+
+Screens appear here when an agent opens one.
+Когда агент откроет экран, он появится здесь.
+
+Loading transcript…
+Загрузка истории диалога…
+
+Transcript unavailable
+История диалога недоступна
+
+Waiting for the agent’s first turn…
+Ожидание первого ответа агента…
+
+Showing the latest 1 MB of a long transcript.
+Показан только последний мегабайт истории диалога.
+
+Thinking
+Размышляет
+
+Jump to Live
+К новым записям
+
+Jump to End
+В конец
+
+Paused · {n} new
+one: Пауза · {n} новая запись
+few: Пауза · {n} новые записи
+many: Пауза · {n} новых записей
+other: Пауза · {n} новой записи
+
 Show Agent Tree
 Показать дерево агентов
 
@@ -19455,6 +19614,18 @@ Show Folder
 
 Show Hidden Files
 Показывать скрытые файлы
+
+Show Navigator
+Показывать панель навигации
+
+Show Host in Olo Rex Client
+Показать узел в Olo Rex Client
+
+Open Rex
+Открыть Rex
+
+A path: /…, ~/…, rex://host/… or a name here
+Путь: /…, ~/…, rex://host/… или имя в этой папке
 
 Show Idle Panes in Activity
 Показывать неактивные панели в «Активности»
@@ -20403,6 +20574,51 @@ Stop Screen…
 
 Stop Sharing
 Прекратить общий доступ
+
+Stop Subagents…
+Остановить субагентов…
+
+Stop {}…
+Остановить {}…
+
+Stop {}?
+Остановить {}?
+
+{n} subagents
+one: {n} субагента
+few: {n} субагентов
+many: {n} субагентов
+other: {n} субагента
+
+{n} commands
+one: {n} команду
+few: {n} команды
+many: {n} команд
+other: {n} команды
+
+{}, and {}
+{} и {}
+
+This interrupts {}. Its tab will close.
+Rex прервёт работу {} и закроет соответствующую вкладку.
+
+This interrupts {}.
+Rex прервёт работу {}.
+
+Their tabs will close.
+Соответствующие вкладки закроются.
+
+Stop Command
+Остановить команду
+
+Stop Commands
+Остановить команды
+
+Stop Subagents
+Остановить субагентов
+
+Stop Subagents and Commands
+Остановить субагентов и команды
 
 Stop Subagent
 Остановить субагента
@@ -27276,6 +27492,15 @@ op удалил «{}».
 
 op moved “{}” to the Archive.
 op перенёс «{}» в архив.
+
+With no account chosen, Passwords keeps its items only on this computer.
+Если не выбрать учётную запись, Passwords будет хранить записи только на этом компьютере.
+
+op’s Restore of “{}”
+Восстановление «{}» через op
+
+op restored “{}” from the Archive.
+Команда op восстановила «{}» из архива.
 
 op moved “{}” to {}.
 op перенёс «{}» в {}.
@@ -36367,6 +36592,111 @@ DSA (1024 бита)
 SSH Key Rotation
 Замена ключей SSH
 
+Optional passphrase
+Необязательная парольная фраза
+
+Filename
+Имя файла
+
+Generating…
+Создание…
+
+Generate Ed25519 Key
+Создать ключ Ed25519
+
+Copied Public Key
+Открытый ключ скопирован
+
+Copy Public Key
+Копировать открытый ключ
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+Квантово-стойкие общие ключи WireGuard
+
+No WireGuard tunnels missing PresharedKey were detected.
+Туннели WireGuard без PresharedKey не обнаружены.
+
+Generate 256-Bit Pre-Shared Key
+Создать общий 256-битный ключ
+
+Copied (Clears in 45 s)
+Скопировано (удалится через 45 с)
+
+Copy Secret PSK
+Копировать секретный PSK
+
+Disk Encryption (LUKS → AES-256-XTS)
+Шифрование диска (LUKS → AES-256-XTS)
+
+Open DiskBackup
+Открыть DiskBackup
+
+New SSH key filename
+Имя файла нового ключа SSH
+
+SSH key comment
+Комментарий к ключу SSH
+
+Passphrase (optional)
+Парольная фраза (необязательно)
+
+No manual key or tunnel migrations are required.
+Переносить ключи или туннели вручную не требуется.
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+В ~/.ssh нет слабых ключей DSA или ключей RSA короче 3072 бит.
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+Добавьте этот открытый ключ в GitHub и на удалённые серверы. Убедитесь, что можете войти, затем выведите из обращения старый слабый ключ.
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+Вставьте эту строку без изменений в раздел [Peer] на этом компьютере и на удалённом узле WireGuard.
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+Не найдено ни слабых ключей SSH RSA/DSA в ~/.ssh, ни туннелей WireGuard без общего ключа, ни 128-битных томов LUKS. При желании ниже можно создать новый ключ SSH Ed25519 или общий 256-битный ключ WireGuard.
+
+{n} weak local SSH keys
+one: {n} слабый локальный ключ SSH
+few: {n} слабых локальных ключа SSH
+many: {n} слабых локальных ключей SSH
+other: {n} слабого локального ключа SSH
+
+{n} WireGuard tunnels without a pre-shared key
+one: {n} туннель WireGuard без общего ключа
+few: {n} туннеля WireGuard без общего ключа
+many: {n} туннелей WireGuard без общего ключа
+other: {n} туннеля WireGuard без общего ключа
+
+{n} 128-bit LUKS volumes
+one: {n} 128-битный том LUKS
+few: {n} 128-битных тома LUKS
+many: {n} 128-битных томов LUKS
+other: {n} 128-битного тома LUKS
+
+~/.ssh/config classical-only KexAlgorithms override
+параметр KexAlgorithms в ~/.ssh/config разрешает только классические алгоритмы
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• В ~/.ssh/config задано `{}`. Удалите эту строку или добавьте `{}` в начало.
+
+Saved to {} ({})
+Сохранено в {} ({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+Переход с 128-битного на 256-битное шифрование AES-XTS (512-битный ключ XTS + Argon2id) требует осторожности. Сначала проверьте резервную копию зашифрованного диска.
+
+Back up with Olo DiskBackup first.
+Создайте резервную копию с помощью Olo DiskBackup.
+
+Boot from a Fedora live USB and run:
+Загрузитесь с носителя Fedora Live USB и выполните команду:
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+one: У {n} узла нет 256-битного ключа PresharedKey. На обеих сторонах добавьте одинаковую строку PresharedKey в раздел [Peer].
+few: У {n} узлов нет 256-битного ключа PresharedKey. На обеих сторонах добавьте одинаковую строку PresharedKey в раздел [Peer].
+many: У {n} узлов нет 256-битного ключа PresharedKey. На обеих сторонах добавьте одинаковую строку PresharedKey в раздел [Peer].
+other: У {n} узла нет 256-битного ключа PresharedKey. На обеих сторонах добавьте одинаковую строку PresharedKey в раздел [Peer].
+
 Recommended OS-Level Upgrades
 Рекомендуемые обновления ОС
 
@@ -43956,6 +44286,24 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 По адресу {} ничего нет.
+
+There’s nothing at {} on {}.
+По адресу {} на хосте {} ничего нет.
+
+Couldn’t open {}: {}
+Не удалось открыть {}: {}
+
+Couldn’t open “{}”: {}
+Не удалось открыть «{}»: {}
+
+Permanently delete “{}” on {}? This cannot be undone.
+Удалить «{}» на хосте {} навсегда? Это действие нельзя отменить.
+
+Permanently delete {n} items on {}? This cannot be undone.
+one: Удалить {n} объект на хосте {} навсегда? Это действие нельзя отменить.
+few: Удалить {n} объекта на хосте {} навсегда? Это действие нельзя отменить.
+many: Удалить {n} объектов на хосте {} навсегда? Это действие нельзя отменить.
+other: Удалить {n} объекта на хосте {} навсегда? Это действие нельзя отменить.
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 Эти приложения выбирают 1024-битный обмен ключами Диффи-Хеллмана из Secret Service или работу без шифрования. Olo Secrets принимает и то и другое, чтобы они продолжали работать.
@@ -52660,9 +53008,6 @@ Map each destination column only once.
 Move the contents of {} before expanding the pivot table.
 Переместите содержимое ячейки {} перед расширением сводной таблицы.
 
-Open Rex
-Открыть Rex
-
 Open a database.
 Откройте базу данных.
 
@@ -54111,9 +54456,6 @@ Share with
 
 Share with All Hosts
 Открыть доступ всем узлам
-
-Show Terminal
-Показать терминал
 
 Some hosts still need to sync. Check Host Sync.
 Не все узлы синхронизированы. Откройте раздел «Синхронизация узлов».

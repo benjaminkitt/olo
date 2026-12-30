@@ -2338,8 +2338,8 @@ Ask about the weather…
 Ask about your calendars
 詢問行事曆
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-在這裡詢問行事曆。助手可查看已顯示行事曆中過去一個月到未來四個月的行程，也可以起草行程，由您儲存後才會新增。
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+在這裡詢問日曆相關問題。助理會收到目前顯示的日曆中過去一個月和未來四個月的行程。助理可以建議新行程和變更。只有按下建議卡片上的按鈕後，才會儲存相關內容。
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 請代理做一份站會、燃盡圖或其他它能保持更新的內容，它就會釘選在這裡（oa pin set）。您在釘選上按下的內容會告訴製作它的代理。
@@ -5236,6 +5236,9 @@ Cover
 Crate
 Crate
 
+Create
+建立
+
 Create Link
 新增連結
 
@@ -6877,6 +6880,27 @@ Environment variables to remove · {}
 Erase All Backups…
 抹掉所有備份…
 
+Validate Fully
+完整驗證
+
+Delete Backups
+刪除備份
+
+Erase All Backups
+抹掉所有備份
+
+Erase All
+全部抹掉
+
+(up to {})
+（最多 {}）
+
+A fresh backup starts right after, copying everything again.
+接著會立即開始新的備份，重新拷貝所有內容。
+
+The next backup (when you click {}) copies everything again.
+按一下「{}」後，下次備份會重新拷貝所有內容。
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 抹掉 {} 中的所有備份嗎？所有檔案的所有版本（包括其他電腦的備份）都將刪除，佔用的空間會釋放。{} 此操作無法復原。
 
@@ -7503,6 +7527,18 @@ Find your phone
 
 Find:
 尋找：
+
+Case-sensitive
+區分大小寫
+
+Whole words only
+僅比對完整單字
+
+Wrap-around search
+循環搜尋
+
+Search backward
+反向搜尋
 
 Finding the server…
 正在尋找伺服器…
@@ -10057,6 +10093,33 @@ Show Pins
 Show in Activity
 在活動中顯示
 
+{} · transcript
+{} · 對話紀錄
+
+Filter Activity
+篩選活動
+
+Group Activity
+將活動分組
+
+Dismiss Error
+關閉錯誤提示
+
+Minimize Floating Terminal
+最小化浮動終端機
+
+Close Floating Terminal
+關閉浮動終端機
+
+No command waiting for approval.
+沒有等候核准的指令。
+
+Couldn’t open {}
+無法開啟 {}
+
+Close:
+關閉：
+
 Show in {}
 在 {} 中顯示
 
@@ -10725,6 +10788,15 @@ Keep It Going enabled.
 
 Keep It Going in “{}”
 在「{}」中繼續工作
+
+the coding agent
+程式設計代理程式
+
+Terminal sends this message to {} in “{}” after a pause.
+「{1}」中的操作暫停一段時間後，Terminal 會將這則訊息傳送給{0}。
+
+Leave this blank to use “{}” from {}.
+留空則使用{1}中設定的「{0}」。
 
 Keep It Going says
 繼續工作提示語
@@ -13128,6 +13200,9 @@ Olo 可將 Worktrunk 的資料夾設成{}中的資料夾（{}）。其他 Worktr
 
 Use Terminal's Place
 使用終端機的資料夾
+
+New Worktree
+新增工作樹
 
 New Worktree…
 新增工作樹…
@@ -17344,6 +17419,9 @@ Rename Tab
 Rename Tab…
 重新命名分頁…
 
+Rename Worktree
+重新命名工作樹
+
 Rename Worktree…
 重新命名工作樹…
 
@@ -19009,6 +19087,84 @@ Show
 Show Agent
 顯示代理程式
 
+Show Transcript
+顯示對話紀錄
+
+Show Terminal
+顯示終端機
+
+Show Screen
+顯示螢幕
+
+Open in Agent Screens
+在「代理螢幕」中開啟
+
+Show Controlling Agent
+顯示控制螢幕的代理程式
+
+All states
+所有狀態
+
+All types
+所有類型
+
+Standalone
+獨立執行
+
+Cancel Invitation
+取消邀請
+
+Filter agents & screens…
+篩選代理程式和螢幕…
+
+Group by Session
+依工作階段分組
+
+Group by Priority
+依優先順序分組
+
+Show in Sidebar
+在側邊欄顯示
+
+{} of {} shown
+共 {1} 項，顯示 {0} 項
+
+No agents or screens match “{}”.
+沒有符合「{}」的代理程式或螢幕。
+
+No matching agents or screens.
+沒有符合的代理程式或螢幕。
+
+No screens running
+沒有執行中的螢幕
+
+Screens appear here when an agent opens one.
+代理程式開啟的螢幕會顯示在這裡。
+
+Loading transcript…
+正在載入對話紀錄…
+
+Transcript unavailable
+無法顯示對話紀錄
+
+Waiting for the agent’s first turn…
+正在等候代理程式首次回覆…
+
+Showing the latest 1 MB of a long transcript.
+對話紀錄較長，僅顯示最後 1 MB。
+
+Thinking
+思考中
+
+Jump to Live
+跳到最新
+
+Jump to End
+跳到結尾
+
+Paused · {n} new
+other: 已暫停 · {n} 筆新內容
+
 Show Agent Tree
 顯示代理程式樹
 
@@ -19068,6 +19224,18 @@ Show Folder
 
 Show Hidden Files
 顯示隱藏檔案
+
+Show Navigator
+顯示導覽列
+
+Show Host in Olo Rex Client
+在 Olo Rex Client 中顯示主機
+
+Open Rex
+開啟 Rex
+
+A path: /…, ~/…, rex://host/… or a name here
+輸入路徑（/…、~/…、rex://host/…）或這裡的名稱
 
 Show Idle Panes in Activity
 在活動中顯示閒置窗格
@@ -20010,6 +20178,45 @@ Stop Screen…
 
 Stop Sharing
 停止共享
+
+Stop Subagents…
+停止子代理…
+
+Stop {}…
+停止{}…
+
+Stop {}?
+要停止{}嗎？
+
+{n} subagents
+other: {n} 個子代理
+
+{n} commands
+other: {n} 個指令
+
+{}, and {}
+{}和{}
+
+This interrupts {}. Its tab will close.
+Rex 會中斷{}並關閉對應的分頁。
+
+This interrupts {}.
+Rex 會中斷{}。
+
+Their tabs will close.
+對應的分頁將關閉。
+
+Stop Command
+停止指令
+
+Stop Commands
+停止指令
+
+Stop Subagents
+停止子代理
+
+Stop Subagents and Commands
+停止子代理和指令
 
 Stop Subagent
 停止子代理
@@ -26769,6 +26976,15 @@ op 已刪除「{}」。
 
 op moved “{}” to the Archive.
 op 已將「{}」移至封存。
+
+With no account chosen, Passwords keeps its items only on this computer.
+如果未選擇帳號，Passwords 只會將項目儲存在這部電腦上。
+
+op’s Restore of “{}”
+op 還原「{}」的操作
+
+op restored “{}” from the Archive.
+op 已從封存項目中還原「{}」。
 
 op moved “{}” to {}.
 op 已將「{}」移至{}。
@@ -35215,6 +35431,99 @@ DSA（1024 位元）
 SSH Key Rotation
 輪替 SSH 金鑰
 
+Optional passphrase
+通關片語（選填）
+
+Filename
+檔案名稱
+
+Generating…
+正在產生…
+
+Generate Ed25519 Key
+產生 Ed25519 金鑰
+
+Copied Public Key
+已複製公開金鑰
+
+Copy Public Key
+複製公開金鑰
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+WireGuard 抗量子預先共用金鑰
+
+No WireGuard tunnels missing PresharedKey were detected.
+未偵測到缺少 PresharedKey 的 WireGuard 通道。
+
+Generate 256-Bit Pre-Shared Key
+產生 256 位元預先共用金鑰
+
+Copied (Clears in 45 s)
+已複製（45 秒後清除）
+
+Copy Secret PSK
+複製秘密 PSK
+
+Disk Encryption (LUKS → AES-256-XTS)
+磁碟加密（LUKS → AES-256-XTS）
+
+Open DiskBackup
+開啟 DiskBackup
+
+New SSH key filename
+新 SSH 金鑰的檔案名稱
+
+SSH key comment
+SSH 金鑰註解
+
+Passphrase (optional)
+通關片語（選填）
+
+No manual key or tunnel migrations are required.
+無須手動移轉金鑰或通道。
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+在 ~/.ssh 中找不到弱式 DSA 金鑰或不足 3072 位元的 RSA 金鑰。
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+將此公開金鑰加入 GitHub 和遠端伺服器。確認可以登入後，再停用原本的弱式金鑰。
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+請在這部電腦和遠端 WireGuard 對等節點的 [Peer] 區段原樣貼上這一行。
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+未在 ~/.ssh 中找到弱式 RSA/DSA SSH 金鑰，也未找到沒有預先共用金鑰的 WireGuard 通道或 128 位元 LUKS 卷宗。如有需要，仍可在下方產生新的 Ed25519 SSH 金鑰或 256 位元 WireGuard 預先共用金鑰。
+
+{n} weak local SSH keys
+other: {n} 個本機弱式 SSH 金鑰
+
+{n} WireGuard tunnels without a pre-shared key
+other: {n} 條沒有預先共用金鑰的 WireGuard 通道
+
+{n} 128-bit LUKS volumes
+other: {n} 個 128 位元 LUKS 卷宗
+
+~/.ssh/config classical-only KexAlgorithms override
+~/.ssh/config 中的 KexAlgorithms 僅允許傳統演算法
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• ~/.ssh/config 中設定了 `{}`。請移除此行或在開頭加入 `{}`。
+
+Saved to {} ({})
+已儲存至 {}（{}）
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+將加密磁碟從 128 位元升級為 256 位元 AES-XTS（512 位元 XTS 金鑰 + Argon2id）前，請驗證備份並謹慎操作。
+
+Back up with Olo DiskBackup first.
+先使用 Olo DiskBackup 備份。
+
+Boot from a Fedora live USB and run:
+從 Fedora Live USB 啟動並執行以下指令。
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+other: {n} 個對等節點沒有 256 位元的 PresharedKey。請在兩端的 [Peer] 區段加入相同的 PresharedKey 行。
+
 Recommended OS-Level Upgrades
 建議的系統升級
 
@@ -42630,6 +42939,21 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 {} 處沒有任何內容。
+
+There’s nothing at {} on {}.
+主機 {1} 上沒有路徑 {0}。
+
+Couldn’t open {}: {}
+無法開啟 {}：{}
+
+Couldn’t open “{}”: {}
+無法開啟「{}」：{}
+
+Permanently delete “{}” on {}? This cannot be undone.
+要從主機 {1} 上永久刪除「{0}」嗎？此操作無法復原。
+
+Permanently delete {n} items on {}? This cannot be undone.
+other: 要從主機 {} 上永久刪除 {n} 個項目嗎？此操作無法復原。
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 這些應用程式會選擇 Secret Service 的 1024 位元 Diffie-Hellman 金鑰交換或不加密。Olo Secrets 兩者都接受，讓它們能繼續運作。
@@ -51322,9 +51646,6 @@ Map each destination column only once.
 Move the contents of {} before expanding the pivot table.
 請先移走 {} 中的內容，再擴充樞紐分析表。
 
-Open Rex
-開啟 Rex
-
 Open a database.
 請開啟資料庫。
 
@@ -52758,9 +53079,6 @@ Share with
 
 Share with All Hosts
 與所有主機分享
-
-Show Terminal
-顯示終端機
 
 Some hosts still need to sync. Check Host Sync.
 部分主機尚未同步。請查看「主機同步」。
