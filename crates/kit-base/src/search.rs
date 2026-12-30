@@ -12,7 +12,7 @@
 //! leave out, `key:"two words"`. A `key:` the app doesn't know is only a
 //! word, so `https://example.com` looks for itself.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 // ---- What to look for ----------------------------------------------------
@@ -354,6 +354,43 @@ pub struct FacetValue {
     pub count: Option<usize>,
 }
 
+/// A filter's choices in query order. Several menu spellings can match
+/// the same term. They all get a check, with one label in the summary.
+pub struct FacetSelection<'a> {
+    rows: Vec<(&'a Needle, Option<&'a FacetValue>)>,
+    checked: HashSet<&'a str>,
+    multiple: bool,
+}
+
+impl<'a> FacetSelection<'a> {
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub fn checked(&self, value: &str) -> bool {
+        self.checked.contains(value)
+    }
+
+    pub fn labels(&self) -> Vec<&'a str> {
+        self.rows.iter().map(|&(n, row)| row.map_or_else(|| n.as_str(), |v| v.label.as_str())).collect()
+    }
+
+    /// What to write after a menu choice. Preserve other terms, including
+    /// typed values that are no longer in the menu.
+    pub fn toggled(&self, value: &'a str) -> Vec<&'a str> {
+        let mut values: Vec<_> = self.rows.iter().map(|&(n, row)| row.map_or_else(|| n.as_str(), |v| v.value.as_str())).collect();
+        match self.rows.iter().position(|(n, _)| n.is(value)) {
+            Some(i) if self.multiple => {
+                values.remove(i);
+            }
+            Some(_) => {}
+            None if self.multiple => values.push(value),
+            None => return vec![value],
+        }
+        values
+    }
+}
+
 impl Facet {
     pub fn new(key: impl Into<String>, label: impl Into<String>) -> Facet {
         Facet { key: key.into(), also: Vec::new(), label: label.into(), any: crate::words::tr("Any").into(), values: Vec::new(), multiple: false, bar: true }
@@ -393,6 +430,30 @@ impl Facet {
     pub fn chosen<'q>(&self, query: &'q Query) -> Vec<&'q Needle> {
         let mut had = HashSet::new();
         query.terms.iter().filter(|t| !t.not && t.key.as_deref().is_some_and(|k| self.has_key(k))).flat_map(|t| &t.any).filter(|n| had.insert(n.as_str())).collect()
+    }
+
+    /// Match all menu rows in one pass. Index the terms people typed,
+    /// which can be far fewer than the tags or names in the menu.
+    pub fn selection<'a>(&'a self, query: &'a Query) -> FacetSelection<'a> {
+        let mut rows: Vec<(&Needle, Option<&FacetValue>)> = self.chosen(query).into_iter().map(|n| (n, None)).collect();
+        let mut checked = HashSet::new();
+        if let [(term, first)] = rows.as_mut_slice() {
+            for row in self.values.iter().filter(|v| term.is(&v.value)) {
+                first.get_or_insert(row);
+                checked.insert(row.value.as_str());
+            }
+        } else if !rows.is_empty() {
+            let index: HashMap<_, _> = rows.iter().enumerate().map(|(i, &(n, _))| (n.as_str(), i)).collect();
+            for value in &self.values {
+                if let Some(&i) = index.get(value.value.to_lowercase().as_str())
+                    && rows[i].0.is(&value.value)
+                {
+                    rows[i].1.get_or_insert(value);
+                    checked.insert(value.value.as_str());
+                }
+            }
+        }
+        FacetSelection { rows, checked, multiple: self.multiple }
     }
 
     /// `text` with this filter at `values` (none takes it away), by whichever of its keys it
@@ -508,6 +569,18 @@ mod tests {
         assert!(read <= TYPED + 3, "{read} reads of {} values", TYPED + 3);
         let first = std::iter::once("b-7").chain(values.iter().map(String::as_str).filter(|v| *v != "b-7")).chain(["ann"]);
         assert!(chosen.iter().map(|n| n.as_str()).eq(first), "{:?}…", &chosen[..9]);
+
+        let mut people = Facet::new("by", "By").also("who").multiple();
+        for name in values.iter().rev() {
+            people.values.push(FacetValue { value: name.clone(), label: format!("Person {name}"), count: Some(1) });
+        }
+        let menu = people.selection(&query);
+        let labels = menu.labels();
+        assert_eq!(&labels[..2], &["Person b-7", "Person b-0"]);
+        assert_eq!(labels.last().copied(), Some("ann"));
+        assert!(values.iter().all(|name| menu.checked(name)));
+        let left = menu.toggled("B-7");
+        assert!(left.iter().copied().eq(values.iter().map(String::as_str).filter(|v| *v != "b-7").chain(["ann"])));
     }
 
     fn has(item: &[(&str, &str)], text: &str) -> impl Fn(Option<&str>, &Needle) -> bool {

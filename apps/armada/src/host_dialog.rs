@@ -29,6 +29,16 @@ pub enum HostState {
     Disconnected,
 }
 
+fn connection_error(reason: &str) -> String {
+    if let Some(key) = crate::transport::HostKey::in_error(reason) {
+        olo_kit::tr!("This Computer Hasn’t Connected to {} Before", key.host)
+    } else if reason.trim().is_empty() {
+        olo_kit::words::tr("Unreachable").to_owned()
+    } else {
+        olo_kit::words::of_said(reason).to_string()
+    }
+}
+
 pub type OnHostsUpdated = Arc<dyn Fn(Vec<HostEntry>, Option<String>, LocalUserConfig, Change) + Send + Sync>;
 
 fn state_widths() -> (f32, f32) {
@@ -349,7 +359,7 @@ impl ManageHostsDialog {
                     cell.name_with(g, address.to_owned(), font, quiet);
                     cell.say(host.auth_summary());
                     if let Some(HostState::Unreachable(reason)) = this.states.get(&host.id) {
-                        cell.say(olo_kit::words::of_said(reason).to_string());
+                        cell.say(connection_error(reason));
                     }
                 }
                 2 => {
@@ -411,13 +421,7 @@ impl ManageHostsDialog {
         if let Some(host) = sel_host.filter(|_| idle) {
             let unavailable = self.containers == Some(false) && self.connected_host_id.as_ref() == Some(&host.id);
             let error = match self.states.get(&host.id) {
-                Some(HostState::Unreachable(reason)) => Some(if let Some(key) = crate::transport::HostKey::in_error(reason) {
-                    olo_kit::tr!("This Computer Hasn’t Connected to {} Before", key.host)
-                } else if reason.trim().is_empty() {
-                    olo_kit::words::tr("Unreachable").to_owned()
-                } else {
-                    olo_kit::words::of_said(reason).to_string()
-                }),
+                Some(HostState::Unreachable(reason)) => Some(connection_error(reason)),
                 _ => None,
             };
             if unavailable || error.is_some() {
@@ -944,6 +948,26 @@ mod tests {
             agents_sudo_kept: false,
             containers_declined: false,
         }
+    }
+
+    #[test]
+    fn a_new_hosts_accessible_row_names_the_trust_question() {
+        let _lint = olo_kit::lint::Lint::new();
+        let key = crate::transport::HostKey { host: "test-box".into(), port: 22, kind: "ED25519".into(), fingerprint: "synthetic-fingerprint".into(), openssh: "synthetic-key".into() };
+        let window = ManageHostsDialog::open(
+            vec![host("a", "build-box"), host("b", "test-box")],
+            HostsConnection { active_host_id: Some("a".into()), states: std::collections::HashMap::from([("b".into(), HostState::Unreachable(key.to_error()))]), ..Default::default() },
+            LocalUserConfig { handle: "dana".into(), email: String::new(), display_name: "Dana".into() },
+            Default::default(),
+            Arc::new(|_, _, _, _| {}),
+        );
+        olo_kit::lint::settle(&window);
+        let nodes = olo_kit::lint::nodes(&window);
+        let question = olo_kit::tr!("This Computer Hasn’t Connected to {} Before", key.host);
+        let row = nodes.iter().filter_map(|n| n.name.as_deref()).find(|name| name.contains("dana@test-box")).expect("test-box row");
+        assert!(row.contains(&question), "the row omitted the host's trust question");
+        assert!(!row.contains("unknown-host-key") && !row.contains("synthetic-key"));
+        window.close();
     }
 
     #[test]

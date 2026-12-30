@@ -4602,9 +4602,12 @@ a shortcut would be; choosing one rewrites the query's text
 always agree. A filter with two names is one facet:
 `Facet::new("by", …).also("who")` is typed as either, its menu has
 checked what either says (a value typed twice is one choice), and a
-choice there is written as `by:` in place of both. Facets are built from
-the data (values and counts) and kept until it changes, not made every
-frame.
+choice there is written as `by:` in place of both.
+`Facet::selection(&query)` matches the typed choices against the menu
+in one pass. `checked` marks each spelling the query matches. `labels`
+keeps the typed order, and `toggled` preserves unlisted choices when
+another choice changes. The kit reuses the values and counts until
+the data changes.
 
 In the kit: `search_field(cx, hint)` makes a `Child<SearchField>`
 (colored filters through `TextField::set_colors`, suggestions drawn
