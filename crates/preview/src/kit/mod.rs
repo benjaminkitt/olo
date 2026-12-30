@@ -1362,7 +1362,14 @@ fn card(g: &mut Painter, r: Bounds<Pixels>, item: &Item, error: Option<&str>, sp
         agent::record(g, agent::Node::label(e, at));
     }
     y += px(m::LABEL_ROW);
-    let facts = if item.is_dir { files::format_time(item.modified) } else { format!("{} — {}", files::format_size(item.size), files::format_time(item.modified)) };
+    let date = files::format_time(item.modified);
+    let facts = if item.is_dir {
+        date
+    } else if date.is_empty() {
+        files::format_size(item.size)
+    } else {
+        format!("{} · {date}", files::format_size(item.size))
+    };
     let dim = style::secondary_text(&p);
     let at = style::label_fit(g, r.center().x, y, Align::Center, facts.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), dim, room);
     agent::record(g, agent::Node::label(facts, at));
@@ -2846,6 +2853,20 @@ mod tests {
             kind: files::kind_for_name(name, false, 0o644),
             icon: String::new(),
         }
+    }
+
+    #[test]
+    fn a_preview_without_a_date_shows_the_size_alone() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480., 320.), |cx| {
+            let mut preview = PreviewView::new_pending(made_up("Sketch.png"), 1, false, cx);
+            preview.show_failed(1, "The picture is incomplete.".into(), cx);
+            preview
+        });
+        let nodes = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        window.close();
+        let size = files::format_size(1);
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some(size.as_str())), "{nodes:?}");
     }
 
     fn text(lines: impl Iterator<Item = String>) -> Body {
