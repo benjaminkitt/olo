@@ -21302,9 +21302,12 @@ certificate would change the fingerprint every device saved.
   the copy go, so the copy ends instead of carrying on as the new
   version. That includes a SIGTERM or SIGINT that comes while the old
   version puts the sound back, after the runtime that heard signals has
-  gone. The same signals set a flag (`signal-hook`), which `run` reads
-  once SIGTERM and SIGINT are back to their default action, just before
-  it starts the new version. The copy starts the new version with
+  gone. The service blocks SIGTERM and SIGINT before starting workers.
+  Its main thread reads both from one `signalfd`. After restoring sound,
+  the service checks the same descriptor for a pending stop, then
+  unblocks both signals with their default action. A stop during exec
+  or while the new copy waits for its lock ends the process.
+  The copy starts the new version with
   `olo_xdg::exec_self`, which keeps SIGPIPE ignored. It reads the
   program's path as bytes, which keeps an install folder's name intact
   when it isn't UTF-8, and takes the kernel's ` (deleted)` off once,
@@ -21422,8 +21425,9 @@ its own. tests/upgrade.rs runs both copies from an install folder whose
 name isn't UTF-8, the program named as the kernel names a replaced
 file. It replaces the file and sends SIGURG as olo-session does: before
 and after the upgrade, to a copy that waits for its lock, and while the
-folder is out of reach. The unit there stays up because its settings
-can't be read.
+folder is out of reach. A child with SIGTERM or SIGINT pending must
+exit cleanly, even when starting the replacement would fail. The unit
+there stays up because its settings can't be read.
 `sound_comes_back_after_a_crash` and the `sound::tests` are live tests,
 run in a private sound server (`tools/dev/pw-sandbox`) one at a time:
 each asserts `audio::sandbox()` first and takes the same lock.

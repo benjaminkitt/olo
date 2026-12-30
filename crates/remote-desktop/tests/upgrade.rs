@@ -15,6 +15,7 @@ use std::{
         unix::{
             ffi::OsStrExt as _,
             fs::{MetadataExt as _, PermissionsExt as _},
+            process::CommandExt as _,
         },
     },
     path::{Path, PathBuf},
@@ -70,6 +71,10 @@ impl Home {
 
     /// A copy of the service, started with `args`.
     fn start(&self, args: &[&str]) -> Copy {
+        self.start_with_pending_stop(args, None)
+    }
+
+    fn start_with_pending_stop(&self, args: &[&str], blocked: Option<i32>) -> Copy {
         let dir = self.folder.path();
         let (tx, heard) = mpsc::channel();
         let on_state = tx.clone();
@@ -78,9 +83,30 @@ impl Home {
         })
         .expect("inotify");
         let files = FILES.lock().unwrap();
-        let mut child = Command::new(&self.program)
+        let mut cmd = Command::new(&self.program);
+        if let Some(stop) = blocked {
+            // Delay delivery in the child only. A stop can be pending
+            // while the service hears the upgrade on another thread.
+            // SAFETY: async-signal-safe calls between fork and exec.
+            unsafe {
+                cmd.pre_exec(move || {
+                    let mut set = std::mem::zeroed();
+                    libc::sigemptyset(&mut set);
+                    libc::sigaddset(&mut set, stop);
+                    if libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+        let bus = format!("unix:path={}", dir.join("missing-bus").display());
+        let mut child = cmd
             .args(args)
             .env_clear()
+            .env("DBUS_SYSTEM_BUS_ADDRESS", &bus)
+            .env("DBUS_SESSION_BUS_ADDRESS", &bus)
+            .env("OLO_NM_BUS", &bus)
             .env("HOME", dir)
             .env("XDG_CONFIG_HOME", dir.join("config"))
             .env("XDG_STATE_HOME", dir.join("state"))
@@ -245,6 +271,25 @@ fn the_sessions_copy_becomes_the_new_version_at_sigurg() {
     assert!(status.success(), "{status}: {:#?}", copy.said);
 }
 
+/// A stop queued before an upgrade wins even if no listener has
+/// processed it. Starting the replacement would fail, so a clean exit
+/// proves the old service stopped without handing over.
+#[test]
+fn a_pending_stop_wins_over_an_upgrade() {
+    for stop in [libc::SIGTERM, libc::SIGINT] {
+        let home = Home::new();
+        let mut copy = home.start_with_pending_stop(&[], Some(stop));
+        copy.published("the service's state", &home.state());
+        home.upgrade();
+        std::fs::set_permissions(&home.program, std::fs::Permissions::from_mode(0o600)).unwrap();
+        copy.signal(stop);
+        copy.signal(libc::SIGURG);
+        let status = copy.ended();
+        assert!(status.success(), "stop {stop}: {status}: {:#?}", copy.said);
+        assert!(!home.state().exists(), "the stopped service left its state behind");
+    }
+}
+
 /// olo-session's SIGURG while the program's folder is out of reach (a
 /// volume gone for a moment): the copy can't tell whether its file was
 /// replaced, and takes olo-session's word for it rather than pass the
@@ -302,13 +347,12 @@ fn the_unit_becomes_the_new_version_and_stays_the_unit() {
     let settings = home.folder.path().join("config/olo/remote-desktop.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
     std::fs::write(&settings, "not settings").unwrap();
-    let unread = |said: &[String]| said.iter().filter(|l| l.ends_with("; read again at the next change")).count();
     let mut unit = home.start(&["--before-sign-in"]);
-    unit.until("the unit to start", |said| unread(said) == 1);
+    unit.published("the unit's state", &home.state());
 
     home.upgrade();
     unit.says(UPGRADES, STAYS);
-    unit.until("the new version to start", |said| unread(said) == 2);
+    unit.published("the new unit's state", &home.state());
     unit.runs(&home.program, &["--before-sign-in"]);
     unit.signal(libc::SIGURG);
     unit.says(STAYS, UPGRADES);

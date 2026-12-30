@@ -33,12 +33,10 @@ mod tailscale;
 mod tests;
 
 use std::{
+    fs::File,
+    io::{self, Read as _},
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
 };
 
 use olo_protocol::remote_desktop::{CantStart, Recent, Refusal, Settings, State, Status};
@@ -224,6 +222,15 @@ fn run(mode: Mode) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Keep the default stop action while waiting for another copy.
+    // Block stops before starting any threads. They inherit that mask.
+    let stops = match Stops::listen() {
+        Ok(stops) => stops,
+        Err(e) => {
+            eprintln!("olo-remote-desktop: can't listen for a stop: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     // (A crash left sound with Remote Desktop: put it back. Not while
     // another copy holds it for a device.)
     if let Err(e) = sound::restore() {
@@ -236,10 +243,6 @@ fn run(mode: Mode) -> ExitCode {
     let followed = program.as_ref().ok().cloned();
     let (wake_tx, wake) = mpsc::unbounded_channel();
     watch(&wake_tx, mode, followed.as_deref());
-    // (Set by SIGTERM and SIGINT, also once the runtime that hears them
-    // has gone.)
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_heard = Arc::clone(&stop);
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(r) => r,
         Err(e) => {
@@ -248,29 +251,30 @@ fn run(mode: Mode) -> ExitCode {
         }
     };
     let local = tokio::task::LocalSet::new();
-    let exit = local.block_on(&runtime, async move {
-        signals(wake_tx, followed, &stop_heard);
-        service::Service::run(service::World::real(mode), wake).await
+    let exit = local.block_on(&runtime, async {
+        signals(wake_tx.clone(), followed);
+        let service = service::Service::run(service::World::real(mode), wake);
+        tokio::pin!(service);
+        tokio::select! {
+            exit = &mut service => Ok(exit),
+            stopped = stops.wait() => {
+                let _ = wake_tx.send(Wake::Stop);
+                service.await;
+                stopped.map(|()| Exit::Stopped)
+            }
+        }
     });
     // (Their handlers gone, the connections' sound threads put the sound
     // back: the process doesn't end with the computer's speakers silent.)
     drop(local);
     drop(runtime);
     sound::settle(SOUND_BACK_GUARD);
-    if exit == Exit::Upgrade {
-        // A stop heard since the service ended (while the sound came back,
-        // say) comes first too: olo-session or systemd has let the
-        // process go. From here SIGTERM and SIGINT end the process
-        // outright, so one that comes after this look ends it before the
-        // new version starts.
-        // SAFETY: setting the default action; the handlers' runtime is gone.
-        unsafe {
-            libc::signal(libc::SIGTERM, libc::SIG_DFL);
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
-        }
-        if stop.load(Ordering::SeqCst) {
-            return ExitCode::SUCCESS;
-        }
+    let upgrade = exit.and_then(|exit| if exit == Exit::Upgrade { stops.may_upgrade() } else { Ok(false) });
+    if let Err(e) = upgrade {
+        eprintln!("olo-remote-desktop: can't check for a stop: {e}");
+        return ExitCode::FAILURE;
+    }
+    if matches!(upgrade, Ok(true)) {
         // The program's new file, in this process: systemd (the unit) or
         // olo-session (the session's copy) still follows it, and nothing
         // runs after it stops (`ExecStopPost`).
@@ -482,8 +486,73 @@ fn replaced(path: &Path) -> Option<bool> {
     Some((now.dev(), now.ino()) != (running.dev(), running.ino()))
 }
 
-/// SIGTERM and SIGINT: stop, and `stop` set (heard also once the runtime
-/// and its handlers have gone). SIGUSR1: `--disconnect`. SIGURG:
+/// A single reader owns SIGTERM and SIGINT until exec. A handler on
+/// a worker thread could receive the signal but lose the chance to
+/// record it when the main thread starts the new program.
+struct Stops {
+    file: File,
+    set: libc::sigset_t,
+}
+
+impl Stops {
+    fn listen() -> io::Result<Self> {
+        use std::os::fd::FromRawFd as _;
+
+        // SAFETY: block these two signals before any worker starts.
+        // File takes sole ownership of the new descriptor.
+        unsafe {
+            let mut set = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            for signal in [libc::SIGTERM, libc::SIGINT] {
+                libc::sigaddset(&mut set, signal);
+                if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            let err = libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+            if err != 0 {
+                return Err(io::Error::from_raw_os_error(err));
+            }
+            let fd = libc::signalfd(-1, &set, libc::SFD_CLOEXEC | libc::SFD_NONBLOCK);
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self { file: File::from_raw_fd(fd), set })
+        }
+    }
+
+    fn read(&self) -> io::Result<()> {
+        (&self.file).read_exact(&mut [0; size_of::<libc::signalfd_siginfo>()])
+    }
+
+    async fn wait(&self) -> io::Result<()> {
+        use std::os::fd::AsFd as _;
+        use tokio::io::{Interest, unix::AsyncFd};
+
+        // SAFETY: the borrowed file stays open until registration ends.
+        let fd = unsafe { AsyncFd::register_with_interest(self.file.as_fd(), Interest::READABLE) }?;
+        fd.async_io(Interest::READABLE, |_| self.read()).await
+    }
+
+    fn may_upgrade(&self) -> io::Result<bool> {
+        // A stop during shutdown or sound restoration is still pending
+        // on this descriptor. A later one ends the process by default,
+        // including across exec and while the new copy waits for its lock.
+        match self.read() {
+            Ok(()) => return Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => return Err(e),
+        }
+        // SAFETY: unblock only the two signals we blocked on this thread.
+        let err = unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &self.set, std::ptr::null_mut()) };
+        if err != 0 {
+            return Err(io::Error::from_raw_os_error(err));
+        }
+        Ok(true)
+    }
+}
+
+/// SIGUSR1: `--disconnect`. SIGURG:
 /// olo-session says that `program`, this program's file, was replaced
 /// (an upgrade). A SIGURG is passed over only while the file is the one
 /// running: one that reaches the unit just after it became the new
@@ -492,30 +561,18 @@ fn replaced(path: &Path) -> Option<bool> {
 /// for it.) Then the file is looked at once, since an upgrade that came
 /// before these listeners, while the process waited for its lock or put
 /// the sound back, sent SIGURGs that nothing heard.
-fn signals(wake: mpsc::UnboundedSender<Wake>, program: Option<PathBuf>, stop: &Arc<AtomicBool>) {
+fn signals(wake: mpsc::UnboundedSender<Wake>, program: Option<PathBuf>) {
     use tokio::signal::unix::{SignalKind, signal};
-    for (raw, what) in [(libc::SIGTERM, 0), (libc::SIGINT, 0), (libc::SIGUSR1, 1), (libc::SIGURG, 2)] {
+    for raw in [libc::SIGUSR1, libc::SIGURG] {
         let Ok(mut s) = signal(SignalKind::from_raw(raw)) else { continue };
-        // (Only beside a listener: alone, the flag would keep the signal
-        // from ending the process.)
-        if what == 0
-            && let Err(e) = signal_hook::flag::register(raw, Arc::clone(stop))
-        {
-            eprintln!("olo-remote-desktop: a stop can't be heard once the service has ended: {e}");
-        }
         let (tx, program) = (wake.clone(), program.clone());
         tokio::task::spawn_local(async move {
             while s.recv().await.is_some() {
-                let w = match what {
-                    1 => Wake::Disconnect,
-                    2 if program.as_deref().and_then(replaced) == Some(false) => {
-                        eprintln!("olo-remote-desktop: asked to upgrade, but this is the new version already");
-                        continue;
-                    }
-                    2 => Wake::Upgrade,
-                    _ => Wake::Stop,
-                };
-                let _ = tx.send(w);
+                if raw == libc::SIGURG && program.as_deref().and_then(replaced) == Some(false) {
+                    eprintln!("olo-remote-desktop: asked to upgrade, but this is the new version already");
+                    continue;
+                }
+                let _ = tx.send(if raw == libc::SIGURG { Wake::Upgrade } else { Wake::Disconnect });
             }
         });
     }
