@@ -19687,10 +19687,6 @@ spaces when another filter changes. Four tests, each failing on main
     same color.
 - **Armada Activity (P3).** Decide whether When should keep
   sorting by event order if the host clock moves back.
-- **Older Armada history (P3).** Decide which agents may read
-  file, job and pin details when neither the event nor a saved
-  record identifies the original agent. People and the project
-  lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
 - **Proposed tests and build measurements (P3).** Compare Jato
@@ -22022,12 +22018,18 @@ spaces when another filter changes. Four tests, each failing on main
     Rex client sends without a visible change to the prompt. The
     server reports the same connections for reads and writes.
     Connecting or reading alone must leave automatic answers on.
-- ~~**Redo the README in the style of the Olo User's Guide, with an install section at the top (Ben, 2026-11-29)**~~ — **Done (2026-11-29)** as far as the text and five figures: the prose by an Antigravity `agy` (Gemini 4 Neon, through the Token Pool), the building by a Claude Opus 5.5 builder (`readme-build`), as he asked; two rounds of all four reviews (`astra-39827ab8d9`, `agyrev-9886b64bd6`, `astra-740774e238`, `agyrev-424ee4a8ea`; looks under the minder's `readme-r1/`, `readme-r2/`), then the lead's cut. Left, with everything kept in `/var/tmp/olo-hs/readme-build/kept/` (the builder's report, `figures-out/`, `readme-shots.patch`):
-  - *Twenty-eight figures are out* (the hero, Deskbar, the Installer, Tracker, Speed Test, tabs, Integrations, both Token Pool figures among them): only a figure all four figure looks of Round 2 called ready, light and dark, stayed (the palette, a Terminal tab group, To-Do, Preferences ▸ Themes, Backgrounds). Chapter 2 has none. The report's table says what each one out needs (staging, framing, a demo's data agreeing with another's: "dev-box's Token Pool “Up to date” in one figure and “Not installed” in another; the person is ada, alex, you or sam by figure"; Tracker's status line shows the disk's own free space: it needs a demo switch). They wait on the driver.
-  - *The hero's desktop (`docs/img/olo-desktop*.png`) was taken again 2026-12-02* (c6e7646ec, `readme-shots desktop` from the release's build: it still said "Rex" and had a Settings menu), with this computer's live readings in Deskbar as before (CPU 54% and 60%, 3:34 AM, "611 GB free": the computer was busy with other work): the readings made the pictures' own (a demo mode for Deskbar's widgets and Tracker's free space) is still to do, with the rest of this entry. The README's own figures of Terminal and the palette (`olo-terminal-agents*`, `olo-palette-term*`) still show Terminal's Settings menu and the palette's old paths: main's tool doesn't make them (the unlanded rewrite did).
-  - *`tools/dev/readme-shots` is main's, and is not to be run until made safe* (`readme-shots.patch` has the builder's rewrite and both Round 2 reviews of it at its head; they agree on the gaps, in Astra's words): "A second screenshot run can kill the first run's processes and erase its files. An ordinary directory created during the ownership check can also be emptied without ever having a marker"; cleanup can be bypassed (handlers installed and the work folder claimed before the `try`); "the service overrides select private endpoints, but the host endpoints are still reachable"; "on a host supplying tray status the hero and the standalone Deskbar can publish live readings"; the mount check "covers only /media/ and /run/media/ at startup"; "the text guard cannot certify the pixels". The lead's rules for it: a work folder it made itself (`mkdtemp`), an emptied environment with HOME and every `XDG_*` its own, git with no global or system config and no hooks, no endpoint of the live Rex, agents or screens services reachable, a fixture home in Tracker, nothing of the host or the person in a figure.
-  - *The website and the guide say things the code doesn't* (the prose's thirteen questions, answered from the code in the builder's report, §3: its 1, 2, 3, 4, 7, 8's "120 Hz", 9, 11, 12), and `website/README.md:323-327` is stale: a change to the website of its own.
-  - *The dark pictures* can only be seen chosen on github.com: look at the pushed README in a dark browser.
+- **README and website figures still to review.** The November 29
+  review kept five figures and set 28 aside for staging, framing or
+  sample data changes. Check the sample people and computer names
+  across figures before publishing them. Existing desktop pictures
+  still show the old readings. The Terminal and palette pictures
+  also need a review against the current menus and paths. Check
+  GitHub’s dark version after replacing the pictures.
+  - The earlier notes refer to
+    `/var/tmp/olo-hs/readme-build/kept/`, including the list of 28
+    figures and the guide’s claims about the software. Recheck the
+    claims against the code. The website’s build guide now uses
+    copies of programs that the isolated screenshot worker can see.
 - ~~**Token Pool: an Antigravity account that still has quota isn't picked up, so `agy` stops working (Ben, 2026-11-29)**~~ — **Done (2026-11-29)**, two causes. (1) Outside the pool: the host's agents service was the build of 2026-11-28 04:43 UTC, four minutes older than the change that gives `olo agent start agy` children the pool's proxy (`d36219767`), and the standing hold kept later builds from taking over; every `agy` child of the host went by agy's own sign-in and spent that one account's week ("Resets in 136h54m": its weekly reset to the minute) while the pool saw nothing. The service was handed over to `v2026.11.29.4`'s at 07:00 UTC that day (notice given, 15 of 15 children kept), and an `agy` child then answered through the pool. (2) In the pool (builder `pool-agy-pick`): an account Google had turned away was put back in play by the next reading of its quota (a spent week reported with a sliver left read as usable, and earliest-expiry-first then tried it first), and a refusal given only in words was read as fifteen seconds of pressure. Now one rule: a refusal Google gave is true until the time it gave (`Account::bucket_refusals`, `refuse_model`, `refuse_all`; HACKING, the Token Pool). What its three rounds of review left is the next entry.
 - **Token Manager follow-ups to the 2026-11-29 reviews.** Each host
   now keeps its own pool. Keep the active client and handover cases
@@ -22193,10 +22195,6 @@ spaces when another filter changes. Four tests, each failing on main
   background behind a button on a white card. The button's icon
   already darkens when the pointer reaches it.
 
-- **A blank agent screen can stay at “starting” after the startup
-  deadline.** Decide how to report a tab that never draws anything
-  while leaving it available for inspection. A visible Antigravity
-  sign-in screen already has a deadline.
 - **Check Claude Code's feedback draft against a real capture.**
   The private examples cover wrapped keys, tall panes and quoted
   legends. Compare the actual box with those examples when a capture
@@ -31991,6 +31989,27 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Older Armada Activity.**~~ People and the project lead
+  can still read the whole history. If an old file, job or pin
+  has only an agent handle, the agent that uses that handle
+  today can read its details. Its parent gets no access from
+  the name alone. A saved ID still identifies the original
+  agent. The history and each reader’s marks stay in place.
+- ~~**Rex could leave a new agent at “starting” forever.**~~ When
+  an agent starts with a prompt and the tab stays blank for two
+  minutes without signs of work, Rex asks the lead to check it.
+  The tab stays open and gets no input. An answer that comes later
+  still belongs to that prompt.
+- ~~**The README screenshot driver could use live data or
+  interfere with another capture.**~~ Each run gets its own home,
+  processes, network and screen folders. The driver keeps sample
+  Git settings separate and locks the destination. In offline
+  Fedora guests we checked Desktop, Tracker, StyledEdit, Agent
+  Screens and Terminal, including closing a dialog, interrupting
+  a capture and keeping the previous pictures. Deskbar and Tracker
+  show sample readings. Quick Look leaves the folder toolbar
+  visible and Terminal Preferences opens on Coding Agents.
 
 - ~~**Voice could open an empty headset jack after a wireless
   microphone disconnected (#330).**~~ Even when the sound server
