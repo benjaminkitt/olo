@@ -1266,13 +1266,6 @@ impl<B: Backend + 'static> AnvilState<B> {
                     // Place moves the shared frame. Activate selects a tab.
                     let w = self.front_in_group(&w).unwrap_or(w);
                     w.meta().moved_by_hand();
-                    // (No smaller than its app can draw it: its least, with
-                    // the tab and border.)
-                    let least = crate::shell::groups::least_frame(&w);
-                    let size = (frame.width.max(least.w).max(1), frame.height.max(least.h).max(1));
-                    // As if moved and sized by hand: its own place now,
-                    // where it can be taken hold of again.
-                    let to = self.reachable(smithay::utils::Rectangle::new((frame.x, frame.y).into(), size.into()));
                     self.front_of_group(&w);
                     // Auto-tiled: it floats where it is put.
                     if self.auto_tiled(&w) {
@@ -1280,10 +1273,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                     }
                     self.forget_tile(&w);
                     self.forget_own_frame(&w);
-                    self.set_frame(&w, to, false);
-                    if !self.gliding(&w) {
-                        crate::shell::repeat_place_if_needed(&w);
-                    }
+                    self.place_frame(&w, frame);
                     // Put on an auto-tiled display from another: it floats
                     // there too (its group with it), where it was put.
                     if self.window_output(&w).is_some_and(|o| self.auto_on(&o, self.showing(&o))) && !self.floats(&w) {
