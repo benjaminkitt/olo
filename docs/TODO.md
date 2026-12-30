@@ -19654,7 +19654,7 @@ spaces when another filter changes. Four tests, each failing on main
   an idle host. Consider a balloon device with free page reporting
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
-- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#241`. On an Intel and NVIDIA laptop, check that startup, scrolling and video on the Intel desktop leave `/dev/nvidia0` closed. Verify GPU buffer sharing on each desktop GPU and compare scrolling CPU use on release builds. (f) Armada/Pins/Activity/Host Files/Tracker/Watch: review linear `seqs` scans and share `HashSet` in automatic Look/flush.
+- **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#241`. On an Intel and NVIDIA laptop, check that startup, scrolling and video on the Intel desktop leave `/dev/nvidia0` closed. Verify GPU buffer sharing on each desktop GPU and compare scrolling CPU use on release builds.
 - **Jato release checks (P3).** Check stale `.rmeta` timestamps
   when switching `JATO_DISABLE=1` on and off. The test runner
   strips this variable for release checks. If a large diagnostic
@@ -20831,11 +20831,16 @@ spaces when another filter changes. Four tests, each failing on main
     twelve times, `chunks_exact_to_as_chunks` twice,
     `should_implement_trait` once, in `terminal.rs` and
     `snapshot.rs`): with ARMADA-HOST-1 B, a commit of its own.
-  - [ ] Armada shows English in every language (builder-2): about 86
-    of its words are not in `data/words` (`tools/dev/words gather
-    --no-lints`), and some are made as `String`s the words layer never
-    sees (`providers.rs`, `program_row`). Gather, sweep, the 12
-    translations, and a lint that keeps it so.
+  - [x] All twelve translation catalogs include the Providers
+    heading, sign-in choices and status messages. A German test
+    checks the program list. The catalog scan checks keys and
+    placeholders. It does not review every translated window.
+  - [ ] Translate the two admin account refusals and the invalid
+    socket path and closed socket messages in Armada windows.
+    Keep command diagnostics in English. The folder picker on an
+    older host should show Armada’s “Set Up This Host Again…” command.
+  - [ ] When an older host refuses to remove an agent or accept
+    pasted files, point to that same command.
   - [ ] Show Armada notices as desktop notifications. A reply
     written to an SSH or QUIC bridge may still be lost before
     the app receives it. The daemon gets no receipt from the app.
@@ -20903,32 +20908,29 @@ spaces when another filter changes. Four tests, each failing on main
     folder can each resume their own conversation. The daemon
     checks which process holds the record and which folder the
     record names.
-  - [ ] **Reports from 2026-12-08** (items 29 to 41 in the HOST-6
-    file). Rex's 34 `screens_sock` tests cannot run in an agent's
-    sandbox (root's folders read as
-    nobody's there); the Providers tab's words are in no catalog; a
-    kit list keeps its scroll offset when its view shrinks;
-    every sandboxed Claude Code is PID 3 and they write one
-    `~/.claude/sessions/3.json` over each other’s.
-    Auto Approve off does not mean Claude Code
-    asks where the account's default mode is auto (with C2); "Claude
-    Code's fullscreen renderer has repeatedly failed" on every live
-    agent’s screen. Jato 0.22.32 aborted once on a robust mutex.
+  - [x] A shorter Kit list keeps the selected row visible unless
+    the person scrolled away from it.
+  - [x] Armada no longer creates a PID namespace per agent. Two
+    Claude Code runs now get different process IDs on the host.
+    Auto Approve controls Armada’s answers. Claude Code still uses
+    its own auto mode unless the person chose another mode.
+  - [x] Jato `9e5bdb9` fixed the shared index lock across PID
+    namespaces. Its regression passed ten times.
+  - [ ] **Claude Code’s fullscreen warning.** On December 8 every
+    live agent showed “Claude Code's fullscreen renderer has
+    repeatedly failed”. Check whether a current private run still
+    shows the warning and whether it affects the displayed text.
   - [x] Claude Code’s account connectors stay off unless a person
     turns them on for that agent. A brief blank screen does not
     dismiss an approval request. The daemon refuses to start
     without an absolute HOME.
-  - [ ] **One more, 2026-12-08** (item 42): the whole suite cannot
-    pass in an agent's session, so a release cannot be made from one
-    as the script stands (38 of 4,352 fail there, none for what it
-    tests: Rex's 34 `screens_sock`, item 31; `cores`'
-    `a_child_is_kept_off_and_given_back`, which meets the sandbox's
-    PID namespace; Doctor's `an_accounts_processes_let_lock_memory`;
-    fuzz's `the_sandbox_is_sealed`, which cannot mount; Rex's `ssh …
-    final_f9_f10_f11_f15`). Each is made to hold where an agent runs
-    it, or says in words that it cannot run there: never a pass it
-    didn't earn. Meanwhile a release from an agent's session runs its
-    suite in the release's machine (ARMADA-HOST-9 stage 1b).
+  - [x] **Release tests from Armada.** The release machine runs
+    the suite when it builds Olo. Rex’s screen socket and SSH tests
+    passed. The processor test no longer assumes PID 2 is a kernel
+    thread. Doctor checks who owns PID 1.
+  - [ ] Verify `the_sandbox_is_sealed` in a private release guest
+    that permits the mounts. The probe now uses its own folder.
+    A message saying the sandbox could not run counts as untested.
   - [ ] **Check a real network change during an Armada call**
     (request 50, 2026-12-08). The status line now clears an old
     connection error after a successful call. Check how soon QUIC
@@ -21234,13 +21236,10 @@ spaces when another filter changes. Four tests, each failing on main
     HOLDER` command for a person. `oa slot exec` now waits for its
     requested timeout. The daemon releases disconnected waiters
     and holders and gives a killed holder’s place to the next job.
-  - [ ] **`PtySession::active_bottom_text(rows)` reads the whole
-    screen** whatever `rows` asks (its `enough` never says yes; main
-    since 2026-12-05; builder-2, 2026-12-08). Every classifier leans
-    on it now and its doc says so after ARMADA-HOST-4 B; either it
-    reads only the foot and each reader says how far up it needs, or
-    its name changes. Cheap at 40 rows; a 200-row terminal pays each
-    tick.
+  - [x] Armada reads the full active screen once for a status
+    check. A request for the last four rows now returns four,
+    including blanks and wrapped lines. In a 200-row window,
+    status still picked up the warning near the top.
   - [ ] **No Cancel for an action that waits on its host** (the
     status line says "Waiting for build-box…" after a second and
     nothing stops it for the transport's 30 s): with ARMADA-HOST-6's
@@ -32029,6 +32028,16 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Armada marks on large Activity lists.**~~ When you mark many
+  changed pins, Armada now groups the rows by pin and sends the
+  highest count shown for each. The host looks up the selected
+  events directly, including their authors where access depends on
+  who wrote them.
+- ~~**Armada’s terminal controls during a reconnect.**~~ Losing
+  the host ends the job’s input connection. The last picture stays
+  visible. The Unlock Terminal button and all three menus agree
+  that the job cannot take input until Armada reconnects.
 
 - ~~**Deskbar’s Clear All receipt during an upgrade.**~~ After a
   Deskbar reload, Undo restored the two notifications that Clear All
