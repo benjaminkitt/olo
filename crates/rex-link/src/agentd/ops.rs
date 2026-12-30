@@ -2520,7 +2520,9 @@ impl Service {
             }
             Err(e) => return err(format!("failed to create Rex tab: {e}"), 1),
         };
-        let (Some(window_id), Some(block_id)) = (created["window_id"].as_str(), created["block_ids"][0].as_str()) else {
+        let window = created["window_id"].as_str().filter(|id| !id.trim().is_empty());
+        let pane = created["block_ids"][0].as_str().filter(|id| !id.trim().is_empty());
+        let (Some(window_id), Some(block_id)) = (window, pane) else {
             // A window id without its block: the tab that was made is
             // closed again, where it is certain that this request made it.
             // Never one that was there before: the asker's own tab, its
@@ -2528,7 +2530,7 @@ impl Service {
             // named the lead's window had the lead's tab closed (Astra,
             // BUG-14). Where that can't be told (no view of the session
             // to go by), it is left and named, for whoever asked to look.
-            let Some(win) = created["window_id"].as_str() else {
+            let Some(win) = window else {
                 return err("Rex created the tab but didn't say which it is".into(), 1);
             };
             let before = {

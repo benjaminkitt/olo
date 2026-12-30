@@ -1840,17 +1840,16 @@ const MODEL_STANDS_MS: u64 = 100;
 
 /// What a Codex child was started with and what its screen says it runs
 /// now, where they differ: (started, now), each a model and an effort.
-/// None where they agree, or its foot can't be read. A name that holds the
-/// other is the same model (`sol` and `gpt-6.2-sol`), and an effort not
-/// given on either side isn't compared.
+/// An unversioned alias can match a whole suffix (`sol` and `gpt-6.2-sol`).
+/// Compare effort only when both sides name it.
 pub(super) fn model_differs(entry: &NativeSubagent, screen: &str) -> Option<((String, String), (String, String))> {
     if entry.cli != olo_rex_link::agents::AgentCli::Codex {
         return None;
     }
     let (model, effort) = olo_agent_screen::codex_model_now(screen)?;
     let same = |a: &str, b: &str| {
-        let (a, b) = (a.to_ascii_lowercase(), b.to_ascii_lowercase());
-        a.is_empty() || b.is_empty() || a.contains(&b) || b.contains(&a)
+        let (short, full) = if a.len() < b.len() { (a, b) } else { (b, a) };
+        short.is_empty() || short.eq_ignore_ascii_case(full) || (!short.bytes().any(|b| b.is_ascii_digit()) && full.match_indices('-').any(|(at, _)| full[at + 1..].eq_ignore_ascii_case(short)))
     };
     // ("default" on its foot is no effort named: Codex draws it as it
     // starts, before the one it was given shows. Read as a change, every
@@ -12326,17 +12325,10 @@ mod box_tests {
         }
     }
 
-    /// A Codex child that runs another model than it was started with is
-    /// seen: `status` has what its own screen says it runs beside what it
-    /// was started with, and its lead is told once, on its watch. One that
-    /// runs what it was started with is told of nothing. (A builder
-    /// started on one model was on another a day later and `status` still
-    /// said the first: ShiftUp's lead, BUG-48.)
-    #[tokio::test]
-    async fn a_child_on_another_model_than_it_was_started_with_is_seen() {
-        let foot = Arc::new(Mutex::new("gpt-6.2-astra high".to_owned()));
+    async fn codex_model_fixture(model: &str) -> (MockRex, NativeSubagent, Arc<Mutex<String>>, tokio::sync::watch::Receiver<String>) {
+        let foot = Arc::new(Mutex::new(format!("{model} high")));
         let ft = foot.clone();
-        let (rendered, mut shown) = tokio::sync::watch::channel(String::new());
+        let (rendered, shown) = tokio::sync::watch::channel(String::new());
         let mock = spawn_mock_service(
             "model-now",
             Arc::new(move |_idx, method, _payload| {
@@ -12358,13 +12350,56 @@ mod box_tests {
         .await;
         let mut worker = test_entry("sa-w", "worker");
         worker.cli = olo_rex_link::agents::AgentCli::Codex;
-        worker.model = "gpt-6.2-astra".to_owned();
+        worker.model = model.to_owned();
         worker.effort = "high".to_owned();
         {
             let mut st = mock.service.lock();
             st.reg.register(worker.clone());
             st.live.insert(worker.id.clone(), Live::new());
         }
+        (mock, worker, foot, shown)
+    }
+
+    #[tokio::test]
+    async fn a_child_on_a_different_full_model_with_the_same_prefix_alerts_its_lead() {
+        let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:blk-lead".into()), child: None };
+        let status = Request { op: "status".into(), args: vec!["worker".into(), "--json".into()], ..Default::default() };
+        for (started, displayed, changed) in [
+            ("SoL", "gpt-6.2-sol", false),
+            ("GPT-5.4-CODEX-MINI", "codex-mini", false),
+            ("Codex-Mini", "gpt-5.4-codex-mini", false),
+            ("gpt-5.4", "local-gpt-5.4", true),
+            ("local-gpt-5.4", "gpt-5.4", true),
+            ("GPT-5.4", "gpt-5.4", false),
+            ("gpt-5.4", "gpt-5.4-codex", true),
+            ("gpt-5.4-codex", "gpt-5.4", true),
+        ] {
+            let (mock, worker, foot, _shown) = codex_model_fixture(started).await;
+            *foot.lock().unwrap() = format!("{displayed} high");
+            let mut alerts = mock.service.told.subscribe();
+            mock.service.transition(&worker.id).await;
+            let told = mock.service.agent_op(&status, &lead).await;
+            assert_eq!(told.data["model_now"], json!(displayed), "{told:?}");
+            assert_eq!(told.data["model_changed"], json!(changed), "{started} to {displayed}");
+            if changed {
+                tokio::time::timeout(Duration::from_secs(2), alerts.recv()).await.expect("model notice").unwrap();
+                let plain = mock.service.agent_op(&Request { op: "status".into(), args: vec!["worker".into()], ..Default::default() }, &lead).await;
+                assert!(plain.stdout.contains(&format!("started with {started} (effort=high)")), "{plain:?}");
+                let notices = mock.service.lock().log.after_seq(0).iter().filter(|e| e.event == olo_rex_link::agents::minder::ESCALATION).count();
+                assert_eq!(notices, 1);
+            }
+        }
+    }
+
+    /// A Codex child that runs another model than it was started with is
+    /// seen: `status` has what its own screen says it runs beside what it
+    /// was started with, and its lead is told once, on its watch. One that
+    /// runs what it was started with is told of nothing. (A builder
+    /// started on one model was on another a day later and `status` still
+    /// said the first: ShiftUp's lead, BUG-48.)
+    #[tokio::test]
+    async fn a_child_on_another_model_than_it_was_started_with_is_seen() {
+        let (mock, worker, foot, mut shown) = codex_model_fixture("gpt-6.2-astra").await;
         let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:blk-lead".into()), child: None };
         let status = Request { op: "status".into(), args: vec!["worker".into(), "--json".into()], ..Default::default() };
         let told_of_models = |mock: &MockRex| {
@@ -12634,7 +12669,7 @@ mod box_tests {
     /// says so: it had the lead's tab closed under it. (Astra, BUG-14.)
     #[tokio::test]
     async fn a_reply_naming_a_tab_that_was_there_closes_nothing() {
-        let named = Arc::new(Mutex::new("win-lead".to_owned()));
+        let named = Arc::new(Mutex::new(json!({})));
         let closed = Arc::new(Mutex::new(Vec::<String>::new()));
         let (nm, cl) = (named.clone(), closed.clone());
         let mock = spawn_mock_service(
@@ -12649,8 +12684,8 @@ mod box_tests {
                             { "window_id": "win-lead", "layers": [{ "blocks": [{ "block_id": "block:blk-lead" }] }] },
                             { "window_id": "win-other", "layers": [{ "blocks": [{ "block_id": "blk-other" }] }] },
                         ] })),
-                        // (A window, and no pane of it.)
-                        "session.new_window" => Ok(json!({ "window_id": nm.lock().unwrap().clone(), "block_ids": [] })),
+                        // Missing window and pane IDs are supplied by each case.
+                        "session.new_window" => Ok(nm.lock().unwrap().clone()),
                         "session.close_window" => {
                             cl.lock().unwrap().push(payload["window_id"].as_str().unwrap_or_default().to_owned());
                             Ok(json!({}))
@@ -12664,14 +12699,20 @@ mod box_tests {
         let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:blk-lead".into()), child: None };
         let run = |name: &str| Request { op: "start".into(), args: ["--command", "--name", name, "--json", "--", "true"].iter().map(|a| (*a).to_owned()).collect(), ..Default::default() };
 
-        for there in ["win-lead", "win-other"] {
-            *named.lock().unwrap() = there.to_owned();
+        for reply in [json!({"window_id":"", "block_ids":["block:worker"]}), json!({"window_id":"", "block_ids":[]}), json!({"window_id":"  ", "block_ids":["block:worker"]})] {
+            *named.lock().unwrap() = reply;
+            let answer = mock.service.agent_op(&run("probe"), &lead).await;
+            assert!(!answer.ok && mock.service.lock().reg.entries.is_empty(), "registered an unnamed tab: {answer:?}");
+            assert!(closed.lock().unwrap().is_empty(), "tried to close an unnamed tab");
+        }
+        for (there, panes) in [("win-lead", json!([])), ("win-other", json!([])), ("win-lead", json!([""])), ("win-other", json!(["  "]))] {
+            *named.lock().unwrap() = json!({"window_id": there, "block_ids": panes});
             let answer = mock.service.agent_op(&run("probe"), &lead).await;
             assert!(!answer.ok && answer.stderr.contains(there) && answer.stderr.contains("nothing was closed"), "{answer:?}");
             assert_eq!(*closed.lock().unwrap(), Vec::<String>::new(), "a tab that was there before ({there}) is never closed");
         }
         // (One this request made, which the session didn't have: closed again.)
-        *named.lock().unwrap() = "win-new".to_owned();
+        *named.lock().unwrap() = json!({"window_id": "win-new", "block_ids":[]});
         let answer = mock.service.agent_op(&run("probe"), &lead).await;
         assert!(!answer.ok && answer.stderr.contains("closed again"), "{answer:?}");
         assert_eq!(*closed.lock().unwrap(), vec!["win-new".to_owned()]);
