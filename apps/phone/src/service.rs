@@ -469,7 +469,7 @@ enum CallJob {
 enum OthersSaid {
     Told(Vec<u8>),
     Data(Vec<u8>),
-    WriteFailed(Option<u64>, Box<zbus::Error>),
+    WriteFailed(Option<u64>, Box<olo_system::Error>),
     /// A stream ended: the link went.
     Gone,
 }
