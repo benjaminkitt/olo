@@ -361,7 +361,7 @@ fn nav(v: &mut Calendar, width: f32, folded: bool, cx: &mut Cx<Calendar>) -> (El
     let status_w = f32::from(style::text_width(status.clone(), style::SMALL_SIZE, regular.clone())).ceil();
     let shows = status_shows(wrong, status_w, status_room);
     let mut said = StringView::new(status).small(true).cut(true).beside(style::PLAIN_SIZE);
-    said = if wrong { said.color(style::c(p.failure)) } else { said.dim(true) };
+    said = if wrong { said.color(style::failure_ink(&p, p.panel_background)) } else { said.dim(true) };
     let row = || div().w_full().flex().flex_row().items_center().gap(px(m::SPACING));
     let controls = row()
         .child(
