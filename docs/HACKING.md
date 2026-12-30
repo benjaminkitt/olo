@@ -56055,8 +56055,15 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   an app that had heard of the earlier (`ActivityPage.news`): one
   turn's end, one note. Before, the later was the agent's newest turn's
   end, unmarked: what a person had seen was new again, and noted again.
-- **Who sees what:** a person and the lead, the whole tree; another
-  agent, what it and the agents below it did (`is_below`).
+- **Who sees Activity.** People and the project lead can read the
+  whole project. Other agents see their own activity and that of
+  agents below them (`is_below`). For files, jobs and pins, check
+  the original agent ID on the event or in the saved record. An
+  agent that takes the same handle gets none of that history.
+  If Armada has only a handle, the agent using it now can read
+  the details. Its parent gets no access from the handle alone.
+  Watch applies the same rule to job details. All agents in the
+  project can see a job's status.
 - **A pin's changes, at most one event a minute**
   (`PIN_CHANGES_EVERY`): the first is written at once, the rest are
   counted and written as one `PinChanged` carrying its `count` when the
