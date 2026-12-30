@@ -134,6 +134,12 @@ impl GraphicsPipelineHandler for GfxHandler {
         self.decided();
     }
 
+    fn on_close(&mut self) {
+        // The desktop stays open. Release the first picture if it was
+        // waiting for capabilities, or replace the lost surface with a bitmap.
+        self.decided();
+    }
+
     fn on_frame_ack(&mut self, _frame_id: u32, _queue_depth: u32, _decoded: u32) {
         // (One fewer in flight: the capture thread may ask for the next,
         // and the coding thread code the one waiting for room.)
@@ -800,6 +806,21 @@ fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Disp
             let mut failed = None;
             let messages = {
                 let mut server = g.lock().unwrap();
+                if !server.is_ready() {
+                    // The channel closed or lost H.264 while we encoded.
+                    // Send the newest picture as a bitmap on the next pass.
+                    drop(server);
+                    encoder = None;
+                    surface = None;
+                    let mut held = m.lock().unwrap();
+                    held.coding = false;
+                    if held.frame.is_none() {
+                        held.frame = Some(frame);
+                    } else {
+                        held.spare = Some(frame.data);
+                    }
+                    continue;
+                }
                 if surface.as_ref().is_none_or(|s| (s.width, s.height) != (w, h)) {
                     // A new size resets the graphics, which deletes every
                     // surface.
@@ -941,18 +962,7 @@ mod tests {
         }
 
         let gfx = Arc::new(Mutex::new(server));
-        let size = Size { width: 4, height: 2, scale: 1.0 };
-        let pixels = [0x55, 0xab, 0x10, 0xff].repeat(8);
-        session.open.send_replace(true);
-        session.frames.0.lock().unwrap().frame = Some(Frame { redraw: false, data: pixels.clone(), width: 4, height: 2 });
-        let (tx, mut rx) = mpsc::channel(1);
-        let (worker, output) = (Arc::clone(&session), Arc::clone(&gfx));
-        let coding = std::thread::spawn(move || code(&worker, Some(&output), &tx, size, GFX_GUARD));
-        let picture = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await;
-        session.stop();
-        coding.join().unwrap().unwrap();
-        let Some(DisplayUpdate::Bitmap(image)) = picture.expect("waited for a declined graphics pipeline") else { panic!("no desktop bitmap") };
-        assert_eq!(&image.data[..], &pixels);
+        expect_bitmap(&session, &gfx).await;
 
         let mut server = gfx.lock().unwrap();
         assert!(advertise(&mut server, CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }));
@@ -964,6 +974,30 @@ mod tests {
         let pdu = GfxPdu::CapabilitiesAdvertise(CapabilitiesAdvertisePdu::from_typed(&[base]).with_extended(&[extra]));
         assert!(!server.process(1, &ironrdp_core::encode_vec(&pdu).unwrap()).unwrap().is_empty());
         assert!(server.supports_avc444());
+    }
+
+    #[tokio::test]
+    async fn closing_the_graphics_channel_before_negotiation_releases_the_first_picture() {
+        let session = session();
+        let mut server = GraphicsPipelineServer::new(Box::new(GfxHandler { session: Arc::clone(&session) }));
+        server.start(1).unwrap();
+        server.close(1);
+        expect_bitmap(&session, &Arc::new(Mutex::new(server))).await;
+    }
+
+    async fn expect_bitmap(session: &Arc<Session>, gfx: &GfxServerHandle) {
+        let size = Size { width: 4, height: 2, scale: 1.0 };
+        let pixels = [0x55, 0xab, 0x10, 0xff].repeat(8);
+        session.open.send_replace(true);
+        session.frames.0.lock().unwrap().frame = Some(Frame { redraw: false, data: pixels.clone(), width: 4, height: 2 });
+        let (tx, mut rx) = mpsc::channel(1);
+        let (worker, output) = (Arc::clone(session), Arc::clone(gfx));
+        let coding = std::thread::spawn(move || code(&worker, Some(&output), &tx, size, GFX_GUARD));
+        let picture = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await;
+        session.stop();
+        coding.join().unwrap().unwrap();
+        let Some(DisplayUpdate::Bitmap(image)) = picture.expect("waited for a declined graphics pipeline") else { panic!("no desktop bitmap") };
+        assert_eq!(&image.data[..], &pixels);
     }
 
     // A private software display with no windows or changing wallpaper.
@@ -1046,12 +1080,12 @@ mod tests {
             // finish negotiating after it has received two bitmaps.
             let _ = finished.send(code(&worker, Some(&output), &tx, size, Duration::ZERO));
         });
+        let mut first = None;
         let redraw = tokio::time::timeout(Duration::from_secs(10), async {
-            let mut first = None;
             while let Some(update) = rx.recv().await {
                 if let DisplayUpdate::Bitmap(image) = update {
-                    if let Some(data) = first {
-                        return Some(image.data == data);
+                    if let Some(data) = &first {
+                        return Some(&image.data == data);
                     }
                     first = Some(image.data);
                     display.request_redraw(ironrdp_pdu::geometry::InclusiveRectangle { left: 72, top: 16, right: 255, bottom: 90 });
@@ -1062,6 +1096,18 @@ mod tests {
         .await;
         let offered = advertise(&mut gfx.lock().unwrap(), CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED });
         let late = tokio::time::timeout(Duration::from_secs(10), events.recv()).await;
+        // The client closes only its graphics channel. The same desktop
+        // should arrive as a bitmap without another refresh or any damage.
+        gfx.lock().unwrap().close(1);
+        let fallback = tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(update) = rx.recv().await {
+                if let DisplayUpdate::Bitmap(image) = update {
+                    return Some(image.data);
+                }
+            }
+            None
+        })
+        .await;
         session.close();
         drop(rx);
         for _ in 0..2 {
@@ -1072,5 +1118,6 @@ mod tests {
         assert_eq!(redraw.expect("no response to Refresh Rect"), Some(true));
         assert!(offered);
         assert!(matches!(late.expect("no picture on the new graphics channel"), Some(ServerEvent::Egfx(EgfxServerMessage::SendMessages { messages })) if !messages.is_empty()));
+        assert!(fallback.expect("no bitmap after the client closed the graphics channel") == first);
     }
 }

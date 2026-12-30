@@ -21218,8 +21218,10 @@ certificate would change the fingerprint every device saved.
   ready, an acknowledgment, the end) is made under its lock. A device
   without EGFX gets bitmaps. When the negotiated EGFX version or
   flags rule out H.264, Olo declines that channel before confirming it
-  and sends bitmaps immediately. A bitmap connection reactivates at
-  the new size before sending a resized image. The pointer travels
+  and sends bitmaps immediately. If the device closes the graphics
+  channel but stays connected, Olo sends a bitmap even when nothing
+  on the desktop has changed. A bitmap connection reactivates at the
+  new size before sending a resized image. The pointer travels
   separately.
 - **Sound.** While a device is in the person's session and “Play sound
   on the other device” is ticked, the computer's speakers are silent:
@@ -21270,8 +21272,9 @@ certificate would change the fingerprint every device saved.
   formats and reports that it can't supply Unicode, Olo requests
   `CF_TEXT` once while the same copy is current. Olo has no code
   page for other characters in this format.
-  A clipboard reply carries neither the format nor a request ID. Olo
-  asks for one copy at a time and keeps only the newest waiting offer.
+  A clipboard reply carries neither the format nor a request ID.
+  The clipboard thread answers requests in order, including refusals.
+  Olo asks for one copy at a time and keeps only the newest waiting offer.
   If the client never replies, further copies from that client wait
   until the connection ends. An `rd-clipboard-put` thread puts the
   device's text on the session's clipboard (`hold_on_while`). A slow
