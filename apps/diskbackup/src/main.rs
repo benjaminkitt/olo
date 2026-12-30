@@ -517,9 +517,28 @@ fn snapshots() -> Result<(), String> {
 fn restore_cli(snap: &str, path: &str, to: Option<&String>) -> Result<(), String> {
     let (_, repo) = open()?;
     let all = repo.snapshots().map_err(|e| e.to_string())?;
-    let found = if snap == "latest" { all.last() } else { all.iter().find(|(id, _)| id.hex().starts_with(snap)) };
+    let found = if snap == "latest" {
+        all.last()
+    } else {
+        let mut matches = all.iter().filter(|(id, _)| id.hex().starts_with(snap));
+        let first = matches.next();
+        if matches.next().is_some() {
+            return Err(format!("{snap} is the start of more than one backup's id"));
+        }
+        first
+    };
     let (_, s) = found.ok_or_else(|| format!("no snapshot {snap}"))?;
-    let path = target::expand(path).canonicalize().unwrap_or_else(|_| target::expand(path));
+    // The snapshot names the entry itself. Its live name may be missing
+    // or point somewhere else. Resolve .. in the snapshot's path.
+    let absolute = std::path::absolute(target::expand(path)).map_err(|e| e.to_string())?;
+    let mut path = PathBuf::new();
+    for part in absolute.components() {
+        if part == std::path::Component::ParentDir {
+            path.pop();
+        } else {
+            path.push(part.as_os_str());
+        }
+    }
     let picked = to.is_some();
     let mut to = to.map(|t| target::expand(t)).unwrap_or_else(|| path.clone());
     if picked && to.file_name().is_none() {
