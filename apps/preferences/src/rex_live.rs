@@ -254,12 +254,32 @@ fn heard(epoch: u64, tell: Tell) {
             }
             Tell::Host(said) => live.host = Of::read(said),
             Tell::Server(said) => live.server = Of::read(said),
-            Tell::Account(said) => live.account = Of::read(said),
-            Tell::Carry(said) => live.carry = Of::read(said),
+            // Several hosts can reply on the same connection. An old
+            // reply must leave the requested page and its actions alone.
+            Tell::Account(said) => {
+                let page = Of::<olo_rex_panels::account::Page>::read(said);
+                if matches!(&page, Of::Said(p) if live.account_asked.as_ref() != Some(&p.shown.key)) {
+                    return;
+                }
+                live.account = page;
+            }
+            Tell::Carry(said) => {
+                let page = Of::<olo_rex_panels::carry::Shown>::read(said);
+                if matches!(&page, Of::Said(p) if live.carry_asked.as_ref() != Some(&p.key)) {
+                    return;
+                }
+                live.carry = page;
+            }
             Tell::Repos(said) => live.repos = Of::read(said),
             Tell::Setup(said) => live.setup = Of::read(said),
             Tell::Move(said) => live.moving = Of::read(said),
-            Tell::BackupRestore(said) => live.backup_restore = Of::read(said),
+            Tell::BackupRestore(said) => {
+                let page = Of::<HostBackupRestorePage>::read(said);
+                if matches!(&page, Of::Said(p) if live.backup_restore_asked.as_ref() != Some(&p.host_key)) {
+                    return;
+                }
+                live.backup_restore = page;
+            }
             Tell::Hosts(hosts) => live.hosts = Some(hosts),
             Tell::Ports(ports) => live.ports = Some(ports),
             Tell::Access(access) => live.access = Some(access),
@@ -1384,6 +1404,84 @@ mod test_dir;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_old_rex_host_reply_cannot_replace_the_requested_account() {
+        use super::*;
+        let mut profile = None;
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            let root = profile.insert(test_dir::new("rex-account-")).path();
+            cmd.env_clear().current_dir(root).env("OLO_HEADLESS", "1").env("OLO_PREFS_DEMO_REX", "ordinary");
+            for var in ["HOME", "TMPDIR", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
+                cmd.env(var, root);
+            }
+            if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+                cmd.env("LD_LIBRARY_PATH", path);
+            }
+        })
+        .is_some()
+        {
+            return;
+        }
+        let windows = made_up_windows().unwrap();
+        let restore = live().demo_backup_restore.clone().unwrap();
+        // Simulate replies on one connection. No client or watcher is
+        // installed, and no window, socket or host operation is opened.
+        *live() = Live { epoch: 7, protocol: 4, windows: vec![Page::Account, Page::Carry, Page::BackupRestore], ..Live::default() };
+        let select = |host: &str| {
+            show_account(host);
+            show_carry(host);
+            show_backup_restore(host);
+        };
+        // Two saved connections can use the same display name.
+        let reply = |host: &str, name: &str| {
+            let mut a = windows.account["plain"].clone();
+            a.shown.key = host.into();
+            a.shown.name = name.into();
+            a.stands.name = name.into();
+            a.stands.address = format!("{host}@build.example");
+            let mut c = windows.carry["plain"].clone();
+            c.key = host.into();
+            c.name = name.into();
+            let mut r = restore.clone();
+            r.host_key = host.into();
+            r.host_name = name.into();
+            heard(7, Tell::Account(serde_json::to_value(a).unwrap()));
+            heard(7, Tell::Carry(serde_json::to_value(c).unwrap()));
+            heard(7, Tell::BackupRestore(serde_json::to_value(r).unwrap()));
+        };
+        let pages = || {
+            [
+                match account() {
+                    Of::Said(a) => a.shown.key,
+                    _ => String::new(),
+                },
+                match carry() {
+                    Of::Said(c) => c.key,
+                    _ => String::new(),
+                },
+                match backup_restore() {
+                    Of::Said(r) => r.host_key,
+                    _ => String::new(),
+                },
+            ]
+        };
+        select("alpha");
+        reply("alpha", "Build");
+        assert_eq!(pages(), ["alpha", "alpha", "alpha"]);
+        select("beta");
+        assert_eq!(pages(), ["", "", ""]);
+        reply("alpha", "Build");
+        let waiting = pages();
+        reply("beta", "Build");
+        assert_eq!(pages(), ["beta", "beta", "beta"]);
+        reply("alpha", "Build");
+        assert_eq!([waiting, pages()], [["", "", ""], ["beta", "beta", "beta"]], "Account, Agent Settings and Restore must still refer to the requested host");
+        reply("beta", "Updated");
+        assert!(matches!(account(), Of::Said(a) if a.shown.name == "Updated"));
+        assert!(matches!(carry(), Of::Said(c) if c.name == "Updated"));
+        assert!(matches!(backup_restore(), Of::Said(r) if r.host_name == "Updated"));
+    }
+
     #[test]
     fn the_port_field_requires_a_host_with_a_session() {
         use crate::{PanelView, panel::Panel};
