@@ -8231,7 +8231,16 @@ impl ArmadaApp {
                     use terminal_view::picture::HeldInput;
                     // Paste brackets and key sequences count against the limit too.
                     let sent = match held {
-                        HeldInput::Ready(mut keys) => self.terminal.update(cx, |t, _| keys.encode(t)) && self.write_terminal(keys.bytes, true, 0, keys.keys),
+                        HeldInput::Ready(mut keys) => {
+                            let codex =
+                                self.current_agent_ref().is_some_and(|agent| agent.cli == CliKind::Codex && agent.state == AgentState::Idle && agent.pty_id.as_deref() == Some(keys.pty.as_str()));
+                            self.terminal.update(cx, |t, _| {
+                                if codex {
+                                    keys.codex_line(t);
+                                }
+                                keys.encode(t)
+                            }) && self.write_terminal(keys.bytes, true, 0, keys.keys)
+                        }
                         HeldInput::OverLimit => false,
                     };
                     if !sent && self.agent_terminal_target().is_some() {
@@ -13995,6 +14004,24 @@ mod tree_rows {
         ask(&dialog, |_, _| ());
         let said = read(olo_kit::lint::nodes(&dialog));
         assert!(said.iter().any(|s| s.contains(&shown)), "the row isn't in German: {said:?}");
+        // The local transport supplies English diagnostics. Keep the path exactly as it arrived.
+        for (reason, translated) in [
+            ("cannot connect to /var/tmp/Alpha β: invalid socket path", "keine Verbindung zu /var/tmp/Alpha β: ungültiger Socket-Pfad"),
+            ("the daemon closed its socket", "Der Daemon hat seinen Socket geschlossen."),
+        ] {
+            ask(&dialog, move |view, cx| {
+                view.connection_changed(
+                    crate::host_dialog::HostsConnection {
+                        active_host_id: Some("here".into()),
+                        states: std::collections::HashMap::from([("here".into(), host_dialog::HostState::Unreachable(reason.into()))]),
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            });
+            let lines = read(olo_kit::lint::nodes(&dialog));
+            assert!(lines.iter().any(|s| s.contains(translated)), "missing {translated} in {lines:?}");
+        }
         dialog.close();
     }
 

@@ -38,6 +38,22 @@ Next and Back keep both edits until you save. Leave the value blank to keep the 
 
 ![Editing two Secrets Vault entries](2026-12-30/065123-editing-two-secrets-vault-entries.png)
 
+### The save prompt follows its document
+
+*06:35*
+
+When you tile or zoom a document, its save prompt moves with it. Drag the prompt by its own tab and it stays where you put it.
+
+![The save prompt follows its document](2026-12-30/063526-the-save-prompt-follows-its-document.png)
+
+### When SSH keeps the old temporary folder
+
+*06:29*
+
+Rex confirms it saved the change and tells you when to reload the host’s SSH server.
+
+![When SSH keeps the old temporary folder](2026-12-30/062947-when-ssh-keeps-the-old-temporary-folder.png)
+
 ### Passwords explains local storage in French
 
 *06:09*

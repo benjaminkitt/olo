@@ -1215,7 +1215,7 @@ impl ArmadaApp {
         }
         let Some(conn) = from.and_then(|c| c.upgrade()) else { return say(self, olo_kit::tr!("Not connected to olo-armadad."), cx) };
         if !self.status.as_ref().is_some_and(|s| s.files) {
-            return say(self, olo_kit::tr!("This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files."), cx);
+            return say(self, &olo_kit::tr!("Choose {} to update Armada before pasting files on this host.", olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"])), cx);
         }
         if self.upload.is_some() {
             return say(self, olo_kit::tr!("Files are being uploaded: wait for them, or stop them, before pasting more."), cx);

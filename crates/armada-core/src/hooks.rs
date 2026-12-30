@@ -144,14 +144,17 @@ const NEVER_AUTO: &[&str] = &["AskUserQuestion", "ExitPlanMode", "EnterPlanMode"
 /// Claude Code takes one `--settings`, "Settings file or JSON string to load more
 /// settings from" (its `--help`). Where the manifest passes its own as JSON (Olo's
 /// agents do: `--settings '{"autoMemoryEnabled":false}'`), the hooks are added into it,
-/// after any hooks of its own, and the one flag passed: never two, whatever Claude Code
-/// would make of two. Where it names a file, the daemon, which reads no file for an
-/// agent, adds nothing: that agent is read from its screen alone, and its start says so.
+/// after any hooks of its own. If the flag names a file, Armada leaves it for Claude
+/// Code to read. The daemon follows that agent on screen and explains why at startup.
 /// The connectors' setting goes into any settings of the agent's that can be read, hooks
 /// or none; where none can (a file, `--bare`, two, one that isn't JSON), they are held off
 /// by `--strict-mcp-config` and the start's environment alone (`ENABLE_CLAUDEAI_MCP_SERVERS`),
 /// and its start says so.
 pub fn claude_flags_with_hooks(flags: &[String], hook_cmd: &str, account_mcp: bool) -> (Vec<String>, Option<&'static str>, bool) {
+    claude_flags_for_start(flags, hook_cmd, account_mcp, false)
+}
+
+pub(super) fn claude_flags_for_start(flags: &[String], hook_cmd: &str, account_mcp: bool, bypass_pool: bool) -> (Vec<String>, Option<&'static str>, bool) {
     let ours = claude_hooks(hook_cmd);
     let mut out = flags.to_vec();
     // (None of the account's MCP servers or claude.ai connectors unless a person switched
@@ -170,32 +173,46 @@ pub fn claude_flags_with_hooks(flags: &[String], hook_cmd: &str, account_mcp: bo
     }
     // (Whether the connectors' setting is in, where they are off; nothing to put where on.)
     let unset = !account_mcp;
-    let mut at: Vec<(usize, bool)> = Vec::new();
+    // Claude Code 2.1.358 uses only the last settings value. Adding another
+    // would discard a named file. A final JSON object can carry an opt-out
+    // even where duplicate flags or bare mode keep Armada's hooks out.
+    let mut no_hooks = None;
+    let mut at = None;
     for (i, f) in flags.iter().enumerate() {
-        if f == "--settings" {
-            at.push((i, false));
-        } else if f.starts_with("--settings=") {
-            at.push((i, true));
+        if f == "--settings" || f.starts_with("--settings=") {
+            if at.replace((i, f != "--settings")).is_some() && no_hooks.is_none() {
+                no_hooks = Some("its flags pass --settings more than once");
+            }
         } else if f == "--bare" {
-            return (out, Some("its flags have --bare, with which Claude Code runs no hooks"), !unset);
+            no_hooks = Some("its flags have --bare, with which Claude Code runs no hooks");
         }
     }
-    let connectors = |settings: &mut serde_json::Map<String, Value>| {
-        if !account_mcp {
+    if no_hooks.is_some() && !bypass_pool {
+        return (out, no_hooks, !unset);
+    }
+    let for_run = |settings: &mut serde_json::Map<String, Value>| {
+        if bypass_pool && let Value::Object(env) = settings.entry("env").or_insert_with(|| json!({})) {
+            // Claude applies user settings inside the process. Override the proxy
+            // for this launch in the same JSON that carries hooks and connectors.
+            env.entry("HTTPS_PROXY").or_insert_with(|| Value::from(""));
+        }
+        if no_hooks.is_none() && !account_mcp {
             settings.insert("disableClaudeAiConnectors".into(), Value::Bool(true));
         }
     };
-    match at[..] {
-        [] => {
+    match at {
+        None => {
             let mut settings = serde_json::Map::new();
-            settings.insert("hooks".into(), ours);
-            settings.insert("spinnerTipsEnabled".into(), Value::Bool(false));
-            connectors(&mut settings);
+            if no_hooks.is_none() {
+                settings.insert("hooks".into(), ours);
+                settings.insert("spinnerTipsEnabled".into(), Value::Bool(false));
+            }
+            for_run(&mut settings);
             out.push("--settings".into());
             out.push(Value::Object(settings).to_string());
-            (out, None, true)
+            (out, no_hooks, no_hooks.is_none() || !unset)
         }
-        [(i, joined)] => {
+        Some((i, joined)) => {
             let given = if joined { Some(&flags[i]["--settings=".len()..]) } else { flags.get(i + 1).map(String::as_str) };
             let Some(given) = given else { return (out, Some("its --settings has no value"), !unset) };
             if !given.trim_start().starts_with('{') {
@@ -204,12 +221,14 @@ pub fn claude_flags_with_hooks(flags: &[String], hook_cmd: &str, account_mcp: bo
             let Ok(Value::Object(mut theirs)) = serde_json::from_str::<Value>(given) else {
                 return (out, Some("its --settings isn't JSON that can be read"), !unset);
             };
-            connectors(&mut theirs);
+            for_run(&mut theirs);
             // (The hooks added to a copy: where they can't be, its settings go with the
             // connectors' setting alone.)
             let mut with_hooks = theirs.clone();
             with_hooks.insert("spinnerTipsEnabled".into(), Value::Bool(false));
-            let why = if with_hooks.get("disableAllHooks").is_some_and(|v| v == &Value::Bool(true)) {
+            let why = if no_hooks.is_some() {
+                no_hooks
+            } else if with_hooks.get("disableAllHooks").is_some_and(|v| v == &Value::Bool(true)) {
                 Some("its --settings turns every hook off")
             } else {
                 match with_hooks.entry("hooks").or_insert_with(|| json!({})) {
@@ -233,9 +252,8 @@ pub fn claude_flags_with_hooks(flags: &[String], hook_cmd: &str, account_mcp: bo
             } else {
                 out[i + 1] = merged;
             }
-            (out, why, true)
+            (out, why, no_hooks.is_none() || !unset)
         }
-        _ => (out, Some("its flags pass --settings more than once"), !unset),
     }
 }
 

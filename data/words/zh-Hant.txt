@@ -5110,6 +5110,9 @@ Couldn’t read this item’s fields
 Couldn’t read your password store: {}
 無法讀取你的密碼庫：{}
 
+Couldn’t read {}’s settings
+無法讀取 {} 的設定
+
 Couldn’t read “{}”: {}.
 無法讀取「{}」：{}。
 
@@ -22537,8 +22540,20 @@ This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 此主機的常駐程式版本早於工作檢視：請在該主機上更新 Olo，以便在這裡查看工作輸出。
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-此主機的常駐程式比此 App 舊，無法列出資料夾。請透過「主機… ▸ 設定主機」更新它，或輸入資料夾的路徑。
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+此主機上的 Armada 版本過舊，無法列出檔案夾。請選擇「{}」更新 Armada，或輸入檔案夾路徑。
+
+Use a separate admin account on this host’s SSH address.
+請在此主機的 SSH 位址上使用另一個管理員帳號。
+
+Choose the SSH agent or Olo Passwords.
+請選擇 SSH 代理程式或 Olo Passwords。
+
+cannot connect to {}: invalid socket path
+無法連線 {}：通訊端路徑無效
+
+the daemon closed its socket
+背景服務已關閉通訊端。
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 此主機的常駐程式只說明由誰持有，不說明各自執行什麼或從何時開始：請在該主機上更新 Olo 以檢視更多。
@@ -22546,11 +22561,11 @@ This host’s daemon names who holds it, not what each runs or since when: updat
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 此主機的核心拒絕了新的檔案監看上限，在容器內就是如此。
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-此主機的 olo-armadad 版本較舊，無法說明移除 {} 會帶走什麼：請更新它（Hosts…，Update…）以在此移除代理程式。
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+此主機上的 Armada 版本過舊，無法列出移除 {} 時會刪除的內容。請選擇「{}」更新 Armada。
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-此主機的 olo-armadad 版本較舊，不接收檔案：請更新它（Hosts…，Update…）以貼上檔案。
+Choose {} to update Armada before pasting files on this host.
+在此主機上貼上檔案前，請選擇「{}」更新 Armada。
 
 This is the recommended profile for this touchpad.
 這是此觸控板的建議設定。
@@ -39669,6 +39684,9 @@ Speeds up typing and powers remote files, sync and activity.
 
 Temporary files
 暫存檔
+
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex 已儲存變更，但無法重新載入 SSH。如果新連線仍使用原來的暫存資料夾，請重新載入主機的 SSH 伺服器。
 
 Tweaks
 微調

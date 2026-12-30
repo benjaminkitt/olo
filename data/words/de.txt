@@ -5152,6 +5152,9 @@ Die Felder dieses Objekts konnten nicht gelesen werden
 Couldn’t read your password store: {}
 Ihr Passwortspeicher konnte nicht gelesen werden: {}
 
+Couldn’t read {}’s settings
+Die Einstellungen von {} konnten nicht gelesen werden
+
 Couldn’t read “{}”: {}.
 „{}“ konnte nicht gelesen werden: {}.
 
@@ -22691,8 +22694,20 @@ Der Daemon dieses Hosts ist älter als das Archivieren von Jobs: Aktualisieren S
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 Der Daemon dieses Hosts ist älter als die Jobansicht: Aktualisieren Sie Olo dort, um die Ausgabe eines Jobs hier zu sehen.
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-Der Daemon dieses Hosts ist älter als diese App und kann keine Ordner auflisten. Aktualisieren Sie ihn mit Hosts … ▸ Host einrichten, oder geben Sie den Pfad des Ordners ein.
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+Die ältere Armada-Version auf diesem Host kann keine Ordner auflisten. Wählen Sie {} zum Aktualisieren von Armada oder geben Sie den Ordnerpfad ein.
+
+Use a separate admin account on this host’s SSH address.
+Verwenden Sie ein separates Administratorkonto für die SSH-Adresse dieses Hosts.
+
+Choose the SSH agent or Olo Passwords.
+Wählen Sie den SSH-Agenten oder Olo Passwords.
+
+cannot connect to {}: invalid socket path
+keine Verbindung zu {}: ungültiger Socket-Pfad
+
+the daemon closed its socket
+Der Daemon hat seinen Socket geschlossen.
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 Der Daemon dieses Hosts nennt nur, wer hält, nicht, was jeder ausführt oder seit wann: Aktualisieren Sie Olo dort, um mehr zu sehen.
@@ -22700,11 +22715,11 @@ Der Daemon dieses Hosts nennt nur, wer hält, nicht, was jeder ausführt oder se
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 Der Kernel dieses Hosts hat die neuen Grenzen für Dateiüberwachungen abgelehnt, wie er es in einem Container tut.
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-Das olo-armadad dieses Hosts ist älter und kann nicht sagen, was das Entfernen von {} mitnimmt: Aktualisieren Sie es (Hosts…, Update…), um hier Agenten zu entfernen.
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+Die ältere Armada-Version auf diesem Host kann nicht auflisten, was beim Entfernen von {} gelöscht würde. Wählen Sie {} zum Aktualisieren von Armada.
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-Das olo-armadad dieses Hosts ist älter und nimmt keine Dateien an: Aktualisieren Sie es (Hosts…, Update…), um Dateien einzufügen.
+Choose {} to update Armada before pasting files on this host.
+Wählen Sie {}, um Armada zu aktualisieren, bevor Sie Dateien auf diesem Host einfügen.
 
 This is the recommended profile for this touchpad.
 Dies ist das empfohlene Profil für dieses Touchpad.
@@ -40075,6 +40090,9 @@ Beschleunigt die Eingabe und ermöglicht Dateizugriff, Abgleich und Aktivitätsa
 
 Temporary files
 Temporäre Dateien
+
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex hat Ihre Änderungen gespeichert, konnte SSH aber nicht neu laden. Wenn neue Verbindungen noch den alten Ordner für temporäre Dateien verwenden, laden Sie den SSH-Server des Hosts neu.
 
 Tweaks
 Feineinstellungen

@@ -19655,10 +19655,6 @@ spaces when another filter changes. Four tests, each failing on main
   for the release guest and a separate scratch folder for the
   Armada Core and graphical suites.
 - **P3 · Review follow-ups across Deskbar, Bluetooth, Supervisor, Activity, Pins, Host Files, Backup, `#222`, PR `#237`, PR `#238`, `#241`, `#221`, and Browser (`apps/deskbar`, `apps/preferences`, `apps/supervisor`, `apps/activity`, `apps/greeter`, `apps/tracker`, `apps/armada`, `apps/browser`, `crates/system`, `crates/protocol`, `crates/app_server`, `crates/armada-core`, `crates/remote-desktop`, `crates/watch`, `crates/kit`, `tools/browser`, `data/words`):** (a) Deskbar and Bluetooth. Consider warning before disconnecting the last keyboard or pointing device. (d) Browser `#241`. On an Intel and NVIDIA laptop, check that startup, scrolling and video on the Intel desktop leave `/dev/nvidia0` closed. Verify GPU buffer sharing on each desktop GPU and compare scrolling CPU use on release builds.
-- **Jato release checks (P3).** Check stale `.rmeta` timestamps
-  when switching `JATO_DISABLE=1` on and off. The test runner
-  strips this variable for release checks. If a large diagnostic
-  is cut off again, compare Jato's own log with the captured file.
 - **Window server, Kit and sign-in follow-ups (P3).**
   - Support `xdg_toplevel.show_window_menu` for apps that draw their
     own frames.
@@ -20535,8 +20531,6 @@ spaces when another filter changes. Four tests, each failing on main
   - Keep L1 with the approval work in HOST-6. A lead can answer a
     prompt. An automatic refusal from Claude Code is reported to the
     lead and the person, and gives neither a prompt to answer.
-  - The Jato `lck_rdt_unlock()` failure has a separate log under
-    `/var/tmp/olo-builder-4/h15/jato-crash/`.
 - **ARMADA-HOST-14: what the account's login and its user manager run
   that an agent can write** (found 2026-12-08 by builder-4 with part a
   above, and by the lead reading `armada-pty/src/sandbox.rs` after
@@ -20835,12 +20829,11 @@ spaces when another filter changes. Four tests, each failing on main
     heading, sign-in choices and status messages. A German test
     checks the program list. The catalog scan checks keys and
     placeholders. It does not review every translated window.
-  - [ ] Translate the two admin account refusals and the invalid
-    socket path and closed socket messages in Armada windows.
-    Keep command diagnostics in English. The folder picker on an
-    older host should show Armada’s “Set Up This Host Again…” command.
-  - [ ] When an older host refuses to remove an agent or accept
-    pasted files, point to that same command.
+  - [x] Armada translates the admin account refusals and socket
+    errors in its windows. The folder picker now names the update
+    command in the Armada menu. Command diagnostics stay in English.
+  - [x] When an older host refuses to remove an agent or accept
+    pasted files, Armada names the current command to update it.
   - [ ] Show Armada notices as desktop notifications. A reply
     written to an SSH or QUIC bridge may still be lost before
     the app receives it. The daemon gets no receipt from the app.
@@ -20863,11 +20856,13 @@ spaces when another filter changes. Four tests, each failing on main
     page is available. Check the window that stays on screen after
     its drawing thread panics and the terminal that jumps when
     a banner changes its height.
-  - [ ] An agent kept off the Token Pool still goes through it where it
-    is Claude Code (and likely Codex): the pool's client switch wrote
-    its proxy into the harness's own settings, which the harness reads
-    back (the first builder, 2026-12-08; from the code, to be proved
-    by the live tool's guard).
+  - [ ] An agent with Token Manager turned off can still read
+    the saved proxy. Claude Code 2.1.358 now takes a per-run
+    override, including with `--bare` or a final JSON settings
+    argument. When `--settings` ends with a filename, Claude
+    reads the file and can still use the account’s proxy.
+    Codex 0.180.0 reads the saved proxy again at startup.
+    Keep the account settings and any custom proxy intact.
   - [x] Claude Code’s transcript must be a regular file. Armada
     can still read it from a linked project folder. It refuses
     to select, import or back up a transcript that is itself
@@ -20930,9 +20925,10 @@ spaces when another filter changes. Four tests, each failing on main
     the suite when it builds Olo. Rex’s screen socket and SSH tests
     passed. The processor test no longer assumes PID 2 is a kernel
     thread. Doctor checks who owns PID 1.
-  - [ ] Verify `the_sandbox_is_sealed` in a private release guest
-    that permits the mounts. The probe now uses its own folder.
-    A message saying the sandbox could not run counts as untested.
+  - [x] `the_sandbox_is_sealed` ran and passed in a private
+    Fedora 44 guest with no network adapter. The test confirmed
+    that the probe used and cleaned up its own scratch folder
+    and left the other folder alone.
   - [ ] **Check a real network change during an Armada call**
     (request 50, 2026-12-08). The status line now clears an old
     connection error after a successful call. Check how soon QUIC
@@ -21370,7 +21366,10 @@ spaces when another filter changes. Four tests, each failing on main
     a bracketed paste. `oa send` at startup queued the message and
     delivered it once. A burst of unbracketed text and Return
     within 3 ms left a multiline draft even in standalone Codex
-    after startup.
+    after startup. When an empty Codex prompt finishes connecting,
+    Armada sends a line typed during the wait as a bracketed paste
+    followed by Return. This worked for `continue` and `続けて`.
+    Leading shortcuts such as `?` and `/` stay keys.
     **The lead's own run of `1b13c41ec`, 12:25 to 12:28 UTC:** its
     tests 94 passed, none failed; `own-conversation` live, PASS for
     Codex on the mock and for the real Antigravity, each pair started
@@ -21424,11 +21423,9 @@ spaces when another filter changes. Four tests, each failing on main
     startup, resume, first message and project trust checks.
     Verify other permission questions on a real Pi. Until
     then, avoid describing Pi as tested in the README or app.
-  - [ ] **An alert stays where it opened when its window moves under
-    it** (builder-2, picturing ARMADA-HOST-4 B's Unlock alert): it
-    opens centred over its parent, and isn't set over it again when
-    the parent is tiled again or laid out again after a change of
-    scale. app_server's; on ARMADA-HOST-6's list.
+  - [x] An alert follows its parent when the window moves, is
+    tiled or zoomed, or changes size at a new display scale. An
+    alert moved by its own tab stays where it was put.
   - [ ] **A builder that ends its turn with nothing owed to it sits
     idle unseen.** builder-3 wrote "I'm starting ARMADA-HOST-16 now"
     and ended its turn at 06:34 UTC; the lead read that as going on;
@@ -21990,19 +21987,21 @@ spaces when another filter changes. Four tests, each failing on main
   The reports and proposed patches were under
   `/var/tmp/olo-hs/wave2-patches/rex/` (`patches/`, `patches/cut3/`,
   `astra-r3.md`, `astra-confirming.md` and `opus-confirming.md`).
-  They describe changes held back from the drawing pass. Compare
-  each one with current code before reusing it.
-  - Check remaining Stop and Close cases 4, 9 and 10 in
-    `stop-menus.patch`. Review `agent-kept.patch`, `auto-keys.patch`
-    and `agent-unlock.patch` against the current controls.
-  - Review `host-actions.patch`, `host-link.patch`, `host-passwords.patch`
-    and `host-tweaks.patch` (5).
+  The patches and reports are missing. The drawing commit
+  (`f667457a8`) lists the remaining Astra Round 3 findings by
+  number alone. Recover the descriptions before closing them.
+  - Check Stop and Close cases 4, 9 and 10 in `stop-menus.patch`
+    against the changes in `f5332afbe`, `e20d66f1d` and `3145f2327`.
+    Review `agent-kept.patch`, `auto-keys.patch` and
+    `agent-unlock.patch` against the current controls.
+  - Check Host case 5. Review `host-actions.patch`, `host-link.patch`,
+    `host-passwords.patch` and `host-tweaks.patch`.
   - Check `account-data.patch`, `account-copy.patch`, `tracker.patch`,
-    `chrome-window.patch` and `screens-process.patch`. The old
-    patches are missing. Compare any recovered process cases
+    `chrome-window.patch` and `screens-process.patch`.
+    Compare any recovered process cases
     with `3f66b4dc6`. Updated helpers check the running screen’s
     PID and start time. Keep the older helper path in the checks.
-  - Recheck the keyboard labels from `keys-catalog.patch`.
+  - Recover `keys-catalog.patch` to identify which labels to check.
 - **Calendar: a meeting's context menu, with its RSVP and Delete (Ben, 2026-12-01, CAL-RSVP):** "in calendar i need to be able to right click a meeting and change the rsvp status (and delete)". A right click (and the Menu key) on an event, in every view that shows one (day, week, month, the day list), opens a menu of that event: Going, Maybe, Not Going (the one it stands at checked; only for an event the person is invited to, and sent to its organiser as the editor's Going does), then Delete… (asked first; for a repeating event, this one or all, as the editor asks). The same commands in the Event menu for the event chosen, and for agents through the window's commands. A feature: after the bug fixes (CLAUDE.md, "The order of work").
 
 - **Mail's assistant: a conversation, with the tools to do things, Agent Screens among them (Ben, 2026-11-29, with a picture of the pane: a one-line field, its words scrolled away, and "Ask"):** "the mail app assistant needs work. it should be like the weather app with a proper multi-line text area editor that supports copy/paste, selecting stuff, etc and should be 'Send' not ask it's not a one off question it's a conversation also make sure the assistant has access to all the tools needed to do stuff like apply labels, archive, move between folders, draft/send messages, and so on. it should also have access to olo's agent screens so that i could ask it to e.g. find all newsletters and unsubscribe me and it can use an agent screen to do it". Cut by the lead into four changes (`/var/tmp/olo-hs/mail-assistant/plan.md`): **M1** a conversation's composer in the kit (a multi-line editor that grows, selects, copies and pastes; Return sends; "Send"), used by Mail's, Weather's and Calendar's assistants (brief `m1-brief.md`; Weather's field is the same one-line `TextControl` today); **M2** a tool loop in `crates/ai` (it answers one question with one JSON object now); **M3** Mail's tools: reading at once (search, a place, a conversation, mailboxes and labels), changing by a card the person approves (labels and drafts and a new message are new; archive, move, mark, star, snooze, trash and a reply are there); **M4** unsubscribing: `List-Unsubscribe` one-click and mailto natively first (RFC 8058), an Agent Screen with a browser profile of its own for senders that only link to a page, design first. His rule of 2026-11-17 stands through all four: the assistant "should always ask for approval before making a change or taking a non-read-only action" (a mail's words are someone else's, and can ask for anything).
@@ -22207,8 +22206,6 @@ spaces when another filter changes. Four tests, each failing on main
     Rex that this start opened that tab. A label alone is not proof.
   - Decide how to handle a person moving the selection back between
     approval arrows on a CLI that combines redraws.
-  - Follow up with the Jato maintainer about reusing a stale test
-    binary after restoring a source file.
 - **Preferences controls and text in small windows** (November 28
   Rex review, `opus-look` and `agy-look`).
   - Review the reset controls. Use Default restores the Keep It
@@ -22230,10 +22227,11 @@ spaces when another filter changes. Four tests, each failing on main
   legends. Compare the actual box with those examples when a capture
   is available.
 
-- **Rex server limits in Host settings.** The November 27 review
-  (`astra-27bf8eb640`) listed findings 21, 23, 24 and 25 by number.
-  The review file is missing. Recover the descriptions before
-  marking them resolved.
+- **Rex server limits in Host settings.** The November 27 commit
+  (`771b32da0`) records findings 21, 23, 24 and 25 by number alone.
+  Recover `/var/tmp/olo-reviews/astra-27bf8eb640/astra-review.md`
+  or the descriptions of those findings. Compare each with the
+  current host checks before marking it resolved.
 
 - **Agent work that can escape a status check.** The review of the
   missed shell and the working Codex (Astra 6.2, 2026-11-27,
@@ -32040,6 +32038,33 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Jato metadata and test output.**~~ With Jato 0.23.3, all
+  thirteen checks alternating `JATO_DISABLE=1` and normal builds
+  agreed with clean Cargo builds. Four incompatible changes failed
+  as expected. Both Jato modes kept every byte of a 14 MiB test
+  failure and reported the next test. Olo’s release runner also
+  keeps an unfinished line while a child holds the pipe open.
+- ~~**Restoring original test code.**~~ Jato ran the changed
+  tests in `olo-agent-context` after a timestamp-preserving edit
+  and reused the original results after undo. In a smaller check,
+  a live run after undo executed the original test.
+- ~~**Rex host settings.**~~ The Tweaks panel shows the SSH
+  reload warning under the host’s name. When Rex can’t read
+  a host’s settings, the title follows the desktop language.
+  The host name and SSH output stay as supplied.
+
+- ~~**Resuming a Codex conversation with different settings.**~~
+  Armada runs Codex with `--no-daemon`. For a conversation
+  started on the shared server it waits out the server’s hold.
+  With Codex 0.180.0 in a private session, a fresh client could
+  resume after a minute. An open lock prompt still needed a retry.
+  Armada shows that question to you and presses no key.
+- ~~**Temporary files on a Rex host.**~~ On a host running SSH
+  without systemd, Put Back removed the settings but new
+  connections kept using the old temporary folder until the
+  server reloaded. Rex now warns when it saves a change and
+  neither service command can reload SSH.
 
 - ~~**Language changes in Rex and Terminal.**~~ Rex keeps the
   search term and updates the filter name and hint. In a bottom

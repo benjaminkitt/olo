@@ -55,6 +55,34 @@ impl Held {
         }
     }
 
+    // When a whole line reaches Codex in one write, it can treat the
+    // final Return as part of the paste. End the paste before that key.
+    pub(crate) fn codex_line(&mut self, view: &TerminalView) {
+        use olo_agent_screen::{Agent, State, classify, field_empty};
+        let [key] = self.keys.as_slice() else { return };
+        if key.key != "enter" || key.ctrl || key.shift || key.alt || key.repeat || !self.pastes.is_empty() {
+            return;
+        }
+        let Some(text) = self.bytes.strip_suffix(b"\r") else { return };
+        if key.at as usize != text.len() || key.len != 1 || self.bytes.len() + b"\x1b[200~\x1b[201~".len() > 64 * 1024 {
+            return;
+        }
+        let Ok(line) = std::str::from_utf8(text) else { return };
+        // A leading ? opens shortcuts. Pasting it would send a literal
+        // question mark instead. Leave other composer shortcuts alone too.
+        if line.chars().any(char::is_control) || line.trim().is_empty() || line.trim_start().starts_with(['/', '!', '?', '@', '$']) {
+            return;
+        }
+        let drawn = view.drawn.borrow();
+        if !drawn.term.bracketed_paste_mode() {
+            return;
+        }
+        let screen = drawn.term.active_bottom_text(u16::MAX, |_| true);
+        if classify(Agent::Codex, &screen) == State::Idle && field_empty(Agent::Codex, &screen) {
+            self.pastes.push(0..text.len());
+        }
+    }
+
     // Both cursor mode and paste brackets belong to the live shell.
     // Keep raw text in between and move each named key with its bytes.
     pub(crate) fn encode(&mut self, view: &mut TerminalView) -> bool {

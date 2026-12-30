@@ -5152,6 +5152,9 @@ No se pudieron leer los campos de este elemento
 Couldn’t read your password store: {}
 No se pudo leer tu almacén de contraseñas: {}
 
+Couldn’t read {}’s settings
+No se pudo leer la configuración de {}
+
 Couldn’t read “{}”: {}.
 No se pudo leer «{}»: {}.
 
@@ -22691,8 +22694,20 @@ El daemon de este host es anterior al archivado de trabajos: actualiza Olo allí
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 El daemon de este host es anterior a la vista de trabajos: actualiza Olo allí para ver aquí la salida de un trabajo.
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-El daemon de este host es más antiguo que esta app y no puede listar carpetas. Actualízalo con Hosts… ▸ Configurar host, o escribe la ruta de la carpeta.
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+La versión anterior de Armada de este equipo no puede mostrar las carpetas. Elige {} para actualizar Armada o escribe la ruta de la carpeta.
+
+Use a separate admin account on this host’s SSH address.
+Usa otra cuenta de administrador en la dirección SSH de este equipo.
+
+Choose the SSH agent or Olo Passwords.
+Elige el agente SSH u Olo Passwords.
+
+cannot connect to {}: invalid socket path
+no se pudo conectar a {}: la ruta del socket no es válida
+
+the daemon closed its socket
+El servicio cerró su socket.
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 El daemon de este host dice quién lo retiene, pero no qué ejecuta cada uno ni desde cuándo: actualiza Olo allí para ver más.
@@ -22700,11 +22715,11 @@ El daemon de este host dice quién lo retiene, pero no qué ejecuta cada uno ni 
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 El kernel de este host rechazó los nuevos límites de vigilancia de archivos, como hace dentro de un contenedor.
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-El olo-armadad de este host es más antiguo y no puede decir qué se lleva quitar a {}: actualízalo (Hosts…, Update…) para quitar agentes aquí.
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+La versión anterior de Armada de este equipo no puede indicar qué se borraría al eliminar a {}. Elige {} para actualizar Armada.
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-El olo-armadad de este host es más antiguo y no acepta archivos: actualízalo (Hosts…, Update…) para pegar archivos.
+Choose {} to update Armada before pasting files on this host.
+Elige {} para actualizar Armada antes de pegar archivos en este equipo.
 
 This is the recommended profile for this touchpad.
 Este es el perfil recomendado para este touchpad.
@@ -40075,6 +40090,9 @@ Agiliza la escritura y permite acceder a archivos, sincronizar y ver la activida
 
 Temporary files
 Archivos temporales
+
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex guardó los cambios, pero no pudo recargar SSH. Si las conexiones nuevas siguen usando la carpeta temporal anterior, vuelve a cargar el servidor SSH del equipo.
 
 Tweaks
 Ajustes avanzados

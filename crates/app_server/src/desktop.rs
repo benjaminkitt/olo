@@ -73,6 +73,8 @@ pub enum Centre {
 #[derive(Clone, Copy)]
 pub struct Centred {
     pub on: Centre,
+    /// The parent frame we centered this dialog over, if it had one.
+    pub over: Option<Rectangle<i32, Logical>>,
     pub frame: Rectangle<i32, Logical>,
     /// Twice its middle across, as placed before the display's edge held
     /// it in: a window in use keeps this middle as its width changes
@@ -84,7 +86,7 @@ impl Centred {
     /// Placed at `frame`, whose left edge was `x` before the display's
     /// edge held it in.
     pub fn placed(on: Centre, frame: Rectangle<i32, Logical>, x: i32) -> Self {
-        Self { on, frame, middle2: 2 * x + frame.size.w }
+        Self { on, over: None, frame, middle2: 2 * x + frame.size.w }
     }
 
     /// The new frame if the client changed its size. Looking up a

@@ -5152,6 +5152,9 @@ Couldn’t read this item’s fields
 Couldn’t read your password store: {}
 आपका पासवर्ड भंडार पढ़ा नहीं जा सका: {}
 
+Couldn’t read {}’s settings
+{} की सेटिंग पढ़ी नहीं जा सकी
+
 Couldn’t read “{}”: {}.
 “{}” पढ़ा नहीं जा सका: {}।
 
@@ -22691,8 +22694,20 @@ This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 इस होस्ट का डेमन जॉब दृश्य से पुराना है: यहाँ जॉब का आउटपुट देखने के लिए वहाँ Olo अपडेट करें।
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-इस होस्ट का डेमन इस ऐप से पुराना है और फ़ोल्डर नहीं दिखा सकता। इसे होस्ट… ▸ होस्ट सेट अप करें से अपडेट करें, या फ़ोल्डर का पाथ टाइप करें।
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+इस होस्ट पर Armada का पुराना संस्करण फ़ोल्डर की सूची नहीं दिखा सकता। Armada अपडेट करने के लिए {} चुनें या फ़ोल्डर का पथ लिखें।
+
+Use a separate admin account on this host’s SSH address.
+इस होस्ट के SSH पते पर अलग व्यवस्थापक खाते का इस्तेमाल करें।
+
+Choose the SSH agent or Olo Passwords.
+SSH एजेंट या Olo Passwords चुनें।
+
+cannot connect to {}: invalid socket path
+{} से कनेक्ट नहीं हो सका: सॉकेट का पथ अमान्य है
+
+the daemon closed its socket
+डेमन ने अपना सॉकेट बंद कर दिया।
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 इस होस्ट का डेमन केवल बताता है कि इसे किसने पकड़ा है, यह नहीं कि हर एक क्या चला रहा है या कब से: और देखने के लिए वहाँ Olo अपडेट करें।
@@ -22700,11 +22715,11 @@ This host’s daemon names who holds it, not what each runs or since when: updat
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 इस होस्ट के कर्नेल ने फ़ाइल निगरानी की नई सीमाएँ अस्वीकार कर दीं, जैसा वह कंटेनर के अंदर करता है।
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-इस होस्ट का olo-armadad पुराना है और यह नहीं बता सकता कि {} को हटाने से क्या-क्या हटेगा: यहाँ एजेंट हटाने के लिए इसे अपडेट करें (Hosts…, Update…)।
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+इस होस्ट पर Armada का पुराना संस्करण यह नहीं दिखा सकता कि {} को हटाने से क्या मिटेगा। Armada अपडेट करने के लिए {} चुनें।
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-इस होस्ट का olo-armadad पुराना है और फ़ाइलें नहीं लेता: फ़ाइलें चिपकाने के लिए इसे अपडेट करें (Hosts…, Update…)।
+Choose {} to update Armada before pasting files on this host.
+इस होस्ट पर फ़ाइलें पेस्ट करने से पहले Armada अपडेट करने के लिए {} चुनें।
 
 This is the recommended profile for this touchpad.
 इस टचपैड के लिए यही प्रोफ़ाइल सुझाई गई है।
@@ -40075,6 +40090,9 @@ Speeds up typing and powers remote files, sync and activity.
 
 Temporary files
 अस्थायी फ़ाइलें
+
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex ने आपके बदलाव सहेज लिए, लेकिन SSH को फिर से लोड नहीं कर सका। अगर नए कनेक्शन अब भी पुराने अस्थायी फ़ोल्डर का इस्तेमाल करते हैं, तो होस्ट के SSH सर्वर को फिर से लोड करें।
 
 Tweaks
 उन्नत सेटिंग

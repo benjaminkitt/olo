@@ -5152,6 +5152,9 @@ Impossible de lire les champs de cet élément
 Couldn’t read your password store: {}
 Impossible de lire votre coffre de mots de passe : {}
 
+Couldn’t read {}’s settings
+Impossible de lire les réglages de {}
+
 Couldn’t read “{}”: {}.
 Impossible de lire « {} » : {}.
 
@@ -22691,8 +22694,20 @@ Le démon de cet hôte est antérieur à l’archivage des tâches : mettez Ol
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 Le démon de cet hôte est antérieur à la vue des tâches : mettez Olo à jour là-bas pour voir ici la sortie d’une tâche.
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-Le démon de cet hôte est plus ancien que cette app et ne peut pas lister les dossiers. Mettez-le à jour avec Hôtes… ▸ Configurer l’hôte, ou saisissez le chemin du dossier.
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+La version d’Armada sur cet hôte est trop ancienne pour afficher les dossiers. Choisissez {} pour mettre à jour Armada ou saisissez le chemin du dossier.
+
+Use a separate admin account on this host’s SSH address.
+Utilisez un compte administrateur distinct à l’adresse SSH de cet hôte.
+
+Choose the SSH agent or Olo Passwords.
+Choisissez l’agent SSH ou Olo Passwords.
+
+cannot connect to {}: invalid socket path
+connexion impossible à {} : le chemin du socket n’est pas valide
+
+the daemon closed its socket
+Le service a fermé son socket.
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 Le démon de cet hôte dit qui le tient, mais pas ce que chacun exécute ni depuis quand : mettez Olo à jour là-bas pour en voir plus.
@@ -22700,11 +22715,11 @@ Le démon de cet hôte dit qui le tient, mais pas ce que chacun exécute ni depu
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 Le noyau de cet hôte a refusé les nouvelles limites de surveillance de fichiers, comme il le fait dans un conteneur.
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-L’olo-armadad de cet hôte est plus ancien et ne peut pas dire ce que retirer {} supprime : mettez-le à jour (Hosts…, Update…) pour retirer des agents ici.
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+Cette ancienne version d’Armada ne peut pas indiquer ce qui serait effacé en retirant {} de cet hôte. Choisissez {} pour mettre à jour Armada.
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-L’olo-armadad de cet hôte est plus ancien et n’accepte pas de fichiers : mettez-le à jour (Hosts…, Update…) pour coller des fichiers.
+Choose {} to update Armada before pasting files on this host.
+Choisissez {} pour mettre à jour Armada avant de coller des fichiers sur cet hôte.
 
 This is the recommended profile for this touchpad.
 C’est le profil recommandé pour ce pavé tactile.
@@ -40075,6 +40090,9 @@ Accélère la saisie et permet l’accès aux fichiers, la synchronisation et le
 
 Temporary files
 Fichiers temporaires
+
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex a enregistré vos modifications, mais n’a pas pu recharger SSH. Si les nouvelles connexions utilisent toujours l’ancien dossier temporaire, rechargez le serveur SSH de l’hôte.
 
 Tweaks
 Réglages avancés

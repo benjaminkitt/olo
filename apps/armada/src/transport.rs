@@ -4886,7 +4886,9 @@ mod tests {
             let mut folder = None;
             if olo_kit::lint::own_program_with(TEST, |child| {
                 let dir = folder.insert(crate::test_dir::TestDir::new("no-ssh-home"));
-                child.env_clear().current_dir(&**dir).env("TMPDIR", &**dir);
+                // Keep the same scratch parent in both programs so the child
+                // recognizes its private working folder after clearing HOME.
+                child.env_clear().current_dir(&**dir).env("TMPDIR", dir.parent().unwrap());
                 if let Some(home) = value {
                     child.env("HOME", home);
                 }
@@ -4921,7 +4923,7 @@ mod tests {
         let mut folder = None;
         if olo_kit::lint::own_program_with(TEST, |child| {
             let dir = folder.insert(crate::test_dir::TestDir::new("ssh-full"));
-            child.env_clear().current_dir(&**dir).env("HOME", &**dir).env("TMPDIR", &**dir);
+            child.env_clear().current_dir(&**dir).env("HOME", &**dir).env("TMPDIR", dir.parent().unwrap());
         })
         .is_some()
         {
@@ -4951,7 +4953,7 @@ mod tests {
         let mut folder = None;
         if olo_kit::lint::own_program_with(TEST, |child| {
             let home = folder.insert(crate::test_dir::TestDir::new("host-policy"));
-            child.env_clear().current_dir(&**home).env("HOME", &**home).env("TMPDIR", &**home);
+            child.env_clear().current_dir(&**home).env("HOME", &**home).env("TMPDIR", home.parent().unwrap());
         })
         .is_some()
         {

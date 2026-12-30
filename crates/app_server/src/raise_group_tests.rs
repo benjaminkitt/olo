@@ -1564,6 +1564,60 @@ fn a_dialog_shown_before_its_parents_display_returns_follows_unless_moved() {
 }
 
 #[test]
+fn an_alert_follows_its_tiled_parent_but_a_repositioned_panel_stays_put() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::an_alert_follows_its_tiled_parent_but_a_repositioned_panel_stays_put", || {
+        let mut rig = Rig::start();
+        rig.state.plug_display("DSI-2", false).unwrap();
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        editor.heard.follow = true;
+        let (parent, panel, alert) = (editor.surface(), editor.surface(), editor.surface());
+        let id = editor.make(&mut rig, parent);
+        for n in [panel, alert] {
+            editor.heard.sizes.push((editor.heard.surfaces[n].clone(), (128, 72)));
+        }
+        editor.begin_child(&mut rig, panel, Some(parent));
+        let moved = editor.drawn(&mut rig, panel);
+        let size = frame(&rig, moved).size;
+        rig.request_ok(Request::Place { id: moved, frame: olo_protocol::Frame { x: 23, y: 33, width: size.w, height: size.h } });
+        let panel_window = window(&rig, moved);
+        rig.state.glide_finish(&panel_window);
+        editor.sync(&mut rig);
+        let kept = frame(&rig, moved);
+        editor.begin_alert(&mut rig, alert, Some(parent));
+        let question = editor.drawn(&mut rig, alert);
+        let owner = window(&rig, id);
+        let mut seen = Vec::new();
+        let mut expected = Vec::new();
+        let mut inspect = |rig: &mut Rig, label| {
+            rig.state.glide_finish(&owner);
+            // The parent receives its configure, then app_server receives its new buffer.
+            editor.sync(rig);
+            editor.sync(rig);
+            tick(rig);
+            let p = frame(rig, id);
+            let a = frame(rig, question);
+            assert_eq!(frame(rig, moved), kept, "the panel moved at {label}");
+            assert_eq!(focused(rig), Some(question), "the alert lost focus at {label}");
+            seen.push((label, a.loc));
+            expected.push((label, crate::layout::over_parent(p, a.size)));
+            p
+        };
+        let first = inspect(&mut rig, "open");
+        let tile = |x| Request::Arrange { windows: vec![olo_protocol::Placement { id, x, y: 0.0, w: 0.5, h: 1.0 }] };
+        rig.request_ok(tile(0.0));
+        let left = inspect(&mut rig, "left");
+        rig.request_ok(tile(0.5));
+        let right = inspect(&mut rig, "right");
+        assert!(right.loc.x > first.loc.x && right.loc.x > left.loc.x);
+        // Before the refit the old dialog would be off the right side of the screen.
+        rig.request_ok(Request::ConfigureOutput { name: "DSI-1".into(), config: olo_protocol::OutputConfig { scale: Some(1.5), ..Default::default() } });
+        let scaled = inspect(&mut rig, "scale");
+        assert!(scaled.size.w < right.size.w, "scale refit {right:?} to {scaled:?}, dialog moves {seen:?}, expected {expected:?}");
+        assert_eq!(seen, expected);
+    });
+}
+
+#[test]
 fn arrange_refuses_two_places_for_one_tab_group_before_moving_any_windows() {
     isolated("input_handler::touch_input_tests::raise_group_tests::arrange_refuses_two_places_for_one_tab_group_before_moving_any_windows", || {
         let mut rig = Rig::start();

@@ -5110,6 +5110,9 @@ Couldn’t read this item’s fields
 Couldn’t read your password store: {}
 암호 저장소를 읽을 수 없습니다: {}
 
+Couldn’t read {}’s settings
+{}의 설정을 읽을 수 없습니다
+
 Couldn’t read “{}”: {}.
 “{}”을(를) 읽을 수 없습니다: {}.
 
@@ -22537,8 +22540,20 @@ This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 이 호스트의 데몬은 작업 보기보다 오래된 버전입니다. 여기서 작업 출력을 보려면 그 호스트에서 Olo를 업데이트하세요.
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-이 호스트의 데몬은 이 앱보다 오래되어 폴더 목록을 보여 줄 수 없습니다. 호스트… ▸ 호스트 설정으로 업데이트하거나, 폴더 경로를 입력하세요.
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+이 호스트의 Armada 버전이 오래되어 폴더 목록을 표시할 수 없습니다. {} 항목을 선택해 Armada를 업데이트하거나 폴더 경로를 입력하세요.
+
+Use a separate admin account on this host’s SSH address.
+이 호스트의 SSH 주소에 별도의 관리자 계정을 사용하세요.
+
+Choose the SSH agent or Olo Passwords.
+SSH 에이전트 또는 Olo Passwords를 선택하세요.
+
+cannot connect to {}: invalid socket path
+{}에 연결할 수 없음: 소켓 경로가 잘못되었습니다
+
+the daemon closed its socket
+데몬이 소켓을 닫았습니다.
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 이 호스트의 데몬은 보유자만 알려 주고, 각각 무엇을 실행하는지나 언제부터인지는 알려 주지 않습니다. 더 보려면 그 호스트에서 Olo를 업데이트하세요.
@@ -22546,11 +22561,11 @@ This host’s daemon names who holds it, not what each runs or since when: updat
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 컨테이너 안에서처럼, 이 호스트의 커널이 새 파일 감시 한도를 거부했습니다.
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-이 호스트의 olo-armadad는 이전 버전이라 {}을(를) 제거하면 무엇이 사라지는지 알려 줄 수 없습니다. 여기서 에이전트를 제거하려면 업데이트하세요(Hosts…, Update…).
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+이 호스트의 Armada 버전이 오래되어 {} 제거 시 삭제될 항목을 표시할 수 없습니다. {} 항목을 선택해 Armada를 업데이트하세요.
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-이 호스트의 olo-armadad는 이전 버전이라 파일을 받지 않습니다. 파일을 붙여넣으려면 업데이트하세요(Hosts…, Update…).
+Choose {} to update Armada before pasting files on this host.
+이 호스트에 파일을 붙여넣기 전에 {} 항목을 선택해 Armada를 업데이트하세요.
 
 This is the recommended profile for this touchpad.
 이 터치패드에 권장하는 프로필입니다.
@@ -39669,6 +39684,9 @@ Speeds up typing and powers remote files, sync and activity.
 
 Temporary files
 임시 파일
+
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex가 변경 사항을 저장했지만 SSH를 다시 불러오지 못했습니다. 새 연결에서도 이전 임시 폴더를 사용한다면 호스트의 SSH 서버를 다시 불러오세요.
 
 Tweaks
 세부 설정

@@ -1960,4 +1960,6 @@
 ,{"time": "2026-12-30T06:51:24", "title": "A 24-minute share with Studio", "caption": "The destination and end time stay visible as you set the duration. Review shows which entries you are about to share.", "image": "2026-12-30/065124-a-24-minute-share-with-studio.png"}
 ,{"time": "2026-12-30T06:51:24", "title": "Reviewing access before a host resumes", "caption": "Three entries have six grants on this computer. Check the session and expiry of each grant before resuming access.", "image": "2026-12-30/065124-reviewing-access-before-a-host-resumes.png"}
 ,{"time": "2026-12-30T06:51:24", "title": "Stopping a group of Rex tabs", "caption": "Rex lists the two subagents and the command before stopping them. Return and Escape both choose Cancel.", "image": "2026-12-30/065124-stopping-a-group-of-rex-tabs.png"}
+,{"time": "2026-12-30T06:29:47", "title": "When SSH keeps the old temporary folder", "caption": "Rex confirms it saved the change and tells you when to reload the host’s SSH server.", "image": "2026-12-30/062947-when-ssh-keeps-the-old-temporary-folder.png"}
+,{"time": "2026-12-30T06:35:26", "title": "The save prompt follows its document", "caption": "When you tile or zoom a document, its save prompt moves with it. Drag the prompt by its own tab and it stays where you put it.", "image": "2026-12-30/063526-the-save-prompt-follows-its-document.png"}
 ]

@@ -1539,7 +1539,24 @@ impl<B: Backend + 'static> AnvilState<B> {
             x = x.min(out.loc.x + out.size.w - size.w - MARGIN).max(out.loc.x);
             y = y.min(out.loc.y + out.size.h - size.h - MARGIN).max(out.loc.y);
         }
-        Some(Centred::placed(Centre::Parent, smithay::utils::Rectangle::new((x, y).into(), size), over.x))
+        let frame = smithay::utils::Rectangle::new((x, y).into(), size);
+        Some(Centred { over: Some(pg), ..Centred::placed(Centre::Parent, frame, over.x) })
+    }
+
+    /// A tile, a zoom or a new display scale can move the parent without
+    /// changing this dialog’s size. Leave a dialog moved by hand alone.
+    pub(crate) fn follow_parent_frame(&mut self, child: &WindowElement, parent: &WindowElement) {
+        let Some(Centred { over: Some(was), frame, .. }) = child.meta().centred.get() else { return };
+        if child.meta().move_in_hand.get() || self.parent_frame(parent) == Some(was) {
+            return;
+        }
+        if self.space.element_geometry(child).is_some_and(|g| g.loc != frame.loc) {
+            child.meta().centred.set(None);
+            return;
+        }
+        if let Some(surface) = child.wl_surface() {
+            self.place_over_parent_as(&surface, false);
+        }
     }
 
     /// Where `parent` is, or, put away, where it comes back: the frame its
