@@ -1890,4 +1890,5 @@
 ,{"time": "2026-12-30T06:29:47", "title": "When SSH keeps the old temporary folder", "caption": "Rex confirms it saved the change and tells you when to reload the host’s SSH server.", "image": "2026-12-30/062947-when-ssh-keeps-the-old-temporary-folder.png"}
 ,{"time": "2026-12-30T06:35:26", "title": "The save prompt follows its document", "caption": "When you tile or zoom a document, its save prompt moves with it. Drag the prompt by its own tab and it stays where you put it.", "image": "2026-12-30/063526-the-save-prompt-follows-its-document.png"}
 ,{"time": "2026-12-30T06:56:04", "title": "The gold tab stays with the keyboard", "caption": "When you drag the document behind a question, the question keeps its gold tab. Cancel returns the keyboard to the document.", "image": "2026-12-30/065604-the-gold-tab-stays-with-the-keyboard.png"}
+,{"time": "2026-12-30T07:03:37", "title": "Japanese counts in Olo Doctor", "caption": "The findings at the top and the Fix button use the same spacing between a number and its counter.", "image": "2026-12-30/070337-japanese-counts-in-olo-doctor.png"}
 ]

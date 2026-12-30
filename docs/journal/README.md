@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Japanese counts in Olo Doctor
+
+*07:03*
+
+The findings at the top and the Fix button use the same spacing between a number and its counter.
+
+![Japanese counts in Olo Doctor](2026-12-30/070337-japanese-counts-in-olo-doctor.png)
+
 ### The gold tab stays with the keyboard
 
 *06:56*
