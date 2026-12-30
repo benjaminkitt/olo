@@ -29092,6 +29092,30 @@ RAMの{}%
 {}, all day
 {}、終日
 
+Add “{}”
+「{}」を追加
+
+New title
+新しいタイトル
+
+Was
+変更前
+
+Where
+場所
+
+Its calendar can’t be changed here.
+このカレンダーはここでは変更できません。
+
+Dismissed: nothing was changed.
+提案を却下しました。変更はありません。
+
+{} – {}, all day
+{}から{}まで、終日
+
+It couldn’t be written: {}.
+変更を保存できませんでした（{}）。
+
 {}, all disks
 {}、すべてのディスク
 

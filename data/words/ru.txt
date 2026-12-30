@@ -30025,6 +30025,30 @@ other: {n} отчёта за последнюю минуту
 {}, all day
 {}, весь день
 
+Add “{}”
+Добавить «{}»
+
+New title
+Новое название
+
+Was
+Было
+
+Where
+Где
+
+Its calendar can’t be changed here.
+Здесь нельзя изменить этот календарь.
+
+Dismissed: nothing was changed.
+Предложение отклонено. Ничего не изменилось.
+
+{} – {}, all day
+С {} по {}, весь день
+
+It couldn’t be written: {}.
+Не удалось сохранить изменение ({}).
+
 {}, all disks
 {}, все диски
 

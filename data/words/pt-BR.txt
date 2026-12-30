@@ -29403,6 +29403,30 @@ cota de {1} de {0}
 {}, all day
 {}, dia inteiro
 
+Add “{}”
+Adicionar “{}”
+
+New title
+Novo título
+
+Was
+Antes
+
+Where
+Onde
+
+Its calendar can’t be changed here.
+Não é possível alterar este calendário aqui.
+
+Dismissed: nothing was changed.
+Proposta descartada. Nada foi alterado.
+
+{} – {}, all day
+De {} a {}, dia inteiro
+
+It couldn’t be written: {}.
+Não foi possível salvar a alteração ({}).
+
 {}, all disks
 {}, todos os discos
 

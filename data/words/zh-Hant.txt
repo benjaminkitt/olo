@@ -29092,6 +29092,30 @@ other: 過去一分鐘收到 {n} 份報告
 {}, all day
 {}，全天
 
+Add “{}”
+加入「{}」
+
+New title
+新標題
+
+Was
+更改前
+
+Where
+位置
+
+Its calendar can’t be changed here.
+無法在此更改這個行事曆。
+
+Dismissed: nothing was changed.
+已略過建議。未做任何更改。
+
+{} – {}, all day
+{}至{}，全天
+
+It couldn’t be written: {}.
+無法儲存更改（{}）。
+
 {}, all disks
 {}，所有磁碟
 

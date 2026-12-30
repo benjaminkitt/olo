@@ -460,7 +460,7 @@ pub struct Calendar {
     pub agenda_scroll: ScrollHandle,
     editor: Option<olo_kit::WindowHandle<editor::Editor>>,
     /// The accounts' file followed (kept while the window is).
-    _accounts: Option<olo_kit::watch::Watch>,
+    _accounts: Arc<std::sync::OnceLock<olo_kit::watch::Watch>>,
     waiting: Option<Waiting>,
     /// Repeating events' questions waiting for the one open to be answered
     /// (a card's, the editor's): asked in turn. One asked over another
@@ -566,7 +566,24 @@ impl Calendar {
         olo_kit::settings::watch(move |s| {
             clock.send(Msg::Clock(s.clock.twenty_four_hour));
         });
-        cx.work(move || sync::load(today), |(sources, cals)| Msg::Loaded(sources, cals.into_iter().map(Arc::new).collect()));
+        let accounts = Arc::new(std::sync::OnceLock::new());
+        let registered = accounts.clone();
+        let changed = cx.messenger();
+        cx.work(
+            move || {
+                // Follow Preferences changes before the first read. Even
+                // a slow account directory must let the window open.
+                if !demo
+                    && let Some(watch) = olo_kit::watch::watch(olo_calendar::account::watched(), move |_| {
+                        changed.send(Msg::Accounts);
+                    })
+                {
+                    let _ = registered.set(watch);
+                }
+                sync::load(today)
+            },
+            |(sources, cals)| Msg::Loaded(sources, cals.into_iter().map(Arc::new).collect()),
+        );
         // Find: what's typed is looked for as it's typed; Return goes to
         // the one chosen (the first, with none).
         let search = olo_kit::search::search_field(cx, "Search");
@@ -650,7 +667,7 @@ impl Calendar {
             hours_scroll: ScrollHandle::new(),
             hours_placed: false,
             editor: None,
-            _accounts: None,
+            _accounts: accounts,
             waiting: None,
             asking_next: Default::default(),
             tokens: 0,
@@ -659,13 +676,6 @@ impl Calendar {
             agenda_scroll: ScrollHandle::new(),
         };
         v.place_hours(cx);
-        // An account added or removed in Preferences shows here at once.
-        if !demo {
-            let changed = cx.messenger();
-            v._accounts = olo_kit::watch::watch(olo_calendar::account::watched(), move |_| {
-                changed.send(Msg::Accounts);
-            });
-        }
         v.wake_when_due(cx);
         // Started to show something (a reminder's Show, the window shut).
         if let Some((href, start, account)) = to_reveal(&std::env::args().skip(1).collect::<Vec<_>>()) {

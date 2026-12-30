@@ -29403,6 +29403,30 @@ quotum {1} van {0}
 {}, all day
 {}, hele dag
 
+Add “{}”
+‘{}’ toevoegen
+
+New title
+Nieuwe titel
+
+Was
+Eerder
+
+Where
+Waar
+
+Its calendar can’t be changed here.
+U kunt deze agenda hier niet wijzigen.
+
+Dismissed: nothing was changed.
+Voorstel afgewezen. Er is niets gewijzigd.
+
+{} – {}, all day
+{} tot en met {}, hele dag
+
+It couldn’t be written: {}.
+De wijziging kon niet worden bewaard ({}).
+
 {}, all disks
 {}, alle schijven
 

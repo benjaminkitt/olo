@@ -29403,6 +29403,30 @@ cuota de {}
 {}, all day
 {}, todo el día
 
+Add “{}”
+Añadir «{}»
+
+New title
+Nuevo título
+
+Was
+Antes
+
+Where
+Dónde
+
+Its calendar can’t be changed here.
+Este calendario no se puede modificar aquí.
+
+Dismissed: nothing was changed.
+Se descartó la propuesta. No se hizo ningún cambio.
+
+{} – {}, all day
+Del {} al {}, todo el día
+
+It couldn’t be written: {}.
+No se pudo guardar el cambio ({}).
+
 {}, all disks
 {}, todos los discos
 

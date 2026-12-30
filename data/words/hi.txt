@@ -29403,6 +29403,30 @@ RAM का {}%
 {}, all day
 {}, पूरे दिन
 
+Add “{}”
+“{}” जोड़ें
+
+New title
+नया शीर्षक
+
+Was
+पहले
+
+Where
+स्थान
+
+Its calendar can’t be changed here.
+इस कैलेंडर को यहाँ नहीं बदल सकते।
+
+Dismissed: nothing was changed.
+सुझाव खारिज कर दिया गया। कोई बदलाव नहीं किया गया।
+
+{} – {}, all day
+{} से {} तक, पूरे दिन
+
+It couldn’t be written: {}.
+बदलाव नहीं सहेजा जा सका ({})।
+
 {}, all disks
 {}, सभी डिस्क
 

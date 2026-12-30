@@ -9695,6 +9695,14 @@ sudo said no
 {}'s quota
 {}'s {} quota
 {}, all day
+Add “{}”
+New title
+Was
+Where
+Its calendar can’t be changed here.
+Dismissed: nothing was changed.
+{} – {}, all day
+It couldn’t be written: {}.
 {}, all disks
 {}, and {} is stopped
 {}, in place of its code

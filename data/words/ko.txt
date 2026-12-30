@@ -29092,6 +29092,30 @@ RAM의 {}%
 {}, all day
 {}, 종일
 
+Add “{}”
+‘{}’ 추가
+
+New title
+새 제목
+
+Was
+변경 전
+
+Where
+위치
+
+Its calendar can’t be changed here.
+여기서는 이 캘린더를 변경할 수 없습니다.
+
+Dismissed: nothing was changed.
+제안을 닫았습니다. 변경된 내용이 없습니다.
+
+{} – {}, all day
+{}부터 {}까지, 종일
+
+It couldn’t be written: {}.
+변경 내용을 저장할 수 없습니다({}).
+
 {}, all disks
 {}, 모든 디스크
 

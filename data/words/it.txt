@@ -29403,6 +29403,30 @@ quota {1} di {0}
 {}, all day
 {}, tutto il giorno
 
+Add “{}”
+Aggiungi “{}”
+
+New title
+Nuovo titolo
+
+Was
+Prima
+
+Where
+Dove
+
+Its calendar can’t be changed here.
+Non puoi modificare questo calendario da qui.
+
+Dismissed: nothing was changed.
+Proposta ignorata. Non è cambiato nulla.
+
+{} – {}, all day
+Dal {} al {}, tutto il giorno
+
+It couldn’t be written: {}.
+Non è stato possibile salvare la modifica ({}).
+
 {}, all disks
 {}, tutti i dischi
 

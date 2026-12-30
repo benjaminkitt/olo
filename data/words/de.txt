@@ -29403,6 +29403,30 @@ Kontingent von {}
 {}, all day
 {}, ganztägig
 
+Add “{}”
+„{}“ hinzufügen
+
+New title
+Neuer Titel
+
+Was
+Bisher
+
+Where
+Wo
+
+Its calendar can’t be changed here.
+Dieser Kalender kann hier nicht geändert werden.
+
+Dismissed: nothing was changed.
+Verworfen. Es wurde nichts geändert.
+
+{} – {}, all day
+{} bis {}, ganztägig
+
+It couldn’t be written: {}.
+Der Eintrag konnte nicht gesichert werden ({}).
+
 {}, all disks
 {}, alle Laufwerke
 

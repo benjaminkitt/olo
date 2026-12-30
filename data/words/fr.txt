@@ -29403,6 +29403,30 @@ quota de {}
 {}, all day
 {}, toute la journée
 
+Add “{}”
+Ajouter « {} »
+
+New title
+Nouveau titre
+
+Was
+Avant
+
+Where
+Où
+
+Its calendar can’t be changed here.
+Vous ne pouvez pas modifier ce calendrier ici.
+
+Dismissed: nothing was changed.
+Proposition écartée. Rien n’a changé.
+
+{} – {}, all day
+Du {} au {}, toute la journée
+
+It couldn’t be written: {}.
+Impossible d’enregistrer la modification ({}).
+
 {}, all disks
 {}, tous les disques
 
