@@ -1914,6 +1914,53 @@ mod clipboard {
         ask(w, |_, _| ());
     }
 
+    fn held_codex_line(parts: &[&'static str]) -> Vec<u8> {
+        let (w, mut host, _dir) = window("codex-return", &["a"]);
+        let (tx, writer) = mpsc::channel();
+        ask(&w, move |app, _| {
+            app.pty_tx = tx;
+            app.agents[0].cli = CliKind::Codex;
+            app.agents[0].has_pty = true;
+            app.agents[0].pty_id = Some("p1".into());
+            let key = app.agent_key("t", "a");
+            app.unlocked_terminals.insert(key);
+        });
+        hold_redraw(&w);
+        show(&w, "a");
+        assert_eq!(host.attaches(1), 1);
+        for &part in parts {
+            text(&w, part);
+        }
+        enter(&w);
+        assert!(writer.try_recv().is_err());
+        let line = "─".repeat(140);
+        host.snapshot(0, "p1", &format!("\x1b[?2004h{line}\r\n› Ask Codex to do anything\r\n{line}\r\n  GPT-5.5 default · ~/review\r\n  ← for agents · ? for shortcuts"), 1);
+        let write = writer.recv_timeout(WAIT).unwrap();
+        assert_eq!(write.keys.len(), 1);
+        assert_eq!(write.keys[0].key, "enter");
+        assert_eq!(write.keys[0].at as usize + 1, write.bytes.len());
+        w.close();
+        write.bytes
+    }
+
+    /// A burst without paste markers leaves Return in the Codex draft.
+    #[test]
+    fn a_line_typed_before_attach_still_submits_at_the_empty_codex_prompt() {
+        let _lint = olo_kit::lint::Lint::new();
+        assert_eq!(held_codex_line(&["Say ", "one plum."]), b"\x1b[200~Say one plum.\x1b[201~\r");
+        for word in ["continue", "続けて"] {
+            assert_eq!(held_codex_line(&[word]), format!("\x1b[200~{word}\x1b[201~\r").into_bytes());
+        }
+    }
+
+    #[test]
+    fn codex_shortcuts_stay_keys_when_the_terminal_arrives() {
+        let _lint = olo_kit::lint::Lint::new();
+        for input in ["?", "?one plum", "/", "!", "@", "$"] {
+            assert_eq!(held_codex_line(&[input]), format!("{input}\r").into_bytes());
+        }
+    }
+
     fn switched(live: bool, retry: bool) {
         let _lint = olo_kit::lint::Lint::new();
         let (w, mut host, _dir) = window("stale-paste", &["a", "b"]);

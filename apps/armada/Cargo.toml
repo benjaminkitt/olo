@@ -24,6 +24,7 @@ olo-keychain.workspace = true
 olo-screen-pane.workspace = true
 olo-crash.workspace = true
 olo-armada-proto.workspace = true
+olo-agent-screen.workspace = true
 olo-screen-fill-wire.workspace = true
 # (A host's home browsed as Tracker browses a folder: Tracker's own view, and the file
 # rules it is built on, whose cancelling the view's asks name.)

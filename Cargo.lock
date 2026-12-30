@@ -8114,6 +8114,7 @@ dependencies = [
  "chrono",
  "image",
  "libc",
+ "olo-agent-screen",
  "olo-armada-core",
  "olo-armada-proto",
  "olo-armadad-carried",
