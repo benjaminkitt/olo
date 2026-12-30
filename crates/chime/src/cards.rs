@@ -24,7 +24,7 @@ impl Card {
     }
 }
 
-/// The sound cards under `root` (its proc/asound).
+/// The sound cards under `root` (its proc/asound), excluding virtual outputs.
 pub fn cards(root: &Path) -> Vec<Card> {
     let asound = root.join("proc/asound");
     let list = std::fs::read_to_string(asound.join("cards")).unwrap_or_default();
@@ -34,6 +34,12 @@ pub fn cards(root: &Path) -> Vec<Card> {
             let (index, rest) = l.trim_start().split_once(' ')?;
             let index: u32 = index.parse().ok()?;
             let id = rest.trim_start().strip_prefix('[')?.split(']').next()?.trim().to_owned();
+            // These ALSA drivers accept playback without sending it
+            // to speakers. A boot attempt also silences the login chime.
+            let driver = rest.split_once("]:").and_then(|(_, tail)| tail.split_whitespace().next());
+            if matches!(driver, Some("Loopback" | "Dummy")) {
+                return None;
+            }
             let dir = asound.join(format!("card{index}"));
             let mut playback: Vec<(u32, String)> = std::fs::read_dir(&dir)
                 .into_iter()
@@ -49,7 +55,6 @@ pub fn cards(root: &Path) -> Vec<Card> {
                 .collect();
             playback.sort();
             // The card list can identify USB audio even when the card has no usbid file.
-            let driver = rest.split_once("]:").and_then(|(_, tail)| tail.split_whitespace().next());
             Some(Card { index, id, usb: driver == Some("USB-Audio") || dir.join("usbid").exists(), playback })
         })
         .collect()
@@ -83,6 +88,23 @@ mod tests {
         write(root, "proc/asound/card0/pcm0p/info", "id: USB Audio\n");
         write(root, "proc/asound/card1/pcm0p/info", "id: ALC3287 Analog\n");
         assert_eq!(built_in(&cards(root)).unwrap().id, "PCH");
+    }
+
+    #[test]
+    fn virtual_cards_cannot_stand_in_for_laptop_speakers() {
+        let dir = test_dir::new("olo-chime-virtual-");
+        let root = dir.path();
+        let virtuals = " 0 [TestRoute      ]: Loopback - Loopback\n 1 [Dummy          ]: Dummy - Dummy\n";
+        write(root, "proc/asound/cards", virtuals);
+        write(root, "proc/asound/card0/pcm0p/info", "id: Loopback PCM\n");
+        write(root, "proc/asound/card1/pcm0p/info", "id: Dummy PCM\n");
+        assert!(built_in(&cards(root)).is_none());
+
+        // The bracketed card ID is configurable. Only the driver
+        // field can rule this card out.
+        write(root, "proc/asound/cards", &format!("{virtuals} 2 [Loopback       ]: HDA-Intel - HDA Intel PCH\n"));
+        write(root, "proc/asound/card2/pcm0p/info", "id: ALC3287 Analog\n");
+        assert_eq!(built_in(&cards(root)).unwrap().index, 2);
     }
 
     /// The ThinkPad P1's cards, as its /proc says: NVIDIA's HDMI only,
