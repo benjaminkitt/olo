@@ -19380,23 +19380,27 @@ mod projects_shown {
             assert_eq!(held, (true, false), "after Back, whether the window holds the keyboard and whether the page's list has it");
             press_key(&window, "up");
             assert_eq!(here(), (MainTab::Screens, None, false, false), "↑ after Back, the pages in a menu");
-            window.close();
-            return;
+        } else {
+            assert_eq!(here(), (MainTab::Screens, None, true, false), "Back to Agent Screens");
+            press_key(&window, "up");
+            assert_eq!(here(), (MainTab::TokenPool, None, false, false), "↑ after Back");
+            press_key(&window, "down");
+            assert_eq!(here(), (MainTab::Screens, None, true, false), "↓ from Providers");
+            press_key(&window, "down");
+            assert_eq!(here(), (MainTab::Agent, Some(RowKey::Agent("shop-lead".into())), false, true), "↓ from Agent Screens");
+            press_key(&window, "up");
+            assert_eq!(here(), (MainTab::Screens, None, true, false));
         }
-        assert_eq!(here(), (MainTab::Screens, None, true, false), "Back to Agent Screens");
-        press_key(&window, "up");
-        assert_eq!(here(), (MainTab::TokenPool, None, false, false), "↑ after Back");
-        press_key(&window, "down");
-        assert_eq!(here(), (MainTab::Screens, None, true, false), "↓ from Providers");
-        press_key(&window, "down");
-        assert_eq!(here(), (MainTab::Agent, Some(RowKey::Agent("shop-lead".into())), false, true), "↓ from Agent Screens");
-        press_key(&window, "up");
-        assert_eq!(here(), (MainTab::Screens, None, true, false));
         press_row(&window, "web");
         assert_eq!(here().1, Some(RowKey::Screen("web@r1".into())));
+        ask(&window, |app, cx| app.command("focus.tree", cx));
+        assert!(here().3, "the screen row has the keyboard");
         assert!(ask(&window, |app, cx| app.command("back", cx)));
         olo_kit::lint::until_drawn(&window, "Back leaving the screen row", |app, _| !app.screen_opened);
-        assert_eq!(here(), (MainTab::Screens, None, true, false), "Back skipped the Agent Screens page");
+        assert_eq!(here(), (MainTab::Screens, None, rows, false), "Back skipped the Agent Screens page");
+        if !rows {
+            assert!(ask(&window, |app, cx| app.navigation.fallback.is_focused(cx)), "the empty page did not get the keyboard");
+        }
         back_to(&window, MainTab::Agent);
         window.close();
     }

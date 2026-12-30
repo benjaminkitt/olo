@@ -514,6 +514,8 @@ impl ArmadaApp {
             self.screens_message(crate::screens_tab::ScreensMsg::ShowList, cx);
             if self.side_pages && self.side_pane.showing() {
                 olo_kit::widgets::sidebar::focus(cx, shell::PAGES);
+            } else {
+                self.give_tab_keyboard(cx);
             }
             return;
         }
