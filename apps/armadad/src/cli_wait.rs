@@ -220,7 +220,7 @@ pub fn print_happening(tree: &str, h: &Happening) {
         for (i, option) in asked.options.iter().enumerate() {
             println!("  {}. {option}", i + 1);
         }
-        if h.still_standing != Some(false) {
+        if h.still_standing != Some(false) && asked.dialog.is_none() {
             println!("  answer: oa answer {tree} {} {} TEXT (or --file PATH)", h.handle, asked.question_id);
         }
     }

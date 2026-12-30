@@ -2961,6 +2961,15 @@ pub(crate) fn classify_screen_with_clock(cli: CliKind, screen_text: &str, prev_s
     if cli == CliKind::Codex && olo_agent_screen::codex_rate_limit_switch(screen_text).is_some() {
         return (AgentState::Working, false);
     }
+    // Pi starts on Trust and can also offer to trust the parent folder.
+    // Only a person can choose in that menu. It has no numbered answers.
+    if cli == CliKind::Pi && pi_project_trust(screen_text) {
+        if matches!(prev_state, AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(TRUST_TOOL)) {
+            return (prev_state.clone(), false);
+        }
+        let prompt = "Trust this project folder? Choose in Pi’s terminal.".to_owned();
+        return (AgentState::WaitingQuestion(QuestionBox { question_id: new_id(), prompt, options: Vec::new(), queued: false, raised_at: now_ms(), dialog: Some(TRUST_TOOL.into()) }), false);
+    }
     let agent = screen_agent(cli);
     let all_lines = agent.map_or_else(|| screen_text.lines().collect(), |kind| olo_agent_screen::foreground_rows(kind, screen_text));
     let tail_start = all_lines.len().saturating_sub(10);
@@ -3256,6 +3265,10 @@ pub(crate) fn classify_screen_with_clock(cli: CliKind, screen_text: &str, prev_s
         });
         // (A marked choice is no prompt: a chooser at its foot reads as at work, never idle.)
         let at_prompt = tail_lines.iter().any(|l| pi_prompt_row(l)) || pi_empty_editor(screen_text);
+        // Keep the question across a partial redraw until Pi shows its editor or work.
+        if !at_prompt && !active_spinner && matches!(prev_state, AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(TRUST_TOOL)) {
+            return (prev_state.clone(), compacted);
+        }
         if active_spinner {
             (AgentState::Working, compacted)
         } else if at_prompt {
@@ -3283,6 +3296,15 @@ pub(crate) fn pi_output(screen: &str) -> &str {
         end += line.len();
     }
     screen
+}
+
+/// Pi 1.10.0 draws the trust choices just above its navigation keys
+/// and bottom rule. A copy above the editor is ordinary output.
+pub(crate) fn pi_project_trust(screen: &str) -> bool {
+    let mut rows = screen.lines().rev().map(str::trim).filter(|row| !row.is_empty());
+    let Some(keys) = rows.find(|row| !row.chars().all(|c| c == '─')) else { return false };
+    keys.split_whitespace().eq(["↑↓", "navigate", "enter", "select", "escape/ctrl+c", "cancel"])
+        && rows.next().is_some_and(|row| row.trim_start_matches('→').trim_start() == "Do not trust (this session only)")
 }
 
 /// Pi's default editor draws one empty row between two rules. The working

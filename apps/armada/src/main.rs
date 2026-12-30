@@ -11639,6 +11639,7 @@ fn account_hold_line(hold: &olo_armada_proto::AccountHold) -> String {
 /// These dialogs have a fixed meaning. Keep an agent's own questions in its words.
 fn question_label(dialog: &str) -> Option<&'static str> {
     Some(match dialog {
+        olo_armada_proto::FOLDER_TRUST_TOOL => olo_kit::tr!("Asks to trust its folder"),
         olo_armada_proto::FULL_PERMISSIONS_DIALOG => olo_kit::tr!("Asks to accept Full Permissions"),
         olo_armada_proto::CODEX_OPEN_ELSEWHERE_DIALOG => olo_kit::tr!("Open in another app: press R"),
         olo_armada_proto::CODEX_HOOKS_REVIEW_DIALOG => olo_kit::tr!("Asks to review new hooks"),
@@ -13542,10 +13543,31 @@ mod tree_rows {
             app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: crate::test_dir::nowhere(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
             app.status = Some(ordered_status());
             app.active_tree = Some("t".into());
-            app.trees = vec![TreeSummary { tree_id: "t".into(), name: "website".into(), root_cwd: "/var/tmp".into(), owner_role_handle: None, lead: None, total_agents: 2, live_agents: 2, attention_count: 0, pins_wanting: 0, accent: None }];
+            app.trees = vec![TreeSummary {
+                tree_id: "t".into(),
+                name: "website".into(),
+                root_cwd: "/var/tmp".into(),
+                owner_role_handle: None,
+                lead: None,
+                total_agents: 3,
+                live_agents: 3,
+                attention_count: 1,
+                pins_wanting: 0,
+                accent: None,
+            }];
             let mut held = serde_json::to_value(agent("held", AgentState::Working)).unwrap();
             held.as_object_mut().unwrap().insert("wait_state".into(), serde_json::json!({ "kind": "waiting_for_lead" }));
-            app.agents = vec![agent("plain", AgentState::Working), serde_json::from_value(held).unwrap()];
+            let trust = olo_armada_proto::QuestionBox {
+                question_id: "trust".into(),
+                prompt: "Trust project folder?".into(),
+                options: Vec::new(),
+                queued: false,
+                raised_at: 0,
+                dialog: Some(olo_armada_proto::FOLDER_TRUST_TOOL.into()),
+            };
+            let mut pi = agent("pilot", AgentState::WaitingQuestion(trust));
+            pi.cli = CliKind::Pi;
+            app.agents = vec![agent("plain", AgentState::Working), serde_json::from_value(held).unwrap(), pi];
             app.choose_agent("plain".into());
             app
         });
@@ -13608,6 +13630,7 @@ mod tree_rows {
         let row_of = |handle: &str| nodes.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.split(' ').next() == Some(handle))).and_then(|n| n.name.clone()).unwrap_or_default();
         assert!(row_of("plain").contains("arbeitet"), "{:?}", row_of("plain"));
         assert!(row_of("held").contains("wartet auf Leitagent"), "{:?}", row_of("held"));
+        assert!(row_of("pilot").contains("Bittet, seinem Ordner zu vertrauen"), "{:?}", row_of("pilot"));
         // (Nothing on the board: its well says so in German.)
         ask(&window, |app, cx| {
             app.board.clear();

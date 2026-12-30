@@ -54154,12 +54154,13 @@ first, and from its screen where it says nothing:
   a message was typed into the box. The daemon types nothing into a chooser at Pi's
   foot: a marked numbered row among its last 8 rows with words and no
   Pi prompt row under it (`harness::pi_chooser_at_foot`, checked in
-  `daemon_may_type`), and Pi's state there is working, not idle. A known
-  risk, not run with a real Pi: these prompt shapes come from the
-  tree, not from a capture of a real Pi's screen. If a real Pi draws a
-  dialog above a prompt row that is still shown, the daemon reads Pi
-  as idle and types the next message into that dialog, and the
-  message's Return picks the dialog's marked choice. A choice the reader can't name
+  `daemon_may_type`). The numbered examples use a stand-in. Pi
+  1.10.0 draws its own empty editor between horizontal rules above
+  the folder and context count. Its project trust menu uses an arrow
+  and starts on Trust. Return would accept that choice. Armada holds
+  messages and leaves the menu for a person to answer in Pi's
+  terminal. A quote above the editor leaves the prompt usable.
+  A choice the reader can't name
   (`ChoiceKind::Other`) is pressed only with `--allow-mode-change`.
 - **Auto Approve's countdown** (ARMADA-HOST-4 B3; `auto_answer.rs`).
   Each box Auto Approve may answer is answered after the agent's own
@@ -54597,8 +54598,11 @@ first, and from its screen where it says nothing:
   JSONL file in the configured session folder or a working folder's
   subdirectory. It checks the session ID and working folder in the
   open file's header. It can count and deliver a reply even if the
-  turn finishes between two looks at the screen. The tests use a
-  stand-in Pi.
+  turn finishes between two looks at the screen. The regression
+  tests use a stand-in. In a disposable Fedora guest, Pi 1.10.0
+  used the same ID before and after a restart. A loopback Responses
+  server saw Armada's rules with the first message of each run.
+  `oa wait` delivered both replies from the transcript.
 - **Nothing read of a harness is changed by the reading.** Antigravity's
   databases are read from copies, with their `-wal`, in the daemon's
   own `reads` folder (read where they were, a database got a `-wal` and

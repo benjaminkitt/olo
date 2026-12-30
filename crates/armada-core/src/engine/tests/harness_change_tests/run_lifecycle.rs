@@ -708,6 +708,41 @@ fn pi_with_a_record(eng: &Arc<ArmadaEngine>, dir: &Path) -> (PathBuf, PathBuf) {
 }
 
 #[test]
+fn a_message_cannot_answer_pis_project_trust_question() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let (work, _) = pi_with_a_record(&eng, &dir);
+    assert!(start(&eng, BUILDER).ok);
+    let held = hold_look(&eng);
+    // The stand-in only records input. Pi 1.10.0 starts with Trust selected.
+    let rule = "────────────────────────────────────────";
+    let menu = format!(
+        "{rule}\n\n Trust project folder?\n /case/project\n\n This allows pi to load .pi settings and resources, install missing project packages, and execute project extensions.\n\n \
+         → Trust\n   Trust parent folder (/case)\n   Trust (this session only)\n   Do not trust\n   Do not trust (this session only)\n\n ↑↓ navigate  enter select  escape/ctrl+c cancel\n\n{rule}"
+    );
+    show(&work, 0, &format!("\x1b[999;1H{menu}"));
+    until("Pi's trust choices", 60, &|| visible(&eng, "escape/ctrl+c cancel"));
+    // A person's message can arrive before the watcher sees the new menu.
+    let receipt = send_to(&eng, BUILDER, "Check the price.");
+    assert_eq!(receipt.kept_because, Some(olo_armada_proto::KeptBecause::PersonsDialog), "{receipt:?}");
+    let held = next_look(&eng, held);
+    let AgentState::WaitingQuestion(q) = state_of(&eng) else { panic!("Pi's question was missed: {:?}", state_of(&eng)) };
+    assert!(q.dialog.is_some() && q.options.is_empty());
+    let typed = ask(&eng, &agent_caller(&eng, "site", "lead"), Request::SendKey { tree_id: "site".into(), handle: BUILDER.into(), key: "enter".into() });
+    assert_eq!(typed.error_code.as_deref(), Some("persons_dialog"));
+    let pasted = operator(&eng, Request::AnswerQuestion { tree_id: "site".into(), handle: BUILDER.into(), question_id: q.question_id, answer: "No".into() });
+    assert_eq!(pasted.error_code.as_deref(), Some("persons_dialog"));
+    show(&work, 1, "");
+    until("Pi redrawing", 60, &|| !visible(&eng, "Trust"));
+    let held = next_look(&eng, held);
+    assert!(std::fs::read(work.join("keys")).unwrap().is_empty());
+    // A copy above the real editor must not hold the message.
+    show(&work, 2, &format!("\x1b[999;1H{menu}\n{rule}\n\n{rule}\n/case/project\n0.0%/64k (auto)   olo-probe"));
+    drop(held);
+    until("kept message reaches Pi", 60, &|| std::fs::read_to_string(work.join("keys")).unwrap().contains("Check the price."));
+}
+
+#[test]
 fn a_resumed_pi_keeps_the_first_turn_check_after_a_refused_save() {
     let (eng, dir) = test_engine();
     let _stop = StopFixture(&eng);
