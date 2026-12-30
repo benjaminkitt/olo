@@ -25,12 +25,15 @@ pub struct ConversationProbe {
     pub mtime_ms: i64,
 }
 
+#[cfg(test)]
+pub(crate) static TEST_LOGIN_SHELL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// The shell the daemon's account signs in to (its passwd entry's), `/bin/sh` when it has none
 /// or it isn't there to run.
 pub(crate) fn login_shell() -> String {
     #[cfg(test)]
-    if let Ok(shell) = std::env::var("OLO_ARMADA_TEST_SHELL") {
-        return shell;
+    if let Some(shell) = TEST_LOGIN_SHELL.get() {
+        return shell.clone();
     }
     // (Its own copy of the record: `accounts` says why never `getpwuid`'s.)
     // SAFETY: getuid has no preconditions.
