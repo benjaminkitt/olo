@@ -20327,11 +20327,6 @@ spaces when another filter changes. Four tests, each failing on main
   choosing the checksum file the installer chooses. The lead read it,
   `code-review` answered `CODE OK` and `copy` `COPY OK`, the first
   commit to pass all three readers.
-- **Five strings spell “Color” among eighteen “Colour” (P3).**
-  `data/words/en.txt` has “Color”, “Colors”, “Colors in:”, “Fade
-  Colors” and “Colors…” beside eighteen strings with “Colour”. New
-  words use “Colour”. Choose one spelling for English with Ben, then
-  change the keys and every catalog together.
 - **Browser: one control that clears every site's cached files.**
   Found missing on 2026-12-17 while deciding to keep the engine's
   own settings page out of Olo: Clear History… removes visits and
@@ -33072,6 +33067,21 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**American English throughout Olo.**~~ Olo uses Color,
+  Canceled and the same American spellings in menus, installer
+  text, prompts and commands. Saved filters, Preferences shortcuts
+  and messages from older hosts still work. The catalogs keep their
+  translations. See `89436160b`.
+- ~~**Pi’s first reply after a slow start.**~~ An empty terminal at
+  launch no longer counts as a turn. The first prompt announces
+  that Pi is ready. The first answer adds a step (`f355f0fb0`).
+- ~~**Skills in a folder whose name contains non-UTF-8 bytes.**~~
+  Armada reads the saved revision from the actual state folder,
+  including after an upgrade. A folder whose name only looks the
+  same cannot supply the skill. If Pi or Claude needs a text path
+  that cannot name the folder, Armada declines that launch. See
+  `840ed62a7`.
 
 - ~~**Armada and Kit tests on a busy desktop.**~~ The job tests use
   folders with spaces and wait for the second job to queue behind the
