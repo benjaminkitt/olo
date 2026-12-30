@@ -19680,7 +19680,7 @@ spaces when another filter changes. Four tests, each failing on main
   lead can already read the whole project.
 - **Rex key labels (P3).** Decide whether sequence hints and the
   key recorder should use the Hyper mark ✦ for Rex’s keys.
-- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Check the dynamic loop bounds in `host_setup.rs::waits_in`. Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. The `tray_place` target warns about the unused `test_dir::new`. The 5 s goal confirmation, 2 s `/branch` interval and 1 s login shell probe are Armada runtime limits. Check tests that depend on those limits under load. Recheck wall-clock/load-sensitive flakes (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `armada-core` `codex_wait_tests.rs:563`, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, Codex handover `confirm_given`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/notifications/src/store.rs:1424`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`/`waiting_is_interrupted`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `layout.rs:99`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `bundle_input_tests.rs:118`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
+- **P3 · Localization, Flat Icons, Visual Polish, Tooling, and New Test Hygiene / Flakes (`data/words`, `data/themes/flat`, `tools/dev`, workspace tests):** (a) Translate the remaining GUI messages. Keep commands, service diagnostics, app-supplied labels, filenames and host data as supplied; (c) The Jato 0.23 proposals cover `test-threads` measurements and environment hashes across workers. (d) Check the dynamic loop bounds in `host_setup.rs::waits_in`. Proposed coverage includes a single button under a Passwords field, outgoing Deskbar signals, all four edges of a Flat page icon, Telegram video length and Screenshot sibling file modes. The 5 s goal confirmation, 2 s `/branch` interval and 1 s login shell probe are Armada runtime limits. A window that reconnects can reclaim its place for 60 s (`layout.rs:99`). Check the tests that rely on those limits and revisit the remaining load reports (`kit-base` `instance.rs:379` 50 ms and `moving.rs:273` 500 ms, `armada-core` `codex_wait_tests.rs` effort picker FIFO, `home_upload.rs:1836`, `engine.rs:13691,16126,29284`, `apps/armada` `saving.rs:699`, `main.rs:15493,19138,23830`, `home_ops_tests.rs:400`, `apps/preferences/src/backup.rs` fsync/75 s guards and `passwords_names_a_selective_undo...`, `apps/calendar` and `apps/mail` `upgrade.rs` 75 s, `apps/styled-edit` `save_all_acts.rs:866`, `apps/tracker/src/ops.rs:4800`, `apps/rex/src/bridge.rs:1789`, `crates/airplay` `a_film_played_to_its_end`, `crates/app_server` `keyboard_layout_tests.rs:1396`, `closed_tiles_keep_their_places`, `pointer_frames.rs:201`, `crates/screen-pane` `local.rs:2179,2660,2800,3155`, `screens.rs:3383,3549,4566`, keychain-append history test).
 
 #### Features and enhancements
 
@@ -20158,9 +20158,7 @@ spaces when another filter changes. Four tests, each failing on main
     Passwords… and Dismiss Item. The first two are available in the
     Vault footer and the Armada menu. Dismiss Item is in Project.
   - Standardize the space before the ellipsis in German menus.
-    “Bearbeiten…” and “Prüfen …” still appear together. Check
-    “Aufträge” and “Jobs”, “Tastenkürzel” and “Kurzbefehl”, and
-    “Objekte” and “Einträge” in context.
+    “Bearbeiten…” and “Prüfen …” still appear together.
 - **An ARM64 Linux desktop in every release (Ben's decision ARM1,
   issue #126).** Ben, 2026-12-17 at 18:35 UTC, chose "Publish every
   release" over a private trial and over source builds only: every
@@ -22271,8 +22269,6 @@ spaces when another filter changes. Four tests, each failing on main
   (`astra-27bf8eb640`) listed findings 21, 23, 24 and 25 by number.
   The review file is missing. Recover the descriptions before
   marking them resolved.
-  - Check the Server window link against the dark panel after
-    applying limits to a shared Rex server that needs a restart.
 
 - **Agent work that can escape a status check.** The review of the
   missed shell and the working Codex (Astra 6.2, 2026-11-27,
@@ -22282,12 +22278,6 @@ spaces when another filter changes. Four tests, each failing on main
     running. Status reports `waiting_on: own_run` for a Claude Code
     build or an Antigravity task listed in the footer. Document the
     decision in the bridge skill.
-  - **16.** Check a streaming Codex answer when there is no working
-    clock or program report. For a child managed by Rex, the helper
-    can see an open turn in its own transcript while Activity sees
-    an idle prompt. The helper also reports `working` until its first
-    reading. A prompt or a moving goal timer alone cannot say whether
-    the turn is running.
 
 
 - **Auto Approve on another desktop and pointer input in a chooser.**
@@ -23430,8 +23420,10 @@ spaces when another filter changes. Four tests, each failing on main
     Stop action.
   - **Window state.** Check a live reload with Preferences open
     on a Rex host. The saved state restores the host, search and
-    Permissions page in isolation. Check whether a new window tab
-    covers the parent's menu or a list heading.
+    Permissions page in isolation. With Cascade, opening Hosts
+    and Ports from Rex puts the Preferences tab over the first
+    four menu titles in Rex. Decide whether to change that
+    placement. Check for overlap with list headings separately.
   - **Host setup.** Check the remaining host settings without
     systemd. The Rex service limits already report when systemd
     is unavailable. Check which other changes reach running
@@ -23444,9 +23436,9 @@ spaces when another filter changes. Four tests, each failing on main
     after a failed install and with an older version on the host.
   - **Other window checks.** Compare alert spacing and icon tops,
     faint dividers, the bottom of a list and empty status bars in
-    light and dark. Check an empty field's caret against its hint,
-    the selected tab when a menu is open, the first tab's alignment
-    with its pane, path shortening and keyboard focus on lists.
+    light and dark. Check the selected tab when a menu is open,
+    the first tab's alignment with its pane, path shortening and
+    keyboard focus on lists.
     Check the divider above the status bar and the shift in the
     connection indicator from 9 to 10 seconds.
   - **Rex outside Olo.** An upstream `rex do` counted disconnected
@@ -23461,9 +23453,7 @@ spaces when another filter changes. Four tests, each failing on main
       −16,777,216 to 2 with a clip starting at −16,777,215 lost
       a column at the right.
     - Moving the joined rectangle in `stage::damage` ended at 4
-      while the quad reached 5. Adding item and layer offsets of
-      +9,000,000 and −9,000,000 in a different order gave [0, 1)
-      for damage when the frame reached 1.75.
+      while the quad reached 5.
     - Check the unions in `push_triangle`. At 2.5×, `Path::scale`
       recorded a right edge of 8 for an edge drawn at 8.75
       (3.5 points). A glyph 33,554,432 pixels from the origin
@@ -24489,9 +24479,8 @@ spaces when another filter changes. Four tests, each failing on main
     should be blue text that acts as a button": Doctor's and Updates'
     Choose (a "Select ▾" pop-up), Ignore (a button), Weather's ten
     suggestions (four, as buttons or list rows) and New Conversation (the
-    Assistant menu). With it, Neon 4's #11: "Disabled blue links render in
-    a dark muted blue … Raise the brightness of disabled link text in dark
-    mode".
+    Assistant menu). Consider whether disabled links should be
+    brighter than other disabled text in the dark look.
   - *Square cards* (Opus #6): Doctor's, Speed Test's and Weather's
     rounded cards, "square corners (0pt radius) and the same 1pt etched
     frame as DiskBackup's group boxes".
@@ -24576,13 +24565,12 @@ spaces when another filter changes. Four tests, each failing on main
     due time when space is tight.
   - *Weather* (Opus #10, #11, #12): three header treatments (PLACES in
     small caps in its well, Assistant bold outside its own) and four
-    levels of nesting (window, white well, tab view, scroll view); in a
-    horizontal half "the hourly forecast, the core of the app, is
-    entirely below the fold" (six cards in one row, or beside the hero);
-    the chart's hour icons "centred on half-hours … under labels and
-    ticks every 2 hours", a night band with no key, a minute chart
-    "about 10pt tall", and "Sun 07:12–16:48" in the hero reading as
-    Sunday beside "Sun 29".
+    levels of nesting (window, white well, tab view, scroll view).
+    Consider showing the hourly forecast without scrolling in a
+    horizontal half, with six cards in one row or beside the
+    current conditions. Review the spacing of the hour icons
+    against the two-hour ticks, a key for the night band, a taller
+    minute chart and clearer labels for sunrise and sunset.
   - *Disk Usage* (Opus #15): the `Home ▾` path, and the rings' slivers
     merged.
   - *DiskBackup* (Opus #16). Decide whether to use Google
@@ -32118,6 +32106,66 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**German jobs, keyboard shortcuts and Board counts.**~~ Armada
+  uses Jobs for an agent’s work. A printer still receives an Auftrag.
+  The keyboard panel and Screenshot call keyboard shortcuts
+  Tastenkürzel. Armada labels its Board column Eintrag and counts
+  the Einträge in both short and tall windows. The saved sort still
+  applies. Files still count as Objekte.
+- ~~**Server window link in Rex Host settings.**~~ The link appears
+  when a shared server needs to restart for the new limits. It
+  measured 4.73 to 1 against the dark panel and 4.55 to 1 against
+  the light panel. Checked in English and German at five scales
+  from 1× to 2×.
+- ~~**Disabled links on the dark panel.**~~ A disabled link uses
+  the kit’s disabled text color. Doctor’s Ignore link matched
+  the disabled Fix and Install buttons to within one color level
+  at all five scales. LinkButton no longer dims the label twice.
+- ~~**Weather in a short tile.**~~ Scrolling shows all 104 points
+  of the hourly chart in a horizontal half or third. The hour
+  icons sit midway through the hours they describe.
+- ~~**An empty name in Rex’s Rename Tab window.**~~ The caret
+  covered the first letter of the suggested name. The kit leaves
+  room for the caret while a single-line field has focus. In 15
+  checks across five scales, the first letter stayed one or two
+  device pixels clear as the caret blinked.
+- ~~**A redraw after a long scroll.**~~ A fractional mark on a
+  distant row lost a line of pixels when only part of the window
+  changed. The kit combines the item and scroll offsets before
+  placing the drawing in both cases. With opposite offsets of
+  nine million pixels, both draws now cover the same two rows.
+- ~~**Rex showing a streaming Codex answer as idle.**~~
+  Activity shows the child as working while the host sees an open
+  turn, even when the prompt stays onscreen without a clock. A new
+  child, a background terminal or a moving goal timer alone cannot
+  start the indicator. A program report still takes precedence.
+  The desktop drops the hint when the turn ends or the connection
+  closes. Older helpers can omit it.
+- ~~**Armada prompts, notification history and Deskbar commands in tests.**~~
+  The Codex watcher ignores Armada’s own effort picker. The handover
+  fixture records delivery when it creates the reminder, before the
+  watcher can type it a second time. Notifications finishes writing
+  before the test reloads history. Deskbar can show a bundle and hide
+  it before the next turn.
+- ~~**AirPlay tests that wait for a film to start.**~~ The pause and
+  interrupt tests stop waiting when playback fails or stops. A missed
+  wake-up now fails the interrupt test within its deadline.
+- ~~**Deskbar tray test warning.**~~ The test uses a short folder
+  path to leave room for Deskbar’s menu socket. Its copy of the
+  shared test module explains why the ordinary constructor is unused.
+- ~~**Releases for terminal keys.**~~ Terminal remembers the tab
+  and modifiers that received a key press. Programs that ask for
+  releases get the matching event, even when focus changes. A
+  scroll through Terminal’s history sends no release to the
+  program. The Windows, Mac and BeOS profiles passed 24 checks.
+- ~~**Merge results in Passwords.**~~ The status line uses the
+  desktop language and the right plural. It keeps the merged
+  item’s title as entered.
+- ~~**Google Drive setup in Rex.**~~ If an account is no longer
+  connected, the backup panel shows where to find it in Preferences
+  in the desktop language. The address, saved key name and error
+  details from Passwords keep their original text.
 
 - ~~**Building app_server with and without a display backend.**~~
   The shared display and capture code gets the graphics types it
