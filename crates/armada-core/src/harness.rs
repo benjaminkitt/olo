@@ -1606,10 +1606,81 @@ fn codex_rules_mark(rules: &str) -> String {
     sha2::Sha256::digest(setting.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Single-use options in a Codex entry. Leave the original words in
+/// place, including repeated settings, values and everything after --.
+#[derive(Default)]
+pub(crate) struct CodexOptions {
+    pub(crate) hook_trust: bool,
+    pub(crate) model_conflict: bool,
+    same_model: bool,
+    no_daemon: bool,
+    full_permissions: bool,
+    on_request: bool,
+}
+
+fn codex_options(manifest: &AgentManifest) -> CodexOptions {
+    let mut own = CodexOptions::default();
+    let mut words = manifest.flags.iter().map(String::as_str).take_while(|s| *s != "--");
+    while let Some(word) = words.next() {
+        let model = match word {
+            crate::codex_flag::BYPASS_HOOK_TRUST => {
+                own.hook_trust = true;
+                continue;
+            }
+            "--no-daemon" => {
+                own.no_daemon = true;
+                continue;
+            }
+            "--dangerously-bypass-approvals-and-sandbox" | "--yolo" => {
+                own.full_permissions = true;
+                continue;
+            }
+            "-aon-request" => {
+                own.on_request = true;
+                continue;
+            }
+            "-m" | "--model" => words.next(),
+            "-c"
+            | "--config"
+            | "-s"
+            | "--sandbox"
+            | "-a"
+            | "--ask-for-approval"
+            | "-p"
+            | "--profile"
+            | "-C"
+            | "--cd"
+            | "-i"
+            | "--image"
+            | "--enable"
+            | "--disable"
+            | "--add-dir"
+            | "--local-provider"
+            | "--remote"
+            | "--remote-auth-token-env" => {
+                words.next();
+                continue;
+            }
+            _ => word.strip_prefix("--model=").or_else(|| word.strip_prefix("-m").map(|s| s.strip_prefix('=').unwrap_or(s))),
+        };
+        if let (Some(value), Some(given)) = (model, given_model(manifest)) {
+            own.same_model |= value == given;
+            own.model_conflict |= value != given;
+        }
+    }
+    own
+}
+
 /// [`build_spawn_argv_with_fresh`], with the agent's rules given on its command line as
 /// `rules` says.
 pub fn build_spawn_argv_given(manifest: &AgentManifest, resume_id: Option<&str>, fresh_session_id: Option<&str>, rules: RulesArg<'_>) -> Vec<String> {
+    launch_arguments(manifest, resume_id, fresh_session_id, rules).0
+}
+
+/// The daemon adds Codex's hook switch later, once it knows the program supports it.
+pub(crate) fn launch_arguments(manifest: &AgentManifest, resume_id: Option<&str>, fresh_session_id: Option<&str>, rules: RulesArg<'_>) -> (Vec<String>, CodexOptions) {
     let mut argv = Vec::new();
+    let mut codex = CodexOptions::default();
     match manifest.cli {
         CliKind::Claude => {
             argv.push("claude".into());
@@ -1641,15 +1712,21 @@ pub fn build_spawn_argv_given(manifest: &AgentManifest, resume_id: Option<&str>,
             // (Never on the account's shared background server: one of its own, ending
             // with its screen. Its settings, its sandbox and its effort among them, are
             // [`codex_settings`]'s, after its manifest's flags.)
-            argv.push("--no-daemon".into());
-            if manifest.policy.ask_person && !manifest.policy.full_permissions && !flags_name_a_mode(manifest.cli, &manifest.flags) {
-                argv.extend(["-c".into(), "approvals_reviewer=\"user\"".into(), "-a".into(), "on-request".into()]);
+            codex = codex_options(manifest);
+            if !codex.no_daemon {
+                argv.push("--no-daemon".into());
             }
-            if manifest.policy.full_permissions {
+            if manifest.policy.ask_person && !manifest.policy.full_permissions && !flags_name_a_mode(manifest.cli, &manifest.flags) {
+                argv.extend(["-c".into(), "approvals_reviewer=\"user\"".into()]);
+                if !codex.on_request {
+                    argv.extend(["-a".into(), "on-request".into()]);
+                }
+            }
+            if manifest.policy.full_permissions && !codex.full_permissions {
                 argv.push("--dangerously-bypass-approvals-and-sandbox".into());
             }
             argv.extend(auto_mode(manifest).unwrap_or_default().iter().map(|f| (*f).to_owned()));
-            if let Some(m) = given_model(manifest) {
+            if let Some(m) = given_model(manifest).filter(|_| !codex.same_model) {
                 argv.extend(["-m".into(), m.to_owned()]);
             }
             argv.extend(manifest.flags.iter().cloned());
@@ -1702,7 +1779,7 @@ pub fn build_spawn_argv_given(manifest: &AgentManifest, resume_id: Option<&str>,
             }
         }
     }
-    argv
+    (argv, codex)
 }
 
 /// Encode a project working folder path the way Claude Code names `~/.claude/projects/<dir>`.
@@ -4212,6 +4289,31 @@ mod tests {
         assert!(too_old_for_auto(CliKind::Claude, claude).is_some_and(|said| said.starts_with("Claude Code on this host is too old for its auto mode") && said.contains("claude update")));
         assert!(too_old_for_auto(CliKind::Codex, codex).is_some_and(|said| said.contains("Full Permissions")));
         assert_eq!(too_old_for_auto(CliKind::Claude, "error: option '--model <model>' argument 'x' is invalid."), None);
+    }
+
+    #[test]
+    fn codex_launch_keeps_matching_model_and_permission_flags_once_on_resume() {
+        let mut m = AgentManifest::minimal("site", "api", CliKind::Codex, "/var/tmp/repo");
+        m.policy.full_permissions = true;
+        m.model = Some("atlas".into());
+        for (bypass, model) in [("--dangerously-bypass-approvals-and-sandbox", vec!["-m", "atlas"]), ("--yolo", vec!["--model=atlas"]), ("--yolo", vec!["-matlas"])] {
+            m.flags = [bypass, "--no-daemon"].into_iter().chain(model).map(str::to_owned).collect();
+            let args = build_spawn_argv(&m, Some("session"));
+            assert_eq!(&args[..3], ["codex", "resume", "session"]);
+            assert_eq!(args[3..], m.flags);
+        }
+        m.flags = ["--", "--no-daemon", "--yolo", "--model=elsewhere"].map(str::to_owned).to_vec();
+        let args = build_spawn_argv(&m, None);
+        assert_eq!(&args[..5], ["codex", "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "-m", "atlas"]);
+        assert_eq!(args[5..], m.flags);
+
+        m.policy.full_permissions = false;
+        m.policy.ask_person = true;
+        m.flags = vec!["-aon-request".into()];
+        let args = build_spawn_argv(&m, None);
+        assert_eq!(args.iter().filter(|s| matches!(s.as_str(), "-a" | "--ask-for-approval" | "-aon-request")).count(), 1);
+        assert!(args.iter().any(|s| s == "approvals_reviewer=\"user\""));
+        assert!(!args.iter().any(|s| s == "--dangerously-bypass-approvals-and-sandbox"));
     }
 
     #[test]
