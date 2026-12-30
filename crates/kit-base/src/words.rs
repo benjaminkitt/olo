@@ -1320,20 +1320,18 @@ mod tests {
                 if english.contains("{n}") {
                     assert!(!entry.forms.is_empty(), "{}: “{english}” needs a named plural form", language.code);
                 }
-                // (By place, a translation may name its parts: {0} for the first {}.)
-                let own = |text: &str| {
-                    let mut p = parts(text);
-                    if p.iter().any(|x| x.len() > 2 && x != "{n}") && wanted.iter().all(|x| x == "{}") {
-                        p = vec!["{}".to_owned(); p.len()];
-                    }
-                    p
-                };
-                // (A count's form may say it without its number: "Jeden
-                // Tag" for "Every {n} days".)
-                let numberless: Vec<String> = wanted.iter().filter(|x| *x != "{n}").cloned().collect();
+                // A translation can number {} slots to put them in another
+                // order. A count like {n} does not occupy one of those slots.
+                let mut numbered = wanted.clone();
+                for (index, slot) in numbered.iter_mut().filter(|part| part.as_str() == "{}").enumerate() {
+                    *slot = format!("{{{index}}}");
+                }
+                numbered.sort();
                 for text in std::iter::once(entry.text).chain(entry.forms.iter().map(|(_, t)| *t)).filter(|t| !t.is_empty()) {
-                    let got = own(text);
-                    assert!(got == wanted || (english.contains("{n}") && got == numberless), "{}: “{english}” is “{text}”", language.code);
+                    let got = parts(text);
+                    // A plural form can omit the number, as in “Jeden Tag”.
+                    let matches = |expected: &[String]| got == expected || expected.iter().filter(|p| *p != "{n}").eq(&got);
+                    assert!(matches(&wanted) || matches(&numbered), "{}: “{english}” is “{text}”", language.code);
                 }
                 assert!(!entry.text.is_empty() || !entry.forms.is_empty(), "{}: “{english}” has no translation", language.code);
                 // (A space at the end is a translation's only where it's
