@@ -21,6 +21,7 @@ use olo_rex_link::agents::wire::{self, Response as AgentResponse, WATCH_HELLO_WI
 use olo_sync::Mutex;
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::time::{Instant, timeout_at};
 
 use crate::hub::{BlockKey, HostConnState, HostHelper, RexHub};
 
@@ -644,16 +645,15 @@ async fn watch_reply(
     mut write: impl tokio::io::AsyncWrite + Unpin,
     request: &str,
     relay: bool,
-    within: std::time::Duration,
+    deadline: Instant,
     current: impl Fn() -> bool,
 ) -> Option<AgentResponse> {
     let mut read = BufReader::new(read);
-    let deadline = tokio::time::Instant::now() + within;
     if request.len() + WATCH_RELAY.len() + 1 > WATCH_REQUEST_MAX {
         return Some(AgentResponse::err("watch", "the watch request is too long", 2));
     }
     let hello = async {
-        if !current() {
+        if !current() || Instant::now() >= deadline {
             return None;
         }
         if relay {
@@ -672,7 +672,7 @@ async fn watch_reply(
             write.shutdown().await.ok()
         }
     };
-    match tokio::time::timeout(within.min(WATCH_HELLO_WITHIN), hello).await {
+    match timeout_at(deadline.min(Instant::now() + WATCH_HELLO_WITHIN), hello).await {
         Ok(Some(())) => {}
         Ok(None) => return None,
         Err(_) => return Some(AgentResponse::err("watch", "timed out waiting for the host helper to confirm the watch protocol", 69)),
@@ -681,7 +681,7 @@ async fn watch_reply(
     // Keep it open only for a helper that can receive a receipt.
     let channel = relay.then_some(write);
     let mut line = Vec::new();
-    tokio::time::timeout_at(deadline, (&mut read).take(WATCH_REPLY_MAX as u64).read_until(b'\n', &mut line)).await.ok()?.ok()?;
+    timeout_at(deadline, (&mut read).take(WATCH_REPLY_MAX as u64).read_until(b'\n', &mut line)).await.ok()?.ok()?;
     if !line.ends_with(b"\n") {
         return None;
     }
@@ -705,9 +705,31 @@ async fn watch_reply(
             write.shutdown().await?;
             read.read(&mut [0u8; 1]).await
         };
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(6), finish).await;
+        let _ = timeout_at(deadline.min(Instant::now() + std::time::Duration::from_secs(6)), finish).await;
     }
     Some(answer)
+}
+
+/// The plain helper waits for EOF. Read one byte past the reply limit
+/// so a complete JSON prefix cannot hide a truncated response.
+async fn request_reply(read: impl tokio::io::AsyncRead + Unpin, mut write: impl tokio::io::AsyncWrite + Unpin, request: &str, deadline: Instant) -> Option<AgentResponse> {
+    if Instant::now() >= deadline {
+        return None;
+    }
+    let mut reply = Vec::new();
+    timeout_at(deadline, async {
+        write.write_all(request.as_bytes()).await?;
+        write.shutdown().await?;
+        drop(write);
+        read.take(WATCH_REPLY_MAX as u64 + 1).read_to_end(&mut reply).await
+    })
+    .await
+    .ok()?
+    .ok()?;
+    if reply.len() > WATCH_REPLY_MAX {
+        return None;
+    }
+    serde_json::from_slice(&reply).ok()
 }
 
 /// Run the host's agent helper on the original endpoint. Both local
@@ -722,6 +744,7 @@ pub async fn run_host_link_within_pinned(
     if !may_ask_hosts() {
         return None;
     }
+    let deadline = Instant::now() + within;
     let watch = matches!(request.op.as_str(), "watch" | "wait");
     let payload = serde_json::to_string(request).ok()? + "\n";
     let check_pin = |st: &crate::hub::HubState| -> Option<bool> {
@@ -745,8 +768,8 @@ pub async fn run_host_link_within_pinned(
             && control.as_ref().is_none_or(|old| !old.is_closed() && h.control.as_ref().is_some_and(|c| c.same_connection(old)))
     };
     if is_local {
-        let helper = local_helper_ready().await?;
-        let relay = watch && local_watch_protocol(&helper).await?;
+        let helper = timeout_at(deadline, local_helper_ready()).await.ok()??;
+        let relay = watch && timeout_at(deadline, local_watch_protocol(&helper)).await.ok()??;
         // The helper may take time to load. A reconnect can leave the
         // same local host key pointing at a different Rex server.
         if pin.is_some() {
@@ -765,18 +788,16 @@ pub async fn run_host_link_within_pinned(
             cmd.arg(WATCH_RELAY);
         }
         let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().ok()?;
+        let (read, write) = (child.stdout.take()?, child.stdin.take()?);
         if watch {
-            return watch_reply(child.stdout.take()?, child.stdin.take()?, &payload, relay, within, current).await;
+            return watch_reply(read, write, &payload, relay, deadline, current).await;
         }
-        if let Some(mut stdin) = child.stdin.take() {
-            check_pin(&state.lock().unwrap_or_else(|e| e.into_inner()))?;
-            stdin.write_all(payload.as_bytes()).await.ok()?;
-            let _ = stdin.shutdown().await;
-        }
-        let out = tokio::time::timeout(within, child.wait_with_output()).await.ok()?.ok()?;
-        serde_json::from_slice(&out.stdout).ok()
+        check_pin(&state.lock().unwrap_or_else(|e| e.into_inner()))?;
+        let response = request_reply(read, write, &payload, deadline).await?;
+        timeout_at(deadline, child.wait()).await.ok()?.ok()?;
+        Some(response)
     } else {
-        let (target, pool, askpass) = ensure_remote_helper(state, host_key).await.ok()?;
+        let (target, pool, askpass) = timeout_at(deadline, ensure_remote_helper(state, host_key)).await.ok()?.ok()?;
         if pin.is_some() {
             check_pin(&state.lock().unwrap_or_else(|e| e.into_inner()))?;
         }
@@ -786,17 +807,13 @@ pub async fn run_host_link_within_pinned(
             cmd.push(' ');
             cmd.push_str(&shell_escape_arg(WATCH_RELAY));
         }
-        let mut stream = pool.exec_io(&target, askpass, &cmd).await.ok()?;
+        let stream = timeout_at(deadline, pool.exec_io(&target, askpass, &cmd)).await.ok()?.ok()?;
+        let (read, write) = tokio::io::split(stream);
         if watch {
-            let (read, write) = tokio::io::split(stream);
-            return watch_reply(read, write, &payload, true, within, current).await;
+            return watch_reply(read, write, &payload, true, deadline, current).await;
         }
         check_pin(&state.lock().unwrap_or_else(|e| e.into_inner()))?;
-        stream.write_all(payload.as_bytes()).await.ok()?;
-        let _ = stream.shutdown().await;
-        let mut buf = String::new();
-        let _ = tokio::time::timeout(within, stream.read_to_string(&mut buf)).await;
-        serde_json::from_str(buf.trim()).ok()
+        request_reply(read, write, &payload, deadline).await
     }
 }
 
@@ -1062,6 +1079,71 @@ fn open_demo_transcript(bk: BlockKey, title: String) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_pinned_agent_request_limits_the_reply_and_the_time_spent_writing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::time::Duration;
+
+        let home = crate::test_dir::new("agent-request-");
+        let test = "activity_watch::tests::a_pinned_agent_request_limits_the_reply_and_the_time_spent_writing";
+        if olo_kit::lint::own_program_with(test, |child| {
+            let helper = home.path().join("answer");
+            std::fs::write(
+                &helper,
+                r#"#!/bin/sh
+[ "$1 $2" = "agent request" ] || exit 1
+if [ -e "$HOME/block" ]; then
+    printf '%*s' "$LIMIT" ''
+fi
+IFS= read -r request || exit 1
+printf '%*s' "$LIMIT" '{"ok":true}'
+if [ -e "$HOME/extra" ]; then
+    printf '\n'
+fi
+"#,
+            )
+            .unwrap();
+            std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+            child.env_clear().env("OLO_HEADLESS", "1").env(LOCAL_HELPER_ENV, helper).env("LIMIT", WATCH_REPLY_MAX.to_string());
+            if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+                child.env("LD_LIBRARY_PATH", path);
+            }
+            for key in ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"] {
+                child.env(key, home.path());
+            }
+        })
+        .is_some()
+        {
+            return;
+        }
+
+        let base = PathBuf::from(std::env::var_os("HOME").unwrap());
+        assert_eq!(local_helper_path(), Some(base.join("answer")));
+        let hub = RexHub::test_offline(|_| {});
+        hub.rt.block_on(async {
+            let (control, _peer) = hub.test_requests().await;
+            let mut host = crate::hub::HostRuntime::test_connected("local", HashMap::new());
+            host.is_local = true;
+            host.server_socket = Some(base.join("unused.sock"));
+            host.control = Some(control);
+            let pin = Some(crate::hub::AgentPin::Host((host.host_instance_id, host.screens_conn_id)));
+            hub.state.lock().unwrap().hosts.insert("local".into(), host);
+            let mut request = wire::Request { op: "list".into(), proto: wire::PROTO, ..Default::default() };
+            let within = Duration::from_secs(8);
+            let accepted = run_host_link_within_pinned(&hub.state, "local", pin, &request, within).await;
+            assert!(accepted.is_some_and(|a| a.ok));
+            std::fs::write(base.join("extra"), "").unwrap();
+            let too_long = run_host_link_within_pinned(&hub.state, "local", pin, &request, within).await;
+            // Fill both pipes so the helper cannot read the request. The
+            // request's own deadline must end the write before the test guard.
+            std::fs::write(base.join("block"), "").unwrap();
+            request.args.push("x".repeat(2 << 20));
+            let writing = run_host_link_within_pinned(&hub.state, "local", pin, &request, Duration::from_millis(100));
+            let stopped = tokio::time::timeout(Duration::from_secs(3), writing).await;
+            assert_eq!((too_long.is_some(), matches!(stopped, Ok(None))), (false, true));
+        });
+    }
+
     #[tokio::test]
     async fn a_watch_is_acknowledged_only_after_the_desktop_reads_a_complete_current_reply() {
         use std::time::Duration;
@@ -1072,7 +1154,7 @@ mod tests {
             let request = "{\"proto\":1,\"op\":\"watch\"}\n";
             let current = std::cell::Cell::new(true);
             let within = if reply.is_empty() { Duration::from_millis(100) } else { Duration::from_secs(2) };
-            let receiving = watch_reply(read, write, request, relay, within, || current.replace(same_connection));
+            let receiving = watch_reply(read, write, request, relay, Instant::now() + within, || current.replace(same_connection));
             let replying = async {
                 let mut helper = BufReader::new(helper);
                 let mut payload = String::new();

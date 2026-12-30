@@ -1480,7 +1480,11 @@ pub enum PaneMsg {
         capture: Option<CaptureGeneration>,
         message: String,
     },
-    Started(ScreenId, Box<Result<ScreenInfo, String>>),
+    Started {
+        id: ScreenId,
+        binding: u64,
+        result: Box<Result<ScreenInfo, String>>,
+    },
     Stopped {
         id: ScreenId,
         source: Arc<dyn ScreenSource>,
@@ -2511,10 +2515,11 @@ impl ScreenPane {
             return;
         }
         let Some(source) = self.state.source().cloned() else { return };
-        let orig_id = source.id().clone();
+        let id = source.id().clone();
+        let binding = self.source_binding_gen;
         self.state.set_busy(true);
         let me = self.me.clone();
-        std::thread::spawn(move || me.send(PaneMsg::Started(orig_id, Box::new(source.start()))));
+        std::thread::spawn(move || me.send(PaneMsg::Started { id, binding, result: Box::new(source.start()) }));
         cx.invalidate();
     }
 
@@ -4093,16 +4098,24 @@ impl ScreenPane {
                     open_alert(cx, "Agent Screens", icon, &message, &["OK"], |_, _| {});
                 }
             }
-            PaneMsg::Started(orig_id, r) => match *r {
-                Ok(info) => {
-                    self.state.on_started_reply(&orig_id, Some(info.clone()));
-                    cx.emit(ScreenPaneEvent::Started(info));
+            PaneMsg::Started { id, binding, result } => {
+                // A reconnect can give a different screen the same host key and name.
+                if self.source_binding_gen != binding {
+                    return;
                 }
-                Err(e) => {
-                    self.state.on_started_reply(&orig_id, None);
-                    self.alert(&tr!("The screen couldn’t be started: {}", e), cx);
+                match *result {
+                    Ok(info) => {
+                        if self.state.on_started_reply(&id, Some(info.clone())) {
+                            cx.emit(ScreenPaneEvent::Started(info));
+                        }
+                    }
+                    Err(e) => {
+                        if self.state.on_started_reply(&id, None) {
+                            self.alert(&tr!("The screen couldn’t be started: {}", e), cx);
+                        }
+                    }
                 }
-            },
+            }
             PaneMsg::Stopped { id, source, started, launch, binding, result } => {
                 if let Err(e) = result {
                     self.alert(&e, cx);
@@ -4983,6 +4996,32 @@ mod tests {
         change_pane(&window, |pane, cx| pane.learn_spaces(cx));
         asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Ok(vec![("DP-1".into(), 0, "Workspace 1".into())])).unwrap();
         olo_kit::lint::until_drawn(&window, "the refreshed workspace menu", |pane, _| pane.state.spaces.iter().any(|(_, _, label)| label == "Workspace 1"));
+        window.close();
+    }
+
+    #[test]
+    fn a_late_start_cannot_open_a_replacement_screens_live_tab() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Start test", 640.0, 480.0), |cx| ScreenPane::new(Tab::History, cx));
+        change_pane(&window, |pane, cx| {
+            let first = MockSource::remote_running("h1", "old", "qa", false, None);
+            first.stop().unwrap();
+            pane.set_source(Some(first.clone()), cx);
+            pane.set_busy(true, cx);
+            let delayed = PaneMsg::Started { id: first.id().clone(), binding: pane.source_binding_gen, result: Box::new(first.start()) };
+            let replacement = MockSource::remote_running("h1", "new", "qa", false, None);
+            replacement.stop().unwrap();
+            pane.set_source_fresh(Some(replacement), cx);
+            pane.set_busy(true, cx);
+            pane.told(delayed, cx);
+        });
+        let displayed = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, cx| pane.menu_state(cx)).unwrap());
+        assert_eq!((displayed.running, displayed.busy, displayed.shown_tab), (false, true, Tab::History));
+        change_pane(&window, |pane, cx| {
+            pane.set_busy(false, cx);
+            pane.run_command("start-screen", cx);
+        });
+        olo_kit::lint::until_drawn(&window, "the replacement screen to start", |pane, cx| pane.shown_tab() == Tab::Live && !pane.menu_state(cx).busy);
         window.close();
     }
 
