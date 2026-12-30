@@ -30,7 +30,7 @@ mod bubble;
 mod capture;
 mod controls;
 mod embedded;
-pub use embedded::{CaptureChanged, CaptureMessage, CaptureParts, CaptureSession};
+pub use embedded::{CaptureChanged, CaptureMessage, CaptureParts, CaptureSession, capture_prompt};
 mod inset;
 mod library;
 

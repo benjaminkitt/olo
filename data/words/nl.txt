@@ -49934,6 +49934,22 @@ Intrekken…
 Revoking access…
 Toegang intrekken…
 
+Screenshot countdown
+Aftellen voor schermafdruk
+
+Take Now
+Nu vastleggen
+
+Taking the screenshot in {n} seconds.
+one: Schermafdruk over {n} seconde.
+other: Schermafdruk over {n} seconden.
+
+Show a picture of the active window in this OTalk window?
+Een schermafdruk van het actieve venster in dit OTalk-venster tonen?
+
+Show a picture of the screen under the pointer in this OTalk window?
+In dit OTalk-venster een schermafdruk tonen van het scherm waarop de aanwijzer staat?
+
 Screenshot previews
 Voorbeelden van schermafdrukken
 

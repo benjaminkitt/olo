@@ -43,8 +43,7 @@ fn active(list: &[WindowInfo]) -> Result<u64> {
 
 fn windows(client: &mut Client) -> Result<Vec<WindowInfo>> {
     let list = capture::windows(client).map_err(|_| CAPTURE)?;
-    let questions = [PERMISSION, COUNTDOWN, olo_kit::words::tr(PERMISSION), olo_kit::words::tr(COUNTDOWN)];
-    if list.iter().any(|w| w.pid == Some(std::process::id() as i32) && !w.minimized && questions.contains(&w.title.as_str())) {
+    if list.iter().any(capture_prompt::visible) {
         return Err("Wait for the screenshot question to close and try again.");
     }
     Ok(list)

@@ -49934,6 +49934,22 @@ Revoca…
 Revoking access…
 Revoca dell’accesso…
 
+Screenshot countdown
+Conto alla rovescia per la cattura
+
+Take Now
+Cattura ora
+
+Taking the screenshot in {n} seconds.
+one: Cattura tra {n} secondo.
+other: Cattura tra {n} secondi.
+
+Show a picture of the active window in this OTalk window?
+Mostrare un’istantanea della finestra attiva in questa finestra di OTalk?
+
+Show a picture of the screen under the pointer in this OTalk window?
+Mostrare in questa finestra di OTalk un’istantanea dello schermo su cui si trova il puntatore?
+
 Screenshot previews
 Anteprime delle istantanee dello schermo
 

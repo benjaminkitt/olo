@@ -567,6 +567,26 @@ impl Alert {
         }
     }
 
+    /// Refresh a running alert after a language change. Keep each original
+    /// action in its slot so a key or click still answers the same question.
+    pub fn refresh_labels(&mut self, title: &'static str, buttons: &[&'static str], cx: &mut Cx<Self>) {
+        let shown = cx.window_title();
+        if self.done || buttons.len() != self.buttons.len() || escape_of(buttons) != self.escape {
+            return;
+        }
+        let title_changed = shown.as_str() != crate::words::tr(title);
+        let labels_changed = buttons.iter().zip(&self.buttons).any(|(&key, label)| label.as_str() != crate::words::tr(key));
+        if !title_changed && !labels_changed {
+            return;
+        }
+        if !crate::words::matches_loaded(title, shown.as_str()) || buttons.iter().zip(&self.buttons).any(|(&key, label)| !crate::words::matches_loaded(key, label.as_str())) {
+            return;
+        }
+        cx.set_window_title(crate::words::tr(title));
+        self.buttons = buttons.iter().map(|&key| SharedString::new(crate::words::tr(key))).collect();
+        cx.invalidate();
+    }
+
     fn choose(&mut self, choice: Option<usize>, cx: &mut Cx<Self>) {
         if std::mem::replace(&mut self.done, true) {
             return;

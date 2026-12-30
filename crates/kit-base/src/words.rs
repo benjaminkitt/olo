@@ -427,10 +427,20 @@ static NOW: RwLock<ChosenLanguage> = RwLock::new(ChosenLanguage { catalog: None,
 /// Whether there is one: English asks nothing more than this.
 static TRANSLATING: AtomicBool = AtomicBool::new(false);
 
+static CATALOGS: OnceLock<Mutex<HashMap<&'static str, Arc<Catalog>>>> = OnceLock::new();
+
+/// A window can still display its previous title while a language change
+/// reaches the screen. Check only catalogs already used in this process.
+/// Never load a catalog or record the supplied text.
+pub fn matches_loaded(key: &'static str, text: &str) -> bool {
+    key == text
+        || !text.is_empty()
+            && CATALOGS.get().is_some_and(|catalogs| catalogs.lock().unwrap_or_else(|e| e.into_inner()).values().any(|catalog| catalog.words.get(key).is_some_and(|entry| entry.text == text)))
+}
+
 /// The retained catalog for each language.
 fn catalog(language: &'static Language) -> Arc<Catalog> {
-    static READ: OnceLock<Mutex<HashMap<&'static str, Arc<Catalog>>>> = OnceLock::new();
-    let read = READ.get_or_init(Default::default);
+    let read = CATALOGS.get_or_init(Default::default);
     if let Some(catalog) = read.lock().unwrap_or_else(|e| e.into_inner()).get(language.code) {
         return catalog.clone();
     }

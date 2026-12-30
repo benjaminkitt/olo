@@ -49934,6 +49934,22 @@ Revoke…
 Revoking access…
 पहुँच वापस ली जा रही है…
 
+Screenshot countdown
+स्क्रीनशॉट की उलटी गिनती
+
+Take Now
+अभी लें
+
+Taking the screenshot in {n} seconds.
+one: {n} सेकंड में स्क्रीनशॉट लिया जाएगा।
+other: {n} सेकंड में स्क्रीनशॉट लिया जाएगा।
+
+Show a picture of the active window in this OTalk window?
+इस OTalk विंडो में सक्रिय विंडो का स्क्रीनशॉट दिखाएँ?
+
+Show a picture of the screen under the pointer in this OTalk window?
+इस OTalk विंडो में उस स्क्रीन का स्क्रीनशॉट दिखाएँ जिस पर पॉइंटर है?
+
 Screenshot previews
 स्क्रीनशॉट का पूर्वावलोकन
 

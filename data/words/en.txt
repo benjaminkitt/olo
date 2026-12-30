@@ -16506,6 +16506,11 @@ Revoke Access…
 Revoke “{}” for “{}”?
 Revoke…
 Revoking access…
+Screenshot countdown
+Take Now
+Taking the screenshot in {n} seconds.
+Show a picture of the active window in this OTalk window?
+Show a picture of the screen under the pointer in this OTalk window?
 Screenshot previews
 Select Layer
 Select Page

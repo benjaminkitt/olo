@@ -19,8 +19,32 @@ use work::{Destination, Folder, Picture, Recorder};
 
 const PREVIEW: &str = "capture:preview";
 const PREVIEW_LABEL: &str = "Screenshot previews";
-const PERMISSION: &str = "Take a screenshot?";
-const COUNTDOWN: &str = "Screenshot countdown";
+
+/// The preview and direct-save paths can run in different windows of the
+/// same process. Neither should capture a closing question from the other.
+pub mod capture_prompt {
+    use olo_kit::{WindowHandle, widgets::alert::Alert, words};
+
+    pub const PERMISSION: &str = "Take a screenshot?";
+    pub const COUNTDOWN: &str = "Screenshot countdown";
+    pub const SAVE_AS: &str = "Save screenshot as…";
+    pub const TAKE_NOW: &str = "Take Now";
+
+    pub fn visible(window: &olo_protocol::WindowInfo) -> bool {
+        !window.minimized && window.pid == Some(std::process::id() as i32) && [PERMISSION, COUNTDOWN, SAVE_AS].into_iter().any(|key| words::matches_loaded(key, &window.title))
+    }
+
+    pub fn message(left: u64) -> String {
+        words::count(left, "Taking the screenshot in 1 second.", "Taking the screenshot in {n} seconds.")
+    }
+
+    pub fn update(alert: &WindowHandle<Alert>, left: u64) {
+        alert.update(move |a, cx| {
+            a.refresh_labels(COUNTDOWN, &[TAKE_NOW, "Cancel"], cx);
+            a.set_message(message(left), cx);
+        });
+    }
+}
 
 /// The host owns all the views and subscribes to `session` before the
 /// initial folder lookup finishes.
@@ -59,7 +83,7 @@ impl CaptureParts {
 
     fn attach(cx: &mut WindowCx, session: Child<CaptureSession>) -> Self {
         let owner = session.downgrade();
-        let folder = cx.new_view(|_| DestinationMenu { owner, menu: None, name: None, enabled: false });
+        let folder = cx.new_view(|_| DestinationMenu { owner, source: None, name: None, enabled: false });
         let caption = cx.new_view(|_| Caption::default());
         let buttons = Control::ALL.map(|control| cx.new_view(|_| CaptureButton { owner, control, enabled: false }));
         session.update(cx, |s, cx| {
@@ -269,7 +293,7 @@ impl View for CaptureButton {
 
 #[derive(Default, PartialEq)]
 struct Caption {
-    text: String,
+    text: SharedString,
     failed: bool,
 }
 
@@ -295,21 +319,30 @@ impl View for Caption {
 
 struct DestinationMenu {
     owner: ViewRef<CaptureSession>,
-    menu: Option<FolderMenu>,
+    source: Option<(PathBuf, save_folder::Usual)>,
     name: Option<SharedString>,
     enabled: bool,
+}
+
+impl DestinationMenu {
+    // Translate the usual folders when the picker is drawn. Changing the
+    // desktop language leaves the selected folder and the capture alone.
+    fn menu(&self) -> Option<FolderMenu> {
+        let (path, usual) = self.source.as_ref()?;
+        Some(FolderMenu::new(Some(path), path, usual, save_folder::PICTURE_FOLDERS))
+    }
 }
 
 impl View for DestinationMenu {
     type Message = ();
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let Some(menu) = self.menu.clone() else { return div().h(px(m::CONTROL_HEIGHT)) };
+        let Some(menu) = self.menu() else { return div().h(px(m::CONTROL_HEIGHT)) };
         menu.field("capture-folder")
             .name(self.name.clone().unwrap_or_else(|| "Save in".into()))
             .enabled(self.enabled)
             .on_change(cx.listener(move |s: &mut DestinationMenu, i: &usize, cx| {
-                if !olo_kit::agent::invoking() && s.enabled && s.menu.as_ref() == Some(&menu) {
+                if !olo_kit::agent::invoking() && s.enabled && s.menu().as_ref() == Some(&menu) {
                     s.owner.send(cx, CaptureMessage(Event::Chosen(menu.picked(*i))));
                 }
             }))
@@ -341,7 +374,7 @@ pub struct CaptureSession {
     folder: Option<Folder>,
     usual: save_folder::Usual,
     busy: bool,
-    status: String,
+    status: &'static str,
     failed: bool,
     saved: bool,
     recorded: bool,
@@ -406,7 +439,7 @@ impl CaptureSession {
             folder: None,
             usual: Default::default(),
             busy: true,
-            status: String::new(),
+            status: "",
             failed: false,
             saved: false,
             recorded: false,
@@ -518,10 +551,10 @@ impl CaptureSession {
     fn controls(&self, cx: &mut Cx<Self>) {
         let Some(Controls { folder, buttons, caption }) = self.parts else { return };
         let allowed = self.allowed();
-        let menu = self.folder.as_ref().map(|f| FolderMenu::new(Some(&f.path), &f.path, &self.usual, save_folder::PICTURE_FOLDERS));
+        let source = self.folder.as_ref().map(|f| (f.path.clone(), self.usual.clone()));
         folder.update(cx, move |f, cx| {
-            if f.menu != menu || f.enabled != allowed.idle {
-                f.menu = menu;
+            if f.source != source || f.enabled != allowed.idle {
+                f.source = source;
                 f.enabled = allowed.idle;
                 cx.invalidate();
             }
@@ -536,7 +569,7 @@ impl CaptureSession {
             });
         }
         if self.separate_caption {
-            let state = Caption { text: self.caption(), failed: self.failed };
+            let state = Caption { text: self.caption_source(), failed: self.failed };
             caption.update(cx, move |c, cx| {
                 if *c != state {
                     *c = state;
@@ -561,21 +594,21 @@ impl CaptureSession {
         cx.invalidate();
     }
 
-    fn begin(&mut self, status: &str) {
+    fn begin(&mut self, status: &'static str) {
         self.busy = true;
-        self.status = status.into();
+        self.status = status;
         self.failed = false;
         self.saved = false;
         self.recorded = false;
     }
 
-    fn finish(&mut self, status: &str) {
+    fn finish(&mut self, status: &'static str) {
         self.busy = false;
-        self.status = status.into();
+        self.status = status;
         self.failed = false;
     }
 
-    fn fail(&mut self, message: &str) {
+    fn fail(&mut self, message: &'static str) {
         self.finish(message);
         self.failed = message != "Canceled";
     }
@@ -662,31 +695,26 @@ impl CaptureSession {
         let settings = self.settings.clone();
         if self.approved || self.remembered.allows(PREVIEW) {
             self.delay(settings, cx);
-        } else if self.remembered.enabled() {
-            let mut message = if settings.window {
-                olo_kit::tr!("“{}” will show a screenshot of the active window.", self.app)
-            } else {
-                olo_kit::tr!("“{}” will show a screenshot of the screen under the pointer.", self.app)
-            };
-            if settings.delay > 0 {
-                message.push(' ');
-                message.push_str(&olo_kit::words::count(u64::from(settings.delay), "The countdown lasts one second.", "The countdown lasts {n} seconds."));
-            }
+            return;
+        }
+        let remember = self.remembered.enabled();
+        let mut message = match (remember, settings.window) {
+            (true, true) => olo_kit::tr!("“{}” will show a screenshot of the active window.", self.app),
+            (true, false) => olo_kit::tr!("“{}” will show a screenshot of the screen under the pointer.", self.app),
+            (false, true) => olo_kit::tr!("Show a picture of the active window in this OTalk window?").to_owned(),
+            (false, false) => olo_kit::tr!("Show a picture of the screen under the pointer in this OTalk window?").to_owned(),
+        };
+        if settings.delay > 0 {
             message.push(' ');
-            message.push_str(olo_kit::tr!("You can review the picture before copying or saving it."));
+            message.push_str(&olo_kit::words::count(u64::from(settings.delay), "The countdown lasts one second.", "The countdown lasts {n} seconds."));
+        }
+        message.push(' ');
+        message.push_str(olo_kit::tr!("You can review the picture before copying or saving it."));
+        if remember {
             message.push_str("\n\n");
             message.push_str(olo_kit::tr!("Always Allow lets this app take screenshots in any of its windows, including when you open the app."));
-            self.ask(Pending::First(settings), PERMISSION, &message, "Take Screenshot", cx);
-        } else {
-            let what = if settings.window { "the active window" } else { "the screen under the pointer" };
-            let when = match settings.delay {
-                0 => String::new(),
-                1 => " after 1 second".into(),
-                n => format!(" after {n} seconds"),
-            };
-            let message = format!("Show a picture of {what}{when} in this otalk window? You can review it before copying or saving it.");
-            self.ask(Pending::First(settings), PERMISSION, &message, "Take Screenshot", cx);
         }
+        self.ask(Pending::First(settings), capture_prompt::PERMISSION, &message, "Take Screenshot", cx);
     }
 
     fn delay(&mut self, settings: Settings, cx: &mut Cx<Self>) {
@@ -694,7 +722,7 @@ impl CaptureSession {
         if seconds == 0 {
             self.take(settings, cx);
         } else {
-            self.ask(Pending::Countdown(settings), COUNTDOWN, &countdown(seconds), "Take Now", cx);
+            self.ask(Pending::Countdown(settings), capture_prompt::COUNTDOWN, &capture_prompt::message(u64::from(seconds)), capture_prompt::TAKE_NOW, cx);
             self.tick(seconds, cx);
         }
     }
@@ -816,10 +844,6 @@ impl CaptureSession {
     }
 }
 
-fn countdown(left: u32) -> String {
-    if left == 1 { "Taking the screenshot in 1 second.".to_owned() } else { format!("Taking the screenshot in {left} seconds.") }
-}
-
 fn fitted(room: (f32, f32), scale: f32, image: (u32, u32)) -> Option<(u32, u32)> {
     let edge = 4. * style::line_pixels(scale);
     let width = (room.0 * scale).floor() - edge;
@@ -892,13 +916,19 @@ impl CaptureSession {
         }
     }
 
-    fn caption(&self) -> String {
+    // Keep a separate caption in its source language. StringView translates it
+    // again when the desktop language changes, even while capture is idle.
+    fn caption_source(&self) -> SharedString {
         match &self.picture {
-            Some(p) if self.status.is_empty() => format!("{} × {} px", p.image.width(), p.image.height()),
-            None if self.status.is_empty() => olo_kit::words::tr("No screenshot yet").to_owned(),
-            // The VM receives the original status. Translate only the caption.
-            _ => olo_kit::words::lookup(&self.status).unwrap_or(&self.status).to_owned(),
+            Some(p) if self.status.is_empty() => format!("{} × {} px", p.image.width(), p.image.height()).into(),
+            None if self.status.is_empty() => "No screenshot yet".into(),
+            _ => self.status.into(),
         }
+    }
+
+    fn caption(&self) -> SharedString {
+        // The inline layout needs the translated width. The VM keeps its original status.
+        olo_kit::words::of(self.caption_source())
     }
 
     fn image(&mut self, size: (u32, u32), cx: &mut Cx<Self>) -> Option<(Wanted, Arc<RenderImage>)> {
@@ -972,7 +1002,7 @@ impl View for CaptureSession {
                 if left == 0 {
                     self.answer(serial, true, cx);
                 } else if let Some(q) = &self.question {
-                    q.update(move |a, cx| a.set_message(countdown(left), cx));
+                    capture_prompt::update(q, u64::from(left));
                     self.tick(left, cx);
                     return;
                 }

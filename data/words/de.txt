@@ -49934,6 +49934,22 @@ Widerrufen…
 Revoking access…
 Zugriff wird widerrufen…
 
+Screenshot countdown
+Countdown zum Bildschirmfoto
+
+Take Now
+Jetzt aufnehmen
+
+Taking the screenshot in {n} seconds.
+one: Bildschirmfoto in {n} Sekunde.
+other: Bildschirmfoto in {n} Sekunden.
+
+Show a picture of the active window in this OTalk window?
+Ein Bild des aktiven Fensters in diesem OTalk-Fenster anzeigen?
+
+Show a picture of the screen under the pointer in this OTalk window?
+Ein Bild des Bildschirms, auf dem sich der Zeiger befindet, in diesem OTalk-Fenster anzeigen?
+
 Screenshot previews
 Vorschau von Bildschirmfotos
 

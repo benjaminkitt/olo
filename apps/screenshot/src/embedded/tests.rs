@@ -68,6 +68,70 @@ fn approving_previews_closes_the_other_question_without_taking_its_picture() {
 }
 
 #[test]
+fn a_countdown_keeps_cancel_and_blocks_capture_across_a_language_change() {
+    use olo_kit::lint::{Lint, drawn, until_drawn};
+    struct Preview(CaptureParts);
+    impl View for Preview {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().flex().flex_col().size_full().child(self.0.preview()).child(self.0.caption())
+        }
+    }
+
+    crate::test_language::in_language("de", || {
+        let _lint = Lint::new();
+        let preview = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 360., 210.), |cx| {
+            let session = cx.new_view(|_| CaptureSession::empty());
+            let parts = CaptureParts::attach(cx, session);
+            parts.set_caption_separate(true, cx);
+            Preview(parts)
+        });
+        let alert = drawn(&preview, |cx| {
+            cx.update_main_view(|w: &mut Preview, cx| {
+                w.0.session.update(cx, |s, cx| {
+                    s.delay(Settings { delay: 60, ..Default::default() }, cx);
+                    s.question.as_ref().unwrap().clone()
+                })
+            })
+            .unwrap()
+        });
+        let original = drawn(&alert, |cx| cx.window_title().to_string());
+        assert_ne!(original, capture_prompt::COUNTDOWN);
+        let me = std::process::id() as i32;
+        let mut window: olo_protocol::WindowInfo = serde_json::from_value(serde_json::json!({
+            "id": 6, "surface": 19, "app_id": "test", "title": original, "pid": me,
+            "workspace": 0, "minimized": false, "focused": true
+        }))
+        .unwrap();
+
+        // The display can still report the old title while the alert handles its next tick.
+        olo_kit::words::set("fr");
+        assert!(capture_prompt::visible(&window));
+        window.minimized = true;
+        assert!(!capture_prompt::visible(&window));
+        window.minimized = false;
+        window.pid = Some(me ^ 1);
+        assert!(!capture_prompt::visible(&window));
+        capture_prompt::update(&alert, 1);
+        drawn(&alert, |cx| {
+            assert_eq!(cx.window_title().as_str(), olo_kit::words::tr(capture_prompt::COUNTDOWN));
+            let nodes = cx.agent_nodes();
+            let button = |name: &str| nodes.iter().find(|node| node.role == "Button" && node.name.as_ref().is_some_and(|text| text.as_ref() == name)).unwrap().bounds;
+            assert_ne!(button(olo_kit::tr!("Take Now")), button(olo_kit::tr!("Cancel")));
+            cx.click_at(button(olo_kit::tr!("Cancel")).center());
+        });
+        until_drawn(&preview, "the canceled countdown", |w, cx| !w.0.session.read(cx).busy);
+        let caption = || drawn(&preview, |cx| olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "Label" && !n.offscreen).unwrap().name.unwrap());
+        assert_eq!(caption(), "Annulée");
+        // No further capture event should be needed to translate the label.
+        olo_kit::words::set("de");
+        olo_kit::refresh_all_windows();
+        assert_eq!(caption(), "Abgebrochen");
+        preview.close();
+    });
+}
+
+#[test]
 fn revocation_cancels_a_countdown_and_keeps_the_already_approved_picture() {
     let _lint = olo_kit::lint::Lint::new();
     let dir = crate::test_dir::new("capture-access");

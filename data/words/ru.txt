@@ -50752,6 +50752,24 @@ Revoke…
 Revoking access…
 Отзыв доступа…
 
+Screenshot countdown
+Отсчёт до снимка экрана
+
+Take Now
+Снять сейчас
+
+Taking the screenshot in {n} seconds.
+one: Снимок экрана через {n} секунду.
+few: Снимок экрана через {n} секунды.
+many: Снимок экрана через {n} секунд.
+other: Снимок экрана через {n} секунды.
+
+Show a picture of the active window in this OTalk window?
+Показать снимок активного окна в этом окне OTalk?
+
+Show a picture of the screen under the pointer in this OTalk window?
+Показать в этом окне OTalk снимок экрана, на котором находится указатель?
+
 Screenshot previews
 Предпросмотр снимков экрана
 

@@ -49525,6 +49525,21 @@ Revoke…
 Revoking access…
 正在撤銷存取權限…
 
+Screenshot countdown
+螢幕截圖倒數計時
+
+Take Now
+立即擷取
+
+Taking the screenshot in {n} seconds.
+other: 將在 {n} 秒後擷取螢幕畫面。
+
+Show a picture of the active window in this OTalk window?
+要在此 OTalk 視窗中顯示目前作用中視窗的截圖嗎？
+
+Show a picture of the screen under the pointer in this OTalk window?
+要在此 OTalk 視窗中顯示指標所在螢幕的截圖嗎？
+
 Screenshot previews
 螢幕截圖預覽
 

@@ -4998,8 +4998,17 @@ The display still decides any move already sent to another window.
 
 When a permission belongs to the person at the keyboard, use
 `widgets::alert::open_protected_alert`. The kit keeps that alert off the
-agent command socket and maps Return and Escape to its last button. Put
-Cancel there.
+agent command socket. Return chooses the last button. Escape chooses
+Cancel when present. Put Cancel last so both keys decline the request.
+
+In a countdown, call `Alert::refresh_labels` with the original title and
+button keys before updating the message with `Alert::set_message`. The
+alert keeps its focus and button order when the language changes.
+Screenshot checks `capture_prompt::visible` before taking a picture.
+If its permission question, countdown or Save panel is still on screen,
+the capture stops. The desktop may still report a title in the previous
+language. `words::matches_loaded` recognizes translations the process
+already loaded without recording window titles.
 
 For documents (StyledEdit's window; anything a person writes at length)
 use the editor, BTextView, not a multi-line `TextField`: it lays out

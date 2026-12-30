@@ -49525,6 +49525,21 @@ Revoke…
 Revoking access…
 접근 권한을 취소하는 중…
 
+Screenshot countdown
+스크린샷 카운트다운
+
+Take Now
+지금 캡처
+
+Taking the screenshot in {n} seconds.
+other: {n}초 후에 스크린샷을 찍습니다.
+
+Show a picture of the active window in this OTalk window?
+이 OTalk 창에 활성 창의 스크린샷을 표시할까요?
+
+Show a picture of the screen under the pointer in this OTalk window?
+이 OTalk 창에 포인터가 있는 화면의 스크린샷을 표시할까요?
+
 Screenshot previews
 스크린샷 미리보기
 

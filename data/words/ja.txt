@@ -49525,6 +49525,21 @@ Revoke…
 Revoking access…
 アクセスを取り消しています…
 
+Screenshot countdown
+スクリーンショットのカウントダウン
+
+Take Now
+今すぐ撮影
+
+Taking the screenshot in {n} seconds.
+other: あと {n} 秒でスクリーンショットを撮影します。
+
+Show a picture of the active window in this OTalk window?
+この OTalk ウィンドウにアクティブなウィンドウのスクリーンショットを表示しますか？
+
+Show a picture of the screen under the pointer in this OTalk window?
+この OTalk ウィンドウにポインターのある画面のスクリーンショットを表示しますか？
+
 Screenshot previews
 スクリーンショットのプレビュー
 
