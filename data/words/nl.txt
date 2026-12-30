@@ -20838,6 +20838,9 @@ De Rex-server van die host kan niet vanaf hier worden beheerd: deze wordt niet a
 That is the official Olo repository.
 Dat is de officiële Olo-repository.
 
+Use the full phone number, including the country code.
+Voer het volledige telefoonnummer in, inclusief landcode.
+
 That isn't a telephone number or an address.
 Dit is geen telefoonnummer of adres.
 

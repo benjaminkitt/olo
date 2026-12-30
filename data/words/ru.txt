@@ -21106,6 +21106,9 @@ That host’s Rex server can’t be looked after from here: it isn’t reached o
 That is the official Olo repository.
 Это официальный репозиторий Olo.
 
+Use the full phone number, including the country code.
+Введите полный номер телефона с кодом страны.
+
 That isn't a telephone number or an address.
 Это не номер телефона и не адрес.
 

@@ -20838,6 +20838,9 @@ Le serveur Rex de cet hôte ne peut pas être géré depuis ici : il n’est p
 That is the official Olo repository.
 C’est le dépôt officiel d’Olo.
 
+Use the full phone number, including the country code.
+Saisissez le numéro de téléphone complet, indicatif du pays compris.
+
 That isn't a telephone number or an address.
 Ce n’est ni un numéro de téléphone ni une adresse.
 

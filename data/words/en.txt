@@ -6899,6 +6899,7 @@ That file isn’t a key Passwords can import: {}
 That host has no session to forward through. Connect to it and open a session first.
 That host’s Rex server can’t be looked after from here: it isn’t reached over SSH as an account.
 That is the official Olo repository.
+Use the full phone number, including the country code.
 That isn't a telephone number or an address.
 That isn’t a value.
 That isn’t one of the repository’s worktrees.

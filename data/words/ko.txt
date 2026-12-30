@@ -20704,6 +20704,9 @@ That host’s Rex server can’t be looked after from here: it isn’t reached o
 That is the official Olo repository.
 공식 Olo 저장소입니다.
 
+Use the full phone number, including the country code.
+국가 번호를 포함한 전체 전화번호를 입력하세요.
+
 That isn't a telephone number or an address.
 전화번호나 주소 형식이 아닙니다.
 

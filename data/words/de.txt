@@ -20838,6 +20838,9 @@ Der Rex-Server dieses Hosts kann von hier aus nicht verwaltet werden: Er wird ni
 That is the official Olo repository.
 Das ist das offizielle Olo-Repository.
 
+Use the full phone number, including the country code.
+Geben Sie die vollständige Telefonnummer mit Landesvorwahl ein.
+
 That isn't a telephone number or an address.
 Das ist keine Telefonnummer und keine Adresse.
 

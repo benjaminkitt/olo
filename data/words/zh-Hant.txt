@@ -20704,6 +20704,9 @@ That host’s Rex server can’t be looked after from here: it isn’t reached o
 That is the official Olo repository.
 這是 Olo 的官方儲存庫。
 
+Use the full phone number, including the country code.
+請輸入包含國碼的完整電話號碼。
+
 That isn't a telephone number or an address.
 這不是電話號碼或位址。
 

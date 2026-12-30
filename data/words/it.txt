@@ -20838,6 +20838,9 @@ Il server Rex di quell’host non può essere gestito da qui: non viene raggiunt
 That is the official Olo repository.
 Questo è il repository ufficiale di Olo.
 
+Use the full phone number, including the country code.
+Inserisci il numero di telefono completo di prefisso internazionale.
+
 That isn't a telephone number or an address.
 Inserisci un numero di telefono o un indirizzo valido.
 

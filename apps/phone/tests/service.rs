@@ -133,6 +133,83 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
+#[test]
+fn commands_never_guess_between_people_or_turn_an_email_into_a_number() {
+    use std::os::unix::net::UnixListener;
+    let folder = home();
+    let runtime = folder.path().join("run");
+    let server = UnixListener::bind(runtime.join("olo-phone.sock")).unwrap();
+    server.set_nonblocking(true).unwrap();
+    let threads = json!([
+        {"key":"2025550111","name":"Mira","address":"+12025550111"},
+        {"key":"3035550111","name":"Mira","address":"+13035550111"},
+        {"key":"2045550132","name":"Jun","address":"+44 20 4555 0132"},
+        {"key":"address:2045550132","name":"Pat","address":"2045550132"},
+        {"key":"alex@example.invalid","name":"Alex","address":"alex@example.invalid"}
+    ]);
+    let command = |args: &[&str]| {
+        let mut child = Ended(
+            Command::new(env!("CARGO_BIN_EXE_olo-phone"))
+                .env_clear()
+                .env("HOME", folder.path())
+                .env("XDG_RUNTIME_DIR", &runtime)
+                .env("OLO_PHONE_DIR", &runtime)
+                .env("DBUS_SYSTEM_BUS_ADDRESS", "disabled:")
+                .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let mut target = None;
+        wait_for("the command or its private service request", || {
+            match server.accept() {
+                Ok((mut accepted, _)) => {
+                    accepted.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                    let mut line = String::new();
+                    BufReader::new(&accepted).read_line(&mut line).unwrap();
+                    let request: Value = serde_json::from_str(&line).unwrap();
+                    let reply = match request["do"].as_str().unwrap() {
+                        "conversations" => json!({"ok":true,"conversations":threads}),
+                        "send" | "mark-read" => {
+                            target = Some(request["to"].as_str().or_else(|| request["key"].as_str()).unwrap().to_owned());
+                            json!({"ok":true})
+                        }
+                        other => panic!("unexpected request {other}"),
+                    };
+                    writeln!(accepted, "{reply}").unwrap();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => panic!("private service: {e}"),
+            }
+            child.0.try_wait().unwrap().is_some()
+        });
+        (child.0.wait().unwrap().success(), target)
+    };
+    for address in ["alias2025550111@example.invalid", "50111", "+442025550111"] {
+        assert_eq!(command(&["--send", address, "Hello"]), (true, Some(address.to_owned())));
+    }
+    for args in [&["--send", "Mira", "Hello"][..], &["--reply", "Mira", "Hello"], &["--mark-read", "Mira"], &["--read", "Mira"], &["--read", "50111"], &["--read", "alias2025550111@example.invalid"]] {
+        assert_eq!(command(args), (false, None), "{args:?}");
+    }
+    assert_eq!(command(&["--send", "Alex", "Hello"]), (true, Some("alex@example.invalid".into())));
+    // Older services take a key before an address. A local number
+    // resolved from a name or another key could select Jun there.
+    for verb in ["--send", "--reply"] {
+        for who in ["2045550132", "address:2045550132", "Pat"] {
+            assert_eq!(command(&[verb, who, "A"]), (false, None), "{verb} {who}");
+        }
+        assert_eq!(command(&[verb, "Jun", "A"]), (true, Some("+442045550132".into())));
+    }
+    for key in ["2045550132", "address:2045550132"] {
+        assert_eq!(command(&["--mark-read", key]), (true, Some(key.to_owned())));
+    }
+    assert_eq!(command(&["--mark-read", "3035550111"]), (true, Some("3035550111".into())));
+    assert_eq!(command(&["--read", "+1 (303) 555-0111", "--json"]), (true, None));
+}
+
 /// Codes sent by mail (Ben, 2026-11-17): a page's code field comes up,
 /// and the mail account set up (a stand-in IMAP server here) is looked
 /// in: what came in the last minutes, then each message as it comes, the

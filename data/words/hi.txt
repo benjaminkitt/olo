@@ -20838,6 +20838,9 @@ That host’s Rex server can’t be looked after from here: it isn’t reached o
 That is the official Olo repository.
 यह Olo की आधिकारिक रिपॉज़िटरी है।
 
+Use the full phone number, including the country code.
+देश के कोड समेत पूरा फ़ोन नंबर डालें।
+
 That isn't a telephone number or an address.
 यह फ़ोन नंबर या पता नहीं है।
 

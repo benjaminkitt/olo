@@ -20838,6 +20838,9 @@ El servidor Rex de ese host no se puede gestionar desde aquí: no se accede a é
 That is the official Olo repository.
 Ese es el repositorio oficial de Olo.
 
+Use the full phone number, including the country code.
+Escribe el número de teléfono completo, incluido el código de país.
+
 That isn't a telephone number or an address.
 Eso no es un número de teléfono ni una dirección.
 
