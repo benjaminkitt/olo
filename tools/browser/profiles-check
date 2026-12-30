@@ -261,7 +261,10 @@ def check(desk, server, data, phase, scratch):
         command("--profile=../Aster", success=False)
         command("profiles", "open", "0" * 32, success=False)
         saved = (root / "Profiles.json").read_bytes(), digest(root / "Profiles")
-        desk.launch(base + "/read/Older", *([] if old != env else ["--profile=original"]), env=old)
+        # Named profiles already existed in some older releases. Their
+        # default is now Aster. Pre-profile versions ignore options that
+        # start with a dash, so keep the ID in the same argument.
+        desk.launch("--profile=original", base + "/read/Older", env=old)
         live = report("read", "Older", "Original")
         until(lambda: marked(live, "Original"))
         quit_browser(desk)

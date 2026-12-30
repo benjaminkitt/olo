@@ -320,8 +320,10 @@ blank window for the profile. Downloads there lists nothing, and the
 badge shows no count.
 To check an upgrade and a return to an
 older Browser, set `OLO_BROWSER_OLD_ENGINE` and `OLO_BROWSER_OLD_KEY`
-to the staged set and development key from before profiles. The test
-uses a temporary data directory for both versions.
+to the earlier staged set and its verification key. The test uses
+a temporary data directory for both versions. It opens the original
+profile again after choosing a new default. Releases with a single
+profile ignore the `--profile=original` option.
 
 ```sh
 /usr/bin/python3 -I tools/browser/about-check "$TMPDIR/about"
