@@ -40,8 +40,8 @@ fn server_confirmations_explain_the_consequences_in_german() {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     };
     for (fixture, action, warning) in [
-        ("confirm-stop", Action::Stop(Service::Shared), "Alle Sitzungen auf dem gemeinsamen Server und alle darin laufenden Programme enden."),
-        ("login", Action::Stop(Service::Login), "Bis zum Neustart des Anmeldeservers kann sich niemand anmelden."),
+        ("confirm-stop", Action::Stop(Service::Shared), "enden alle Sitzungen auf dem gemeinsamen Server und alle darin laufenden Programme"),
+        ("login", Action::Stop(Service::Login), "kann sich niemand darüber anmelden. Offene Sitzungen laufen weiter."),
         ("login", Action::Remove("alice".into()), "alice kann sich nicht mehr über den Anmeldeserver anmelden."),
         ("confirm-writeback", Action::Tune(vec![Tune::Writeback]), "Bei einem Stromausfall können die Schreibvorgänge der letzten Minute verloren gehen."),
         ("confirm-channel", Action::ChangeChannel(Channel::Stable), "Sie wechseln zu einer älteren Version."),

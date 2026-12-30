@@ -49862,6 +49862,15 @@ Campos «{}»
 Layer “{}”
 Capa «{}»
 
+Command:
+Comando:
+
+Host default
+Carpeta predeterminada del host
+
+Run this command?
+¿Ejecutar este comando?
+
 Live process monitoring
 Seguimiento de procesos en directo
 
@@ -49936,6 +49945,18 @@ Seleccionar página
 
 Show notices
 Mostrar avisos
+
+Activity (otalk)
+Actividad (otalk)
+
+Run Command
+Ejecutar comando
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+¿Mostrar la actividad en tiempo real en esta ventana? Actividad puede consultar los procesos, archivos abiertos y variables de entorno que tu cuenta puede leer.
+
+Start Monitoring
+Iniciar seguimiento
 
 Start Monitoring…
 Iniciar seguimiento…

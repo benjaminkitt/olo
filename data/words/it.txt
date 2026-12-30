@@ -49862,6 +49862,15 @@ Campi “{}”
 Layer “{}”
 Livello “{}”
 
+Command:
+Comando:
+
+Host default
+Cartella predefinita dell’host
+
+Run this command?
+Eseguire questo comando?
+
 Live process monitoring
 Monitoraggio dei processi in tempo reale
 
@@ -49936,6 +49945,18 @@ Seleziona pagina
 
 Show notices
 Mostra avvisi
+
+Activity (otalk)
+Attività (otalk)
+
+Run Command
+Esegui comando
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+Mostrare l’attività in tempo reale in questa finestra? Attività può esaminare i processi, i file aperti e le variabili d’ambiente che il tuo account può leggere.
+
+Start Monitoring
+Avvia monitoraggio
 
 Start Monitoring…
 Avvia monitoraggio…

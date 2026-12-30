@@ -50680,6 +50680,15 @@ Fields “{}”
 Layer “{}”
 Слой «{}»
 
+Command:
+Команда:
+
+Host default
+Папка по умолчанию на узле
+
+Run this command?
+Выполнить эту команду?
+
 Live process monitoring
 Наблюдение за процессами в реальном времени
 
@@ -50754,6 +50763,18 @@ Select Page
 
 Show notices
 Показывать уведомления
+
+Activity (otalk)
+Активность (otalk)
+
+Run Command
+Выполнить команду
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+Показывать активность в этом окне в реальном времени? Приложение «Активность» может просматривать процессы, открытые файлы и переменные окружения, доступные для чтения вашей учётной записи.
+
+Start Monitoring
+Начать наблюдение
 
 Start Monitoring…
 Начать наблюдение…

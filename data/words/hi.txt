@@ -49862,6 +49862,15 @@ Fields “{}”
 Layer “{}”
 परत “{}”
 
+Command:
+कमांड:
+
+Host default
+होस्ट का डिफ़ॉल्ट फ़ोल्डर
+
+Run this command?
+यह कमांड चलाएँ?
+
 Live process monitoring
 प्रक्रियाओं की लाइव निगरानी
 
@@ -49936,6 +49945,18 @@ Select Page
 
 Show notices
 सूचनाएँ दिखाएँ
+
+Activity (otalk)
+गतिविधि (otalk)
+
+Run Command
+कमांड चलाएँ
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+इस विंडो में लाइव गतिविधि दिखाएँ? गतिविधि उन प्रक्रियाओं, खुली फ़ाइलों और एनवायरमेंट वैरिएबल की जाँच कर सकती है जिन्हें आपका खाता पढ़ सकता है।
+
+Start Monitoring
+निगरानी शुरू करें
 
 Start Monitoring…
 निगरानी शुरू करें…

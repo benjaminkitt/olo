@@ -49862,6 +49862,15 @@ Velden ‘{}’
 Layer “{}”
 Laag ‘{}’
 
+Command:
+Opdracht:
+
+Host default
+Standaardmap van de host
+
+Run this command?
+Deze opdracht uitvoeren?
+
 Live process monitoring
 Processen live volgen
 
@@ -49936,6 +49945,18 @@ Pagina selecteren
 
 Show notices
 Meldingen tonen
+
+Activity (otalk)
+Activiteit (otalk)
+
+Run Command
+Opdracht uitvoeren
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+Liveactiviteit in dit venster tonen? Activiteit kan processen, geopende bestanden en omgevingsvariabelen bekijken die je account mag lezen.
+
+Start Monitoring
+Bewaking starten
 
 Start Monitoring…
 Bewaking starten…

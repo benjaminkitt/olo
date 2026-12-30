@@ -49453,6 +49453,15 @@ Fields “{}”
 Layer “{}”
 레이어 “{}”
 
+Command:
+명령:
+
+Host default
+호스트 기본 폴더
+
+Run this command?
+이 명령을 실행할까요?
+
 Live process monitoring
 실시간 프로세스 모니터링
 
@@ -49527,6 +49536,18 @@ Select Page
 
 Show notices
 알림 표시
+
+Activity (otalk)
+활동 (otalk)
+
+Run Command
+명령 실행
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+이 창에 실시간 활동을 표시할까요? 활동 앱은 이 계정으로 읽을 수 있는 프로세스, 열린 파일 및 환경 변수를 확인할 수 있습니다.
+
+Start Monitoring
+모니터링 시작
 
 Start Monitoring…
 모니터링 시작…

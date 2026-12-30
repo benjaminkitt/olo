@@ -49453,6 +49453,15 @@ Fields “{}”
 Layer “{}”
 图层“{}”
 
+Command:
+命令：
+
+Host default
+主机默认文件夹
+
+Run this command?
+要运行此命令吗？
+
 Live process monitoring
 实时监控进程
 
@@ -49527,6 +49536,18 @@ Select Page
 
 Show notices
 显示通知
+
+Activity (otalk)
+活动 (otalk)
+
+Run Command
+运行命令
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+要在此窗口中显示实时活动吗？“活动”可以查看你的账户有权读取的进程、打开的文件和环境变量。
+
+Start Monitoring
+开始监控
 
 Start Monitoring…
 开始监控…

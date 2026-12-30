@@ -49453,6 +49453,15 @@ Fields “{}”
 Layer “{}”
 レイヤー「{}」
 
+Command:
+コマンド：
+
+Host default
+ホストの既定のフォルダー
+
+Run this command?
+このコマンドを実行しますか？
+
 Live process monitoring
 プロセスのリアルタイム監視
 
@@ -49527,6 +49536,18 @@ Select Page
 
 Show notices
 通知を表示
+
+Activity (otalk)
+アクティビティ (otalk)
+
+Run Command
+コマンドを実行
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+このウィンドウに現在のアクティビティを表示しますか？アクティビティは、このアカウントで読み取れるプロセス、開いているファイル、環境変数を確認できます。
+
+Start Monitoring
+監視を開始
 
 Start Monitoring…
 監視を開始…

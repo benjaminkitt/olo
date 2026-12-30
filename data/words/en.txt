@@ -16482,6 +16482,9 @@ Deny Access
 Duplicate Page
 Fields “{}”
 Layer “{}”
+Command:
+Host default
+Run this command?
 Live process monitoring
 Loading permissions…
 Lock Layer
@@ -16507,6 +16510,10 @@ Screenshot previews
 Select Layer
 Select Page
 Show notices
+Activity (otalk)
+Run Command
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+Start Monitoring
 Start Monitoring…
 Take a screenshot?
 The app says “{}”

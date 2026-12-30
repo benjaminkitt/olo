@@ -49862,6 +49862,15 @@ Felder „{}“
 Layer “{}”
 Ebene „{}“
 
+Command:
+Befehl:
+
+Host default
+Standardordner des Hosts
+
+Run this command?
+Diesen Befehl ausführen?
+
 Live process monitoring
 Live-Prozessüberwachung
 
@@ -49936,6 +49945,18 @@ Seite auswählen
 
 Show notices
 Mitteilungen anzeigen
+
+Activity (otalk)
+Aktivität (otalk)
+
+Run Command
+Befehl ausführen
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+Live-Aktivität in diesem Fenster anzeigen? Aktivität kann Prozesse, offene Dateien und Umgebungsvariablen einsehen, die Ihr Konto lesen darf.
+
+Start Monitoring
+Überwachung starten
 
 Start Monitoring…
 Überwachung starten…

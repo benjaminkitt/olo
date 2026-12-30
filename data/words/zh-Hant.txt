@@ -49453,6 +49453,15 @@ Fields “{}”
 Layer “{}”
 圖層「{}」
 
+Command:
+命令：
+
+Host default
+主機預設資料夾
+
+Run this command?
+要執行此命令嗎？
+
 Live process monitoring
 即時監控行程
 
@@ -49527,6 +49536,18 @@ Select Page
 
 Show notices
 顯示通知
+
+Activity (otalk)
+活動 (otalk)
+
+Run Command
+執行命令
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+要在此視窗中顯示即時活動嗎？「活動」可檢視你的帳號有權讀取的行程、開啟的檔案和環境變數。
+
+Start Monitoring
+開始監控
 
 Start Monitoring…
 開始監控…

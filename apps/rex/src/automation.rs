@@ -459,8 +459,16 @@ async fn approve(parent: olo_kit::WindowId, command: &str, host: &Host, folder: 
     if command.trim().is_empty() || command.contains('\0') {
         return Err("Supply a command line.".into());
     }
-    let directory = folder.unwrap_or("Host default");
-    let message = format!("Run this command on {:?} ({:?})?\nFolder: {directory:?}\nCommand: {command:?}", host.name, host.id);
+    let directory = folder.unwrap_or_else(|| olo_kit::tr!("Host default"));
+    let message = format!(
+        "{}\n{} {:?} ({:?})\n{} {directory:?}\n{} {command:?}",
+        olo_kit::tr!("Run this command?"),
+        olo_kit::tr!("Host:"),
+        host.name,
+        host.id,
+        olo_kit::tr!("Folder:"),
+        olo_kit::tr!("Command:"),
+    );
     let (send, receive) = tokio::sync::oneshot::channel();
     let choice = std::sync::Mutex::new(Some(send));
     let alert = widgets::alert::open_protected_alert_over(parent, "Run Command", "warning", &message, &["Run", "Cancel"], move |button| {

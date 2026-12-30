@@ -49862,6 +49862,15 @@ Champs « {} »
 Layer “{}”
 Calque « {} »
 
+Command:
+Commande :
+
+Host default
+Dossier par défaut de l’hôte
+
+Run this command?
+Exécuter cette commande ?
+
 Live process monitoring
 Suivi des processus en direct
 
@@ -49936,6 +49945,18 @@ Sélectionner la page
 
 Show notices
 Afficher les avis
+
+Activity (otalk)
+Activité (otalk)
+
+Run Command
+Exécuter une commande
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+Afficher l’activité en temps réel dans cette fenêtre ? Activité peut consulter les processus, les fichiers ouverts et les variables d’environnement accessibles en lecture à votre compte.
+
+Start Monitoring
+Démarrer le suivi
 
 Start Monitoring…
 Démarrer le suivi…
