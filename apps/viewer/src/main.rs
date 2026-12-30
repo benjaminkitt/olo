@@ -24,7 +24,7 @@ use std::{
     collections::{BTreeSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Mutex, OnceLock, Weak, mpsc,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
@@ -3579,15 +3579,27 @@ fn ask_for_step(by: isize) {
     tell_panel(format!("step {by}"));
 }
 
+enum PanelWrite {
+    Line(String),
+    Flushed(mpsc::Sender<()>),
+}
+
+static PANEL_WRITER: OnceLock<mpsc::Sender<PanelWrite>> = OnceLock::new();
+
 /// One writer keeps the panel's steps in order even when its pipe fills.
 fn tell_panel(line: String) {
     use std::io::Write as _;
-    use std::sync::{OnceLock, mpsc};
-    static WRITER: OnceLock<mpsc::Sender<String>> = OnceLock::new();
-    let send = WRITER.get_or_init(|| {
+    let send = PANEL_WRITER.get_or_init(|| {
         let (send, lines) = mpsc::channel();
         if let Err(error) = std::thread::Builder::new().name("viewer-panel".to_owned()).spawn(move || {
             for line in lines {
+                let line = match line {
+                    PanelWrite::Line(line) => line,
+                    PanelWrite::Flushed(done) => {
+                        let _ = done.send(());
+                        continue;
+                    }
+                };
                 let mut out = std::io::stdout().lock();
                 if let Err(error) = writeln!(out, "{line}").and_then(|_| out.flush()) {
                     tracing::warn!("Viewer lost its file panel: {error}");
@@ -3599,7 +3611,15 @@ fn tell_panel(line: String) {
         }
         send
     });
-    let _ = send.send(line);
+    let _ = send.send(PanelWrite::Line(line));
+}
+
+/// Only after the window closes. Give the reader the last step, but
+/// let Viewer quit even if the panel has stopped reading its pipe.
+fn finish_panel(within: std::time::Duration) -> bool {
+    let Some(writer) = PANEL_WRITER.get() else { return true };
+    let (done, received) = mpsc::channel();
+    writer.send(PanelWrite::Flushed(done)).is_ok() && received.recv_timeout(within).is_ok()
 }
 
 fn main() {
@@ -3688,6 +3708,9 @@ fn main() {
         }
         olo_kit::message_handler(app, move |message, _| hub.message(message));
     });
+    if follow && !finish_panel(std::time::Duration::from_secs(1)) {
+        tracing::warn!("Viewer could not finish sending its last selection to the file panel");
+    }
 }
 
 #[cfg(test)]
@@ -5900,8 +5923,16 @@ mod key_tests {
         // (In a program of its own, whose output is read: what a look that
         // follows a panel tells the panel goes to its standard output.)
         if let Some(stdout) = olo_kit::lint::own_program(&format!("key_tests::{TEST}")) {
-            let told: Vec<&str> = stdout.lines().filter(|l| l.starts_with("step ")).collect();
-            assert_eq!(told, ["step 1", "step 1"], "what the looks told their panels: ↓, not ← or ↓ typed in Find, and Go ▸ Next File where the look only shows");
+            let told: Vec<_> = stdout
+                .lines()
+                .filter_map(|line| {
+                    if let Some((_, path)) = line.split_once("showing ") {
+                        return Path::new(path).file_name()?.to_str();
+                    }
+                    line.starts_with("step ").then_some(line)
+                })
+                .collect();
+            assert_eq!(told, ["a.txt", "step 1", "c.txt", "step 1"], "Each look should ask for the next file once. Find should keep its arrow keys.");
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
@@ -5963,6 +5994,7 @@ mod key_tests {
         stepped.expect("the panel held the Viewer window");
         assert_eq!(press(&look, "home").0, "c.txt", "Go ▸ Next File in a look that only shows");
         look.close();
+        assert!(finish_panel(HANG_GUARD), "the file panel never received the last step");
     }
 
     #[test]
