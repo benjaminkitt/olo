@@ -26,8 +26,8 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// Deskbar already has a verified link update. Rate, signal strength
-    /// and portal changes alone have no bearing on Ethernet routes.
+    /// Deskbar already has a verified link update. The device signals
+    /// below cover sign-in changes on every adapter.
     pub fn links(&self, before: &Links, now: &Links) {
         let relevant = match (&before.wired, &now.wired) {
             (None, None) => false,
@@ -50,7 +50,7 @@ pub fn watch(changed: impl Fn() + Send + 'static) -> Result<Watch> {
 }
 
 fn here() -> bool {
-    !cfg!(test) && std::env::var_os("OLO_TEST_DESKTOP").is_none() && std::env::var_os("OLO_NM_BUS").is_none() && crate::env::at_the_computer()
+    !cfg!(test) && !super::health::private_session() && std::env::var_os("OLO_NM_BUS").is_none() && crate::env::at_the_computer()
 }
 
 /// Start once for the lifetime of the real desktop's Deskbar. NetworkManager
@@ -115,7 +115,7 @@ fn signal(msg: &Message) -> Event {
             let Ok((iface, values, invalid)) = msg.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>() else { return Event::Ignore };
             let wanted: &[&str] = match iface.as_str() {
                 NM => &["Devices", "ActiveConnections", "PrimaryConnection", "PrimaryConnectionType", "NetworkingEnabled", "Startup"],
-                DEVICE => &["ActiveConnection", "Ip4Config", "Dhcp4Config", "DeviceType", "Interface", "IpInterface", "Managed", "State", "StateReason"],
+                DEVICE => &["ActiveConnection", "Ip4Config", "Dhcp4Config", "Ip4Connectivity", "Ip6Connectivity", "DeviceType", "Interface", "IpInterface", "Managed", "State", "StateReason"],
                 WIRED => &["Carrier"],
                 ACTIVE => &["State", "StateFlags", "Connection", "Type", "Uuid", "Devices", "Ip4Config", "Dhcp4Config", "Default"],
                 IP4 => &["Addresses", "AddressData", "Routes", "RouteData", "Gateway"],

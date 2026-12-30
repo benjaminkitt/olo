@@ -31,7 +31,138 @@ fn finding(id: &str, severity: Severity, title: &str, detail: &str, fix: Option<
     Finding { id: id.into(), severity, title: title.into(), detail: detail.into(), fix: fix.map(|(label, root)| Fix { label: label.into(), root, steps: Vec::new() }) }
 }
 
+// The demo's actions only change FIXED. No NetworkManager, helper or
+// machine-wide settings take part, including when Doctor checks again.
+const CONFLICT: &str = "network-000000000000000000000001";
+const ROUTE: &str = "network-000000000000000000000002";
+const SERVICE: &str = "network-000000000000000000000003";
+const STOP: &str = "applied:network-000000000000000000000003";
+const DNS: &str = "network-000000000000000000000004";
+
+fn network(example: &str) -> Report {
+    use olo_system::network::health::{Action, Adapter, Confidence, Endpoint, Health, Issue, Problem, Started};
+    let fixed = FIXED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut report = Report::default();
+    let mut health = Health { available: true, ..Health::default() };
+    let mut problem = Problem {
+        id: SERVICE.into(),
+        incident: SERVICE.into(),
+        issue: Issue::ManagerUnavailable,
+        confidence: Confidence::Confirmed,
+        current: true,
+        local: None,
+        peer: None,
+        address: None,
+        conflict_mac: None,
+        times_ms: vec![],
+        dhcp: false,
+        action: Some(Action::StartManager),
+    };
+    if matches!(example, "network-manager" | "network-started") {
+        if fixed.contains(SERVICE) || (example == "network-started" && !fixed.contains(STOP)) {
+            let saved = Started { boot: "demo".into(), invocation: "example".into() };
+            let undo = crate::network::Repair::StopManager(saved);
+            let steps = vec![crate::fix::Step::Network(Box::new(undo))];
+            crate::applied::Applied {
+                id: SERVICE.into(),
+                at: 1_797_500_000,
+                title: "NetworkManager is unavailable".into(),
+                label: "Start NetworkManager…".into(),
+                root: true,
+                undo: steps,
+                kept: vec![],
+                network_adapters: None,
+            }
+            .show_in(&mut report);
+        } else {
+            health.available = false;
+            health.problems.push(problem);
+        }
+    } else {
+        let repaired = fixed.contains(CONFLICT);
+        let local = Endpoint {
+            adapter: Adapter::Ethernet,
+            interface: "lan-demo".into(),
+            ifindex: 5,
+            path: "/example/Devices/5".into(),
+            current_mac: Some("02:00:00:00:00:05".into()),
+            permanent_mac: Some("02:00:00:00:00:05".into()),
+            addresses: vec!["198.18.0.8/23".into()],
+            gateway: None,
+            metric: None,
+            arp_ignore: Some(u8::from(repaired)),
+            arp_announce: Some(2 * u8::from(repaired)),
+        };
+        problem.local = Some(local.clone());
+        problem.address = Some([198, 18, 0, 8].into());
+        problem.times_ms = vec![1_797_500_000_015];
+        problem.dhcp = true;
+        if !fixed.contains(ROUTE) {
+            if example == "network-renew" || repaired {
+                problem.id = ROUTE.into();
+                problem.issue = Issue::MissingRoute;
+                problem.action = Some(Action::Renew);
+            } else {
+                problem.id = CONFLICT.into();
+                problem.issue = Issue::SelfConflict;
+                problem.action = Some(Action::LimitArp);
+                problem.conflict_mac = Some("02:00:00:00:01:09".into());
+                problem.peer = Some(Endpoint {
+                    adapter: Adapter::Wifi,
+                    interface: "wifi-demo".into(),
+                    ifindex: 9,
+                    path: "/example/Devices/9".into(),
+                    current_mac: problem.conflict_mac.clone(),
+                    permanent_mac: Some("02:00:00:00:00:09".into()),
+                    addresses: vec!["198.18.1.10/23".into()],
+                    gateway: Some("198.18.0.1".into()),
+                    metric: Some(600),
+                    arp_ignore: Some(0),
+                    arp_announce: Some(0),
+                });
+            }
+            problem.incident = problem.id.clone();
+            health.problems.push(problem);
+        }
+        if example == "network" {
+            let dns = Endpoint {
+                interface: "usb-demo".into(),
+                path: "/example/Devices/12".into(),
+                ifindex: 12,
+                current_mac: None,
+                permanent_mac: None,
+                addresses: vec!["192.0.2.10/24".into()],
+                gateway: Some("192.0.2.1".into()),
+                metric: Some(700),
+                arp_ignore: None,
+                arp_announce: None,
+                ..local
+            };
+            health.problems.push(Problem {
+                id: DNS.into(),
+                incident: DNS.into(),
+                issue: Issue::Dns,
+                confidence: Confidence::Likely,
+                current: true,
+                local: Some(dns),
+                peer: None,
+                address: None,
+                conflict_mac: None,
+                times_ms: vec![1_797_500_001_230],
+                dhcp: true,
+                action: None,
+            });
+        }
+    }
+    crate::network::append(&mut report, health);
+    report.set_aside(&crate::ignored::all());
+    report
+}
+
 pub fn report() -> Report {
+    if let Ok(example @ ("network" | "network-renew" | "network-manager" | "network-started")) = std::env::var("OLO_DOCTOR_DEMO").as_deref() {
+        return network(example);
+    }
     if let Some(offer) = std::env::var("OLO_DOCTOR_DEMO").unwrap_or_default().strip_prefix("sound-") {
         let mut r = Report::default();
         let arch = offer.starts_with("arch-");
@@ -205,6 +336,10 @@ pub fn fix(id: &str, said: &mut dyn FnMut(String)) -> Vec<Result<(), String>> {
     let mut fixed = FIXED.lock().unwrap_or_else(PoisonError::into_inner);
     match id {
         "undo:worktrunk-place" => _ = fixed.insert(UNDONE_WORKTRUNK.into()),
+        STOP => {
+            fixed.remove(SERVICE);
+            fixed.insert(STOP.into());
+        }
         WORKTRUNK => _ = fixed.remove(UNDONE_WORKTRUNK),
         _ => _ = fixed.insert(id.into()),
     }

@@ -7,6 +7,9 @@ use zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::{Result, bus};
 
+pub mod health;
+pub mod history;
+pub mod observed;
 pub mod repair;
 pub mod repair_worker;
 
@@ -128,10 +131,12 @@ pub fn metered() -> Result<bool> {
 /// wired link that's up, and which kind carries the default route.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Links {
+    /// One worker snapshot for the connection, its route and its diagnosis.
+    pub health: std::sync::Arc<health::Health>,
     pub wifi: Option<Wifi>,
     /// The Wi-Fi adapter: its addresses, gateway, DNS and rate.
     pub wifi_device: Option<Device>,
-    /// The first wired link that's connected.
+    /// The primary wired link if any, otherwise the first connected one.
     pub wired: Option<Device>,
     /// What carries the default route (NetworkManager's primary
     /// connection): None for neither (a VPN, nothing).
@@ -173,37 +178,6 @@ pub struct Portal {
     pub named: bool,
 }
 
-/// The network behind a captive portal among `devices`, if any. The
-/// computer's connectivity (`Connectivity`, one call: what's asked on
-/// every change of the links) is its default route's link's, so a portal
-/// that holds the traffic back shows there first; then the link is the
-/// one whose own check says so (`Ip4Connectivity` or `Ip6Connectivity`),
-/// else (NetworkManager before 1.16 doesn't say) the one carrying the
-/// default route.
-fn portal_of(c: &zbus::blocking::Connection, devices: &[&Device]) -> Option<Portal> {
-    let whole: u32 = bus::property(c, DEST, NM_PATH, NM, "Connectivity").ok()?;
-    if whole != CONNECTIVITY_PORTAL {
-        return None;
-    }
-    let behind = |d: &&&Device| ["Ip4Connectivity", "Ip6Connectivity"].iter().any(|p| bus::property::<u32>(c, DEST, &d.path, DEVICE, p).ok() == Some(CONNECTIVITY_PORTAL));
-    let connected: Vec<&&Device> = devices.iter().filter(|d| d.connected()).collect();
-    let device = connected.iter().copied().find(behind).copied().or_else(|| {
-        let primary: OwnedObjectPath = bus::property(c, DEST, NM_PATH, NM, "PrimaryConnection").ok()?;
-        let links: Vec<OwnedObjectPath> = bus::property(c, DEST, primary.as_str(), ACTIVE, "Devices").ok()?;
-        let first = links.first()?;
-        connected.iter().find(|d| d.path == first.as_str()).copied().copied()
-    })?;
-    // The page its DHCP names, if it does (an http or https address).
-    let dhcp: OwnedObjectPath = bus::property(c, DEST, &device.path, DEVICE, "Dhcp4Config").unwrap_or_else(|_| OwnedObjectPath::try_from("/").expect("a path"));
-    let named = (dhcp.as_str() != "/")
-        .then(|| bus::property::<HashMap<String, OwnedValue>>(c, DEST, dhcp.as_str(), DHCP4, "Options").ok())
-        .flatten()
-        .and_then(|o| o.get("captive_portal").and_then(|v| String::try_from(v.clone()).ok()))
-        .filter(|u| u.starts_with("https://") || u.starts_with("http://"));
-    let check = || Some(str_prop(NM_PATH, NM, "ConnectivityCheckUri")).filter(|u| !u.is_empty()).unwrap_or_else(|| FEDORA_CHECK.to_owned());
-    Some(Portal { network: device.connection.clone().unwrap_or_else(|| device.interface.clone()), device: device.path.clone(), named: named.is_some(), url: named.unwrap_or_else(check) })
-}
-
 /// NetworkManager's connectivity check made again now: whether the
 /// computer is still behind a captive portal.
 pub fn check_portal() -> Result<bool> {
@@ -243,68 +217,12 @@ pub fn open_portal(portal: &Portal) {
 const PORTAL_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 const PORTAL_CHECKS: u32 = 60;
 
-/// [`Links`] now, and the objects whose changes change them besides
-/// NetworkManager's own: each link connected and its addresses, the
-/// access point joined.
-fn links_and_paths() -> Result<(Links, Vec<String>)> {
-    let c = conn()?;
-    let mut links = Links::default();
-    let mut paths = vec![NM_PATH.to_owned()];
-    for p in devices_paths()? {
-        let Ok(d) = device(&p) else { continue };
-        let first_wifi = d.kind == Kind::Wifi && links.wifi_device.is_none();
-        if d.kind == Kind::Wifi && !first_wifi {
-            // Another Wi-Fi adapter: only the network it joined, heard
-            // again as its access point changes (not as its strength does).
-            if d.connected() {
-                paths.push(d.path.clone());
-                if let Ok(ap) = bus::property::<OwnedObjectPath>(c, DEST, p.as_str(), WIRELESS, "ActiveAccessPoint")
-                    && ap.as_str() != "/"
-                    && let Ok(ssid) = bus::property::<Vec<u8>>(c, DEST, ap.as_str(), AP, "Ssid")
-                {
-                    links.joined.push((d.interface.clone(), String::from_utf8_lossy(&ssid).into_owned()));
-                }
-            }
-            continue;
-        }
-        if !first_wifi && !(d.kind == Kind::Ethernet && links.wired.is_none() && d.connected()) {
-            continue;
-        }
-        if d.connected() {
-            paths.push(d.path.clone());
-            let ip4: OwnedObjectPath = bus::property(c, DEST, p.as_str(), DEVICE, "Ip4Config")?;
-            if ip4.as_str() != "/" {
-                paths.push(ip4.as_str().to_owned());
-            }
-        }
-        if !first_wifi {
-            links.wired = Some(d);
-            continue;
-        }
-        let ap: OwnedObjectPath = bus::property(c, DEST, p.as_str(), WIRELESS, "ActiveAccessPoint")?;
-        links.wifi = Some(if ap.as_str() == "/" {
-            Wifi { ssid: None, strength: 0 }
-        } else {
-            paths.push(ap.as_str().to_owned());
-            let ssid: Vec<u8> = bus::property(c, DEST, ap.as_str(), AP, "Ssid")?;
-            let strength: u8 = bus::property(c, DEST, ap.as_str(), AP, "Strength")?;
-            let ssid = String::from_utf8_lossy(&ssid).into_owned();
-            links.joined.insert(0, (d.interface.clone(), ssid.clone()));
-            Wifi { ssid: Some(ssid), strength: strength.min(100) as u32 }
-        });
-        links.wifi_device = Some(d);
-    }
-    links.primary = primary(c);
-    let shown: Vec<&Device> = links.wifi_device.iter().chain(links.wired.iter()).collect();
-    links.portal = portal_of(c, &shown);
-    // (A Wi-Fi network by the name it goes by, as the tray says it.)
-    if let Some(p) = links.portal.as_mut()
-        && links.wifi_device.as_ref().is_some_and(|d| d.path == p.device)
-        && let Some(ssid) = links.wifi.as_ref().and_then(|w| w.ssid.clone())
-    {
-        p.network = ssid;
-    }
-    Ok((links, paths))
+/// The live snapshot and every object that can change it. The first
+/// path is NetworkManager, whose signals the watcher already receives.
+fn links_and_paths(routes: &mut health::RouteWatch) -> Result<(Links, Vec<String>)> {
+    let mut snapshot = observed::read(conn()?)?;
+    snapshot.links.health = std::sync::Arc::new(health::inspect_watched(&mut snapshot, routes));
+    Ok((snapshot.links, snapshot.paths))
 }
 
 /// Wait until NetworkManager is on the bus: at once when it is, else
@@ -354,6 +272,7 @@ pub fn follow_links(changed: impl Fn(Links) + Send + Sync + 'static, mut pause: 
         let Err(e) = watch_links(move |l| to(l)) else { return Ok(()) };
         failed(&e);
         let Some(now) = nm_owner()? else {
+            changed(unavailable_links());
             until_up()?;
             (owner, tries) = (None, 0);
             continue;
@@ -369,6 +288,89 @@ pub fn follow_links(changed: impl Fn(Links) + Send + Sync + 'static, mut pause: 
             (owner, tries) = (None, 0);
         }
     }
+}
+
+fn unavailable_links() -> Links {
+    Links { health: std::sync::Arc::new(health::scan()), ..Links::default() }
+}
+
+// A fresh bus connection receives NameAcquired even if it subscribed
+// only to NetworkManager. It is not a link change.
+fn relevant(m: &zbus::Message) -> bool {
+    let header = m.header();
+    // Byte counts share the device's object path. Check the interface
+    // name at the front of PropertiesChanged before waking the watcher.
+    if header.member().is_some_and(|n| n.as_str() == "PropertiesChanged") && m.body().data().deserialize::<&str>().is_ok_and(|(name, _)| name == "org.freedesktop.NetworkManager.Device.Statistics") {
+        return false;
+    }
+    if header.sender().is_none_or(|n| n.as_str() != "org.freedesktop.DBus") {
+        return true;
+    }
+    header.member().is_some_and(|n| n.as_str() == "NameOwnerChanged") && m.body().deserialize::<(String, String, String)>().is_ok_and(|(name, _, _)| name == DEST)
+}
+
+fn owner_changes() -> Result<zbus::MatchRule<'static>> {
+    Ok(zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).sender("org.freedesktop.DBus")?.interface("org.freedesktop.DBus")?.member("NameOwnerChanged")?.arg(0, DEST)?.build())
+}
+
+/// Network Preferences coalesces these signals on its worker. Unlike a
+/// tray icon, it needs completed Wi-Fi scans and saved-profile edits.
+/// The subscription itself never reads the adapters or starts a scan.
+pub fn follow_settings(changed: impl Fn() + Send + Sync + 'static, mut pause: impl FnMut(std::time::Duration), mut failed: impl FnMut(&zbus::Error)) -> Result<()> {
+    use zbus::{MatchRule, message::Type};
+    let mut tries = 0;
+    let messages = loop {
+        let register = || -> Result<zbus::blocking::MessageIterator> {
+            let c = nm_bus()?;
+            let dbus = zbus::blocking::fdo::DBusProxy::new(&c)?;
+            let events = zbus::blocking::MessageIterator::from(&c);
+            dbus.add_match_rule(owner_changes()?)?;
+            dbus.add_match_rule(MatchRule::builder().msg_type(Type::Signal).sender(DEST)?.path_namespace(NM_PATH)?.build())?;
+            Ok(events)
+        };
+        match register() {
+            Ok(events) => break events,
+            Err(e) if tries < FOLLOW_TRIES => {
+                failed(&e);
+                pause(std::time::Duration::from_secs(1 << tries));
+                tries += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    std::thread::Builder::new().name("network-settings-signals".into()).spawn(move || {
+        changed();
+        for m in messages.map_while(|m| m.ok()).filter(|m| m.message_type() == Type::Signal) {
+            let h = m.header();
+            let wake = match h.member().map(|v| v.as_str()) {
+                Some("NameOwnerChanged" | "CheckPermissions" | "StateChanged" | "DeviceAdded" | "DeviceRemoved" | "NewConnection" | "ConnectionRemoved" | "Updated" | "Removed") => true,
+                Some("PropertiesChanged") => {
+                    let Ok((iface, props, invalidated)) = m.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>() else { continue };
+                    // Access point lists are delivered together at LastScan.
+                    // Ignore background traffic counters and unknown interfaces.
+                    matches!(
+                        iface.as_str(),
+                        NM | WIRELESS
+                            | WIRED
+                            | DEVICE
+                            | ACTIVE
+                            | IP4
+                            | DHCP4
+                            | SETTINGS
+                            | CONNECTION
+                            | "org.freedesktop.NetworkManager.IP6Config"
+                            | "org.freedesktop.NetworkManager.DHCP6Config"
+                            | "org.freedesktop.NetworkManager.DnsManager"
+                    ) && props.keys().chain(invalidated.iter()).any(|key| key != "AccessPoints")
+                }
+                _ => false,
+            };
+            if wake {
+                changed();
+            }
+        }
+    })?;
+    Ok(())
 }
 
 /// A connection to NetworkManager's bus.
@@ -417,7 +419,7 @@ fn until_restarted(was: &str) -> Result<()> {
 
 /// [`Links`] now.
 pub fn links() -> Result<Links> {
-    links_and_paths().map(|(l, _)| l)
+    links_and_paths(&mut health::RouteWatch::default()).map(|(l, _)| l)
 }
 
 /// A link's rate in words: "1 Gb/s", "866 Mb/s".
@@ -454,6 +456,32 @@ pub fn watch_wifi(changed: impl Fn(Option<Wifi>) + Send + 'static) -> Result<()>
     watch_links(move |l| changed(l.wifi))
 }
 
+/// When to read a snapshot again if NetworkManager has just claimed
+/// its name or missed a request. Count consecutive failures from one.
+/// With no owner, a refusal or an unsupported method, wait for a new
+/// signal. Never repeat an operation that changes the connection.
+pub fn retry_after(error: &zbus::Error, failures: usize) -> Option<std::time::Duration> {
+    let millis = match failures {
+        1 => 250,
+        2 => 1_000,
+        3 => 4_000,
+        _ => return None,
+    };
+    let transient = match error {
+        zbus::Error::InputOutput(e) => matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock),
+        zbus::Error::MethodError(name, ..) => matches!(
+            name.as_str(),
+            "org.freedesktop.DBus.Error.NoReply"
+                | "org.freedesktop.DBus.Error.Timeout"
+                | "org.freedesktop.DBus.Error.TimedOut"
+                | "org.freedesktop.DBus.Error.UnknownObject"
+                | "org.freedesktop.DBus.Error.UnknownInterface"
+        ),
+        _ => false,
+    };
+    transient.then_some(std::time::Duration::from_millis(millis))
+}
+
 /// Calls `changed` with the links ([`Links`]) now and whenever they
 /// change, on threads of its own, following
 /// NetworkManager's signals (nothing polled), on a bus connection of its
@@ -475,58 +503,127 @@ pub fn watch_links(changed: impl Fn(Links) + Send + 'static) -> Result<()> {
     };
     let states = MatchRule::builder().msg_type(Type::Signal).sender(DEST)?.interface(DEVICE)?.member("StateChanged")?.build();
     let own = MatchRule::builder().msg_type(Type::Signal).sender(DEST)?.path(NM_PATH)?.build();
-    // (Before reading, so a change between is heard.)
-    let messages = zbus::blocking::MessageIterator::from(&conn);
     dbus.add_match_rule(states)?;
     dbus.add_match_rule(own)?;
-    let (first, paths) = links_and_paths()?;
-    let (tx, rx) = std::sync::mpsc::channel::<zbus::Message>();
+    let mut routes = health::RouteWatch::default();
+    let (first, paths) = links_and_paths(&mut routes)?;
+    // The service can disappear without removing any of its old objects.
+    dbus.add_match_rule(owner_changes()?)?;
+    // Activate the stream immediately before draining it. The second
+    // snapshot below picks up changes during registration.
+    let messages = zbus::blocking::MessageIterator::from(&conn);
+    // Replies to AddMatch and RemoveMatch arrive on this connection too.
+    // Never wait for the network worker to make room for another signal.
+    const BATCH: usize = 128;
+    let pending = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let incoming = pending.clone();
+    let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
     std::thread::Builder::new().name("network-signals".into()).spawn(move || {
         for m in messages.flatten() {
-            if m.message_type() == Type::Signal && m.header().sender().is_some_and(|s| s.as_str() != "org.freedesktop.DBus") && tx.send(m).is_err() {
-                return;
+            if m.message_type() != Type::Signal || !relevant(&m) {
+                continue;
+            }
+            let mut batch = incoming.lock().unwrap();
+            if batch.len() < BATCH {
+                batch.push(m);
+                if batch.len() == 1 && matches!(tx.try_send(()), Err(std::sync::mpsc::TrySendError::Disconnected(_))) {
+                    return;
+                }
             }
         }
     })?;
     std::thread::Builder::new().name("network".into()).spawn(move || {
-        // What's asked for besides: the links connected, their addresses
-        // and the access point's properties (nothing while none is),
-        // asked again only when those change.
-        let (mut asked, mut followed): (Vec<MatchRule<'static>>, Vec<String>) = (Vec::new(), Vec::new());
+        // Leave existing subscriptions in place while an adapter joins
+        // or leaves. The snapshot lists the root first, then sorted paths.
+        let mut asked = HashMap::<String, MatchRule<'static>>::new();
         let mut follow = |paths: &[String]| {
-            if paths == followed.as_slice() {
-                return;
-            }
-            for rule in asked.drain(..) {
-                let _ = dbus.remove_match_rule(rule);
-            }
-            for path in paths.iter().skip(1) {
-                if let Ok(rule) = props(path)
+            let paths = paths.get(1..).unwrap_or_default();
+            let mut added = false;
+            for path in paths {
+                if !asked.contains_key(path)
+                    && let Ok(rule) = props(path)
                     && dbus.add_match_rule(rule.clone()).is_ok()
                 {
-                    asked.push(rule);
+                    asked.insert(path.clone(), rule);
+                    added = true;
                 }
             }
-            followed = paths.to_vec();
+            asked.retain(|path, rule| {
+                if paths.binary_search(path).is_ok() {
+                    return true;
+                }
+                let _ = dbus.remove_match_rule(rule.clone());
+                false
+            });
+            added
         };
         follow(&paths);
-        let mut last = first;
-        changed(last.clone());
-        while let Ok(m) = rx.recv() {
-            // Let a burst finish (joining changes a dozen properties).
-            std::thread::sleep(std::time::Duration::from_millis(80));
-            let mut burst = vec![m];
-            burst.extend(rx.try_iter());
-            // The strength or the rate alone (every few seconds) is in
-            // the signal; anything else is read again (two dozen calls).
-            let now = match quick(&last, &burst) {
-                Some(now) => now,
-                None => {
-                    let Ok((now, paths)) = links_and_paths() else { continue };
-                    follow(&paths);
-                    now
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::{Duration, Instant};
+
+        // A failed read may be the last signal for a new primary. Keep
+        // the old links until the service answers or leaves the bus.
+        let mut tries = 0;
+        let mut read = |retry: &mut Option<Instant>| {
+            let snapshot = links_and_paths(&mut routes).and_then(|(now, paths)| {
+                if !follow(&paths) {
+                    return Ok(now);
+                }
+                // An adapter can negotiate its speed or receive a lease
+                // after its properties were read but before AddMatch.
+                // Check once with the new subscriptions active.
+                let (updated, paths) = links_and_paths(&mut routes)?;
+                follow(&paths);
+                Ok(updated)
+            });
+            let now = match snapshot {
+                Ok(now) => Some(now),
+                Err(_) if matches!(nm_owner(), Ok(None)) => {
+                    routes = health::RouteWatch::default();
+                    follow(&[]);
+                    Some(unavailable_links())
+                }
+                Err(e) => {
+                    if let Some(delay) = retry_after(&e, tries + 1) {
+                        *retry = Some(Instant::now() + delay);
+                        tries += 1;
+                        return None;
+                    }
+                    None
                 }
             };
+            tries = 0;
+            *retry = None;
+            now
+        };
+        // Close the race between reading a device and subscribing to
+        // that device. Name and state changes are already queued.
+        let mut retry = None;
+        let mut last = read(&mut retry).unwrap_or(first);
+        changed(last.clone());
+        loop {
+            let signal = match retry {
+                Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                    Ok(()) => true,
+                    Err(RecvTimeoutError::Timeout) => false,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                },
+                None => match rx.recv() {
+                    Ok(()) => true,
+                    Err(_) => break,
+                },
+            };
+            let update = if signal {
+                std::thread::sleep(Duration::from_millis(80));
+                let burst = std::mem::take(&mut *pending.lock().unwrap());
+                // A full batch may have omitted the last change. Read the
+                // current links. A pending retry also takes precedence over
+                // a quick strength or rate update once its deadline arrives.
+                if burst.len() == BATCH || retry.is_some_and(|at| Instant::now() >= at) { None } else { quick(&last, &burst) }
+            } else {
+                None
+            };
+            let Some(now) = update.or_else(|| read(&mut retry)) else { continue };
             if now != last {
                 changed(now.clone());
                 last = now;
@@ -552,10 +649,26 @@ fn quick(last: &Links, burst: &[zbus::Message]) -> Option<Links> {
         }
         for (name, v) in &changed {
             match (iface.as_str(), name.as_str()) {
-                (AP, "Strength") => now.wifi.as_mut().filter(|w| w.ssid.is_some())?.strength = u8::try_from(v).ok()?.min(100) as u32,
+                (WIRELESS, "LastScan" | "AccessPoints") => {}
+                (AP, "Strength") => {
+                    let device = &now.wifi_device.as_ref()?.path;
+                    let value = u8::try_from(v).ok()?.min(100) as u32;
+                    if let Some(index) = now.health.devices.iter().position(|d| &d.device.path == device) {
+                        if now.health.devices[index].ap.as_deref() != Some(h.path()?.as_str()) {
+                            continue;
+                        }
+                        if now.health.devices[index].strength != Some(value) {
+                            std::sync::Arc::make_mut(&mut now.health).devices[index].strength = Some(value);
+                        }
+                    }
+                    now.wifi.as_mut().filter(|w| w.ssid.is_some())?.strength = value;
+                }
                 (WIRELESS, "Bitrate") => {
                     let d = now.wifi_device.as_mut().filter(|d| h.path().is_some_and(|p| p.as_str() == d.path))?;
                     d.speed = Some(u32::try_from(v).ok()? / 1000).filter(|s| *s > 0);
+                    if let Some(index) = now.health.devices.iter().position(|a| a.device.path == d.path && a.device.speed != d.speed) {
+                        std::sync::Arc::make_mut(&mut now.health).devices[index].device.speed = d.speed;
+                    }
                 }
                 _ => return None,
             }
@@ -649,6 +762,8 @@ pub struct Network {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
+    /// One worker snapshot for the connection, its route and its diagnosis.
+    pub health: std::sync::Arc<health::Health>,
     pub wireless_enabled: bool,
     /// The radio's hardware switch allows it.
     pub wireless_hardware: bool,
@@ -664,27 +779,6 @@ pub struct Status {
     pub networks: Vec<Network>,
     /// A network that wants its sign-in page first ([`Portal`]).
     pub portal: Option<Portal>,
-}
-
-fn primary(c: &zbus::blocking::Connection) -> Option<Kind> {
-    match bus::property::<String>(c, DEST, NM_PATH, NM, "PrimaryConnectionType").as_deref() {
-        Ok("802-11-wireless") => Some(Kind::Wifi),
-        Ok("802-3-ethernet") => Some(Kind::Ethernet),
-        _ => None,
-    }
-}
-
-fn primary_path(c: &zbus::blocking::Connection) -> Option<(String, bool)> {
-    let active: OwnedObjectPath = bus::property(c, DEST, NM_PATH, NM, "PrimaryConnection").ok()?;
-    if active.as_str() == "/" {
-        return None;
-    }
-    let attached: Vec<OwnedObjectPath> = bus::property(c, DEST, active.as_str(), ACTIVE, "Devices").ok()?;
-    let [device] = attached.as_slice() else { return None };
-    let ipv6 = bus::property::<bool>(c, DEST, active.as_str(), ACTIVE, "Default6").unwrap_or(false)
-        && bus::property::<OwnedObjectPath>(c, DEST, active.as_str(), ACTIVE, "Ip6Config")
-            .is_ok_and(|ip| ip.as_str() != "/" && str_prop(ip.as_str(), "org.freedesktop.NetworkManager.IP6Config", "Gateway").parse::<std::net::Ipv6Addr>().is_ok_and(|a| !a.is_unspecified()));
-    Some((device.to_string(), ipv6))
 }
 
 fn str_prop(dev: &str, iface: &str, name: &str) -> String {
@@ -753,55 +847,16 @@ fn saved() -> Result<Vec<(String, OwnedObjectPath)>> {
 
 /// Everything the Network panel shows.
 pub fn status() -> Result<Status> {
-    let c = conn()?;
-    let wireless_enabled = bus::property(c, DEST, NM_PATH, NM, "WirelessEnabled")?;
-    let wireless_hardware = bus::property(c, DEST, NM_PATH, NM, "WirelessHardwareEnabled")?;
-    let devices: Vec<Device> = devices_paths()?.iter().filter_map(|p| device(p).ok()).filter(|d| d.kind != Kind::Other).collect();
-    let known: Vec<String> = saved().unwrap_or_default().into_iter().map(|(s, _)| s).collect();
-    let mut networks: Vec<Network> = Vec::new();
-    for dev in devices.iter().filter(|d| d.kind == Kind::Wifi) {
-        let active: OwnedObjectPath = bus::property(c, DEST, &dev.path, WIRELESS, "ActiveAccessPoint")?;
-        let aps: Vec<OwnedObjectPath> = bus::call(c, DEST, &dev.path, WIRELESS, "GetAllAccessPoints", &())?;
-        for ap in aps {
-            let p = ap.as_str();
-            let Ok(ssid) = bus::property::<Vec<u8>>(c, DEST, p, AP, "Ssid") else { continue };
-            if ssid.is_empty() {
-                continue; // hidden
-            }
-            let ssid = String::from_utf8_lossy(&ssid).into_owned();
-            let strength: u8 = bus::property(c, DEST, p, AP, "Strength").unwrap_or(0);
-            let flags: u32 = bus::property(c, DEST, p, AP, "Flags").unwrap_or(0);
-            let wpa: u32 = bus::property(c, DEST, p, AP, "WpaFlags").unwrap_or(0);
-            let rsn: u32 = bus::property(c, DEST, p, AP, "RsnFlags").unwrap_or(0);
-            // NM_802_11_AP_SEC_KEY_MGMT_802_1X.
-            let enterprise = (wpa | rsn) & 0x200 != 0;
-            let is_active = active.as_str() == p;
-            let key_mgmt = key_mgmt(wpa, rsn);
-            let n = Network {
-                known: known.contains(&ssid),
-                ssid,
-                strength,
-                secure: (flags & 1 != 0 || wpa != 0 || rsn != 0) && key_mgmt != "owe",
-                enterprise,
-                key_mgmt,
-                ap: p.to_owned(),
-                active: is_active,
-            };
-            match networks.iter_mut().find(|x| x.ssid == n.ssid) {
-                Some(x) => {
-                    if n.active || (!x.active && n.strength > x.strength) {
-                        *x = Network { known: x.known, ..n };
-                    }
-                }
-                None => networks.push(n),
-            }
-        }
-    }
-    networks.sort_by(|a, b| b.active.cmp(&a.active).then(b.strength.cmp(&a.strength)).then(a.ssid.to_lowercase().cmp(&b.ssid.to_lowercase())));
-    let portal = portal_of(c, &devices.iter().collect::<Vec<_>>());
-    let primary = primary(c);
-    let (primary_device, primary_ipv6) = primary.and_then(|_| primary_path(c)).map_or((None, false), |(path, v6)| (Some(path), v6));
-    Ok(Status { wireless_enabled, wireless_hardware, devices, networks, portal, primary, primary_device, primary_ipv6 })
+    let (mut snapshot, networks) = observed::for_status(conn()?)?;
+    let wireless_enabled = snapshot.wireless_enabled.ok_or_else(|| zbus::Error::Failure("NetworkManager did not report the Wi-Fi setting".into()))?;
+    let wireless_hardware = snapshot.wireless_hardware.ok_or_else(|| zbus::Error::Failure("NetworkManager did not report the Wi-Fi switch".into()))?;
+    let devices = snapshot.devices.iter().filter(|d| d.device.kind != Kind::Other).map(|d| d.device.clone()).collect();
+    let health = std::sync::Arc::new(health::inspect(&mut snapshot));
+    let portal = snapshot.links.portal;
+    let primary = snapshot.links.primary;
+    let primary_device = primary.and_then(|_| health.primary.clone());
+    let primary_ipv6 = primary_device.as_deref().and_then(|path| health.device(path)).is_some_and(|d| d.v6.default == Some(true) && d.v6.gateway.is_some());
+    Ok(Status { wireless_enabled, wireless_hardware, devices, networks, portal, health, primary, primary_device, primary_ipv6 })
 }
 
 /// Have NetworkManager read its configuration files again (after one
@@ -1836,7 +1891,15 @@ mod links_tests {
             dns: Vec::new(),
             speed: Some(866),
         };
-        Links { wifi: Some(Wifi { ssid: Some("Home".into()), strength: 80 }), wifi_device: Some(wlan), wired: None, primary: Some(Kind::Wifi), portal: None, joined: Vec::new() }
+        Links {
+            wifi: Some(Wifi { ssid: Some("Home".into()), strength: 80 }),
+            wifi_device: Some(wlan),
+            wired: None,
+            primary: Some(Kind::Wifi),
+            portal: None,
+            joined: Vec::new(),
+            health: Default::default(),
+        }
     }
 
     /// A strength or a rate is taken from the signal (every few seconds,

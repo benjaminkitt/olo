@@ -145,8 +145,9 @@ pub(super) fn click(window: &olo_kit::WindowHandle<PanelView>, role: &'static st
     for queued in rx.recv_timeout(HANG_GUARD).unwrap() {
         queued.recv_timeout(HANG_GUARD).unwrap();
     }
-    // The display acknowledges a click when queued. Read after the looper takes it.
-    olo_kit::lint::nodes(window)
+    // The display acknowledges queued input before the window draws the
+    // result. Read the controls in the frame that includes the release.
+    olo_kit::lint::drawn(window, |cx| olo_kit::agent::tree(cx).nodes)
 }
 
 #[test]

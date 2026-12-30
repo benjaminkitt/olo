@@ -13720,6 +13720,360 @@ Neither kind of Rex server is in use on {}. Start one of them:
 Network
 Сеть
 
+{} answered the address check
+На проверку адреса получен ответ от {}
+
+Address conflict
+Конфликт адресов
+
+Affected address: {}
+Адрес с конфликтом: {}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+Адрес, назначенный {}, уже использует другое устройство. При повторном подключении адаптер может получить другой адрес.
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+Адрес, заданный для {}, уже использует другое устройство. Уточните статический адрес у администратора сети.
+
+Apply each network change separately.
+Применяйте изменения сети по одному.
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+Изменить настройки ARP только для {} и {}? Doctor оставит оба адаптера включёнными и сохранит настройки для следующих подключений.
+
+Confirmed
+Подтверждён
+
+Current MAC address: {}
+Текущий MAC-адрес: {}
+
+DNS problem
+Проблема с DNS
+
+Diagnosis: {}
+Диагноз: {}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor может переподключить этот адаптер и запросить аренду адреса по DHCP. Передача данных и удалённые сеансы могут прерваться.
+
+Doctor can start NetworkManager for this session.
+Doctor может запустить NetworkManager на время этого сеанса.
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor не смог проверить эту проблему с сетью. Нажмите «Проверить снова».
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor не смог связаться с NetworkManager. Проверьте, какая служба управляет подключениями на этом компьютере.
+
+Doctor couldn’t verify the connection after requesting a new lease.
+Doctor не смог проверить подключение после запроса новой аренды адреса.
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor применил изменение, но не смог обновить историю отмены действий.
+
+Doctor removed its ARP rule and kept later changes.
+Doctor удалил своё правило ARP и сохранил последующие изменения.
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor запустил NetworkManager, но не смог проверить состояние службы.
+
+Doctor stopped NetworkManager.
+Doctor остановил NetworkManager.
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor задаст arp_ignore равным 1 и arp_announce равным 2 на обоих адаптерах. Более строгие настройки сохранятся, а обнаружение конфликтов адресов останется включённым.
+
+Ethernet is interfering with Wi-Fi
+Ethernet мешает работе Wi-Fi
+
+Fix…
+Исправить…
+
+IP addresses: {}
+IP-адреса: {}
+
+Likely
+Вероятен
+
+Limited connectivity
+Ограниченное подключение
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+На {} не удалось разрешить имена. Проверьте настройки DNS этого подключения.
+
+NetworkManager event: {}
+Событие NetworkManager: {}
+
+NetworkManager is running.
+NetworkManager работает.
+
+NetworkManager is unavailable
+NetworkManager недоступен
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager сообщил о конфликте адресов на {}. Doctor не смог определить другое устройство.
+
+NetworkManager reports limited internet access on {}.
+По данным NetworkManager, доступ в интернет через {} ограничен.
+
+No IP address
+Нет IP-адреса
+
+No default route
+Нет маршрута по умолчанию
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo не удалось восстановить все настройки сети. Проверьте адаптеры перед повторной попыткой.
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo не удалось проверить файлы для исправления сети. Проверьте их перед повторной попыткой.
+
+Permanent MAC address: {}
+Постоянный MAC-адрес: {}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+Переподключить {} и запросить новую аренду адреса по DHCP? Это может прервать передачу данных и оборвать удалённые сеансы.
+
+Reconnect…
+Переподключиться…
+
+Renewing the connection
+Обновление подключения
+
+Repeated connection loss
+Частые обрывы связи
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+Восстановить прежние настройки ARP? Doctor сохранит все более поздние изменения.
+
+Restoring the adapters’ previous ARP settings
+Восстановление прежних настроек ARP адаптеров
+
+Route priority: {}
+Приоритет маршрута: {}
+
+Router: {}
+Маршрутизатор: {}
+
+Start NetworkManager? It may activate network connections automatically.
+Запустить NetworkManager? Служба может автоматически активировать сетевые подключения.
+
+Start NetworkManager…
+Запустить NetworkManager…
+
+Starting NetworkManager
+Запуск NetworkManager
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+Остановить NetworkManager? Это может прервать передачу данных и оборвать удалённые сеансы.
+
+Stopping NetworkManager
+Остановка NetworkManager
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+Настройки ARP действуют. Doctor не смог проверить подключение.
+
+The ARP settings are in effect. The connection has recovered.
+Настройки ARP действуют. Подключение восстановлено.
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+Настройки ARP действуют. Подключение ещё не восстановлено.
+
+The adapters or their settings changed. Check the network again.
+Адаптеры или их настройки изменились. Проверьте сеть ещё раз.
+
+The connection has recovered.
+Подключение восстановлено.
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+Подключение ещё не готово. Нажмите «Проверить снова», чтобы узнать, восстановилось ли оно.
+
+The network administrator has already set these options. Review them before making changes.
+Администратор сети уже задал эти параметры. Проверьте их, прежде чем вносить изменения.
+
+The network changed. Click Check Again before trying this repair.
+Сеть изменилась. Нажмите «Проверить снова», прежде чем применять исправление.
+
+The network repair was canceled.
+Исправление сети отменено.
+
+This computer uses NetworkManager, but the service isn’t running.
+На этом компьютере используется NetworkManager, но служба не запущена.
+
+This network problem is no longer listed.
+Этой проблемы сети больше нет в списке.
+
+Two adapters are answering for one address
+Два адаптера отвечают за один и тот же адрес
+
+Uncertain
+Не подтверждён
+
+Undo restores only ARP settings that still match Doctor’s changes.
+Команда «Отменить» восстановит только те настройки ARP, которые не менялись после исправления в Doctor.
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+Команда «Отменить» остановит NetworkManager, только если ещё работает тот же экземпляр службы, который запустил Doctor.
+
+Updating the two adapters’ ARP settings
+Обновление настроек ARP обоих адаптеров
+
+Wi-Fi is interfering with Ethernet
+Wi-Fi мешает работе Ethernet
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+Адаптер {} ответил на проверку адреса для {}. Это может помешать {} связаться с маршрутизатором.
+
+{} didn’t receive an address from the DHCP server.
+Адаптер {} не получил адрес от сервера DHCP.
+
+{} has lost its default route several times.
+Адаптер {} несколько раз терял маршрут по умолчанию.
+
+{} has no default route. Check the router address and routes for this connection.
+У {} нет маршрута по умолчанию. Проверьте адрес маршрутизатора и маршруты этого подключения.
+
+{} has no usable IP address. Check its connection settings.
+У {} нет пригодного IP-адреса. Проверьте настройки подключения.
+
+{} interface: {}
+Интерфейс {}: {}
+
+{} lost its default route several times. The route is back now.
+Адаптер {} несколько раз терял маршрут по умолчанию. Сейчас маршрут восстановлен.
+
+{} received a DHCP lease but has no default route to the router.
+Адаптер {} получил адрес в аренду по DHCP, но нет маршрута по умолчанию до маршрутизатора.
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo отдаёт предпочтение службам в указанном порядке. Галочка отмечает используемую службу.
+
+Open Doctor…
+Открыть Doctor…
+
+Olo Doctor couldn’t open.
+Не удалось открыть Olo Doctor.
+
+Available as a fallback
+Доступно как резервное подключение
+
+{} answered requests for the IP address of {}.
+Адаптер {} ответил на запросы для IP-адреса {}.
+
+Another device is using the IP address of {}.
+Другое устройство использует IP-адрес {}.
+
+NetworkManager reported an address conflict on {}.
+NetworkManager сообщил о конфликте адресов на {}.
+
+{} didn’t get an IP address.
+Адаптер {} не получил IP-адрес.
+
+{} got an address from DHCP but has no default route.
+Адаптер {} получил адрес по DHCP, но нет маршрута по умолчанию.
+
+{} has no default route.
+У {} нет маршрута по умолчанию.
+
+Check the DNS settings for {}.
+Проверьте настройки DNS для {}.
+
+{} has repeatedly lost its default route.
+Адаптер {} неоднократно терял маршрут по умолчанию.
+
+{} has limited internet access.
+Доступ в интернет через {} ограничен.
+
+Current MAC address:
+Текущий MAC-адрес:
+
+Permanent MAC address:
+Постоянный MAC-адрес:
+
+Address assignment:
+Назначение адреса:
+
+Lease expires:
+Срок аренды истекает:
+
+Internet access:
+Доступ в интернет:
+
+Default route:
+Маршрут по умолчанию:
+
+Route priority:
+Приоритет маршрута:
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+Другой адаптер этого компьютера ответил за этот IP-адрес.
+
+Another device is using this IP address.
+Другое устройство использует этот IP-адрес.
+
+The adapter received an IP address but no default route.
+Адаптер получил IP-адрес, но не получил маршрут по умолчанию.
+
+Doctor can reconnect this adapter to request a new address.
+Doctor может переподключить этот адаптер и запросить новый адрес.
+
+Doctor can help you start NetworkManager.
+Doctor поможет запустить NetworkManager.
+
+Invalid network finding.
+Недопустимый результат диагностики сети.
+
+The connection or its diagnosis changed. Check Network again.
+Подключение или диагноз изменились. Снова проверьте раздел «Сеть».
+
+The network changed. Check it again before continuing.
+Сеть изменилась. Проверьте её ещё раз, прежде чем продолжать.
+
+NetworkManager did not confirm the change.
+NetworkManager не подтвердил изменение.
+
+NetworkManager did not renew this connection.
+NetworkManager не обновил это подключение.
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager не подтвердил подключение вовремя. Снова проверьте раздел «Сеть».
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor больше не ждёт ответа. NetworkManager ещё может установить соединение.
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager запустился, но не ответил. Doctor снова остановил службу.
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager не ответил. Проверьте службу, прежде чем продолжать.
+
+Started NetworkManager
+NetworkManager запущен
+
+Updated the adapters’ ARP settings
+Настройки ARP адаптеров обновлены
+
+The Ethernet adapter or its connection changed.
+Адаптер Ethernet или его подключение изменились.
+
+Adapters at the time of repair: {} and {}
+Адаптеры на момент исправления: {} и {}
+
+Updated ARP settings for {} and {}
+Обновлены настройки ARP для {} и {}
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+В условиях аренды адреса по DHCP указан маршрутизатор. Возможно, маршрут пропадает, хотя подключение остаётся активным.
+
+Olo is using {}. {} has no default route.
+Olo использует {}. У {} нет маршрута по умолчанию.
+
 Network name
 Имя сети
 

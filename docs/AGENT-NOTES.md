@@ -15,7 +15,7 @@ Each note records what happened and how to avoid the same mistake.
 
 Use the [development skill](../.claude/skills/olo-development/SKILL.md)
 and the [project rules](../CLAUDE.md) in Armada, Rex and plain terminals.
-The lead works in one checkout with up to eight subagents at a time,
+The lead works in one checkout with up to 16 subagents at a time,
 all native to the lead's tool. Start new work on `main` by default.
 Stay on the current branch when continuing work there, or use a branch
 when the task calls for one. Agree on file ownership before editing.
@@ -23,8 +23,9 @@ when the task calls for one. Agree on file ownership before editing.
 Use Codex GPT-6.3 Astra at `max`, Claude Opus 5.6 at `max` or agy
 Gemini 4 Neon at `xhigh` in their respective tools. The lead chooses
 which parts of outside pull requests to integrate, delegates changes,
-reviews the resulting diff, builds, runs the larger checks and commits
-locally on the working branch. Internal work needs no pull request.
+reviews the combined diff, batches builds and verification after the
+team finishes its edits, and commits locally on the working branch.
+Internal work needs no pull request.
 
 Use `jato dev check`, `jato dev build`, `jato dev test`, `jato dev run`,
 `jato dev clippy` and `jato dev bench` during development. Add
@@ -1050,6 +1051,23 @@ old time between showing the submitted text and reading the stored copy.
   running one, and a carried daemon older than the tree's build moves
   the sidebar, which the tiled lint found as ten errors that weren't
   the item's. Build the app and the daemon in the tree before a lint.
+
+### Test a dock handoff on an isolated bus (2026-12-30)
+
+Use `jato dev test -p olo-system --test nm_diagnostics`. Each case
+runs its own NetworkManager fixture and bus. The fixture needs both
+`OLO_NET_ROOT` and `OLO_NM_BUS` to supply sysfs and journal data. It can
+change the primary connection while both adapters stay active. Check the
+D-Bus owner, active connection and device. A gateway can stay visible
+after the default route disappears.
+
+Renewal acceptance is separate from recovery. In the test, an IPv6
+route remained usable while the IPv4 lease failed. Check that the
+requested family has a route again. Use a disposable offline guest for
+the installed rule and Undo. On Fedora, running the helper directly
+succeeded while NetworkManager's dispatcher was denied a directory
+metadata read. Keep this repair on the udev device event and check a
+real reconnect on that same device in the guest.
 
 ### "Still on the screen" is not "not done": press once, then wait
 

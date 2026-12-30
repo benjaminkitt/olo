@@ -165,6 +165,18 @@ fn automatic_repairs_cannot_prompt_and_driver_errors_leave_the_route_missing() {
         })
         .unwrap();
         rx.recv_timeout(Duration::from_secs(10)).expect("permission subscription");
+        // Signing in can change only the device's connectivity result.
+        // Don't restart its link or require another lease to resume repair.
+        nm.tell("portal");
+        rx.recv_timeout(Duration::from_secs(10)).expect("sign-in required");
+        assert!(candidates().unwrap().is_empty());
+        for automatic in [false, true] {
+            assert_eq!(attempt(&target, automatic).unwrap(), Outcome::Obsolete);
+        }
+        nm.no_requests();
+        nm.tell("portal off");
+        rx.recv_timeout(Duration::from_secs(10)).expect("sign-in completed");
+        assert_eq!(candidate(), target);
         for permission in ["permission absent", "permission no", "permission auth"] {
             nm.tell(permission);
             rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("no notification for {permission}"));

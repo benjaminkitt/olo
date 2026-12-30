@@ -32,6 +32,28 @@ impl Candidate {
         self.lease.router
     }
 
+    /// A dock can come back with the same device path and a different
+    /// activation or lease between the panel's read and the repair check.
+    pub fn matches(&self, current: &super::observed::ObservedDevice) -> bool {
+        current.device.path == self.device
+            && current.device.interface == self.interface
+            && current.active.as_deref() == Some(self.active.as_str())
+            && current.profile.as_deref() == Some(self.profile.as_str())
+            && current.uuid.as_deref() == Some(self.uuid.as_str())
+            && current.v4.lease_address.as_deref().and_then(|a| a.parse::<Ipv4Addr>().ok()) == Some(self.lease.address)
+            && current.v4.lease_router.as_deref().and_then(|r| r.parse::<Ipv4Addr>().ok()) == Some(self.lease.router)
+    }
+
+    fn eligible(&self, health: &super::health::Health) -> bool {
+        use super::health::Issue;
+        let Some(current) = health.device(&self.device) else { return false };
+        self.matches(current)
+            && current.v4.default == Some(false)
+            && current.v4.gateway.is_none()
+            && !current.behind_portal()
+            && health.problem(&self.device).is_none_or(|p| matches!(p.issue, Issue::MissingRoute | Issue::RepeatedLoss))
+    }
+
     pub(super) fn same_activation(&self, other: &Self) -> bool {
         self.bus == other.bus
             && self.owner == other.owner
@@ -214,6 +236,16 @@ impl Manager {
         Ok(Some((candidate, settings)))
     }
 
+    // A second adapter may answer for an address it hasn't been assigned.
+    // Ask Doctor about this activation too, even when StateReason is clear.
+    fn health(&self) -> Result<super::health::Health> {
+        let scan = super::observed::read(&self.conn)?;
+        if scan.owner.as_deref() != Some(self.owner.as_str()) {
+            return Err(zbus::Error::Failure(super::observed::MANAGER_CHANGED.into()));
+        }
+        super::health::for_route_repair(scan).ok_or_else(|| zbus::Error::Failure("NetworkManager history is still being read.".into()))
+    }
+
     fn conflicts(&self, devices: &[OwnedObjectPath], target: &Candidate) -> Result<bool> {
         for peer in devices.iter().filter(|p| p.as_str() != target.device) {
             let ip4: OwnedObjectPath = bus::property(&self.conn, &self.owner, peer.as_str(), DEVICE, "Ip4Config")?;
@@ -234,6 +266,15 @@ impl Manager {
 
 /// Inspect every Ethernet link even when another adapter has a working default route.
 pub fn candidates() -> Result<Vec<Candidate>> {
+    find(None)
+}
+
+/// Preferences has already read the same links and Doctor findings.
+pub fn for_panel(health: &super::health::Health) -> Result<Vec<Candidate>> {
+    find(Some(health))
+}
+
+fn find(health: Option<&super::health::Health>) -> Result<Vec<Candidate>> {
     let nm = Manager::open(bus::ANSWER)?;
     let devices = nm.devices()?;
     let mut found = Vec::new();
@@ -243,6 +284,17 @@ pub fn candidates() -> Result<Vec<Candidate>> {
         {
             found.push(candidate);
         }
+    }
+    if !found.is_empty() {
+        let fresh;
+        let current = match health {
+            Some(health) => health,
+            None => {
+                fresh = nm.health()?;
+                &fresh
+            }
+        };
+        found.retain(|candidate| candidate.eligible(current));
     }
     Ok(found)
 }
@@ -307,7 +359,7 @@ fn reapply(candidate: &Candidate, automatic: bool) -> Result<Outcome> {
         zbus::Error::MethodError(name, ..) if name.as_str() == "org.freedesktop.DBus.Error.UnknownObject" => zbus::Error::Failure(format!("Another adapter changed during the address check. {e}")),
         _ => e,
     })?;
-    if conflict {
+    if conflict || !candidate.eligible(&nm.health()?) {
         return Ok(Outcome::Obsolete);
     }
     let Some((current, settings)) = nm.inspect(&candidate.device)? else { return Ok(Outcome::Obsolete) };

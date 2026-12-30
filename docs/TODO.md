@@ -22178,14 +22178,6 @@ spaces when another filter changes. Four tests, each failing on main
   - **Other details.** Review Deskbar’s 16-point tray icons, shortcut spacing
     and separator before Lock Screen, StyledEdit’s bold, italic and
     underline marks and a web-page icon for HTML files.
-- **Opening a saved screenshot or recording by name (P3).**
-  Screenshot checks the saved file before Open passes its path
-  to the chosen app. If another file takes that name before the
-  app reads it, the app can open the replacement. File URIs sent
-  by paste or drag have the same limitation. Decide how to keep
-  the original file’s identity, name and destination for edits.
-  Recordings already sends a receipt to Viewer for Play and Edit.
-  The notification’s Edit action sends one too.
 - **Screenshot notifications: follow-ups from the Round 1 reviews (2026-11-28; reviewers' words, outside this change's scope or deferred):**
   - Opus visual #15: "History rows repeat one app icon and show no picture. In screenshot and recording rows, put a 32×20pt thumbnail in the icon column (a 16:10 slot with the picture fitted inside and a 1pt frame), and move the text column right to clear it. Keep app icons for other apps' rows."
   - Opus visual #17 (before this change): "Text used as buttons, in two colours: 'Mark All Read' (grey text in the Unread band) and 'Cleared (0)' (blue text in the status bar). Olo's controls are bevelled buttons and menus; these are web links, and they don't even share a colour role. Move them to Edit ▸ Mark All Read and View ▸ Show Cleared, or make them small bevelled buttons." (With nothing cleared the link is gone now; the kit's `LinkButton` drawn disabled is still a link's blue.)
@@ -31990,6 +31982,31 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Network could check the wrong service and leave stale details
+  after a dock changed.**~~ Service Order follows NetworkManager's
+  primary connection. Network no longer puts a sample router in
+  an empty DHCP field. It checks the dock and saved connection
+  again after an administrator prompt. Network and Deskbar recover
+  after a missed reply and refresh the link when the dock returns.
+- ~~**Ethernet could keep its address but lose its route.**~~
+  Open Doctor from Network or Deskbar to check an address conflict,
+  DHCP, DNS, a missing route or NetworkManager itself. When another
+  local adapter answered the address check, Doctor can keep the
+  two adapters from interfering. Fixed can undo that change. Doctor
+  asks before reconnecting a link.
+  A private NetworkManager reproduced the Wi-Fi conflict and the
+  switch to Wi-Fi. In an offline Fedora guest, the rule survived
+  unplugging, reboot and six Ethernet activations. A replacement
+  adapter kept its own settings. Undo preserved later edits.
+
+- ~~**Screenshot and Tracker could both claim the same Trash name.**~~
+  They now reserve separate destinations (`d79ef5ff5`). Play and Edit
+  also check the saved recording in Viewer (`59876a22a`). Ben confirmed
+  that Open should keep the chosen app and the original path. If a
+  different picture takes that name between the click and the app
+  reading it, the app can show that picture. File links on the
+  clipboard and in a drag follow the same rule.
 
 - ~~**Quick Look and Viewer gave the wrong picture details.**~~
   Quick Look translates Open and Rotating…. Both apps keep the

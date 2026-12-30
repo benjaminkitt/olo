@@ -29,55 +29,70 @@ impl Edit {
     }
 }
 
-/// A working IPv6 route can coexist with a missing IPv4 route.
-fn service_state(service: Service, status: &Status, extra: &Extra, in_use: bool) -> &'static str {
-    let mut devices = status.devices.iter().filter(|d| d.kind == service.kind()).peekable();
-    if devices.peek().is_none() {
-        return "No adapter";
-    }
-    let mut connected = false;
-    let mut addressed = false;
-    let mut missing = false;
-    for d in devices.filter(|d| d.connected()) {
-        if d.gateway.is_some() {
-            return if in_use { "In use" } else { "Connected" };
+/// A connected service can be local only. Neither a gateway nor its
+/// position in this list tells us which service is in use.
+fn service_state(s: Service, status: &Status, extra: &Extra) -> &'static str {
+    use olo_kit::words::tr;
+    if let Some(p) = service_problem(s, status) {
+        if p.issue == super::Issue::MissingRoute
+            && let Some(local) = &p.local
+            && status.health.device(&local.path).is_some_and(|d| d.v6.default == Some(true))
+        {
+            return tr("No default IPv4 route");
         }
-        connected = true;
-        addressed |= !d.addresses.is_empty();
-        missing |= extra.candidate(d).is_some();
+        return super::issue_name(p.issue);
+    }
+    let mut present = false;
+    let mut local = false;
+    let mut missing = false;
+    for d in status.devices.iter().filter(|d| d.kind == s.kind()) {
+        present = true;
+        if !d.connected() {
+            continue;
+        }
+        if extra.candidate(d).is_some() {
+            missing = true;
+        } else if super::ethernet::no_router(d, status, extra) {
+            local = true;
+        } else {
+            return tr("Connected");
+        }
     }
     if missing {
-        "No default IPv4 route"
-    } else if in_use {
-        "In use"
-    } else if !connected {
-        "Not connected"
-    } else if extra.repairs.is_some() && addressed {
-        "No IPv4 router"
+        tr("No default IPv4 route")
+    } else if local {
+        tr("No IPv4 router")
+    } else if present {
+        tr("Not connected")
     } else {
-        "Connected"
+        tr("No adapter")
     }
+}
+
+fn service_problem(s: Service, status: &Status) -> Option<&super::Problem> {
+    let p = status.health.service_problem(s.kind())?;
+    let path = &p.local.as_ref()?.path;
+    (!status.portal.as_ref().is_some_and(|portal| &portal.device == path)).then_some(p)
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: bool) {
     let applied = extra.conf.order.clone();
     let order = st.order.pending.clone().unwrap_or_else(|| applied.clone());
-    let primary = super::primary(status);
-    ui.note("Move services into the order you prefer. The check mark shows the one in use.");
+    // A missing IPv4 route can coexist with a working IPv6 route.
+    let in_use = super::primary(status);
+    ui.note("Olo prefers services in the order shown. The checkmark shows which service is in use.");
     let rows = order.clone();
-    let states: Vec<_> = order.iter().map(|s| service_state(*s, status, extra, Some(s.kind()) == primary)).collect();
+    let states: Vec<_> = order.iter().map(|s| service_state(*s, status, extra)).collect();
     let columns = vec![Column::new("", 22.0), Column::new("Service", 164.0).no_sort().fits_title(), Column::new("Status", 224.0)];
     let list = ColumnListView::new(ui.cx, "service-order", &st.order.list, columns, rows.len(), move |_: &PanelView, cell, g| {
         let s = rows[cell.row];
         match cell.column {
-            0 if Some(s.kind()) == primary => {
+            0 if Some(s.kind()) == in_use => {
                 check(g, cell.bounds, cell.text_color);
-                if states[cell.row] != "In use" {
-                    cell.say(olo_kit::words::tr("In use"));
-                }
+                cell.say(olo_kit::words::tr("In use"));
             }
             1 => cell.text(g, olo_kit::words::tr(s.name())),
-            2 => cell.text(g, olo_kit::words::tr(states[cell.row])),
+            2 => cell.text(g, states[cell.row]),
             _ => {}
         }
     })
@@ -138,12 +153,33 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             .into_element(),
     );
     ui.note("Applying asks for an administrator’s password once while this window is open.");
-    if let Some([candidate]) = extra.repairs.as_deref()
-        && let Some(device) = status.devices.iter().find(|d| extra.candidate(d) == Some(candidate))
-    {
-        let pending = super::ethernet::pending_tab(st.eth.unsaved(ui.cx), changed);
-        let label = olo_kit::widgets::StringView::new(super::interface_name(device));
-        super::ethernet::repair_row(ui, st.link, candidate, extra, busy, pending, label);
+    // Only a single unambiguous adapter can be repaired from this list.
+    let repair = match extra.repairs.as_deref() {
+        Some([c]) if status.devices.iter().any(|d| extra.candidate(d) == Some(c)) => Some(c),
+        _ => None,
+    };
+    let mut report = None;
+    if let Some(problem) = applied.iter().find_map(|&s| service_problem(s, status)) {
+        use olo_kit::words::tr;
+        let note = if status.portal.is_none()
+            && applied == status.health.order
+            && let Some(active) = status.health.using_instead(problem)
+            && in_use == Some(active.kind())
+            && let (Some(preferred), Some(local)) = (applied.first(), &problem.local)
+        {
+            let link = olo_kit::tr!("{} ({})", tr(preferred.name()), local.interface);
+            olo_kit::tr!("Olo is using {}. {} has no default route.", tr(active.name()), link)
+        } else {
+            super::explanation(problem)
+        };
+        if repair.is_some_and(|c| problem.local.as_ref().is_some_and(|local| local.path == c.device)) {
+            report = Some((problem, note));
+        } else {
+            super::problem_note(ui, st.link, problem, note);
+        }
+    }
+    if let Some(candidate) = repair {
+        super::ethernet::repair_row(ui, st, status, extra, busy, candidate, report);
     }
     ui.add(div().flex_1());
     ui.add(

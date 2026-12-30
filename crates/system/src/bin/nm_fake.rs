@@ -1,5 +1,5 @@
 //! `nm-fake [--address ADDRESS] [--network SSID:PASSWORD]… [--enterprise
-//! SSID]… [--ap SSID:STRENGTH]… [--wired] [--wifi SSID | --wifi-adapter]
+//! SSID]… [--ap SSID:STRENGTH]… [--wired]… [--wifi SSID | --wifi-adapter]
 //! [--external IFACE]… [--dump FILE]`: a stand-in NetworkManager for
 //! tests, so nothing touches the real one (its saved networks and their
 //! passwords, this computer's links). It takes the name
@@ -41,6 +41,14 @@
 //! reapplied, the default route and the connectivity checks asked for
 //! as JSON).
 //!
+//! For diagnostics, use a fresh private bus and a new private folder.
+//! OLO_NET_ROOT=DIR nm-fake --address ADDRESS --dock [--extra-wired NAME]
+//! pairs USB Ethernet with Wi-Fi. Both have routes on the same subnet.
+//! Send "dock conflict", then "dock failover" to lose the dock route
+//! and move traffic to Wi-Fi. "dock refuse" rejects a reconnect and
+//! "dock stuck" accepts one without restoring the route. "dock accept"
+//! restores ordinary activation. See dock.rs for the other cases. This mode writes only synthetic device files and events in DIR.
+//!
 //! Connectivity as NetworkManager's check finds it: `Connectivity`,
 //! `ConnectivityCheckUri` (`--check-uri URI`, Fedora's by default) and
 //! `CheckConnectivity`; each link's `Ip4Connectivity` (none while it
@@ -65,6 +73,10 @@ use std::{
 
 use zvariant::{OwnedObjectPath, OwnedValue, Value};
 
+#[path = "nm_fake/dock.rs"]
+mod dock;
+use dock::{Details, Dock};
+
 type Settings = HashMap<String, HashMap<String, OwnedValue>>;
 
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
@@ -73,14 +85,18 @@ const CONTROL_PATH: &str = "/org/olo/NmFake";
 const NM: &str = "org.freedesktop.NetworkManager";
 const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRED: &str = "org.freedesktop.NetworkManager.Device.Wired";
-const DHCP4: &str = "org.freedesktop.NetworkManager.DHCP4Config";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const AP: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const IP4: &str = "org.freedesktop.NetworkManager.IP4Config";
+const IP6: &str = "org.freedesktop.NetworkManager.IP6Config";
+const DHCP4: &str = "org.freedesktop.NetworkManager.DHCP4Config";
+const DNS_PATH: &str = "/org/freedesktop/NetworkManager/DnsManager";
+const DNS: &str = "org.freedesktop.NetworkManager.DnsManager";
 /// NM_CONNECTIVITY_*.
 const NONE: u32 = 1;
 const PORTAL: u32 = 2;
+const LIMITED: u32 = 3;
 const FULL: u32 = 4;
 const TYPE_ETHERNET: u32 = 1;
 const TYPE_WIFI: u32 = 2;
@@ -89,10 +105,12 @@ const TYPE_TUN: u32 = 16;
 /// another program.
 const LAYER2_READY: u32 = 0x4;
 const IP4_READY: u32 = 0x8;
+const IP6_READY: u32 = 0x10;
 const EXTERNAL: u32 = 0x80;
 /// NM_DEVICE_STATE_*.
 const UNAVAILABLE: u32 = 20;
 const DISCONNECTED: u32 = 30;
+const IP_CONFIG: u32 = 70;
 const ACTIVATED: u32 = 100;
 /// NM_DEVICE_STATE_REASON_*.
 const USER_REQUESTED: u32 = 39;
@@ -169,6 +187,9 @@ impl Saved {
             "802-3-ethernet" => TYPE_ETHERNET,
             "802-11-wireless" => TYPE_WIFI,
             "tun" => TYPE_TUN,
+            "vlan" => 11,
+            "bridge" => 13,
+            "bond" => 10,
             _ => 0,
         }
     }
@@ -218,7 +239,6 @@ struct Lease {
     address: String,
     gateway: String,
     dns: Vec<String>,
-    expiry: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -259,6 +279,7 @@ struct Dev {
     reapplied: u32,
     /// Version, flags and whether the call preserved the applied settings.
     last_reapply: Option<(u64, u32, bool)>,
+    details: Details,
 }
 
 #[derive(Debug)]
@@ -290,6 +311,10 @@ struct Model {
     check_uri: String,
     /// How many times `CheckConnectivity` was asked.
     checks: u32,
+    dock_speed: u32,
+    device_error: Option<zbus::fdo::Error>,
+    applied_reads: u64,
+    dock: Option<Dock>,
 }
 
 fn vpn_path(n: usize) -> String {
@@ -352,7 +377,7 @@ impl Model {
     }
 
     fn connected(&self, i: usize) -> bool {
-        self.devices[i].state == ACTIVATED
+        !self.devices[i].details.absent && self.devices[i].state == ACTIVATED
     }
 
     /// The route metric a link's routes get: its connection's, else its
@@ -372,18 +397,22 @@ impl Model {
     /// Its addresses, router and DNS servers.
     fn ip(&self, i: usize) -> (Vec<(String, u32)>, String, Vec<String>) {
         let d = &self.devices[i];
+        if !self.connected(i) || d.details.no_lease || text_of(&d.applied, "ipv4", "method") == "disabled" {
+            return (vec![], String::new(), vec![]);
+        }
         // A hotspot: NetworkManager's shared network, no router.
         if text_of(&d.applied, "802-11-wireless", "mode") == "ap" {
             return (vec![("10.42.0.1".into(), 24)], String::new(), Vec::new());
         }
         let manual = text_of(&d.applied, "ipv4", "method") == "manual";
-        let (addresses, gateway) = if manual { (addresses_of(&d.applied), text_of(&d.applied, "ipv4", "gateway")) } else { (vec![(d.lease.address.clone(), 24)], d.lease.gateway.clone()) };
+        let (addresses, gateway) =
+            if manual { (addresses_of(&d.applied), text_of(&d.applied, "ipv4", "gateway")) } else { (vec![(d.lease.address.clone(), d.details.prefix.unwrap_or(24))], d.lease.gateway.clone()) };
         let mut dns = dns_of(&d.applied);
         if !flag_of(&d.applied, "ipv4", "ignore-auto-dns", false) && !manual {
             dns.extend(d.lease.dns.iter().cloned());
         }
-        let gateway = if d.route == Route::Present && !flag_of(&d.applied, "ipv4", "never-default", false) { gateway } else { String::new() };
-        (addresses, gateway, dns)
+        let lost = d.route != Route::Present || d.details.lost_route || flag_of(&d.applied, "ipv4", "never-default", false);
+        (addresses, if lost { String::new() } else { gateway }, if d.details.no_dns { vec![] } else { dns })
     }
 
     /// A link's connectivity, as NetworkManager's check finds it.
@@ -391,27 +420,56 @@ impl Model {
         match self.portal {
             _ if !self.connected(i) => NONE,
             Some((p, _)) if p == i => PORTAL,
+            _ if self.v6(i) && !self.v4(i) => NONE,
+            _ if self.devices[i].details.unchecked => 0,
+            _ if self.devices[i].details.limited => LIMITED,
             _ => FULL,
         }
     }
 
     /// The computer's: its default route's link's.
     fn connectivity(&self) -> u32 {
-        self.primary().map_or(NONE, |i| self.connectivity_of(i))
+        match self.primary() {
+            Some(i) if self.v6(i) && !self.devices[i].details.v6_limited => FULL,
+            Some(i) => self.connectivity_of(i),
+            None if self.devices.iter().any(|d| d.details.limited && d.state == ACTIVATED) => LIMITED,
+            None => NONE,
+        }
     }
 
     /// NetworkManager can still name a link after its IPv4 routes disappear.
     fn primary(&self) -> Option<usize> {
-        self.devices.iter().position(|d| d.state == ACTIVATED && matches!(d.route, Route::Stale | Route::Ipv6)).or_else(|| self.primary_ipv4())
+        if let Some(i) = (0..self.devices.len()).find(|&i| self.connected(i) && matches!(self.devices[i].route, Route::Stale | Route::Ipv6)) {
+            return Some(i);
+        }
+        let usable = |i: usize| self.v6(i) || !self.ip(i).1.is_empty();
+        if let Some(dock) = &self.dock {
+            if dock.handoff && self.connected(0) {
+                return None;
+            }
+            if let Some(i) = dock.preferred.filter(|&i| usable(i)) {
+                return Some(i);
+            }
+        }
+        (0..self.devices.len()).filter(|&i| usable(i)).min_by_key(|&i| (self.metric(i), i))
     }
 
+    // A stale primary or a working IPv6 link can coexist with an IPv4
+    // default on a different adapter.
     fn primary_ipv4(&self) -> Option<usize> {
-        (0..self.devices.len()).filter(|&i| self.connected(i) && !self.ip(i).1.is_empty()).min_by_key(|&i| (self.metric(i), i))
+        let primary = self.primary()?;
+        if matches!(self.devices[primary].route, Route::Stale | Route::Ipv6) {
+            return (0..self.devices.len()).filter(|&i| !self.ip(i).1.is_empty()).min_by_key(|&i| (self.metric(i), i));
+        }
+        self.v4(primary).then_some(primary)
     }
 
     fn activate(&mut self, n: usize, i: usize) -> zbus::fdo::Result<()> {
         let s = self.saved(n).ok_or_else(|| zbus::fdo::Error::UnknownObject(conn_path(n)))?;
         let d = self.devices.get(i).ok_or_else(|| fail("no such device"))?;
+        if d.details.absent {
+            return Err(fail("the adapter was removed"));
+        }
         if s.kind() != d.kind {
             return Err(fail("the connection isn't for this device"));
         }
@@ -425,6 +483,10 @@ impl Model {
         }
         let default_metric = self.default_for(self.devices[i].kind);
         let d = &mut self.devices[i];
+        if let Some(dock) = self.dock.as_mut() {
+            d.details.generation = Some(dock.next_active);
+            dock.next_active += 1;
+        }
         (d.active, d.applied, d.ap, d.state, d.reason, d.default_metric) = (Some(n), settings, ap, ACTIVATED, 0, default_metric);
         d.version += 1;
         d.route = Route::Present;
@@ -442,34 +504,55 @@ impl Model {
         let mut out = Vec::new();
         let primary = self.primary();
         let primary_ipv4 = self.primary_ipv4();
-        out.push((NM_PATH.to_owned(), NM, "Devices", format!("{:?}", self.devices.iter().map(|d| d.state != 0).collect::<Vec<_>>())));
+        out.push((NM_PATH.to_owned(), NM, "Devices", format!("{:?}", self.present())));
+        out.push((DNS_PATH.to_owned(), DNS, "Configuration", self.dns_stamp()));
         out.push((NM_PATH.to_owned(), NM, "PrimaryConnection", format!("{primary:?}")));
         out.push((NM_PATH.to_owned(), NM, "PrimaryConnectionType", format!("{:?}", primary.map(|i| self.devices[i].kind))));
-        out.push((NM_PATH.to_owned(), NM, "ActiveConnections", format!("{:?} {:?}", (0..self.devices.len()).filter(|&i| self.connected(i)).collect::<Vec<_>>(), self.vpns)));
+        out.push((NM_PATH.to_owned(), NM, "ActiveConnections", format!("{:?} {:?}", self.active_paths(), self.vpns)));
         out.push((NM_PATH.to_owned(), NM, "WirelessEnabled", self.wireless.to_string()));
         out.push((NM_PATH.to_owned(), NM, "Connectivity", self.connectivity().to_string()));
         for (i, d) in self.devices.iter().enumerate() {
             let p = dev_path(i);
             out.push((p.clone(), DEVICE, "State", d.state.to_string()));
             out.push((p.clone(), DEVICE, "Ip4Connectivity", self.connectivity_of(i).to_string()));
-            out.push((p.clone(), DEVICE, "Dhcp4Config", self.connected(i).to_string()));
+            out.push((p.clone(), DEVICE, "Dhcp4Config", self.dhcp(i).to_string()));
+            out.push((p.clone(), DEVICE, "HwAddress", d.hw.clone()));
+            out.push((p.clone(), DEVICE, "Udi", d.udi()));
+            out.push((p.clone(), DEVICE, "Interface", d.iface.clone()));
+            out.push((p.clone(), DEVICE, "DeviceType", d.kind.to_string()));
+            out.push((p.clone(), DEVICE, "Ip6Config", self.v6(i).to_string()));
+            out.push((p.clone(), DEVICE, "Ip6Connectivity", format!("{:?}", (self.v6(i), d.details.v6_limited))));
+            let interface = if d.kind == TYPE_WIFI { WIRELESS } else { WIRED };
+            if matches!(d.kind, TYPE_WIFI | TYPE_ETHERNET) {
+                out.push((p.clone(), interface, "PermHwAddress", d.permanent().to_owned()));
+            }
             out.push((p.clone(), DEVICE, "StateReason", d.reason.to_string()));
-            out.push((p.clone(), DEVICE, "ActiveConnection", format!("{:?}", d.active)));
-            out.push((p.clone(), DEVICE, "Ip4Config", self.connected(i).to_string()));
-            out.push((p.clone(), DEVICE, "Ip6Config", (self.connected(i) && d.route == Route::Ipv6).to_string()));
+            out.push((p.clone(), DEVICE, "ActiveConnection", self.active(i).to_string()));
+            out.push((p.clone(), DEVICE, "Ip4Config", self.config4(i).to_string()));
+            out.push((p.clone(), DEVICE, "AvailableConnections", d.details.missing_applied.to_string()));
+            out.push((p.clone(), DEVICE, "Managed", (!d.details.absent).to_string()));
             if d.kind == TYPE_WIFI {
                 out.push((p.clone(), WIRELESS, "ActiveAccessPoint", format!("{:?}", d.ap)));
             }
             if d.kind == TYPE_ETHERNET {
                 out.push((p, WIRED, "Carrier", (d.state != UNAVAILABLE).to_string()));
             }
-            out.push((dhcp4_path(i), DHCP4, "Options", format!("{:?}", (&d.lease.address, matches!(d.route, Route::Local | Route::Ipv6), d.lease.expiry))));
-            out.push((ip4_path(i), IP4, "RouteData", format!("{:?}", (self.ip(i).1, self.metric(i), d.route == Route::Subnet))));
             out.push((ip4_path(i), IP4, "AddressData", format!("{:?}", self.ip(i).0)));
             out.push((ip4_path(i), IP4, "Gateway", self.ip(i).1));
             out.push((ip4_path(i), IP4, "NameserverData", format!("{:?}", self.ip(i).2)));
-            out.push((active_path(i), ACTIVE, "Default", (primary_ipv4 == Some(i)).to_string()));
-            out.push((active_path(i), ACTIVE, "Default6", (primary == Some(i) && d.route == Route::Ipv6).to_string()));
+            out.push((ip4_path(i), IP4, "RouteData", format!("{:?}", (self.metric(i), self.ip(i).1, d.details.table, d.route == Route::Subnet))));
+            out.push((ip6_path(i), IP6, "RouteData", self.v6(i).to_string()));
+            // A sign-in result alone doesn't change the DHCP options.
+            let page = self.portal.as_ref().filter(|(p, _)| *p == i).and_then(|(_, url)| url.as_deref());
+            let lease = (self.dhcp(i), &d.lease.address, matches!(d.route, Route::Local | Route::Ipv6), d.details.prefix, d.details.expiry, d.details.no_dns, page);
+            out.push((dhcp4_path(i), DHCP4, "Options", format!("{lease:?}")));
+            if self.activation_state(i) != 4 {
+                out.push((self.active(i).to_string(), ACTIVE, "State", self.activation_state(i).to_string()));
+                out.push((self.active(i).to_string(), ACTIVE, "Connection", format!("{:?}", d.active)));
+                out.push((self.active(i).to_string(), ACTIVE, "Devices", d.details.mismatched_device.to_string()));
+                out.push((self.active(i).to_string(), ACTIVE, "Default", (primary_ipv4 == Some(i)).to_string()));
+                out.push((self.active(i).to_string(), ACTIVE, "Default6", (primary == Some(i) && self.v6(i)).to_string()));
+            }
         }
         for (i, a) in self.aps.iter().enumerate() {
             out.push((ap_path(i), AP, "Strength", a.strength.to_string()));
@@ -479,12 +562,17 @@ impl Model {
 
     fn state_json(&self) -> String {
         let devices: Vec<serde_json::Value> = (0..self.devices.len())
+            .filter(|&i| !self.devices[i].details.absent)
             .map(|i| {
                 let d = &self.devices[i];
                 let (addresses, gateway, dns) = self.ip(i);
                 serde_json::json!({
                     "interface": d.iface, "state": d.state, "metric": self.metric(i), "reapplied": d.reapplied,
                     "version": d.version, "attempts": d.attempts, "last_reapply": d.last_reapply.map(|(version, flags, unchanged)| serde_json::json!({"version":version,"flags":flags,"unchanged":unchanged})),
+                    "activations": d.details.activations, "deactivations": d.details.deactivations,
+                    "active": self.active(i).as_str(), "requested_profile": d.details.requested, "requested_device": d.details.requested_device,
+                    "current_mac": d.hw, "permanent_mac": d.permanent(), "connectivity": self.connectivity_of(i),
+                    "ip6_connectivity": if !self.v6(i) {0} else if d.details.v6_limited { LIMITED } else { FULL },
                     "connection": d.active.and_then(|n| self.saved(n)).map(|s| s.text("connection", "id")),
                     "addresses": addresses.iter().map(|(a, p)| format!("{a}/{p}")).collect::<Vec<_>>(), "gateway": gateway, "dns": dns,
                 })
@@ -492,7 +580,8 @@ impl Model {
             .collect();
         serde_json::json!({
             "devices": devices, "primary": self.primary().map(|i| self.devices[i].iface.clone()), "wireless": self.wireless,
-            "connectivity": self.connectivity(), "checks": self.checks,
+            "device_error": self.device_error.is_some(),
+            "connectivity": self.connectivity(), "checks": self.checks, "applied_reads": self.applied_reads,
         })
         .to_string()
     }
@@ -503,6 +592,9 @@ impl Model {
 /// asking), `StateChanged` for a device's state.
 async fn announce(conn: &zbus::Connection, model: &Shared, before: Vec<(String, &'static str, &'static str, String)>) {
     let after = model.lock().unwrap().seen();
+    if model.lock().unwrap().dock.is_some() {
+        dock::publish(conn, model, &before, &after).await;
+    }
     let mut groups: Vec<((String, &'static str), Vec<&'static str>)> = Vec::new();
     let mut states = Vec::new();
     for (path, iface, prop, now) in &after {
@@ -548,13 +640,18 @@ struct Nm {
 #[zbus::interface(name = "org.freedesktop.NetworkManager")]
 impl Nm {
     #[zbus(property)]
-    fn devices(&self) -> Vec<OwnedObjectPath> {
-        self.model.lock().unwrap().devices.iter().enumerate().filter(|(_, d)| d.state != 0).map(|(i, _)| opath(dev_path(i))).collect()
+    fn devices(&self) -> zbus::fdo::Result<Vec<OwnedObjectPath>> {
+        let model = self.model.lock().unwrap();
+        if model.device_error.is_some() {
+            // Older managers provide only GetDevices. Omit Devices from GetAll.
+            return Err(zbus::fdo::Error::UnknownProperty("Devices".into()));
+        }
+        Ok(model.present())
     }
 
     #[zbus(property)]
     fn all_devices(&self) -> Vec<OwnedObjectPath> {
-        self.devices()
+        self.model.lock().unwrap().present()
     }
 
     fn get_permissions(&self) -> HashMap<String, String> {
@@ -562,25 +659,30 @@ impl Nm {
         if permission == "absent" { HashMap::new() } else { HashMap::from([("org.freedesktop.NetworkManager.network-control".into(), permission)]) }
     }
 
-    fn get_devices(&self) -> Vec<OwnedObjectPath> {
-        self.devices()
+    fn get_devices(&self) -> zbus::fdo::Result<Vec<OwnedObjectPath>> {
+        let mut model = self.model.lock().unwrap();
+        if let Some(e) = model.device_error.take() {
+            return Err(e);
+        }
+        Ok(model.present())
     }
 
     fn get_all_devices(&self) -> Vec<OwnedObjectPath> {
-        self.devices()
+        self.all_devices()
     }
 
     #[zbus(property)]
     fn active_connections(&self) -> Vec<OwnedObjectPath> {
         let m = self.model.lock().unwrap();
-        let mut out: Vec<OwnedObjectPath> = (0..m.devices.len()).filter(|&i| m.connected(i)).map(|i| opath(active_path(i))).collect();
+        let mut out = m.active_paths();
         out.extend(m.vpns.iter().map(|n| opath(vpn_path(*n))));
         out
     }
 
     #[zbus(property)]
     fn primary_connection(&self) -> OwnedObjectPath {
-        self.model.lock().unwrap().primary().map(|i| opath(active_path(i))).unwrap_or_else(root)
+        let m = self.model.lock().unwrap();
+        m.primary().map(|i| m.active(i)).unwrap_or_else(root)
     }
 
     #[zbus(property)]
@@ -662,7 +764,14 @@ impl Nm {
     /// NM_STATE_CONNECTED_GLOBAL, or DISCONNECTED.
     #[zbus(property)]
     fn state(&self) -> u32 {
-        if self.model.lock().unwrap().primary().is_some() { 70 } else { 20 }
+        let m = self.model.lock().unwrap();
+        if m.primary().is_some() {
+            70
+        } else if (0..m.devices.len()).any(|i| m.connected(i)) {
+            50
+        } else {
+            20
+        }
     }
 
     /// Its configuration read again: what links get by default when next
@@ -698,19 +807,30 @@ impl Nm {
         let before = {
             let mut m = self.model.lock().unwrap();
             let i = match number(device.as_str()) {
-                Some(d) if device.as_str().starts_with(&format!("{NM_PATH}/Devices/")) => d - 1,
+                Some(d) if d > 0 && device.as_str().starts_with(&format!("{NM_PATH}/Devices/")) => d - 1,
                 // "/": the first device it fits.
                 _ => {
                     let kind = m.saved(n).map(Saved::kind).unwrap_or(0);
-                    m.devices.iter().position(|d| d.kind == kind).ok_or_else(|| fail("no device for it"))?
+                    m.devices.iter().position(|d| !d.details.absent && d.kind == kind).ok_or_else(|| fail("no device for it"))?
                 }
             };
             let before = m.seen();
+            let d = m.devices.get_mut(i).ok_or_else(|| fail("no such device"))?;
+            d.details.activations += 1;
+            d.details.requested = Some(connection.to_string());
+            d.details.requested_device = Some(device.to_string());
+            if d.details.refuse {
+                return Err(fail("the adapter refused activation"));
+            }
             m.activate(n, i)?;
-            (before, i)
+            m.renewed(i)?;
+            (before, m.active(i), m.devices[i].details.lost_reply)
         };
         announce(conn, &self.model, before.0).await;
-        Ok(opath(active_path(before.1)))
+        if before.2 {
+            return Err(zbus::fdo::Error::NoReply("Activation reply timed out".into()));
+        }
+        Ok(before.1)
     }
 
     async fn add_and_activate_connection(
@@ -745,7 +865,7 @@ impl Nm {
         };
         server.at(conn_path(n).as_str(), Connection { model: self.model.clone(), n }).await?;
         announce(conn, &self.model, before).await;
-        Ok((opath(conn_path(n)), opath(active_path(i))))
+        Ok((opath(conn_path(n)), self.model.lock().unwrap().active(i)))
     }
 
     async fn deactivate_connection(&self, active: OwnedObjectPath, #[zbus(connection)] conn: &zbus::Connection, #[zbus(object_server)] server: &zbus::ObjectServer) -> zbus::fdo::Result<()> {
@@ -763,12 +883,10 @@ impl Nm {
             announce(conn, &self.model, before).await;
             return Ok(());
         }
-        let i = number(active.as_str()).map(|d| d - 1).ok_or_else(|| fail("no active connection"))?;
         let before = {
             let mut m = self.model.lock().unwrap();
-            if !m.devices.get(i).is_some_and(|d| d.active.is_some()) {
-                return Err(fail("not active"));
-            }
+            let i = (0..m.devices.len()).find(|i| m.connected(*i) && m.active(*i) == active).ok_or_else(|| fail("not active"))?;
+            m.devices[i].details.deactivations += 1;
             let before = m.seen();
             m.deactivate(i, DISCONNECTED, USER_REQUESTED);
             before
@@ -787,6 +905,21 @@ struct DeviceObj {
 
 #[zbus::interface(name = "org.freedesktop.NetworkManager.Device")]
 impl DeviceObj {
+    #[zbus(property)]
+    fn udi(&self) -> String {
+        self.model.lock().unwrap().devices[self.i].udi()
+    }
+
+    #[zbus(property)]
+    fn driver(&self) -> String {
+        self.model.lock().unwrap().devices[self.i].driver().to_owned()
+    }
+
+    #[zbus(property)]
+    fn capabilities(&self) -> u32 {
+        if self.model.lock().unwrap().devices[self.i].virtual_device() { 5 } else { 1 }
+    }
+
     #[zbus(property)]
     fn device_type(&self) -> u32 {
         self.model.lock().unwrap().devices[self.i].kind
@@ -820,23 +953,22 @@ impl DeviceObj {
 
     #[zbus(property)]
     fn managed(&self) -> bool {
-        true
+        !self.model.lock().unwrap().devices[self.i].details.absent
     }
 
     #[zbus(property)]
     fn active_connection(&self) -> OwnedObjectPath {
-        if self.model.lock().unwrap().devices[self.i].active.is_some() { opath(active_path(self.i)) } else { root() }
+        self.model.lock().unwrap().active(self.i)
     }
 
     #[zbus(property)]
     fn ip4_config(&self) -> OwnedObjectPath {
-        if self.model.lock().unwrap().connected(self.i) { opath(ip4_path(self.i)) } else { root() }
+        self.model.lock().unwrap().config4(self.i)
     }
 
     #[zbus(property)]
     fn ip6_config(&self) -> OwnedObjectPath {
-        let m = self.model.lock().unwrap();
-        if m.connected(self.i) && m.devices[self.i].route == Route::Ipv6 { opath(ip6_path(self.i)) } else { root() }
+        if self.model.lock().unwrap().v6(self.i) { opath(ip6_path(self.i)) } else { root() }
     }
 
     #[zbus(property)]
@@ -844,15 +976,26 @@ impl DeviceObj {
         self.model.lock().unwrap().connectivity_of(self.i)
     }
 
-    /// (No IPv6 here: unknown.)
     #[zbus(property)]
     fn ip6_connectivity(&self) -> u32 {
-        0
+        let m = self.model.lock().unwrap();
+        if !m.v6(self.i) {
+            0
+        } else if m.devices[self.i].details.v6_limited {
+            LIMITED
+        } else {
+            FULL
+        }
     }
 
     #[zbus(property)]
     fn dhcp4_config(&self) -> OwnedObjectPath {
-        if self.model.lock().unwrap().connected(self.i) { opath(dhcp4_path(self.i)) } else { root() }
+        if self.model.lock().unwrap().dhcp(self.i) { opath(dhcp4_path(self.i)) } else { root() }
+    }
+
+    #[zbus(property)]
+    fn dhcp6_config(&self) -> OwnedObjectPath {
+        root()
     }
 
     /// The saved connections it could use.
@@ -870,6 +1013,7 @@ impl DeviceObj {
                 return Err(fail("not active"));
             }
             let before = m.seen();
+            m.devices[self.i].details.deactivations += 1;
             m.deactivate(self.i, DISCONNECTED, USER_REQUESTED);
             before
         };
@@ -884,7 +1028,8 @@ impl DeviceObj {
             let mut m = self.model.lock().unwrap();
             let d = &mut m.devices[self.i];
             d.attempts += 1;
-            d.last_reapply = Some((version_id, flags, connection == d.applied));
+            let unchanged = connection == d.applied;
+            d.last_reapply = Some((version_id, flags, unchanged));
             if version_id != 0 && version_id != d.version {
                 return Err(fail("the applied connection changed"));
             }
@@ -908,18 +1053,43 @@ impl DeviceObj {
             if matches!(d.route, Route::Missing | Route::Stale) {
                 d.route = Route::Present;
             }
+            // A repair keeps the same activation and lease. Doctor's
+            // reconnect has its own activation and renewal counters.
+            if d.details.lost_route && !d.details.stuck && version_id != 0 && flags == 1 && unchanged {
+                d.details.lost_route = false;
+                d.details.limited = false;
+            }
             before
         };
         announce(conn, &self.model, before).await;
         Ok(())
     }
 
-    fn get_applied_connection(&self, _flags: u32) -> zbus::fdo::Result<(Settings, u64)> {
-        let m = self.model.lock().unwrap();
-        if m.devices[self.i].active.is_none() {
-            return Err(fail("not active"));
+    async fn get_applied_connection(&self, _flags: u32, #[zbus(connection)] conn: &zbus::Connection) -> zbus::fdo::Result<(Settings, u64)> {
+        let (settings, version, negotiated) = {
+            let mut m = self.model.lock().unwrap();
+            m.applied_reads += 1;
+            if m.devices[self.i].details.missing_applied {
+                return Err(fail("applied settings are unavailable"));
+            }
+            if m.devices[self.i].active.is_none() {
+                return Err(fail("not active"));
+            }
+            // A newly attached dock can report its speed after its
+            // properties have been read but before the snapshot returns.
+            let negotiated = self.i == 0 && m.dock_speed == 0;
+            if negotiated {
+                m.dock_speed = 2500;
+            }
+            (m.devices[self.i].applied.clone(), m.devices[self.i].version, negotiated)
+        };
+        if negotiated {
+            let changed = HashMap::from([("Speed", Value::from(2500u32))]);
+            conn.emit_signal(None::<zbus::names::BusName>, dev_path(self.i).as_str(), "org.freedesktop.DBus.Properties", "PropertiesChanged", &(WIRED, changed, Vec::<&str>::new()))
+                .await
+                .map_err(fail)?;
         }
-        Ok((m.devices[self.i].applied.clone(), m.devices[self.i].version))
+        Ok((settings, version))
     }
 }
 
@@ -937,12 +1107,19 @@ impl WiredObj {
 
     #[zbus(property)]
     fn perm_hw_address(&self) -> String {
-        self.hw_address()
+        self.model.lock().unwrap().devices[self.i].permanent().to_owned()
     }
 
     #[zbus(property)]
     fn speed(&self) -> u32 {
-        if self.model.lock().unwrap().devices[self.i].state == UNAVAILABLE { 0 } else { 1000 }
+        let m = self.model.lock().unwrap();
+        if m.devices[self.i].state == UNAVAILABLE {
+            0
+        } else if self.i == 0 {
+            m.dock_speed
+        } else {
+            1000
+        }
     }
 
     #[zbus(property)]
@@ -965,7 +1142,7 @@ impl WirelessObj {
 
     #[zbus(property)]
     fn perm_hw_address(&self) -> String {
-        self.hw_address()
+        self.model.lock().unwrap().devices[self.i].permanent().to_owned()
     }
 
     /// Kb/s.
@@ -1074,13 +1251,13 @@ impl ActiveObj {
 
     #[zbus(property)]
     fn devices(&self) -> Vec<OwnedObjectPath> {
-        vec![opath(dev_path(self.i))]
+        let i = if self.model.lock().unwrap().devices[self.i].details.mismatched_device { 1 } else { self.i };
+        vec![opath(dev_path(i))]
     }
 
-    /// NM_ACTIVE_CONNECTION_STATE_ACTIVATED.
     #[zbus(property)]
     fn state(&self) -> u32 {
-        if self.model.lock().unwrap().connected(self.i) { 2 } else { 4 }
+        self.model.lock().unwrap().activation_state(self.i)
     }
 
     #[zbus(property)]
@@ -1090,20 +1267,36 @@ impl ActiveObj {
 
     #[zbus(property)]
     fn ip6_config(&self) -> OwnedObjectPath {
-        let m = self.model.lock().unwrap();
-        if m.connected(self.i) && m.devices[self.i].route == Route::Ipv6 { opath(ip6_path(self.i)) } else { root() }
+        if self.model.lock().unwrap().v6(self.i) { opath(ip6_path(self.i)) } else { root() }
     }
 
     #[zbus(property)]
     fn default6(&self) -> bool {
         let m = self.model.lock().unwrap();
-        m.primary() == Some(self.i) && m.devices[self.i].route == Route::Ipv6
+        m.primary() == Some(self.i) && m.v6(self.i)
+    }
+
+    #[zbus(property)]
+    fn controller(&self) -> OwnedObjectPath {
+        let m = self.model.lock().unwrap();
+        m.devices[self.i].details.controller.map(|i| opath(dev_path(i))).unwrap_or_else(root)
+    }
+
+    #[zbus(property)]
+    fn master(&self) -> OwnedObjectPath {
+        self.controller()
     }
 
     #[zbus(property)]
     fn state_flags(&self) -> u32 {
         let m = self.model.lock().unwrap();
-        let ready = if m.connected(self.i) { LAYER2_READY | IP4_READY } else { 0 };
+        let mut ready = if m.connected(self.i) { LAYER2_READY } else { 0 };
+        if m.v4(self.i) {
+            ready |= IP4_READY;
+        }
+        if m.v6(self.i) {
+            ready |= IP6_READY;
+        }
         if m.devices[self.i].external { ready | EXTERNAL } else { ready }
     }
 }
@@ -1116,6 +1309,31 @@ struct VpnActiveObj {
 
 #[zbus::interface(name = "org.freedesktop.NetworkManager.Connection.Active")]
 impl VpnActiveObj {
+    #[zbus(property)]
+    fn uuid(&self) -> String {
+        self.model.lock().unwrap().saved(self.n).map(|s| s.text("connection", "uuid")).unwrap_or_default()
+    }
+
+    #[zbus(property)]
+    fn default(&self) -> bool {
+        false
+    }
+
+    #[zbus(property)]
+    fn default6(&self) -> bool {
+        false
+    }
+
+    #[zbus(property)]
+    fn state_flags(&self) -> u32 {
+        IP4_READY
+    }
+
+    #[zbus(property)]
+    fn controller(&self) -> OwnedObjectPath {
+        root()
+    }
+
     #[zbus(property)]
     fn id(&self) -> String {
         self.model.lock().unwrap().saved(self.n).map(|s| s.text("connection", "id")).unwrap_or_default()
@@ -1155,6 +1373,32 @@ struct Ip4Obj {
 #[zbus::interface(name = "org.freedesktop.NetworkManager.IP4Config")]
 impl Ip4Obj {
     #[zbus(property)]
+    fn route_data(&self) -> Vec<HashMap<String, OwnedValue>> {
+        let m = self.model.lock().unwrap();
+        let d = &m.devices[self.i];
+        if d.route == Route::Subnet {
+            let ip = d.lease.address.parse::<std::net::Ipv4Addr>().unwrap();
+            let subnet = std::net::Ipv4Addr::from(u32::from(ip) & !255);
+            return vec![HashMap::from([("dest".into(), value(Value::from(subnet.to_string()))), ("prefix".into(), 24u32.into())])];
+        }
+        let gateway = m.ip(self.i).1;
+        if gateway.is_empty() {
+            return Vec::new();
+        }
+        vec![dock::default_route("0.0.0.0", &gateway, m.metric(self.i) as u32, d.details.table)]
+    }
+
+    #[zbus(property)]
+    fn domains(&self) -> Vec<String> {
+        self.model.lock().unwrap().domains(self.i)
+    }
+
+    #[zbus(property)]
+    fn searches(&self) -> Vec<String> {
+        self.domains()
+    }
+
+    #[zbus(property)]
     fn address_data(&self) -> Vec<HashMap<String, OwnedValue>> {
         let (addresses, ..) = self.model.lock().unwrap().ip(self.i);
         addresses.into_iter().map(|(a, p)| HashMap::from([("address".to_owned(), value(Value::from(a))), ("prefix".to_owned(), value(Value::from(p)))])).collect()
@@ -1166,39 +1410,9 @@ impl Ip4Obj {
     }
 
     #[zbus(property)]
-    fn route_data(&self) -> Vec<HashMap<String, OwnedValue>> {
-        let m = self.model.lock().unwrap();
-        if m.devices[self.i].route == Route::Subnet {
-            let ip = m.devices[self.i].lease.address.parse::<std::net::Ipv4Addr>().unwrap();
-            let subnet = std::net::Ipv4Addr::from(u32::from(ip) & !255);
-            return vec![HashMap::from([("dest".into(), value(Value::from(subnet.to_string()))), ("prefix".into(), 24u32.into())])];
-        }
-        let gateway = m.ip(self.i).1;
-        if gateway.is_empty() {
-            return Vec::new();
-        }
-        vec![HashMap::from([
-            ("dest".into(), value(Value::from("0.0.0.0"))),
-            ("prefix".into(), 0u32.into()),
-            ("next-hop".into(), value(Value::from(gateway))),
-            ("metric".into(), (m.metric(self.i) as u32).into()),
-        ])]
-    }
-
-    #[zbus(property)]
     fn nameserver_data(&self) -> Vec<HashMap<String, OwnedValue>> {
         let (.., dns) = self.model.lock().unwrap().ip(self.i);
         dns.into_iter().map(|a| HashMap::from([("address".to_owned(), value(Value::from(a)))])).collect()
-    }
-}
-
-struct Ip6Obj;
-
-#[zbus::interface(name = "org.freedesktop.NetworkManager.IP6Config")]
-impl Ip6Obj {
-    #[zbus(property)]
-    fn gateway(&self) -> String {
-        "fe80::1".into()
     }
 }
 
@@ -1323,13 +1537,21 @@ impl Dhcp4Obj {
     fn options(&self) -> HashMap<String, OwnedValue> {
         let m = self.model.lock().unwrap();
         let d = &m.devices[self.i];
-        let mut out = HashMap::from([
-            ("ip_address".to_owned(), value(Value::from(d.lease.address.as_str()))),
-            ("subnet_mask".to_owned(), value(Value::from("255.255.255.0"))),
-            ("expiry".to_owned(), value(Value::from(d.lease.expiry.to_string()))),
-        ]);
-        if !matches!(d.route, Route::Local | Route::Ipv6) && !d.lease.gateway.is_empty() {
-            out.insert("routers".into(), value(Value::from(d.lease.gateway.as_str())));
+        let mut out = HashMap::from([("ip_address".to_owned(), value(Value::from(d.lease.address.as_str())))]);
+        if let Some(expiry) = d.details.expiry {
+            let prefix = d.details.prefix.unwrap_or(24);
+            let mask = std::net::Ipv4Addr::from(u32::MAX << (32 - prefix));
+            out.insert("subnet_mask".into(), value(Value::from(mask.to_string())));
+            out.insert("expiry".into(), value(Value::from(expiry.to_string())));
+            if !matches!(d.route, Route::Local | Route::Ipv6) && !d.lease.gateway.is_empty() {
+                out.insert("routers".into(), value(Value::from(d.lease.gateway.as_str())));
+            }
+            if m.dock.is_some() {
+                out.insert("dhcp_lease_time".into(), value(Value::from("3600")));
+                if !d.details.no_dns {
+                    out.insert("domain_name_servers".into(), value(Value::from(d.lease.dns.join(" "))));
+                }
+            }
         }
         if let Some((p, Some(url))) = &m.portal
             && *p == self.i
@@ -1347,7 +1569,28 @@ struct Control {
 #[zbus::interface(name = "org.olo.NmFake")]
 impl Control {
     async fn tell(&self, what: String, #[zbus(connection)] conn: &zbus::Connection, #[zbus(object_server)] server: &zbus::ObjectServer) -> zbus::fdo::Result<String> {
+        if what == "dock counters" {
+            if self.model.lock().unwrap().dock.is_none() {
+                return Err(fail("start nm-fake with --dock"));
+            }
+            let stats = "org.freedesktop.NetworkManager.Device.Statistics";
+            let counters = HashMap::from([("TxBytes", Value::from(4096u64)), ("RxBytes", Value::from(8192u64))]);
+            conn.emit_signal(None::<zbus::names::BusName>, dev_path(0).as_str(), "org.freedesktop.DBus.Properties", "PropertiesChanged", &(stats, counters, Vec::<&str>::new())).await.map_err(fail)?;
+            return Ok(self.model.lock().unwrap().state_json());
+        }
         let words: Vec<&str> = what.split_whitespace().collect();
+        if let ["dock", error @ ("no-reply" | "denied")] = words.as_slice() {
+            {
+                let mut m = self.model.lock().unwrap();
+                m.change_dock("prefer-wifi")?;
+                m.device_error = Some(if *error == "no-reply" { zbus::fdo::Error::NoReply("GetDevices timed out".into()) } else { zbus::fdo::Error::AccessDenied("GetDevices refused".into()) });
+            }
+            // Exactly one change. The same owner will answer the next read
+            // without sending a second signal to rescue a stale display.
+            let changed = HashMap::<&str, Value>::new();
+            conn.emit_signal(None::<zbus::names::BusName>, NM_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", &(NM, changed, vec!["PrimaryConnection"])).await.map_err(fail)?;
+            return Ok(self.model.lock().unwrap().state_json());
+        }
         // The device still advertises a path while its IPv4 object goes away.
         if let [iface, mode @ ("retire-ip4" | "restore-ip4")] = words.as_slice() {
             let i = self.model.lock().unwrap().devices.iter().position(|d| d.iface == *iface).ok_or_else(|| fail("no such interface"))?;
@@ -1369,6 +1612,11 @@ impl Control {
             let before = m.seen();
             let kind = |w: &str| if w == "wired" { TYPE_ETHERNET } else { TYPE_WIFI };
             match words.as_slice() {
+                ["dock", "negotiating"] => {
+                    m.change_dock("replug")?;
+                    m.dock_speed = 0;
+                }
+                ["dock", case] => m.change_dock(case)?,
                 ["permission", p @ ("yes" | "auth" | "no" | "absent")] => {
                     permissions_changed = m.permission != *p;
                     m.permission = (*p).into();
@@ -1393,9 +1641,10 @@ impl Control {
                     match *mode {
                         "remove" => {
                             m.deactivate(i, 0, 0);
+                            m.devices[i].details.absent = true;
                             removed = Some(i);
                         }
-                        "renew" => m.devices[i].lease.expiry += 3600,
+                        "renew" => *m.devices[i].details.expiry.as_mut().ok_or_else(|| fail("no active lease"))? += 3600,
                         "conflict" => m.devices[i].reason = 64,
                         "replace" => {
                             let other = m.saved.iter().find(|s| s.kind() == TYPE_ETHERNET && Some(s.n) != m.devices[i].active).ok_or_else(|| fail("no second profile"))?;
@@ -1556,24 +1805,35 @@ fn main() {
         aps: Vec::new(),
         wireless: true,
         dump: None,
-        defaults: conf_defaults(),
+        defaults: Vec::new(),
+        dock: None,
         vpns: Vec::new(),
         portal: None,
         check_uri: "http://fedoraproject.org/static/hotspot.txt".into(),
         checks: 0,
+        dock_speed: 1000,
+        device_error: None,
+        applied_reads: 0,
     };
     let (mut wired, mut wifi, mut adapter, mut tell, mut in_range) = (0u8, None::<String>, false, None::<String>, Vec::new());
     let mut external = Vec::new();
+    let (mut docked, mut extra, mut unsupported, mut explicit) = (false, None, false, false);
     let mut args = std::env::args().skip(1);
     let usage = || -> ! {
         eprintln!(
-            "usage: nm-fake [--address ADDRESS] [--network SSID:PASSWORD]… [--enterprise SSID]… [--ap SSID:STRENGTH]… [--wired] [--wifi SSID | --wifi-adapter] [--external IFACE]… [--check-uri URI] [--dump FILE] | --tell WHAT"
+            "usage: nm-fake [--address ADDRESS] [--network SSID:PASSWORD]… [--enterprise SSID]… [--ap SSID:STRENGTH]… [--wired]… [--wifi SSID | --wifi-adapter] [--dock [--extra-wired IFACE] | --unsupported] [--external IFACE]… [--check-uri URI] [--dump FILE] | --tell WHAT"
         );
         std::process::exit(2)
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--address" => address = args.next().unwrap_or_else(|| usage()),
+            "--address" => {
+                explicit = true;
+                address = args.next().unwrap_or_else(|| usage());
+            }
+            "--dock" => docked = true,
+            "--extra-wired" => extra = Some(args.next().unwrap_or_else(|| usage())),
+            "--unsupported" => unsupported = true,
             "--network" => {
                 let net = args.next().unwrap_or_else(|| usage());
                 let (ssid, psk) = net.split_once(':').unwrap_or((net.as_str(), ""));
@@ -1603,6 +1863,10 @@ fn main() {
             _ => usage(),
         }
     }
+    if (docked || unsupported || extra.is_some() || tell.as_deref().is_some_and(|w| w.starts_with("dock "))) && (!explicit || !dock::private_bus(&address)) {
+        eprintln!("nm-fake: diagnostics need --address unix:path=… on a private test bus");
+        std::process::exit(2);
+    }
     if let Some(what) = tell {
         let answer = zbus::blocking::connection::Builder::address(address.as_str())
             .and_then(|b| b.build())
@@ -1615,6 +1879,19 @@ fn main() {
             }
         }
         return;
+    }
+    if extra.is_some() && !docked {
+        usage();
+    }
+    if docked {
+        if model.dump.is_some() || !model.saved.is_empty() || wired != 0 || adapter || wifi.is_some() || !external.is_empty() || unsupported {
+            usage();
+        }
+        wired = 1;
+        wifi = Some("Workshop".into());
+        model.check_uri = "http://connectivity.example.test/check".into();
+    } else if !unsupported {
+        model.defaults = conf_defaults();
     }
     for (k, (ssid, strength, secure)) in in_range.into_iter().enumerate() {
         if !model.aps.iter().any(|a| a.ssid == ssid) {
@@ -1636,7 +1913,7 @@ fn main() {
             active: None,
             applied: Settings::new(),
             ap: None,
-            lease: Lease { expiry, address: format!("192.168.{}.20", k + 1), gateway: format!("192.168.{}.1", k + 1), dns: vec![format!("192.168.{}.1", k + 1)] },
+            lease: Lease { address: format!("192.168.{}.20", k + 1), gateway: format!("192.168.{}.1", k + 1), dns: vec![format!("192.168.{}.1", k + 1)] },
             default_metric: 100,
             external: false,
             route: Route::Present,
@@ -1644,6 +1921,7 @@ fn main() {
             attempts: 0,
             reapplied: 0,
             last_reapply: None,
+            details: Details { expiry: Some(expiry), ..Details::default() },
         });
         let i = model.devices.len() - 1;
         model.activate(n, i).expect("the wired connection");
@@ -1658,7 +1936,7 @@ fn main() {
             active: None,
             applied: Settings::new(),
             ap: None,
-            lease: Lease { expiry, address: "10.0.0.42".into(), gateway: "10.0.0.1".into(), dns: vec!["10.0.0.1".into()] },
+            lease: Lease { address: "10.0.0.42".into(), gateway: "10.0.0.1".into(), dns: vec!["10.0.0.1".into()] },
             default_metric: 600,
             external: false,
             route: Route::Present,
@@ -1666,6 +1944,7 @@ fn main() {
             attempts: 0,
             reapplied: 0,
             last_reapply: None,
+            details: Details { expiry: Some(expiry), ..Details::default() },
         });
         if let Some(ssid) = &wifi {
             if !model.aps.iter().any(|a| a.ssid == *ssid) {
@@ -1694,7 +1973,7 @@ fn main() {
             active: None,
             applied: Settings::new(),
             ap: None,
-            lease: Lease { expiry, address: String::new(), gateway: String::new(), dns: Vec::new() },
+            lease: Lease { address: String::new(), gateway: String::new(), dns: Vec::new() },
             default_metric: 0,
             external: true,
             route: Route::Present,
@@ -1702,9 +1981,14 @@ fn main() {
             attempts: 0,
             reapplied: 0,
             last_reapply: None,
+            details: Details { expiry: Some(expiry), ..Details::default() },
         });
         let i = model.devices.len() - 1;
         model.activate(n, i).expect("the tunnel");
+    }
+    if docked && let Err(why) = model.prepare_dock(extra) {
+        eprintln!("nm-fake: {why}");
+        std::process::exit(2);
     }
     let (saved, devices, aps) = (model.saved.iter().map(|s| s.n).collect::<Vec<_>>(), model.devices.iter().map(|d| d.kind).collect::<Vec<_>>(), model.aps.len());
     model.write_dump();
@@ -1718,7 +2002,15 @@ fn main() {
     };
     let server = conn.object_server();
     let m = || model.clone();
-    server.at(NM_PATH, Nm { model: m() }).expect("NetworkManager");
+    if !unsupported {
+        server.at(NM_PATH, Nm { model: m() }).expect("NetworkManager");
+    }
+    server.at(DNS_PATH, dock::DnsManager(m())).expect("DNS configuration");
+    let fixture_vpn = model.lock().unwrap().dock.as_ref().map(|d| d.vpn);
+    if let Some(vpn) = fixture_vpn {
+        server.at(dock::NO_ROUTES, dock::Legacy(Ip4Obj { model: m(), i: 0 })).expect("an older IP configuration");
+        server.at(vpn_path(vpn).as_str(), VpnActiveObj { model: m(), n: vpn }).expect("a VPN");
+    }
     server.at(SETTINGS_PATH, SettingsObj { model: m() }).expect("settings");
     server.at(CONTROL_PATH, Control { model: m() }).expect("control");
     for n in &saved {
@@ -1734,7 +2026,7 @@ fn main() {
         }
         server.at(active_path(i).as_str(), ActiveObj { model: m(), i }).expect("an active connection");
         server.at(ip4_path(i).as_str(), Ip4Obj { model: m(), i }).expect("an IPv4 configuration");
-        server.at(ip6_path(i).as_str(), Ip6Obj).expect("an IPv6 configuration");
+        server.at(ip6_path(i).as_str(), dock::Ip6).expect("an IPv6 configuration");
         server.at(dhcp4_path(i).as_str(), Dhcp4Obj { model: m(), i }).expect("a DHCP configuration");
     }
     for i in 0..aps {

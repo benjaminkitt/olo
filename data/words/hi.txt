@@ -13490,6 +13490,360 @@ Neither kind of Rex server is in use on {}. Start one of them:
 Network
 नेटवर्क
 
+{} answered the address check
+{} ने पते की जाँच का जवाब दिया
+
+Address conflict
+पते का टकराव
+
+Affected address: {}
+प्रभावित पता: {}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+कोई दूसरा डिवाइस {} को मिले पते का इस्तेमाल कर रहा है। फिर से जुड़ने पर कोई दूसरा पता मिल सकता है।
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+कोई दूसरा डिवाइस {} के लिए तय पते का इस्तेमाल कर रहा है। अपने नेटवर्क व्यवस्थापक से स्थिर पते की पुष्टि करें।
+
+Apply each network change separately.
+नेटवर्क में एक बार में एक ही बदलाव लागू करें।
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+सिर्फ़ {} और {} की ARP सेटिंग बदलें? Doctor दोनों अडैप्टर चालू रखेगा और अगली बार जुड़ने के लिए ये सेटिंग सहेज लेगा।
+
+Confirmed
+पुष्टि हुई
+
+Current MAC address: {}
+मौजूदा MAC पता: {}
+
+DNS problem
+DNS की समस्या
+
+Diagnosis: {}
+निदान: {}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor इस अडैप्टर को फिर से जोड़कर DHCP लीज़ माँग सकता है। इससे डेटा ट्रांसफ़र और रिमोट सत्र बीच में रुक सकते हैं।
+
+Doctor can start NetworkManager for this session.
+Doctor इस सत्र के लिए NetworkManager शुरू कर सकता है।
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor नेटवर्क की इस समस्या की जाँच नहीं कर सका। दोबारा कोशिश करने के लिए “फिर जाँचें” पर क्लिक करें।
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor का NetworkManager से संपर्क नहीं हुआ। जाँचें कि कौन सी सेवा इस कंप्यूटर के कनेक्शन सँभालती है।
+
+Doctor couldn’t verify the connection after requesting a new lease.
+नई लीज़ माँगने के बाद Doctor कनेक्शन की पुष्टि नहीं कर सका।
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor ने बदलाव लागू कर दिया, लेकिन उसे पूर्ववत करने का रिकॉर्ड अपडेट नहीं कर सका।
+
+Doctor removed its ARP rule and kept later changes.
+Doctor ने अपना ARP नियम हटा दिया और बाद में किए गए बदलाव बरकरार रखे।
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor ने NetworkManager शुरू किया, लेकिन उसकी स्थिति की पुष्टि नहीं कर सका।
+
+Doctor stopped NetworkManager.
+Doctor ने NetworkManager रोक दिया।
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor इन दोनों अडैप्टर पर arp_ignore का मान 1 और arp_announce का मान 2 करेगा। ज़्यादा सख़्त सेटिंग बनी रहेंगी और पते के टकराव की जाँच चालू रहेगी।
+
+Ethernet is interfering with Wi-Fi
+Ethernet से Wi-Fi में बाधा आ रही है
+
+Fix…
+ठीक करें…
+
+IP addresses: {}
+IP पते: {}
+
+Likely
+संभावित
+
+Limited connectivity
+सीमित कनेक्टिविटी
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+{} पर नामों से पते नहीं मिल सके। इस कनेक्शन की DNS सेटिंग जाँचें।
+
+NetworkManager event: {}
+NetworkManager की घटना: {}
+
+NetworkManager is running.
+NetworkManager चल रहा है।
+
+NetworkManager is unavailable
+NetworkManager उपलब्ध नहीं है
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager ने {} पर पते के टकराव की सूचना दी। Doctor दूसरे डिवाइस की पहचान नहीं कर सका।
+
+NetworkManager reports limited internet access on {}.
+NetworkManager के अनुसार {} पर इंटरनेट की सुविधा सीमित है।
+
+No IP address
+IP पता नहीं है
+
+No default route
+डिफ़ॉल्ट रूट नहीं है
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo नेटवर्क की सभी सेटिंग बहाल नहीं कर सका। फिर कोशिश करने से पहले अडैप्टर जाँचें।
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo नेटवर्क की मरम्मत वाली फ़ाइलों की पुष्टि नहीं कर सका। फिर कोशिश करने से पहले इन फ़ाइलों को जाँचें।
+
+Permanent MAC address: {}
+स्थायी MAC पता: {}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+नई DHCP लीज़ माँगने के लिए {} को फिर से जोड़ें? इससे डेटा ट्रांसफ़र रुक सकता है और रिमोट सत्रों का कनेक्शन टूट सकता है।
+
+Reconnect…
+फिर जुड़ें…
+
+Renewing the connection
+कनेक्शन का नवीनीकरण हो रहा है
+
+Repeated connection loss
+बार-बार कनेक्शन टूटना
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+पिछली ARP सेटिंग बहाल करें? Doctor बाद में किए गए बदलावों को वैसा ही रहने देगा।
+
+Restoring the adapters’ previous ARP settings
+अडैप्टर की पिछली ARP सेटिंग बहाल हो रही हैं
+
+Route priority: {}
+रूट की प्राथमिकता: {}
+
+Router: {}
+राउटर: {}
+
+Start NetworkManager? It may activate network connections automatically.
+NetworkManager शुरू करें? यह नेटवर्क कनेक्शन अपने आप चालू कर सकता है।
+
+Start NetworkManager…
+NetworkManager शुरू करें…
+
+Starting NetworkManager
+NetworkManager शुरू हो रहा है
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+NetworkManager रोकें? इससे डेटा ट्रांसफ़र रुक सकता है और रिमोट सत्रों का कनेक्शन टूट सकता है।
+
+Stopping NetworkManager
+NetworkManager रुक रहा है
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+ARP सेटिंग लागू हो गई हैं। Doctor कनेक्शन की पुष्टि नहीं कर सका।
+
+The ARP settings are in effect. The connection has recovered.
+ARP सेटिंग लागू हो गई हैं। कनेक्शन बहाल हो गया है।
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+ARP सेटिंग लागू हो गई हैं। कनेक्शन अभी बहाल नहीं हुआ है।
+
+The adapters or their settings changed. Check the network again.
+अडैप्टर या उनकी सेटिंग बदल गई हैं। नेटवर्क फिर से जाँचें।
+
+The connection has recovered.
+कनेक्शन बहाल हो गया है।
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+कनेक्शन अभी तैयार नहीं है। कनेक्शन बहाल हुआ या नहीं, यह जानने के लिए “फिर जाँचें” पर क्लिक करें।
+
+The network administrator has already set these options. Review them before making changes.
+नेटवर्क व्यवस्थापक ने ये विकल्प पहले ही तय कर दिए हैं। बदलाव करने से पहले इन्हें देख लें।
+
+The network changed. Click Check Again before trying this repair.
+नेटवर्क बदल गया है। मरम्मत की कोशिश करने से पहले “फिर जाँचें” पर क्लिक करें।
+
+The network repair was canceled.
+नेटवर्क की मरम्मत रद्द कर दी गई।
+
+This computer uses NetworkManager, but the service isn’t running.
+इस कंप्यूटर पर NetworkManager का इस्तेमाल होता है, लेकिन यह सेवा अभी नहीं चल रही है।
+
+This network problem is no longer listed.
+नेटवर्क की यह समस्या अब सूची में नहीं है।
+
+Two adapters are answering for one address
+दो अडैप्टर एक ही पते के लिए जवाब दे रहे हैं
+
+Uncertain
+अनिश्चित
+
+Undo restores only ARP settings that still match Doctor’s changes.
+“पूर्ववत करें” सिर्फ़ वही ARP सेटिंग बहाल करता है जो Doctor के बदलाव के बाद नहीं बदली हैं।
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+“पूर्ववत करें” NetworkManager को तभी रोकता है जब Doctor का शुरू किया हुआ प्रोग्राम अब भी चल रहा हो।
+
+Updating the two adapters’ ARP settings
+दोनों अडैप्टर की ARP सेटिंग अपडेट हो रही हैं
+
+Wi-Fi is interfering with Ethernet
+Wi-Fi से Ethernet में बाधा आ रही है
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} ने {} के पते की जाँच का जवाब दिया। इससे {} को अपने राउटर से जुड़ने में दिक्कत हो सकती है।
+
+{} didn’t receive an address from the DHCP server.
+{} को DHCP सर्वर से पता नहीं मिला।
+
+{} has lost its default route several times.
+{} का डिफ़ॉल्ट रूट कई बार हट गया।
+
+{} has no default route. Check the router address and routes for this connection.
+{} का कोई डिफ़ॉल्ट रूट नहीं है। इस कनेक्शन के राउटर का पता और रूट जाँचें।
+
+{} has no usable IP address. Check its connection settings.
+{} के पास इस्तेमाल करने लायक कोई IP पता नहीं है। इसकी कनेक्शन सेटिंग जाँचें।
+
+{} interface: {}
+{} इंटरफ़ेस: {}
+
+{} lost its default route several times. The route is back now.
+{} का डिफ़ॉल्ट रूट कई बार हट गया। अब वह बहाल हो गया है।
+
+{} received a DHCP lease but has no default route to the router.
+{} को DHCP लीज़ मिली, लेकिन राउटर तक पहुँचने का कोई डिफ़ॉल्ट रूट नहीं है।
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo सेवाओं को दिखाए गए क्रम में प्राथमिकता देता है। सही का निशान बताता है कि कौन सी सेवा इस्तेमाल हो रही है।
+
+Open Doctor…
+Doctor खोलें…
+
+Olo Doctor couldn’t open.
+Olo Doctor नहीं खुल सका।
+
+Available as a fallback
+वैकल्पिक कनेक्शन के तौर पर उपलब्ध
+
+{} answered requests for the IP address of {}.
+{} ने {} के IP पते के लिए आए अनुरोधों का जवाब दिया।
+
+Another device is using the IP address of {}.
+कोई दूसरा डिवाइस {} का IP पता इस्तेमाल कर रहा है।
+
+NetworkManager reported an address conflict on {}.
+NetworkManager ने {} पर पते के टकराव की सूचना दी।
+
+{} didn’t get an IP address.
+{} को IP पता नहीं मिला।
+
+{} got an address from DHCP but has no default route.
+{} को DHCP से पता मिला, लेकिन कोई डिफ़ॉल्ट रूट नहीं है।
+
+{} has no default route.
+{} का कोई डिफ़ॉल्ट रूट नहीं है।
+
+Check the DNS settings for {}.
+{} की DNS सेटिंग जाँचें।
+
+{} has repeatedly lost its default route.
+{} का डिफ़ॉल्ट रूट बार-बार हट गया।
+
+{} has limited internet access.
+{} पर इंटरनेट की सुविधा सीमित है।
+
+Current MAC address:
+मौजूदा MAC पता:
+
+Permanent MAC address:
+स्थायी MAC पता:
+
+Address assignment:
+पते का आवंटन:
+
+Lease expires:
+लीज़ की समाप्ति:
+
+Internet access:
+इंटरनेट की सुविधा:
+
+Default route:
+डिफ़ॉल्ट रूट:
+
+Route priority:
+रूट की प्राथमिकता:
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+इस कंप्यूटर के दूसरे अडैप्टर ने इस IP पते के लिए जवाब दिया।
+
+Another device is using this IP address.
+कोई दूसरा डिवाइस इस IP पते का इस्तेमाल कर रहा है।
+
+The adapter received an IP address but no default route.
+अडैप्टर को IP पता मिला लेकिन डिफ़ॉल्ट रूट नहीं मिला।
+
+Doctor can reconnect this adapter to request a new address.
+Doctor इस अडैप्टर को फिर से जोड़कर नया पता माँग सकता है।
+
+Doctor can help you start NetworkManager.
+Doctor आपको NetworkManager शुरू करने में मदद कर सकता है।
+
+Invalid network finding.
+नेटवर्क की जाँच का नतीजा मान्य नहीं है।
+
+The connection or its diagnosis changed. Check Network again.
+कनेक्शन या उसका निदान बदल गया है। “नेटवर्क” फिर से जाँचें।
+
+The network changed. Check it again before continuing.
+नेटवर्क बदल गया है। आगे बढ़ने से पहले इसे फिर से जाँचें।
+
+NetworkManager did not confirm the change.
+NetworkManager ने बदलाव की पुष्टि नहीं की।
+
+NetworkManager did not renew this connection.
+NetworkManager ने इस कनेक्शन का नवीनीकरण नहीं किया।
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager ने समय पर कनेक्शन की पुष्टि नहीं की। “नेटवर्क” फिर से जाँचें।
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor ने इंतज़ार करना बंद कर दिया है। NetworkManager अब भी कनेक्शन स्थापित कर सकता है।
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager शुरू हुआ लेकिन उसने जवाब नहीं दिया। Doctor ने उसे फिर से रोक दिया।
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager ने जवाब नहीं दिया। आगे बढ़ने से पहले सेवा जाँचें।
+
+Started NetworkManager
+NetworkManager शुरू किया गया
+
+Updated the adapters’ ARP settings
+अडैप्टर की ARP सेटिंग अपडेट की गईं
+
+The Ethernet adapter or its connection changed.
+Ethernet अडैप्टर या उसका कनेक्शन बदल गया है।
+
+Adapters at the time of repair: {} and {}
+मरम्मत के समय के अडैप्टर: {} और {}
+
+Updated ARP settings for {} and {}
+{} और {} की ARP सेटिंग अपडेट की गईं
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+DHCP लीज़ में एक राउटर दिया गया है। हो सकता है कि कनेक्शन चालू रहते हुए भी रूट हट रहा हो।
+
+Olo is using {}. {} has no default route.
+Olo {} का इस्तेमाल कर रहा है। {} का कोई डिफ़ॉल्ट रूट नहीं है।
+
 Network name
 नेटवर्क नाम
 

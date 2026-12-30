@@ -190,9 +190,9 @@ pub struct Fix {
 }
 
 impl Fix {
-    /// A capability grant or interactive wizard requires its own button or explicit CLI name.
+    /// Grants, wizards and network changes need their own button or explicit CLI name.
     pub fn batchable(&self) -> bool {
-        !self.steps.iter().any(|step| matches!(step, Step::SetCompositorGrant { .. } | Step::OpenPqcWizard))
+        !self.steps.iter().any(|step| matches!(step, Step::SetCompositorGrant { .. } | Step::OpenPqcWizard | Step::Network(_)))
     }
 }
 
@@ -241,6 +241,11 @@ pub struct Report {
     /// The history behind each displayed Undo, keyed by its action id.
     #[serde(skip)]
     pub(crate) applied: BTreeMap<String, crate::applied::Applied>,
+    /// The command-line report includes the evidence for these findings.
+    /// The entire device list stays in memory. A report read from disk
+    /// cannot supply current evidence for a repair.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none", serialize_with = "crate::network::serialize_findings")]
+    pub(crate) network: Option<Box<olo_system::network::health::Health>>,
 }
 
 /// Keep data such as a desktop name separate from words like “for 2 days”.
@@ -399,6 +404,9 @@ impl Report {
         self.ignored.extend(other.ignored);
         self.details.extend(other.details);
         self.applied.extend(other.applied);
+        if other.network.is_some() {
+            self.network = other.network;
+        }
     }
 
     /// The findings most pressing first (critical, problems, what's
@@ -942,12 +950,25 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 /// (`OLO_DOCTOR_DEMO`: a made-up report, one of everything, to look at
 /// headless; the tray isn't told.)
 pub fn look() -> Report {
+    look_with_network(true)
+}
+
+/// Deskbar follows network events directly. The periodic Doctor check
+/// neither reads the network again nor sends a second notification.
+pub(crate) fn look_for_watcher() -> Report {
+    look_with_network(false)
+}
+
+fn look_with_network(network: bool) -> Report {
     if crate::demo::on() {
         return crate::demo::report();
     }
     let mut report = crate::applied::with_history(|| {
         let mut report = scan(&Roots::real());
         report.merge(crate::suggest::scan());
+        if network {
+            crate::network::append(&mut report, olo_system::network::health::scan());
+        }
         fixes_this_system_makes(&mut report, Path::new("/"));
         report.set_aside(&crate::ignored::all());
         report
@@ -999,7 +1020,8 @@ pub fn tell_tray(report: &Report) {
     if crate::demo::on() {
         return;
     }
-    let issues: Vec<&Finding> = report.findings.iter().filter(|f| f.severity.is_problem() || (f.fix.is_some() && f.severity == Severity::Advice)).collect();
+    let issues: Vec<&Finding> =
+        report.findings.iter().filter(|f| crate::network::problem(report, &f.id).is_none() && (f.severity.is_problem() || (f.fix.is_some() && f.severity == Severity::Advice))).collect();
     let found = olo_protocol::doctor::DoctorFound {
         issues: issues.iter().map(|f| f.title.clone()).collect(),
         problems: issues.iter().filter(|f| f.severity.is_problem()).count(),

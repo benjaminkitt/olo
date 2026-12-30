@@ -45,6 +45,10 @@ pub struct Applied {
     pub undo: Vec<Step>,
     #[serde(default)]
     pub kept: Vec<String>,
+    /// What the two interfaces were called when the person chose the
+    /// repair. Only the receipt in `undo` can identify a rule to remove.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_adapters: Option<[String; 2]>,
 }
 
 impl Applied {
@@ -56,16 +60,56 @@ impl Applied {
         }
         let finding = report.find(id)?;
         let fix = finding.fix.as_ref()?;
-        Some(Self::from_fix(id, &finding.title, fix))
+        let mut applied = Self::from_fix(id, &finding.title, fix);
+        if let Some(problem) = crate::network::problem(report, id)
+            && problem.action == Some(olo_system::network::health::Action::LimitArp)
+            && let (Some(local), Some(peer)) = (&problem.local, &problem.peer)
+        {
+            applied.network_adapters = Some([local.interface.clone(), peer.interface.clone()]).filter(Self::valid_names);
+        }
+        Some(applied)
+    }
+
+    fn valid_names(names: &[String; 2]) -> bool {
+        names[0] != names[1] && names.iter().all(|name| !name.is_empty() && name.len() < libc::IFNAMSIZ && !name.chars().any(char::is_control))
+    }
+
+    pub(crate) fn adapter_names(&self) -> Option<&[String; 2]> {
+        self.network_adapters.as_ref().filter(|names| Self::valid_names(names))
+    }
+
+    pub(crate) fn repair_time(&self) -> String {
+        olo_kit::clock::full(self.at as i64, olo_kit::clock::twenty_four_hour())
     }
 
     fn from_fix(id: &str, title: &str, fix: &Fix) -> Self {
-        Self { id: id.into(), title: title.into(), label: fix.label.clone(), root: fix.root, at: 0, undo: vec![], kept: vec![] }
+        Self { id: id.into(), title: title.into(), label: fix.label.clone(), root: fix.root, at: 0, undo: vec![], kept: vec![], network_adapters: None }
+    }
+
+    /// Describe what Doctor changed. The connection may still need a
+    /// separate repair. Keep the exact saved record for checked removal.
+    pub(crate) fn show_in(self, report: &mut Report) {
+        use crate::network::Repair;
+        let title = match crate::network::step(&self.undo) {
+            Some(Repair::StopManager(_)) => olo_kit::en!("Started NetworkManager").into(),
+            Some(Repair::RestoreArp(_)) => match self.adapter_names() {
+                Some([local, peer]) => olo_kit::en!("Updated ARP settings for {} and {}", local, peer),
+                None => olo_kit::en!("Updated the adapters’ ARP settings").into(),
+            },
+            _ => self.title.clone(),
+        };
+        let id = format!("{PREFIX}{}", self.id);
+        report.undo.push(Undo { id: id.clone(), title, fix: Fix { label: "Undo".into(), root: self.root, steps: self.undo.clone() } });
+        report.applied.insert(id, self);
     }
 
     /// "Today, “Present as Hands-Free”. Undo: writing /etc/… and
     /// restarting bluetooth.service.", and what of it can't be undone.
     pub fn line(&self) -> String {
+        if let Some(repair) = crate::network::step(&self.undo) {
+            let when = if matches!(repair, crate::network::Repair::RestoreArp(_)) { self.repair_time() } else { olo_kit::when::day(self.at as i64, olo_kit::when::now()) };
+            return format!("{when}  {}", olo_kit::words::tr(repair.undo_line()));
+        }
         let lower = |s: String| {
             let mut c = s.chars();
             c.next().map(|f| f.to_lowercase().chain(c).collect::<String>()).unwrap_or_default()
@@ -291,6 +335,11 @@ fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
         let gone: Vec<Applied> = before
             .into_iter()
             .filter(|a| {
+                // A route can still be down after a successful ARP change.
+                // Only the saved settings establish whether Undo applies.
+                if crate::network::step(&a.undo).is_some() {
+                    return false;
+                }
                 if a.id == RTKIT_INSTALL {
                     return match same_rtkit(root, a.at) {
                         Ok(same) => !same,
@@ -327,9 +376,12 @@ fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
         if a.undo.is_empty() || unverified.as_ref() == Some(&a) {
             continue;
         }
-        let id = format!("{PREFIX}{}", a.id);
-        report.undo.push(Undo { id: id.clone(), title: a.title.clone(), fix: Fix { label: "Undo".into(), root: a.root, steps: a.undo.clone() } });
-        report.applied.insert(id, a);
+        if let Some(repair) = crate::network::step(&a.undo)
+            && (root != Path::new("/") || report.network.is_none() || !repair.unchanged())
+        {
+            continue;
+        }
+        a.show_in(&mut report);
     }
     report
 }
@@ -409,7 +461,7 @@ pub(crate) mod tests {
     }
 
     fn fix(id: &str) -> Applied {
-        Applied { id: id.into(), title: id.into(), label: "Fix".into(), at: 1, root: false, undo: vec![], kept: vec!["Kept".into()] }
+        Applied { id: id.into(), title: id.into(), label: "Fix".into(), at: 1, root: false, undo: vec![], kept: vec!["Kept".into()], network_adapters: None }
     }
 
     #[test]
@@ -563,6 +615,7 @@ pub(crate) mod tests {
             root: true,
             undo: vec![Step::WriteFile { path: "/etc/x.conf".into(), content: content.into(), mode: 0o644 }],
             kept: Vec::new(),
+            network_adapters: None,
         };
         assert!(all().is_empty());
         add(entry("a", "old")).unwrap();

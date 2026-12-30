@@ -66,6 +66,8 @@ pub enum Step {
     },
     /// Have NetworkManager read its configuration again.
     NetworkManagerReload,
+    /// One incident and one action. Its inverse is known after it runs.
+    Network(Box<crate::network::Repair>),
     /// Have the session bus read its configuration again (a user's D-Bus
     /// activation file written: it applies at once).
     SessionBusReload,
@@ -348,6 +350,7 @@ impl Step {
             Step::WriteFile { path, .. } => format!("Writing {}", path.display()),
             Step::CopyFile { to, .. } | Step::InstallProgram { to, .. } => format!("Installing {}", to.display()),
             Step::NetworkManagerReload => "Reloading NetworkManager's settings".into(),
+            Step::Network(repair) => repair.progress().into(),
             Step::SessionBusReload => "Reloading the session bus's settings".into(),
             Step::SetSessionEnvironment { vars } => format!("Setting {} for the session", vars.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ")),
             Step::WriteSysfs { path, value } => format!("Setting {} to {value}", path.display()),
@@ -414,6 +417,9 @@ impl Step {
     /// own, and on Arch, where the change holds the lock, could undo a
     /// package another program installed in between.)
     pub(crate) fn run_recorded(&self, progress: &mut dyn FnMut(String), stopped: &dyn Fn() -> bool) -> Result<Inverse, String> {
+        if let Step::Network(repair) = self {
+            return repair.run(stopped);
+        }
         use olo_system::packages::arch::{self, Operation};
         if let Step::InstallPackages { names } | Step::RemovePackages { names } = self {
             let op = if matches!(self, Step::InstallPackages { .. }) { Operation::Install } else { Operation::Remove };
@@ -522,6 +528,7 @@ impl Step {
             Step::WriteFile { path, content, mode } => write_file(path, content, *mode).map_err(failed),
             Step::CopyFile { from, to, mode } => std::fs::read(from).and_then(|bytes| write_bytes(to, &bytes, *mode)).map_err(failed),
             Step::InstallProgram { from, to, mode, says } => install_program(from, to, *mode, says).map_err(failed),
+            Step::Network(_) => Err("Network changes require a recorded repair.".into()),
             Step::NetworkManagerReload => olo_system::network::reload().map_err(|e| format!("{}: {e}", self.describe())),
             Step::SessionBusReload => olo_system::env::reload_session_bus().map_err(|e| format!("{}: {e}", self.describe())),
             Step::SetSessionEnvironment { vars } => {
@@ -927,6 +934,7 @@ impl Step {
             | Step::LetSessionLockMemory { .. }
             | Step::LetOloOpenFiles { .. }
             | Step::ValidateSshdConfig
+            | Step::Network(_)
             | Step::OpenPqcWizard => Inverse::default(),
         }
     }
@@ -1220,6 +1228,9 @@ pub(crate) const GPU_RESTART_GONE: &str =
 /// is begun, so nothing of a request that can't be finished is done (the
 /// programs quit and the services stopped ahead of a card's restart).
 pub(crate) fn refused(steps: &[Step]) -> Option<&'static str> {
+    if steps.len() != 1 && steps.iter().any(|s| matches!(s, Step::Network(_))) {
+        return Some(olo_kit::en!("Apply each network change separately."));
+    }
     if steps.iter().any(|s| matches!(s, Step::RestartGpu { .. })) {
         return Some(GPU_RESTART_GONE);
     }

@@ -13,7 +13,7 @@ run alongside Rex.
 
 This guide describes Armada's commands. Follow the current project's
 rules for who may use them. When developing Olo itself, follow the
-checkout's `CLAUDE.md`. The lead uses at most eight concurrent native
+checkout's `CLAUDE.md`. The lead uses at most 16 concurrent native
 subagents in the current harness. Keep one checkout and leave
 Rust commands, larger tests, staging and local commits to the lead.
 Do not start extra Armada agents to work on Olo.

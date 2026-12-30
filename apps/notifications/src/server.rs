@@ -2472,6 +2472,11 @@ mod tests {
         assert!(!ok("olo-todo", &["--show", "uid-1", "--list", "../Work"]));
         assert!(!ok("olo-todo", &["--show", "uid-1", "--list", "Work", "more"]));
         assert!(ok("olo-rex", &["--focus-block", "h", "s", "block:1"]) && ok("olo-rex", &["--session", "first", "work"]) && ok("olo-rex", &["--focus-host", "h"]));
+        let incident = ["--network", "network-0a1234567812345678123456"];
+        let allowed = |key| crate::relaunch_for(Some("olo-doctor"), key, &v(&incident), None, None);
+        assert!(allowed("default") && allowed("open"));
+        assert!(!allowed("close") && !ok("olo-doctor", &["--fix", incident[1]]));
+        assert!(!ok("olo-doctor", &["--network", "Ethernet"]) && !ok("olo-doctor", &["--network", incident[1], "extra"]));
         assert!(ok("olo-screenshot", &["--saved", "delete", "/home/a/s.png", "1-2-3"]));
         assert!(!ok("olo-screenshot", &["--toggle-record"]), "another mode");
         assert!(!ok("olo-screenshot", &["--saved", "delete", "/home/a/s.png"]), "too few words");

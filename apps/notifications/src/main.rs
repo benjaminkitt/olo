@@ -2076,6 +2076,9 @@ pub fn relaunch_for(desktop_entry: Option<&str>, key: &str, args: &[String], fil
     if shows_saved(own_program(desktop_entry)) {
         return matches!(key, "default" | "show");
     }
+    if own_program(desktop_entry) == Some("olo-doctor") {
+        return matches!(key, "default" | "open");
+    }
     if own_program(desktop_entry) != Some("olo-screenshot") {
         return true;
     }
@@ -2145,6 +2148,11 @@ pub fn relaunch_allowed(desktop_entry: Option<&str>, args: &[String]) -> bool {
     let Some(program) = own_program(desktop_entry) else { return false };
     let Some((first, rest)) = args.split_first() else { return false };
     let value = |word: &str| !word.is_empty() && !word.starts_with('-') && !word.contains('\0');
+    // Deskbar can reopen the Network finding. A notification cannot
+    // request a repair, a reconnect or any other Doctor command.
+    if program == "olo-doctor" {
+        return first == "--network" && matches!(rest, [id] if olo_protocol::doctor::network_id(id));
+    }
     // An older reminder carries only the UID. A list-qualified one can
     // open that same view in a named list, with no other option.
     if let ("olo-todo", "--show", [uid, option, list]) = (program, first.as_str(), rest) {

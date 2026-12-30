@@ -28,6 +28,8 @@ pub mod kept_core;
 pub mod kernel;
 pub mod login_screen;
 pub mod needs;
+pub mod network;
+pub mod network_arp;
 pub mod notify;
 pub mod pqc;
 pub mod pqc_wizard;

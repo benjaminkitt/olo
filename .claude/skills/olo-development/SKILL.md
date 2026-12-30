@@ -17,8 +17,8 @@ team shares the selected branch in one checkout. Do not create additional
 worktrees or checkouts.
 
 The lead plans the work, keeps the [work list](../olo-worklist/SKILL.md)
-current and assigns independent tasks to at most eight concurrent native
-subagents in the current harness. Give each a clear outcome and separate
+current and can use up to 16 native subagents at once in the current
+session. Give each a clear outcome and separate
 files to edit. Always use the model and effort for the current harness.
 
 | Harness | Model | Effort |
@@ -34,13 +34,15 @@ files, evidence, outstanding checks and any conflicts to the lead.
 ## Verify and commit locally
 
 The lead reviews the changes and pictures and checks the wording with
-[humanizer](../humanizer/SKILL.md). Only the lead runs builds and larger
-tests. Use `jato dev` for the affected packages, as in this Tracker example.
+[humanizer](../humanizer/SKILL.md). Finish the team's edits and regression
+tests before the lead builds and verifies them together. Combine compatible
+packages in each Jato command. Share the resulting executables and give
+each live QA worker a separate private Agent Screen. For example, when
+a change affects both Tracker and Viewer, use one build for both.
 
 ```sh
-jato dev check -p olo-tracker --all-targets
-jato dev build -p olo-tracker
-jato dev test -p olo-tracker
+jato dev build -p olo-tracker -p olo-viewer
+jato dev test -p olo-tracker -p olo-viewer
 ```
 
 Stop a run at the first unexpected cache miss. Follow

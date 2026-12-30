@@ -281,8 +281,9 @@ jato dev test -p olo-browser -p olo-browser-engine
 built=$(tools/dev/dev-build -p olo-browser -p olo-browser-engine)
 ```
 
-The lead runs one build at a time. Keep the window, worker and package
-tool from the same revision. [dev-build](HACKING.md#finding-the-dev-programs-for-tsession)
+The lead builds Browser and its engine together after both sets of
+edits are ready. Keep the window, worker and package tool from the
+same revision. [dev-build](HACKING.md#finding-the-dev-programs-for-tsession)
 prints the folder where it kept the programs. If Jato is unavailable,
 use `cargo test` and the helper will use Cargo for the build too.
 Set `TMPDIR` to a private directory on disk before building Ladybird

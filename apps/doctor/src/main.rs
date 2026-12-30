@@ -3,6 +3,9 @@
 //! window and command line: app.rs).
 
 fn main() {
+    if let Some(code) = olo_doctor::network_arp::dispatch() {
+        std::process::exit(code);
+    }
     olo_crash::install();
     olo_doctor::run();
 }

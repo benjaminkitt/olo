@@ -24,7 +24,7 @@ Follow [CLAUDE.md](../../../CLAUDE.md) or [AGENTS.md](../../../AGENTS.md)
 and read [HACKING.md](../../../docs/HACKING.md) before editing. The same
 rules apply in Armada, a plain terminal and Rex.
 
-Only the lead delegates. Use up to eight concurrent native subagents
+Only the lead delegates. Use up to 16 concurrent native subagents
 across all work. Codex uses GPT-6.3 Astra at `max`, Claude Code uses
 Opus 5.6 at `max` and Antigravity (`agy`) uses Gemini 4 Neon at `xhigh`.
 If the current host cannot provide the specified agent, the lead handles
