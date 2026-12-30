@@ -789,16 +789,17 @@ impl Action {
                         if *kind == crate::tune::Tune::RexLimits && tuning.rex_limits.blocked.is_some() {
                             return (*kind, Vec::new());
                         }
-                        if *kind == crate::tune::Tune::RexLimits && tuning.of(*kind).met() && tuning.rex_limits.stale {
-                            return (*kind, vec![("Rex service file", "out of date".to_owned(), "updated".to_owned())]);
-                        }
-                        let rows = tuning
+                        let mut rows = tuning
                             .of(*kind)
                             .values
                             .iter()
                             .filter(|v| !v.met())
-                            .map(|v| (v.name, v.now.map_or("?".to_owned(), |now| crate::tune::said(v.name, now)), crate::tune::said(v.name, v.wanted)));
-                        (*kind, rows.collect())
+                            .map(|v| (v.name, v.now.map_or("?".to_owned(), |now| crate::tune::said(v.name, now)), crate::tune::said(v.name, v.wanted)))
+                            .collect::<Vec<_>>();
+                        if *kind == crate::tune::Tune::RexLimits && tuning.rex_limits.stale {
+                            rows.insert(0, ("Rex service file", "out of date".to_owned(), "updated".to_owned()));
+                        }
+                        (*kind, rows)
                     })
                     .filter(|(_, rows): &(_, Vec<_>)| !rows.is_empty())
                     .collect();
@@ -884,11 +885,15 @@ impl Action {
                                 }
                             }
                         }
-                        // Rex server limits drop-in gone stale after a Rex upgrade,
-                        // with all four numeric limits already met.
-                        Tune::RexLimits if stands.met() && tuning.rex_limits.stale => {
-                            let label = if several { kind.title() } else { "Rex service file" };
-                            lines.push(value(label, "out of date".to_owned(), "updated".to_owned(), true, false, false));
+                        // Rebuilding the file can also raise limits from the new unit.
+                        Tune::RexLimits if tuning.rex_limits.stale => {
+                            let group = several && !stands.met();
+                            if group {
+                                lines.push(Change::Group(kind.title().to_owned()));
+                            }
+                            let label = if several && !group { kind.title() } else { "Rex service file" };
+                            lines.push(value(label, "out of date".to_owned(), "updated".to_owned(), true, group, false));
+                            lines.extend(amounts().map(|(name, now, new)| value(name, now, new, false, group, true)));
                         }
                         // Temporary files, by itself: each variable Rex sets. Among
                         // others: one line of it, by its own name.
@@ -1397,6 +1402,11 @@ mod tests {
             comes.replace("rex.v1.kept.system=0", "rex.v1.kept.system=1").replace("rex.v1.stale.system=0", "rex.v1.stale.system=1\nrex.v1.pkg.system=/usr/bin/rex server run --log-format text --old");
         let stale_server = Server { tuning: Some(Tuning::read(&rex_stale)), ..Server::default() };
         assert_eq!(table(&apply_rex, &stale_server), ["Rex service file: out of date -> updated (plain)"]);
+        // The replacement unit raises two ceilings above Olo’s suggested limits.
+        let raised = rex_with_unit_hi.replace("rex.v1.stale.system=0", "rex.v1.stale.system=1\nrex.v1.pkg.system=/usr/bin/rex server run --log-format text");
+        let refreshed = Server { tuning: Some(Tuning::read(&raised)), ..Server::default() };
+        assert_eq!(table(&apply_rex, &refreshed), ["Rex service file: out of date -> updated (plain)", "--max-windows: 512 -> 1,024 #", "--max-blocks: 4,096 -> 8,192 #"]);
+        assert!(apply_rex.shown(&refreshed).contains("8,192"));
         assert!(
             apply_rex.what(&stale_server).contains("take effect when it next starts") && !apply_rex.what(&stale_server).contains("drop-in") && !apply_rex.what(&stale_server).contains("hold from"),
             "{}",
