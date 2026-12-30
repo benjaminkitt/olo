@@ -531,14 +531,33 @@ run = subprocess.Popen(
 writing = threading.Lock()
 testing = False
 
+def capture(stream, log):
+    # A test can leave a writer open after Cargo exits. Save what arrived
+    # even if a diagnostic ends without a newline. Only startup checks need
+    # complete lines.
+    pending = bytearray()
+    while block := stream.read1(64 * 1024):
+        with writing:
+            if output_log.closed:
+                return
+            log.write(block)
+        if testing:
+            continue
+        for piece in block.splitlines(keepends=True):
+            pending.extend(piece)
+            if piece.endswith(b"\n"):
+                yield pending
+                pending.clear()
+    if pending:
+        yield pending
+
 def watch(stream, log) -> None:
     global testing
     with stream:
-        for line in iter(stream.readline, b""):
+        for line in capture(stream, log):
             with writing:
                 if output_log.closed:
                     return
-                log.write(line)
                 if testing:
                     continue
                 plain = ANSI.sub(b"", line).strip(b"\r\n")

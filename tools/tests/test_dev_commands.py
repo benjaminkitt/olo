@@ -360,6 +360,24 @@ case "$*" in
             echo "test checks::same ... ok"
             echo "test result: ok. 1 passed"
         done
+        if [ "$CASE" = open ]; then
+            # A child can keep the pipe open. The writer should see
+            # the entire diagnostic in the live log before it exits.
+            /usr/bin/python3 -IB - <<'PY'
+import sys, time
+from pathlib import Path
+log, = Path.cwd().glob("*.out")
+message = b"x" * (14 * 1024 * 1024) + b"end of failure"
+sys.stderr.buffer.write(message)
+sys.stderr.flush()
+deadline = time.monotonic() + 2
+while time.monotonic() < deadline:
+    if log.stat().st_size >= len(message) and log.read_bytes().endswith(message):
+        print("diagnostic reached the log")
+        break
+    time.sleep(0.01)
+PY
+        fi
         if [ "$CASE" != ok ]; then exit 13; fi ;;
 esac
 """)
@@ -367,7 +385,7 @@ esac
             tool.chmod(0o700)
         tool = self.tools / "test-budget"
         env = dict(PATH=str(self.root), TMPDIR=str(self.root), HOME=str(self.root))
-        for case in ("ok", "failed", "nested", "edits"):
+        for case in ("ok", "failed", "nested", "open", "edits"):
             with self.subTest(case=case):
                 previous = set(self.root.glob("*.out"))
                 result = self.budget(tool, ["--release", "--repo", self.root, "--keep"], dict(env, CASE=case))
@@ -383,6 +401,8 @@ esac
                 read = replay()
                 self.assertEqual(read.returncode, result.returncode, read.stdout + read.stderr)
                 self.assertIn("2 tests in", read.stdout)
+                if case == "open":
+                    self.assertTrue(b"diagnostic reached the log" in output.read_bytes(), "failure missing while the pipe was open")
                 if case == "nested":
                     self.assertIn("checks::same, in jato (unittests one)", read.stdout)
                     self.assertNotIn("in git (unittests two)", read.stdout)
