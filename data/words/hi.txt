@@ -6116,6 +6116,9 @@ ESE
 Each Network’s Own
 हर नेटवर्क की अपनी सेटिंग
 
+Each SSH Key item can contain only one key.
+हर SSH कुंजी वाले आइटम में सिर्फ़ एक कुंजी रख सकते हैं।
+
 Each above everything else, as it started (rtkit)
 हर एक सर्वोच्च प्राथमिकता पर, जैसे शुरू हुआ था (rtkit)
 
@@ -12195,6 +12198,9 @@ Name or contents
 Name or text
 नाम या टेक्स्ट
 
+Name the SSH key field “private key”.
+SSH कुंजी के फ़ील्ड का नाम “private key” रखें।
+
 Name the account to connect as: ssh://you@host
 जिस खाते से कनेक्ट करना है, उसका नाम दें, जैसे ssh://you@host।
 
@@ -12477,6 +12483,9 @@ New since you last looked
 
 New windows go:
 नई विंडो का स्थान:
+
+New “{}”
+“{}” बनाएँ
 
 Newest first
 नवीनतम पहले
@@ -16424,6 +16433,12 @@ Remove the VPN “{}”? Its settings and keys go with it.
 
 Remove the bridge, skill and typing helper?
 ब्रिज, कौशल और टाइपिंग सहायक हटाएँ?
+
+Remove the duplicate tag.
+दोहराया गया टैग हटाएँ।
+
+Remove the empty tag.
+खाली टैग हटाएँ।
 
 Remove the files pasted into {}?
 {} में चिपकाई गई फ़ाइलें हटाएँ?
@@ -22147,11 +22162,17 @@ Turns on {}’s own podman service (podman.socket, where it isn’t on already),
 Twelve exercises, then a try
 बारह अभ्यास, फिर एक परीक्षण
 
+Two fields in this item have the same ID.
+इस आइटम के दो फ़ील्ड का आईडी एक ही है।
+
 Two fingers
 दो उँगलियाँ
 
 Two fingers:
 दो उँगलियाँ:
+
+Two sections in this item have the same ID.
+इस आइटम के दो अनुभागों का आईडी एक ही है।
 
 Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} ({} to download). Which do you want? Your windows stay open either way.
 दो अपग्रेड तैयार हैं: Olo का नया बिल्ड ({0}{1}) और GitHub से {2}, जो {3} को बना (डाउनलोड {4})। कौन-सा इंस्टॉल करें? दोनों में आपकी विंडो खुली रहेंगी।
@@ -22926,6 +22947,9 @@ Passwords में पहले से रखी कुंजी इस्त�
 
 Use an Armada release for this host’s architecture.
 इस होस्ट की आर्किटेक्चर के लिए Armada रिलीज़ का उपयोग करें।
+
+Use a year from 1000 to 2999 in “{}”.
+“{}” में 1000 से 2999 के बीच का साल डालें।
 
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on this computer. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 इस कंप्यूटर पर व्यवस्थापक खाते के लिए अपने SSH एजेंट या Olo पासवर्ड की SSH कुंजी का उपयोग करें। सेटअप की कुंजी का उपयोग करें या होस्ट व्यवस्थापक से अपनी कुंजी अधिकृत करने और sudo -n true जाँचने को कहें।
@@ -25518,6 +25542,9 @@ Only terminal windows can be moved.
 op added “{}” to {}.
 op ने “{}” को {} में जोड़ा।
 
+one-time password
+एकबारगी कोड
+
 op allowed without asking
 op को बिना पूछे अनुमति दी गई
 
@@ -25622,6 +25649,9 @@ read-only
 
 recommended for this touchpad
 इस टचपैड के लिए सुझाया गया
+
+reference
+संदर्भ
 
 reinstall {n} packages
 one: {n} पैकेज फिर इंस्टॉल करें
@@ -26163,6 +26193,9 @@ user olo-agent-armada present
 
 user@host or user@host:2222
 user@host या user@host:2222
+
+username
+उपयोगकर्ता नाम
 
 validating
 जाँच जारी
@@ -29182,6 +29215,12 @@ Stop the screen first, then clear its history.
 
 All of Them
 सभी इवेंट
+
+Only Login and Password items can contain websites.
+सिर्फ़ लॉगिन और पासवर्ड वाले आइटम में वेबसाइट जोड़ सकते हैं।
+
+Only SSH Key items can contain an SSH key.
+सिर्फ़ SSH कुंजी वाले आइटम में SSH कुंजी रख सकते हैं।
 
 Only This One
 केवल यह इवेंट
@@ -32460,6 +32499,9 @@ D-Bus {} शुरू करता है
 
 Programs' “Show in folder” can go nowhere
 “फ़ोल्डर में दिखाएँ” बेअसर हो सकता है
+
+notes
+नोट
 
 nothing answers it
 कोई जवाब नहीं देता
@@ -36591,6 +36633,9 @@ Choose when to require a password.
 128 MB
 128 MB
 
+1Password takes tags in plain letters, digits and punctuation only (no accents or emoji).
+1Password के टैग में सिर्फ़ अंग्रेज़ी अक्षर, अंक और विराम चिह्न डालें। उच्चारण चिह्न या इमोजी न डालें।
+
 2 GB
 2 GB
 
@@ -39991,6 +40036,9 @@ It couldn’t be written ({}).
 Untitled
 शीर्षकहीन
 
+Untitled Passwords item {}
+{} (बिना शीर्षक)
+
 Untitled {}
 शीर्षकहीन {}
 
@@ -41067,6 +41115,9 @@ Deskbar के O मेनू से “OTalk ऐप” चुनें। अ�
 Close all OTalk windows before turning off OTalk.
 OTalk बंद करने से पहले उसकी सभी विंडो बंद करें।
 
+Copied the {}. It leaves the clipboard in {} seconds.
+{} कॉपी किया गया। {} सेकंड में क्लिपबोर्ड से हट जाएगा।
+
 Copied to the clipboard
 क्लिपबोर्ड पर कॉपी किया गया
 
@@ -41354,6 +41405,9 @@ Fallback fonts
 
 File Browser
 फ़ाइल ब्राउज़र
+
+Fill in the address fields for “{}”.
+“{}” के पते के फ़ील्ड भरें।
 
 Fill the tab strip
 टैब पट्टी भरें
@@ -43215,6 +43269,9 @@ Detach
 Edit the prompt before you insert it.
 प्रॉम्प्ट डालने से पहले उसमें बदलाव करें।
 
+Enter a month and year in “{}”, such as 08/2029.
+“{}” में महीना और साल डालें, जैसे 08/2029।
+
 Enter a name and describe what the app should do.
 नाम डालें और बताएँ कि ऐप क्या करे।
 
@@ -44057,6 +44114,9 @@ Enter / Exit Copy Mode
 
 Enter a URL.
 URL दर्ज करें।
+
+Enter a date in “{}”, such as 2029-08-31.
+“{}” में तारीख डालें, जैसे 2029-08-31।
 
 Enter a folder and a name prefix.
 फ़ोल्डर और नाम का शुरुआती हिस्सा दर्ज करें।

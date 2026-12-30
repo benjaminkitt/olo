@@ -6196,6 +6196,9 @@ ESE
 Each Network’s Own
 Настройки каждой сети
 
+Each SSH Key item can contain only one key.
+В элементе типа «Ключ SSH» может быть только один ключ.
+
 Each above everything else, as it started (rtkit)
 Все с исходным повышенным приоритетом (rtkit)
 
@@ -12361,6 +12364,9 @@ Name or contents
 Name or text
 Имя или текст
 
+Name the SSH key field “private key”.
+Назовите поле ключа SSH «private key».
+
 Name the account to connect as: ssh://you@host
 Укажите учётную запись для подключения, например ssh://you@host.
 
@@ -12645,6 +12651,9 @@ New since you last looked
 
 New windows go:
 Новые окна:
+
+New “{}”
+Создать «{}»
 
 Newest first
 Сначала новые
@@ -16620,6 +16629,12 @@ Remove the VPN “{}”? Its settings and keys go with it.
 
 Remove the bridge, skill and typing helper?
 Удалить мост, навык и помощник ввода?
+
+Remove the duplicate tag.
+Удалите повторяющуюся метку.
+
+Remove the empty tag.
+Удалите пустую метку.
 
 Remove the files pasted into {}?
 Удалить файлы, вставленные в {}?
@@ -22399,11 +22414,17 @@ Turns on {}’s own podman service (podman.socket, where it isn’t on already),
 Twelve exercises, then a try
 Двенадцать упражнений и проверка
 
+Two fields in this item have the same ID.
+У двух полей этого элемента одинаковый идентификатор.
+
 Two fingers
 Два пальца
 
 Two fingers:
 Два пальца:
+
+Two sections in this item have the same ID.
+У двух разделов этого элемента одинаковый идентификатор.
 
 Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} ({} to download). Which do you want? Your windows stay open either way.
 Доступны два обновления: новая сборка Olo ({0}{1}) и сборка {2} с GitHub от {3} (размер загрузки: {4}). Какую установить? В обоих случаях ваши окна останутся открытыми.
@@ -23178,6 +23199,9 @@ Use a key already in Passwords
 
 Use an Armada release for this host’s architecture.
 Используйте выпуск Armada для архитектуры этого хоста.
+
+Use a year from 1000 to 2999 in “{}”.
+Укажите в поле «{}» год от 1000 до 2999.
 
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on this computer. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 Используйте ключ из агента SSH или «Паролей Olo» для учётной записи администратора на этом компьютере. Возьмите ключ, использованный при настройке, или попросите администратора разрешить ваш ключ и проверить sudo -n true.
@@ -25804,6 +25828,9 @@ Only terminal windows can be moved.
 op added “{}” to {}.
 op добавил «{}» в {}.
 
+one-time password
+Одноразовый код
+
 op allowed without asking
 op разрешён без запроса
 
@@ -25908,6 +25935,9 @@ read-only
 
 recommended for this touchpad
 рекомендуется для этой панели
+
+reference
+Ссылка
 
 reinstall {n} packages
 one: переустановить {n} пакет
@@ -26463,6 +26493,9 @@ user olo-agent-armada present
 
 user@host or user@host:2222
 user@host или user@host:2222
+
+username
+Имя пользователя
 
 validating
 проверка
@@ -29802,6 +29835,12 @@ Stop the screen first, then clear its history.
 
 All of Them
 Все события
+
+Only Login and Password items can contain websites.
+Только элементы для входа и пароли могут содержать адреса сайтов.
+
+Only SSH Key items can contain an SSH key.
+Только элементы типа «Ключ SSH» могут содержать ключ SSH.
 
 Only This One
 Только это событие
@@ -33156,6 +33195,9 @@ D-Bus запускает {}
 
 Programs' “Show in folder” can go nowhere
 Команда «Показать в папке» может не сработать
+
+notes
+Заметки
 
 nothing answers it
 никто не отвечает
@@ -37321,6 +37363,9 @@ Choose when to require a password.
 128 MB
 128 МБ
 
+1Password takes tags in plain letters, digits and punctuation only (no accents or emoji).
+В метках 1Password допускаются только латинские буквы без диакритики, цифры и знаки препинания. Эмодзи недопустимы.
+
 2 GB
 2 ГБ
 
@@ -40789,6 +40834,9 @@ It couldn’t be written ({}).
 Untitled
 Без названия
 
+Untitled Passwords item {}
+{} (без названия)
+
 Untitled {}
 Без названия {}
 
@@ -41893,6 +41941,9 @@ Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New A
 Close all OTalk windows before turning off OTalk.
 Перед отключением OTalk закройте все его окна.
 
+Copied the {}. It leaves the clipboard in {} seconds.
+Скопировано: {}. Буфер обмена очистится через {} с.
+
 Copied to the clipboard
 Скопировано в буфер обмена
 
@@ -42180,6 +42231,9 @@ Fallback fonts
 
 File Browser
 Файловый браузер
+
+Fill in the address fields for “{}”.
+Заполните поля адреса для «{}».
 
 Fill the tab strip
 Заполнять всю полосу вкладок
@@ -44041,6 +44095,9 @@ Detach
 Edit the prompt before you insert it.
 Измените запрос перед вставкой.
 
+Enter a month and year in “{}”, such as 08/2029.
+Введите в поле «{}» месяц и год, например 08/2029.
+
 Enter a name and describe what the app should do.
 Укажите имя и опишите, что должно делать приложение.
 
@@ -44883,6 +44940,9 @@ Enter / Exit Copy Mode
 
 Enter a URL.
 Введите URL.
+
+Enter a date in “{}”, such as 2029-08-31.
+Введите в поле «{}» дату, например 2029-08-31.
 
 Enter a folder and a name prefix.
 Укажите папку и начало имени.

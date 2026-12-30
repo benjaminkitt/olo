@@ -6076,6 +6076,9 @@ ESE
 Each Network’s Own
 使用各網路的設定
 
+Each SSH Key item can contain only one key.
+每個「SSH 金鑰」項目只能包含一個金鑰。
+
 Each above everything else, as it started (rtkit)
 各自保持啟動時的最高優先順序（rtkit）
 
@@ -12112,6 +12115,9 @@ Name or contents
 Name or text
 名稱或文字
 
+Name the SSH key field “private key”.
+請將 SSH 金鑰欄位命名為「private key」。
+
 Name the account to connect as: ssh://you@host
 請指定連線所用的帳號，例如 ssh://you@host。
 
@@ -12393,6 +12399,9 @@ New since you last looked
 
 New windows go:
 新視窗位置：
+
+New “{}”
+新增「{}」
 
 Newest first
 最新優先
@@ -16326,6 +16335,12 @@ Remove the VPN “{}”? Its settings and keys go with it.
 
 Remove the bridge, skill and typing helper?
 要移除橋接工具、代理程式技能與輸入輔助程式嗎？
+
+Remove the duplicate tag.
+請移除重複的標籤。
+
+Remove the empty tag.
+請移除空白標籤。
 
 Remove the files pasted into {}?
 移除貼上到 {} 的檔案？
@@ -22021,11 +22036,17 @@ Turns on {}’s own podman service (podman.socket, where it isn’t on already),
 Twelve exercises, then a try
 先做十二項練習，再測試
 
+Two fields in this item have the same ID.
+此項目中有兩個欄位的 ID 相同。
+
 Two fingers
 雙指
 
 Two fingers:
 雙指：
+
+Two sections in this item have the same ID.
+此項目中有兩個區段的 ID 相同。
 
 Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} ({} to download). Which do you want? Your windows stay open either way.
 有兩個升級可用：本機的新 Olo 建置版本（{0}{1}），以及 GitHub 上的 {2}（建置於 {3}，需下載 {4}）。要安裝哪一個？兩種方式都會保留開啟的視窗。
@@ -22800,6 +22821,9 @@ Use a key already in Passwords
 
 Use an Armada release for this host’s architecture.
 請使用適用於此主機架構的 Armada 版本。
+
+Use a year from 1000 to 2999 in “{}”.
+請在「{}」中輸入 1000 到 2999 之間的年份。
 
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on this computer. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 請為這台電腦的管理員帳戶使用 SSH 代理或 Olo 密碼中的 SSH 金鑰。使用設定主機時的金鑰，或請主機管理員授權您的金鑰並驗證 sudo -n true。
@@ -25375,6 +25399,9 @@ Only terminal windows can be moved.
 op added “{}” to {}.
 op 已將「{}」加入{}。
 
+one-time password
+一次性驗證碼
+
 op allowed without asking
 已未經詢問允許 op
 
@@ -25479,6 +25506,9 @@ read-only
 
 recommended for this touchpad
 此觸控板建議設定
+
+reference
+參照
 
 reinstall {n} packages
 other: 重新安裝 {n} 個套件
@@ -26013,6 +26043,9 @@ user olo-agent-armada present
 
 user@host or user@host:2222
 user@host 或 user@host:2222
+
+username
+使用者名稱
 
 validating
 正在驗證
@@ -28872,6 +28905,12 @@ Stop the screen first, then clear its history.
 
 All of Them
 所有行程
+
+Only Login and Password items can contain websites.
+只有登入項目和密碼項目可以包含網站。
+
+Only SSH Key items can contain an SSH key.
+只有「SSH 金鑰」項目可以包含 SSH 金鑰。
 
 Only This One
 僅此行程
@@ -32112,6 +32151,9 @@ D-Bus 會啟動 {}
 
 Programs' “Show in folder” can go nowhere
 「在檔案夾中顯示」可能沒有反應
+
+notes
+備注
 
 nothing answers it
 沒有程式回應
@@ -36226,6 +36268,9 @@ Choose when to require a password.
 128 MB
 128 MB
 
+1Password takes tags in plain letters, digits and punctuation only (no accents or emoji).
+1Password 標籤只能使用英文字母、數字和標點符號。不能使用帶重音符號的字母或表情符號。
+
 2 GB
 2 GB
 
@@ -39592,6 +39637,9 @@ It couldn’t be written ({}).
 Untitled
 未命名
 
+Untitled Passwords item {}
+{}（未命名）
+
 Untitled {}
 未命名 {}
 
@@ -40654,6 +40702,9 @@ Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New A
 Close all OTalk windows before turning off OTalk.
 停用 OTalk 前，請先關閉所有 OTalk 視窗。
 
+Copied the {}. It leaves the clipboard in {} seconds.
+已複製{}。{} 秒後會從剪貼簿清除。
+
 Copied to the clipboard
 已拷貝到剪貼板
 
@@ -40941,6 +40992,9 @@ Fallback fonts
 
 File Browser
 檔案瀏覽器
+
+Fill in the address fields for “{}”.
+請填寫「{}」的地址欄位。
 
 Fill the tab strip
 填滿分頁列
@@ -42802,6 +42856,9 @@ Detach
 Edit the prompt before you insert it.
 插入前可編輯提示詞。
 
+Enter a month and year in “{}”, such as 08/2029.
+請在「{}」中輸入月份和年份，例如 08/2029。
+
 Enter a name and describe what the app should do.
 請輸入名稱並說明應用程式的功能。
 
@@ -43644,6 +43701,9 @@ Enter / Exit Copy Mode
 
 Enter a URL.
 請輸入網址。
+
+Enter a date in “{}”, such as 2029-08-31.
+請在「{}」中輸入日期，例如 2029-08-31。
 
 Enter a folder and a name prefix.
 請輸入資料夾和名稱開頭。

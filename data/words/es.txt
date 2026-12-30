@@ -6116,6 +6116,9 @@ ESE
 Each Network’s Own
 Los de cada red
 
+Each SSH Key item can contain only one key.
+Cada elemento de tipo «Clave SSH» solo puede contener una clave.
+
 Each above everything else, as it started (rtkit)
 Cada uno por encima de todo lo demás, como empezó (rtkit)
 
@@ -12195,6 +12198,9 @@ Nombre o contenido
 Name or text
 Nombre o texto
 
+Name the SSH key field “private key”.
+Llama «private key» al campo de la clave SSH.
+
 Name the account to connect as: ssh://you@host
 Indica la cuenta con la que te conectarás, por ejemplo ssh://you@host.
 
@@ -12477,6 +12483,9 @@ Nuevo desde la última vez que miraste
 
 New windows go:
 Las ventanas nuevas van:
+
+New “{}”
+Crear «{}»
 
 Newest first
 Lo más reciente primero
@@ -16424,6 +16433,12 @@ Remove the VPN “{}”? Its settings and keys go with it.
 
 Remove the bridge, skill and typing helper?
 ¿Quitar el puente, la skill y el asistente de escritura?
+
+Remove the duplicate tag.
+Elimina la etiqueta duplicada.
+
+Remove the empty tag.
+Elimina la etiqueta vacía.
 
 Remove the files pasted into {}?
 ¿Quitar los archivos pegados en {}?
@@ -22147,11 +22162,17 @@ Activa el servicio de podman propio de {} (podman.socket, donde no esté activo 
 Twelve exercises, then a try
 Doce ejercicios y luego una prueba
 
+Two fields in this item have the same ID.
+Dos campos de este elemento tienen el mismo ID.
+
 Two fingers
 Dos dedos
 
 Two fingers:
 Dos dedos:
+
+Two sections in this item have the same ID.
+Dos secciones de este elemento tienen el mismo ID.
 
 Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} ({} to download). Which do you want? Your windows stay open either way.
 Hay dos actualizaciones listas: una nueva compilación de Olo ({}{}) y {} de GitHub, de {} ({} para descargar). ¿Cuál quieres? Tus ventanas siguen abiertas en ambos casos.
@@ -22926,6 +22947,9 @@ Usar una clave que ya esté en Passwords
 
 Use an Armada release for this host’s architecture.
 Usa una versión de Armada para la arquitectura de este ordenador.
+
+Use a year from 1000 to 2999 in “{}”.
+Usa un año del 1000 al 2999 en «{}».
 
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on this computer. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 Usa una clave de tu agente SSH o de Contraseñas de Olo para una cuenta de administrador en este ordenador. Usa la clave de Configurar o pide al administrador que autorice tu clave y verifique sudo -n true.
@@ -25518,6 +25542,9 @@ Solo se pueden mover las ventanas de terminal.
 op added “{}” to {}.
 op añadió «{}» a {}.
 
+one-time password
+Código de un solo uso
+
 op allowed without asking
 op permitido sin preguntar
 
@@ -25622,6 +25649,9 @@ solo lectura
 
 recommended for this touchpad
 recomendado para este touchpad
+
+reference
+Referencia
 
 reinstall {n} packages
 one: reinstalar {n} paquete
@@ -26163,6 +26193,9 @@ usuario olo-agent-armada presente
 
 user@host or user@host:2222
 user@host o user@host:2222
+
+username
+Usuario
 
 validating
 validando
@@ -29182,6 +29215,12 @@ Detén primero la pantalla y luego borra su historial.
 
 All of Them
 Todos los eventos
+
+Only Login and Password items can contain websites.
+Solo los elementos de inicio de sesión y contraseña pueden incluir sitios web.
+
+Only SSH Key items can contain an SSH key.
+Solo los elementos de tipo «Clave SSH» pueden contener una clave SSH.
 
 Only This One
 Solo este evento
@@ -32460,6 +32499,9 @@ D-Bus inicia {}
 
 Programs' “Show in folder” can go nowhere
 «Mostrar en la carpeta» podría no funcionar
+
+notes
+Notas
 
 nothing answers it
 nada responde
@@ -36591,6 +36633,9 @@ Elige cuándo pedir la contraseña.
 128 MB
 128 MB
 
+1Password takes tags in plain letters, digits and punctuation only (no accents or emoji).
+1Password solo admite letras sin tilde, dígitos y signos de puntuación en las etiquetas. No admite emojis.
+
 2 GB
 2 GB
 
@@ -39991,6 +40036,9 @@ No se pudo escribir ({}).
 Untitled
 Sin título
 
+Untitled Passwords item {}
+{} (sin título)
+
 Untitled {}
 Sin título {}
 
@@ -41067,6 +41115,9 @@ En el menú O de la Deskbar, elige «Aplicaciones de OTalk». Para crear tu prop
 Close all OTalk windows before turning off OTalk.
 Cierra todas las ventanas de OTalk antes de desactivarlo.
 
+Copied the {}. It leaves the clipboard in {} seconds.
+Se copió {}. Sale del portapapeles en {} segundos.
+
 Copied to the clipboard
 Se copió al portapapeles
 
@@ -41354,6 +41405,9 @@ Fuentes alternativas
 
 File Browser
 Explorador de archivos
+
+Fill in the address fields for “{}”.
+Rellena los campos de dirección de «{}».
 
 Fill the tab strip
 Ocupar toda la barra de pestañas
@@ -43215,6 +43269,9 @@ Separar
 Edit the prompt before you insert it.
 Edita las instrucciones antes de insertarlas.
 
+Enter a month and year in “{}”, such as 08/2029.
+Introduce el mes y el año en «{}», por ejemplo, 08/2029.
+
 Enter a name and describe what the app should do.
 Escribe un nombre y describe qué debe hacer la aplicación.
 
@@ -44057,6 +44114,9 @@ Entrar o salir del modo de copia
 
 Enter a URL.
 Escribe una URL.
+
+Enter a date in “{}”, such as 2029-08-31.
+Introduce una fecha en «{}», por ejemplo, 2029-08-31.
 
 Enter a folder and a name prefix.
 Escribe una carpeta y el inicio de un nombre.

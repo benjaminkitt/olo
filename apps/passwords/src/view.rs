@@ -2320,7 +2320,8 @@ impl View for Detail {
             self.wake.at(None, cx, |_, _| {});
             let empty = canvas(move |g, b| {
                 let p = theme::palette();
-                let r = style::label(g, b.center().x, b.center().y, style::Align::Center, text, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), dim(&p));
+                let ink = style::secondary_on(&p, p.document_background);
+                let r = style::label(g, b.center().x, b.center().y, style::Align::Center, text, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
                 agent::record(g, agent::Node::label(text, r));
             })
             .paint_key(style::key(text))

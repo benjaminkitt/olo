@@ -74,11 +74,11 @@ pub enum Job {
     },
     /// Fetch several items' full details at once (never dropped by single-selection Get coalescing).
     GetMany(Vec<(String, String)>),
-    /// Make an item (`editor`: the [`Editor`](crate::edit::Editor) saving
-    /// it, by its number).
+    /// Make an item. An editor supplies its number and the identity
+    /// it reserved for this Add.
     Create {
         params: Box<ItemCreateParams>,
-        editor: Option<u64>,
+        editor: Option<(u64, crate::vault::Creation)>,
         tag: Option<Tag>,
     },
     /// Save `item`, made from `base`: what changed elsewhere since `base`
@@ -571,7 +571,7 @@ fn saved_for(v: &Vault, item: Item, created: bool) -> Reply {
 /// written.
 fn refuse(job: Job, e: &Error, pending: usize, reply: &impl Fn(Reply), answer: &impl Fn(Box<Incoming>, Response)) {
     match job {
-        Job::Create { params, editor, .. } => reply(not_saved(editor, &params.title, e)),
+        Job::Create { params, editor, .. } => reply(not_saved(editor.map(|(n, _)| n), &params.title, e)),
         Job::Put { item, editor, .. } => reply(not_saved(editor, &item.title, e)),
         Job::Get { item, .. } => reply(Reply::Missing { item, error: describe(e) }),
         Job::GetMany(items) => items.into_iter().for_each(|(_, item)| reply(Reply::Missing { item, error: describe(e) })),
@@ -1096,7 +1096,9 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
             }
             Job::Create { mut params, editor, tag } => {
                 params.vault_id = renames.vault(&params.vault_id).to_owned();
-                match v.create(&params) {
+                let result = v.add(&params, editor.as_ref().map(|(_, c)| c));
+                let editor = editor.map(|(n, _)| n);
+                match result {
                     Ok(i) => {
                         reply(Reply::Saved { item: Box::new(i), created: true, state: ItemState::Active, editor, tag });
                         reply(Reply::Index(index(v)));
@@ -1880,6 +1882,54 @@ mod tests {
     use onepassword::{AutofillBehavior, ItemCategory, ItemCreateParams, ItemField, ItemFieldType, Website};
 
     use crate::vault::Vault;
+
+    #[test]
+    fn retrying_add_after_two_locks_keeps_the_id_assigned_during_the_first_lock() {
+        use super::{Job, session::Session};
+        use crate::{
+            edit::Editor,
+            vault::{Change, draft::Draft},
+        };
+
+        let dir = crate::test_dir::TestDir::new("store-add-");
+        let file = dir.join("passwords.vault");
+        let key = crate::test_app::verified_key();
+        let mut v = Vault::verified(file.clone(), &key, None).unwrap();
+        let mut vault = v.vaults().remove(0);
+        vault.id = "work".into();
+        v.apply(vec![Change::Vaults { account: "sam".into(), vaults: vec![vault.clone()], home: true }]).unwrap();
+        let mut editor = Editor::new_item(ItemCategory::Login, vault.id.clone(), None);
+        editor.change(|e| e.title = "Maps".into());
+        let request = |e: &mut Editor| {
+            assert!(e.press_save());
+            let Some(Job::Create { params, editor: Some((_, creation)), .. }) = e.save_job(None) else { panic!("expected Add") };
+            (params, creation)
+        };
+        let (params, creation) = request(&mut editor);
+        let mut item = v.add(&params, Some(&creation)).unwrap();
+        editor.end_save();
+        editor.change(|e| e.notes = "unsaved".into());
+        let mut session = Session::default();
+        session.draft = Draft::seal(&v, 1, &editor);
+        let rev = v.data.entries[0].rev;
+        let receipt = v.prepare_send().unwrap().unwrap();
+        drop(v);
+        let local_id = std::mem::replace(&mut item.id, "uploaded".into());
+        receipt.write(&[Change::Pushed { local_id, rev, item: Box::new(item), state: onepassword::ItemState::Active }]).unwrap();
+
+        // A second lock overtakes delivery of the restored draft.
+        let v = Vault::verified(file.clone(), &key, None).unwrap();
+        assert_eq!(v.items(&vault.id)[0].id, "uploaded");
+        assert!(session.draft(&v, 2).is_some());
+        session.close(true);
+        drop(v);
+        let mut v = Vault::verified(file, &key, None).unwrap();
+        let mut editor = session.draft(&v, 3).unwrap();
+        assert_eq!(editor.notes, "unsaved");
+        let (params, creation) = request(&mut editor);
+        assert!(v.add(&params, Some(&creation)).is_err(), "Add recreated the login under its old ID");
+        assert_eq!(v.items(&vault.id).len(), 1);
+    }
 
     /// An Olo program's secret (DiskBackup's key): kept as a Password item
     /// once (the same again leaves it), and read back by its title.

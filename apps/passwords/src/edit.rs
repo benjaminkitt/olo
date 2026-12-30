@@ -141,6 +141,9 @@ pub struct Editor {
     /// The item as it is saved, as last heard (None: a new one, or one
     /// deleted since).
     pub base: Option<Item>,
+    /// Older drafts reserve their ID on the next Add.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    creation: Option<crate::vault::Creation>,
     pub category: ItemCategory,
     /// The vault it saves in, by its id. (Not in an older Passwords' draft,
     /// which has it beside it.)
@@ -352,6 +355,40 @@ pub fn starting_fields(category: ItemCategory) -> Vec<ItemField> {
 fn named(label: &str, kind: ItemFieldType) -> String {
     let label = label.trim();
     if label.is_empty() { olo_kit::words::tr(kind_label(kind)).to_owned() } else { label.to_owned() }
+}
+
+/// The name used in clipboard notices. Translate the two standard
+/// login fields, leaving labels supplied by the user as they are.
+pub fn copy_label(field: &ItemField) -> String {
+    match (field.id.as_str(), field.title.as_str()) {
+        ("username", "username") => olo_kit::words::tr("username").to_owned(),
+        ("password" | "wireless_password", "password") => olo_kit::words::tr("password").to_owned(),
+        (_, "") => olo_kit::words::tr(kind_label(field.field_type)).to_owned(),
+        _ => field.title.clone(),
+    }
+}
+
+/// Use the same explanation in the form and the sync review. The SDK
+/// keeps its English diagnostics for command-line callers.
+pub fn refusal(why: fields::Refused) -> String {
+    use fields::Refused::*;
+    use olo_kit::words::tr;
+
+    match why {
+        DuplicateFieldIds => tr("Two fields in this item have the same ID.").into(),
+        DuplicateSectionIds => tr("Two sections in this item have the same ID.").into(),
+        MonthYear(name) => olo_kit::tr!("Enter a month and year in “{}”, such as 08/2029.", name),
+        Date(name) => olo_kit::tr!("Enter a date in “{}”, such as 2029-08-31.", name),
+        Year(name) => olo_kit::tr!("Use a year from 1000 to 2999 in “{}”.", name),
+        Address(name) => olo_kit::tr!("Fill in the address fields for “{}”.", name),
+        SshKeyOutsideSshKeyItem => tr("Only SSH Key items can contain an SSH key.").into(),
+        SshKeys => tr("Each SSH Key item can contain only one key.").into(),
+        SshKeyId => tr("Name the SSH key field “private key”.").into(),
+        EmptyTag | BlankTag => tr("Remove the empty tag.").into(),
+        NonAsciiTag => tr("1Password takes tags in plain letters, digits and punctuation only (no accents or emoji).").into(),
+        DuplicateTags => tr("Remove the duplicate tag.").into(),
+        Websites => tr("Only Login and Password items can contain websites.").into(),
+    }
 }
 
 /// What a field type is called in the Add Field menu.
@@ -625,6 +662,7 @@ impl Editor {
         Editor {
             number: number(),
             base: None,
+            creation: None,
             category,
             vault_id,
             title: String::new(),
@@ -709,12 +747,11 @@ impl Editor {
     /// Why saving would fail, for the person: a value that isn't what its
     /// field holds, or anything 1Password wouldn't take.
     pub fn problem(&self) -> Option<String> {
-        let mut out = Zeroizing::new(self.out_fields());
-        if let Err(why) = fields::normalize(&mut out) {
-            return Some(why);
-        }
+        // for_core normalizes the values. Let check report any invalid
+        // date or month with its field name and type.
+        let out = Zeroizing::new(self.out_fields());
         let websites = self.out_websites();
-        fields::check(self.category, &Zeroizing::new(fields::for_core(&out)), &self.sections, &self.out_tags(), &websites).err().map(|why| why.explain())
+        fields::check(self.category, &Zeroizing::new(fields::for_core(&out)), &self.sections, &self.out_tags(), &websites).err().map(refusal)
     }
 
     fn out_websites(&self) -> Vec<Website> {
@@ -749,7 +786,10 @@ impl Editor {
         if let Some(host) = host.filter(|h| !h.is_empty()) {
             return host;
         }
-        format!("Untitled {}", self.category.label())
+        // The general Untitled pattern takes a file number. Here
+        // the category is a noun and may need to come first.
+        let pattern = olo_kit::words::tr_keyed("Untitled Passwords item {}", "Untitled {}");
+        olo_kit::words::fill(pattern, &[&olo_kit::words::tr(self.category.label())])
     }
 
     /// The item as Save sends it (a new one: with no id yet).
@@ -849,6 +889,7 @@ impl Editor {
     /// The draft, the item it is of and what Save was pressed on, alone.
     fn draft(&self) -> Editor {
         let mut e = Editor::blank(self.category, self.vault_id.clone());
+        e.creation = self.creation.clone();
         (e.base, e.pressed) = (self.base.clone(), self.pressed.clone());
         (e.title, e.notes, e.tags) = (self.title.clone(), self.notes.clone(), self.tags.clone());
         (e.fields, e.sections, e.websites) = (self.fields.clone(), self.sections.clone(), self.websites.clone());
@@ -1008,6 +1049,7 @@ impl Editor {
     }
 
     fn set_base(&mut self, item: Item) {
+        self.creation = None;
         if let Some(mut was) = self.base.replace(item) {
             was.zeroize();
         }
@@ -1111,7 +1153,10 @@ impl Editor {
         saving.sent = saving.item.id.clone();
         Some(match &saving.base {
             Some(base) => Job::Put { base: Box::new(Item::clone(base)), item: Box::new(Item::clone(&saving.item)), editor, tag },
-            None => Job::Create { params: Box::new(crate::undo::params_of(&saving.item)), editor, tag },
+            None => {
+                let creation = self.creation.get_or_insert_with(|| crate::vault::Creation::new(&saving.item.vault_id));
+                Job::Create { params: Box::new(crate::undo::params_of(&saving.item)), editor: Some((self.number, creation.clone())), tag }
+            }
         })
     }
 
@@ -1125,7 +1170,8 @@ impl Editor {
     /// The vaults and items that 1Password gave another id go by it, `ids`
     /// having it by the one before. Whether any is one of the draft's.
     pub fn renamed(&mut self, ids: &std::collections::HashMap<String, String>) -> bool {
-        let mut any = self.shown.as_mut().is_some_and(|e| e.renamed(ids));
+        let mut any = self.creation.as_mut().is_some_and(|c| c.renamed(ids));
+        any |= self.shown.as_mut().is_some_and(|e| e.renamed(ids));
         let mut rename = |id: &mut String| {
             if let Some(new) = ids.get(id) {
                 id.clone_from(new);

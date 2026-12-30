@@ -6116,6 +6116,9 @@ OZO
 Each Network’s Own
 Van elk netwerk zelf
 
+Each SSH Key item can contain only one key.
+Een onderdeel van het type ‘SSH-sleutel’ kan maar één sleutel bevatten.
+
 Each above everything else, as it started (rtkit)
 Allemaal met de hoogste prioriteit, zoals bij de start (rtkit)
 
@@ -12195,6 +12198,9 @@ Naam of inhoud
 Name or text
 Naam of tekst
 
+Name the SSH key field “private key”.
+Geef het veld voor de SSH-sleutel de naam ‘private key’.
+
 Name the account to connect as: ssh://you@host
 Geef aan met welk account u verbinding wilt maken, bijvoorbeeld ssh://you@host.
 
@@ -12477,6 +12483,9 @@ Nieuw sinds u voor het laatst keek
 
 New windows go:
 Nieuwe vensters openen:
+
+New “{}”
+‘{}’ aanmaken
 
 Newest first
 Nieuwste eerst
@@ -16424,6 +16433,12 @@ VPN ‘{}’ verwijderen? De instellingen en sleutels worden ook verwijderd.
 
 Remove the bridge, skill and typing helper?
 De bridge, skill en typhulp verwijderen?
+
+Remove the duplicate tag.
+Verwijder de dubbele tag.
+
+Remove the empty tag.
+Verwijder de lege tag.
 
 Remove the files pasted into {}?
 De in {} geplakte bestanden verwijderen?
@@ -22147,11 +22162,17 @@ Zet de eigen podman-dienst van {} aan (podman.socket, waar die nog niet aan staa
 Twelve exercises, then a try
 Twaalf oefeningen en daarna een proef
 
+Two fields in this item have the same ID.
+Twee velden in dit onderdeel hebben dezelfde ID.
+
 Two fingers
 Twee vingers
 
 Two fingers:
 Twee vingers:
+
+Two sections in this item have the same ID.
+Twee secties in dit onderdeel hebben dezelfde ID.
 
 Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} ({} to download). Which do you want? Your windows stay open either way.
 Er staan twee upgrades klaar: een nieuwe Olo-build ({}{}) en {} van GitHub, gemaakt {} ({} te downloaden). Welke wilt u installeren? Uw vensters blijven in beide gevallen open.
@@ -22926,6 +22947,9 @@ Een al in Passwords bewaarde sleutel gebruiken
 
 Use an Armada release for this host’s architecture.
 Gebruik een Armada-versie voor de architectuur van deze host.
+
+Use a year from 1000 to 2999 in “{}”.
+Vul bij ‘{}’ een jaar van 1000 tot en met 2999 in.
 
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on this computer. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 Gebruik een sleutel uit uw SSH-agent of Olo Wachtwoorden voor een beheerdersaccount op deze computer. Gebruik de sleutel van de installatie of vraag de beheerder uw sleutel toe te staan en sudo -n true te controleren.
@@ -25518,6 +25542,9 @@ Alleen terminalvensters kunnen worden verplaatst.
 op added “{}” to {}.
 op heeft ‘{}’ toegevoegd aan {}.
 
+one-time password
+Eenmalige code
+
 op allowed without asking
 op toegestaan zonder te vragen
 
@@ -25622,6 +25649,9 @@ alleen-lezen
 
 recommended for this touchpad
 aanbevolen voor dit touchpad
+
+reference
+Verwijzing
 
 reinstall {n} packages
 one: {n} pakket opnieuw installeren
@@ -26163,6 +26193,9 @@ gebruiker olo-agent-armada aanwezig
 
 user@host or user@host:2222
 user@host of user@host:2222
+
+username
+Gebruikersnaam
 
 validating
 controleren
@@ -29182,6 +29215,12 @@ Stop het scherm eerst en wis daarna de geschiedenis.
 
 All of Them
 Alle afspraken
+
+Only Login and Password items can contain websites.
+Alleen inloggegevens en wachtwoorden kunnen websites bevatten.
+
+Only SSH Key items can contain an SSH key.
+Alleen onderdelen van het type ‘SSH-sleutel’ kunnen een SSH-sleutel bevatten.
 
 Only This One
 Alleen deze afspraak
@@ -32460,6 +32499,9 @@ start D-Bus {}
 
 Programs' “Show in folder” can go nowhere
 ‘Tonen in map’ kan zonder gevolg blijven
+
+notes
+Notities
 
 nothing answers it
 antwoordt er niets
@@ -36591,6 +36633,9 @@ Kies wanneer een wachtwoord nodig is.
 128 MB
 128 MB
 
+1Password takes tags in plain letters, digits and punctuation only (no accents or emoji).
+1Password accepteert alleen letters zonder accenten, cijfers en leestekens in tags. Emoji zijn niet toegestaan.
+
 2 GB
 2 GB
 
@@ -39991,6 +40036,9 @@ Kon niet worden geschreven ({}).
 Untitled
 Naamloos
 
+Untitled Passwords item {}
+{} (zonder titel)
+
 Untitled {}
 Naamloos {}
 
@@ -41067,6 +41115,9 @@ Kies ‘OTalk-apps’ in het O-menu van Deskbar. Om zelf een app te maken, kiest
 Close all OTalk windows before turning off OTalk.
 Sluit alle OTalk-vensters voordat u OTalk uitschakelt.
 
+Copied the {}. It leaves the clipboard in {} seconds.
+{} gekopieerd. Wordt over {} seconden van het klembord gewist.
+
 Copied to the clipboard
 Naar het klembord gekopieerd
 
@@ -41354,6 +41405,9 @@ Vervangende lettertypen
 
 File Browser
 Bestandsbrowser
+
+Fill in the address fields for “{}”.
+Vul de adresvelden voor ‘{}’ in.
 
 Fill the tab strip
 Tabbladbalk vullen
@@ -43215,6 +43269,9 @@ Loskoppelen
 Edit the prompt before you insert it.
 Bewerk de prompt voordat u deze invoegt.
 
+Enter a month and year in “{}”, such as 08/2029.
+Vul bij ‘{}’ een maand en jaar in, bijvoorbeeld 08/2029.
+
 Enter a name and describe what the app should do.
 Geef de app een naam en beschrijf wat de app moet doen.
 
@@ -44057,6 +44114,9 @@ Kopieermodus in- of uitschakelen
 
 Enter a URL.
 Voer een URL in.
+
+Enter a date in “{}”, such as 2029-08-31.
+Vul bij ‘{}’ een datum in, bijvoorbeeld 2029-08-31.
 
 Enter a folder and a name prefix.
 Voer een map en het begin van een naam in.

@@ -757,7 +757,7 @@ fn plan_account(snap: &Snapshot, registration: &Registration) -> Result<Part, St
         // What 1Password would refuse isn't offered: the person hears why.
         let out = fields::for_core(&e.item.fields);
         if let Err(why) = fields::check(e.item.category, &out, &e.item.sections, &e.item.tags, &e.item.websites) {
-            let why = olo_kit::tr!("1Password won’t take it, so it wasn’t sent. {} Change it here and sync again.", why.explain());
+            let why = olo_kit::tr!("1Password won’t take it, so it wasn’t sent. {} Change it here and sync again.", crate::edit::refusal(why));
             p.problems.push(Problem::error(&title_of(&vault), Some(&e.item.title), why));
             continue;
         }

@@ -683,7 +683,7 @@ mod tests {
         };
         let mut data = Data::default();
         data.vaults.push(vault);
-        data.entries.push(Entry { item, state: ItemState::Active, remote: None, dirty: false, rev: 1 });
+        data.entries.push(Entry { item, state: ItemState::Active, remote: None, dirty: false, rev: 1, added: None });
         data
     }
 
@@ -721,7 +721,7 @@ mod tests {
         item.sections = vec![];
         item.notes = String::new();
         item.fields = vec![ItemField::new("private_key", "private key", ItemFieldType::SshKey, pkcs8.as_str())];
-        d.entries.push(Entry { item, state: ItemState::Active, remote: None, dirty: false, rev: 1 });
+        d.entries.push(Entry { item, state: ItemState::Active, remote: None, dirty: false, rev: 1, added: None });
         let public = key.public_key().to_openssh().unwrap();
         let public = public.trim_end();
         assert_eq!(resolve(&d, "op://Developers/Deploy/public key").unwrap(), public);

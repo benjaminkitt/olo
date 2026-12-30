@@ -83,9 +83,27 @@ pub struct Entry {
     /// Bumped by every change here, so a sync can tell what changed
     /// while it ran.
     pub rev: u64,
+    /// Only an editor's Add can leave a receipt. The window may have
+    /// locked before the worker published the item or replied to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<Box<Added>>,
+}
+
+/// The editor keeps its original vault, random ID and creation time
+/// through retries, even when the person chooses a different vault.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Added {
+    vault: String,
+    rev: u64,
 }
 
 impl Entry {
+    fn changed(&mut self, rev: u64) {
+        self.added = None;
+        self.dirty = true;
+        self.rev = rev;
+    }
+
     pub fn overview(&self) -> ItemOverview {
         let i = &self.item;
         ItemOverview {
@@ -361,6 +379,30 @@ pub fn new_id() -> String {
     random::<26>().iter().map(|b| ALPHABET[(*b & 31) as usize] as char).collect()
 }
 
+/// Identity reserved by an editor until Add is confirmed. It stays
+/// with the sealed draft if the window locks before the answer.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Creation {
+    id: String,
+    vault: String,
+    at: DateTime<Utc>,
+    retired: bool,
+}
+
+impl Creation {
+    pub fn new(vault: &str) -> Self {
+        Self { id: new_id(), vault: vault.to_owned(), at: Utc::now(), retired: false }
+    }
+
+    pub fn renamed(&mut self, ids: &HashMap<String, String>) -> bool {
+        // A confirmed upload already owns the item. Reseal the draft
+        // even if this is the only ID that changed.
+        let changed = !self.retired && ids.contains_key(&self.id);
+        self.retired |= changed;
+        changed
+    }
+}
+
 // The migration tests run the old open and save paths against their
 // own Secret Service. Only the tests can make a v1 keyring item.
 #[cfg(test)]
@@ -558,7 +600,7 @@ impl Vault {
             .entries
             .iter()
             .filter(|e| ids.contains(&e.item.id) && e.state == ItemState::Active)
-            .map(|e| Entry { item: e.item.clone(), state: e.state, remote: None, dirty: false, rev: 0 })
+            .map(|e| Entry { item: e.item.clone(), state: e.state, remote: None, dirty: false, rev: 0, added: None })
             .collect();
         let vaults: Vec<VaultOverview> = self.data.vaults.iter().filter(|v| entries.iter().any(|e| e.item.vault_id == v.id)).cloned().collect();
         let copy = Data { vaults, entries, ..Default::default() };
@@ -607,10 +649,14 @@ impl Vault {
     }
 
     pub fn save(&self) -> Result<()> {
+        self.save_noting_rename(|| {})
+    }
+
+    fn save_noting_rename(&self, renamed: impl FnOnce()) -> Result<()> {
         if self.is_shared() {
             return Err(fail("These are shared from your Passwords: change them there."));
         }
-        let written = self.write();
+        let written = self.write(renamed);
         self.unwritten.set(written.is_err());
         written
     }
@@ -648,12 +694,14 @@ impl Vault {
         Ok(true)
     }
 
-    fn write(&self) -> Result<()> {
+    fn write(&self, renamed: impl FnOnce()) -> Result<()> {
         let plain = Zeroizing::new(serde_json::to_vec(&self.data).map_err(|e| fail(e.to_string()))?);
         if let Some(store) = &self.protected {
-            return migrate::save(&self.file, &store.header.encode(&self.key, &plain)).map_err(|e| fail(olo_kit::tr!("Couldn’t save your passwords: {}", e)));
+            return migrate::save_noting_rename(&self.file, &store.header.encode(&self.key, &plain), renamed).map_err(|e| fail(olo_kit::tr!("Couldn’t save your passwords: {}", e)));
         }
-        write_private(&self.file, &seal(&self.key, &plain)).map_err(|e| fail(olo_kit::tr!("Couldn’t save your passwords: {}", e)))
+        write_private(&self.file, &seal(&self.key, &plain)).map_err(|e| fail(olo_kit::tr!("Couldn’t save your passwords: {}", e)))?;
+        renamed();
+        Ok(())
     }
 
     fn rev(&mut self) -> u64 {
@@ -691,14 +739,40 @@ impl Vault {
     }
 
     pub fn create(&mut self, params: &ItemCreateParams) -> Result<Item> {
+        self.add(params, None)
+    }
+
+    pub fn add(&mut self, params: &ItemCreateParams, creation: Option<&Creation>) -> Result<Item> {
         if !self.data.vaults.iter().any(|v| v.id == params.vault_id) {
             return Err(fail(VAULT_GONE));
         }
+        // A rename can have succeeded even when the directory sync
+        // failed. Only the untouched local creation can be retried.
+        let mut installed = None;
+        if let Some(c) = creation {
+            if c.retired || self.renamed.contains_key(&c.id) || self.data.tombstones.iter().any(|t| t.id == c.id) {
+                return Err(fail(ITEM_CHANGED));
+            }
+            for (at, e) in self.data.entries.iter().enumerate().filter(|(_, e)| e.item.id == c.id) {
+                if installed.is_some()
+                    || e.remote.is_some()
+                    || !e.dirty
+                    || e.state != ItemState::Active
+                    || e.item.category != params.category
+                    || e.added.as_ref().is_none_or(|a| a.rev != e.rev || a.vault != c.vault)
+                    || e.item.created_at != c.at
+                    || e.item.updated_at != c.at
+                {
+                    return Err(fail(ITEM_CHANGED));
+                }
+                installed = Some(at);
+            }
+        }
         let mut fields = params.fields.clone();
         onepassword::fields::normalize(&mut fields).map_err(fail)?;
-        let now = Utc::now();
+        let now = creation.map_or_else(Utc::now, |c| c.at);
         let item = Item {
-            id: new_id(),
+            id: creation.map_or_else(new_id, |c| c.id.clone()),
             title: params.title.clone(),
             category: params.category,
             vault_id: params.vault_id.clone(),
@@ -714,7 +788,16 @@ impl Vault {
             updated_at: now,
         };
         let rev = self.rev();
-        self.data.entries.push(Entry { item: item.clone(), state: ItemState::Active, remote: None, dirty: true, rev });
+        // With no reply the editor can still hold this reservation. A
+        // confirmed editor drops it when the item becomes its base.
+        let added = creation.map(|c| Box::new(Added { vault: c.vault.clone(), rev }));
+        let entry = Entry { item: item.clone(), state: ItemState::Active, remote: None, dirty: true, rev, added };
+        if let Some(at) = installed {
+            self.data.entries[at].item.zeroize();
+            self.data.entries[at] = entry;
+        } else {
+            self.data.entries.push(entry);
+        }
         self.save()?;
         Ok(item)
     }
@@ -742,8 +825,7 @@ impl Vault {
         new.created_at = entry.item.created_at;
         new.updated_at = Utc::now();
         entry.item = new.clone();
-        entry.dirty = true;
-        entry.rev = rev;
+        entry.changed(rev);
         if let Some(t) = moved {
             // Give it a fresh local id so the tombstone's id stays 1Password's.
             let entry = self.entry_mut(&item.id).expect("entry");
@@ -760,8 +842,7 @@ impl Vault {
         let entry = self.entry_mut(id).ok_or_else(|| fail(ITEM_CHANGED))?;
         entry.state = ItemState::Archived;
         entry.item.updated_at = Utc::now();
-        entry.dirty = true;
-        entry.rev = rev;
+        entry.changed(rev);
         self.save()
     }
 
@@ -776,8 +857,7 @@ impl Vault {
             {
                 entry.state = ItemState::Archived;
                 entry.item.updated_at = now;
-                entry.dirty = true;
-                entry.rev = rev;
+                entry.changed(rev);
                 done.push(id.clone());
             }
         }
@@ -823,8 +903,7 @@ impl Vault {
             let entry = &mut self.data.entries[pos];
             entry.state = ItemState::Active;
             entry.item.updated_at = now;
-            entry.dirty = true;
-            entry.rev = rev;
+            entry.changed(rev);
             restored.push((old_id, entry.item.clone()));
         }
         if !restored.is_empty() {
@@ -863,8 +942,7 @@ impl Vault {
             entry.item.vault_id = to_vault.to_owned();
             entry.state = target_state;
             entry.item.updated_at = now;
-            entry.dirty = true;
-            entry.rev = rev;
+            entry.changed(rev);
             let item = entry.item.clone();
             if let Some(t) = tomb {
                 self.data.tombstones.push(t);
@@ -937,8 +1015,7 @@ impl Vault {
         normalized.updated_at = now;
         entry.item = normalized.clone();
         entry.state = ItemState::Active;
-        entry.dirty = true;
-        entry.rev = rev;
+        entry.changed(rev);
         if let Some(t) = tomb {
             self.data.tombstones.push(t);
         }
@@ -964,8 +1041,7 @@ impl Vault {
                 {
                     e.state = ItemState::Archived;
                     e.item.updated_at = now;
-                    e.dirty = true;
-                    e.rev = rev;
+                    e.changed(rev);
                     archived_others.push(oid.clone());
                 }
             }
@@ -1007,8 +1083,7 @@ impl Vault {
                     next.updated_at = now;
                     entry.item = next.clone();
                     entry.state = *state;
-                    entry.dirty = true;
-                    entry.rev = rev;
+                    entry.changed(rev);
                     if let Some(t) = tomb {
                         self.data.tombstones.push(t);
                     }
@@ -1022,8 +1097,7 @@ impl Vault {
                     {
                         entry.state = ItemState::Archived;
                         entry.item.updated_at = now;
-                        entry.dirty = true;
-                        entry.rev = rev;
+                        entry.changed(rev);
                         inverse.push(crate::undo::Step::Unarchive(id.clone()));
                     }
                 }
@@ -1041,8 +1115,7 @@ impl Vault {
                         let entry = &mut self.data.entries[pos];
                         entry.state = ItemState::Active;
                         entry.item.updated_at = now;
-                        entry.dirty = true;
-                        entry.rev = rev;
+                        entry.changed(rev);
                         let new_id = entry.item.id.clone();
                         select.push(new_id.clone());
                         inverse.push(crate::undo::Step::Archive(new_id));
@@ -1068,8 +1141,7 @@ impl Vault {
                         entry.item.vault_id = to_vault.clone();
                         entry.state = *state;
                         entry.item.updated_at = now;
-                        entry.dirty = true;
-                        entry.rev = rev;
+                        entry.changed(rev);
                         let new_id = entry.item.id.clone();
                         if let Some(t) = tomb {
                             self.data.tombstones.push(t);
@@ -1102,7 +1174,7 @@ impl Vault {
                     };
                     let rev = self.rev();
                     let id = made.id.clone();
-                    self.data.entries.push(Entry { item: made, state: *state, remote: None, dirty: true, rev });
+                    self.data.entries.push(Entry { item: made, state: *state, remote: None, dirty: true, rev, added: None });
                     select.push(id.clone());
                     inverse.push(crate::undo::Step::Delete(id));
                 }
@@ -1217,7 +1289,13 @@ impl Vault {
             label: String::new(),
             home,
             synced: self.data.synced.iter().filter(|(v, _)| ours(v)).map(|(v, n)| (v.clone(), *n)).collect(),
-            entries: self.data.entries.iter().filter(|e| ours(&e.item.vault_id)).cloned().collect(),
+            entries: self
+                .data
+                .entries
+                .iter()
+                .filter(|e| ours(&e.item.vault_id))
+                .map(|e| Entry { item: e.item.clone(), state: e.state, remote: e.remote.clone(), dirty: e.dirty, rev: e.rev, added: None })
+                .collect(),
             tombstones: self.data.tombstones.iter().filter(|t| ours(&t.vault)).cloned().collect(),
             vaults: self.data.vaults.clone(),
             // (Vaults made here go to the first account.)
@@ -1287,6 +1365,7 @@ impl Vault {
         let local = local_vault();
         let mut kept = false;
         for e in self.data.entries.iter_mut().filter(|e| gone.contains(&e.item.vault_id)) {
+            e.added = None;
             e.item.vault_id = local.id.clone();
             e.dirty = true;
             kept = true;
@@ -1439,6 +1518,7 @@ impl Vault {
                         Some(e) if e.rev == rev => {
                             e.item = *item;
                             e.state = state;
+                            e.added = None;
                             e.remote = Some(remote);
                             e.dirty = false;
                         }
@@ -1448,6 +1528,7 @@ impl Vault {
                             e.item.id = item.id.clone();
                             e.item.vault_id = item.vault_id.clone();
                             e.item.version = item.version;
+                            e.added = None;
                             e.remote = Some(remote);
                         }
                         // Deleted meanwhile.
@@ -1468,8 +1549,15 @@ impl Vault {
         }
         self.data.shares.follow(owners);
         self.data.last_sync = Some(Utc::now());
-        self.save_sync()?;
-        self.renamed.extend(renamed.iter().cloned());
+        // After the rename the file has the new IDs and no receipt key.
+        // Keep the mapping for the draft even if syncing the directory
+        // fails. Recovery still has to confirm the file before a retry.
+        let mut published = false;
+        let written = self.save_sync(|| published = true);
+        if published {
+            self.renamed.extend(renamed.iter().cloned());
+        }
+        written?;
         // (Files no item has any more go: an item gone, or its file taken off.)
         self.prune_files();
         Ok(renamed)
@@ -1510,6 +1598,7 @@ impl Vault {
             true
         });
         for e in self.data.entries.iter_mut().filter(|e| stray(&e.item.vault_id)) {
+            e.added = None;
             e.item.vault_id = home_vault.clone();
             e.remote = None;
             e.dirty = true;
@@ -1559,7 +1648,7 @@ impl Vault {
         let id = item.id.clone();
         let Some(at) = self.data.entries.iter().position(|e| e.item.id == id) else {
             let rev = self.rev();
-            self.data.entries.push(Entry { item, state, remote: Some(remote), dirty: false, rev });
+            self.data.entries.push(Entry { item, state, remote: Some(remote), dirty: false, rev, added: None });
             return;
         };
         let entry = &self.data.entries[at];
@@ -1570,7 +1659,7 @@ impl Vault {
             copy.item.id = new_id();
             copy.item.title = format!("{} (conflict)", copy.item.title);
             copy.remote = None;
-            copy.rev = self.rev();
+            copy.changed(self.rev());
             self.data.entries.push(copy);
         } else if entry.dirty {
             // Only ours changed; it still goes up.
@@ -1582,7 +1671,7 @@ impl Vault {
             owners.remove(&id);
         }
         let rev = self.rev();
-        self.data.entries[at] = Entry { item, state, remote: Some(remote), dirty: false, rev };
+        self.data.entries[at] = Entry { item, state, remote: Some(remote), dirty: false, rev, added: None };
     }
 }
 

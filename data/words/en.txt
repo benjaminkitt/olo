@@ -2023,6 +2023,7 @@ E
 ENE
 ESE
 Each Network’s Own
+Each SSH Key item can contain only one key.
 Each above everything else, as it started (rtkit)
 Each account
 Each agent screen keeps what was done on it and the frames it drew, to replay or export as a video. The oldest goes first.
@@ -4035,6 +4036,7 @@ Name
 Name looked up in
 Name or contents
 Name or text
+Name the SSH key field “private key”.
 Name the account to connect as: ssh://you@host
 Name, vault, username or address
 Name:
@@ -4129,6 +4131,7 @@ New ones go in:
 New shells can’t start until it’s running again.
 New since you last looked
 New windows go:
+New “{}”
 Newest first
 News (blue)
 Next
@@ -5440,6 +5443,8 @@ Remove Token Manager from {}?
 Remove Token Manager from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
 Remove the VPN “{}”? Its settings and keys go with it.
 Remove the bridge, skill and typing helper?
+Remove the duplicate tag.
+Remove the empty tag.
 Remove the files pasted into {}?
 Remove the {}? It will no longer unlock anything.
 Remove this reminder?
@@ -7338,8 +7343,10 @@ Turned on
 Turns on {}’s own podman service (podman.socket), which agents’ podman talks to.
 Turns on {}’s own podman service (podman.socket, where it isn’t on already), which agents’ podman talks to.
 Twelve exercises, then a try
+Two fields in this item have the same ID.
 Two fingers
 Two fingers:
+Two sections in this item have the same ID.
 Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} ({} to download). Which do you want? Your windows stay open either way.
 Type
 Type It
@@ -7598,6 +7605,7 @@ Use a QR Code
 Use a Reset Credit…
 Use a key already in Passwords
 Use an Armada release for this host’s architecture.
+Use a year from 1000 to 2999 in “{}”.
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on this computer. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on {}. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 Use an admin account on this host’s SSH address.
@@ -8456,6 +8464,7 @@ one an hour for {n} hours
 Only folder and Find windows can be moved.
 Only terminal windows can be moved.
 op added “{}” to {}.
+one-time password
 op allowed without asking
 op can change your passwords.
 op can use your passwords.
@@ -8491,6 +8500,7 @@ putting it in place
 quitting in {} s at most
 read-only
 recommended for this touchpad
+reference
 reinstall {n} packages
 remote command timed out after {}s
 remove {n} packages
@@ -8669,6 +8679,7 @@ use . for decimals
 used the next time you connect
 user olo-agent-armada present
 user@host or user@host:2222
+username
 validating
 visibility down to {}
 waiting for checks
@@ -9622,6 +9633,8 @@ This host does not support guarded fills. Update Olo and Set Up Agent Screens ag
 Their histories and pictures will be deleted. Their Chrome profiles and other files will go to Trash.
 Stop the screen first, then clear its history.
 All of Them
+Only Login and Password items can contain websites.
+Only SSH Key items can contain an SSH key.
 Only This One
 {} repeats. Reply to only this one, or all of them?
 You aren’t among this event’s guests.
@@ -10702,6 +10715,7 @@ D-Bus starts GNOME's Files (Nautilus) for it, which then keeps the name till Tra
 Programs may open {} instead of Tracker
 D-Bus starts {} for it
 Programs' “Show in folder” can go nowhere
+notes
 nothing answers it
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. Doctor can't have D-Bus start Tracker instead. Olo's programs are in {}, and Doctor can't write that path in a D-Bus service file because it has a backslash, a line break or a character that isn't UTF-8.
@@ -12073,6 +12087,7 @@ Silence banners and sounds
 Choose when to require a password.
 1 GB
 128 MB
+1Password takes tags in plain letters, digits and punctuation only (no accents or emoji).
 2 GB
 256 MB
 512 MB
@@ -13195,6 +13210,7 @@ New files can’t be saved in “{}” without the risk of replacing another fil
 “{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
 It couldn’t be written ({}).
 Untitled
+Untitled Passwords item {}
 Untitled {}
 Saved in {}
 Saved in {n} folders
@@ -13549,6 +13565,7 @@ OTalk Apps
 New App…
 Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
 Close all OTalk windows before turning off OTalk.
+Copied the {}. It leaves the clipboard in {} seconds.
 Copied to the clipboard
 Couldn’t read recording settings.
 Couldn’t start the recorder.
@@ -13645,6 +13662,7 @@ Extended dark palette
 Extended light palette
 Fallback fonts
 File Browser
+Fill in the address fields for “{}”.
 Fill the tab strip
 Filter Sidebar
 Filter by name…
@@ -14265,6 +14283,7 @@ Create App
 Creating app…
 Detach
 Edit the prompt before you insert it.
+Enter a month and year in “{}”, such as 08/2029.
 Enter a name and describe what the app should do.
 Hide Prompt
 Insert Prompt
@@ -14546,6 +14565,7 @@ Couldn’t update recent paths.
 Custom links are disabled.
 Enter / Exit Copy Mode
 Enter a URL.
+Enter a date in “{}”, such as 2029-08-31.
 Enter a folder and a name prefix.
 Enter a valid URL without hidden characters.
 Folders can contain only regular files and folders.
