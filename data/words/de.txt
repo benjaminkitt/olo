@@ -5260,6 +5260,12 @@ Die gemeinsame Kopie konnte nicht geschrieben werden: {}
 Couldn’t {}
 {} fehlgeschlagen
 
+Couldn’t apply “{}” on {}
+„{}“ konnte auf {} nicht angewendet werden
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+Brush konnte nicht von GitHub heruntergeladen werden. Es wurde nichts installiert.
+
 Couldn’t {} on {}
 {} auf {} fehlgeschlagen
 
@@ -9719,6 +9725,9 @@ Zugriff widerrufen
 Apply Mapping
 Zuordnung anwenden
 
+Couldn’t open the agent picker
+Die Agentenauswahl konnte nicht geöffnet werden
+
 Open Private Preview
 Private Vorschau öffnen
 
@@ -9742,6 +9751,12 @@ Sie können auch Touch ID verwenden oder in die Kamera schauen.
 
 You can also use Touch ID to approve the command.
 Sie können den Befehl auch mit Touch ID genehmigen.
+
+Enter
+Aktivieren
+
+A text value is required.
+Geben Sie einen Textwert ein.
 
 Enter Key Mode
 Tastenmodus aktivieren
@@ -9822,6 +9837,9 @@ Vom Herausgeber angegebene Zugriffsrechte
 
 Review {} at line {}
 {} in Zeile {} prüfen
+
+Results
+Ergebnisse
 
 Package contents
 Paketinhalt

@@ -50,6 +50,8 @@ struct Document {
     path: PathBuf,
     info: Inspection,
     sections: Vec<(String, String)>,
+    /// Only the section after the package files is the viewer’s report.
+    results_at: usize,
 }
 
 impl Document {
@@ -116,7 +118,7 @@ impl Document {
                 }
             }
         }
-        Ok(Self { path, info, sections })
+        Ok(Self { path, info, results_at: sections.len(), sections })
     }
 }
 
@@ -375,10 +377,8 @@ impl View for Viewer {
                 match reply {
                     Ok(s) if s.contains('\n') => {
                         if let Some(doc) = self.doc.as_mut() {
-                            if doc.sections.last().is_some_and(|v| v.0 == "Results") {
-                                doc.sections.pop();
-                            }
-                            let n = doc.sections.len();
+                            let n = doc.results_at;
+                            doc.sections.truncate(n);
                             doc.sections.push(("Results".into(), s));
                             self.pick(n, cx);
                         }
@@ -429,7 +429,11 @@ impl View for Viewer {
                     .close_quit(),
             ]
         });
-        let items = self.doc.iter().flat_map(|d| &d.sections).map(|(name, _)| SharedString::from(name.clone())).collect();
+        let items = self
+            .doc
+            .iter()
+            .flat_map(|d| d.sections.iter().enumerate().map(move |(i, (name, _))| if i == d.results_at { SharedString::from(tr("Results")) } else { SharedString::from(name.clone()) }))
+            .collect();
         let pick = MenuField::new("section", items, self.choice).name("Section").empty("No package").enabled(loaded).on_change(cx.msg_with(|n: &usize| Msg::Pick(*n)));
         let top = div().flex().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(pick)).child(Button::new("Open…").enabled(free).on_click(cx.msg_with(|_| Msg::Choose(false))));
         let mut footer = div().flex().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(StringView::new(olo_kit::words::of_text(&self.status)).dim(true).cut_words(true)));
@@ -455,7 +459,7 @@ impl View for Viewer {
         let saved = Reading {
             path: self.path.clone()?,
             choice: self.choice,
-            results: doc.and_then(|d| d.sections.last()).filter(|(section, _)| section == "Results").map(|(_, text)| text.clone()),
+            results: doc.and_then(|d| d.sections.get(d.results_at)).map(|(_, text)| text.clone()),
             digest: doc.map(|d| d.info.sha256.clone()),
             position: self.text.read(cx).reading_position(),
         };
@@ -484,7 +488,14 @@ mod tests {
             lint::until_drawn(&window, "the package inspection", |app, _| app.doc.is_some() || app.issue.is_some());
             let nodes = lint::nodes(&window);
             let report = lint::drawn(&window, |cx| cx.update_main_view(|app: &mut Viewer, cx| app.text.read(cx).text().to_owned()).unwrap());
+            window.update(|app, cx| app.message(Msg::Finished(app.serial, Ok("Open\nSave".into())), cx));
+            lint::settle(&window);
+            let after = lint::nodes(&window);
+            let saved = lint::drawn(&window, |cx| cx.update_main_view(|app: &mut Viewer, cx| app.save_state(cx)).unwrap().unwrap());
             window.close();
+            let saved: Reading = serde_json::from_str(&saved).unwrap();
+            assert_eq!(saved.results.as_deref(), Some("Open\nSave"));
+            assert!(after.iter().any(|n| n.role == "ComboBox" && n.value.as_deref() == Some("Ergebnisse")), "{after:?}");
             assert!(report.contains("Angegebener Herausgeber    sample"));
             assert!(report.contains("Paketinhalt"));
             assert!(report.lines().any(|line| line.starts_with("app.otalk ") && line.ends_with(" Byte")));

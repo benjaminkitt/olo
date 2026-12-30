@@ -1737,6 +1737,8 @@ Couldn’t verify these screens’ latest activity before stopping them. Try aga
 Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.
 Couldn’t write the shared copy: {}
 Couldn’t {}
+Couldn’t apply “{}” on {}
+Brush couldn’t be downloaded from GitHub; nothing was installed.
 Couldn’t {} on {}
 Count accounts turned off or signed out
 Countdown
@@ -3211,6 +3213,7 @@ Allow for 24 Hours
 Deny Access
 Revoke Access
 Apply Mapping
+Couldn’t open the agent picker
 Open Private Preview
 Remove Backup Service
 Run Command on This Computer
@@ -3219,6 +3222,8 @@ Run Command
 Or look at the camera.
 You can also use Touch ID or look at the camera.
 You can also use Touch ID to approve the command.
+Enter
+A text value is required.
 Enter Key Mode
 Check the list to see which changes took effect.
 “{}” has an older typing helper. Click to open “{}”.
@@ -3245,6 +3250,7 @@ Access declared in source
 Olo couldn’t read the access declarations. Review the source before trying this app.
 Access listed by the publisher
 Review {} at line {}
+Results
 Package contents
 Installing Olo
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.

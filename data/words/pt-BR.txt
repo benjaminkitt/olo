@@ -5260,6 +5260,12 @@ Não foi possível gravar a cópia compartilhada: {}
 Couldn’t {}
 Não foi possível {}
 
+Couldn’t apply “{}” on {}
+Não foi possível aplicar “{}” em {}
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+Não foi possível baixar o Brush do GitHub. Nada foi instalado.
+
 Couldn’t {} on {}
 Não foi possível {} em {}
 
@@ -9719,6 +9725,9 @@ Revogar acesso
 Apply Mapping
 Aplicar mapeamento
 
+Couldn’t open the agent picker
+Não foi possível abrir o seletor de agentes
+
 Open Private Preview
 Abrir prévia privada
 
@@ -9742,6 +9751,12 @@ Você também pode usar o Touch ID ou olhar para a câmera.
 
 You can also use Touch ID to approve the command.
 Você também pode usar o Touch ID para aprovar o comando.
+
+Enter
+Entrar
+
+A text value is required.
+Digite um valor de texto.
 
 Enter Key Mode
 Entrar no modo de teclas
@@ -9822,6 +9837,9 @@ Permissões informadas pelo editor
 
 Review {} at line {}
 Revisar {} na linha {}
+
+Results
+Resultados
 
 Package contents
 Conteúdo do pacote

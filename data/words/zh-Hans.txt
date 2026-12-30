@@ -5218,6 +5218,12 @@ Couldn’t write the shared copy: {}
 Couldn’t {}
 无法{}
 
+Couldn’t apply “{}” on {}
+无法在 {1} 上应用“{0}”
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+无法从 GitHub 下载 Brush。未安装任何内容。
+
 Couldn’t {} on {}
 无法在 {1} 上{0}
 
@@ -9640,6 +9646,9 @@ Revoke Access
 Apply Mapping
 应用映射
 
+Couldn’t open the agent picker
+无法打开智能体选择器
+
 Open Private Preview
 打开私密预览
 
@@ -9663,6 +9672,12 @@ You can also use Touch ID or look at the camera.
 
 You can also use Touch ID to approve the command.
 也可以用 Touch ID 批准此命令。
+
+Enter
+进入
+
+A text value is required.
+请输入文本值。
 
 Enter Key Mode
 进入按键模式
@@ -9741,6 +9756,9 @@ Access listed by the publisher
 
 Review {} at line {}
 检查第 {1} 行的 {0}
+
+Results
+结果
 
 Package contents
 软件包内容

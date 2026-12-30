@@ -378,7 +378,10 @@ fn arguments(engine: &KeymapEngine, action: &str, text: &str) -> Result<Option<V
         return Err("Enter a JSON object for the arguments.".into());
     }
     if action_spec(action).is_some() {
-        let command = decode_action(action, args.clone())?;
+        let command = decode_action(action, args.clone()).map_err(|reason| match reason.as_str() {
+            "A text value is required." => olo_kit::words::tr("A text value is required.").to_owned(),
+            _ => reason,
+        })?;
         if command.id == "client.mode.enter"
             && let Some(args) = &command.args
             && !args["name"].as_str().is_some_and(|name| engine.has_mode(name))
@@ -919,7 +922,7 @@ impl View for Editor {
                 right = true;
             }
             let (caption, id) = match link.filter(|_| tool == Tool::Run).map(|link| link.source) {
-                Some("Key Mode") => ("Enter".into(), "rex-command-enter-mode".into()),
+                Some("Key Mode") => (olo_kit::words::tr("Enter").to_owned(), "rex-command-enter-mode".into()),
                 Some("Session") => ("Open".into(), "rex-command-select-session".into()),
                 Some("Tab") => ("Open".into(), "rex-command-select-tab".into()),
                 Some(_) => ("Open".into(), "rex-command-open-page".into()),

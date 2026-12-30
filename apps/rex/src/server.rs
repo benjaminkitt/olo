@@ -611,7 +611,11 @@ pub fn go(hub: &Arc<RexHub>) {
                     // taken out again", "nothing was installed": "nothing
                     // else was changed" after it read as if something had
                     // been, both looks.)
-                    let why = if own.is_empty() { still(now.as_ref(), &action) } else { own };
+                    let why = match own.as_str() {
+                        "" => still(now.as_ref(), &action),
+                        "Brush couldn’t be downloaded from GitHub; nothing was installed." => olo_kit::words::of_text(&own).to_string(),
+                        _ => own,
+                    };
                     if let Some(now) = now {
                         m.server = Some(now);
                         m.read = Some(std::time::Instant::now());
@@ -621,8 +625,11 @@ pub fn go(hub: &Arc<RexHub>) {
                         Action::Start(service) | Action::Restart(service) | Action::Stop(service) => Some(*service),
                         _ => None,
                     };
-                    m.stage =
-                        Stage::Failed { what: olo_kit::tr!("Couldn’t {} on {}", after_couldnt(&olo_kit::words::of(action.title())), m.name).into(), why, said: tools, icon: "stop".into(), log };
+                    let what = match &action {
+                        Action::Tune(kinds) if kinds.len() == 1 => olo_kit::tr!("Couldn’t apply “{}” on {}", olo_kit::words::tr(kinds[0].title()), m.name),
+                        _ => olo_kit::tr!("Couldn’t {} on {}", after_couldnt(&olo_kit::words::of(action.title())), m.name),
+                    };
+                    m.stage = Stage::Failed { what: what.into(), why, said: tools, icon: "stop".into(), log };
                 });
             }
         }

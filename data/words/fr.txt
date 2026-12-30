@@ -5260,6 +5260,12 @@ Impossible d’écrire la copie partagée : {}
 Couldn’t {}
 Impossible : {}
 
+Couldn’t apply “{}” on {}
+Impossible d’appliquer « {} » sur {}
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+Impossible de télécharger Brush depuis GitHub. Rien n’a été installé.
+
 Couldn’t {} on {}
 Impossible : {} sur {}
 
@@ -9719,6 +9725,9 @@ Révoquer l’accès
 Apply Mapping
 Appliquer la correspondance
 
+Couldn’t open the agent picker
+Impossible d’ouvrir le sélecteur d’agents
+
 Open Private Preview
 Ouvrir l’aperçu privé
 
@@ -9742,6 +9751,12 @@ Vous pouvez aussi utiliser Touch ID ou regarder la caméra.
 
 You can also use Touch ID to approve the command.
 Vous pouvez aussi utiliser Touch ID pour approuver la commande.
+
+Enter
+Activer
+
+A text value is required.
+Saisissez une valeur de type texte.
 
 Enter Key Mode
 Activer le mode clavier
@@ -9822,6 +9837,9 @@ Accès indiqués par l’éditeur
 
 Review {} at line {}
 Vérifier {} à la ligne {}
+
+Results
+Résultats
 
 Package contents
 Contenu du paquet

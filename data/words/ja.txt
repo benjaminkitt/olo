@@ -5218,6 +5218,12 @@ Couldn’t write the shared copy: {}
 Couldn’t {}
 「{}」を実行できませんでした
 
+Couldn’t apply “{}” on {}
+{1} に「{0}」を適用できませんでした
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+GitHub から Brush をダウンロードできませんでした。何もインストールされていません。
+
 Couldn’t {} on {}
 {1}で「{0}」を実行できませんでした
 
@@ -9640,6 +9646,9 @@ Revoke Access
 Apply Mapping
 対応付けを適用
 
+Couldn’t open the agent picker
+エージェントの選択画面を開けませんでした
+
 Open Private Preview
 非公開プレビューを開く
 
@@ -9663,6 +9672,12 @@ Touch ID を使うか、カメラを見ることもできます。
 
 You can also use Touch ID to approve the command.
 Touch ID でコマンドを承認することもできます。
+
+Enter
+入る
+
+A text value is required.
+テキストを入力してください。
 
 Enter Key Mode
 キーモードに入る
@@ -9741,6 +9756,9 @@ Access listed by the publisher
 
 Review {} at line {}
 {1} 行目の {0} を確認
+
+Results
+結果
 
 Package contents
 パッケージの内容

@@ -5344,6 +5344,12 @@ Couldn’t write the shared copy: {}
 Couldn’t {}
 Не удалось {}
 
+Couldn’t apply “{}” on {}
+Не удалось применить «{}» на {}
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+Не удалось скачать Brush с GitHub. Ничего не установлено.
+
 Couldn’t {} on {}
 Не удалось {} на {}
 
@@ -9877,6 +9883,9 @@ Revoke Access
 Apply Mapping
 Применить сопоставление
 
+Couldn’t open the agent picker
+Не удалось открыть окно выбора агента
+
 Open Private Preview
 Открыть приватный предпросмотр
 
@@ -9900,6 +9909,12 @@ You can also use Touch ID or look at the camera.
 
 You can also use Touch ID to approve the command.
 Команду также можно подтвердить с помощью Touch ID.
+
+Enter
+Перейти
+
+A text value is required.
+Введите текстовое значение.
 
 Enter Key Mode
 Перейти в режим клавиш
@@ -9984,6 +9999,9 @@ Access listed by the publisher
 
 Review {} at line {}
 Проверить {} в строке {}
+
+Results
+Результаты
 
 Package contents
 Содержимое пакета

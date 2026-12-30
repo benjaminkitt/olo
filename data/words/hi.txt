@@ -5260,6 +5260,12 @@ Couldn’t write the shared copy: {}
 Couldn’t {}
 {} नहीं हो सका
 
+Couldn’t apply “{}” on {}
+{1} पर “{0}” लागू नहीं हो सका
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+GitHub से Brush डाउनलोड नहीं हो सका। कुछ भी इंस्टॉल नहीं हुआ।
+
 Couldn’t {} on {}
 {1} पर {0} नहीं हो सका
 
@@ -9719,6 +9725,9 @@ Revoke Access
 Apply Mapping
 मैपिंग लागू करें
 
+Couldn’t open the agent picker
+एजेंट चुनने की विंडो नहीं खुल सकी
+
 Open Private Preview
 निजी प्रीव्यू खोलें
 
@@ -9742,6 +9751,12 @@ You can also use Touch ID or look at the camera.
 
 You can also use Touch ID to approve the command.
 कमांड की अनुमति देने के लिए आप Touch ID का इस्तेमाल भी कर सकते हैं।
+
+Enter
+प्रवेश करें
+
+A text value is required.
+टेक्स्ट मान दर्ज करें।
 
 Enter Key Mode
 कुंजी मोड में जाएँ
@@ -9822,6 +9837,9 @@ Access listed by the publisher
 
 Review {} at line {}
 पंक्ति {1} में {0} की समीक्षा करें
+
+Results
+नतीजे
 
 Package contents
 पैकेज की सामग्री

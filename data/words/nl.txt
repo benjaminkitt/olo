@@ -5260,6 +5260,12 @@ Gedeelde kopie schrijven mislukt: {}
 Couldn’t {}
 {} mislukt
 
+Couldn’t apply “{}” on {}
+‘{}’ kon niet worden toegepast op {}
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+Brush kon niet worden gedownload van GitHub. Er is niets geïnstalleerd.
+
 Couldn’t {} on {}
 {} op {} mislukt
 
@@ -9719,6 +9725,9 @@ Toegang intrekken
 Apply Mapping
 Koppeling toepassen
 
+Couldn’t open the agent picker
+De agentkiezer kon niet worden geopend
+
 Open Private Preview
 Privévoorbeeld openen
 
@@ -9742,6 +9751,12 @@ U kunt ook Touch ID gebruiken of naar de camera kijken.
 
 You can also use Touch ID to approve the command.
 U kunt de opdracht ook met Touch ID goedkeuren.
+
+Enter
+Inschakelen
+
+A text value is required.
+Voer een tekstwaarde in.
 
 Enter Key Mode
 Toetsmodus inschakelen
@@ -9822,6 +9837,9 @@ Door de uitgever vermelde toegangsrechten
 
 Review {} at line {}
 Controleer {} op regel {}
+
+Results
+Resultaten
 
 Package contents
 Pakketinhoud
