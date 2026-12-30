@@ -606,13 +606,21 @@ impl H264 {
             .intra_frame_period(IntraFramePeriod::from_num_frames(fps * 2))
             .complexity(Complexity::Medium)
             .skip_frames(false)
-            // (OpenH264 says nothing of its own on stderr.)
             .debug(false);
         let config = match vui {
             Some(vui) => config.vui(vui),
             None => config,
         };
-        let encoder = OpenH264Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
+        let mut encoder = OpenH264Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
+        // The wrapper applies debug(false) after InitializeExt. Keep errors
+        // during startup, but spare each export warnings about frame skipping.
+        let mut level = openh264_sys2::WELS_LOG_ERROR as u32;
+        // SAFETY: OpenH264 accepts this option before initialization and
+        // reads the uint32_t during the call. It keeps no pointer to it.
+        let result = unsafe { encoder.raw_api().set_option(openh264_sys2::ENCODER_OPTION_TRACE_LEVEL, (&raw mut level).cast()) };
+        if result != openh264_sys2::cmResultSuccess {
+            return Err(format!("OpenH264 could not set its diagnostic level ({result})"));
+        }
         Ok(H264 { encoder, width: w, height: h, packed: vec![0; w * h * 4], order: None, mirrored: false, full: None })
     }
 
@@ -1491,8 +1499,9 @@ mod tests {
         let cut = dir.join("cut.mp4");
         trim::trim(&path, &cut, 0.25, 0.5).unwrap();
         let kept = trim::video_entries(&cut).unwrap();
-        // (From the key frame before the cut, sample 1: the switch is its 4th.)
-        assert_eq!(kept.iter().map(|(from, _)| *from).collect::<Vec<_>>(), [1, 4], "{kept:?}");
+        // The cut starts on the key frame at 0.2 s. The switch at
+        // 0.3 s is the second picture in the copy.
+        assert_eq!(kept.iter().map(|(from, _)| *from).collect::<Vec<_>>(), [1, 2], "{kept:?}");
         assert_eq!((&kept[0].1, &kept[1].1), (&entries[0].1, &entries[1].1));
     }
 

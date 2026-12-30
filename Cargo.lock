@@ -10902,6 +10902,7 @@ dependencies = [
  "olo-system",
  "olo-vaapi",
  "openh264",
+ "openh264-sys2",
  "opus-decoder",
  "png 0.18.1",
  "rusty-opus",

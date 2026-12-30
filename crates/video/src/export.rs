@@ -178,24 +178,18 @@ pub fn marks_of(path: &Path) -> Vec<(f64, String)> {
     out
 }
 
-/// `src` edited (`edit`) and made as `opts` say into `dst`; `progress`
-/// told how far (0 to 1). It is written under a hidden name of its own
-/// beside `dst`, made new so no other file is written into, and put in
-/// place when whole, through its folder held open, only while `dst`'s
-/// folder path still leads there. What it made under its hidden names is
-/// removed however it ends, and nothing else is. A `dst` ending in `/`,
-/// `/.` or `..` names no file, and is refused before anything is made
-/// ([`split`]), as is one that names a folder.
+/// Export the edits to `src` as `dst`. Progress runs from 0 to 1. Every
+/// pass reads the same open source file, even if it moves. The source
+/// must be a regular file and the destination must name a file.
 ///
-/// A file it replaces keeps its permissions (its mode's `rwx` bits, not
-/// an ACL), and until it is replaced the new one is open to its owner
-/// alone. A link at `dst` is replaced itself, by a video with the
-/// permissions of the file the link led to.
+/// The export holds the destination folder open and writes a new hidden
+/// file there. Before renaming it to `dst`, it checks for cancellation,
+/// a moved folder and a replaced temporary file. Cleanup uses the open
+/// folder even if it moved, and only removes the export's own files.
 ///
-/// `src` is opened once, and every pass reads that file through its
-/// descriptor: another file put at its name meanwhile isn't read. One
-/// that isn't a regular file is refused before anything is made. A Stop
-/// that comes once the making is done still puts nothing in place.
+/// A replacement starts private. Before the rename it takes the existing
+/// file's `rwx` bits. This does not copy ACLs. If `dst` is a symbolic link,
+/// the export gets the target's permissions and replaces the link itself.
 pub fn export(src: &Path, dst: &Path, edit: &Edit, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Exported, String> {
     use std::os::unix::fs::OpenOptionsExt as _;
     // A pipe at the source path must not hold up an export.
@@ -715,10 +709,48 @@ fn sound(reader: crate::trim::Reader, audio: Sound, mp4: &mut Mp4, keep: &[(f64,
     Ok(true)
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::BufReader;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_successful_cpu_export_keeps_encoder_diagnostics_off_stderr() {
+        use std::time::{Duration, Instant};
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let call = test_invocation::Invocation { marker: "OLO_TEST_CPU_EXPORT", test, args: &["--exact", test] };
+        if call.is_child() {
+            let opts = Options { encoder: Choice::Cpu, ..Options::default() };
+            let made = export(Path::new("r.mp4"), Path::new("out.mp4"), &Edit::default(), &opts, &AtomicBool::new(false), &|_| {}).unwrap();
+            assert_eq!(made.seconds, 2.0);
+            return;
+        }
+        let dir = crate::test_dir::new("olo-cpu-export-");
+        two_shades(dir.path());
+        let errors = dir.path().join("stderr");
+        let mut child = call
+            .prepare(std::process::Command::new(std::env::current_exe().unwrap()).env_clear())
+            .current_dir(dir.path())
+            .env("HOME", dir.path())
+            .env("TMPDIR", dir.path())
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .stderr(File::create(&errors).unwrap())
+            .spawn()
+            .unwrap();
+        assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(15)).success());
+        assert!(dir.path().join("out.mp4").is_file());
+        let said = std::fs::read_to_string(errors).unwrap();
+        assert!(said.is_empty(), "{said}");
+    }
 
     #[test]
     fn what_is_cut_collapses() {

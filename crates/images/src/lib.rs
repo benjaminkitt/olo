@@ -763,6 +763,26 @@ pub mod vp9 {
     }
 }
 
+/// Visit a sample's length-prefixed H.264 or HEVC NAL units in order.
+/// Each length occupies `width` bytes, most significant byte first.
+/// Discard any partial result if a later unit makes the sample invalid.
+pub fn visit_nals<'a>(mut sample: &'a [u8], width: usize, mut visit: impl FnMut(&'a [u8])) -> Result<(), &'static str> {
+    if !(1..=4).contains(&width) || sample.is_empty() {
+        return Err("missing NAL length");
+    }
+    while !sample.is_empty() {
+        let (prefix, body) = sample.split_at_checked(width).ok_or("incomplete NAL length")?;
+        let size = prefix.iter().fold(0usize, |n, &byte| n << 8 | usize::from(byte));
+        if size == 0 {
+            return Err("empty NAL unit");
+        }
+        let (unit, rest) = body.split_at_checked(size).ok_or("incomplete NAL unit")?;
+        visit(unit);
+        sample = rest;
+    }
+    Ok(())
+}
+
 /// HEVC (H.265) video, decoded in process by rust_h265 (pure Rust: Main,
 /// Main 10 and the range extensions, bit-exact on the JCT-VC conformance
 /// streams), its pictures as AV1's [`Frame`]s.
@@ -836,7 +856,18 @@ pub mod hevc {
     /// Whether a sample (length-prefixed NAL units) holds a picture that
     /// starts the stream afresh (IRAP: BLA, IDR or CRA).
     pub fn is_keyframe(sample: &[u8], nal_len: u8) -> bool {
-        rust_h265::parse_hvcc(sample, nal_len).iter().any(|n| n.nal_unit_type.is_irap())
+        nals(sample, nal_len).is_ok_and(|units| units.iter().any(|n| n.nal_unit_type.is_irap()))
+    }
+
+    // Validate the complete sample before giving the decoder any part of it.
+    fn nals(sample: &[u8], nal_len: u8) -> Result<Vec<rust_h265::NalUnit<'_>>, &'static str> {
+        let mut units = Vec::new();
+        super::visit_nals(sample, usize::from(nal_len), |unit| {
+            if let Some(nal) = rust_h265::parse_nal(unit) {
+                units.push(nal);
+            }
+        })?;
+        Ok(units)
     }
 
     /// A stream of HEVC pictures, in display order.
@@ -868,7 +899,7 @@ pub mod hevc {
         /// can release earlier pictures, even ones with no timing.
         pub fn decode_timed(&mut self, sample: &[u8], timing: Option<(i64, i64)>, mut emit: impl FnMut(Option<(i64, i64)>, Frame)) -> Result<(), String> {
             let mut failed = None;
-            for nal in rust_h265::parse_hvcc(sample, self.config.nal_len) {
+            for nal in nals(sample, self.config.nal_len)? {
                 match self.dec.decode_nal_timed(&nal, timing) {
                     Ok(Some(f)) => self.output(f, &mut emit),
                     Ok(None) => {}

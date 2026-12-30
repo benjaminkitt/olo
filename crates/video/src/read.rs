@@ -296,15 +296,10 @@ impl Decoder {
         let pictures = match self {
             Decoder::H264(dec, params, nal_len, colour) => {
                 let mut annex_b = if first { params.clone() } else { Vec::new() };
-                let mut b = sample;
-                while !b.is_empty() {
-                    let (prefix, rest) = b.split_at_checked(*nal_len).ok_or("missing H.264 NAL length")?;
-                    let n = prefix.iter().fold(0usize, |n, &byte| n << 8 | usize::from(byte));
-                    let (nal, rest) = rest.split_at_checked(n).ok_or("incomplete H.264 NAL unit")?;
+                olo_images::visit_nals(sample, *nal_len, |nal| {
                     annex_b.extend_from_slice(&[0, 0, 0, 1]);
                     annex_b.extend_from_slice(nal);
-                    b = rest;
-                }
+                })?;
                 use openh264::formats::YUVSource as _;
                 let Some(yuv) = dec.decode(&annex_b).map_err(|e| e.to_string())? else { return Ok(false) };
                 if yuv.dimensions() != (size.0 as usize, size.1 as usize) {
