@@ -32537,6 +32537,9 @@ La riparazione installa il servizio dove solo l’amministratore può modificarl
 rtkit isn't installed
 rtkit non è installato
 
+Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.
+Olo Doctor installa e avvia rtkit per consentire ad app_server, alla sessione e a Deskbar di funzionare con priorità maggiore.
+
 The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
 Il supervisore delle prestazioni usa rtkit per dare priorità ad app_server, alla sessione e a Deskbar. Senza il pacchetto rtkit (Fedora, Debian e Ubuntu) funzionano a priorità normale.
 

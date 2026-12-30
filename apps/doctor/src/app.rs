@@ -445,6 +445,7 @@ impl Doctor {
                 // On a worker: what's done as the person first (`prepare`:
                 // the start-up screen drawn, a suggestion's state kept), then
                 // the steps here, or handed to the root helper.
+                let applied_at = report.applied.get(id).map(|a| a.at);
                 let (to, id, steps, root, demo) = (cx.messenger(), id.clone(), fix.steps.clone(), fix.root, crate::demo::on());
                 std::thread::spawn(move || {
                     if demo {
@@ -452,7 +453,7 @@ impl Doctor {
                             to.send(Msg::Progress(id.clone(), text));
                         });
                         to.send(Msg::Ran(id, helper::Ran { results, ..Default::default() }));
-                    } else if let Err(e) = crate::checks::prepare(&id) {
+                    } else if let Err(e) = crate::applied::prepare(std::path::Path::new("/"), &id, applied_at) {
                         to.send(Msg::Ran(id, helper::Ran { results: vec![Err(e)], ..Default::default() }));
                     } else if root {
                         to.send(Msg::Prepared(id, steps));
@@ -1354,7 +1355,7 @@ fn fix_from_the_command_line(ids: &[String]) -> i32 {
         println!("{title}: {}", fix.label);
         let ran = if crate::demo::on() {
             helper::Ran { results: crate::demo::fix(id, &mut |_| {}), ..Default::default() }
-        } else if let Err(e) = crate::checks::prepare(id) {
+        } else if let Err(e) = crate::applied::prepare(std::path::Path::new("/"), id, report.applied.get(*id).map(|a| a.at)) {
             helper::Ran { results: vec![Err(e)], ..Default::default() }
         } else if !fix.root || root {
             helper::run_steps_keeping(&fix.steps, &mut |text| println!("  {text}"))

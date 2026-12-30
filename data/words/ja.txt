@@ -32194,6 +32194,9 @@ The fix installs it as a program only the administrator can change ({}).
 rtkit isn't installed
 rtkitがインストールされていません
 
+Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.
+Olo Doctor は rtkit をインストールして起動し、app_server、セッション、Deskbar の優先度を上げられるようにします。
+
 The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
 パフォーマンス監視機能はrtkitでapp_server、セッション、Deskbarの優先度を上げます。rtkit（Fedora、Debian、Ubuntuでのパッケージ名）がないと通常の優先度になります。
 
