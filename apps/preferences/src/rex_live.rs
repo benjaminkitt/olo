@@ -97,6 +97,8 @@ struct Live {
     /// The host the app was last asked to show the page of, and the one
     /// whose Rex server (and whether straight to its update).
     host_asked: Option<String>,
+    /// Rex retired the displayed instance while its saved ID stayed selected.
+    host_replaced: bool,
     /// The tab of that host's page asked for by name, until an app that
     /// has the page has been asked for it.
     host_tab: Option<String>,
@@ -272,7 +274,14 @@ fn heard(epoch: u64, tell: Tell) {
                     say_do(&mut live, Do::ShowBackupRestore { host: Some(host) });
                 }
             }
-            Tell::Host(said) => live.host = Of::read(said),
+            Tell::Host(said) => {
+                // Ask again only if a previously visible page disappeared.
+                // Repeated null replies must not start a request loop.
+                if matches!(&live.host, Of::Said(page) if Some(&page.shown.key) == live.host_asked.as_ref()) {
+                    live.host_replaced = said.is_null();
+                }
+                live.host = Of::read(said);
+            }
             Tell::Server(said) => live.server = Of::read(said),
             Tell::Account(said) => {
                 let page = Of::<olo_rex_panels::account::Page>::read(said);
@@ -456,15 +465,19 @@ pub fn host(key: &str) -> Of<HostPage> {
     }
 }
 
-/// The host whose page the pane shows from now (none: no far host's),
-/// and the tab of it to show where one is asked for by name. Asked of
-/// the app when it isn't what was last asked.
-pub fn show_host(key: Option<&str>, tab: Option<&str>) {
+/// Ask Rex for the selected host and, optionally, a specific tab.
+/// Return true when a replacement host needs fresh controls under the same ID.
+pub fn show_host(key: Option<&str>, tab: Option<&str>) -> bool {
     let mut live = live();
     let other = live.host_asked.as_deref() != key;
-    if !other && tab.is_none() {
-        return;
+    // Clearing the address can leave the host absent for several frames.
+    // Wait for the row to return and leave the old Tweaks page closed.
+    let replaced = !other && live.host_replaced && live.hosts.as_ref().is_some_and(|hosts| hosts.rows.iter().any(|h| h.far && Some(h.key.as_str()) == key));
+    if !other && !replaced && tab.is_none() {
+        return false;
     }
+    let tab = if replaced { None } else { tab };
+    live.host_replaced = false;
     live.host_asked = key.map(str::to_owned);
     if live.demo.is_some() {
         if other {
@@ -473,7 +486,7 @@ pub fn show_host(key: Option<&str>, tab: Option<&str>) {
         if let (Some(tab), Of::Said(page)) = (tab.and_then(olo_rex_panels::records::tab_named), &mut live.host) {
             page.shown.tab = tab;
         }
-        return;
+        return false;
     }
     if other {
         // (What was said of the one before isn't this one's.)
@@ -487,6 +500,7 @@ pub fn show_host(key: Option<&str>, tab: Option<&str>) {
         // that has the page says hello.)
         live.host_tab = Some(tab.to_owned());
     }
+    replaced
 }
 
 /// What a button of the host's page asks, asked of the app.
@@ -1540,6 +1554,55 @@ mod tests {
                 }
                 assert!(matches!(said(Page::Account), Some(Said::Problem(title, _)) if title == "No such host"));
                 assert!(matches!(account(), Of::Nothing));
+
+                // The same saved ID can now refer to a different machine.
+                // Drive the inspector through the private connection above.
+                let mut panel = crate::rex::State::default();
+                let mut saved = [olo_protocol::RexHost { id: "dev-box".into(), label: "Build".into(), endpoint: "ssh://build".into(), ..Default::default() }];
+                let mut page = made_up_pages().0.unwrap().remove("dev-box").unwrap();
+                page.tweak_confirmation = Some(7);
+                let publish = |peer: &mut BufReader<UnixStream>, value, row: Option<olo_rex_manage::HostRow>| {
+                    let rows = Hosts { rows: row.into_iter().collect() };
+                    writeln!(peer.get_mut(), "{}", serde_json::to_string(&Tell::Host(value)).unwrap()).unwrap();
+                    writeln!(peer.get_mut(), "{}", serde_json::to_string(&Tell::Hosts(rows.clone())).unwrap()).unwrap();
+                    let until = Instant::now() + Duration::from_secs(2);
+                    while hosts().as_ref() != Some(&rows) {
+                        assert!(Instant::now() < until, "waiting for the private host list");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                };
+                let mut row = olo_rex_manage::HostRow { key: "dev-box".into(), name: "Build".into(), address: "build".into(), far: true, ..Default::default() };
+                showing(&[Page::Hosts, Page::Host]);
+                assert!(matches!(next(&mut peer), Ask::Show(pages) if pages.contains(&Page::Host)));
+                crate::rex::show(&mut panel, "host:dev-box:tweaks").unwrap();
+                panel.inspector(&saved).unwrap();
+                assert!(matches!(next(&mut peer), Ask::Do { what: Do::ShowHost { host: Some(id), tab: Some(tab) }, .. } if id == "dev-box" && tab == "Tweaks"));
+                publish(&mut peer, serde_json::json!(page), Some(row.clone()));
+                assert_eq!(panel.inspector(&saved).unwrap().0, 6);
+                saved[0].label = "Renamed".into();
+                row.name.clone_from(&saved[0].label);
+                page.stands.conn = olo_rex_panels::records::HostConnState::Disconnected;
+                publish(&mut peer, serde_json::json!(page), Some(row.clone()));
+                assert_eq!(panel.inspector(&saved).unwrap().0, 6);
+                saved[0].endpoint.clear();
+                publish(&mut peer, serde_json::Value::Null, None);
+                assert_eq!(panel.inspector(&saved).unwrap().2, 2);
+                saved[0].endpoint = "https://other.example".into();
+                row.address.clone_from(&saved[0].endpoint);
+                publish(&mut peer, serde_json::Value::Null, Some(row.clone()));
+                assert_eq!(panel.inspector(&saved).unwrap().2, 2);
+                assert!(matches!(next(&mut peer), Ask::Do { what: Do::ShowHost { host: Some(id), tab: None }, .. } if id == "dev-box"));
+                row.state = "Disconnected".into();
+                publish(&mut peer, serde_json::Value::Null, Some(row.clone()));
+                panel.inspector(&saved).unwrap();
+                page.shown.host_instance_id += 1;
+                page.tweaks = None;
+                page.tweak_confirmation = None;
+                row.state = "Connecting".into();
+                publish(&mut peer, serde_json::json!(page), Some(row));
+                assert_eq!(panel.inspector(&saved), Some((0, "Renamed".into(), crate::rex::SECTIONS.len())));
+                show_host(None, None);
+                assert!(matches!(next(&mut peer), Ask::Do { what: Do::ShowHost { host: None, .. }, .. }), "a duplicate request was queued");
                 window_closed(Page::Setup);
                 window_closed(Page::Account);
                 assert!(saved_account().is_none());

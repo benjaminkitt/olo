@@ -340,7 +340,7 @@ impl State {
     }
 
     pub fn inspector(&mut self, hosts: &[RexHost]) -> Option<(usize, String, usize)> {
-        let at = self.detail?;
+        let mut at = self.detail?;
         let (name, count) = match &self.selected {
             Selection::Local => (words::tr("This computer").to_owned(), 2),
             Selection::Host(id) => {
@@ -354,7 +354,13 @@ impl State {
                 if self.connection_only {
                     return Some((0, label.clone(), 1));
                 }
-                crate::rex_live::show_host(Some(id), self.live.tab_wanted.take().as_deref());
+                if crate::rex_live::show_host(Some(id), self.live.tab_wanted.take().as_deref()) {
+                    self.live.reset_host();
+                    if at >= 2 {
+                        at = 0;
+                        self.detail = Some(at);
+                    }
+                }
                 let known = crate::rex_live::has_page(id);
                 (label.clone(), if known { SECTIONS.len() } else { 2 })
             }
