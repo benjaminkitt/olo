@@ -564,7 +564,7 @@ impl ArmadaApp {
             .button_label
             .as_ref()
             .zip(banner.action)
-            .map(|(label, action)| self.notice_target(Button::new(label.clone()).small().tip(banner.detail.clone()).on_click(cx.msg(Msg::RunUpdateAction(action)))));
+            .map(|(label, action)| self.notice_target(Button::new(label.clone()).small().beside(style::PLAIN_SIZE).tip(banner.detail.clone()).on_click(cx.msg(Msg::RunUpdateAction(action)))));
 
         div()
             .relative()
@@ -597,7 +597,7 @@ impl ArmadaApp {
                             .relative()
                             .flex_1()
                             .min_w_0()
-                            .child(StringView::new(banner.summary.clone()).small(true).cut_words(true).height(m::LABEL_ROW))
+                            .child(StringView::new(banner.summary.clone()).small(true).beside(style::PLAIN_SIZE).cut_words(true).height(m::SMALL_BUTTON_HEIGHT))
                             .child(olo_kit::widgets::control("update-bar-words", 0.0, 0.0, |_, _, _| {}).fills().tip(banner.detail.clone())),
                     )
                     .children(btn),
@@ -773,17 +773,22 @@ mod tests {
             cx.invalidate();
             app.host_update_banner().unwrap().summary
         });
-        drawn_sized(&window, 694.0, 403.0, |_| true);
+        let beside = [("Go", summary.as_str()), ("Go", "Update…"), ("Cedar Market", "lead")];
+        let below = [(summary.as_str(), "Update…")];
         let mut offsets = Vec::new();
-        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
-            window.with(move |cx| cx.set_headless_scale(scale));
-            olo_kit::lint::until_drawn(&window, "the updated scale", move |_, cx| cx.scale_factor() == scale);
-            let lines = olo_kit::lint::drawn(&window, |cx| olo_kit::review::drawn_lines(cx));
-            let baseline =
-                |name: &str| lines.iter().filter(|(text, ..)| text == name).map(|(_, y, _)| (*y * scale).round() as i32).min().unwrap_or_else(|| panic!("missing {name} at {scale}× in {lines:?}"));
-            for (left, right) in [("Go", summary.as_str()), ("Go", "Update…"), ("Cedar Market", "lead")] {
-                if baseline(left) != baseline(right) {
-                    offsets.push((scale, left, right, baseline(left), baseline(right)));
+        for (width, height, neighbors) in [(694., 403., beside.as_slice()), (346., 230., below.as_slice())] {
+            drawn_sized(&window, width, height, |_| true);
+            for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                window.with(move |cx| cx.set_headless_scale(scale));
+                olo_kit::lint::until_drawn(&window, "the updated scale", move |_, cx| cx.scale_factor() == scale);
+                let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+                let baseline = |name: &str| {
+                    lines.iter().filter(|(text, ..)| text == name).map(|(_, y, _)| (*y * scale).round() as i32).min().unwrap_or_else(|| panic!("missing {name} at {width}, {scale}× in {lines:?}"))
+                };
+                for &(left, right) in neighbors {
+                    if baseline(left) != baseline(right) {
+                        offsets.push((width, scale, left, right, baseline(left), baseline(right)));
+                    }
                 }
             }
         }

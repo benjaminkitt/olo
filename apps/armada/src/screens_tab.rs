@@ -2903,10 +2903,9 @@ impl ArmadaApp {
         let update_prompt = self.screens_update_prompt();
         let update_card_h = update_prompt.as_ref().map_or(0.0, |p| self.screens_update_card_height(p, page_w) + m::SPACING);
 
-        // (The foot gives way in a squat tile, and while the sheet is open, unless it has
-        // something to say: what the sheet does is the sheet's, and a screen is started once
-        // it's put away. Kept, the sheet ran into it beside the screen in a short window.)
-        let footless = (headless || filling) && self.screens_pane.busy.is_none() && self.screens_pane.failed.is_none();
+        // The empty page asks for a name below. Keep the field there even
+        // in a short tile. A screen or an open sheet needs that space.
+        let footless = (headless && self.screens_pane.total_screens > 0 || filling) && self.screens_pane.busy.is_none() && self.screens_pane.failed.is_none();
         let foot = if footless { 0.0 } else { m::CONTROL_HEIGHT + m::STACK };
         // (Under the heading and over the foot; in a squat tile it has the page, both gone.
         // Over Fill Password…'s sheet where that is under it, so the pane plans its chrome
@@ -3190,7 +3189,8 @@ impl ArmadaApp {
             // No screens at all: one thing said, in the middle, not an empty list beside
             // an empty pane. Of the project shown, with how many are other projects'
             // (never which: they are theirs).
-            let title = match self.project_name() {
+            let project = self.project_name();
+            let title = match project.as_deref() {
                 Some(project) => olo_kit::tr!("No Agent of {} Has a Screen", project),
                 None => olo_kit::words::tr("No Screens Yet").to_owned(),
             };
@@ -3207,7 +3207,19 @@ impl ArmadaApp {
             } else {
                 "Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project."
             };
-            filled(armada_empty_well_with("agent-screens", title, empty_detail, empty_compact, 300.0, more))
+            // In a short well a second heading line crowds the instructions.
+            // Keep the full project name in the tip and the agent tree.
+            let measure = 300.0;
+            let room = (page_w - 2.0 * m::SECTION).min(measure);
+            if empty_avail_h < 180.0
+                && let Some(project) = project
+                && f32::from(style::text_width(title.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))) > room
+            {
+                let heading = StringView::new(olo_kit::tr!("No screens in {}", project)).bold(true).name(true).centred(true).height(m::SMALL_BUTTON_HEIGHT);
+                filled(empty_state_with_heading("agent-screens", heading.into_element(), empty_detail, true, measure, more, Some(theme::palette().document_background)))
+            } else {
+                filled(armada_empty_well_with("agent-screens", title, empty_detail, empty_compact, measure, more))
+            }
         } else if beside {
             let left: Element = match fill_sheet.take() {
                 Some(sheet) => div().w(px(sheet_w)).flex_shrink_0().h_full().child(sheet).into_element(),
@@ -3305,7 +3317,6 @@ impl ArmadaApp {
         if let Some(alert) = self.build_confirm_alert_for_tab(MainTab::Screens, cx) {
             page = page.child(alert);
         }
-        // (A screen is started from a taller window, or by its agent.)
         if footless || hide_preview_footer {
             return page.into_element();
         }
@@ -4424,6 +4435,49 @@ mod tests {
             app.screens_pane.feed.opener = Some(Arc::new(ArmadaScreens::new(shell)));
         });
         (window, asked, dir)
+    }
+
+    #[test]
+    fn the_empty_screens_page_keeps_the_name_field_below_its_hint() {
+        use crate::projects::test_host::{alone_in_each, drawn_sized};
+        let test = "screens_tab::tests::the_empty_screens_page_keeps_the_name_field_below_its_hint";
+        let Some(language) = alone_in_each(&["en", "de"], test) else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _, _dir) = screens_window(None, |_| (true, String::new()));
+        let location = screen_tree_ask(&window, |app, cx| {
+            app.trees[0].name = "Cedar Market".into();
+            app.screens_listed(cx);
+            olo_kit::tr!("Screens on {}", app.active_host_label())
+        });
+        let title = olo_kit::tr!("No Agent of {} Has a Screen", "Cedar Market");
+        let short = olo_kit::tr!("No screens in {}", "Cedar Market");
+        for (width, height) in [(1060., 680.), (624., 360.), (1060., 267.), (346., 230.)] {
+            let (nodes, _) = drawn_sized(&window, width, height, |_| true);
+            if width == 1060. {
+                let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
+                let baseline = |name: &str| lines.iter().find(|line| line.label == name).unwrap_or_else(|| panic!("missing {name} at {height} in {lines:?}")).baseline;
+                assert_eq!(baseline("Cedar Market"), baseline(&location), "{language} at {height} points high");
+            }
+            let visible = |role: &str, name: &str| {
+                nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name) && !n.offscreen).unwrap_or_else(|| panic!("{language} at {width} × {height} hid {name}"))
+            };
+            let heading = visible("Label", if height == 230. && language == "de" { &short } else { &title });
+            let field = visible("TextInput", olo_kit::words::tr("New Screen’s Name"));
+            let button = visible("Button", olo_kit::words::tr("New Screen"));
+            let hint = nodes.iter().find(|n| n.role == "Label" && !n.offscreen && n.x >= field.x && n.y > heading.y && n.y < field.y).expect("the instructions for starting a screen");
+            assert!(hint.y + hint.height <= field.y - m::TIGHT && field.height >= m::CONTROL_HEIGHT, "{language} at {width} × {height}: {hint:?} {field:?}");
+            assert!(field.x + field.width <= button.x && button.x + button.width <= width && button.y + button.height <= height, "{field:?} {button:?}");
+        }
+        let long = "Cedar Market and North Shore Garden Supply Customer Accounts";
+        screen_tree_ask(&window, move |app, cx| {
+            app.trees[0].name = long.into();
+            cx.invalidate();
+        });
+        let (nodes, _) = drawn_sized(&window, 346., 230., |_| true);
+        let full = olo_kit::tr!("No screens in {}", long);
+        let heading = nodes.iter().find(|n| n.role == "Label" && n.name.as_ref() == Some(&full)).expect("the full project name in the tree");
+        assert!(!heading.offscreen && heading.height <= m::SMALL_BUTTON_HEIGHT && heading.x + heading.width <= 346., "{heading:?}");
+        window.close();
     }
 
     fn push_tree_screens(window: &WindowHandle<ArmadaApp>) {
