@@ -24911,6 +24911,12 @@ color, 3.5% of its size: `Fonts::thicken`): this computer's Noto Sans
 is one variable font, whose weights resvg doesn't set, so bold came
 out regular.
 
+If a slide calls for a missing font, Viewer and Quick Look use the
+system’s sans-serif font. If that alias points to a missing font too,
+`Fonts::from_database` looks for an Olo interface font. Measurement
+and drawing share this choice. The SVG quotes each family name so a
+comma in a name stays part of it.
+
 The slides are pages (`Body::Pages` with `every`): `PreviewView` shows
 them one under another, as wide as its view, scrolled
 (`pages_view`), a window opened for a deck sized to one of them

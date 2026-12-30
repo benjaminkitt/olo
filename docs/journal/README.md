@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Viewer keeps slide text visible when a font is missing
+
+*15:35*
+
+This slide asks for five fonts. Viewer uses an Olo font for the three missing families and keeps Noto Sans Mono on the last line.
+
+![Viewer keeps slide text visible when a font is missing](2026-12-30/153533-viewer-keeps-slide-text-visible-when-a-font-is-m.png)
+
 ### Undo after another window saves
 
 *15:22*

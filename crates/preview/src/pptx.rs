@@ -397,6 +397,23 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+// A DrawingML typeface is one family, even if its name includes a
+// comma. Quote it for CSS first, then escape the SVG attribute.
+fn svg_family(name: &str) -> String {
+    let quote = if name.contains('\'') { '"' } else { '\'' };
+    let mut family = String::with_capacity(name.len() + 2);
+    family.push(quote);
+    for c in name.chars() {
+        if c == quote || c == '\\' || c.is_control() {
+            let _ = write!(family, "\\{:x} ", c as u32);
+        } else {
+            family.push(c);
+        }
+    }
+    family.push(quote);
+    esc(&family)
+}
+
 // ---- fonts -----------------------------------------------------------------
 
 /// The fonts text is measured with (the system's, as resvg draws with).
@@ -409,7 +426,34 @@ impl Fonts {
     fn new() -> Fonts {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        Self::from_database(db)
+    }
+
+    fn from_database(mut db: fontdb::Database) -> Fonts {
+        // A generic family can point to an absent font. Give measurement
+        // and SVG rendering the same fallback while keeping a working alias.
+        let available = |db: &fontdb::Database, family| db.query(&fontdb::Query { families: &[family], ..Default::default() }).is_some();
+        if !available(&db, fontdb::Family::SansSerif) {
+            let families = olo_theme::fonts::UI;
+            if !available(&db, fontdb::Family::Name(families[0])) {
+                if let Some(dir) = olo_xdg::fonts_dir() {
+                    db.load_fonts_dir(dir);
+                } else {
+                    for &bytes in olo_xdg::embedded_fonts() {
+                        db.load_font_data(bytes.to_vec());
+                    }
+                }
+            }
+            if let Some(family) = families.iter().copied().find(|&name| available(&db, fontdb::Family::Name(name))) {
+                db.set_sans_serif_family(family);
+            }
+        }
         Fonts { db: Arc::new(db), found: Default::default() }
+    }
+
+    fn svg_options(&self) -> resvg::usvg::Options<'static> {
+        // Give spans that inherit the SVG default the same face as sans-serif.
+        resvg::usvg::Options { fontdb: self.db.clone(), font_family: self.db.family_name(&fontdb::Family::SansSerif).to_owned(), ..Default::default() }
     }
 
     fn face(&self, family: &str, bold: bool, italic: bool) -> Option<fontdb::ID> {
@@ -705,7 +749,7 @@ fn text_svg(lines: &[Line], x: f32, y: f32, out: &mut String) {
         let _ = write!(
             out,
             r#"<tspan font-family="{}, sans-serif" font-size="{:.2}" fill="{}"{}{}{}{}{}>{}</tspan>"#,
-            esc(&s.font),
+            svg_family(&s.font),
             s.size,
             s.color.hex(),
             if s.color.alpha < 1.0 { format!(r#" fill-opacity="{:.3}""#, s.color.alpha) } else { String::new() },
@@ -1526,7 +1570,7 @@ impl Deck {
     /// view gives it: nothing resampled after).
     pub fn render_to(&mut self, i: usize, w: u32, h: u32) -> Option<Bitmap> {
         let svg = self.svg(i)?;
-        let opt = resvg::usvg::Options { fontdb: self.fonts.db.clone(), ..Default::default() };
+        let opt = self.fonts.svg_options();
         let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
         let (w, h) = (w.clamp(1, MOST_PX), h.clamp(1, MOST_PX));
         let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)?;
@@ -1612,6 +1656,10 @@ pub(crate) mod tests {
     /// placeholders; shapes, a line, a rotated box, a cropped picture and
     /// a table; and a slide that is one picture.
     pub(crate) fn deck(path: &Path) {
+        deck_with_font(path, "Noto Sans");
+    }
+
+    fn deck_with_font(path: &Path, family: &str) {
         let sp =
             |id: u32, ph: &str, xfrm: &str, rest: &str| format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="s{id}"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr>{xfrm}</p:spPr>{rest}</p:sp>"#);
         let at = |x: i64, y: i64, w: i64, h: i64| format!(r#"<a:xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></a:xfrm>"#, x * 12700, y * 12700, w * 12700, h * 12700);
@@ -1705,7 +1753,7 @@ pub(crate) mod tests {
                 ])
                 .into_bytes(),
             ),
-            ("ppt/theme/theme1.xml", theme.as_bytes().to_vec()),
+            ("ppt/theme/theme1.xml", theme.replace("Noto Sans", &esc(family)).into_bytes()),
             ("ppt/slideMasters/slideMaster1.xml", master.into_bytes()),
             ("ppt/slideMasters/_rels/slideMaster1.xml.rels", rels(&[("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"), ("rId2", "theme", "../theme/theme1.xml")]).into_bytes()),
             ("ppt/slideLayouts/slideLayout1.xml", layout.into_bytes()),
@@ -1724,6 +1772,30 @@ pub(crate) mod tests {
             z.write_all(&data).unwrap();
         }
         z.finish().unwrap();
+    }
+
+    #[test]
+    fn a_missing_presentation_font_keeps_the_title_and_wrapped_body_visible() {
+        // This font collection has Noto Sans and Noto Sans Mono but no
+        // Arial or Times New Roman, fontdb’s default generic families.
+        let render = |family: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("font.pptx");
+            deck_with_font(&path, family);
+            let mut deck = Deck::open(&path).unwrap();
+            let mut db = fontdb::Database::new();
+            db.load_fonts_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/fonts"));
+            deck.fonts = Fonts::from_database(db);
+            deck.render_to(0, 960, 540).unwrap()
+        };
+        let has_title = |slide: &Bitmap| slide.rgba[..960 * 120 * 4].chunks_exact(4).any(|p| p[0] < 64);
+        let sans = render("Noto Sans");
+        assert!(has_title(&sans), "the reference title is blank");
+        for missing in ["Imaginary Typeface", "Imaginary Typeface (Body)", "Imaginary, Noto Sans Mono", r#"Sam's "Face" \"#] {
+            assert!(render(missing) == sans, "the slide should look the same as its fallback for {missing}");
+        }
+        let mono = render("Noto Sans Mono");
+        assert!(has_title(&mono) && mono != sans, "the slide should keep its available monospace font");
     }
 
     fn made() -> (Deck, tempfile::TempDir) {
@@ -1859,7 +1931,7 @@ pub(crate) mod tests {
             let svg = d.svg(i).unwrap();
             let written = t.elapsed().as_secs_f64() * 1e3;
             let t = std::time::Instant::now();
-            let opt = resvg::usvg::Options { fontdb: d.fonts.db.clone(), ..Default::default() };
+            let opt = d.fonts.svg_options();
             let _ = resvg::usvg::Tree::from_str(&svg, &opt).unwrap();
             let read = t.elapsed().as_secs_f64() * 1e3;
             println!("slide {}: {}×{} in {all:.0} ms (its SVG, {} KB, written in {written:.0} ms and read in {read:.0} ms)", i + 1, b.size[0], b.size[1], svg.len() / 1024);
