@@ -55,7 +55,7 @@ struct Conn {
     /// What each page was last said as, to this connection.
     said: HashMap<Page, String>,
     // Older Preferences names the account when it opens, but omits
-    // the key on Clone and Set Up. After two accounts there is no
+    // the key on Clone and Account actions. After two accounts there is no
     // way to tell which page the person clicked.
     account: Option<String>,
     switched_account: bool,
@@ -631,11 +631,11 @@ async fn serve(server: Arc<Server>, hub: Arc<RexHub>, id: u64, stream: UnixStrea
                     }
                     // Bind a legacy click before queuing the request.
                     // A page sent later cannot tell us what was clicked.
-                    Do::Account(value) if value.get("run").is_some() => {
+                    Do::Account(value) if value.get("run").is_some() || value.is_string() => {
                         if let Some(host) = legacy_account()
-                            && let Ok(AccountDo::Run(items)) = serde_json::from_value(value.clone())
+                            && let Ok(action) = serde_json::from_value::<AccountDo>(value.clone())
                         {
-                            *value = serde_json::to_value(AccountDo::RunOn { host, items }).unwrap_or_default();
+                            *value = serde_json::to_value(action.on_host(&host)).unwrap_or_default();
                         }
                     }
                     Do::Repos(value) if value.as_str() == Some("clone") => {
@@ -719,6 +719,11 @@ mod tests {
                 write.write_all(b"{\"do\":{\"id\":21,\"what\":{\"account\":{\"run\":[\"repos\"]}}}}\n").await.unwrap();
                 assert_eq!(next(&mut lines).await, Tell::Done { id: 21 });
                 assert_eq!(account::current().unwrap().queue, [Item::Repos]);
+                write.write_all(b"{\"do\":{\"id\":22,\"what\":{\"account\":\"check\"}}}\n").await.unwrap();
+                assert_eq!(next(&mut lines).await, Tell::Done { id: 22 });
+                write.write_all(b"{\"do\":{\"id\":23,\"what\":{\"account\":\"stop\"}}}\n").await.unwrap();
+                assert_eq!(next(&mut lines).await, Tell::Done { id: 23 });
+                assert!(!account::current().unwrap().busy());
                 // A second window changes the shared page before the
                 // first window's next Clone reaches the socket.
                 assert!(crate::asks::show_account(&hub, Some("beta")));
@@ -738,6 +743,24 @@ mod tests {
                 write.write_all(b"{\"do\":{\"id\":6,\"what\":{\"account\":{\"run_on\":{\"host\":\"beta\",\"items\":[\"repos\"]}}}}}\n").await.unwrap();
                 assert_eq!(next(&mut lines).await, Tell::Done { id: 6 });
                 assert_eq!(account::current().unwrap().queue, [Item::Repos]);
+                // Beta has work running and queued. Neither action from
+                // the old page may follow the window here.
+                write.write_all(b"{\"do\":{\"id\":7,\"what\":{\"account\":\"check\"}}}\n").await.unwrap();
+                let check = next(&mut lines).await;
+                write.write_all(b"{\"do\":{\"id\":8,\"what\":{\"account\":\"stop\"}}}\n").await.unwrap();
+                let stop = next(&mut lines).await;
+                let beta = account::current().unwrap();
+                assert!(beta.doing.is_some() && beta.queue == [Item::Repos], "a stale action interrupted beta: {check:?}, {stop:?}, queue {:?}", beta.queue);
+                assert!(matches!(check, Tell::Failed { id: 7, .. }) && matches!(stop, Tell::Failed { id: 8, .. }));
+                for action in ["check", "stop", "remove_skill"] {
+                    let line = serde_json::json!({"do":{"id":9,"what":{"account":{"on_host":{"host":"alpha","action":action}}}}});
+                    write.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+                    assert!(matches!(next(&mut lines).await, Tell::Failed { id: 9, .. }));
+                }
+                assert_eq!(account::current().unwrap().queue, [Item::Repos]);
+                write.write_all(b"{\"do\":{\"id\":10,\"what\":{\"account\":{\"on_host\":{\"host\":\"beta\",\"action\":\"stop\"}}}}}\n").await.unwrap();
+                assert_eq!(next(&mut lines).await, Tell::Done { id: 10 });
+                assert!(!account::current().unwrap().busy());
                 drop(write);
                 serving.await.unwrap();
             })

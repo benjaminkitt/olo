@@ -69,8 +69,8 @@
 //!   (`{"shown":…,"stands":…}`: `account::Shown` and the host's
 //!   `HostStands`). [`Do::ShowAccount`] selects the host. [`Do::Account`]
 //!   accepts an `AccountDo`. Set Up sends `run_on` with the displayed
-//!   host key and the items to run. Check and Stop send `"check"` and
-//!   `"stop"`.
+//!   host key and the items to run. Other host actions, including
+//!   Check and Stop, send `on_host` with that key and the action.
 //! - `carry`: this computer's agent settings against that host's, item
 //!   by item (`carry::Shown`: the items and their previews, never the
 //!   files). [`Do::ShowCarry`]; [`Do::Carry`] is a `CarryAsk`
@@ -91,15 +91,15 @@
 //! ```json
 //! {"show":["hosts","account"]}
 //! {"do":{"id":6,"what":{"show_account":{"host":"3f2a…"}}}}
-//! {"do":{"id":7,"what":{"account":"check"}}}
+//! {"do":{"id":7,"what":{"account":{"on_host":{"host":"3f2a…","action":"check"}}}}}
 //! {"do":{"id":8,"what":{"account":{"run_on":{"host":"3f2a…","items":[{"step":"codex"},"skill"]}}}}}
 //! {"do":{"id":9,"what":{"repos":{"clone_on":{"host":"3f2a…"}}}}}
 //! ```
 //!
 //! Rex checks that the Account window still has the requested host
-//! before queuing work. Older clients omit the key in `run` and
-//! `clone`. Rex accepts them only when the connection has identified
-//! a single host for that account and it is still selected.
+//! before acting. Older clients omit the key in `run`, `clone` and
+//! other account actions such as `"stop"`. Rex accepts them only when
+//! the connection has identified one account and it is still selected.
 //!
 //! Since protocol 5, [`Do::Otalk`] opens a local agent chooser. The
 //! person reviews the text and chooses whether to start an agent.

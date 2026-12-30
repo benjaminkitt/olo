@@ -29,7 +29,7 @@ use olo_kit::{
 };
 use olo_rex_manage::Page;
 use olo_rex_panels::{
-    account_panel::{self, AccountDo},
+    account_panel::{self, AccountAction, AccountDo},
     carry::CarryAsk,
     carry_panel::{self, CarryDo, ChangeRow, RememberedRow},
     move_panel::{self, MoveDo},
@@ -183,16 +183,9 @@ impl View for AccountWindow {
             AccountMsg::Changed => cx.set_window_title(account_title()),
             // (Windows of this pane's own: opened here.)
             AccountMsg::Do(AccountDo::Repos) => open_repos(),
-            AccountMsg::Do(AccountDo::Carry) => {
-                if let Of::Said(page) = rex_live::account() {
-                    open_carry(&page.shown.key);
-                }
-            }
-            AccountMsg::Do(AccountDo::Host) => {
-                if let Of::Said(page) = rex_live::account() {
-                    // (The host's own page, in the pane.)
-                    crate::prefs().handle_args(&["rex".to_owned(), "--tab".to_owned(), format!("host:{}", page.shown.key)]);
-                }
+            AccountMsg::Do(AccountDo::OnHost { host, action: AccountAction::Carry }) => open_carry(&host),
+            AccountMsg::Do(AccountDo::OnHost { host, action: AccountAction::Host }) => {
+                crate::prefs().handle_args(&["rex".to_owned(), "--tab".to_owned(), format!("host:{host}")]);
             }
             AccountMsg::Do(what) => rex_live::account_do(&what),
         }

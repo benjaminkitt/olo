@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use olo_rex_panels::{
-    account_panel::AccountDo,
+    account_panel::{AccountAction, AccountDo},
     carry::CarryAsk,
     move_panel::MoveDo,
     repos_panel::ReposAsk,
@@ -98,32 +98,37 @@ pub fn open_account(hub: &Arc<RexHub>, key: &str) -> bool {
 
 /// What a button of the account's page asks, done.
 pub fn account_do(hub: &Arc<RexHub>, what: AccountDo) -> Went {
-    let key = || crate::account::current().map(|shown| shown.key);
     match what {
-        AccountDo::Run(_) => return Err(account_changed()),
         AccountDo::RunOn { host, items } => return run_on(hub, &host, &items),
-        AccountDo::RemoveSkill => crate::account::remove_skill(hub),
-        AccountDo::Stop => crate::account::stop(hub),
-        AccountDo::Check => crate::account::check(hub),
         AccountDo::Window(window) => hub.set_sessions_window(window),
-        AccountDo::Connect => {
-            if let Some(key) = key() {
-                hub.connect_host(&key);
-            }
-        }
-        // (Other windows of Preferences': its own to open where it is
-        // the one asking; asked by anybody else, opened there.)
         AccountDo::Repos => olo_kit::app_menu::open_settings("rex/repos"),
-        AccountDo::Carry => {
-            if let Some(key) = key() {
-                open_carry(hub, &key);
+        AccountDo::OnHost { host, action } => {
+            let accepted = match action {
+                AccountAction::RemoveSkill => crate::account::remove_skill(hub, &host),
+                AccountAction::Stop => crate::account::stop_for(hub, &host),
+                AccountAction::Check => crate::account::check_for(hub, &host),
+                // These commands take the key directly. Never look up a
+                // new target after checking the account.
+                _ if !crate::account::selected(&host) => false,
+                AccountAction::Connect => {
+                    hub.connect_host(&host);
+                    true
+                }
+                AccountAction::Carry => {
+                    open_carry(hub, &host);
+                    true
+                }
+                AccountAction::Host => {
+                    olo_kit::app_menu::open_settings(&format!("rex/host:{host}"));
+                    true
+                }
+            };
+            if !accepted {
+                return Err(account_changed());
             }
         }
-        AccountDo::Host => {
-            if let Some(key) = key() {
-                olo_kit::app_menu::open_settings(&format!("rex/host:{key}"));
-            }
-        }
+        // An older client did not identify a single account.
+        AccountDo::Run(_) | AccountDo::RemoveSkill | AccountDo::Stop | AccountDo::Check | AccountDo::Connect | AccountDo::Carry | AccountDo::Host => return Err(account_changed()),
     }
     Ok(())
 }
