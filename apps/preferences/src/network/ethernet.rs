@@ -400,5 +400,6 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         .find(|(interface, _)| interface == &d.interface)
         .map(|&(_, (r, s))| olo_kit::tr!("{} received, {} sent", olo_kit::files::format_size(r), olo_kit::files::format_size(s)))
         .unwrap_or_else(|| none.clone());
-    super::rows(ui, DIVIDER, &[("Hardware address:", if d.hw_address.is_empty() { none.clone() } else { d.hw_address.clone() }), ("Interface:", d.interface.clone()), ("Traffic:", traffic)]);
+    let divider = DIVIDER.max(crate::form::divider_for(&["Hardware address:", "Interface:", "Traffic:"]));
+    super::rows(ui, divider, &[("Hardware address:", if d.hw_address.is_empty() { none.clone() } else { d.hw_address.clone() }), ("Interface:", d.interface.clone()), ("Traffic:", traffic)]);
 }
