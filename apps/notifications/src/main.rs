@@ -2686,30 +2686,37 @@ fn app_icons(desktop_entry: Option<&str>, app: &str) -> Vec<String> {
     if let Some(known) = APP_ICONS.lock().unwrap().get_or_insert_with(HashMap::new).get(&key) {
         return known.clone().unwrap_or_default();
     }
-    warm_app_icons(vec![key], || {
-        if let Some(p) = REFRESH.get() {
-            p.send(Msg::Refresh);
-        }
-    });
+    warm_app_icons(vec![key]);
     Vec::new()
 }
 
-/// Look up the icons of `apps` not yet known, on a worker; then `done`.
-fn warm_app_icons(apps: Vec<AppKey>, done: impl FnOnce() + Send + 'static) {
+/// A lookup started by the bus or by restored history can finish after
+/// Deskbar and the banners have already shown the generic icon.
+fn warm_app_icons(apps: Vec<AppKey>) {
     let apps: Vec<AppKey> = {
         let mut known = APP_ICONS.lock().unwrap();
         let known = known.get_or_insert_with(HashMap::new);
-        apps.into_iter().filter(|k| known.insert(k.clone(), None).is_none()).collect()
+        apps.into_iter()
+            .filter(|key| {
+                let std::collections::hash_map::Entry::Vacant(slot) = known.entry(key.clone()) else { return false };
+                slot.insert(None);
+                true
+            })
+            .collect()
     };
     if apps.is_empty() {
         return;
     }
     std::thread::spawn(move || {
+        let mut found = false;
         for key in apps {
             let names = look_up_app_icons(key.0.as_deref(), &key.1);
+            found |= !names.is_empty();
             APP_ICONS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, Some(names));
         }
-        done();
+        if found && let Some(p) = REFRESH.get() {
+            p.send(Msg::Refresh);
+        }
     });
 }
 
@@ -2819,7 +2826,7 @@ fn main() -> std::process::ExitCode {
         n.settings = settings;
         let restored = olo_kit::restored_state().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
         let handoff = n.handoff(restored.as_ref());
-        warm_app_icons(n.history.entries.iter().map(|e| (e.desktop_entry.clone(), e.app.clone())).collect(), || {});
+        warm_app_icons(n.history.entries.iter().map(|e| (e.desktop_entry.clone(), e.app.clone())).collect());
         let screen = watch_screen(n.screen.clone(), proxy.clone(), ScreenNow::read);
         let refresh_screen = screen.refresh.clone();
         let (slot, to_ui, snapshots) = (n.bus.clone(), proxy.clone(), (n.snapshot.clone(), n.archived_snapshot.clone()));
@@ -2869,7 +2876,7 @@ fn main() -> std::process::ExitCode {
                     let (to_ui, refresh_screen) = (to_ui.clone(), refresh_screen.clone());
                     let before_banner = refresh_screen.clone();
                     let prepare = move |n: &Note| {
-                        warm_app_icons(vec![(n.desktop_entry.clone(), n.app_name.clone())], || {});
+                        warm_app_icons(vec![(n.desktop_entry.clone(), n.app_name.clone())]);
                         // A new or finished recording can beat the file watch.
                         before_banner();
                     };
@@ -3118,6 +3125,49 @@ mod tests {
         let mut n = Notifications::load(olo_kit::Proxy::new(|_| {}));
         test(&mut n);
         olo_kit::store::flush();
+    }
+
+    #[test]
+    fn inbox_icons_found_while_the_first_note_is_being_delivered() {
+        check_inbox_icons(true);
+    }
+
+    #[test]
+    fn inbox_icons_survive_a_second_note_from_the_same_app() {
+        check_inbox_icons(false);
+    }
+
+    fn check_inbox_icons(prepared: bool) {
+        with_banners(|n| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let proxy = olo_kit::Proxy::new(move |message| {
+                let _ = tx.send(message);
+            });
+            assert!(REFRESH.set(proxy).is_ok());
+            let note = |id, app: &str| Entry { app: app.into(), ..unread(id, now_secs()) }.to_note(None);
+            let app = "DeskCalc";
+            let unknown = "Sender without a desktop entry";
+            if prepared {
+                // The bus starts looking up the sender before the window sees the note.
+                warm_app_icons(vec![(None, app.into()), (None, unknown.into())]);
+                n.show(note(1, unknown));
+            }
+            n.show(note(2, app));
+            let refresh = rx.recv_timeout(Duration::from_secs(10)).expect("Deskbar was never told the icons were ready");
+            n.message(*refresh.downcast::<Msg>().unwrap());
+            let check = |count| {
+                olo_kit::store::flush();
+                let cards = NotificationState::load().unwrap().cards;
+                assert_eq!(cards.iter().filter(|c| c.app == app && c.icons.iter().any(|i| i == "calculator")).count(), count, "{cards:?}");
+                if prepared {
+                    assert!(cards.iter().any(|c| c.app == unknown && c.icons.is_empty()), "{cards:?}");
+                }
+            };
+            check(1);
+            warm_app_icons(vec![(None, app.into())]);
+            n.show(note(3, app));
+            check(2);
+        });
     }
 
     #[test]
