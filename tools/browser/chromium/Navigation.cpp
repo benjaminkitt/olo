@@ -371,7 +371,7 @@ void Navigation::showIcon(CefRefPtr<CefImage> image)
         ? image->GetAsBitmap(1, CEF_COLOR_TYPE_BGRA_8888, CEF_ALPHA_TYPE_PREMULTIPLIED, width, height)
         : nullptr;
     // CEF bounds the download in DIPs. Higher-density representations can
-    // exceed Browser's 64-pixel limit. Centre rectangular art in a square.
+    // exceed Browser's 64-pixel limit. Center rectangular art in a square.
     if (bitmap && width > 0 && height > 0 && width <= 256 && height <= 256
         && bitmap->GetSize() == width * height * sizeof(uint32_t)) {
         auto bytes = static_cast<const uint8_t*>(bitmap->GetRawData());
@@ -586,7 +586,7 @@ void Navigation::controlMedia(const std::string& type, const Json& command)
 void Navigation::load(const std::string& url)
 {
     page().allow_file(url);
-    page().browser->GetMainFrame()->LoadURL(url);
+    page().owner.passkeys->load(page(), url);
 }
 
 void Navigation::opened(const Json& command)
@@ -619,8 +619,10 @@ bool Navigation::navigate(const std::string& type, const Json& command)
 {
     auto browser = page().browser;
     auto host = browser->GetHost();
-    if (type == "navigate" || type == "stop" || type == "back" || type == "forward")
+    if (type == "navigate" || type == "stop" || type == "back" || type == "forward") {
         page().cancelFirstLoad();
+        page().owner.passkeys->stop(page());
+    }
     if (type == "navigate") {
         restoring_.reset();
         load(command.at("url").get<std::string>());

@@ -181,7 +181,8 @@ impl Browser {
             }
         }))
         .on_scroll_wheel(cx.listener(|v, e: &ScrollWheelEvent, cx| {
-            if v.credentials.is_some() {
+            // Chromium reports the new position of a focused passkey field as it scrolls.
+            if v.credentials.is_some() && (v.tab().login.passkeys().is_empty() || crate::preferences::backend() != olo_browser_engine::Backend::Chromium) {
                 v.dismiss_suggestions(cx);
             }
             let mut event = v.pointer(5, e.position, e.modifiers);

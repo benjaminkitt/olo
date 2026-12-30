@@ -2,32 +2,24 @@
 """Build the Chromium adapter and helper in OLO_CHROMIUM_WORK, then stage a new component."""
 
 import argparse
-import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import platform
 import re
+import runpy
 import shutil
 import subprocess
-import tarfile
 import tempfile
-from urllib.parse import quote
-from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
-CEF = "158.0.7+g8900448+chromium-158.0.8127.108"
-PROTOCOL = "olo-chromium-v2"
-# Check the downloaded archive and the extracted files separately. The latter
-# include the wrapper sources and headers reused by incremental builds.
-SDK = {
-    "x86_64": ("linux64",
-               "660cb52d5e8436c417173f503ef0ad0ebbb68bac2bd95da28665da672d2d6ff8",
-               "c3aa50556d89329a2d4d56957882381390026a320ff1d5fc58c895226b798730"),
-    "aarch64": ("linuxarm64",
-                "becf50f97fd538018ef78ff1e33b6dd9e722b2fcb2f36456a065bed683e1b5e1",
-                "409b619effb2f2cd96124e46cc49c1d2125d929b63db35a04eb3e8992e03478f"),
-}
+BUILDER = HERE / "build-chromium-sdk"
+sdk_tools = runpy.run_path(BUILDER)
+CEF = sdk_tools["CEF"]
+PROTOCOL = "olo-chromium-v3"
+fetch = sdk_tools["fetch"]
+sha256 = sdk_tools["digest"]
 JSON_VERSION = "3.12.0"
 JSON_HEADER = "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
 JSON_LICENSE = "46a65cffd1ea955132d95a8dd921640714a8d6b537d2e4e482d31145ae95b603"
@@ -45,11 +37,6 @@ DATA = ("v8_context_snapshot.bin", "vk_swiftshader_icd.json")
 RESOURCES = ("chrome_100_percent.pak", "chrome_200_percent.pak", "resources.pak", "icudtl.dat")
 
 
-def sha256(file):
-    with file.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
 def files(root):
     if root.is_symlink() or not root.is_dir():
         raise SystemExit(f"Expected a directory at {root}")
@@ -60,44 +47,23 @@ def files(root):
             yield path
 
 
-def fetch(file, url, expected):
-    file.parent.mkdir(parents=True, exist_ok=True)
-    if not file.exists():
-        print(f"Downloading {url}", flush=True)
-        with tempfile.TemporaryDirectory(dir=file.parent) as tmp:
-            part = Path(tmp) / file.name
-            with urlopen(url, timeout=90) as response, part.open("wb") as stream:
-                shutil.copyfileobj(response, stream)
-            if sha256(part) != expected:
-                raise SystemExit(f"Wrong SHA-256 for {url}")
-            part.rename(file)
-    elif file.is_symlink() or not file.is_file() or sha256(file) != expected:
-        raise SystemExit(f"Check the cached copy of {file}")
-
-
-def dependencies(work, arch, archive_hash, tree_hash):
+def dependencies(work, arch, jobs):
     sdk = work / "cef"
     if not sdk.exists():
-        name = f"cef_binary_{CEF}_{arch}_minimal"
-        base = f"https://github.com/anomalyco/cef-builds/releases/download/{quote(CEF)}"
-        archive = work / "cef.tar.bz2"
-        fetch(archive, f"{base}/{quote(name)}.tar.bz2", archive_hash)
-        with tempfile.TemporaryDirectory(dir=work) as tmp, tarfile.open(archive) as source:
-            source.extractall(tmp, filter="data")
-            (Path(tmp) / name).rename(sdk)
-    listing = {str(p.relative_to(sdk)): sha256(p) for p in files(sdk)}
-    if hashlib.sha256(json.dumps(listing, sort_keys=True).encode()).hexdigest() != tree_hash:
-        raise SystemExit(f"Expected the unmodified {arch} CEF {CEF} distribution in {sdk}")
+        if platform.machine() == "aarch64":
+            raise SystemExit(f"Build tools/browser/build-chromium-sdk --target arm64 on x86_64 and copy the resulting SDK to {sdk}")
+        subprocess.run([BUILDER, "--target", arch, "-j", str(jobs), sdk], check=True)
+    sdk_tools["verify"](sdk, arch)
     base = f"https://raw.githubusercontent.com/nlohmann/json/v{JSON_VERSION}"
     fetch(work / "nlohmann/json.hpp", f"{base}/single_include/nlohmann/json.hpp", JSON_HEADER)
     fetch(work / "nlohmann/LICENSE.MIT", f"{base}/LICENSE.MIT", JSON_LICENSE)
 
 
-def inputs(arch, archive_hash):
-    sources = [HERE / "build-chromium", HERE / "adapter/Engine.h", *files(HERE / "chromium"), *(HERE / p for p in PASSKEYS)]
+def inputs(arch):
+    sources = [HERE / "build-chromium", BUILDER, *sdk_tools["PATCHES"], HERE / "adapter/Engine.h", *files(HERE / "chromium"), *(HERE / p for p in PASSKEYS)]
     return {
         "revision": CEF, "protocol": PROTOCOL, "platform": arch,
-        "cef_sha256": archive_hash, "json_version": JSON_VERSION,
+        "sdk": sdk_tools["recipe"](arch), "json_version": JSON_VERSION,
         "json_sha256": JSON_HEADER, "json_license_sha256": JSON_LICENSE,
         "sources": {str(p.relative_to(HERE)): sha256(p) for p in sources},
     }
@@ -129,6 +95,12 @@ def outputs(root):
     adapter = (root / LIB / "libolo-chromium.so").read_bytes()
     if CEF.encode() not in adapter or PROTOCOL.encode() not in adapter:
         raise SystemExit("Rebuild the Chromium adapter for the pinned CEF and worker protocol")
+    # An unmodified CEF SDK can accept the adapter ABI while silently
+    # omitting video or routing a request to the wrong document.
+    with (root / LIB / "libcef.so").open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as cef:
+        for name in (b"h264,hevc", b"oloConditional", b"oloFrame", b"olo-file-picker", b"olo-read-only-picker"):
+            if cef.find(name) < 0:
+                raise SystemExit(f"Missing Olo CEF support in libcef.so ({name.decode()})")
     return result
 
 
@@ -167,14 +139,18 @@ def main():
     parser.add_argument("-j", "--jobs", type=int, default=min(os.cpu_count() or 1, 8))
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    if platform.system() != "Linux" or platform.machine() not in SDK:
+    if platform.system() != "Linux" or platform.machine() not in sdk_tools["ARCHES"]:
         parser.error("Chromium requires Linux x86_64 or aarch64")
-    arch, archive_hash, tree_hash = SDK[platform.machine()]
+    arch = sdk_tools["ARCHES"][platform.machine()]
     output = args.output
-    manifest = inputs(arch, archive_hash)
+    manifest = inputs(arch)
     if args.verify:
+        stored = json.loads((output / MANIFEST).read_bytes())
+        if not isinstance(stored, dict) or not re.fullmatch("[0-9a-f]{64}", str(stored.get("sdk_sha256"))):
+            raise SystemExit(f"Expected an Olo CEF SDK inventory digest in {output / MANIFEST}")
+        manifest["sdk_sha256"] = stored["sdk_sha256"]
         manifest["outputs"] = outputs(output)
-        if json.loads((output / MANIFEST).read_bytes()) != manifest:
+        if stored != manifest:
             raise SystemExit(f"Rebuild {output} for the current Chromium sources and dependency pins")
         return
     if args.jobs < 1 or output.exists() or output.is_symlink():
@@ -182,7 +158,8 @@ def main():
     work = Path(os.environ.get("OLO_CHROMIUM_WORK", HERE.parent.parent / "target/chromium")).resolve()
     if any(not re.fullmatch(r"[\w./+-]+", str(path)) for path in (work, HERE)):
         parser.error("Use plain paths without spaces for OLO_CHROMIUM_WORK and the Olo checkout")
-    dependencies(work, arch, archive_hash, tree_hash)
+    dependencies(work, arch, args.jobs)
+    manifest["sdk_sha256"] = sha256(work / "cef" / sdk_tools["RECEIPT"])
     subprocess.run(["make", "-s", "-f", HERE / "chromium/Makefile", f"-j{args.jobs}",
                     f"WORK={work}", "all"], check=True)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -190,7 +167,7 @@ def main():
         component = Path(tmp) / "component"
         stage(work, component)
         manifest["outputs"] = outputs(component)
-        if inputs(arch, archive_hash)["sources"] != manifest["sources"]:
+        if inputs(arch)["sources"] != manifest["sources"]:
             raise SystemExit("Chromium sources changed during the build. Build again.")
         (component / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         component.rename(output)
@@ -199,5 +176,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error))

@@ -33859,6 +33859,9 @@ Workspaces and pages follow your fingers.
 Fingers to the right bring in the next workspace and go forward.
 Пальцы вправо открывают следующее рабочее пространство и переходят вперёд.
 
+A selected file changed. Choose the files again.
+Выбранный файл изменился. Выберите файлы ещё раз.
+
 About Browser
 О Browser
 
@@ -34042,6 +34045,9 @@ Browser использует камеру. Нажмите, чтобы отклю
 Browser is using the microphone. Click to stop it.
 Browser использует микрофон. Нажмите, чтобы отключить его.
 
+Browser needs more disk space to prepare these files.
+Для подготовки файлов в Browser не хватает места на диске.
+
 Browser opens only HTML files from this computer.
 Browser открывает с этого компьютера только HTML-файлы.
 
@@ -34098,6 +34104,9 @@ Choose Search to send these words to the search provider.
 
 Choose a browser engine
 Выберите движок браузера
+
+Choose a folder with up to {} files.
+Выберите папку, содержащую не более {} файлов.
 
 Choose a passkey in Passwords to sign in.
 Чтобы войти, выберите ключ доступа в Passwords.
@@ -34744,8 +34753,14 @@ Serif
 Set up Passwords on this computer first.
 Сначала настройте Passwords на этом компьютере.
 
+Share files from “{}” with {}?
+Поделиться файлами из папки «{}» с {}?
+
 Share files with {}
 Поделиться файлами с {}
+
+Share the files in this folder and its subfolders with {}
+Поделиться файлами из этой папки и её подпапок с {}
 
 Share your location until you stop or leave this page?
 Делиться местоположением, пока вы не остановите передачу или не покинете страницу?
@@ -34894,6 +34909,12 @@ The security key has no passkey for this site.
 The security key rejected that PIN. Try again.
 Ключ безопасности отклонил PIN-код. Повторите ввод.
 
+The selection contains {n} files. Browser skips hidden files and links.
+one: Выбран {n} файл. Browser пропускает скрытые файлы и символические ссылки.
+few: Выбрано {n} файла. Browser пропускает скрытые файлы и символические ссылки.
+many: Выбрано {n} файлов. Browser пропускает скрытые файлы и символические ссылки.
+other: Выбрано {n} файла. Browser пропускает скрытые файлы и символические ссылки.
+
 These files are no longer downloading.
 Эти файлы больше не загружаются.
 
@@ -34905,6 +34926,9 @@ This connection is not encrypted.
 
 This copy of Browser doesn’t include {}.
 В эту копию Browser не входит {}.
+
+This folder has no visible files to share.
+В этой папке нет видимых файлов для отправки.
 
 This library needs a newer version of Browser.
 Для этой библиотеки нужна более новая версия Browser.

@@ -10356,3 +10356,35 @@ send the whole selection through `--message-format=json`. Jato
 reported “build paths changed” for unrelated dependencies. With
 the default feature list taken into account, the same 15 packages
 exported 18 programs in a single build.
+
+### Check the video track when changing Chromium
+
+Chromium 158 can play an MP4's AAC track to completion without showing
+a single HEVC picture. In Browser, run `tools/browser/codec-check` with
+`--engine chromium --h264 --hevc --aac` and a new picture directory.
+It checks pixels at the end and after two seeks. Ladybird's separate
+libavcodec cannot supply a missing decoder to CEF.
+
+Dawn in the Chromium source archive runs its own Go compiler. A GOROOT
+from the login shell paired that compiler with the host's Go tools and
+stopped source generation. Keep the host GOROOT out of the SDK build.
+
+Run the same codec check with `TSESSION_GPU=1`. On NVIDIA, Chromium
+selected an XB30 shared buffer for software-decoded Main 10 frames.
+The page and its canvas showed black even though the video reported
+the right dimensions, time and frame count. Sending the original I010
+planes to Chromium's texture uploader kept GPU presentation working.
+
+### Reusing Ladybird's build helpers
+
+On the second build of the same Ladybird pin in a different directory,
+a cached Rust helper looked for the IPC generator in the first checkout.
+The build now reads `LADYBIRD_SOURCE_DIR` when the helper runs. Test a
+pin change with a second source directory and the same build cache.
+
+Chromium checks the paths of read-only upload copies. If `TMPDIR` is
+under `/run` or the user's cache, a site calling `showOpenFilePicker()`
+can get an abort after the user clicks Open. The normal worker now
+uses a private temporary folder on disk. `tools/browser/handles-check`
+exercises this with a cache directory and checks that declining a
+folder leaves no copies of the files behind.

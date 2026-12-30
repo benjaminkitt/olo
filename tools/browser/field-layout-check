@@ -102,8 +102,8 @@ def page_colour(actual, colour, mode):
     if mode == "light":
         return actual == colour
     # Ladybird raises the contrast of the blue outline and Chromium
-    # retains its original blue. Both dim the resulting colour at night.
-    # Look for the same hue and enough chroma to exclude the grey border.
+    # retains its original blue. Both dim the resulting color at night.
+    # Look for the same hue and enough chroma to exclude the gray border.
     hue = rgb_to_hsv(*actual)[0]
     return max(actual) - min(actual) >= 36 and abs(hue - rgb_to_hsv(*colour)[0]) * 360 < 8
 
@@ -167,7 +167,7 @@ def submit(desk, vault, page, path, mode, scale):
             desk.still(path)
         # The title and the save prompt can arrive before the first picture.
         # Find the five-point stripe at the heading's left edge. Both
-        # engines recolour borders on dark pages, and the desktop's
+        # engines recolor borders on dark pages, and the desktop's
         # own controls can use a similar blue. Check the shape as well.
         window = desk.window()
         x = window["content"]["x"] - window["frame"]["x"] + 6 + page["x"] + 26

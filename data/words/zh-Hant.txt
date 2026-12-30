@@ -32863,6 +32863,9 @@ Workspaces and pages follow your fingers.
 Fingers to the right bring in the next workspace and go forward.
 手指向右移動會顯示下一個工作區，並前進一頁。
 
+A selected file changed. Choose the files again.
+所選檔案已變更。請重新選擇檔案。
+
 About Browser
 關於 Browser
 
@@ -33046,6 +33049,9 @@ Browser 正在使用相機。按一下即可停用。
 Browser is using the microphone. Click to stop it.
 Browser 正在使用麥克風。按一下即可停用。
 
+Browser needs more disk space to prepare these files.
+Browser 需要更多磁碟空間來準備這些檔案。
+
 Browser opens only HTML files from this computer.
 Browser 只能開啟這台電腦上的 HTML 檔案。
 
@@ -33102,6 +33108,9 @@ Choose Search to send these words to the search provider.
 
 Choose a browser engine
 選擇瀏覽器引擎
+
+Choose a folder with up to {} files.
+請選擇檔案數不超過 {} 個的資料夾。
 
 Choose a passkey in Passwords to sign in.
 請在 Passwords 中選擇通行密鑰來登入。
@@ -33748,8 +33757,14 @@ Serif
 Set up Passwords on this computer first.
 請先在此電腦上設定 Passwords。
 
+Share files from “{}” with {}?
+要與 {1} 共享「{0}」中的檔案嗎？
+
 Share files with {}
 與 {} 共享檔案
+
+Share the files in this folder and its subfolders with {}
+與 {} 共享此資料夾及其子資料夾中的檔案
 
 Share your location until you stop or leave this page?
 要分享位置，直到你停止分享或離開此頁面嗎？
@@ -33895,6 +33910,9 @@ The security key has no passkey for this site.
 The security key rejected that PIN. Try again.
 安全金鑰的 PIN 碼不正確。請再試一次。
 
+The selection contains {n} files. Browser skips hidden files and links.
+other: 已選取 {n} 個檔案。Browser 會略過隱藏檔案和符號連結。
+
 These files are no longer downloading.
 這些檔案的下載已結束。
 
@@ -33906,6 +33924,9 @@ This connection is not encrypted.
 
 This copy of Browser doesn’t include {}.
 目前安裝的 Browser 未包含 {}。
+
+This folder has no visible files to share.
+此資料夾中沒有可供共享的非隱藏檔案。
 
 This library needs a newer version of Browser.
 此資料庫需要較新版本的 Browser。

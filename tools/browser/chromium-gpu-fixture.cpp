@@ -137,7 +137,7 @@ void verify(const GpuFrames::Frame* frame, int blue, bool hasMenu)
             if (hasMenu && popup.Contains(x, y))
                 check(p[0] == menu[2] && p[1] == menu[1] && p[2] == menu[0], "The menu did not cover the page");
             else
-                check(p[2] == blue && p[1] == y + 7 && p[0] == x + 5, "Page pixels changed, moved or have the wrong colour");
+                check(p[2] == blue && p[1] == y + 7 && p[0] == x + 5, "Page pixels changed, moved or have the wrong color");
         }
     }
 }

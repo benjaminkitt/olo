@@ -66,7 +66,24 @@ public:
             return;
         Passkeys::configure(line, options);
         Gpu::configure(line, options);
+        line->AppendSwitch("olo-file-picker");
+        if (options.private_session) {
+            // Chrome blocks File System Access under the private runtime
+            // directory. Sites can still use file inputs and private storage.
+            auto disabled = line->GetSwitchValue("disable-blink-features").ToString();
+            if (!disabled.empty())
+                disabled += ",";
+            line->AppendSwitchWithValue("disable-blink-features", disabled + "FileSystemAccessLocal");
+        } else {
+            line->AppendSwitch("olo-read-only-picker");
+        }
         line->AppendSwitch("disable-print-preview");
+    }
+
+    void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> line) override
+    {
+        if (!options.private_session && line->GetSwitchValue("type") == "renderer")
+            line->AppendSwitch("olo-read-only-picker");
     }
 
     void OnRegisterCustomPreferences(cef_preferences_type_t type, CefRawPtr<CefPreferenceRegistrar> registrar) override
@@ -288,7 +305,7 @@ int run_engine(OloEngine* engine)
 extern "C" __attribute__((visibility("default"))) const OloApi* olo_browser_engine_v1()
 {
     static constexpr OloApi api {
-        sizeof(OloApi), 1, CEF_VERSION, "olo-chromium-v2", 7,
+        sizeof(OloApi), 1, CEF_VERSION, "olo-chromium-v3", 7,
         open_engine, run_engine, [](OloEngine* engine) { delete engine; }
     };
     return &api;

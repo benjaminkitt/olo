@@ -33195,6 +33195,9 @@ Os espaços de trabalho e as páginas acompanham os dedos.
 Fingers to the right bring in the next workspace and go forward.
 Os dedos para a direita trazem o próximo espaço de trabalho e avançam.
 
+A selected file changed. Choose the files again.
+Um arquivo selecionado mudou. Escolha os arquivos novamente.
+
 About Browser
 Sobre o Browser
 
@@ -33378,6 +33381,9 @@ O Browser está usando a câmera. Clique para desligá-la.
 Browser is using the microphone. Click to stop it.
 O Browser está usando o microfone. Clique para desligá-lo.
 
+Browser needs more disk space to prepare these files.
+Falta espaço em disco para o Browser preparar estes arquivos.
+
 Browser opens only HTML files from this computer.
 O Browser abre apenas arquivos HTML deste computador.
 
@@ -33434,6 +33440,9 @@ Escolha Pesquisar para enviar estas palavras ao provedor de pesquisa.
 
 Choose a browser engine
 Escolha o mecanismo do navegador
+
+Choose a folder with up to {} files.
+Escolha uma pasta com até {} arquivos.
 
 Choose a passkey in Passwords to sign in.
 Escolha uma chave de acesso no Passwords para entrar.
@@ -34080,8 +34089,14 @@ Com serifa
 Set up Passwords on this computer first.
 Configure o Passwords neste computador primeiro.
 
+Share files from “{}” with {}?
+Compartilhar os arquivos de “{}” com {}?
+
 Share files with {}
 Compartilhar arquivos com {}
+
+Share the files in this folder and its subfolders with {}
+Compartilhar com {} os arquivos desta pasta e das subpastas
 
 Share your location until you stop or leave this page?
 Compartilhar sua localização até você parar ou sair desta página?
@@ -34228,6 +34243,10 @@ A chave de segurança não tem uma chave de acesso para este site.
 The security key rejected that PIN. Try again.
 A chave de segurança rejeitou o PIN. Tente de novo.
 
+The selection contains {n} files. Browser skips hidden files and links.
+one: A seleção contém {n} arquivo. O Browser ignora arquivos ocultos e links simbólicos.
+other: A seleção contém {n} arquivos. O Browser ignora arquivos ocultos e links simbólicos.
+
 These files are no longer downloading.
 O download desses arquivos terminou.
 
@@ -34239,6 +34258,9 @@ Esta conexão não é criptografada.
 
 This copy of Browser doesn’t include {}.
 Esta cópia do Browser não inclui o {}.
+
+This folder has no visible files to share.
+Esta pasta não tem arquivos visíveis para compartilhar.
 
 This library needs a newer version of Browser.
 Esta biblioteca requer uma versão mais recente do Browser.

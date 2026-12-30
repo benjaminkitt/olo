@@ -164,18 +164,55 @@ class Site(accounts["fixture"]["Site"]):
 
     def do_GET(self):
         source = self.path.strip("/")
-        if source == "conditional":
-            return self.send(accounts["CONDITIONAL"])
-        if source == "key":
-            return self.send((STYLE + """<title>Choose a passkey</title>
-                <input autocomplete="username webauthn" aria-label="Account"
-                       style="position:absolute;left:268px;top:152px;width:400px">
+        if source == "key-action":
+            if not self.server.advance.wait(20):
+                return self.send_error(408)
+            return self.send(b"")
+        if source.startswith("key/"):
+            return self.send((STYLE + """<title>Opening account</title>
+                <form action="/sign-in"><input autocomplete="username webauthn" aria-label="Account"
+                       style="position:absolute;left:268px;top:152px;width:400px"></form>
                 <input aria-label="Search" type=search onfocus="document.title='Field changed'"
                        style="position:absolute;left:268px;top:216px;width:400px">
                 <script>
-                navigator.credentials.get({mediation:"conditional",publicKey:{
-                    challenge:crypto.getRandomValues(new Uint8Array(32)),rpId:"localhost"
-                }}).then(() => document.title = "Key received", () => {})
+                window.onload = () => {
+                    const mode = location.pathname.split("/").pop();
+                    if (mode === "unlock-change") {
+                        document.title = "Unlock accounts";
+                        return;
+                    }
+                    const ctl = new AbortController();
+                    const field = document.querySelector("input");
+                    let blurred = false;
+                    if (mode === "scroll") {
+                        document.body.style.minHeight = "200vh";
+                        field.addEventListener("blur", () => blurred = true);
+                    }
+                    const publicKey = {challenge:crypto.getRandomValues(new Uint8Array(32)),rpId:"localhost"};
+                    navigator.credentials.get({mediation:"conditional",signal:ctl.signal,publicKey}).then(key => {
+                        document.title = key.id === "AQ" && document.activeElement === field && !field.value && !blurred
+                            ? "Key received" : "Wrong field or key";
+                    }, error => {
+                        if (mode === "abort" || mode === "retarget") document.title = "Conditional " + error.name;
+                    });
+                    document.title = "Choose a passkey";
+                    if (["abort", "navigate", "retarget", "scroll"].includes(mode)) {
+                        fetch("/key-action").then(reply => {
+                            if (!reply.ok) return;
+                            if (mode === "abort") ctl.abort();
+                            else if (mode === "navigate") location.replace("/step/order");
+                            else if (mode === "scroll") {
+                                const before = field.getBoundingClientRect().top;
+                                scrollBy(0, 96);
+                                if (!blurred && document.activeElement === field && before - field.getBoundingClientRect().top === 96)
+                                    document.title = "Account field scrolled";
+                            } else {
+                                field.form.action = "/other-account";
+                                if (document.activeElement === field) fetch("/changed");
+                            }
+                        });
+                    }
+                };
                 </script>""").encode())
         if source.startswith("step/"):
             return self.send(self.sign_in(source[5:]))
@@ -218,6 +255,7 @@ class Vault(StreamRequestHandler):
         if request["type"] != "unlock":
             assert request.get("url") == self.server.origin
         if request["type"] == "passkeys":
+            assert request["rp_id"] == "localhost" and not request["allow"]
             reply = dict(type="passkeys", passkeys=[dict(vault="local", id="sky", title="Observer",
                                                          user_name="day", credential_id="AQ")])
         elif request["type"] in ("passkey_sign", "unlock"):
@@ -232,6 +270,7 @@ class Vault(StreamRequestHandler):
             else:
                 # Only exercise delivery here. account-check verifies real signatures.
                 assert request["chosen"] == ["local", "sky"]
+                assert request["rp_id"] == "localhost" and not request["allow"]
                 data = sha256(b"localhost").digest() + bytes([5, 0, 0, 0, 1])
                 reply = dict(type="assertion", credential_id="AQ", signature="Ag", user_handle="Aw",
                              authenticator_data=urlsafe_b64encode(data).decode().rstrip("="))
@@ -299,31 +338,75 @@ def receive(stream, kind):
     return message
 
 
-def approvals(desk, vault, engine):
+def approvals(desk, site, vault, engine):
     # Hold the reply until another native window has taken focus as
     # Passwords does while confirming the user's choice.
     page = desk.window()["id"]
-    chromium = engine == "chromium"
-    for kind in (("unlock", "change") if chromium else ("unlock", "passkey", "change")):
-        vault.locked = kind == "unlock" or chromium
-        vault.expect_cancel = kind == "change"
+    cases = ["unlock", "change"]
+    if engine == "chromium":
+        cases.extend(["unlock-change", "abort", "navigate", "retarget", "scroll"])
+    for kind in [*cases, "passkey"]:
+        vault.locked = kind in ("unlock", "unlock-change")
+        vault.expect_cancel = kind in ("change", "unlock-change", "abort", "navigate")
         vault.requests.clear()
+        site.advance = threading.Event()
+        site.changed = threading.Event()
         vault.waiting = threading.Event()
         vault.allow = threading.Event()
         vault.answered = threading.Event()
         vault.cancelled = False
-        if chromium and kind == "change":
-            # No conditional passkey is available. Move focus while a
-            # selected unlock is pending on the same username field.
-            accounts["refused_conditional"](desk, vault.origin)
-            assert not vault.requests, "Browser queried Passwords between leaving the old field and focusing the new one"
+        if kind == "unlock":
+            desk.navigate(vault.origin + "/step/order")
+            title(desk, "Ready order", 6)
         else:
-            desk.navigate(vault.origin + ("/step/order" if vault.locked else "/key"))
-            title(desk, "Ready order" if vault.locked else "Choose a passkey", 6)
-        until(lambda: desk.ask(tree=True) and desk.control("Reload"))
+            desk.navigate(vault.origin + "/key/" + kind)
+            title(desk, "Unlock accounts" if vault.locked else "Choose a passkey", 6)
+        desk.drawn()
+        assert not popups(desk), "Browser offered an account before the field had focus"
+        if vault.locked:
+            assert not vault.requests, "Browser queried Passwords before the username field had focus"
         desk.point(320, 271)
-        take(desk, suggestion(desk, None, 1 if vault.locked else 2))
+        row = suggestion(desk, None, 1 if vault.locked else 2)
+        assert sorted(vault.requests) == (["logins"] if vault.locked else ["logins", "passkeys"])
+        if kind == "scroll":
+            # The first row moves beyond the old popup. Clicking the old
+            # location would now select a different row or miss the list.
+            site.advance.set()
+            title(desk, "Account field scrolled", 4)
+            before = row
+            row = until(lambda: next((p for p in popups(desk) if p["y"] == before["y"] - 96
+                                      and p["x"] == before["x"] and p["height"] == before["height"]), None), 4)
+            accounts["protected"](desk)
+            assert sorted(vault.requests) == ["logins", "passkeys"], "Scrolling repeated the account lookup"
+        take(desk, row)
         assert vault.waiting.wait(4), "The selected approval never reached Passwords"
+        assert vault.requests[-1] == ("unlock" if vault.locked else "passkey_sign")
+        if kind == "scroll":
+            vault.allow.set()
+            assert vault.answered.wait(4) and not vault.cancelled
+            title(desk, "Key received", 4)
+            assert sorted(vault.requests) == ["logins", "passkey_sign", "passkeys"]
+            print("The passkey picker followed the focused field on scroll and signed once.")
+            continue
+        if kind == "retarget":
+            # Even a signed reply for this origin and this focused field
+            # cannot be used by a form that changed since the click.
+            site.advance.set()
+            assert site.changed.wait(4), "The account field lost focus before its form changed"
+            vault.allow.set()
+            assert vault.answered.wait(4)
+            title(desk, "Conditional NotAllowedError")
+            print("Browser withheld the signature after the form changed its destination.")
+            continue
+        if kind in ("abort", "navigate"):
+            # Keep keyboard focus in the field. Only the site can cancel
+            # this request or replace the document while Passwords waits.
+            site.advance.set()
+            title(desk, "Conditional AbortError" if kind == "abort" else "Ready order")
+            vault.allow.set()
+            assert vault.answered.wait(5) and vault.cancelled, "A stale signing request remained open"
+            print("The site canceled a pending signature by", "aborting." if kind == "abort" else "navigating on the same origin.")
+            continue
         desk.command("run", f"OLO_KEYCHAIN_SOCKET={desk.directory / 'test.sock'}",
                      "olo-preferences", "browser", "--tab", "downloads")
         until(lambda: any(w["app_id"] == "olo.preferences" and w["focused"] and desk.mapped(w)
@@ -333,13 +416,13 @@ def approvals(desk, vault, engine):
             desk.ipc("activate", id=page)
             until(lambda: (desk.window() or {}).get("id") == page)
 
-        if kind == "change":
+        if vault.expect_cancel:
             activate()
             desk.key(15)
             title(desk, "Field changed", 4)
         vault.allow.set()
         assert vault.answered.wait(4)
-        if kind == "change":
+        if vault.expect_cancel:
             assert vault.cancelled, "The old field still had a live request"
         else:
             assert not vault.cancelled, "Changing windows cancelled the selected approval"
@@ -350,8 +433,8 @@ def approvals(desk, vault, engine):
                 desk.key(1)
             else:
                 title(desk, "Key received", 4)
-        if kind == "change":
-            print("Moving to the search field cancelled the pending", "unlock." if chromium else "passkey request.")
+        if vault.expect_cancel:
+            print("Moving to the search field canceled the pending", "unlock." if kind == "unlock-change" else "passkey request.")
         else:
             print("Browser accepted the", kind, "reply when the original field regained focus.")
 
@@ -520,7 +603,7 @@ def main():
             accounts["launch"](desk, args.engine, vault.origin + "/night", "Night watch",
                                {"OLO_KEYCHAIN_SOCKET": str(path), "OLO_PHONE_DIR": str(phone)})
             if args.only in (None, "approval"):
-                approvals(desk, vault, args.engine)
+                approvals(desk, site, vault, args.engine)
             if args.only in (None, "split"):
                 split_sign_in(desk, site, vault)
             if args.only in (None, "codes"):

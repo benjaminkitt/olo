@@ -12,7 +12,7 @@ namespace {
 // In an isolated world, inspect the author's computed backgrounds before
 // Blink's automatic darkening. A dark site may switch palettes in a media
 // query or script without ever declaring color-scheme. Keep its light
-// callouts and brand colours intact. Only the mode leaves this world.
+// callouts and brand colors intact. Only the mode leaves this world.
 constexpr char inspectPage[] = R"JS((() => {
     globalThis.oloPalette?.stop();
     const root = document.documentElement;
@@ -28,8 +28,8 @@ constexpr char inspectPage[] = R"JS((() => {
             if (rgb[4] !== undefined && +rgb[4] < .85) return;
             return .2126 * rgb[1] + .7152 * rgb[2] + .0722 * rgb[3] < 128;
         }
-        // Blink preserves newer CSS colours such as oklch() and color().
-        // Ask it to convert this solid colour to sRGB, off the page.
+        // Blink preserves newer CSS colors such as oklch() and color().
+        // Ask it to convert this solid color to sRGB, off the page.
         swatch ??= new OffscreenCanvas(1, 1).getContext('2d', {willReadFrequently:true});
         if (!swatch) return;
         swatch.clearRect(0, 0, 1, 1);
@@ -65,7 +65,7 @@ constexpr char inspectPage[] = R"JS((() => {
             }
         }
         // A full-width light panel can occupy a third of an otherwise
-        // dark viewport. An isolated bright callout should keep its colour.
+        // dark viewport. An isolated bright callout should keep its color.
         if (dark < 7) return true;
         const article = document.querySelector('main, [role="main"], article');
         if (!article) return false;
@@ -144,7 +144,7 @@ R"JS(
 
 // Blink keeps emulation state separately in each renderer. Olo's site
 // exception comes from the top-level address, while a frame judges its
-// own colours in an isolated world. No frame reads another document.
+// own colors in an isolated world. No frame reads another document.
 class Renderer {
 public:
     Renderer(Page& page, std::string session = {}, std::string parent = {})

@@ -122,18 +122,18 @@ Screens and headless sessions can use software without a warning.
 About Browser shows the path in use. Agents can read the Document
 node's `detail` field after the first frame.
 
-Both engines play H.264, VP9, AV1 and AAC in the combined build.
-For HEVC (H.265), including 10-bit video, choose Ladybird. With
-the bundled Chromium build you may hear only the audio track.
+Both engines include H.264, HEVC (H.265) Main and Main 10, VP9, AV1
+and AAC playback. Chromium can decode HEVC in software when its GPU
+decoder cannot play the stream. Video decoding and the GPU that draws
+the page are separate choices. No codec download is needed at startup.
 Neither engine includes Widevine for protected streams.
 
 Use Ladybird for the Olo Web Inspector, site permissions for devices,
 screen sharing, Picture in Picture and Browser's subtitle menu.
-Chromium declines device requests. Its file picker accepts files for
-single-frame HTTP and HTTPS pages. Chromium cannot identify which frame
-called the picker on a page with frames, so it declines that request.
-Save Download lets you choose a
-new file name. Closing a tab with a transfer in progress can stop the
+Chromium declines device requests. Both engines show which site
+will receive the files you choose, including an embedded site.
+Save Download lets you choose a new file name. Closing a tab with a
+transfer in progress can stop the
 transfer. The Hub, renderer budgets and per-page process reports
 described below apply to Ladybird.
 
@@ -370,7 +370,7 @@ these builds out of the distribution channel.
 ### Build both engines and the extra decoders
 
 Use an absolute `TMPDIR` on disk. The Chromium build needs Python
-3.12 or later, a C++20 compiler, GNU Make, binutils, pkg-config,
+3.12 or later, Git, GNU tar, xz, patch, a C++20 compiler, GNU Make, binutils, pkg-config,
 development files for libdrm, GBM, EGL, OpenGL ES 2 and Fontconfig,
 and the Linux
 runtime libraries listed by `ldd` on the staged `libcef.so`. The
@@ -399,11 +399,26 @@ build with uncommitted edits, add `--develop-tree working`. Staging
 records the working tree using a temporary index. Release staging
 requires clean sources.
 
-[build-chromium](../tools/browser/build-chromium) pins a
-[CEF build with H.264 and AAC](https://github.com/anomalyco/cef-builds/releases/tag/158.0.7%2Bg8900448%2Bchromium-158.0.8127.108)
-for Linux x86_64 and ARM64. It includes the runtime, resources, locales
-and notices. It needs working user namespaces for Chromium's sandbox.
-It includes no Widevine CDM. [build-codecs](../tools/browser/build-codecs)
+[build-chromium](../tools/browser/build-chromium) builds the Linux
+runtime, resources, locales and notices. On x86_64 the first run builds
+[Olo's CEF SDK](../tools/browser/build-chromium-sdk) from pinned Chromium
+and CEF sources. Allow several hours and keep the work on a large local
+disk. Chromium's source archive includes the compiler, sysroot, GN and
+Ninja. The build applies CEF's patches and then the
+[Browser patches](../tools/browser/chromium-patches) for HEVC, passkeys
+and file selection. Browser needs user namespaces for Chromium's sandbox.
+
+The default work directory is `target/chromium`. To put it elsewhere,
+export `OLO_CHROMIUM_WORK` before the build. The SDK stays in its
+`cef` directory. An interrupted compile can resume in the same work
+directory. Use a fresh one if the SDK sources or patches change.
+To prepare an ARM64 build, run
+`tools/browser/build-chromium-sdk --target arm64 "$TMPDIR/cef"`
+on x86_64. Copy that entire directory, including `Olo.json`, to
+`$OLO_CHROMIUM_WORK/cef` on ARM64 before running `build-chromium`
+there. The builder checks each SDK file against the inventory.
+
+[build-codecs](../tools/browser/build-codecs)
 builds additional FFmpeg libraries for Ladybird from the pinned source
 archive. Ladybird can then decode H.264 even on systems where the
 distribution's libavcodec omits it.
@@ -446,7 +461,7 @@ for engine in ladybird chromium; do
 done
 tools/browser/shortcuts-check
 tools/browser/codec-check "$TMPDIR/video-ladybird" --engine ladybird --h264 --hevc --aac
-tools/browser/codec-check "$TMPDIR/video-chromium" --engine chromium --h264 --aac
+tools/browser/codec-check "$TMPDIR/video-chromium" --engine chromium --h264 --hevc --aac
 ```
 
 `backend-check` cancels the first launch, chooses Chromium, quits and
@@ -618,10 +633,8 @@ touches no process:
 ### Sign in with Passwords
 
 Both engines use Olo Passwords for logins, save and update offers,
-authenticator codes, cards and explicit passkey requests. In Chromium
-use the site's passkey button. Chromium's passkey proxy cannot offer a
-passkey in the username menu. Chromium fills only the main document
-and leaves embedded card fields untouched.
+authenticator codes, cards and passkeys. Chromium fills only the main
+document and leaves embedded card fields untouched.
 
 Focus a username or password field. Browser shows matching logins below
 it. Choose a row with the pointer or use the arrow keys and Return. You
@@ -631,9 +644,13 @@ can keep typing in the field. Escape closes the list.
 login form. Browser puts an account named on the page first, then the
 last one you used on this site in this profile. Other accounts stay in
 Passwords order. The **Passwords** submenu lets you fill one part or
-choose a different account. A site that asks for a passkey while you
-type can offer **Sign In with Passkey** here too. Passwords asks for
-approval and holds the keys.
+choose a different account.
+
+Use the site's passkey button or choose **Sign In with Passkey** in
+the field menu. Sites that support the second option start a WebAuthn
+request with `mediation: "conditional"` and mark a login field with
+`autocomplete="username webauthn"`. You see the suggestion when you
+focus that field. Passwords asks for approval and keeps the private key.
 
 On a site that asks for each part separately, choose the account once.
 Use the site's own Next button. Browser can fill an empty password
@@ -670,7 +687,8 @@ done
 ```
 
 `account-check` uses a temporary Passwords vault. The local site checks
-the credentials and passkey signature. It also tests the default button
+the credentials and verifies the signatures after a passkey button
+and a field suggestion. It also tests the default button
 on Return and a script that intercepts Return. `wallet-check` uses local
 test sockets for Passwords and Phone. It checks login order, cancellation
 between pages, a removed login, code rotation and card fields in frames. `otp-check` shows
@@ -753,7 +771,9 @@ sure escaping them does not lose a record.
 
 ### Check files from Tracker
 
-Run `/usr/bin/python3 -I tools/browser/drop-check "$TMPDIR/drop"` with
+Run `tools/browser/upload-check --engine chromium` and
+`tools/browser/drop-check "$TMPDIR/drop-chromium" --engine chromium`.
+Repeat with `ladybird` and a new output directory. Use
 `olo-tracker` built in the same profile. The test moves Tracker to the
 second headless display. It drops a text file, three files at once and
 one HTML file on the Start Page. Only the last one opens. A second HTML
@@ -769,11 +789,27 @@ press Open to send them. Cancel leaves the page empty. Browser shows
 the full origin, including any nonstandard port, inside the panel.
 The window tab can be too narrow to show it.
 
-When an embedded frame opens the picker, Hub identifies the frame's
-origin. Browser checks the tab and Ladybird checks the document again
-before sending the files. The test moves the file input to a different
-document, then replaces the frame in a separate trial. Neither change
-allows the new document to receive the file.
+When an embedded frame opens the picker, the engine identifies that
+frame's origin. Browser checks the tab and the engine checks the
+document again before sending the files. The test replaces and removes
+frames while the panel is open. It also opens an HTML form from disk,
+chooses a file from a temporary input and disables an input before
+the selection returns. A temporary input still gets its selection
+in the document that created it. A disabled input gets a cancel event.
+
+For a Chromium folder request, select a folder and check the site and
+file count before clicking **Upload Folder**. Return and Escape both
+cancel at the confirmation. Browser skips hidden entries and symbolic
+links, keeps the selected folder's relative paths and accepts at most
+128 files. A file that changes during preparation cancels the selection.
+
+Chromium also supports sites that use `showOpenFilePicker()` and
+read-only `showDirectoryPicker()`. The site gets read-only copies for
+the requesting document. It cannot save those handles in IndexedDB,
+pass them to another document or write changes back to the originals.
+Private windows expose ordinary HTML file inputs and keep origin-private
+storage separate. They do not expose local file handles. Run
+`tools/browser/handles-check` to exercise these cases.
 
 Browser accepts up to 128 files from one folder in a drop. It prepares
 a copy on a worker so a later edit or truncation of the original cannot
@@ -1709,10 +1745,15 @@ back to the start of each one. It checks the reported dimensions and
 samples the pixels in Browser's window. Look for neutral bars in the
 8-bit and 12-bit AV1 clips, the landscape in 4K VP9 and the colour
 changes when a seek takes the VP9 clip from 640 × 480 to 320 × 240.
-Add `--h264` for H.264 in MP4, `--hevc` for 10-bit HEVC in MP4 and
+Add `--h264` for H.264 in MP4, `--hevc` for 8-bit and 10-bit HEVC in MP4 and
 `--aac` for two seconds of silent AAC-LC. The Chromium check uses fixed-size AV1 and
 4K VP9 streams and checks the dimensions Chromium reports after
-applying the pixel aspect ratio.
+applying the pixel aspect ratio. For HEVC it also appends a fragment
+through MediaSource and checks the displayed video. For offline checks,
+put Chromium's `bear-320x240-v-2frames_frag-hevc.mp4` in `TMPDIR`.
+The driver checks its hash or downloads the pinned sample if missing.
+Repeat with `--gpu` on a hardware desktop. This requires DMA-BUF
+presentation and checks the Main 10 image in the window and on a canvas.
 
 Each ordinary software decoder can reserve 40 MiB for reference
 pictures and 16 MiB for output pictures. Browser admits at most

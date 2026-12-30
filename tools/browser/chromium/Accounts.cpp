@@ -58,6 +58,7 @@ R"JS(
         }
         if (!canFill || token !== stamp || !live() || !doc.hasFocus()) return false;
         if (action === 'scan') return accountSetup();
+        if (action === 'passkey') return fill({ticket:a, passkey:true, origin});
         if (action !== 'fill' || Date.now() > deadline) return false;
         return fill({ticket:a, purpose:b, require_empty:empty, value, origin});
     }});
@@ -123,6 +124,8 @@ public:
     void navigation(CefRefPtr<CefRequest>, bool redirect);
     void fill(const Json&);
     void scan(uint64_t request);
+    uint64_t passkeyTicket() const;
+    void validatePasskey(uint64_t ticket, std::function<void(bool)> done);
     void close();
     void OnDevToolsEvent(CefRefPtr<CefBrowser>, const CefString&, const void*, size_t) override;
     void OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int, bool, const void*, size_t) override;
@@ -138,6 +141,7 @@ private:
         int local = 0;
         int purpose = 0;
         bool combined = false;
+        bool passkey = false;
     };
     using Clock = std::chrono::steady_clock;
     bool current() const;
@@ -146,6 +150,7 @@ private:
     void configure();
     void forgetContext();
     void forgetField();
+    void finishValidation(int id, bool accepted);
     void clearSubmission();
     void expireSubmission(uint64_t);
     void event(CefRefPtr<CefDictionaryValue>);
@@ -173,6 +178,9 @@ private:
     uint64_t fillingTicket_ = 0;
     int scanning_ = 0;
     uint64_t scanRequest_ = 0;
+    int validating_ = 0;
+    uint64_t validatingTicket_ = 0;
+    std::function<void(bool)> validation_;
     std::optional<Clock::time_point> post_;
     Clock::time_point offered_;
     uint64_t submission_ = 0;
@@ -200,6 +208,8 @@ void Accounts::Connection::forgetField()
         filled(fillingTicket_, false);
     if (field_.ticket) {
         field_ = {};
+        finishValidation(validating_, false);
+        page_.owner.passkeys->passkeyFieldChanged(page_, 0);
         page_.send("view_login_field", { { "ticket", 0 }, { "origin", "" }, { "purpose", 0 }, { "field_key", "" } });
     }
 }
@@ -325,6 +335,10 @@ void Accounts::Connection::fill(const Json& cmd)
     if (!enabled_ || !current() || !page_.visible || !ticket || ticket != field_.ticket || filling_)
         return filled(ticket, false);
     auto field = std::exchange(field_, Field {});
+    if (field.passkey) {
+        finishValidation(validating_, false);
+        page_.owner.passkeys->passkeyFieldChanged(page_, 0);
+    }
     bool matches = purpose == field.purpose || (field.purpose == 5 && purpose == 1) || (purpose == 7 && field.combined);
     if (!matches || purpose == 5 || value.empty() || value.size() > 16384)
         return filled(ticket, false);
@@ -351,6 +365,36 @@ void Accounts::Connection::scan(uint64_t request)
     scanning_ = call(arguments("scan"), true);
 }
 
+uint64_t Accounts::Connection::passkeyTicket() const
+{
+    return enabled_ && context_ && field_.passkey && current() && page_.visible ? field_.ticket : 0;
+}
+
+void Accounts::Connection::validatePasskey(uint64_t ticket, std::function<void(bool)> done)
+{
+    if (!ticket || ticket != passkeyTicket() || validating_)
+        return done(false);
+    // Only the renderer can verify that the field itself still exists
+    // and that no form or input handler has moved focus since selection.
+    auto args = arguments("passkey");
+    argument(args)->SetInt("value", field_.local);
+    int id = call(args);
+    if (!id || !CefPostDelayedTask(TID_UI, base::BindOnce(&Connection::finishValidation, this, id, false), 1500))
+        return done(false);
+    validating_ = id;
+    validatingTicket_ = ticket;
+    validation_ = std::move(done);
+}
+
+void Accounts::Connection::finishValidation(int id, bool accepted)
+{
+    if (!id || id != validating_)
+        return;
+    validating_ = 0;
+    auto done = std::move(validation_);
+    done(accepted && validatingTicket_ == passkeyTicket());
+}
+
 void Accounts::Connection::field(Json& event)
 {
     auto& local = event["ticket"];
@@ -370,9 +414,15 @@ void Accounts::Connection::field(Json& event)
     auto data = info.dump();
     if (data.size() > 9216)
         return forgetField();
-    if (std::exchange(filling_, 0))
-        filled(fillingTicket_, false);
-    field_ = { ++counter_, local.get<int>(), purpose.get<int>(), purpose <= 2 && info["combined"] == true };
+    bool combined = purpose <= 2 && info["combined"] == true;
+    bool passkey = purpose <= 2 && info["webauthn"] == true;
+    if (!passkey || !field_.passkey || field_.local != local || field_.purpose != purpose || field_.combined != combined) {
+        if (std::exchange(filling_, 0))
+            filled(fillingTicket_, false);
+        finishValidation(validating_, false);
+        field_ = { ++counter_, local.get<int>(), purpose.get<int>(), combined, passkey };
+        page_.owner.passkeys->passkeyFieldChanged(page_, passkeyTicket());
+    }
     Json message = { { "ticket", field_.ticket }, { "purpose", field_.purpose }, { "origin", origin_ } };
     message["field_key"] = std::move(data);
     page_.send("view_login_field", std::move(message));
@@ -508,7 +558,7 @@ void Accounts::Connection::OnDevToolsEvent(CefRefPtr<CefBrowser>, const CefStrin
 
 void Accounts::Connection::OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int id, bool success, const void* bytes, size_t size)
 {
-    if (closed_ || !id || (id != frameQuery_ && id != filling_ && id != scanning_))
+    if (closed_ || !id || (id != frameQuery_ && id != filling_ && id != scanning_ && id != validating_))
         return;
     auto value = success && current() && bytes && size && size <= (2 << 20) + 4096 ? CefParseJSON(bytes, size, JSON_PARSER_RFC) : nullptr;
     auto data = value ? value->GetDictionary() : nullptr;
@@ -527,6 +577,8 @@ void Accounts::Connection::OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int id,
         return;
     }
     auto result = data && enabled_ && page_.visible && context_ && !data->HasKey("exceptionDetails") ? data->GetDictionary("result") : nullptr;
+    if (id == validating_)
+        return finishValidation(id, result && result->GetBool("value"));
     if (id == filling_) {
         filling_ = 0;
         return filled(fillingTicket_, result && result->GetBool("value"));
@@ -558,6 +610,7 @@ void Accounts::Connection::OnDevToolsAgentDetached(CefRefPtr<CefBrowser>)
 void Accounts::Connection::close()
 {
     closed_ = true;
+    finishValidation(validating_, false);
     clearSubmission();
 }
 
@@ -587,6 +640,18 @@ void Accounts::accountCommit(const std::string& url, bool success)
 {
     if (accounts_)
         accounts_->commit(url, success);
+}
+
+uint64_t Accounts::passkeyFieldTicket() const
+{
+    return accounts_ ? accounts_->passkeyTicket() : 0;
+}
+
+void Accounts::validatePasskeyField(uint64_t ticket, std::function<void(bool)> done)
+{
+    if (!accounts_)
+        return done(false);
+    accounts_->validatePasskey(ticket, std::move(done));
 }
 
 bool Accounts::accountCommand(const std::string& type, const Json& cmd)

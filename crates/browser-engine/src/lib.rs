@@ -652,6 +652,15 @@ pub enum Change {
         origin: String,
         multiple: bool,
         accepts: Vec<String>,
+        #[serde(default)]
+        directory: bool,
+    },
+    FilePickerClosed {
+        request: u64,
+    },
+    FileUploadFailed {
+        document: u64,
+        issue: String,
     },
     ViewOfferLogin {
         origin: String,

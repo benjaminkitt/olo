@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Check page colours and responsive images in ordinary and private windows."""
+"""Check page colors and responsive images in ordinary and private windows."""
 
 from collections import Counter
 import fcntl
@@ -14,7 +14,7 @@ until = desktop["until"]
 
 STYLES = {
     "/coast": "@media (prefers-color-scheme: dark) { html { background: #162c3f } aside { background: #ffe0ab } }",
-    # color() stays in that notation when Chromium returns the computed colour.
+    # color() stays in that notation when Chromium returns the computed color.
     "/plain": "html.night { background: color(srgb .1333333 .1333333 .23137255) } html.night aside { background: #f2c8a3 }",
     # The author advertises both schemes but paints light paper in both.
     "/copy": ":root { color-scheme: light dark }",
@@ -212,7 +212,7 @@ def exercise(desk, server):
     painted("plain dark 20 2", light)
     theme("dark")
     area = painted("plain dark 20 2", None)
-    # A site can change its own colours with no navigation or desktop change.
+    # A site can change its own colors with no navigation or desktop change.
     # Preserve its pale accent against dark paper. Darken the light page again
     # when the site switches back.
     for background, inset in [((34, 34, 59), (242, 200, 163)), (None, (24, 36, 53))]:

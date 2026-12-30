@@ -136,12 +136,19 @@ function accountFields(emit, enabled, markFilled) {
         return {field, form, action: scope.action, members, combined};
     }
 
+    // The input's autocomplete property reflects valid tokens in their
+    // canonical order. Only the final webauthn token opts a field in.
+    function passkeyField(field) {
+        return (field.purpose === 1 || field.purpose === 2) &&
+            field.element.autocomplete.endsWith(' webauthn');
+    }
+
     // The renderer keeps the element references. Browser receives only a
     // field description and visible account names to rank the suggestions.
     function details(group) {
         const {field, members, combined} = group;
         const info = {key: field.key, combined, empty: members.every(m => !m.element.value),
-            webauthn: field.autocomplete.includes('webauthn'), declared: field.autocomplete.includes('one-time-code')};
+            webauthn: passkeyField(field), declared: field.autocomplete.includes('one-time-code')};
         if (field.purpose === 3 || field.purpose >= 5) return info;
         const shown = new Set();
         function account(text) {
@@ -191,11 +198,16 @@ function accountFields(emit, enabled, markFilled) {
     // Watch for layout shifts only while a field has focus.
     const sizes = new ResizeObserver(schedule);
     const shifts = PerformanceObserver.supportedEntryTypes.includes('layout-shift') ? new PerformanceObserver(schedule) : null;
+    const eligibility = new MutationObserver(() => {
+        if (current && !sameGroup(current.group, groupFor(observed))) clear();
+        refresh();
+    });
     function leave() {
         clear();
         observed = retired = null;
         sizes.disconnect();
         shifts?.disconnect();
+        eligibility.disconnect();
     }
     function schedule() {
         if (!observed || retired || queued) return;
@@ -213,6 +225,7 @@ function accountFields(emit, enabled, markFilled) {
             observed = focus;
             sizes.observe(focus);
             shifts?.observe({type: 'layout-shift'});
+            eligibility.observe(focus, {attributeFilter: ['autocomplete', 'type', 'form', 'id', 'name', 'readonly', 'disabled', 'hidden', 'inert', 'aria-disabled', 'aria-hidden']});
         }
         if (!observed || retired || !document.hasFocus()) return;
         if (!visibleField(observed)) return clear();
@@ -230,8 +243,12 @@ function accountFields(emit, enabled, markFilled) {
             key = JSON.stringify(info);
             if (encoder.encode(key).length > 8192) return clear();
         }
-        current = {ticket: ++serial, origin: location.origin, anchor, group, sms: info.sms, mail: info.mail, app: info.app};
-        emit({type: 'view_login_field', ticket: serial, origin: current.origin, purpose: group.field.purpose, field_key: key});
+        // Scrolling can move the popup while the same form still owns a
+        // conditional request. A blur, replacement or edited form gets a new ticket.
+        const moved = info.webauthn && current && sameGroup(current.group, group);
+        const ticket = moved ? current.ticket : ++serial;
+        current = {ticket, origin: location.origin, anchor, group, sms: info.sms, mail: info.mail, app: info.app};
+        emit({type: 'view_login_field', ticket, origin: current.origin, purpose: group.field.purpose, field_key: key});
     }
 
     document.addEventListener('focusin', e => { if (e.isTrusted) refresh(); }, true);
@@ -323,6 +340,12 @@ function accountFields(emit, enabled, markFilled) {
         if (!current || request.ticket !== current.ticket || request.origin !== current.origin) return false;
         const {group, origin, sms, mail, app} = current;
         const focus = group.field.element;
+        // A passkey completes a pending sign-in without editing the form.
+        // Recheck the exact control after returning from Passwords.
+        if (request.passkey) {
+            return enabled() && document.hasFocus() && document.activeElement === focus &&
+                passkeyField(group.field) && !!sameGroup(group, groupFor(focus));
+        }
         // Retire the ticket even on failure. Filling cannot reopen the
         // suggestions until focus leaves the control.
         current = null;

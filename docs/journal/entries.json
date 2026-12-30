@@ -1771,4 +1771,5 @@
 ,{"time": "2026-12-29T15:14:00", "title": "Choose a browser engine", "caption": "Browser waits for Olo to save Ladybird or Chromium before opening the requested page.", "image": "2026-12-29/151400-choose-a-browser-engine.png"}
 ,{"time": "2026-12-29T15:14:00", "title": "Switch engines in Browser Preferences", "caption": "Choose an engine under General, then quit and reopen Browser. Each engine keeps its own cookies and site data.", "image": "2026-12-29/151400-switch-engines-in-browser-preferences.png"}
 ,{"time": "2026-12-29T16:37:45", "title": "Read a page at night in Browser", "caption": "The compositor dims the video, chart and canvas with the rest of the page. The yellow survey button keeps its dark lettering.", "image": "2026-12-29/163745-read-a-page-at-night-in-browser.png"}
+,{"time": "2026-12-29T19:45:27", "title": "Browser confirms folder uploads", "caption": "Chromium shows the folder name, receiving site and number of files. Upload Folder sends read-only copies. Return and Escape cancel.", "image": "2026-12-29/194527-browser-confirms-folder-uploads.png"}
 ]

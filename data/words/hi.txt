@@ -33195,6 +33195,9 @@ Workspaces and pages follow your fingers.
 Fingers to the right bring in the next workspace and go forward.
 दाईं ओर उँगलियाँ चलाने से अगला कार्यक्षेत्र आता है और पन्ना आगे जाता है।
 
+A selected file changed. Choose the files again.
+चुनी गई एक फ़ाइल बदल गई है। फ़ाइलें फिर से चुनें।
+
 About Browser
 Browser के बारे में
 
@@ -33378,6 +33381,9 @@ Browser कैमरे का इस्तेमाल कर रहा है�
 Browser is using the microphone. Click to stop it.
 Browser माइक्रोफ़ोन का इस्तेमाल कर रहा है। उसे बंद करने के लिए क्लिक करें।
 
+Browser needs more disk space to prepare these files.
+इन फ़ाइलों को तैयार करने के लिए Browser को डिस्क पर और जगह चाहिए।
+
 Browser opens only HTML files from this computer.
 Browser इस कंप्यूटर की सिर्फ़ HTML फ़ाइलें खोलता है।
 
@@ -33434,6 +33440,9 @@ Choose Search to send these words to the search provider.
 
 Choose a browser engine
 ब्राउज़र इंजन चुनें
+
+Choose a folder with up to {} files.
+ऐसा फ़ोल्डर चुनें जिसमें अधिकतम {} फ़ाइलें हों।
 
 Choose a passkey in Passwords to sign in.
 साइन इन करने के लिए Passwords में पासकी चुनें।
@@ -34080,8 +34089,14 @@ Serif
 Set up Passwords on this computer first.
 पहले इस कंप्यूटर पर Passwords सेट अप करें।
 
+Share files from “{}” with {}?
+“{}” की फ़ाइलें {} के साथ साझा करें?
+
 Share files with {}
 {} के साथ फ़ाइलें साझा करें
+
+Share the files in this folder and its subfolders with {}
+इस फ़ोल्डर और इसके सबफ़ोल्डरों की फ़ाइलें {} के साथ साझा करें
 
 Share your location until you stop or leave this page?
 जब तक आप रोकें या यह पेज छोड़ें, तब तक अपनी लोकेशन शेयर करें?
@@ -34228,6 +34243,10 @@ The security key has no passkey for this site.
 The security key rejected that PIN. Try again.
 सुरक्षा कुंजी ने यह PIN स्वीकार नहीं किया। फिर कोशिश करें।
 
+The selection contains {n} files. Browser skips hidden files and links.
+one: चयन में {n} फ़ाइल है। Browser छिपी फ़ाइलों और सिम्बॉलिक लिंक को छोड़ देता है।
+other: चयन में {n} फ़ाइलें हैं। Browser छिपी फ़ाइलों और सिम्बॉलिक लिंक को छोड़ देता है।
+
 These files are no longer downloading.
 इन फ़ाइलों का डाउनलोड अब नहीं चल रहा है।
 
@@ -34239,6 +34258,9 @@ This connection is not encrypted.
 
 This copy of Browser doesn’t include {}.
 Browser की इस प्रति में {} शामिल नहीं है।
+
+This folder has no visible files to share.
+इस फ़ोल्डर में छिपी फ़ाइलों को छोड़कर साझा करने के लिए कोई फ़ाइल नहीं है।
 
 This library needs a newer version of Browser.
 इस लाइब्रेरी के लिए Browser का नया संस्करण चाहिए।

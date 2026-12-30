@@ -348,7 +348,27 @@ impl Browser {
             | Change::ViewDismissPasskeyPrompt => {
                 return self.passkey_event(i, change, cx);
             }
-            Change::FilePicker { request, origin, multiple, accepts } => return self.choose_files(i, request, origin, multiple, accepts, cx),
+            Change::FilePicker { request, origin, multiple, accepts, directory } => {
+                use crate::upload::Picker;
+                let picker = if directory {
+                    Picker::Folder
+                } else if multiple {
+                    Picker::Multiple
+                } else {
+                    Picker::Single
+                };
+                return self.choose_files(i, request, origin, picker, accepts, cx);
+            }
+            Change::FilePickerClosed { request } => return self.picker_closed(id, request, cx),
+            Change::FileUploadFailed { document, issue } if active && self.tabs[i].state.document_serial == document => {
+                self.status = match issue.as_str() {
+                    "space" => tr("Browser needs more disk space to prepare these files."),
+                    "name" => tr("This folder is too large or has unsupported file names."),
+                    _ => tr("Browser couldn’t open the selected files."),
+                }
+                .into();
+                cx.invalidate();
+            }
             Change::ViewOfferLogin { origin, username, password } if active => {
                 return self.offer_login(origin, username, password, cx);
             }

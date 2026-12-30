@@ -83,6 +83,7 @@ void Page::OnBeforeClose(CefRefPtr<CefBrowser>)
     closing = true;
     shutdownPolicy();
     owner.passkeys->forget(*this);
+    endUploads();
     endLifecycle();
     endTheme();
     closeAccounts();
@@ -136,6 +137,7 @@ void Page::start(const Json& cmd)
     info->SetBool("spelling", owner.options.spelling && info->GetBool("input_context"));
     browser = CefBrowserHost::CreateBrowserSync(window, this, "about:blank", settings, info, nullptr);
     if (!browser) {
+        owner.passkeys->forget(*this);
         send("view_web_content_crashed");
         owner.closed(view);
         return;

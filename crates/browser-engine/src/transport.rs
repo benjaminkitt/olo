@@ -11,9 +11,13 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-/// Releasing displayed frames must still work after a burst of input.
+/// Frame releases and answers to the engine must survive a burst of input.
 const CAPACITY: usize = 256;
 const RESERVED: usize = 32;
+
+fn required_reply(action: &Action) -> bool {
+    matches!(action, Action::VideoGrant { .. } | Action::Files { drop_at: None, .. } | Action::Passwords { .. } | Action::PasskeyChoice { .. } | Action::Pin { .. })
+}
 
 #[derive(Default)]
 struct Pending {
@@ -66,7 +70,8 @@ impl Outbox {
         }
         let limit = match command.action {
             Action::Theme(_) => CAPACITY + RESERVED + 1,
-            Action::Release { .. } | Action::VideoGrant { .. } => CAPACITY + RESERVED,
+            Action::Release { .. } => CAPACITY + RESERVED,
+            ref action if required_reply(action) => CAPACITY + RESERVED,
             _ => CAPACITY,
         };
         if state.queue.len() >= limit {
@@ -247,10 +252,11 @@ impl Engine {
         if invalid {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let grant = matches!(command.action, Action::VideoGrant { .. });
+        let required = required_reply(&command.action);
         let result = self.outbox.put(command);
-        if grant && result.is_err() {
-            // A dropped revocation would strand the decoder and its grant.
+        if required && result.is_err() {
+            // After even the reserve fills, a dropped answer can strand a
+            // decoder grant, an upload or a sign-in until the worker exits.
             self.outbox.finish();
         }
         result
@@ -412,7 +418,17 @@ fn worker(launch: &mut Launch, attach: &mut dyn FnMut(u32) -> io::Result<u32>, o
     // Chromium puts a Unix socket under TMPDIR. Even a short runtime
     // directory plus our random private name can exceed sun_path. Keep
     // all temporary files in the leased directory, using a short spelling.
-    let scratch = (launch.backend == Backend::Chromium && private.is_none()).then(|| tempfile::Builder::new().prefix("olo-chromium-").tempdir()).transpose()?;
+    // Chromium rejects even read-only file handles under /run and the
+    // user's cache. TMPDIR can point at either. Give ordinary workers
+    // a private disk directory outside those trees. Private windows
+    // continue to keep all their files in the leased runtime directory.
+    let scratch = (launch.backend == Backend::Chromium && private.is_none())
+        .then(|| {
+            let mut scratch = tempfile::Builder::new();
+            scratch.prefix("olo-chromium-");
+            scratch.tempdir_in("/var/tmp").or_else(|_| scratch.tempdir_in("/tmp"))
+        })
+        .transpose()?;
     if launch.backend == Backend::Chromium {
         if launch.gpu.is_some() && !launch.modifiers.is_empty() {
             for name in ["WAYLAND_DISPLAY", "__EGL_VENDOR_LIBRARY_FILENAMES", "__EGL_VENDOR_LIBRARY_DIRS"] {
@@ -507,6 +523,33 @@ fn exchange(parent: &OwnedFd, outbox: &Arc<Outbox>, deliver: &mut dyn FnMut(Even
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_input_burst_cannot_leave_the_site_waiting_for_a_picker_or_passwords() {
+        let (local, peer) = wire::pair().unwrap();
+        let engine = Engine { outbox: Arc::default() };
+        let send = |action| engine.send(Command { id: None, view: 1, request: 72, action });
+        for _ in 0..CAPACITY {
+            send(Action::Back).unwrap();
+        }
+        assert_eq!(send(Action::Back).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        send(Action::Files { drop_at: None, handles: vec![], names: vec![] }).unwrap();
+        send(Action::Passwords { payload: Zeroizing::default() }).unwrap();
+        engine.outbox.finish();
+        let worker = thread::spawn(move || exchange(&local, &engine.outbox, &mut |_| true));
+        let mut data = vec![0; wire::LIMIT];
+        for _ in 0..CAPACITY {
+            wire::receive(&peer, &mut data).unwrap();
+        }
+        for answer in ["files", "passwords"] {
+            let (packet, _) = wire::receive(&peer, &mut data).unwrap();
+            let reply: serde_json::Value = serde_json::from_slice(packet).unwrap();
+            assert_eq!(reply["type"], answer);
+            assert_eq!(reply["request"], 72);
+        }
+        drop(peer);
+        worker.join().unwrap().unwrap_err();
+    }
 
     #[test]
     fn closing_browser_interrupts_an_engine_that_has_not_announced_itself() {

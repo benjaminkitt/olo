@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Browser confirms folder uploads
+
+*19:45*
+
+Chromium shows the folder name, receiving site and number of files. Upload Folder sends read-only copies. Return and Escape cancel.
+
+![Browser confirms folder uploads](2026-12-29/194527-browser-confirms-folder-uploads.png)
+
 ### Read a page at night in Browser
 
 *16:37*

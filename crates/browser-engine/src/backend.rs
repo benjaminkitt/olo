@@ -42,7 +42,7 @@ impl Backend {
     pub const fn protocol(self) -> &'static str {
         match self {
             Self::Ladybird => "62929acd172c36d2e2c9fbe342594b1049064ade27141586c94c78015e0852dd",
-            Self::Chromium => "olo-chromium-v2",
+            Self::Chromium => "olo-chromium-v3",
         }
     }
 

@@ -33195,6 +33195,9 @@ Les espaces de travail et les pages suivent vos doigts.
 Fingers to the right bring in the next workspace and go forward.
 Les doigts vers la droite amènent l’espace de travail suivant et vont en avant.
 
+A selected file changed. Choose the files again.
+Un fichier sélectionné a changé. Sélectionnez à nouveau les fichiers.
+
 About Browser
 À propos de Browser
 
@@ -33378,6 +33381,9 @@ Browser utilise la caméra. Cliquez pour l’arrêter.
 Browser is using the microphone. Click to stop it.
 Browser utilise le microphone. Cliquez pour l’arrêter.
 
+Browser needs more disk space to prepare these files.
+Browser a besoin de plus d’espace disque pour préparer ces fichiers.
+
 Browser opens only HTML files from this computer.
 Browser n’ouvre que les fichiers HTML de cet ordinateur.
 
@@ -33434,6 +33440,9 @@ Choisissez « Rechercher » pour envoyer ces mots au moteur de recherche.
 
 Choose a browser engine
 Choisissez le moteur du navigateur
+
+Choose a folder with up to {} files.
+Choisissez un dossier contenant au maximum {} fichiers.
 
 Choose a passkey in Passwords to sign in.
 Choisissez une clé d’accès dans Passwords pour vous connecter.
@@ -34080,8 +34089,14 @@ Avec empattements
 Set up Passwords on this computer first.
 Configurez d’abord Passwords sur cet ordinateur.
 
+Share files from “{}” with {}?
+Partager les fichiers de « {} » avec {} ?
+
 Share files with {}
 Partager des fichiers avec {}
+
+Share the files in this folder and its subfolders with {}
+Partager les fichiers de ce dossier et de ses sous-dossiers avec {}
 
 Share your location until you stop or leave this page?
 Partager votre position jusqu’à ce que vous arrêtiez le partage ou quittiez la page ?
@@ -34228,6 +34243,10 @@ La clé de sécurité ne contient pas de clé d’accès pour ce site.
 The security key rejected that PIN. Try again.
 La clé de sécurité a refusé ce code PIN. Réessayez.
 
+The selection contains {n} files. Browser skips hidden files and links.
+one: La sélection contient {n} fichier. Browser ignore les fichiers masqués et les liens symboliques.
+other: La sélection contient {n} fichiers. Browser ignore les fichiers masqués et les liens symboliques.
+
 These files are no longer downloading.
 Le téléchargement de ces fichiers est terminé.
 
@@ -34239,6 +34258,9 @@ Cette connexion n’est pas chiffrée.
 
 This copy of Browser doesn’t include {}.
 Cette copie de Browser n’inclut pas {}.
+
+This folder has no visible files to share.
+Ce dossier ne contient aucun fichier visible à partager.
 
 This library needs a newer version of Browser.
 Cette bibliothèque nécessite une version plus récente de Browser.

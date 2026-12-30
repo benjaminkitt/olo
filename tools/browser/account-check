@@ -21,28 +21,41 @@ until = helpers["until"]
 fixture = runpy.run_path(HERE / "fixture-site")
 SAMPLE_OTP = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 
-# Chromium's Web Authentication Proxy handles explicit requests. Check
-# what the page learns before it offers a passkey in a username field.
-CONDITIONAL = b"""<!doctype html><title>Checking conditional mediation</title>
-<input autocomplete="username webauthn" aria-label="Account"
-       style="position:absolute;left:268px;top:152px;width:400px;height:36px">
-<input aria-label="Search" type=search onfocus="document.title='Field changed'"
-       style="position:absolute;left:268px;top:216px;width:400px;height:36px">
-<script>
-async function check() {
-    if (await PublicKeyCredential.isConditionalMediationAvailable() !== false) {
-        document.title = 'Conditional sign-in advertised';
-        return;
-    }
-    const publicKey = {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: 'localhost'};
-    try {
-        await navigator.credentials.get({mediation: 'conditional', publicKey});
-        document.title = 'Unexpected conditional sign-in';
-    } catch (e) {
-        document.title = 'Conditional ' + e.name;
-    }
+# Abort a competing request while the original suggestion is pending,
+# then repeat while Sign In awaits approval. Neither should disappear.
+PREEMPT = b"""<script>
+const previous = new AbortController();
+const late = location.pathname === "/late-abort";
+const step = late ? "late-" : "conditional-";
+function suggest(controller, tag) {
+    const publicKey = {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: "localhost"};
+    navigator.credentials.get({mediation:"conditional", publicKey, signal:controller.signal}).then(
+        () => fetch("/step/" + tag + "returned"),
+        error => fetch("/step/" + tag + error.name));
 }
-check();
+function abortExtra() {
+    const extra = new AbortController();
+    suggest(extra, "extra-" + step);
+    extra.abort();
+}
+id("conditional").onclick = async () => {
+    if (await PublicKeyCredential.isConditionalMediationAvailable() !== true)
+        return report("Conditional sign-in unavailable");
+    suggest(previous, step);
+    if (!late) abortExtra();
+    report("Focus account field");
+};
+id("sign").onmousedown = event => event.preventDefault();
+id("sign").onclick = () => {
+    if (document.activeElement !== document.querySelector("input"))
+        return report("Account field lost focus");
+    request("sign", () => {
+        if (late) {
+            previous.abort();
+            abortExtra();
+        }
+    });
+};
 </script>"""
 
 
@@ -86,10 +99,9 @@ class Accounts(fixture["Site"]):
                   field.addEventListener(event, () => fetch("/step/" + field.name + "-" + event), {once:true});
               </script>"""
             return self.send((HERE / f"fixtures/{page}.html").read_bytes() + events)
-        if self.path == "/passkeys":
-            return self.send((HERE / "fixtures/passkeys.html").read_bytes())
-        if self.path == "/conditional":
-            return self.send(CONDITIONAL)
+        if self.path in ("/passkeys", "/preempt", "/late-abort"):
+            page = (HERE / "fixtures/passkeys.html").read_bytes()
+            return self.send(page if self.path == "/passkeys" else page + PREEMPT)
         if self.path in ("/challenge?sign", "/challenge?register"):
             challenge = secrets.token_bytes(32)
             self.server.challenge = (challenge, self.path.endswith("register"))
@@ -306,14 +318,6 @@ def popups(desk):
     return [r for w in desk.windows() for r in w.get("popups", [])]
 
 
-def refused_conditional(desk, origin):
-    desk.navigate(origin + "/conditional")
-    title(desk, "Conditional NotAllowedError")
-    until(lambda: desk.control("Reload"))
-    assert not popups(desk), "A refused request offered a passkey"
-    print("Chromium reported conditional sign-in unavailable and refused the request.", flush=True)
-
-
 def suggestion(desk, path, count=1):
     """A tip with no keyboard grab. Measure only our private display."""
     rect = until(lambda: next((r for r in popups(desk)
@@ -435,10 +439,13 @@ def exercise(desk, url, dest, server, engine):
     title(desk, "Keys", 20)
     until(lambda: desk.control("Reload"))
     desk.still(dest / "passkey-site.png")
-    def approval(trigger, submit, prompt):
+    def approval(trigger, submit, prompt, cancelled=None):
         desk.point(trigger, 281)
         title(desk, "Waiting for approval")
         desk.wait_prompt(dest / f"{prompt}.png", 441)
+        if cancelled:
+            # The discarded promises must settle before Sign In completes.
+            until(lambda: {cancelled + "AbortError", "extra-" + cancelled + "AbortError"} <= server.events)
         desk.point(submit, 441)
         ask = until(lambda: passwords_window(desk))
         # The real Passwords approval hides its surface from automation.
@@ -465,22 +472,31 @@ def exercise(desk, url, dest, server, engine):
     desk.point(696, 441)
     title(desk, "InvalidStateError")
     print("Wrong RP, cancellation and an excluded passkey were rejected", flush=True)
-    if engine == "chromium":
-        refused_conditional(desk, url)
-        desk.point(320, 271)
-        suggestion(desk, None, 2)
-        desk.key(1)
-        until(lambda: not popups(desk))
-        title(desk, "Conditional NotAllowedError")
-    else:
+
+    def offer(path=None):
         desk.point(117, 391)
         title(desk, "Focus account field")
-        assert desk.ask(tree=True)
+        assert not popups(desk), "A passkey appeared before the field had focus"
+        if engine != "chromium":
+            assert desk.ask(tree=True)
         desk.point(187, 335)
-        until(lambda: not desk.ask(tree=True))
-        take(desk, suggestion(desk, dest / "conditional.png"))
-        title(desk, "Signature verified")
-        print("A single focus offered the matching passkey and the new signature verified", flush=True)
+        # Two passwords alone can arrive before the passkey.
+        return suggestion(desk, path, 3)
+
+    take(desk, offer(dest / "conditional.png"))
+    title(desk, "Signature verified")
+    print("A single focus offered the matching passkey and the new signature verified", flush=True)
+    if engine == "chromium":
+        for route, prefix, shot in (("/preempt", "conditional-", "explicit-after-conditional"),
+                                    ("/late-abort", "late-", "explicit-after-abort")):
+            desk.navigate(url + route)
+            title(desk, "Keys")
+            until(lambda: desk.control("Reload"))
+            offer()
+            assert not any(event.startswith(prefix) for event in server.events)
+            approval(236, 713, shot, prefix)
+            title(desk, "Signature verified", 25)
+        print("Sign In supplied a verified signature even when the site aborted the older request", flush=True)
     desk.navigate(url + "/field-change")
     title(desk, "Change field")
     until(lambda: desk.control("Reload"))

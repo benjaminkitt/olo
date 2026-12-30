@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Check text, images and video through live changes of Browser's page colours."""
+"""Check text, images and video through live changes of Browser's page colors."""
 
 import argparse
 import os

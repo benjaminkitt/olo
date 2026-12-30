@@ -25,7 +25,7 @@ public:
     static void registerShield(CefRawPtr<CefPreferenceRegistrar>);
     void shieldState(Json& data);
     void shutdownPolicy();
-    std::string uploadOrigin();
+    std::string dropOrigin();
     bool policy(const std::string& type, const Json& command);
     void allow_file(const std::string& url);
     bool checking_close() const { return closeRequest != 0; }

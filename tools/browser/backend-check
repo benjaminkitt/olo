@@ -58,7 +58,7 @@ def check_worker(desk, pid, engine, *, package=None):
         if row["parent"] == pid and (proc / "exe").resolve() == package / worker:
             with (proc / "maps").open("rb") as mappings:
                 if any(line.endswith(b" " + os.fsencode(package / adapter) + b"\n") for line in mappings):
-                    return
+                    return child
     raise RuntimeError(f"Browser did not load {adapter} in {worker}")
 
 
@@ -129,7 +129,7 @@ def exercise(desk, site, engine):
     def page(path, title, colour):
         desk.wait_title(title, 45)
         desktop["until"](lambda: desk.control("Reload") and (desk.control("Address") or {}).get("value") == origin + path)
-        # Sample outside the field so a restored selection or caret can't hide the page colour.
+        # Sample outside the field so a restored selection or caret can't hide the page color.
         desk.wait_picture(desk.directory / "page.png",
                           lambda frame: frame.getpixel((frame.width // 8, frame.height // 2))[:3] == colour)
 

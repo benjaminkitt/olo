@@ -88,6 +88,7 @@ bool configure(CefRefPtr<CefCommandLine> line, const OloLaunch& launch)
     if (!enabled()) {
         line->AppendSwitchWithValue("ozone-platform", "headless");
         line->AppendSwitch("disable-gpu");
+        line->AppendSwitch("disable-accelerated-video-decode");
         return false;
     }
 

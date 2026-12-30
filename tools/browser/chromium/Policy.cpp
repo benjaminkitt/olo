@@ -151,6 +151,11 @@ bool Policy::currentSite(const std::string& origin)
     return !origin.empty() && origin == activeOrigin && frame && siteOrigin(frame->GetURL()) == origin;
 }
 
+std::string Policy::dropOrigin()
+{
+    return currentSite(activeOrigin) ? activeOrigin : std::string {};
+}
+
 void Policy::setShield(bool enabled)
 {
     if (!observingShield || shieldHost.empty() || enabled == shieldEnabled)
@@ -271,7 +276,7 @@ void Policy::allow_file(const std::string& url)
 
 bool Policy::OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request, bool, bool redirect)
 {
-    static_cast<Page*>(this)->cancelPicker();
+    static_cast<Page*>(this)->pickerNavigation(frame);
     auto url = request->GetURL();
     auto transition = request->GetTransitionType();
     bool direct = (transition & TT_DIRECT_LOAD_FLAG) && !redirect;
@@ -484,11 +489,13 @@ void Policy::OnResetDialogState(CefRefPtr<CefBrowser>)
 
 void Policy::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&)
 {
-    static_cast<Page*>(this)->clearUploads();
+    auto& page = *static_cast<Page*>(this);
+    page.owner.passkeys->cancel(page);
+    page.clearUploads();
     closeRequest = 0;
     allowedFile.clear();
     OnResetDialogState(nullptr);
-    static_cast<Page*>(this)->send("view_web_content_crashed");
+    page.send("view_web_content_crashed");
 }
 
 void Policy::OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefContextMenuParams> params, CefRefPtr<CefMenuModel> model)
@@ -507,11 +514,6 @@ bool Policy::OnSelectClientCertificate(CefRefPtr<CefBrowser>, bool, const CefStr
 {
     callback->Select(nullptr);
     return true;
-}
-
-std::string Policy::uploadOrigin()
-{
-    return currentSite(activeOrigin) ? activeOrigin : std::string {};
 }
 
 bool Policy::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString&, uint32_t, CefRefPtr<CefMediaAccessCallback> callback)

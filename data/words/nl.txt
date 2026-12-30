@@ -33195,6 +33195,9 @@ Werkbladen en pagina’s volgen uw vingers.
 Fingers to the right bring in the next workspace and go forward.
 Vingers naar rechts halen het volgende werkblad erbij en gaan vooruit.
 
+A selected file changed. Choose the files again.
+Een geselecteerd bestand is gewijzigd. Kies de bestanden opnieuw.
+
 About Browser
 Over Browser
 
@@ -33378,6 +33381,9 @@ Browser gebruikt de camera. Klik om deze uit te schakelen.
 Browser is using the microphone. Click to stop it.
 Browser gebruikt de microfoon. Klik om deze uit te schakelen.
 
+Browser needs more disk space to prepare these files.
+Browser heeft te weinig schijfruimte om de bestanden klaar te zetten.
+
 Browser opens only HTML files from this computer.
 Browser opent alleen HTML-bestanden van deze computer.
 
@@ -33434,6 +33440,9 @@ Kies Zoeken om deze woorden naar de zoekmachine te sturen.
 
 Choose a browser engine
 Kies een browserengine
+
+Choose a folder with up to {} files.
+Kies een map met maximaal {} bestanden.
 
 Choose a passkey in Passwords to sign in.
 Kies een passkey in Passwords om in te loggen.
@@ -34080,8 +34089,14 @@ Met schreef
 Set up Passwords on this computer first.
 Stel eerst Passwords in op deze computer.
 
+Share files from “{}” with {}?
+Bestanden uit ‘{}’ delen met {}?
+
 Share files with {}
 Bestanden delen met {}
+
+Share the files in this folder and its subfolders with {}
+Bestanden in deze map en de submappen delen met {}
 
 Share your location until you stop or leave this page?
 Je locatie delen tot je stopt of deze pagina verlaat?
@@ -34228,6 +34243,10 @@ De beveiligingssleutel heeft geen passkey voor deze site.
 The security key rejected that PIN. Try again.
 De beveiligingssleutel heeft die pincode geweigerd. Probeer het opnieuw.
 
+The selection contains {n} files. Browser skips hidden files and links.
+one: De selectie bevat {n} bestand. Browser slaat verborgen bestanden en symbolische koppelingen over.
+other: De selectie bevat {n} bestanden. Browser slaat verborgen bestanden en symbolische koppelingen over.
+
 These files are no longer downloading.
 Deze bestanden worden niet meer gedownload.
 
@@ -34239,6 +34258,9 @@ Deze verbinding is niet versleuteld.
 
 This copy of Browser doesn’t include {}.
 {} ontbreekt in dit exemplaar van Browser.
+
+This folder has no visible files to share.
+Deze map bevat geen zichtbare bestanden om te delen.
 
 This library needs a newer version of Browser.
 Deze bibliotheek vereist een nieuwere versie van Browser.

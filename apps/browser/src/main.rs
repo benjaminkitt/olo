@@ -297,10 +297,12 @@ enum Msg {
     DocumentReply(Identity, Box<semantics::Part>),
     Snapshot(u64, Option<Arc<semantics::Snapshot>>),
     Print(u64, Box<printing::Update>),
-    FilePanel(Identity, u64, Box<olo_kit::file_panel::FilePanel>),
-    ChosenFiles(Identity, u64, Vec<std::path::PathBuf>),
-    PreparingFiles(Identity, u64, u8),
-    Upload(Identity, u64, std::io::Result<Action>),
+    FilePanel(u64, Box<olo_kit::file_panel::FilePanel>),
+    ChosenFiles(u64, Vec<std::path::PathBuf>),
+    ScannedFiles(u64, std::io::Result<upload::Selection>),
+    PreparingFiles(u64, u8),
+    Upload(u64, std::io::Result<Action>),
+    ConfirmFolder(u64, bool),
     StopCapture(Option<u64>),
     Passwords(u64, passwords::Reply),
     Passkey(u64, Option<Box<olo_keychain::Response>>),
@@ -817,10 +819,12 @@ impl View for Browser {
             Msg::DocumentReply(id, part) => self.document_reply(id, *part, cx),
             Msg::Snapshot(request, snapshot) => self.tree_ready(request, snapshot, cx),
             Msg::Print(id, update) => self.print_update(id, *update, cx),
-            Msg::FilePanel(tab, request, panel) => self.show_files(tab, request, *panel, cx),
-            Msg::ChosenFiles(tab, request, paths) => self.files(tab, request, paths, cx),
-            Msg::PreparingFiles(tab, request, percent) => self.upload_progress(tab, request, percent, cx),
-            Msg::Upload(tab, request, result) => self.upload_ready(tab, request, result, cx),
+            Msg::FilePanel(id, panel) => self.show_files(id, *panel, cx),
+            Msg::ChosenFiles(id, paths) => self.files(id, paths, cx),
+            Msg::ScannedFiles(id, files) => self.scanned_files(id, files, cx),
+            Msg::PreparingFiles(id, percent) => self.upload_progress(id, percent, cx),
+            Msg::Upload(id, result) => self.upload_ready(id, result, cx),
+            Msg::ConfirmFolder(id, share) => self.confirm_folder(id, share, cx),
             Msg::Accessibility(session, event) => self.reader_event(session, event, cx),
             Msg::Preferences => self.preferences_changed(cx),
             Msg::Theme(first) => {
@@ -836,7 +840,12 @@ impl View for Browser {
                 cx.invalidate();
             }
             Msg::VideoBudget => cx.invalidate(),
-            Msg::StopCapture(target) => self.stop_capture(target, cx),
+            Msg::StopCapture(target) => {
+                if target.is_none() {
+                    self.cancel_upload(cx);
+                }
+                self.stop_capture(target, cx);
+            }
             Msg::Display(id, generation, ticket, choice) => self.display_choice(id, generation, ticket, Some(choice), cx),
             Msg::Passwords(id, reply) => self.password_reply(id, reply, cx),
             Msg::LoginChecked(id, decision) => self.login_checked(id, decision, cx),
@@ -1030,7 +1039,6 @@ impl View for Browser {
         self.reader_after_draw(cx);
         if active {
             self.profile.activate(self.id);
-            self.return_to_field(cx);
         } else {
             self.cancel_input(cx);
             if self.tab().login.in_field_menu() {
@@ -1039,6 +1047,10 @@ impl View for Browser {
             self.blur_passwords(cx);
         }
         self.action(Action::Focus { focused: active && self.page.focus.is_focused(cx) }, cx);
+        if active {
+            self.return_to_field(cx);
+            self.show_folder_confirmation(cx);
+        }
         self.sync_protection(cx);
     }
 

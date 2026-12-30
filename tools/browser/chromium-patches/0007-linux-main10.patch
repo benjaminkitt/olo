@@ -1,0 +1,20 @@
+diff --git a/media/mojo/clients/mojo_gpu_video_accelerator_factories.cc b/media/mojo/clients/mojo_gpu_video_accelerator_factories.cc
+--- a/media/mojo/clients/mojo_gpu_video_accelerator_factories.cc
++++ b/media/mojo/clients/mojo_gpu_video_accelerator_factories.cc
+@@ -306,6 +306,16 @@
+       if (capabilities.image_ar30) {
+         return OutputFormat::XR30;
+       } else if (capabilities.image_ab30) {
++#if BUILDFLAG(IS_LINUX)
++        // GLES can advertise AB30 even when the compositor cannot
++        // sample the resulting shared buffer. In that case an I010
++        // frame turns black in both video and canvas. Keep its planes
++        // for VideoResourceUpdater to upload directly. Hardware frames
++        // and platforms that support P010 take their usual paths.
++        if (pixel_format == PIXEL_FORMAT_YUV420P10) {
++          return OutputFormat::UNDEFINED;
++        }
++#endif
+         return OutputFormat::XB30;
+       }
+     }

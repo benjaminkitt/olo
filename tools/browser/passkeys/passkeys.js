@@ -5,7 +5,9 @@ const utf8 = new TextEncoder();
 const encode = bytes => bytes.toBase64({ alphabet: "base64url", omitPadding: true });
 const digest = async bytes => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 let attached = false;
-let transition = Promise.resolve();
+// If the previous extension renderer exited, Chromium may still have
+// outstanding callbacks for this extension. Detach only our own proxy.
+let transition = api.detach();
 let sequence = 0;
 let pending;
 
@@ -42,13 +44,16 @@ async function begin(create, { requestId, requestDetailsJson }) {
     try {
         requireValue(requestDetailsJson.length <= 65536);
         const options = JSON.parse(requestDetailsJson);
+        const { oloFrame: frame, oloConditional: conditional } = options;
+        requireValue(typeof frame === "string" && /^[0-9A-F]{1,8}-[0-9A-F]{32}$/.test(frame));
+        requireValue(typeof conditional === "boolean" && !(conditional && create));
         const { origin, sameOriginWithAncestors } = options.extensions.remoteDesktopClientOverride;
         const site = new URL(origin);
         requireValue(sameOriginWithAncestors === true && site.origin === origin);
         const rp = create ? options.rp.id : options.rpId;
         requireValue(typeof rp === "string" && rp.length <= 253 && (site.hostname === rp || site.hostname.endsWith("." + rp)));
         const ext = options.extensions;
-        if (ext.appid || ext.appidExclude || ext.payment || ext.enforceCredentialProtectionPolicy || ext.largeBlob?.support === "required")
+        if (ext.appid !== undefined || ext.appIdExclude !== undefined || ext.payment || ext.enforceCredentialProtectionPolicy || ext.largeBlob?.support === "required")
             return deny(job, "NotSupportedError");
         const list = (create ? options.excludeCredentials : options.allowCredentials) ?? [];
         requireValue(Array.isArray(list) && list.length <= 128);
@@ -59,7 +64,7 @@ async function begin(create, { requestId, requestDetailsJson }) {
             requireValue(total <= 12288);
             return item.id;
         });
-        const request = { url: origin, top: origin, rp_id: rp, ids, external: false };
+        const request = { url: origin, top: origin, rp_id: rp, ids, external: false, conditional };
         const type = create ? "webauthn.create" : "webauthn.get";
         const challenge = options.challenge;
         decode(challenge, 32768);
@@ -82,7 +87,7 @@ async function begin(create, { requestId, requestDetailsJson }) {
         job.credProps = ext.credProps;
         job.verify = (create ? options.authenticatorSelection?.userVerification : options.userVerification) === "required";
         if (pending === job)
-            post({ kind: "request", id: job.id, sameOriginWithAncestors, request });
+            post({ kind: "request", id: job.id, frame, sameOriginWithAncestors, request });
     } catch {
         if (pending === job)
             deny(job);
@@ -143,14 +148,17 @@ api.onRequestCanceled.addListener(requestId => {
 api.onIsUvpaaRequest.addListener(({ requestId }) => api.completeIsUvpaaRequest({ requestId, isUvpaa: attached }));
 
 // A settings change can arrive while Chromium is still attaching the proxy.
-globalThis.oloEnabled = enabled => {
+globalThis.oloEnabled = (enabled, revision) => {
     transition = transition.then(async () => {
         if (enabled && !attached) {
             attached = !await api.attach();
         } else if (!enabled && attached) {
-            await api.detach();
+            // Detach aborts the browser request without a cancellation
+            // event. Discard work still computing client data as well.
+            pending = undefined;
             attached = false;
+            await api.detach();
         }
-    }).catch(() => { attached = false; });
+    }).catch(() => { attached = false; }).then(() => post({ kind: "attached", attached, revision }));
 };
 post({ kind: "ready" });

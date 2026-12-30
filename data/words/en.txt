@@ -10952,6 +10952,7 @@ Dragging with four fingers is on, so four-finger swipes do nothing.
 Natural swiping
 Workspaces and pages follow your fingers.
 Fingers to the right bring in the next workspace and go forward.
+A selected file changed. Choose the files again.
 About Browser
 About Olo Desktop…
 Add Bookmark
@@ -11013,6 +11014,7 @@ Browser enforces post-quantum TLS key exchange
 Browser is using the camera and microphone. Click to stop both.
 Browser is using the camera. Click to stop it.
 Browser is using the microphone. Click to stop it.
+Browser needs more disk space to prepare these files.
 Browser opens only HTML files from this computer.
 Browser policy disables post-quantum TLS key exchange
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
@@ -11032,6 +11034,7 @@ Certificate error
 Choose Files
 Choose Search to send these words to the search provider.
 Choose a browser engine
+Choose a folder with up to {} files.
 Choose a passkey in Passwords to sign in.
 Choose a saved passkey to use on this page.
 Choose a username to fill.
@@ -11247,7 +11250,9 @@ Sending the document…
 Sent job {} to {}.
 Serif
 Set up Passwords on this computer first.
+Share files from “{}” with {}?
 Share files with {}
+Share the files in this folder and its subfolders with {}
 Share your location until you stop or leave this page?
 Shared bitmap
 Sharing a screen
@@ -11296,10 +11301,12 @@ The process showing this page stopped.
 The security key has blocked PIN entry.
 The security key has no passkey for this site.
 The security key rejected that PIN. Try again.
+The selection contains {n} files. Browser skips hidden files and links.
 These files are no longer downloading.
 This computer allows {} per page, so that is the limit.
 This connection is not encrypted.
 This copy of Browser doesn’t include {}.
+This folder has no visible files to share.
 This library needs a newer version of Browser.
 This page ran out of memory.
 This phone cannot complete the request.
