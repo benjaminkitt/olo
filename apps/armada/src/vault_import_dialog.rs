@@ -698,10 +698,10 @@ impl View for VaultImportDialog {
                 // newest first, "Stripe staging 3000" over "Backblaze internal 2999".)
                 items.sort_by_cached_key(|i| (i.title.to_lowercase(), i.vault_name.to_lowercase()));
                 self.haystacks = items.iter().map(haystack).collect();
-                let mut vaults: Vec<String> = items.iter().map(|i| i.vault_name.clone()).collect();
-                vaults.sort_by_key(|v| v.to_lowercase());
+                let mut vaults: Vec<&str> = items.iter().map(|i| i.vault_name.as_str()).collect();
+                vaults.sort_by_cached_key(|&name| (name.to_lowercase(), name));
                 vaults.dedup();
-                self.vaults = vaults;
+                self.vaults = vaults.into_iter().map(str::to_owned).collect();
                 self.vault_idx = 0;
                 self.items = items;
                 self.renarrow(cx);
@@ -1172,6 +1172,33 @@ mod tests {
         ended(&window);
         assert!(asked.try_recv().is_err());
         window.close();
+    }
+
+    #[test]
+    fn the_import_menu_lists_each_vault_once_and_keeps_distinct_spellings() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("import-names");
+        let items = [("Alpha", "Work"), ("Beta", "work"), ("Gamma", "Work")].map(|(title, vault)| item(title, vault, None, None));
+        let window = open_dialog(nowhere(&dir, VaultReach::Keys, Keeps::Whole), items.into());
+        let all = olo_kit::words::tr("All Vaults");
+        let field = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "ComboBox" && n.value.as_deref() == Some(all)).expect("vault menu");
+        let at = olo_kit::point(px(field.x + field.width / 2.), px(field.y + field.height / 2.));
+        ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+        for down in [true, false] {
+            ask(&window, move |_, cx| cx.headless_button(at, olo_kit::MouseButton::Left, down)).recv_timeout(WAIT).unwrap();
+        }
+        let choices = ask(&window, |_, cx| {
+            olo_kit::menu::open_menus(cx)
+                .into_iter()
+                .flat_map(|m| m.items)
+                .filter_map(|i| match i {
+                    olo_kit::MenuItem::Action(a) => Some(a.label.to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
+        window.close();
+        assert_eq!(choices, [all, "Work", "work"]);
     }
 
     #[test]
