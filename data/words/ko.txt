@@ -6349,6 +6349,75 @@ Empty the Collector
 Emptying the Trash
 휴지통 비우는 중
 
+Preparing…
+준비 중…
+
+Saved {} to {}
+{}을(를) {}에 저장했습니다
+
+Saving {} to {}
+{}을(를) {}에 저장하는 중
+
+Copied {} to {}
+{}을(를) {}에 복사했습니다
+
+Copying {} to {}
+{}을(를) {}에 복사하는 중
+
+Copied {}
+{}을(를) 복사했습니다
+
+Copying {}
+{}을(를) 복사하는 중
+
+Moved {} to {}
+{}을(를) {}(으)로 옮겼습니다
+
+Moving {} to {}
+{}을(를) {}(으)로 옮기는 중
+
+Moved {}
+{}을(를) 옮겼습니다
+
+Moving {}
+{}을(를) 옮기는 중
+
+Duplicated {}
+{}을(를) 복제했습니다
+
+Duplicating {}
+{}을(를) 복제하는 중
+
+Moved {} to the Trash
+{}을(를) 휴지통으로 옮겼습니다
+
+Restored {}
+{}을(를) 복원했습니다
+
+Restoring {}
+{}을(를) 복원하는 중
+
+Emptied the Trash
+휴지통을 비웠습니다
+
+Deleted {}
+{}을(를) 삭제했습니다
+
+Put {} back
+{}을(를) 원래 위치로 돌려놓았습니다
+
+Compressed {} ({})
+{}을(를) 압축했습니다 ({})
+
+Compressing {} ({})
+{}을(를) 압축하는 중 ({})
+
+Extracted {}
+{}의 압축을 풀었습니다
+
+Extracting {}
+{}의 압축을 푸는 중
+
 Enable Screen Saver
 화면 보호기 사용
 

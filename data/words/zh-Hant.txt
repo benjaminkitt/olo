@@ -6349,6 +6349,75 @@ Empty the Collector
 Emptying the Trash
 正在清空垃圾桶
 
+Preparing…
+正在準備…
+
+Saved {} to {}
+已將 {} 儲存到 {}
+
+Saving {} to {}
+正在將 {} 儲存到 {}
+
+Copied {} to {}
+已將 {} 複製到 {}
+
+Copying {} to {}
+正在將 {} 複製到 {}
+
+Copied {}
+已複製 {}
+
+Copying {}
+正在複製 {}
+
+Moved {} to {}
+已將 {} 移到 {}
+
+Moving {} to {}
+正在將 {} 移到 {}
+
+Moved {}
+已移動 {}
+
+Moving {}
+正在移動 {}
+
+Duplicated {}
+已製作 {} 的副本
+
+Duplicating {}
+正在製作 {} 的副本
+
+Moved {} to the Trash
+已將 {} 移到垃圾桶
+
+Restored {}
+已回復 {}
+
+Restoring {}
+正在回復 {}
+
+Emptied the Trash
+已清空垃圾桶
+
+Deleted {}
+已刪除 {}
+
+Put {} back
+已將 {} 放回原處
+
+Compressed {} ({})
+已壓縮 {}（{}）
+
+Compressing {} ({})
+正在壓縮 {}（{}）
+
+Extracted {}
+已解壓縮 {}
+
+Extracting {}
+正在解壓縮 {}
+
 Enable Screen Saver
 啟用螢幕保護程式
 

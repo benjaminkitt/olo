@@ -2114,6 +2114,29 @@ Empty Trash
 Empty file.
 Empty the Collector
 Emptying the Trash
+Preparing…
+Saved {} to {}
+Saving {} to {}
+Copied {} to {}
+Copying {} to {}
+Copied {}
+Copying {}
+Moved {} to {}
+Moving {} to {}
+Moved {}
+Moving {}
+Duplicated {}
+Duplicating {}
+Moved {} to the Trash
+Restored {}
+Restoring {}
+Emptied the Trash
+Deleted {}
+Put {} back
+Compressed {} ({})
+Compressing {} ({})
+Extracted {}
+Extracting {}
 Enable Screen Saver
 Enable opportunistic DNS-over-TLS in systemd-resolved (optional).
 Enable systemd lingering for {}

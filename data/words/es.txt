@@ -6393,6 +6393,75 @@ Vaciar el colector
 Emptying the Trash
 Vaciando la papelera
 
+Preparing…
+Preparando…
+
+Saved {} to {}
+Se guardó {} en {}
+
+Saving {} to {}
+Guardando {} en {}
+
+Copied {} to {}
+Copia de {} en {} finalizada
+
+Copying {} to {}
+Copiando {} en {}
+
+Copied {}
+Copia de {} finalizada
+
+Copying {}
+Copiando {}
+
+Moved {} to {}
+Traslado de {} a {} finalizado
+
+Moving {} to {}
+Moviendo {} a {}
+
+Moved {}
+Traslado de {} finalizado
+
+Moving {}
+Moviendo {}
+
+Duplicated {}
+Duplicación de {} finalizada
+
+Duplicating {}
+Duplicando {}
+
+Moved {} to the Trash
+Traslado de {} a la papelera finalizado
+
+Restored {}
+Restauración de {} finalizada
+
+Restoring {}
+Restaurando {}
+
+Emptied the Trash
+Se vació la papelera
+
+Deleted {}
+Eliminación de {} finalizada
+
+Put {} back
+Restitución de {} a su ubicación original finalizada
+
+Compressed {} ({})
+Compresión de {} ({}) finalizada
+
+Compressing {} ({})
+Comprimiendo {} ({})
+
+Extracted {}
+Extracción de {} finalizada
+
+Extracting {}
+Extrayendo {}
+
 Enable Screen Saver
 Activar el salvapantallas
 

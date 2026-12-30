@@ -6393,6 +6393,75 @@ Verzamelvak legen
 Emptying the Trash
 Prullenbak legen
 
+Preparing…
+Voorbereiden…
+
+Saved {} to {}
+{} opgeslagen in {}
+
+Saving {} to {}
+{} opslaan in {}
+
+Copied {} to {}
+{} naar {} gekopieerd
+
+Copying {} to {}
+{} naar {} kopiëren
+
+Copied {}
+{} gekopieerd
+
+Copying {}
+{} kopiëren
+
+Moved {} to {}
+{} naar {} verplaatst
+
+Moving {} to {}
+{} naar {} verplaatsen
+
+Moved {}
+{} verplaatst
+
+Moving {}
+{} verplaatsen
+
+Duplicated {}
+{} gedupliceerd
+
+Duplicating {}
+{} dupliceren
+
+Moved {} to the Trash
+{} naar de prullenbak verplaatst
+
+Restored {}
+{} hersteld
+
+Restoring {}
+{} herstellen
+
+Emptied the Trash
+Prullenbak geleegd
+
+Deleted {}
+{} verwijderd
+
+Put {} back
+{} teruggezet
+
+Compressed {} ({})
+{} gecomprimeerd ({})
+
+Compressing {} ({})
+{} comprimeren ({})
+
+Extracted {}
+{} uitgepakt
+
+Extracting {}
+{} uitpakken
+
 Enable Screen Saver
 Schermbeveiliging inschakelen
 

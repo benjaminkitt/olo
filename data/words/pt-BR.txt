@@ -6393,6 +6393,75 @@ Esvaziar o coletor
 Emptying the Trash
 Esvaziando a lixeira
 
+Preparing…
+Preparando…
+
+Saved {} to {}
+{} foi salvo em {}
+
+Saving {} to {}
+Salvando {} em {}
+
+Copied {} to {}
+Cópia de {} em {} concluída
+
+Copying {} to {}
+Copiando {} para {}
+
+Copied {}
+Cópia de {} concluída
+
+Copying {}
+Copiando {}
+
+Moved {} to {}
+Transferência de {} para {} concluída
+
+Moving {} to {}
+Movendo {} para {}
+
+Moved {}
+Transferência de {} concluída
+
+Moving {}
+Movendo {}
+
+Duplicated {}
+Duplicação de {} concluída
+
+Duplicating {}
+Duplicando {}
+
+Moved {} to the Trash
+Transferência de {} para a Lixeira concluída
+
+Restored {}
+Restauração de {} concluída
+
+Restoring {}
+Restaurando {}
+
+Emptied the Trash
+Lixeira esvaziada
+
+Deleted {}
+Exclusão de {} concluída
+
+Put {} back
+{} de volta ao local original
+
+Compressed {} ({})
+Compactação de {} ({}) concluída
+
+Compressing {} ({})
+Compactando {} ({})
+
+Extracted {}
+Extração de {} concluída
+
+Extracting {}
+Extraindo {}
+
 Enable Screen Saver
 Ativar protetor de tela
 

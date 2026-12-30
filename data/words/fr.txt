@@ -6393,6 +6393,75 @@ Vider le collecteur
 Emptying the Trash
 Vidage de la corbeille
 
+Preparing…
+Préparation…
+
+Saved {} to {}
+Enregistrement de {} dans {} terminé
+
+Saving {} to {}
+Enregistrement de {} dans {}
+
+Copied {} to {}
+Copie de {} dans {} terminée
+
+Copying {} to {}
+Copie de {} dans {}
+
+Copied {}
+Copie de {} terminée
+
+Copying {}
+Copie de {}
+
+Moved {} to {}
+Déplacement de {} vers {} terminé
+
+Moving {} to {}
+Déplacement de {} vers {}
+
+Moved {}
+Déplacement de {} terminé
+
+Moving {}
+Déplacement de {}
+
+Duplicated {}
+Duplication de {} terminée
+
+Duplicating {}
+Duplication de {}
+
+Moved {} to the Trash
+Déplacement de {} vers la corbeille terminé
+
+Restored {}
+Restauration de {} terminée
+
+Restoring {}
+Restauration de {}
+
+Emptied the Trash
+Corbeille vidée
+
+Deleted {}
+Suppression de {} terminée
+
+Put {} back
+Remise en place de {} terminée
+
+Compressed {} ({})
+Compression de {} ({}) terminée
+
+Compressing {} ({})
+Compression de {} ({})
+
+Extracted {}
+Extraction de {} terminée
+
+Extracting {}
+Extraction de {}
+
 Enable Screen Saver
 Activer l’économiseur d’écran
 

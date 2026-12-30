@@ -6393,6 +6393,75 @@ Sammler leeren
 Emptying the Trash
 Papierkorb wird geleert
 
+Preparing…
+Wird vorbereitet…
+
+Saved {} to {}
+{} in {} gesichert
+
+Saving {} to {}
+{} in {} sichern
+
+Copied {} to {}
+{} nach {} kopiert
+
+Copying {} to {}
+{} nach {} kopieren
+
+Copied {}
+{} kopiert
+
+Copying {}
+{} kopieren
+
+Moved {} to {}
+{} nach {} verschoben
+
+Moving {} to {}
+{} nach {} verschieben
+
+Moved {}
+{} verschoben
+
+Moving {}
+{} verschieben
+
+Duplicated {}
+{} dupliziert
+
+Duplicating {}
+{} duplizieren
+
+Moved {} to the Trash
+{} in den Papierkorb gelegt
+
+Restored {}
+{} wiederhergestellt
+
+Restoring {}
+{} wiederherstellen
+
+Emptied the Trash
+Papierkorb geleert
+
+Deleted {}
+{} gelöscht
+
+Put {} back
+{} zurückgelegt
+
+Compressed {} ({})
+{} komprimiert ({})
+
+Compressing {} ({})
+{} komprimieren ({})
+
+Extracted {}
+{} entpackt
+
+Extracting {}
+{} entpacken
+
 Enable Screen Saver
 Bildschirmschoner einschalten
 

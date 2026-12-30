@@ -6393,6 +6393,75 @@ Svuota il raccoglitore
 Emptying the Trash
 Svuotamento del cestino
 
+Preparing…
+Preparazione…
+
+Saved {} to {}
+Salvataggio di {} in {} completato
+
+Saving {} to {}
+Salvataggio di {} in {}
+
+Copied {} to {}
+Copia di {} in {} completata
+
+Copying {} to {}
+Copia di {} in {}
+
+Copied {}
+Copia di {} completata
+
+Copying {}
+Copia di {}
+
+Moved {} to {}
+Spostamento di {} in {} completato
+
+Moving {} to {}
+Spostamento di {} in {}
+
+Moved {}
+Spostamento di {} completato
+
+Moving {}
+Spostamento di {}
+
+Duplicated {}
+Duplicazione di {} completata
+
+Duplicating {}
+Duplicazione di {}
+
+Moved {} to the Trash
+Spostamento di {} nel Cestino completato
+
+Restored {}
+Ripristino di {} completato
+
+Restoring {}
+Ripristino di {}
+
+Emptied the Trash
+Cestino svuotato
+
+Deleted {}
+Eliminazione di {} completata
+
+Put {} back
+{} di nuovo nella posizione originale
+
+Compressed {} ({})
+Compressione di {} ({}) completata
+
+Compressing {} ({})
+Compressione di {} ({})
+
+Extracted {}
+Estrazione di {} completata
+
+Extracting {}
+Estrazione di {}
+
 Enable Screen Saver
 Attiva salvaschermo
 

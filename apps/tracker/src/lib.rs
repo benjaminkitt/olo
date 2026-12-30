@@ -45,7 +45,7 @@ use std::{
 use olo_kit::{
     RaiseGroup, WindowHandle, WindowOptions,
     instance::{self, Launch},
-    notify::{Note, NoteEvent, NoteId, Notifier},
+    notify::{NoteEvent, NoteId, Notifier},
     widgets::{AlertChain, AppAlert, open_app_alert},
     workspaces,
 };
@@ -1374,9 +1374,6 @@ impl Hub {
         self.next_job += 1;
         let preview_name = save.preview_name().to_owned();
         let initial_len = save.raw_len() as u64;
-        let to = format!(" to “{}”", fs::display_name(&dir));
-        let title = format!("Saving “{preview_name}”{to}");
-        let finished = format!("Finished saving “{preview_name}”{to}");
         let progress = Arc::new(ops::Progress::default());
         progress.total_bytes.store(initial_len, Ordering::Relaxed);
         progress.total_items.store(1, Ordering::Relaxed);
@@ -1389,8 +1386,8 @@ impl Hub {
         let job = Arc::new(ops::Job {
             id,
             kind: ops::Kind::Copy,
-            title,
-            finished,
+            folder: Some(ops::Destination::new(&dir)),
+            saving: Some(preview_name.clone()),
             dest: Some(dir),
             sources: vec![PathBuf::from(&preview_name)],
             progress: progress.clone(),
@@ -1530,9 +1527,7 @@ impl Hub {
         // A long job may have been left to run in the background: say it's
         // done.
         if stayed.is_none() && outcome.error.is_none() && !outcome.cancelled && job.started.elapsed() >= notify_after() {
-            let note = Note::new(&job.finished);
-            let note = if job.dest.is_some() { note.action("default", "Show") } else { note };
-            let n = self.notes.show(None, note);
+            let n = self.notes.show(None, job.notification());
             if let Some(d) = job.dest.clone() {
                 self.note_dirs.insert(n, d);
             }
@@ -1562,8 +1557,7 @@ impl Hub {
                 error(e);
                 return;
             }
-            let what = job.title.chars().next().map(|c| c.to_lowercase().chain(job.title.chars().skip(1)).collect::<String>());
-            error(olo_kit::tr!("An error occurred while {}: {}", what.unwrap_or_default(), e));
+            error(format!("{}\n\n{}", job.title(), olo_kit::tr!("Error: {}", e)));
         }
     }
 

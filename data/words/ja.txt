@@ -6349,6 +6349,75 @@ Empty the Collector
 Emptying the Trash
 ゴミ箱を空にしています
 
+Preparing…
+準備中…
+
+Saved {} to {}
+{}を{}に保存しました
+
+Saving {} to {}
+{}を{}に保存中
+
+Copied {} to {}
+{}を{}にコピーしました
+
+Copying {} to {}
+{}を{}にコピー中
+
+Copied {}
+{}をコピーしました
+
+Copying {}
+{}をコピー中
+
+Moved {} to {}
+{}を{}に移動しました
+
+Moving {} to {}
+{}を{}に移動中
+
+Moved {}
+{}を移動しました
+
+Moving {}
+{}を移動中
+
+Duplicated {}
+{}を複製しました
+
+Duplicating {}
+{}を複製中
+
+Moved {} to the Trash
+{}をゴミ箱に移動しました
+
+Restored {}
+{}を復元しました
+
+Restoring {}
+{}を復元中
+
+Emptied the Trash
+ゴミ箱を空にしました
+
+Deleted {}
+{}を削除しました
+
+Put {} back
+{}を元に戻しました
+
+Compressed {} ({})
+{}を圧縮しました（{}）
+
+Compressing {} ({})
+{}を圧縮中（{}）
+
+Extracted {}
+{}を展開しました
+
+Extracting {}
+{}を展開中
+
 Enable Screen Saver
 スクリーンセーバーを有効にする
 
