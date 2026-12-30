@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Armada keeps job output visible during a disconnect
+
+*05:58*
+
+Unlock Terminal stays disabled while Armada reconnects. The last terminal screen remains available to read.
+
+![Armada keeps job output visible during a disconnect](2026-12-30/055856-armada-keeps-job-output-visible-during-a-disconn.png)
+
 ### Emoji Picker keeps Search ready after a category click
 
 *05:51*
