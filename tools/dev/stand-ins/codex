@@ -13,9 +13,10 @@ asking() { pad; printf "Would you like to run the following command?\n\n  Reason
 idle() { pad; printf '• Done with this part.\n\n› \n\n  ? for shortcuts\n'; }
 full_screen; asks_for_the_mouse
 working; sleep 3
-asking one; answer
+ask() { question "$1" 3 2 '›' 1; }
+ask one
 # (`two`: a second question, of another command, for what is tried at a question beside its answer.)
-if [ "${2:-}" = two ]; then working; sleep 1; asking two; answer; fi
+if [ "${2:-}" = two ]; then working; sleep 1; ask two; fi
 working; sleep 2
 idle; told; printf 'said:[%s]\n' "$line" >> "$out"
 working; sleep 2

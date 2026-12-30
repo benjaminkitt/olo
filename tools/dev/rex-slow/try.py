@@ -328,7 +328,7 @@ elif what in ("claude", "codex", "agy") and args[:1] == ["agents-one"]:
             r.ts("move", r.name, *at(dx, dy))
         if agent != "agy":
             r.ts("wheel", r.name, "-1")
-        answered = r.wait(lambda: "answer:[]" in read(), 15)
+        answered = r.wait(lambda: "selection:[1]\nanswer:[]" in read(), 15)
         check(f"{agent}: answered Yes (Return) once its time came, the pointer moved" + (" and the wheel turned" if agent != "agy" else "") + " over it meanwhile", answered, read())
         told_of_the_mouse = r.wait(lambda: reports() > was, 3) if agent != "agy" else reports() == 0
         check(f"{agent}: " + ("its program was told of the pointer (so the above is of a pane that hears it)" if agent != "agy" else "which asks for no mouse, was told of none"), told_of_the_mouse, reports())
@@ -355,7 +355,7 @@ elif what in ("claude", "codex", "agy") and args[:1] == ["agents-one"]:
         time.sleep(6)
         check(f"{agent}: and not answered for the person, well past its time", answers() == 1 and not counting(), read())
         r.ts("key", r.name, "28")
-        theirs = r.wait(lambda: answers() == 2, 5)
+        theirs = r.wait(lambda: answers() == 2 and "selection:[" in read().partition("question:[two]")[2], 5)
         check(f"{agent}: answered by the person's own Return", theirs, read())
         # At its prompt, quiet: told to keep going, the pointer moving over the pane all the while (the pointer
         # is not typing here either: each move began the quiet again, so an agent under a moving pointer was
