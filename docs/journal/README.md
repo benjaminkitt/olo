@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Eight cores in the same space
+
+*10:49*
+
+Deskbar gives every core a pixel before adding gaps. Its sample card shows a full minute of readings.
+
+![Eight cores in the same space](2026-12-30/104949-eight-cores-in-the-same-space.png)
+
+### Three missing CPU bars
+
+*10:49*
+
+At 1×, a 12-pixel well dropped three of the eight readings. The sample card waited for a process list that the demo never requests.
+
+![Three missing CPU bars](2026-12-30/104949-three-missing-cpu-bars.png)
+
 ### Terminal's Coding Agents page
 
 *10:40*

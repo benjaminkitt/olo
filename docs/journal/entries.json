@@ -1919,4 +1919,6 @@
 ,{"time": "2026-12-30T10:40:04", "title": "Space for Tracker and Quick Look", "caption": "The sample folder leaves a gap before the poster. Its free space comes from the sample disk.", "image": "2026-12-30/104004-space-for-tracker-and-quick-look.png"}
 ,{"time": "2026-12-30T10:40:05", "title": "The old Terminal capture", "caption": "The Terminal scene used to save General as a picture of the coding agent options.", "image": "2026-12-30/104005-the-old-terminal-capture.png"}
 ,{"time": "2026-12-30T10:40:06", "title": "Terminal's Coding Agents page", "caption": "The screenshot driver opens Coding Agents and checks that the tab group option is visible before saving the picture.", "image": "2026-12-30/104006-terminal-s-coding-agents-page.png"}
+,{"time": "2026-12-30T10:49:49", "title": "Three missing CPU bars", "caption": "At 1×, a 12-pixel well dropped three of the eight readings. The sample card waited for a process list that the demo never requests.", "image": "2026-12-30/104949-three-missing-cpu-bars.png"}
+,{"time": "2026-12-30T10:49:49", "title": "Eight cores in the same space", "caption": "Deskbar gives every core a pixel before adding gaps. Its sample card shows a full minute of readings.", "image": "2026-12-30/104949-eight-cores-in-the-same-space.png"}
 ]
