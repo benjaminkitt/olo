@@ -11937,13 +11937,17 @@ fn main() {
         }
         return;
     }
-    assets::register_bundled();
 
     // Detect standalone operation (no Olo compositor socket or explicit --standalone).
     let args: Vec<String> = std::env::args().skip(1).collect();
     let standalone_flag = args.iter().any(|a| a == "--standalone");
     let no_olo_socket = std::env::var_os("OLO_SOCKET").is_none_or(|v| v.is_empty());
     let is_standalone = standalone_flag || no_olo_socket;
+    // A launch with options opens its requested tab or dialog at startup.
+    if !is_standalone && args.is_empty() && olo_kit::instance::forward(APP_ID, &args) {
+        return;
+    }
+    assets::register_bundled();
     let standalone_mode = if is_standalone {
         let env_theme = std::env::var("OLO_THEME").ok().filter(|s| !s.is_empty());
         let cfg = load_config();
@@ -11970,7 +11974,7 @@ fn main() {
     olo_kit::on_upgrade_failed(activity_marks::upgrade_failed);
     let restored: Option<SavedWindowState> = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok());
 
-    olo_kit::run(APP_ID, move |_app| {
+    olo_kit::run(APP_ID, move |app| {
         // What a download left that a crash cut short, and a run that ended as its Viewer
         // did, removed off the looper.
         let config::AppFiles { downloads, looks, .. } = config::AppFiles::the_accounts();
@@ -11983,7 +11987,15 @@ fn main() {
             theme::set_standalone_mode(mode);
         }
         let opts = WindowOptions { min_size: Some((MIN_WIDTH, MIN_HEIGHT)), keep_size: Some(SharedString::from("main")), ..WindowOptions::new("Olo Agent Armada", 1060.0, 680.0) };
-        open_window(opts, move |cx| ArmadaApp::new(restored, cx));
+        let window = open_window(opts, move |cx| ArmadaApp::new(restored, cx));
+        if !is_standalone {
+            olo_kit::instance::listen(APP_ID, olo_kit::proxy());
+            olo_kit::message_handler(app, move |message, _| {
+                if message.is::<olo_kit::instance::Launch>() {
+                    olo_kit::raise_app(&window);
+                }
+            });
+        }
     });
     private_login::finish();
     activity_marks::finish(activity_marks::MOST);
