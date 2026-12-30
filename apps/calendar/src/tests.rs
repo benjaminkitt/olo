@@ -334,6 +334,35 @@ fn sync_follows_the_wall_clock_after_sleep_and_a_backward_change() {
 }
 
 #[test]
+fn a_month_event_keeps_its_right_margin_after_a_week_break() {
+    if !own_home() {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let view = window_at(407.0, 753.0, Some(json!({"cursor":"2026-11-18","mode":"month"}).to_string()));
+    on(&view, |v, cx| {
+        v.sources.push(ada());
+        v.settings.week_start = Some(6);
+        let mut cal = v.book.cals[0].kept.clone();
+        cal.items.values_mut().next().unwrap().ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:weekend\nDTSTART;VALUE=DATE:20261121\nDTEND;VALUE=DATE:20261123\nSUMMARY:Weekend on Texel\nEND:VEVENT\nEND:VCALENDAR\n".into();
+        v.book = Arc::new(Book::new(vec![Arc::new(Cal::read(cal))], &[]));
+        v.changed(cx);
+    });
+    lint::until_drawn(&view, "the weekend event", |v, _| v.shown.len() == 1);
+    let (bars, lines) = lint::drawn(&view, |cx| {
+        let bars = cx.agent_nodes().into_iter().filter(|n| n.role == "ListItem" && n.name.as_ref().is_some_and(|s| s.starts_with("Weekend on Texel,"))).map(|n| n.bounds).collect::<Vec<_>>();
+        (bars, olo_kit::review::drawn_text(cx))
+    });
+    view.close();
+    assert_eq!(bars.len(), 2, "one segment on Saturday and one on Sunday");
+    for bar in bars {
+        let title = lines.iter().find(|t| t.label.starts_with('W') && (t.middle - f32::from(bar.center().y)).abs() < 1.0).expect("visible event title");
+        let gap = f32::from(bar.right()) - title.rect.right();
+        assert!(gap >= 3.5, "only {gap} points after {}", title.label);
+    }
+}
+
+#[test]
 fn a_long_calendar_name_leaves_the_agenda_event_visible() {
     if !own_home() {
         return;
