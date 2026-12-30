@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### When SSH keeps the old temporary folder
+
+*06:29*
+
+Rex confirms it saved the change and tells you when to reload the host’s SSH server.
+
+![When SSH keeps the old temporary folder](2026-12-30/062947-when-ssh-keeps-the-old-temporary-folder.png)
+
 ### Passwords explains local storage in French
 
 *06:09*
