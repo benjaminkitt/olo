@@ -12628,6 +12628,9 @@ Looking at both hosts
 Looking at its disk…
 Проверка диска…
 
+This host uses the Agent Screens tools from Olo Desktop.
+Этот хост использует инструменты Olo Desktop для экранов агентов.
+
 Looking at the Host’s Screens
 Просмотр экранов хоста
 

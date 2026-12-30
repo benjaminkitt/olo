@@ -64107,10 +64107,29 @@ in it is a fixture, a demo or a painted stand-in):
   (`running` or `stopped`), `width` and `height`. The daemon joins its
   screen list to the returned agents by project ID and owner handle.
   Older daemons ignore the new request field and omit the array.
-  **The daemon checks that the installed `olo-screen` honors
-  `OLO_SCREENS_STATE`** (`screens::ScreenManager::tool_caps`, a single
-  cached probe shared with `types_from_input`, keyed by file length and
-  mtime). If the installed desktop bundle predates `5fcf3ed2f`
+  **Where the screen tools come from.** A separate host bundle
+  (`~/.local/share/olo/desktop` or the configured `OLO_HOST_DESKTOP`)
+  takes priority, even if it needs repair. When the default bundle
+  is absent, Armada and the Rex helper can use the desktop in
+  `~/.local`. They need a nonempty version file and executable copies of
+  `olo-screen`, `olo-session`, `olo-app-server` and
+  `olo-chrome` in `bin`. The screen tool must support per-agent state.
+  `olo-screen-runtime` checks the shared paths. The daemon caches
+  its capability check by device, inode, length and modification
+  and change times. A new version or a new installation can change
+  the choice while an Agent Screens window stays open.
+
+  The desktop updates its own tools even when its release differs
+  from the daemon's. The helper reports `desktop_managed` and the
+  daemon reports `host_pieces.screens_desktop_managed`. Check Again
+  refreshes the list. The helper checks only the four programs in
+  a shared bin directory and reports zero bytes for a removable
+  bundle there. Host install and remove always use their own
+  destination. Without an installation, Armada checks the helper's
+  supported processors before offering setup. This leaves an
+  explicit local archive usable with `screen install --from`.
+
+  If a separate host bundle predates `5fcf3ed2f`
   (2026-12-08) and lacks `OLO_SCREENS_STATE`, the daemon fails closed
   for per-agent screens: `bin_dir()` returns `None` so stale
   `desktop/bin` stays off agents' `PATH`, `list_for` returns empty so
@@ -64119,7 +64138,8 @@ in it is a fixture, a demo or a painted stand-in):
   plain-words error naming the installed build. `olo-rex-link screen
   --protocol` advertises `"screens-state"` only when `bin/olo-screen`
   carries `OLO_SCREENS_STATE`, and reports the helper's own release
-  (`release`, `release_version`). `ScreensTab` shows an update prompt
+  (`release`, `release_version`). For separate host bundles,
+  `ScreensTab` shows an update prompt
   card (naming the installed Olo version, target release, and the
   isolation reason in one sentence) when Agent Screens lack
   `"screens-state"`, `can_control`, `stop_expected`, or lag the daemon's
@@ -64141,7 +64161,7 @@ in it is a fixture, a demo or a painted stand-in):
   host pieces follow release `X` (exact `--tag X` via
   `olo_release::by_tag_or_version`, never falling back to `latest`):
   daemon + `oa`, `olo-rex-link` helper, Token Manager (`olo-pool-host`),
-  Agent Screens (`~/.local/share/olo/desktop`), Olo-marked skills
+  the separate Agent Screens bundle when installed, Olo-marked skills
   (`~/.claude/skills` and `~/.agents/skills`, leaving user-authored
   skills untouched), and host wiring.
   - **Safe Token Manager handover (`apps/pool/src/remote.rs`,

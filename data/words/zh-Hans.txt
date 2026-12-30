@@ -12301,6 +12301,9 @@ Looking at both hosts
 Looking at its disk…
 正在检查磁盘…
 
+This host uses the Agent Screens tools from Olo Desktop.
+此主机使用 Olo Desktop 提供的智能体屏幕工具。
+
 Looking at the Host’s Screens
 正在查看主机的屏幕
 

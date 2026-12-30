@@ -12301,6 +12301,9 @@ Looking at both hosts
 Looking at its disk…
 ディスクを確認中…
 
+This host uses the Agent Screens tools from Olo Desktop.
+このホストでは Olo Desktop のエージェント画面用ツールを使います。
+
 Looking at the Host’s Screens
 ホストの画面を確認中
 

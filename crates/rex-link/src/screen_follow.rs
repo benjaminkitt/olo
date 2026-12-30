@@ -26,7 +26,7 @@ use serde::Deserialize;
 use crate::screen_history::MAX_ACTION_RECORD_BYTES;
 use crate::screens::{
     BudgetedTailProbe, CancelFd, NOT_INSTALLED_REASON, OwnedFd, PinResult, RuntimeScreen, default_now, exists_at, host_readiness, is_controller_pid_alive_with_ticks, open_regular_at,
-    open_verified_subdir, pidfd_exited, pin_live_pid, prefix, probe_last_used_from_file_budgeted, read_bounded_regular_at, read_control_meta, read_installed_meta, read_owner_for_running,
+    open_verified_subdir, pidfd_exited, pin_live_pid, probe_last_used_from_file_budgeted, read_bounded_regular_at, read_control_meta, read_installed_meta, read_owner_for_running,
     read_owner_for_stopped, read_runtime_screen, screen_pid_running, screens_runtime_dir_candidates_checked, screens_state_dir, set_nonblocking, timeout_ms_ceil, try_cleanup_stale_control,
     valid_name, write_all_cancellable,
 };
@@ -59,6 +59,7 @@ enum TargetKind {
     StateScreen(String),
     PrefixRoot,
     PrefixBin,
+    DesktopBin,
     PrefixShare,
     DefaultDir,
     SystemLdCache,
@@ -79,7 +80,7 @@ impl ReconcileChanged {
             };
             match kind {
                 TargetKind::RuntimeDir | TargetKind::StateRoot | TargetKind::StateScreen(_) => self.screens = true,
-                TargetKind::PrefixRoot | TargetKind::PrefixBin | TargetKind::PrefixShare | TargetKind::SystemLdCache => self.prefix = true,
+                TargetKind::PrefixRoot | TargetKind::PrefixBin | TargetKind::PrefixShare | TargetKind::DesktopBin | TargetKind::SystemLdCache => self.prefix = true,
                 TargetKind::DefaultDir => self.default_dir = true,
             }
         }
@@ -184,6 +185,13 @@ impl FollowWatches {
             add(prefix_dir.to_path_buf(), TargetKind::PrefixRoot);
             add(prefix_dir.join("bin"), TargetKind::PrefixBin);
             add(prefix_dir.join("share/olo"), TargetKind::PrefixShare);
+            // Keep watching both locations. A separate bundle takes priority
+            // on installation and hands back to the desktop on removal.
+            if let Some(local) = crate::screens::desktop_candidate(prefix_dir) {
+                add(local.clone(), TargetKind::PrefixRoot);
+                add(local.join("bin"), TargetKind::DesktopBin);
+                add(local.join("share/olo"), TargetKind::PrefixShare);
+            }
             add(default_dir.to_path_buf(), TargetKind::DefaultDir);
             if watch_ld_cache && Path::new("/etc").is_dir() {
                 add(PathBuf::from("/etc"), TargetKind::SystemLdCache);
@@ -886,7 +894,7 @@ fn read_status_with_meta(prefix_dir: &Path, installed: Option<String>, committed
     // Round 1 agy-review F6: short-circuit when Olo isn't installed so we never
     // run the full ELF + `/usr/lib64` scan only to discard it.
     let not_set_up_reason = if installed.is_none() { Some(NOT_INSTALLED_REASON.to_owned()) } else { host_readiness(prefix_dir, installed.as_deref()).not_set_up_reason };
-    HostScreenStatus { installed, committed, default_on_host: default_now() == "host", not_set_up_reason }
+    HostScreenStatus { installed, committed, desktop_managed: crate::screens::desktop_prefix(prefix_dir), default_on_host: default_now() == "host", not_set_up_reason }
 }
 
 /// Reconcile the `/etc` (`ld.so.cache`) readiness watch with `installed.is_some()`
@@ -904,7 +912,8 @@ fn sync_readiness_watch_and_status(
     watching_ld_cache: &mut bool,
     force_reconcile: bool,
 ) -> io::Result<(HostScreenStatus, ReconcileChanged)> {
-    let (mut installed, mut committed) = read_installed_meta(prefix_dir);
+    let mut active = crate::screens::runtime_prefix(prefix_dir);
+    let (mut installed, mut committed) = read_installed_meta(&active);
     let mut want_ld = installed.is_some();
     let mut changed = ReconcileChanged::default();
     if force_reconcile || want_ld != *watching_ld_cache {
@@ -915,7 +924,8 @@ fn sync_readiness_watch_and_status(
             // Re-read metadata AFTER watches are in place (or stepped down onto
             // `prefix/share/olo`) so `version` or `release.json` written during
             // reconcile is never missed.
-            (installed, committed) = read_installed_meta(prefix_dir);
+            active = crate::screens::runtime_prefix(prefix_dir);
+            (installed, committed) = read_installed_meta(&active);
             want_ld = installed.is_some();
             if want_ld != *watching_ld_cache {
                 *watching_ld_cache = want_ld;
@@ -924,7 +934,7 @@ fn sync_readiness_watch_and_status(
             }
         }
     }
-    Ok((read_status_with_meta(prefix_dir, installed, committed), changed))
+    Ok((read_status_with_meta(&active, installed, committed), changed))
 }
 
 /// Deterministic `last_used` debouncer (at most 2/s per screen) factored out
@@ -1266,7 +1276,7 @@ fn follow_loop() -> i32 {
         }
     };
 
-    let prefix_dir = prefix();
+    let prefix_dir = crate::screens::managed_prefix();
     let default_dir = crate::screens::default_file().parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/"));
     let state_root = screens_state_dir();
     let runtime_dirs = match screens_runtime_dir_candidates_checked() {
@@ -1431,7 +1441,7 @@ fn follow_loop() -> i32 {
                                 if want_child.is_empty() || name == want_child {
                                     need_reconcile = true;
                                     match kind {
-                                        TargetKind::PrefixRoot | TargetKind::PrefixBin | TargetKind::PrefixShare | TargetKind::SystemLdCache => {
+                                        TargetKind::PrefixRoot | TargetKind::PrefixBin | TargetKind::PrefixShare | TargetKind::DesktopBin | TargetKind::SystemLdCache => {
                                             need_readiness = true;
                                         }
                                         TargetKind::DefaultDir => {
@@ -1479,8 +1489,16 @@ fn follow_loop() -> i32 {
                                     need_readiness = true;
                                 }
                             }
+                            WatchRole::Target(TargetKind::DesktopBin) => {
+                                if olo_screen_runtime::PROGRAMS.contains(&name) {
+                                    need_readiness = true;
+                                }
+                            }
                             WatchRole::Target(TargetKind::PrefixShare) => {
                                 if matches!(name, "version" | "release.json") {
+                                    need_readiness = true;
+                                } else if name == "desktop" {
+                                    need_reconcile = true;
                                     need_readiness = true;
                                 }
                             }

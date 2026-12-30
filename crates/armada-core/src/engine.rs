@@ -12667,7 +12667,13 @@ impl ArmadaEngine {
 
     fn missing_screen_tool_paths(&self) -> Vec<PathBuf> {
         let program = self.screens.prefix().join("bin/olo-screen");
-        program.ancestors().take_while(|path| *path != self.home_dir.as_path() && !path.as_os_str().is_empty()).map(std::path::Path::to_owned).collect()
+        let mut paths: Vec<_> = program.ancestors().take_while(|path| *path != self.home_dir.as_path() && !path.as_os_str().is_empty()).map(std::path::Path::to_owned).collect();
+        // The shared version file is in the bundle's parent, already watched.
+        // Any of the four desktop programs can be the last file installed.
+        if self.screens.prefix() == crate::screens::default_desktop_prefix(&self.home_dir) {
+            paths.push(self.home_dir.join(".local/bin"));
+        }
+        paths
     }
 
     fn watch_missing_screen_tool(&self, ticket: u64, epoch: u64, retry_on_failure: bool) {
@@ -18469,6 +18475,24 @@ esac
                 .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
             assert!(seen, "installing the tool through a symlink did not wake the inventory (prefix={link_prefix})");
         }
+    }
+
+    #[test]
+    fn the_last_desktop_program_wakes_an_uninstalled_host() {
+        let (engine, _dir) = test_engine();
+        let kept = crate::screens::tests::desktop_olo(&engine.home_dir);
+        std::fs::write(kept.join("personal.state"), "running").unwrap();
+        let program = engine.home_dir.join(".local/bin/olo-chrome");
+        let pending = engine.home_dir.join("pending-chrome");
+        std::fs::rename(&program, &pending).unwrap();
+        let pushes = engine.subscribe_push();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        std::fs::rename(pending, program).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "personal" && row.running)));
+        assert!(seen, "the parked inventory missed the completed desktop installation");
     }
 
     #[test]

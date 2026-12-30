@@ -4201,7 +4201,7 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
         conn_id: 6,
         rev: 3,
         has_follow_snapshot: true,
-        status: Some(HostScreenStatus { installed: Some("2026.11.27".into()), committed: Some(200), default_on_host: true, not_set_up_reason: None }),
+        status: Some(HostScreenStatus { installed: Some("2026.11.27".into()), committed: Some(200), desktop_managed: false, default_on_host: true, not_set_up_reason: None }),
         screens: vec![],
         ..Default::default()
     };
@@ -4215,7 +4215,7 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
         conn_id: 7,
         rev: 4,
         has_follow_snapshot: true,
-        status: Some(HostScreenStatus { installed: Some("2026.11.27".into()), committed: Some(200), default_on_host: true, not_set_up_reason: None }),
+        status: Some(HostScreenStatus { installed: Some("2026.11.27".into()), committed: Some(200), desktop_managed: false, default_on_host: true, not_set_up_reason: None }),
         screens: vec![RexScreen::from(HostScreen {
             name: "live-qa".into(),
             title: Some("QA".into()),

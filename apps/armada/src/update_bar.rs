@@ -82,6 +82,8 @@ pub struct UpdateCheck<'a> {
     pub pool_carried: bool,
     /// `(installed_version_or_tag, supports_screens_state)` from the Agent Screens tab helper.
     pub screens_helper: Option<(Option<&'a str>, bool)>,
+    /// Olo Desktop updates these tools independently of the host daemon.
+    pub screens_desktop_managed: bool,
     /// Live screens holding a UI-triggered `screen install`, if any.
     pub screens_held_live: &'a [String],
     pub screen_details: &'a [olo_armada_proto::RemoteScreenInfo],
@@ -170,7 +172,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
     let mut screens_behind = false;
     let mut screens_from: Option<String> = None;
     if let Some(hp) = host_pieces {
-        if hp.screens.installed {
+        if hp.screens.installed && !check.screens_desktop_managed {
             screens_from = hp.screens.release.clone();
             let screens_is_newer = olo_armada_proto::release::release_ordering(
                 screens_from.as_deref(), hp.screens.version.as_deref(), daemon_rel, None,
@@ -219,7 +221,8 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
                 }
             }
         }
-    } else if let Some((ver, has_isolation)) = check.screens_helper
+    } else if !check.screens_desktop_managed
+        && let Some((ver, has_isolation)) = check.screens_helper
         && !has_isolation
     {
         screens_behind = true;
@@ -506,6 +509,7 @@ impl ArmadaApp {
             pool_stands,
             pool_carried: olo_pool_ui::remote::carried(),
             screens_helper,
+            screens_desktop_managed: self.desktop_manages_screens(),
             screens_held_live: &live_held,
             screen_details: &screen_details,
             project: self.active_tree.as_deref(),

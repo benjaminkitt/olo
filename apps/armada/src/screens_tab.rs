@@ -119,6 +119,8 @@ pub(super) struct Feed {
     /// What the host says of its Olo for screens; none until it has said.
     status: Option<HostScreenStatus>,
     status_revision: u64,
+    /// A status restored from another connection can describe tools that have since changed.
+    live_status_revision: Option<u64>,
     /// The account's screens, as the host tells of them.
     account: Vec<HostScreen>,
     account_name_revisions: BTreeMap<String, u64>,
@@ -633,6 +635,7 @@ impl Feed {
                 let revision = next_account_revision();
                 self.status = Some(status);
                 self.status_revision = revision;
+                self.live_status_revision = Some(revision);
                 // The helper may send only the head of the list here, then emit the rest
                 // as Screen events. An omitted name has no new state yet.
                 for screen in &screens {
@@ -670,6 +673,7 @@ impl Feed {
             FollowEvent::Status { status } => {
                 self.status = Some(status);
                 self.status_revision = next_account_revision();
+                self.live_status_revision = Some(self.status_revision);
             }
         }
         if changed && !installing {
@@ -1445,6 +1449,10 @@ impl ArmadaApp {
         self.screens_pane.caps.get().unwrap_or_else(|| says.host.clone()).screens_state
     }
 
+    fn screen_remedy(&self) -> Remedy {
+        if self.desktop_manages_screens() { Remedy::UpdateOlo } else { Remedy::SetUpAgentScreens }
+    }
+
     fn screens_caps(&self) -> PaneCapabilities {
         let says = match &self.screens_pane.feed.helper {
             Helper::Ready(says) => says.clone(),
@@ -1459,7 +1467,7 @@ impl ArmadaApp {
             can_move_windows: false,
             can_airplay: false,
             can_control,
-            control_disabled_reason: (!can_control).then(|| Remedy::SetUpAgentScreens.say(&self.active_host_label(), olo_screen_pane::Refusal::TakeControl)),
+            control_disabled_reason: (!can_control).then(|| self.screen_remedy().say(&self.active_host_label(), olo_screen_pane::Refusal::TakeControl)),
             can_export_discontiguous: host.discontiguous_part,
             explicit_control_ack: host.control_ack,
             warning_status: host.warning_status,
@@ -1596,12 +1604,15 @@ impl ArmadaApp {
                 let info = self.screen_info(&screen);
                 let key = (screen.name.clone(), screen.started);
                 if self.screens_pane.shown.as_ref() != Some(&key) {
-                    let source = Arc::new(StreamScreenSource::with_host_cache(info, opener, self.screens_pane.caps.clone()).with_remedy(Remedy::SetUpAgentScreens));
+                    let source = Arc::new(StreamScreenSource::with_host_cache(info, opener, self.screens_pane.caps.clone()).with_remedy(self.screen_remedy()));
                     let shown: Arc<dyn olo_screen_pane::ScreenSource> = source.clone();
                     pane.update(cx, |p, cx| p.set_source(Some(shown), cx));
                     self.screens_pane.shown = Some(key);
                     self.screens_pane.shown_source = Some(source);
                 } else {
+                    if let Some(source) = &self.screens_pane.shown_source {
+                        source.set_remedy(self.screen_remedy());
+                    }
                     pane.update(cx, |p, cx| p.update_info(info, cx));
                 }
                 if let Some((target, control)) = self.screens_pane.open_live.take()
@@ -1664,7 +1675,7 @@ impl ArmadaApp {
         if caps.history_purge && caps.delete_expected {
             return true;
         }
-        let words = Remedy::SetUpAgentScreens.say(&self.active_host_label(), olo_screen_pane::Refusal::Delete);
+        let words = self.screen_remedy().say(&self.active_host_label(), olo_screen_pane::Refusal::Delete);
         self.say(words, true, cx);
         false
     }
@@ -2457,7 +2468,7 @@ impl ArmadaApp {
             ScreensMsg::AnswerUpdateRunning(serial, confirmed) => {
                 let Some(dialog) = self.screens_pane.update_dialog.take_if(|open| open.serial == serial) else { return };
                 let Some(conn) = self.conn.as_ref().filter(|conn| dialog.connection.ptr_eq(&Arc::downgrade(conn))).cloned() else { return };
-                if !confirmed {
+                if !confirmed || self.desktop_manages_screens() {
                     return;
                 }
                 self.screens_pane.requesting_update = true;
@@ -2489,7 +2500,7 @@ impl ArmadaApp {
             ScreensMsg::SetUp | ScreensMsg::Update => {
                 let is_update = matches!(msg, ScreensMsg::Update);
                 let (Some(conn), Some(host_id)) = (self.conn.clone(), self.screens_pane.host.clone()) else { return };
-                if self.screens_pane.install.is_some() || (!is_update && self.missing_screen_installer().is_some()) {
+                if self.screens_pane.install.is_some() || self.desktop_manages_screens() || (!is_update && self.missing_screen_installer().is_some()) {
                     return;
                 }
                 if is_update {
@@ -2846,6 +2857,11 @@ impl ArmadaApp {
                 return page(false, well, cx).into_element();
             }
             let Some(version) = status.installed.clone() else {
+                if self.desktop_manages_screens() {
+                    let retry = Button::new("Check Again").default(self.page_default()).on_click(cx.msg(Msg::Screens(ScreensMsg::TryAgain)));
+                    let well = armada_empty_well_with("agent-screens", "Agent Screens", "This host uses the Agent Screens tools from Olo Desktop.", compact, 420.0, vec![retry.into_element()]);
+                    return page(false, well, cx).into_element();
+                }
                 if let Some(arch) = self.missing_screen_installer() {
                     let why = olo_kit::tr!("This release has no Agent Screens installer for {}.", arch);
                     return page(false, armada_empty_well_with("agent-screens", "Agent Screens", why, compact, 420.0, Vec::new()), cx).into_element();
@@ -2899,10 +2915,11 @@ impl ArmadaApp {
             if let Some(why) = &failed {
                 body.push(failed_line(why));
             }
-            // (Check Again sets Olo up again: nothing is fetched that is there, Chrome is
-            // tried again, and the host says how it stands.)
+            // A desktop or a local archive can supply working tools on a host
+            // where automatic setup cannot run. Ask for a fresh status there.
+            let check = if self.desktop_manages_screens() || self.missing_screen_installer().is_some() { ScreensMsg::TryAgain } else { ScreensMsg::SetUp };
             let actions = button_row()
-                .child(Button::new("Check Again").on_click(cx.msg(Msg::Screens(ScreensMsg::SetUp))))
+                .child(Button::new("Check Again").on_click(cx.msg(Msg::Screens(check))))
                 .child(Button::new("Set Up Host Again…").default(self.page_default()).on_click(cx.msg(Msg::UpdateHost)));
             let heading = if on_this_computer { olo_kit::tr!("This Computer Can’t Draw a Screen Yet").into() } else { olo_kit::tr!("{} Can’t Draw a Screen Yet", host) };
             let alert = beos_alert_card("screens-not-set-up", "warning", WARNING_AMBER, heading, body, actions.into_element());
@@ -3403,12 +3420,21 @@ impl ArmadaApp {
         screens
     }
 
+    /// A current helper sees the tools on disk. The daemon can tell us
+    /// first, or see a desktop that an older helper cannot find.
+    pub(crate) fn desktop_manages_screens(&self) -> bool {
+        let feed = &self.screens_pane.feed;
+        if let Some(status) = &feed.status
+            && (status.desktop_managed || (status.installed.is_some() && feed.live_status_revision == Some(feed.status_revision)))
+        {
+            return status.desktop_managed;
+        }
+        self.status.as_ref().and_then(|s| s.host_pieces.as_ref()).is_some_and(|pieces| pieces.screens_desktop_managed)
+    }
+
     /// A host can run an existing desktop from a local archive even if
     /// the helper can’t fetch one. Older daemons can omit the processor.
     fn missing_screen_installer(&self) -> Option<&str> {
-        if self.screens_pane.feed.status.as_ref()?.installed.is_some() {
-            return None;
-        }
         let arch = self.status.as_ref()?.arch.as_deref()?.trim();
         if arch.is_empty() || arch.eq_ignore_ascii_case("unknown") || !arch.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
             return None;
@@ -3437,7 +3463,7 @@ impl ArmadaApp {
     /// Update prompt shown on the Agent Screens tab when the host's Olo bundle is behind the
     /// daemon or lacks per-agent screen isolation / control capabilities.
     fn screens_update_prompt(&self) -> Option<ScreensUpdatePrompt> {
-        if !self.screens_ready() || self.screens_pane.install.is_some() {
+        if !self.screens_ready() || self.desktop_manages_screens() || self.screens_pane.install.is_some() {
             return None;
         }
         let installed = self.screens_pane.feed.status.as_ref().and_then(|s| s.installed.as_deref());
@@ -3483,6 +3509,9 @@ impl ArmadaApp {
     }
 
     fn screens_update_dialog_text(&self) -> Option<String> {
+        if self.desktop_manages_screens() {
+            return None;
+        }
         let screens = self.screens_for_hold();
         let running = self.running_screen_names_for_hold();
         let count = running.len();
@@ -4110,6 +4139,174 @@ mod tests {
         assert_eq!(install.errors, ["a font with emoji wasn't put here (timed out)"]);
         assert!(install.installed);
         assert_eq!(install.doing, "Olo 0.9.141 is on the host");
+    }
+
+    fn check_again_on_installed_screens(arch: &'static str, desktop_managed: bool) -> String {
+        let (send, commands) = std::sync::mpsc::channel();
+        let (window, _, dir) = screens_window(None, move |command| {
+            if command.starts_with("uname -sm") || command.contains(" screen 'install'") {
+                let _ = send.send(command.to_owned());
+            }
+            (true, "olo-ended:0\n".into())
+        });
+        let sock = dir.join("d.sock");
+        screen_tree_ask(&window, move |app, cx| {
+            let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.connected_host_id = Some("local".into());
+            app.screens_pane.host = app.connected_host_id.clone();
+            app.status = Some(DaemonStatus { arch: Some(arch.into()), ..crate::projects::test_host::status(true) });
+            app.screens_pane.feed.status = Some(HostScreenStatus {
+                installed: Some("2026.12.07".into()),
+                desktop_managed,
+                not_set_up_reason: Some("this host is missing libraries Olo's programs need: libwayland-server.so.0".into()),
+                ..Default::default()
+            });
+            cx.invalidate();
+        });
+        assert!(tree_says(&window, "libwayland-server.so.0"));
+        screen_tree_click(&window, olo_kit::tr!("Check Again"), olo_kit::MouseButton::Left, 16.);
+        let first = commands.recv_timeout(SCREEN_TREE_HANG_GUARD).expect("Check Again asks the host");
+        window.close();
+        first
+    }
+
+    #[test]
+    fn host_tool_source_a_local_archive_can_be_checked_without_a_release_installer() {
+        let _lint = olo_kit::lint::Lint::new();
+        let usual = check_again_on_installed_screens("x86_64", false);
+        assert!(usual.contains(" screen 'install'"), "{usual}");
+        let checked = check_again_on_installed_screens("aarch64", false);
+        assert!(checked.starts_with("uname -sm"), "{checked}");
+    }
+
+    #[test]
+    fn host_tool_source_check_again_does_not_install_over_the_desktop() {
+        let _lint = olo_kit::lint::Lint::new();
+        let checked = check_again_on_installed_screens("x86_64", true);
+        assert!(checked.starts_with("uname -sm"), "{checked}");
+    }
+
+    #[test]
+    fn host_tool_source_desktop_updates_leave_agent_screens_to_the_desktop() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.seed_ready_for_test(vec![accounts_screen("work", true)]);
+            let target = app.app_release_display().unwrap_or_else(|| "v2026.12.10".into());
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some(target.clone());
+            status.host_pieces = Some(olo_armada_proto::HostPiecesStatus {
+                daemon_release: Some(target),
+                can_update_running_screens: true,
+                screens_isolate: true,
+                screens: olo_armada_proto::HostPieceInfo {
+                    installed: true,
+                    release: Some("v2026.12.07".into()),
+                    sync: olo_armada_proto::PieceSyncState::Held { screens: vec!["work".into()] },
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            assert!(app.screens_update_prompt().is_some_and(|card| card.can_update_running));
+            assert!(app.host_update_banner().is_some_and(|bar| bar.summary.contains("Agent Screens")));
+            app.ask_update_running(cx);
+            let old = app.screens_pane.update_dialog.as_ref().unwrap().serial;
+            app.screens_pane.feed.status.as_mut().unwrap().desktop_managed = true;
+            app.screens_listed(cx);
+            assert!(app.screens_pane.update_dialog.is_none(), "a desktop tool cannot be reloaded by the host");
+            app.screens_message(ScreensMsg::AnswerUpdateRunning(old, true), cx);
+            assert!(!app.screens_pane.requesting_update);
+            assert!(app.screens_ready());
+            assert!(app.screens_update_prompt().is_none(), "the page offers a host update for desktop tools");
+            assert!(!app.host_update_banner().is_some_and(|bar| bar.summary.contains("Agent Screens")), "the update bar still offers a host update");
+            assert!(app.screens_update_dialog_text().is_none());
+            app.status.as_mut().unwrap().host_pieces.as_mut().unwrap().skills.sync = olo_armada_proto::PieceSyncState::Pending { reason: "old".into() };
+            let banner = app.host_update_banner().expect("unrelated host updates still appear");
+            assert!(banner.summary.contains("Skills") && !banner.summary.contains("Agent Screens"), "{}", banner.summary);
+            cx.invalidate();
+        });
+        window.close();
+    }
+
+    #[test]
+    fn host_tool_source_a_refresh_can_switch_from_desktop_to_host_at_the_same_version() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _, dir) = screens_window(None, |command| {
+            assert!(command.contains("--protocol"), "{command}");
+            (true, serde_json::json!({ "proto": 1, "capabilities": current_helper_says().capabilities }).to_string())
+        });
+        let sock = dir.join("d.sock");
+        screen_tree_ask(&window, move |app, cx| {
+            let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            let target = app.app_release_display().unwrap_or_else(|| "v2026.12.10".into());
+            app.status = Some(DaemonStatus {
+                is_release: true,
+                release_tag: Some(target),
+                host_pieces: Some(olo_armada_proto::HostPiecesStatus {
+                    screens_desktop_managed: true,
+                    screens_isolate: true,
+                    screens: olo_armada_proto::HostPieceInfo { installed: true, release: Some("v2026.12.07".into()), sync: olo_armada_proto::PieceSyncState::Current, ..Default::default() },
+                    ..Default::default()
+                }),
+                ..crate::projects::test_host::status(true)
+            });
+            app.screens_pane.feed.status = None;
+            assert!(!app.host_update_banner().is_some_and(|bar| bar.summary.contains("Agent Screens")), "the daemon already identified desktop tools");
+            // Reconnection carries the old bundle until the host sends a
+            // fresh snapshot. Its protocol can arrive before that snapshot.
+            let mut old = Feed::default();
+            let status = HostScreenStatus { installed: Some("2026.12.07".into()), ..Default::default() };
+            old.heard(FollowEvent::Status { status }, false, cx);
+            app.screens_pane.feed.restore_account(old.take_account());
+            assert!(!app.host_update_banner().is_some_and(|bar| bar.summary.contains("Agent Screens")), "a carried status is not a new report");
+            // An earlier helper sees no separately installed bundle.
+            app.screens_pane.feed.status = Some(HostScreenStatus::default());
+            cx.invalidate();
+        });
+        let explanation = olo_kit::tr!("This host uses the Agent Screens tools from Olo Desktop.");
+        assert!(tree_says(&window, explanation));
+        assert!(tree_says(&window, olo_kit::tr!("Check Again")));
+        assert!(!tree_says(&window, olo_kit::tr!("Set Up Agent Screens")));
+        for desktop_managed in [true, false, true] {
+            screen_tree_ask(&window, move |app, cx| {
+                let status = HostScreenStatus { installed: Some("2026.12.07".into()), desktop_managed, ..Default::default() };
+                app.screens_pane.hear_account_for_test(FollowEvent::Status { status }, cx);
+                app.screens_listed(cx);
+                assert_eq!(app.screens_update_prompt().is_some(), !desktop_managed);
+                assert_eq!(app.host_update_banner().is_some_and(|bar| bar.summary.contains("Agent Screens")), !desktop_managed);
+            });
+            assert!(!tree_says(&window, explanation));
+            assert!(tree_says(&window, olo_kit::tr!("New Screen’s Name")));
+        }
+        window.close();
+    }
+
+    #[test]
+    fn host_tool_source_an_update_queued_for_the_desktop_cannot_install_a_host_bundle() {
+        let (send, installs) = std::sync::mpsc::channel::<String>();
+        let (window, _, dir) = screens_window(None, move |command| {
+            if command.contains(" screen 'install'") {
+                let _ = send.send(command.to_owned());
+            }
+            (true, "olo-ended:0\n".into())
+        });
+        let sock = dir.join("d.sock");
+        screen_tree_ask(&window, move |app, cx| {
+            let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.screens_pane.host = Some("local".into());
+            for (desktop_managed, tag) in [(true, "v2026.12.14.2"), (false, "v2026.12.14.3")] {
+                app.screens_pane.feed.status.as_mut().unwrap().desktop_managed = desktop_managed;
+                app.status = Some(DaemonStatus { arch: Some("x86_64".into()), is_release: true, release_tag: Some(tag.into()), ..crate::projects::test_host::status(true) });
+                app.screens_message(ScreensMsg::Update, cx);
+            }
+        });
+        let command = installs.recv_timeout(SCREEN_TREE_HANG_GUARD).expect("the separately installed host bundle still updates");
+        assert!(command.contains("'--tag' 'v2026.12.14.3' '--no-chrome'"), "{command}");
+        window.close();
     }
 
     #[test]
@@ -5744,6 +5941,33 @@ mod tests {
     }
 
     #[test]
+    fn host_tool_source_an_open_screen_keeps_the_current_update_advice() {
+        use olo_screen_pane::ScreenSource as _;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, asked, _dir) = screens_on_a_host(|_| (true, String::new()));
+        let source = screen_tree_ask(&window, |app, cx| {
+            let mut old = current_helper_says().host;
+            old.history_purge = false;
+            app.screens_pane.caps = Arc::new(HostProtocolCache::fixed(old));
+            app.screens_message(ScreensMsg::ShowStopped(true), cx);
+            app.screens_select("api@r3", cx);
+            app.screens_pane.shown_source.clone().expect("the stopped screen is open")
+        });
+        let refused = || source.clear_history_expected(None, Some(1)).unwrap_err();
+        assert!(refused().starts_with("Set Up Agent Screens"));
+        for desktop_managed in [true, false] {
+            screen_tree_ask(&window, move |app, cx| {
+                app.screens_pane.feed.status.as_mut().unwrap().desktop_managed = desktop_managed;
+                app.screens_listed(cx);
+            });
+            let text = refused();
+            assert!(text.starts_with(if desktop_managed { "Update Olo" } else { "Set Up Agent Screens" }), "{text}");
+        }
+        assert!(asked.lock().unwrap().iter().all(|s| !s.contains("--clear")));
+        window.close();
+    }
+
+    #[test]
     fn an_old_host_cannot_confirm_a_delete_that_leaves_pictures() {
         use crate::projects::test_host::ask;
         let _lint = olo_kit::lint::Lint::new();
@@ -5758,6 +5982,12 @@ mod tests {
         ask(&window, |app, cx| app.screens_message(ScreensMsg::Delete, cx));
         let (words, failed) = said_once_done(&window);
         assert!(failed && words.contains("again to delete a screen from here."), "{words}");
+        ask(&window, |app, cx| {
+            app.screens_pane.feed.status.as_mut().unwrap().desktop_managed = true;
+            app.screens_message(ScreensMsg::Delete, cx);
+        });
+        let (words, failed) = said_once_done(&window);
+        assert!(failed && words.starts_with("Update Olo") && words.contains("to delete a screen from here."), "{words}");
         assert!(!says(&window, "Delete the Screen “api”?"));
         assert!(asked.lock().unwrap().is_empty());
         window.close();
@@ -6031,6 +6261,7 @@ mod tests {
             helper: olo_armada_proto::HostPieceInfo::default(),
             skills: olo_armada_proto::HostPieceInfo::default(),
             pending_updates: Vec::new(),
+            screens_desktop_managed: false,
             can_update_running_screens: true,
             screens_update: None,
         };

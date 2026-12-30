@@ -2,9 +2,9 @@
 //!
 //! A screen is one of Olo's real Agent Screens: a headless Olo session of its own on the
 //! host, drawn in software, that an agent runs a graphical app or a browser on and a
-//! person watches and can take over. Olo's release is under the account
-//! (`~/.local/share/olo/desktop`, put there from the app's Agent Screens tab), and its
-//! `olo-screen` is what starts, stops, lists and types into screens. The daemon runs that
+//! person watches and can take over. The separate host bundle or the account's Olo
+//! Desktop supplies `olo-screen`. It starts, stops, lists and types into screens.
+//! The daemon runs that
 //! program and nothing of its own: it adds whose a screen is (the agent it was started
 //! for: the tree's vault fills into it, and an agent has no more of them than its policy
 //! allows), kept in the database by the screen's name.

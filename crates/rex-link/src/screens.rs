@@ -230,6 +230,12 @@ fn install_target() -> PathBuf {
     target
 }
 
+/// The default location can use the desktop when the bundle is absent.
+pub(crate) fn desktop_candidate(managed: &Path) -> Option<PathBuf> {
+    let home = home();
+    (home.is_absolute() && managed == olo_screen_runtime::managed_prefix(&home)).then(|| home.join(".local"))
+}
+
 pub(crate) fn runtime_prefix(managed: &Path) -> PathBuf {
     olo_screen_runtime::desktop(&home(), managed)
         .filter(|local| program_contains_markers(&local.join("bin/olo-screen"), &[b"OLO_SCREENS_STATE"], "screens-state", None).unwrap_or(false))
@@ -4215,6 +4221,7 @@ fn status() -> serde_json::Value {
         // (All of it: Olo, the Chrome it runs and the font put with it.
         // Olo's alone, 1.8 GB, stood beside "2.3 GB on the host" in the
         // window that had both.)
+        "desktop_managed": desktop_managed,
         "bytes": if installed.is_some() && !desktop_managed { bytes_under(&prefix) + bytes_under(&home().join(".local/share/olo/chrome")) + bytes_under(&screens_fonts()) } else { 0 },
         "chrome": chrome,
         "missing": readiness.missing,

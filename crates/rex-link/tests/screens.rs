@@ -329,18 +329,48 @@ fn a_local_desktop_supplies_screens_without_becoming_an_install_target() {
     assert!(out(&run(&["--protocol"])).contains("screens-state"));
     let status: serde_json::Value = serde_json::from_slice(&run(&["status"]).stdout).unwrap();
     assert_eq!(status["installed"], "9-test");
+    assert_eq!(status["desktop_managed"], true);
     assert_eq!(status["bytes"], 0, "never count the whole account as a removable bundle");
     let remove = run(&["remove"]);
     assert!(remove.status.success() && out(&remove).contains("uses Olo Desktop"));
     assert_eq!(std::fs::read_to_string(&tool).unwrap(), program);
+    // Watch without restarting the helper. A bundle at the very same
+    // release changes who can update it, even when the version stays put.
+    let mut watch = Session(
+        host.command(Path::new(HELPER)).env_remove("OLO_HOST_DESKTOP").env("OLO_ALLOW_TEST_SCREEN_CAPS", "1").args(["screen", "follow"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap(),
+    );
+    let events = live_and_follow::follow_event_channel(watch.0.stdout.take().unwrap());
+    let expect = |desktop, version: Option<&str>| {
+        use olo_rex_link::screen_wire::FollowEvent;
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let event = events.recv_timeout(until.saturating_duration_since(Instant::now())).expect("the ownership change was not published").expect("follow exited");
+            if let FollowEvent::Snapshot { status, .. } | FollowEvent::Status { status } = event
+                && (status.desktop_managed, status.installed.as_deref()) == (desktop, version)
+            {
+                break;
+            }
+        }
+    };
+    expect(true, Some("9-test"));
     let managed = host.prefix().join("share/olo/desktop");
     std::fs::create_dir(&managed).unwrap();
     assert!(!run(&["tree", "demo"]).status.success(), "never mask a partially installed bundle");
-    std::fs::remove_dir(managed).unwrap();
+    expect(false, None);
+    std::fs::create_dir_all(managed.join("share/olo")).unwrap();
+    std::fs::create_dir(managed.join("bin")).unwrap();
+    std::fs::copy(&tool, managed.join("bin/olo-screen")).unwrap();
+    std::fs::write(managed.join("share/olo/version"), "9-test\n").unwrap();
+    expect(false, Some("9-test"));
+    std::fs::remove_dir_all(&managed).unwrap();
+    expect(true, Some("9-test"));
     let other = host.command(Path::new(HELPER)).env("OLO_HOST_DESKTOP", host.dir.join("explicit")).args(["screen", "tree", "demo"]).output().unwrap();
     assert!(!other.status.success(), "an explicit empty prefix must stay empty");
     std::fs::write(&tool, "#!/bin/sh\necho unisolated\n").unwrap();
     assert!(!run(&["tree", "demo"]).status.success());
+    expect(false, None);
+    std::fs::write(&tool, program).unwrap();
+    expect(true, Some("9-test"));
 }
 
 /// `olo screen` on a host: the desktop's unless told (`--on`, then
@@ -1964,7 +1994,7 @@ write_fixture_owner() {
         rx
     }
 
-    fn follow_event_channel(stdout: std::process::ChildStdout) -> std::sync::mpsc::Receiver<Option<FollowEvent>> {
+    pub(super) fn follow_event_channel(stdout: std::process::ChildStdout) -> std::sync::mpsc::Receiver<Option<FollowEvent>> {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);

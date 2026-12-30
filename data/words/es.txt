@@ -12410,6 +12410,9 @@ Revisando ambos hosts
 Looking at its disk…
 Mirando su disco…
 
+This host uses the Agent Screens tools from Olo Desktop.
+Este host usa las herramientas de pantallas de agentes de Olo Desktop.
+
 Looking at the Host’s Screens
 Mirando las pantallas del host
 

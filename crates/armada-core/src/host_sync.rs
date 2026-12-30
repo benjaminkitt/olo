@@ -204,6 +204,7 @@ impl HostSync {
             is_release: release.is_release,
             screens: HostPieceInfo { name: "Agent Screens".into(), ..HostPieceInfo::default() },
             screens_isolate: false,
+            screens_desktop_managed: false,
             pool: HostPieceInfo { name: "Token Pool".into(), ..HostPieceInfo::default() },
             helper: HostPieceInfo { name: "Helper".into(), ..HostPieceInfo::default() },
             skills: HostPieceInfo { name: "Skills".into(), ..HostPieceInfo::default() },
@@ -1002,6 +1003,7 @@ impl HostSync {
             is_release: release.is_release,
             screens: screens_piece,
             screens_isolate,
+            screens_desktop_managed,
             pool: pool_piece,
             helper: helper_piece,
             skills: skills_piece,
@@ -1555,6 +1557,7 @@ mod tests {
         assert!(info.status.screens.installed);
         assert!(!info.screens_behind);
         assert!(matches!(info.status.screens.sync, PieceSyncState::Current));
+        assert!(info.status.screens_desktop_managed);
         assert!(!info.status.can_update_running_screens);
         assert!(info.status.screens.target_release.is_none());
         assert!(!engine.screens.prefix().exists());

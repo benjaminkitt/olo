@@ -12410,6 +12410,9 @@ Looking at both hosts
 Looking at its disk…
 डिस्क देख रहे हैं…
 
+This host uses the Agent Screens tools from Olo Desktop.
+यह होस्ट Olo Desktop के एजेंट स्क्रीन टूल का इस्तेमाल करता है।
+
 Looking at the Host’s Screens
 होस्ट की स्क्रीन देखी जा रही हैं
 

@@ -12301,6 +12301,9 @@ Looking at both hosts
 Looking at its disk…
 디스크 확인 중…
 
+This host uses the Agent Screens tools from Olo Desktop.
+이 호스트는 Olo Desktop의 에이전트 화면 도구를 사용합니다.
+
 Looking at the Host’s Screens
 호스트의 화면 확인 중
 

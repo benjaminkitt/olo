@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Checking Agent Screens in a German window
+
+*11:40*
+
+The same explanation and action fit the narrow view. Olo Desktop handles updates to these programs.
+
+![Checking Agent Screens in a German window](2026-12-30/114023-checking-agent-screens-in-a-german-window.png)
+
+### Armada recognizes the desktop’s screen tools
+
+*11:40*
+
+This host already has compatible tools. Check Again refreshes their status without starting a host installation.
+
+![Armada recognizes the desktop’s screen tools](2026-12-30/114022-armada-recognizes-the-desktop-s-screen-tools.png)
+
 ### Agent Screens setup in a narrow window
 
 *11:25*

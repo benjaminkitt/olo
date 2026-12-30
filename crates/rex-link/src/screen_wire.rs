@@ -235,6 +235,10 @@ pub struct HostScreenStatus {
     /// Commit timestamp (seconds since epoch) of that Olo release, if recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub committed: Option<u64>,
+    /// This host uses the desktop’s screen tools. The desktop updater
+    /// updates them with the rest of the desktop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub desktop_managed: bool,
     /// Whether `olo screen` defaults to `"host"` (`true`) or `"desktop"` (`false`).
     #[serde(default)]
     pub default_on_host: bool,
@@ -2088,14 +2092,20 @@ mod tests {
         let events = vec![
             FollowEvent::Snapshot {
                 proto: PROTO,
-                status: HostScreenStatus { installed: Some("2026.11.27-a1b2c3d4".into()), committed: Some(1_795_715_000), default_on_host: true, not_set_up_reason: None },
+                status: HostScreenStatus { installed: Some("2026.11.27-a1b2c3d4".into()), committed: Some(1_795_715_000), desktop_managed: true, default_on_host: true, not_set_up_reason: None },
                 screens: vec![screen.clone()],
             },
             FollowEvent::Screen { screen: Box::new(screen) },
             FollowEvent::LastUsed { name: "review".into(), last_used: 1_795_716_450_000, actions: Some(8) },
             FollowEvent::Gone { name: "old".into() },
             FollowEvent::Status {
-                status: HostScreenStatus { installed: None, committed: None, default_on_host: false, not_set_up_reason: Some("Olo isn't installed on this host yet (`olo screen install`).".into()) },
+                status: HostScreenStatus {
+                    installed: None,
+                    committed: None,
+                    desktop_managed: false,
+                    default_on_host: false,
+                    not_set_up_reason: Some("Olo isn't installed on this host yet (`olo screen install`).".into()),
+                },
             },
         ];
         let mut wire = Vec::new();
@@ -2362,12 +2372,18 @@ mod tests {
             owner: None,
             started_by: None,
         };
-        let status = HostScreenStatus { installed: None, committed: None, default_on_host: false, not_set_up_reason: Some("Olo isn't installed on this host yet (`olo screen install`).".into()) };
+        let status = HostScreenStatus {
+            installed: None,
+            committed: None,
+            desktop_managed: false,
+            default_on_host: false,
+            not_set_up_reason: Some("Olo isn't installed on this host yet (`olo screen install`).".into()),
+        };
         for ev in [
             FollowEvent::Snapshot { proto: PROTO, status: status.clone(), screens: vec![sc.clone()] },
             FollowEvent::Screen { screen: Box::new(sc) },
             FollowEvent::LastUsed { name: "qa".into(), last_used: 43_000, actions: Some(13) },
-            FollowEvent::Status { status },
+            FollowEvent::Status { status: HostScreenStatus { desktop_managed: true, installed: Some("1.0".to_owned()), ..Default::default() } },
         ] {
             let bytes = serde_json::to_vec(&ev).unwrap();
             let _: OldEvent = serde_json::from_slice(&bytes).expect("older reader must ignore unknown fields");
@@ -2378,6 +2394,8 @@ mod tests {
         let parsed: FollowEvent = serde_json::from_slice(old_snap).unwrap();
         let FollowEvent::Snapshot { status, screens, .. } = parsed else { panic!("expected snapshot") };
         assert_eq!(status.not_set_up_reason, None);
+        assert!(!status.desktop_managed);
+        assert!(serde_json::to_value(&status).unwrap().get("desktop_managed").is_none());
         assert_eq!(screens[0].actions, None);
 
         let old_lu = br#"{"t":"last_used","name":"qa","last_used":99000}"#;

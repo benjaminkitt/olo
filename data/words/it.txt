@@ -12410,6 +12410,9 @@ Esame di entrambi gli host
 Looking at its disk…
 Controllo del disco…
 
+This host uses the Agent Screens tools from Olo Desktop.
+Questo host usa gli strumenti di Olo Desktop per gli schermi agente.
+
 Looking at the Host’s Screens
 Controllo degli schermi dell’host
 

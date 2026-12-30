@@ -635,6 +635,9 @@ pub struct HostPiecesStatus {
     /// Whether the installed `olo-screen` isolates each agent's screens (`OLO_SCREENS_STATE`).
     #[serde(default)]
     pub screens_isolate: bool,
+    /// Olo Desktop supplies and updates these tools independently of Armada.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub screens_desktop_managed: bool,
     /// Token Manager under `~/.local/share/olo/pool`.
     pub pool: HostPieceInfo,
     /// Host helper (`olo-rex-link`) under `~/.local/share/olo/rex-link`.
