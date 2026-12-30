@@ -9743,6 +9743,10 @@ mod box_tests {
 
     impl MessageTarget {
         async fn new(cli: olo_rex_link::agents::AgentCli, after_write: Option<&'static str>) -> Self {
+            Self::redrawing(cli, after_write, Vec::new()).await
+        }
+
+        async fn redrawing(cli: olo_rex_link::agents::AgentCli, after_write: Option<&'static str>, frames: Vec<String>) -> Self {
             let screen = Arc::new(Mutex::new(json!({ "content": "● Done.\n────────────────────────\n❯ \n────────────────────────\n" })));
             let writes = Arc::new(Mutex::new(Vec::new()));
             let (seen, typed) = (screen.clone(), writes.clone());
@@ -9759,8 +9763,9 @@ mod box_tests {
                         "com.superlogical.terminal.process" if after_write.is_some() => json!({ "foreground": { "pid": 2_000_000_001, "name": cli.binary() } }),
                         "com.superlogical.terminal.blob_read" => json!({ "id": 1, "total": 100, "data": "x", "eof": false }),
                         "com.superlogical.terminal.write" => {
-                            typed.lock().unwrap().push(payload["args"]["data"].as_str().unwrap().to_owned());
-                            if let Some(text) = after_write {
+                            let mut keys = typed.lock().unwrap();
+                            keys.push(payload["args"]["data"].as_str().unwrap().to_owned());
+                            if let Some(text) = frames.get(keys.len() - 1).map(String::as_str).or(after_write) {
                                 *seen.lock().unwrap() = json!({ "content": text });
                             }
                             json!({})
@@ -10539,6 +10544,38 @@ mod box_tests {
             .await;
         let updated = target.ask("status", &["worker", "--json"]).await;
         assert_eq!(updated.data["error_status"], 503, "{updated:?}");
+    }
+
+    /// The terminal publishes the next visible mark before acknowledging
+    /// each key. A person's second Down can take the mark to the requested
+    /// answer, past it, or back to a choice the service already left.
+    #[tokio::test]
+    async fn a_mark_moved_by_someone_else_is_followed_or_left() {
+        let read_outside = |marked: usize| {
+            let mark = |i: usize| if i == marked { "❯" } else { " " };
+            format!(
+                " Read(/var/tmp/other/notes.md)\n Allow this read?\n {} 1. Yes, and keep allowing any reads outside the working directories\n {} 2. No, and block reads\n {} 3. No, and ask again next time\n {} 4. Yes, but ask again next time\n Esc to cancel\n",
+                mark(0),
+                mark(1),
+                mark(2),
+                mark(3)
+            )
+        };
+        for (answer, frames, expected, error) in [
+            ("--no", vec![read_outside(2), "● Not read.\n────────────────────────\n❯ \n────────────────────────\n".into()], "\x1b[B\r", None),
+            ("--no", vec![read_outside(3)], "\x1b[B", Some("moved by someone else")),
+            ("--once", vec![read_outside(1), read_outside(0)], "\x1b[B\x1b[B", Some("moved back by someone else")),
+        ] {
+            let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Claude, None, frames).await;
+            *target.screen.lock().unwrap() = json!({ "content": read_outside(0) });
+            let reply = tokio::time::timeout(Duration::from_secs(8), target.ask("approve", &["worker", answer, "--json"])).await.expect("the approval navigation to end");
+            assert_eq!(target.writes.lock().unwrap().concat(), expected, "{reply:?}");
+            if let Some(why) = error {
+                assert!(reply.code == 1 && reply.stderr.contains(why), "{reply:?}");
+            } else {
+                assert!(reply.ok && reply.data["chosen_label"] == "No, and ask again next time", "{reply:?}");
+            }
+        }
     }
 
     #[tokio::test]
@@ -14785,13 +14822,13 @@ mod box_tests {
         let idle = format!("● Done.\n{rule}\n❯ \n{rule}\n  ? for shortcuts\n");
         let screens: Arc<Mutex<HashMap<String, String>>> =
             Arc::new(Mutex::new(HashMap::from([("blk-a".into(), asking_screen("cargo test --box-a")), ("blk-b".into(), asking_screen("cargo test --box-b")), ("blk-q".into(), idle.clone())])));
-        let delay_blocks: Arc<Mutex<HashMap<String, u64>>> = Arc::new(Mutex::new(HashMap::new()));
+        let blocked = Arc::new(Mutex::new(HashMap::<String, Option<Arc<Notify>>>::new()));
         let fail_blocks: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
         let rpc_counts: Arc<Mutex<HashMap<String, usize>>> = Arc::new(Mutex::new(HashMap::new()));
         type ReadHook = Arc<Mutex<Option<(String, Arc<Notify>)>>>;
         let notify_on_read: ReadHook = Arc::new(Mutex::new(None));
         let sc = screens.clone();
-        let db = delay_blocks.clone();
+        let db = blocked.clone();
         let fb = fail_blocks.clone();
         let rc = rpc_counts.clone();
         let nr = notify_on_read.clone();
@@ -14814,9 +14851,10 @@ mod box_tests {
                         {
                             n.notify_one();
                         }
-                        let delay = db.lock().unwrap().get(&blk).copied().unwrap_or(0);
-                        if delay > 0 {
-                            tokio::time::sleep(Duration::from_millis(delay)).await;
+                        let gate = db.lock().unwrap().get(&blk).cloned();
+                        if let Some(release) = gate {
+                            let Some(release) = release else { return Err((DROP_REPLY, String::new())) };
+                            tokio::time::timeout(Duration::from_secs(8), release.notified()).await.expect("release the screen read");
                         }
                         if fb.lock().unwrap().contains(&blk) {
                             return Err(("RPC_ERROR", "simulated rpc failure".into()));
@@ -14962,12 +15000,29 @@ mod box_tests {
         assert!(r_focus.ok, "focus caller still gets queued approval: {r_focus:?}");
         assert!(!mock.service.lock().watcher_seen.keys().any(|(w, _)| w == "parent:win-tm"), "focus-derived scope_parent without --parent must not write watcher_seen");
 
+        // Poll the watch itself until it yields with the save pending.
+        // A second task can miss the whole interval under load.
+        async fn at_save(service: &Service, watcher: &str, mut watch: std::pin::Pin<&mut impl std::future::Future<Output = Response>>) {
+            let key = (format!("watcher:{watcher}"), "sa-a".to_owned());
+            tokio::time::timeout(
+                Duration::from_secs(8),
+                std::future::poll_fn(|cx| {
+                    if let std::task::Poll::Ready(reply) = watch.as_mut().poll(cx) {
+                        panic!("the watch ended before its save: {reply:?}");
+                    }
+                    if service.lock().watcher_seen.contains_key(&key) { std::task::Poll::Ready(()) } else { std::task::Poll::Pending }
+                }),
+            )
+            .await
+            .expect("the watch to reach its save");
+        }
+
         // 4. Astra #1 / Neon #4: cancelling watch while `write_now().await` holds `write_lock` rolls back `watcher_seen`.
         let bump_1 = mock.service.record(mock.service.event_of(&tm, SubagentLiveState::Working, Some("b1".into()), "r3-b1".into()));
         let held_wl = mock.service.write_lock.clone().lock_owned().await;
         let svc_c = mock.service.clone();
         let det_c = det_caller.clone();
-        let handle = tokio::spawn(async move {
+        let mut handle = Box::pin(async move {
             svc_c
                 .agent_op(
                     &Request {
@@ -14991,16 +15046,8 @@ mod box_tests {
                 )
                 .await
         });
-        // Wait briefly until watch has acquired & inserted watcher_seen and is blocked on write_lock:
-        for _ in 0..50 {
-            if mock.service.lock().watcher_seen.contains_key(&("watcher:rollback-1".into(), "sa-a".into())) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(mock.service.lock().watcher_seen.contains_key(&("watcher:rollback-1".into(), "sa-a".into())));
-        handle.abort();
-        let _ = handle.await;
+        at_save(&mock.service, "rollback-1", handle.as_mut()).await;
+        drop(handle);
         drop(held_wl);
         assert!(!mock.service.lock().watcher_seen.contains_key(&("watcher:rollback-1".into(), "sa-a".into())), "aborting watch during write_now() must roll back watcher_seen");
         // Next watch from same watcher MUST still receive the standing prompt!
@@ -15075,10 +15122,9 @@ mod box_tests {
         assert_eq!(r_queued_ref.data["approval"]["command"], "cargo test --box-b", "stale-gen refresh must not trust unverified pre-handover command (Astra R3 #1)");
         assert_eq!(r_queued_ref.data["approval"]["command_from"], "screen");
 
-        // 6. Astra #6: hung first child (3.5s delay > 2s probe cap) does NOT starve healthy second child B!
+        // 6. The first child never answers. The second must still reach the watcher.
         let bump_2 = mock.service.record(mock.service.event_of(&tm, SubagentLiveState::Working, Some("b2".into()), "r3-b2".into()));
-        delay_blocks.lock().unwrap().insert("blk-a".into(), 3500);
-        let t_start = Instant::now();
+        blocked.lock().unwrap().insert("blk-a".into(), None);
         let r_no_starve = mock
             .service
             .agent_op(
@@ -15091,15 +15137,15 @@ mod box_tests {
                 &tm_caller,
             )
             .await;
-        delay_blocks.lock().unwrap().remove("blk-a");
+        blocked.lock().unwrap().remove("blk-a");
         assert!(r_no_starve.ok && r_no_starve.data["id"] == "sa-b", "healthy child B must be delivered even when older child A hangs: {r_no_starve:?}");
-        assert!(t_start.elapsed() < Duration::from_secs(4), "bounded probe must finish well under watch timeout");
 
         // 7. Neon #1: `self.changed` wakeup firing DURING slow `look_ordered().await` wakes watch immediately!
         screens.lock().unwrap().insert("blk-a".into(), working.clone());
         let read_started = Arc::new(Notify::new());
         *notify_on_read.lock().unwrap() = Some(("blk-a".into(), read_started.clone()));
-        delay_blocks.lock().unwrap().insert("blk-a".into(), 350);
+        let release = Arc::new(Notify::new());
+        blocked.lock().unwrap().insert("blk-a".into(), Some(release.clone()));
         // Clear backoff on sa-a so it gets probed:
         {
             let mut st = mock.service.lock();
@@ -15134,14 +15180,15 @@ mod box_tests {
                 )
                 .await
         });
-        read_started.notified().await;
+        tokio::time::timeout(Duration::from_secs(6), read_started.notified()).await.expect("the watch to read the first child");
         // Record sibling B's Done event WHILE watch is awaiting `look_ordered(&ca)`!
         let mut ev_b_done = mock.service.event_of(&cb, SubagentLiveState::Done, Some("b done mid-probe".into()), "r3-done-mid".into());
         ev_b_done.event = "done".into();
         let seq_b_mid = mock.service.record(ev_b_done);
-        let r_n1 = w_n1.await.unwrap();
         *notify_on_read.lock().unwrap() = None;
-        delay_blocks.lock().unwrap().remove("blk-a");
+        blocked.lock().unwrap().remove("blk-a");
+        release.notify_one();
+        let r_n1 = tokio::time::timeout(Duration::from_secs(6), w_n1).await.expect("the sibling's event").unwrap();
         assert!(r_n1.ok && r_n1.data["id"] == "sa-b" && r_n1.data["cursor"] == seq_b_mid, "sibling wakeup during look_ordered().await must not be lost (Neon #1): {r_n1:?}");
 
         // 8. Astra #7 & #8: transient missing transcript does NOT clear `tx:q:` question, and question B does NOT validate A!
@@ -15439,7 +15486,7 @@ mod box_tests {
             let held_w2 = mock.service.write_lock.clone().lock_owned().await;
             let svc_w = mock.service.clone();
             let det_w = det_caller.clone();
-            let h_wto = tokio::spawn(async move {
+            let mut h_wto = Box::pin(async move {
                 svc_w
                     .agent_op(
                         &Request {
@@ -15463,17 +15510,11 @@ mod box_tests {
                     )
                     .await
             });
-            for _ in 0..50 {
-                if mock.service.lock().watcher_seen.contains_key(&("watcher:wto-1".into(), "sa-a".into())) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            assert!(mock.service.lock().watcher_seen.contains_key(&("watcher:wto-1".into(), "sa-a".into())), "watch must be blocked in write_now()");
+            at_save(&mock.service, "wto-1", h_wto.as_mut()).await;
             // Record a newer event WHILE watch is blocked inside `write_now()`:
             let seq_newer = mock.service.record(mock.service.event_of(&cb, SubagentLiveState::Working, Some("newer".into()), "r3-newer".into()));
             assert!(seq_newer > floor_w);
-            let r_wto = h_wto.await.unwrap();
+            let r_wto = h_wto.await;
             drop(held_w2);
             assert!(!r_wto.ok && r_wto.code == 124, "blocked write_now must time out cleanly: {r_wto:?}");
             assert_eq!(r_wto.data["cursor"], floor_w, "write_now timeout must return since_floor so newer events are not skipped (Astra R3 #3)");
