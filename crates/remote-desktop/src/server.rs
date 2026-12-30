@@ -47,6 +47,7 @@ pub fn build(identity: &Identity, session: &Arc<Session>, negotiation: Duration)
         .with_honor_client_desktop_size(Some(MOST))
         .with_negotiation_timeout(negotiation)
         .build();
+    server.enable_redraw_pacing(ironrdp_server::DEFAULT_REDRAW_INTERVAL);
     server.set_credentials(Some(Credentials { username: identity.user.to_owned(), password: identity.credential.to_owned(), domain: None }));
     *session.events.lock().unwrap() = Some(server.event_sender().clone());
     server

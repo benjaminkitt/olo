@@ -489,6 +489,17 @@ impl Capture {
     /// second reader, showed nothing.) A frame asked for and not come is
     /// let go; the size may have changed meanwhile (`size`).
     pub fn anew(&mut self) -> Result<(), String> {
+        self.begin_anew()?;
+        while self.awaiting_constraints() {
+            self.queue.blocking_dispatch(&mut self.state).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Start a fresh capture of the same source. While
+    /// [`Self::awaiting_constraints`] is true, call [`Self::poll`] on
+    /// display events and wait to request a frame.
+    pub fn begin_anew(&mut self) -> Result<(), String> {
         if self.state.stopped {
             return Ok(());
         }
@@ -503,12 +514,14 @@ impl Capture {
         self.session = session;
         self.state.session = Some(wayland_client::Proxy::id(&self.session));
         self.state.constraints_done = false;
-        while !self.state.constraints_done && !self.state.stopped {
-            self.queue.blocking_dispatch(&mut self.state).map_err(|e| e.to_string())?;
-        }
-        // (Its own buffer, drawn whole by the new session.)
+        // The new session draws the whole buffer on its first frame.
         self.fresh = true;
-        Ok(())
+        self.queue.flush().map_err(|e| e.to_string())
+    }
+
+    /// The new capture still needs its first buffer size and formats.
+    pub fn awaiting_constraints(&self) -> bool {
+        !self.state.constraints_done && !self.state.stopped
     }
 
     /// Follow the pointer apart from the picture (a cursor session: the
@@ -1306,6 +1319,32 @@ mod tests {
                 assert_eq!(cap.size(), Some((640, 400)));
             }
         }
+    }
+
+    #[test]
+    fn a_redraw_can_be_canceled_while_the_display_is_quiet() {
+        use super::session_v1::Event;
+        let (mut cap, server) = capture();
+        let (done, stop) = std::sync::mpsc::channel::<()>();
+        // Close our socket even if the caller blocks waiting for the display.
+        let guard = std::thread::spawn(move || {
+            let _ = stop.recv_timeout(std::time::Duration::from_secs(5));
+            drop(server);
+        });
+
+        cap.request().unwrap();
+        let old = cap.session.clone();
+        cap.begin_anew().expect("waited for a silent display to answer");
+        assert!(!cap.waiting(), "the old frame still owns the buffer");
+        let qh = cap.queue.handle();
+        State::event(&mut cap.state, &old, Event::Done, &(), &cap.conn, &qh);
+        assert!(cap.awaiting_constraints(), "accepted the previous session's answer");
+        State::event(&mut cap.state, &cap.session, Event::Done, &(), &cap.conn, &qh);
+        assert!(!cap.awaiting_constraints());
+        cap.request().unwrap();
+        assert!(cap.waiting());
+        drop(done);
+        guard.join().unwrap();
     }
 
     #[test]

@@ -21196,7 +21196,13 @@ certificate would change the fingerprint every device saved.
   when the screen changed, at most 30 times a second, and only while
   fewer than two frames (or the device's own window, if smaller) are
   taken and not yet acknowledged: the one waiting, the one being coded
-  and those sent. A still screen sends nothing. The coding thread
+  and those sent. A still screen sends another picture only on request.
+  After a Refresh Rect, resumed output or a decoder reset, the capture
+  thread starts a fresh capture of the same display. It uses
+  `Capture::begin_anew` so it can still hear Stop while it waits for
+  the new buffer size and formats. The next H.264 picture is a key
+  frame. IronRDP groups repeated refresh requests
+  (`DEFAULT_REDRAW_INTERVAL`). The coding thread
   encodes H.264 in full-range BT.709 for RDP's graphics pipeline
   (MS-RDPEGFX 3.3.8.3.1), AVC444 where the device offers it (luma
   alone) and AVC420 otherwise, one codec for the surface's life. It
@@ -21205,9 +21211,11 @@ certificate would change the fingerprint every device saved.
   of a still screen arrives. The two threads wait on one condition
   variable, and every change to what they wait for (a frame, EGFX
   ready, an acknowledgment, the end) is made under its lock. A device
-  without EGFX gets bitmaps; when the size changes, the connection is
-  activated again at the new size first. The pointer goes as its own
-  image.
+  without EGFX gets bitmaps. When the negotiated EGFX version or
+  flags rule out H.264, Olo declines that channel before confirming it
+  and sends bitmaps immediately. A bitmap connection reactivates at
+  the new size before sending a resized image. The pointer travels
+  separately.
 - **Sound.** While a device is in the person's session and “Play sound
   on the other device” is ticked, the computer's speakers are silent:
   the service adds an output of its own (`olo.remote-desktop`), makes it
@@ -21253,8 +21261,10 @@ certificate would change the fingerprint every device saved.
   follows the session's own display (`clipboard::watch_text`, which
   reads only text, at most 4 MiB, and gives a program 5 s to hand it
   over) and answers the device. Olo prefers Unicode (`CF_UNICODETEXT`).
-  For a client that only uses `CF_TEXT`, Olo can exchange ASCII in
-  either direction. It has no code page for other characters.
+  Olo also exchanges ASCII as `CF_TEXT`. If a device offers both
+  formats and reports that it can't supply Unicode, Olo requests
+  `CF_TEXT` once while the same copy is current. Olo has no code
+  page for other characters in this format.
   A clipboard reply carries neither the format nor a request ID. Olo
   asks for one copy at a time and keeps only the newest waiting offer.
   If the client never replies, further copies from that client wait

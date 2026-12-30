@@ -125,6 +125,8 @@ impl Puts {
 /// A format data response carries neither a request ID nor a format.
 struct Request {
     format: ClipboardFormatId,
+    /// The device also offered CF_TEXT for this Unicode copy.
+    fallback: bool,
     since: Since,
 }
 
@@ -451,10 +453,15 @@ impl CliprdrBackend for Backend {
         let mut s = self.shared.lock().unwrap();
         s.offered = false;
         s.copied.send_replace(());
-        let Some(format) = [UNICODE, TEXT].into_iter().find(|id| formats.iter().any(|f| f.id() == *id)) else { return };
+        let offers = |id| formats.iter().any(|f| f.id() == id);
+        let (format, fallback) = match (offers(UNICODE), offers(TEXT)) {
+            (true, text) => (UNICODE, text),
+            (false, true) => (TEXT, false),
+            (false, false) => return,
+        };
         let since = Since::now(&self.session, &s);
         drop(s);
-        self.request(Request { format, since });
+        self.request(Request { format, fallback, since });
     }
 
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
@@ -463,7 +470,7 @@ impl CliprdrBackend for Backend {
             && let Some(jobs) = &self.jobs
         {
             let since = Since::now(&self.session, &self.shared.lock().unwrap());
-            if since.still_open(&self.session) && jobs.send(Job::Answer(Request { format: request.format, since })).is_ok() {
+            if since.still_open(&self.session) && jobs.send(Job::Answer(Request { format: request.format, fallback: false, since })).is_ok() {
                 return;
             }
         }
@@ -476,7 +483,15 @@ impl CliprdrBackend for Backend {
             self.request(newer);
             return;
         }
-        if response.is_error() || !request.since.still_open(&self.session) || response.data().len() > MOST {
+        if !request.since.still_open(&self.session) || response.data().len() > MOST {
+            return;
+        }
+        if response.is_error() {
+            // A device may fail to supply a format it advertised. Keep
+            // the original copy's lifetime for the one remaining format.
+            if request.fallback {
+                self.request(Request { format: TEXT, fallback: false, since: request.since });
+            }
             return;
         }
         let Place::Desktop(display) = request.since.place.borrow().clone() else { return };
@@ -647,6 +662,25 @@ mod tests {
         assert_eq!(link.reply(OwnedFormatDataResponse::new_string("a line")).as_deref(), Some("a line"));
         link.copy_there(&[TEXT], TEXT);
         assert_eq!(link.reply(OwnedFormatDataResponse::new_data(vec![0xe9, 0])), None);
+    }
+
+    #[tokio::test]
+    async fn a_failed_unicode_copy_tries_plain_text_only_for_the_same_offer() {
+        let mut link = Link::open(true);
+        link.copy_there(&[TEXT, UNICODE], UNICODE);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_error()), None);
+        link.expect_request(TEXT);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_string("hello")).as_deref(), Some("hello"));
+
+        link.copy_there(&[UNICODE], UNICODE);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_error()), None);
+        assert!(link.events.try_recv().is_err(), "asked for a format the device did not offer");
+
+        link.copy_there(&[UNICODE, TEXT], UNICODE);
+        link.copy_here("newer");
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_error()), None);
+        assert!(link.events.try_recv().is_err(), "retried a superseded copy");
+        link.paste_there(UNICODE, OwnedFormatDataResponse::new_unicode_string("newer")).await;
     }
 
     #[tokio::test]

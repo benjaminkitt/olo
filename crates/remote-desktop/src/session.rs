@@ -112,8 +112,10 @@ pub struct Session {
     /// The frame between the capture and coding threads, and what wakes
     /// the coding thread ([`Session::notify_frames`]).
     pub frames: Frames,
-    /// EGFX is ready for frames.
-    pub gfx_ready: AtomicBool,
+    /// The graphics negotiation finished or the first bitmap was due.
+    pub gfx_decided: AtomicBool,
+    /// A refresh or a decoder reset needs a complete picture even on a still desktop.
+    pub redraw: AtomicBool,
     /// Whether app_server's remote session is still open: false before
     /// Enter, and once it has closed or the capture has ended (the end of
     /// the connection).
@@ -152,7 +154,8 @@ impl Session {
             stop: watch::channel(false).0,
             wake: Wake::new()?,
             frames: Frames::default(),
-            gfx_ready: AtomicBool::new(false),
+            gfx_decided: AtomicBool::new(false),
+            redraw: AtomicBool::new(false),
             open: watch::channel(false).0,
             conducting: watch::channel(false).0,
             shown: Mutex::new(None),
@@ -246,6 +249,7 @@ impl Session {
     /// or the coding ended. Every thread of the connection hears it.
     pub fn close(&self) {
         self.open.send_replace(false);
+        self.wake.poke();
         self.notify_frames();
     }
 
