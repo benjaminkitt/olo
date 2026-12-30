@@ -601,6 +601,16 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
         error!(software = renderer.is_software(), "the headless renderer isn't the kind asked for ({RENDERER_ENV})");
         return ExitCode::FAILURE;
     }
+    if renderer.is_software() {
+        // A private compositor test exercises the GPU's periodic pixel
+        // without using the GPU. Only its own parent opts it in at startup.
+        let test_warmup = std::env::var(RENDERER_ENV).as_deref() == Ok("software")
+            && std::env::var("OLO_TEST_DESKTOP_ID").as_deref() == Ok("warm-pixel")
+            && std::env::var("OLO_HEADLESS_TEST_WARMUP").is_ok_and(|pid| pid == std::os::unix::process::parent_id().to_string());
+        if !test_warmup {
+            crate::render::drawing_in_software();
+        }
+    }
     info!(?node, software = renderer.is_software(), "headless renderer ready");
 
     // The displays come this long after the start, one after another (a
