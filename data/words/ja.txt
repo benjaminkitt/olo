@@ -24629,7 +24629,7 @@ Without sudo, Set Up can’t raise this host’s limits on open files and file w
 sudo がないため、設定はこのホストのオープンファイル数とファイル監視の上限を引き上げられません。ここのエージェントはオープンファイル {} 個で起動し、このホストが許す数だけファイルを監視できます。
 
 Word Document…
-Word文書…
+Word書類…
 
 Working
 作業中
@@ -37868,7 +37868,7 @@ Text throughout the desktop.
 デスクトップ全体の文字。
 
 Backgrounds in documents, lists and Terminal.
-書類、リスト、Terminal の背景。
+ドキュメント、リスト、Terminal の背景。
 
 Button and field backgrounds.
 ボタンと入力欄の背景。
@@ -40808,13 +40808,13 @@ Footer Right
 「{}」を印刷できませんでした。
 
 StyledEdit is still reading this document. Wait for it to finish, then print again.
-StyledEditはこの書類を読み込んでいます。読み込みが終わってからもう一度プリントしてください。
+StyledEditはこのドキュメントを読み込んでいます。読み込みが終わってからもう一度プリントしてください。
 
 The document changed while the Print panel was open. Check the document and print again.
-プリントパネルを開いている間に書類が変更されました。書類を確認してからもう一度プリントしてください。
+プリントパネルを開いている間にドキュメントが変更されました。ドキュメントを確認してからもう一度プリントしてください。
 
 The document closed before it could be printed.
-プリントする前に書類が閉じられました。
+プリントする前にドキュメントが閉じられました。
 
 The picture couldn’t be pasted.
 画像を貼り付けられませんでした。
@@ -41273,7 +41273,7 @@ Save couldn’t find out whether “{}” already exists in this folder, so noth
 「{}」がこのフォルダーにすでに存在するかどうかを確認できなかったため、何も保存されませんでした。別の名前か別のフォルダーを選択してください。
 
 StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
-other: StyledEditは{n}件のドキュメントを元のファイルに保存できないため、元のファイルの横に、表示された名前で保存します。
+other: StyledEditは {n} 件のドキュメントを元のファイルに保存できないため、元のファイルの横に、表示された名前で保存します。
 
 StyledEdit can’t tell whether “{}” changed outside this window.
 StyledEditは、「{}」がこのウィンドウの外で変更されたかどうかを判断できません。

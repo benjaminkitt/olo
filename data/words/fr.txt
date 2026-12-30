@@ -8824,7 +8824,7 @@ Incomplete expression
 Expression incomplète
 
 Can’t divide by zero
-Division par zéro impossible
+Division par zéro
 
 Missing )
 Il manque « ) »

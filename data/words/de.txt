@@ -8830,7 +8830,7 @@ Missing )
 „)“ fehlt
 
 Unexpected “{}”
-Unerwartetes Zeichen „{}“
+„{}“ nicht erwartet
 
 Indent Less
 Einzug verkleinern
