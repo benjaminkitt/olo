@@ -58,7 +58,7 @@ pub enum Effect {
     Write(Vec<u8>),
     /// Show it (again, if it's shown already: it changed).
     Show(Shown),
-    /// The phone removed it.
+    /// The phone removed it or Olo now shows it elsewhere.
     Close(u32),
 }
 
@@ -102,8 +102,9 @@ impl Question {
 
 #[derive(Debug, Default)]
 pub struct Others {
-    /// Text messages come whole another way: theirs aren't shown twice.
+    /// MAP already delivers texts, or the phone alone should show them.
     pub messages_elsewhere: bool,
+    hide_text: bool,
     /// An event Olo's Calendar reminds of at this moment: the phone's
     /// own reminder of it isn't shown as well (the one here opens
     /// Calendar on the event).
@@ -117,30 +118,38 @@ pub struct Others {
     /// Questions not yet asked, and since when one is out.
     queue: VecDeque<Question>,
     asked: Option<(Instant, Question)>,
+    /// Its details changed while the phone was answering this question.
+    changed: bool,
     number: u64,
     reader: ancs::Reader,
     shown: HashSet<u32>,
 }
 
 impl Others {
+    /// The same choices in Preferences apply when only Bluetooth Low Energy works.
+    pub(crate) fn message_settings(&mut self, map: bool, settings: &olo_protocol::phone::PhoneSettings) {
+        self.messages_elsewhere = map || settings.notify == olo_protocol::phone::Notify::Nothing;
+        self.hide_text = !settings.show_text;
+    }
+
     /// The phone told of a notification (a Notification Source packet).
     pub fn told(&mut self, packet: &[u8], now: Instant) -> Vec<Effect> {
         let Some(t) = ancs::told(packet) else { return Vec::new() };
         let mut effects = Vec::new();
         match t.event {
-            Event::Removed => {
-                self.live.remove(&t.uid);
-                self.unnamed.retain(|n| n.uid != t.uid);
-                if self.shown.remove(&t.uid) {
-                    effects.push(Effect::Close(t.uid));
-                }
-            }
+            Event::Removed => self.dismiss(t.uid, &mut effects),
             // (There before this computer listened: old news, but for
             // a call ringing now.)
             Event::Added if t.pre_existing && t.category != Category::IncomingCall => {}
             // (A change to one that isn't shown: nothing to change.)
             Event::Modified if !self.live.contains_key(&t.uid) => {}
             Event::Added | Event::Modified => {
+                // Finish reading the old answer to keep the stream in sync.
+                // Only the next lookup can supply the new text and actions.
+                if self.asked.as_ref().is_some_and(|(_, q)| *q == Question::Notification(t.uid)) {
+                    self.changed = true;
+                }
+                self.unnamed.retain(|n| n.uid != t.uid);
                 self.live.insert(t.uid, t);
                 self.ask(Question::Notification(t.uid));
             }
@@ -162,6 +171,9 @@ impl Others {
                 continue;
             }
             self.asked = None;
+            if self.changed {
+                continue;
+            }
             match answer {
                 Answer::Notification(n) => {
                     if !self.live.contains_key(&n.uid) || (self.messages_elsewhere && n.app == ancs::MESSAGES_APP) {
@@ -171,14 +183,14 @@ impl Others {
                         if n.app == ancs::MESSAGES_APP {
                             tracing::info!("phone: a text message's notification has {} subtitle", if n.subtitle.is_empty() { "no" } else { "a" });
                         }
-                        self.live.remove(&n.uid);
+                        self.dismiss(n.uid, &mut effects);
                         continue;
                     }
                     // (A calendar's reminder of what Calendar here reminds
                     // of now: once is enough.)
                     if ancs::CALENDAR_APPS.contains(&n.app.as_str()) && self.reminded.0.as_ref().is_some_and(|reminded| reminded(&n.title)) {
                         tracing::info!("phone: its calendar's reminder of an event Calendar reminds of here: not shown twice");
-                        self.live.remove(&n.uid);
+                        self.dismiss(n.uid, &mut effects);
                         continue;
                     }
                     if self.names.contains_key(&n.app) {
@@ -200,7 +212,7 @@ impl Others {
                     for n in named {
                         // Messages can reconnect while the name is on its way.
                         if self.messages_elsewhere && n.app == ancs::MESSAGES_APP {
-                            self.live.remove(&n.uid);
+                            self.dismiss(n.uid, &mut effects);
                         } else {
                             self.show(n, &mut effects);
                         }
@@ -294,9 +306,19 @@ impl Others {
             };
             self.reader.reset();
             self.number = self.number.wrapping_add(1);
+            self.changed = false;
             self.asked = Some((now, question));
             effects.push(Effect::Write(command));
             break;
+        }
+    }
+
+    fn dismiss(&mut self, uid: u32, effects: &mut Vec<Effect>) {
+        self.queue.retain(|q| *q != Question::Notification(uid));
+        self.live.remove(&uid);
+        self.unnamed.retain(|n| n.uid != uid);
+        if self.shown.remove(&uid) {
+            effects.push(Effect::Close(uid));
         }
     }
 
@@ -305,7 +327,8 @@ impl Others {
         let app = self.names.get(&n.app).cloned().unwrap_or_default();
         let call = t.category == Category::IncomingCall;
         let label = |has: bool, said: &str, or: &str| has.then(|| if said.is_empty() { or.to_owned() } else { said.to_owned() });
-        let body = [n.subtitle.as_str(), n.message.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+        let body =
+            if self.hide_text && n.app == ancs::MESSAGES_APP { String::new() } else { [n.subtitle.as_str(), n.message.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n") };
         self.shown.insert(n.uid);
         effects.push(Effect::Show(Shown {
             uid: n.uid,
@@ -511,7 +534,58 @@ mod tests {
         }
         o.told(&told(Event::Removed, 2, Category::Other, false, (false, false)), now);
         o.told(&told(Event::Added, 3, Category::IncomingCall, false, (true, true)), now);
+        // A burst of notifications that have already gone should not
+        // push the still ringing call out of the queue.
+        for uid in 4..4 + MOST_WAITING as u32 {
+            o.told(&told(Event::Added, uid, Category::Other, false, (false, false)), now);
+            o.told(&told(Event::Removed, uid, Category::Other, false, (false, false)), now);
+        }
         assert_eq!(o.data(&says(1, "test.clock", "One", "", ("", "")), now), [Effect::Write(ancs::get_notification(3))]);
+    }
+
+    #[test]
+    fn a_text_changed_during_a_lookup_shows_only_its_latest_details() {
+        let (mut o, now) = (Others::default(), Instant::now());
+        let app = ancs::MESSAGES_APP;
+        let old = says(7, app, "Jo", "Monday", ("", "Clear"));
+        let update = told(Event::Modified, 7, Category::Other, false, (true, false));
+        o.told(&told(Event::Added, 7, Category::Other, false, (false, true)), now);
+        assert_eq!(o.data(&old, now), [Effect::Write(ancs::get_app(app))]);
+        o.told(&update, now);
+        let name = ancs::answer_bytes(&Answer::App(app.into(), "Messages".into()));
+        assert_eq!(o.data(&name, now), [Effect::Write(ancs::get_notification(7))]);
+
+        // The phone changes the text again while the previous details are arriving.
+        let next = says(7, app, "Jo", "Tuesday", ("Read", ""));
+        assert!(o.data(&next[..9], now).is_empty());
+        o.told(&update, now);
+        assert_eq!(o.data(&next[9..], now), [Effect::Write(ancs::get_notification(7))]);
+        let latest = ancs::answer_bytes(&Answer::Notification(Notification {
+            uid: 7,
+            app: app.into(),
+            title: "Outing".into(),
+            subtitle: "Jo".into(),
+            message: "Wednesday".into(),
+            positive: "Open".into(),
+            ..Default::default()
+        }));
+        let shown = o.data(&latest, now);
+        assert!(matches!(&shown[..], [Effect::Show(s)] if s.title == "Outing" && s.body == "Jo\nWednesday" && s.positive.as_deref() == Some("Open") && s.negative.is_none()));
+    }
+
+    #[test]
+    fn a_changed_text_now_delivered_by_messages_closes_its_old_notification() {
+        let (mut o, now) = (Others::default(), Instant::now());
+        let app = ancs::MESSAGES_APP;
+        o.told(&told(Event::Added, 7, Category::Other, false, (false, true)), now);
+        o.data(&says(7, app, "Jo", "Monday", ("", "Clear")), now);
+        let name = ancs::answer_bytes(&Answer::App(app.into(), "Messages".into()));
+        assert!(matches!(&o.data(&name, now)[..], [Effect::Show(_)]));
+        o.messages_elsewhere = true;
+        o.told(&told(Event::Modified, 7, Category::Other, false, (false, true)), now);
+        assert_eq!(o.data(&says(7, app, "Jo", "Tuesday", ("", "Clear")), now), [Effect::Close(7)]);
+        assert!(o.act(7, false).is_empty());
+        assert!(o.told(&told(Event::Removed, 7, Category::Other, false, (false, false)), now).is_empty());
     }
 
     #[test]
