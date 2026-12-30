@@ -229,6 +229,14 @@ void Connection::receive()
 
 ErrorOr<int> OloEngine::drive()
 {
+    // The worker waits for Hub even on a software desktop. An inherited
+    // SIG_IGN would let the kernel reap Hub or the GPU lookup first.
+    struct sigaction waitable {};
+    waitable.sa_handler = SIG_DFL;
+    sigemptyset(&waitable.sa_mask);
+    if (sigaction(SIGCHLD, &waitable, nullptr) < 0)
+        return Error::from_errno(errno);
+
     WebView::platform_init(ByteString(options.bin));
     auto hub_paths = TRY(WebView::get_paths_for_helper_process("ladybird-hub"sv));
     auto const& path = hub_paths.first();

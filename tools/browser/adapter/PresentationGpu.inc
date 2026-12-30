@@ -118,12 +118,6 @@ static Optional<Gfx::GpuDeviceIdentity> presentation_gpu(dev_t gpu)
     if (opened.is_error())
         return {};
     auto sockets = opened.release_value();
-    // A program can start with this signal ignored. The kernel then reaps each
-    // child as it ends, and another process can get its number.
-    struct sigaction waitable {};
-    waitable.sa_handler = SIG_DFL;
-    if (sigaction(SIGCHLD, &waitable, nullptr) < 0)
-        return {};
     auto parent = getpid();
     auto child = fork();
     if (child < 0)
@@ -156,7 +150,9 @@ static Optional<Gfx::GpuDeviceIdentity> presentation_gpu(dev_t gpu)
     sockets[1].close();
     auto reaper = start_reaper(child);
     if (reaper.is_error()) {
-        // The child still waits for its start, so it ends at once.
+        // Let the child see EOF on its start socket even if the worker
+        // cannot signal it.
+        sockets[0].close();
         (void)::kill(child, SIGKILL);
         while (::waitpid(child, nullptr, 0) < 0 && errno == EINTR) { }
         return {};
