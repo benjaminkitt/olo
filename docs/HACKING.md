@@ -47471,7 +47471,10 @@ screen against the live pane and the original question. A changed
 selection, missing rows or an incomplete reply leaves the question
 to the person. Connecting or reading alone leaves the countdown
 running. Typing or using Stop pauses approval for that question
-(`Help::theirs`). A press in the active pane and wheel steps sent as
+(`Help::theirs`). A reconnect, a partial redraw or a resize can
+change the visible rows. Rex waits for the live pane to show the
+agent's input field before clearing Stop. A press in the active
+pane and wheel steps sent as
 arrow keys count as input. A click that brings the pane forward gives
 the program 1.5 s to redraw (`agent::SETTLE`). Pointer motion and
 wheel reports to a program that tracks the mouse are passive. Rex

@@ -3404,6 +3404,167 @@ fn approval_pane(hub: &RexHub, host: &str, ctrl: ControlClient) -> BlockKey {
     key
 }
 
+// Drive the same countdown the pane draws, without a live Rex server.
+mod stop_lifecycle {
+    use super::*;
+
+    const QUESTION: &str = "Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n";
+    pub(super) const OTHER: &str = "Claude Code\r\n● Bash(pwd)\r\n Do you want to proceed with pwd?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n";
+    const PARTIAL: &str = "Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n";
+    pub(super) const REST: &str = "Claude Code\r\n● Done.\r\n──────────────────────────────\r\n❯ \r\n──────────────────────────────\r\n  ? for shortcuts\r\n";
+
+    struct Pane {
+        hub: Arc<RexHub>,
+        key: BlockKey,
+    }
+
+    impl Drop for Pane {
+        fn drop(&mut self) {
+            HELP.lock().unwrap().remove(&self.key);
+        }
+    }
+
+    impl Pane {
+        fn new(host: &str) -> Self {
+            let hub = RexHub::test_offline(|_| {});
+            let (ctrl, _wire) = hub.rt.block_on(hub.test_requests());
+            let key = approval_pane(&hub, host, ctrl);
+            Self { hub, key }
+        }
+
+        fn block(&self) -> Arc<Mutex<BlockRuntime>> {
+            self.hub.state.lock().unwrap().blocks[&self.key].clone()
+        }
+
+        fn redraw(&self, screen: &str) -> bool {
+            let pane = self.block();
+            pane.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{screen}").as_bytes());
+            self.hub.inner.agent_look(&self.key);
+            let block = pane.lock().unwrap();
+            block.watch.counting(Instant::now()).is_some()
+        }
+
+        fn stop(&self) {
+            assert!(self.redraw(QUESTION), "the initial question should count down");
+            self.hub.stop_auto_approve(&self.key);
+            assert!(!self.redraw(QUESTION), "the stopped question started again");
+        }
+
+        fn attach(&self, cols: u16) {
+            let (ctrl, _wire) = self.hub.rt.block_on(self.hub.test_requests());
+            let mut state = self.hub.state.lock().unwrap();
+            state.hosts.get_mut(&self.key.host_key).unwrap().control = Some(ctrl);
+            let mut pane = BlockRuntime::new(cols, 10, &TerminalTheme::default());
+            pane.input_ready = true;
+            pane.data_connected = true;
+            state.blocks.insert(self.key.clone(), Arc::new(Mutex::new(pane)));
+        }
+    }
+
+    #[test]
+    fn a_confirmed_return_to_the_input_field_ends_the_previous_stop() {
+        let pane = Pane::new("stop-ended");
+        pane.stop();
+        assert!(!pane.redraw(REST));
+        let (_, screen) = pane.block().lock().unwrap().agent_screen();
+        assert!(olo_agent_screen::at_prompt(olo_agent_screen::Agent::Claude, &screen));
+        assert!(pane.redraw(QUESTION), "a new identical question inherited an ended Stop");
+    }
+
+    #[test]
+    fn a_partial_repaint_cannot_end_a_stop() {
+        let pane = Pane::new("stop-repaint");
+        pane.stop();
+        for blank in ["", "Claude Code\r\n", PARTIAL] {
+            assert!(!pane.redraw(blank));
+            assert!(!pane.redraw(QUESTION), "a partial screen ended the Stop");
+        }
+        assert!(!pane.redraw(&format!("\x1b[?2026h{REST}")));
+        assert!(!pane.redraw(&format!("{QUESTION}\x1b[?2026l")), "an unfinished update exposed the old field");
+    }
+
+    #[test]
+    fn a_disconnected_snapshot_cannot_end_a_stop() {
+        let pane = Pane::new("stop-disconnected");
+        pane.stop();
+        {
+            let block = pane.block();
+            let mut g = block.lock().unwrap();
+            g.input_ready = false;
+            g.data_connected = false;
+        }
+        pane.hub.state.lock().unwrap().hosts.get_mut(&pane.key.host_key).unwrap().control = None;
+        assert!(!pane.redraw(REST));
+        pane.attach(61);
+        assert!(!pane.redraw(QUESTION), "a stale input field cleared the Stop while disconnected");
+    }
+
+    #[test]
+    fn reloading_a_stop_cannot_rearm_a_different_box_on_the_same_pane() {
+        let pane = Pane::new("stop-restored");
+        pane.stop();
+        let saved = serde_json::to_vec(&pane.hub.help(&pane.key)).unwrap();
+        pane.attach(60);
+        HELP.lock().unwrap().insert(pane.key.clone(), serde_json::from_slice(&saved).unwrap());
+        assert!(!pane.redraw(OTHER), "a different box at restart is not an observed end");
+    }
+
+    #[test]
+    fn passive_reads_and_another_session_leave_each_countdown_alone() {
+        let pane = Pane::new("stop-separate-sessions");
+        assert!(pane.redraw(QUESTION));
+        pane.attach(90);
+        assert!(pane.redraw(QUESTION), "connecting without input stopped the question");
+        pane.stop();
+        let other = Pane { hub: pane.hub.clone(), key: BlockKey { session_id: "other".into(), ..pane.key.clone() } };
+        HELP.lock().unwrap().insert(other.key.clone(), Help { auto_approve: true, ..Help::default() });
+        other.attach(90);
+        assert!(other.redraw(QUESTION), "a different session inherited the Stop");
+        assert!(!pane.redraw(QUESTION), "reading the new session cleared the original Stop");
+    }
+
+    #[test]
+    fn a_closed_writer_cannot_claim_a_question() {
+        let pane = Pane::new("stop-closed-writer");
+        assert!(pane.redraw(QUESTION));
+        drop(pane.hub.test_terminal_writes(&pane.key.host_key));
+        pane.hub.write_input(&pane.key, b"x".to_vec(), None);
+        assert!(pane.redraw(QUESTION), "the queue refused the key");
+        let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);
+        pane.hub.write_input(&pane.key, b"x".to_vec(), None);
+        assert_eq!(writes(), [json!(["s", "b", "x"])]);
+        assert!(!pane.redraw(QUESTION), "the queue accepted the key");
+    }
+
+    #[test]
+    fn a_key_at_the_input_field_does_not_claim_a_later_question() {
+        let pane = Pane::new("stop-idle");
+        let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);
+        assert!(!pane.redraw(REST));
+        pane.hub.write_input(&pane.key, b"x".to_vec(), None);
+        assert_eq!(writes(), [json!(["s", "b", "x"])]);
+        assert!(pane.redraw(QUESTION));
+    }
+
+    #[test]
+    fn typing_as_the_choices_appear_leaves_the_question_to_the_person() {
+        let pane = Pane::new("stop-before-choices");
+        let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);
+        assert!(!pane.redraw(PARTIAL));
+        pane.hub.write_input(&pane.key, b"x".to_vec(), None);
+        assert_eq!(writes(), [json!(["s", "b", "x"])]);
+        assert!(!pane.redraw(QUESTION), "the choices arrived after the person typed");
+    }
+
+    #[test]
+    fn a_different_box_after_a_redraw_is_not_proof_that_the_question_ended() {
+        let pane = Pane::new("stop-replaced");
+        pane.stop();
+        assert!(!pane.redraw(PARTIAL));
+        assert!(!pane.redraw(OTHER), "there was no return to the input field");
+    }
+}
+
 #[test]
 fn only_a_permitted_peer_can_pause_the_same_live_question() {
     use crate::subagents::DesktopPolicy;
@@ -3716,10 +3877,19 @@ fn a_click_can_cancel_an_approval_waiting_in_the_input_queue() {
         assert_eq!(issued, ["click"]);
         assert!(hub.help(&key).theirs.is_some());
 
-        // A fresh question with no intervening click still gets its
-        // answer. Check the actual terminal request and its destination.
-        block.lock().unwrap().terminal.vt_write("\x1b[2J\x1b[HClaude Code\r\n● Bash(pwd)\r\n Do you want to proceed with pwd?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n".as_bytes());
-        hub.inner.agent_look(&key);
+        // Replacing the command in a standing box cannot end the Stop.
+        let draw = |rows: &str| {
+            block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{rows}").as_bytes());
+            hub.inner.agent_look(&key);
+        };
+        draw(stop_lifecycle::OTHER);
+        assert!(block.lock().unwrap().watch.counting(Instant::now()).is_none());
+
+        // After the agent returns to its field, the same command is a
+        // fresh question. Check the actual request and its destination.
+        draw(stop_lifecycle::REST);
+        draw(stop_lifecycle::OTHER);
+        assert!(block.lock().unwrap().watch.counting(Instant::now()).is_some());
         block.lock().unwrap().watch.pending.as_mut().expect("new question").due = Instant::now();
         hub.inner.agent_due(&key, &block, owner, None);
         let HostInputOp::Otalk(action) = input.try_recv().unwrap() else { panic!("the approval skipped the queue") };

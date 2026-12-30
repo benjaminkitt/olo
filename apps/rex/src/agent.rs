@@ -108,8 +108,8 @@ pub struct Help {
     /// agent leaves the pane.
     #[serde(default)]
     pub by_default: bool,
-    /// The question the person stopped (its key): still theirs when
-    /// seen again.
+    /// A Stop on this pane. Keep the saved key for older versions.
+    /// Some(0) means the person typed before the choices appeared.
     #[serde(default)]
     pub theirs: Option<u64>,
 }
@@ -180,10 +180,6 @@ pub fn which_agent(program: Option<&str>, exe: &str, args: &[String], screen: &s
 pub struct Pending {
     /// Which question (`olo_agent_screen::Ask::key`).
     pub key: u64,
-    /// The key it had before a box with no command of its own was keyed
-    /// by what it asks about (`olo_agent_screen::Ask::was`): what a Stop
-    /// holds by, while the box stands.
-    was: u64,
     pub question: String,
     /// When it answers.
     pub due: Instant,
@@ -259,6 +255,8 @@ pub struct Watch {
     /// agent has not been seen at work since: the work that follows is
     /// for them, and the times in a row are counted from nothing by it.
     person_typed: bool,
+    /// A question may already be visible before the chooser is complete.
+    asking: bool,
     pub pending: Option<Pending>,
     /// How many questions it has answered.
     pub approved: u32,
@@ -279,7 +277,7 @@ pub enum Do {
 
 impl Watch {
     pub fn new(now: Instant) -> Watch {
-        Watch { agent: None, state: None, print: 0, since: now, looked: None, said: None, worked: None, row: 0, session: 0, person_typed: false, pending: None, approved: 0 }
+        Watch { agent: None, state: None, print: 0, since: now, looked: None, said: None, worked: None, row: 0, session: 0, person_typed: false, asking: false, pending: None, approved: 0 }
     }
 
     /// Its screen read again (`agent`: which agent runs there): what it
@@ -312,20 +310,16 @@ impl Watch {
         match (help.auto_approve, self.state, agent.and_then(|a| approvable_for(a, screen))) {
             (true, Some(State::Blocked), Some(ask)) => {
                 if let Some(p) = self.pending.as_mut().filter(|p| p.key == ask.key) {
-                    if !p.matches(&ask) {
+                    if help.theirs.is_some() || !p.matches(&ask) {
                         p.stopped = true;
                     } else if p.progress.is_some() && ask.down == 0 {
                         p.progress = Some(p.down);
                     }
                 } else {
-                    // (A question the person stopped stays theirs for as long as what stands is the same by
-                    // the key it had before: its newer key is of the rows read of it, and a pane made
-                    // narrower or shorter under a standing box reads other rows. The countdown goes by the
-                    // newer key; a Stop is never lost to it. Another box in a stopped one's place that
-                    // shares the older key is held too: Auto Approve held back, never let go.)
-                    let held = self.pending.as_ref().is_some_and(|p| p.stopped && p.was == ask.was);
-                    let stopped = held || help.theirs == Some(ask.key) || help.theirs == Some(ask.was);
-                    self.pending = Some(Pending { key: ask.key, was: ask.was, question: ask.question, due: now + after, stopped, misses: 0, down: ask.down, progress: None });
+                    // A resize or a redraw may replace every row of the
+                    // chooser. Only a return to the agent's field ends Stop.
+                    let stopped = help.theirs.is_some() || self.pending.as_ref().is_some_and(|p| p.stopped);
+                    self.pending = Some(Pending { key: ask.key, question: ask.question, due: now + after, stopped, misses: 0, down: ask.down, progress: None });
                 }
             }
             // A different mark can make the chooser ineligible. Leave
@@ -348,6 +342,9 @@ impl Watch {
             }
             _ => self.pending = None,
         }
+        self.asking = help.auto_approve
+            && (self.state == Some(State::Blocked)
+                || (self.state == Some(State::Idle) && agent.is_some_and(|a| !olo_agent_screen::at_prompt(a, screen) && olo_agent_screen::unread_box_question_for(a, screen).is_some())));
         before != self.pending.as_ref().map(|p| (p.key, p.stopped))
     }
 
@@ -395,7 +392,7 @@ impl Watch {
     pub fn typed(&mut self, now: Instant) -> Option<u64> {
         self.since = now;
         self.person_typed = true;
-        self.stop()
+        self.stop().or_else(|| (self.asking && self.pending.is_none()).then_some(0))
     }
 
     /// Keep It Going's counts from nothing: turned on by the person, or

@@ -5102,7 +5102,7 @@ pub fn help_of(key: &BlockKey) -> Help {
 
 fn leave_question(key: &BlockKey, question: u64) {
     if let Some(h) = HELP.lock().unwrap_or_else(|e| e.into_inner()).get_mut(key).filter(|h| h.auto_approve) {
-        h.theirs = Some(question);
+        h.theirs.get_or_insert(question);
     }
 }
 
@@ -8115,7 +8115,7 @@ impl RexHub {
         }
         let queue = host.input_tx.as_ref()?;
         let block = st.blocks.get(key)?.lock().unwrap_or_else(|e| e.into_inner());
-        if !block.data_connected || !block.input_ready {
+        if !block.data_connected || !block.input_ready || queue.is_closed() {
             return None;
         }
         // Probe when the key is accepted: the FIFO writer may already be waiting on a
@@ -8131,11 +8131,7 @@ impl RexHub {
     }
 
     pub(crate) fn queue_terminal_action(&self, key: &BlockKey, control: &ControlClient, typed: bool, command: impl Future<Output = ()> + Send + 'static) -> bool {
-        let queued = self.queue_otalk(key, control, command);
-        if queued && typed {
-            self.typed(key);
-        }
-        queued
+        self.writer_for_key(key, Some(control)).is_some_and(|tx| self.queue_input(key, tx, HostInputOp::Otalk(Box::pin(command)), typed))
     }
 
     pub(crate) fn queue_otalk(&self, key: &BlockKey, control: &ControlClient, paste: impl Future<Output = ()> + Send + 'static) -> bool {
@@ -8380,12 +8376,12 @@ impl RexHub {
 
     /// Stop in Auto Approve's countdown: the question is the person's.
     pub fn stop_auto_approve(&self, key: &BlockKey) {
-        let Some(br) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(key).cloned() else { return };
-        if let Some(theirs) = br.lock().unwrap_or_else(|e| e.into_inner()).watch.stop()
-            && let Some(h) = HELP.lock().unwrap_or_else(|e| e.into_inner()).get_mut(key)
-        {
-            h.theirs = Some(theirs);
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(br) = state.blocks.get(key).cloned() else { return };
+        if let Some(theirs) = br.lock().unwrap_or_else(|e| e.into_inner()).watch.stop() {
+            leave_question(key, theirs);
         }
+        drop(state);
         let _in = self.rt.enter();
         self.inner.agent_schedule(key, &br, &help_of(key));
         (self.notify)(HubNotice::StateChanged);
@@ -8410,16 +8406,28 @@ impl RexHub {
         self.inner.tell_input(key);
     }
 
+    fn queue_input(&self, key: &BlockKey, tx: tokio::sync::mpsc::UnboundedSender<HostInputOp>, op: HostInputOp, typed: bool) -> bool {
+        if !typed {
+            return tx.send(op).is_ok();
+        }
+        let _in = self.rt.enter();
+        let sent = self.inner.accept_input(key, |state, pane| {
+            pane.input_ready && pane.data_connected && state.hosts.get(&key.host_key).and_then(|h| h.input_tx.as_ref()).is_some_and(|queue| queue.same_channel(&tx)) && tx.send(op).is_ok()
+        });
+        if sent {
+            self.inner.tell_input(key);
+        }
+        sent
+    }
+
     fn write(&self, key: &BlockKey, data: Vec<u8>, connection: Option<&ControlClient>, typed: bool) {
+        if data.is_empty() {
+            return;
+        }
         if let Some(tx) = self.writer_for_key(key, connection) {
-            // A late clipboard reply for a dropped connection has no
-            // effect on a question shown by its replacement.
-            if typed {
-                self.typed(key);
-            }
             let seq = self.input_typed(key, &data);
             let text = String::from_utf8_lossy(&data).into_owned();
-            let _ = tx.send(HostInputOp::Write { session_id: key.session_id.clone(), block_id: key.block_id.clone(), text, seq });
+            self.queue_input(key, tx, HostInputOp::Write { session_id: key.session_id.clone(), block_id: key.block_id.clone(), text, seq }, typed);
         }
     }
 
@@ -8463,10 +8471,9 @@ impl RexHub {
         // key until 2026-11-27: Escape pressed at a question, and
         // Return was still pressed for it four seconds later.)
         if let Some(tx) = self.writer_for_key(key, connection) {
-            self.typed(key);
             // (A key the host's own bindings are asked about: not one to predict.)
             let seq = self.input_typed(key, &[0x1b]);
-            let _ = tx.send(HostInputOp::Key { session_id: key.session_id.clone(), block_id: key.block_id.clone(), event, seq });
+            self.queue_input(key, tx, HostInputOp::Key { session_id: key.session_id.clone(), block_id: key.block_id.clone(), event, seq }, true);
         }
     }
 
@@ -10774,22 +10781,40 @@ impl RexHubInner {
     /// is doing, the question it asks, and the timer set for the next
     /// thing to do. Nothing for a pane with neither on.
     pub fn agent_look(self: &Arc<Self>, bk: &BlockKey) {
-        let help = help_of(bk);
-        if !help.any() {
+        if !help_of(bk).any() {
             return;
         }
-        let Some(br) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(bk).cloned() else { return };
-        let changed = {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(br) = state.blocks.get(bk).cloned() else { return };
+        let (changed, help) = {
             let mut g = br.lock().unwrap_or_else(|e| e.into_inner());
+            // Read the saved Stop under the same lock as typing. Pin
+            // the connection only when this look could change a Stop.
+            let mut help = help_of(bk);
+            let current = (help.theirs.is_some() || g.watch.pending.is_some()).then_some(state);
             let (agent, screen) = g.agent_screen();
             if agent != g.watch.agent {
                 let (name, exe, args) = g.agent_program();
                 tracing::info!(pane = bk.block_id, ?name, exe, ?args, agent = agent.map(|a| a.name()), "agent in the pane");
             }
             let changed = g.watch.looked(agent, &screen, &help, auto_approve_after(), Instant::now());
-            if changed && let Some(p) = g.watch.pending.as_ref().filter(|p| p.stopped) {
+            if help.theirs.is_some()
+                && g.data_connected
+                && g.input_ready
+                && !g.has_ended()
+                && !g.terminal.dec_mode(2026)
+                && current.as_ref().and_then(|s| s.hosts.get(&bk.host_key)).and_then(|h| h.control.as_ref()).is_some_and(|c| !c.is_closed())
+                && g.watch.state != Some(olo_agent_screen::State::Blocked)
+                && agent.is_some_and(|a| olo_agent_screen::at_prompt(a, &screen))
+            {
+                if let Some(h) = HELP.lock().unwrap_or_else(|e| e.into_inner()).get_mut(bk) {
+                    h.theirs = None;
+                    help.theirs = None;
+                }
+            } else if changed && let Some(p) = g.watch.pending.as_ref().filter(|p| p.stopped) {
                 leave_question(bk, p.key);
             }
+            drop(current);
             // Keep It Going's counts as the pane's host kept them (a
             // window started again goes on from them): taken once its
             // agent is seen, and only that agent's.
@@ -10802,7 +10827,7 @@ impl RexHubInner {
                     tracing::info!(pane = bk.block_id, row = kept.row, session = kept.session, "keep it going: goes on from the counts kept on its host");
                 }
             }
-            changed
+            (changed, help)
         };
         self.agent_schedule(bk, &br, &help);
         if changed {
@@ -11248,13 +11273,24 @@ impl RexHubInner {
     /// (kept as theirs where Auto Approve is on), and Keep It Going's
     /// quiet begins again.
     fn agent_typed(self: &Arc<Self>, bk: &BlockKey) {
-        let help = help_of(bk);
-        if !help.any() {
-            return;
-        }
-        let Some(br) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(bk).cloned() else { return };
+        // A file transfer can insert paths through its own control link.
+        self.accept_input(bk, |_, _| true);
+    }
+
+    // Queue the key while holding the same pane lock as the final
+    // approval check. A closed or replaced writer accepts no key.
+    fn accept_input(self: &Arc<Self>, bk: &BlockKey, send: impl FnOnce(&HubState, &BlockRuntime) -> bool) -> bool {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(br) = state.blocks.get(bk).cloned() else { return false };
         let stopped = {
             let mut g = br.lock().unwrap_or_else(|e| e.into_inner());
+            if !send(&state, &g) {
+                return false;
+            }
+            let help = help_of(bk);
+            if !help.any() {
+                return true;
+            }
             let now = Instant::now();
             g.input_epoch = g.input_epoch.wrapping_add(1);
             // The pane can already display a chooser while its 150 ms
@@ -11263,13 +11299,19 @@ impl RexHubInner {
                 let (agent, screen) = g.agent_screen();
                 g.watch.looked(agent, &screen, &help, auto_approve_after(), now);
             }
-            g.watch.typed(now)
+            if let Some(key) = g.watch.typed(now).filter(|_| help.auto_approve) {
+                leave_question(bk, key);
+                true
+            } else {
+                false
+            }
         };
-        if let Some(key) = stopped.filter(|_| help.auto_approve) {
-            leave_question(bk, key);
+        drop(state);
+        if stopped {
             (self.notify)(HubNotice::StateChanged);
         }
         self.agent_schedule(bk, &br, &help_of(bk));
+        true
     }
 
     fn search_on_worker(&self, block: Arc<Mutex<BlockRuntime>>, generation: u64) {
