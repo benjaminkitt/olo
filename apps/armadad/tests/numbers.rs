@@ -5,6 +5,7 @@
 //! negative or the flag twice: exit 2, one set of words naming the flag and what was given,
 //! and no connection to its socket. A command's own words after `--` are its own: never
 //! read for `oa`'s numbers, and asked of the daemon as they are.
+//! A watch with an incomplete filter must never acknowledge an unfiltered page.
 
 use std::io::BufRead as _;
 use std::os::unix::net::UnixListener;
@@ -75,20 +76,18 @@ fn a_number_oa_cant_read_is_refused_in_words_and_never_asked() {
         );
     }
 
-    // (A screen's command, its own `--width` too: asked of the daemon as it is, the screen's
-    // numbers read before `--` alone. Before, the command's `--width 600` was the screen's.)
-    let asked_for: &[(&[&str], u64, &[&str])] = &[
-        (&["screen", "start", "s", "--", "prog", "--width", "wide"], 1280, &["prog", "--width", "wide"]),
-        (&["screen", "start", "s", "--width", "800", "--", "prog", "--width", "600"], 800, &["prog", "--width", "600"]),
-        (&["screen", "start", "s", "--", "prog", "--width"], 1280, &["prog", "--width"]),
-    ];
-    for (args, width, command) in asked_for {
+    let request = |args: &[&str]| {
         let mut child = oa(args).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
         let until = Instant::now() + Duration::from_secs(30);
         let conn = loop {
             match listener.accept() {
                 Ok((conn, _)) => break conn,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < until && child.try_wait().unwrap().is_none() => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < until => {
+                    if child.try_wait().unwrap().is_some() {
+                        return Err(child.wait_with_output().unwrap());
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 Err(e) => {
                     let _ = child.kill();
                     let said = child.wait_with_output().map(|o| String::from_utf8_lossy(&o.stderr).into_owned()).unwrap_or_default();
@@ -103,6 +102,76 @@ fn a_number_oa_cant_read_is_refused_in_words_and_never_asked() {
         drop(conn);
         let _ = child.wait();
         let asked: serde_json::Value = serde_json::from_str(&line).unwrap_or_else(|e| panic!("oa {}: asked {line:?}: {e}", args.join(" ")));
+        Ok(asked)
+    };
+
+    // Unrecognized words must not turn a filtered watch into an
+    // acknowledgment of every event in the role's inbox.
+    let mut asked = Vec::new();
+    for extra in ["--kind=agent_idle", "--handle=builder", "--hanlde", "--limit=2", "builder"] {
+        let args = ["--json", "watch", "t", "--role", "lead", "--auto-ack", extra];
+        match request(&args) {
+            Err(refusal) => assert!(refusal.status.code() == Some(2) && String::from_utf8_lossy(&refusal.stderr).contains(extra), "{extra}: {refusal:?}"),
+            Ok(page) => asked.push((extra, page["request"]["params"].clone())),
+        }
+    }
+    assert!(asked.is_empty(), "an unexpected word reached the daemon: {asked:?}");
+
+    // A missing last filter used to turn this into a watch of every event.
+    // With --auto-ack that can also move the role's saved cursor.
+    for (args, missing) in [
+        (&["watch", "t", "--role", "lead", "--auto-ack", "--timeout", "0", "--kind"][..], "--kind"),
+        (&["watch", "t", "--handle", "a", "--handle", "--full"], "--handle"),
+        (&["watch", "t", "--kind", "agent_idle", "--kind", ", "], "--kind"),
+        (&["watch", "t", "--handle", ""], "--handle"),
+        (&["watch", "t", "--role"], "--role"),
+        (&["watch", "t", "--role", "lead", "--role", "builder"], "--role"),
+    ] {
+        let refusal = request(args).expect_err("a watch with a missing value reached the daemon");
+        let said = String::from_utf8_lossy(&refusal.stderr);
+        assert!(refusal.status.code() == Some(2) && said.contains(missing), "oa {args:?}: {refusal:?}");
+    }
+    let ack = request(&["--json", "watch", "t", "--ack", "3", "--role", "lead"]).unwrap();
+    assert_eq!(ack["request"]["params"]["ack_seq"], 3);
+    let page = request(&[
+        "watch",
+        "t",
+        "--json",
+        "--role",
+        "lead",
+        "--auto-ack",
+        "--since",
+        "4",
+        "--timeout",
+        "0",
+        "--limit",
+        "7",
+        "--full",
+        "--handle",
+        "a,b",
+        "--kind",
+        "agent_idle,agent_done",
+        "--handle",
+        "--build",
+        "--kind",
+        "agent_exited",
+    ])
+    .unwrap();
+    let params = &page["request"]["params"];
+    assert_eq!(params["handles"], serde_json::json!(["a", "b", "--build"]));
+    assert_eq!(params["kinds"], serde_json::json!(["agent_idle", "agent_done", "agent_exited"]));
+    assert_eq!(params["role_cursor"], "lead");
+    assert!(params["auto_ack"] == true && params["full"] == true && params["limit"] == 7 && params["since"] == 4 && params["timeout_secs"] == 0, "{page}");
+
+    // (A screen's command, its own `--width` too: asked of the daemon as it is, the screen's
+    // numbers read before `--` alone. Before, the command's `--width 600` was the screen's.)
+    let asked_for: &[(&[&str], u64, &[&str])] = &[
+        (&["screen", "start", "s", "--", "prog", "--width", "wide"], 1280, &["prog", "--width", "wide"]),
+        (&["screen", "start", "s", "--width", "800", "--", "prog", "--width", "600"], 800, &["prog", "--width", "600"]),
+        (&["screen", "start", "s", "--", "prog", "--width"], 1280, &["prog", "--width"]),
+    ];
+    for (args, width, command) in asked_for {
+        let asked = request(args).unwrap();
         fn screen(v: &serde_json::Value) -> Option<&serde_json::Value> {
             match v {
                 serde_json::Value::Object(o) if o.contains_key("initial_command") => Some(v),
