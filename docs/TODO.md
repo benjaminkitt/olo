@@ -20168,13 +20168,10 @@ spaces when another filter changes. Four tests, each failing on main
   reformats five untouched files (`about.rs`, `datetime.rs`,
   `display.rs`, `main.rs`, `shortcuts/commands.rs`); run a clean
   formatting commit so future diffs stay noise-free.
-- **Armada offers Agent Screens on a host it can't set up (issue
-  #126, P3).** On an ARM64 Linux host Set Up starts and then stops,
-  since releases have no desktop archive for that processor
-  (`crates/rex-link/src/screens.rs:4580`). Say so before anything
-  starts, in words the lead designs, in all 13 catalogs. It stays
-  worth doing with ARM64 published: an older release and any other
-  processor still have no archive.
+- **Older Agent Screens releases on ARM64 (#126, P3).** When
+  automatic setup supports ARM64, check an older release that
+  has no ARM64 desktop archive. Armada should explain this
+  before offering Set Up.
 - **Menu placement and terminology from the reviews of 2026-12-17 (P3).**
   - A native Japanese reader should check the remaining wording.
     Doctor, StyledEdit and other windows now keep a number and
@@ -31973,6 +31970,12 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Agent Screens setup on an unsupported host (#126).**~~ Armada
+  names the processor when the helper can’t fetch a desktop for it.
+  It checks again before starting setup. Existing desktops keep
+  working, and older hosts that omit the processor keep the setup
+  choice.
 
 - ~~**An agent could still use Token Manager after it was turned
   off.**~~ Armada and `oa` explain when Codex or Claude Code may
